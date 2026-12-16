@@ -251,9 +251,18 @@ public final class LiveCoordinator {
     @ObservationIgnored var sourcedSessions: [String: (tabID: String, macID: String, session: String?, provisional: Bool)] = [:]
     /// Where agent chats keep their newest records on this phone (each Mac's acpmux sources use it).
     @ObservationIgnored public var transcriptCache: AgentTranscriptCache? = .standard
+    /// The terminal tabs opened lately, by durable terminal id: a relaunch attaches the tab it
+    /// restores from it before the Mac's list is read (`terminalSession(tabID:programName:macID:)`).
+    @ObservationIgnored public var keptTerminals: KeptTerminals = .standard
+    /// Where each open chat's older pages are kept ahead (`ChatPagePrefetcher`); nil keeps none
+    /// (tests, and after sign-out).
+    @ObservationIgnored public var pageCache: AgentChatPageCache? = .standard
     /// Each Mac's last agent catalog (its agents, models, effort levels, modes), so a new chat's
     /// picker shows the Mac's choices at once while the Mac is asked again (``newChatChoices``).
     @ObservationIgnored public var catalogCache: AgentCatalogCache? = .standard
+    /// Where each Mac's chat list is kept across relaunches (`AcpmuxHub+ListDisk.swift`): a launch
+    /// follows the list from the last run's position instead of reading it whole. Nil: not kept.
+    @ObservationIgnored public var chatListDisk: AcpmuxListDisk? = .standard
     /// The session each provisional chat's kept records name, once read from disk
     /// (``PendingAgentSource``): the rebuild opens it even if the cache's memory let the entry go.
     @ObservationIgnored var keptSessionIDs: [String: String] = [:]
@@ -268,6 +277,9 @@ public final class LiveCoordinator {
     @ObservationIgnored var chiefLive = false
     /// The Mac whose link Chief runs on.
     @ObservationIgnored var chiefMacID: String?
+    /// The Mac Chief belongs to (``chiefHome()``): its link carries Chief while it is up, and its
+    /// conversation as this phone keeps it shows while it is not.
+    @ObservationIgnored public internal(set) var chiefHomeID: String?
     /// The link Chief runs (or is starting) on.
     @ObservationIgnored var chiefLink: ObjectIdentifier?
     /// A `startChief` is opening the channel (Try Again does not start a second one).
@@ -1048,8 +1060,32 @@ public final class LiveCoordinator {
                                       linked: linked)
         // The focused Mac's session exists before the focus moves to it.
         if let next { _ = session(for: next) }
+        let focus = focusedMacID, home = chiefHomeID
         setFocus(next?.id)
+        // A pick that left the focus where it was (the picked Mac already had it) still moves Chief.
+        // Nothing else here touches Chief: with the same Mac as before, its link's serving opens it.
+        if focusedMacID == focus, chiefHome() != home { chiefFollowsFocus() }
         applyLinks()
+    }
+
+    /// The Mac Chief belongs to now (``LinkMachine/chiefMac(current:picked:focused:listed:)``): the
+    /// one the person picked for this team, else the one it is on, else the focused one.
+    func chiefHome() -> String? {
+        guard let team = store.activeTeam, registeredTeamID == team.id else {
+            // The team's Macs are not read yet: Chief stays where it is, or takes the focus.
+            if chiefHomeID == nil { chiefHomeID = focusedMacID }
+            return chiefHomeID
+        }
+        chiefHomeID = LinkMachine.chiefMac(
+            current: chiefHomeID, picked: UserDefaults.standard.string(forKey: "cmuxMobile.live.mac.\(team.id)"),
+            focused: focusedMacID, listed: Set(listedMacs(team).map(\.id)))
+        return chiefHomeID
+    }
+
+    /// The name of a listed Mac, for a Mac this phone holds no session for.
+    func listedMacName(_ id: String) -> String? {
+        guard let team = store.activeTeam else { return nil }
+        return listedMacs(team).first { $0.id == id }?.name
     }
 
     /// The Macs the phone focuses and the screens list: the owner's own, each
@@ -1105,7 +1141,10 @@ public final class LiveCoordinator {
         let macs = dialable ?? dialableMacs(team)
         let now = instants.now()
         // nil (Workspaces, the Feed): every listed Mac.
-        let showing = showingMacs ?? Set(listedMacs(team).map(\.id))
+        var showing = showingMacs ?? Set(listedMacs(team).map(\.id))
+        // Chief's Mac is on screen in the Chief tab whatever the focus is: its link is kept (and
+        // dialed again when it is back), so Chief returns with it.
+        if let home = chiefHomeID { showing.insert(home) }
         for id in showing { lastShown[id] = now }
         // A live link that presence briefly calls offline (a signaling reset) ranks as online:
         // the cap never closes it for that.
@@ -1160,6 +1199,8 @@ public final class LiveCoordinator {
         let session = MacSession(macID: mac.id, name: mac.name, link: controller, deviceID: identity.link,
                                  deviceName: deviceName, feedStore: feedStore, feedOverride: feedOverride)
         session.acpmux.transcriptCache = transcriptCache
+        if let chatListDisk, !userID.isEmpty { session.acpmux.keepList(in: chatListDisk, account: userID, mac: mac.id) }
+        session.acpmux.pageCache = pageCache
         let macID = mac.id
         // Every whole catalog the Mac answers is kept for the next new chat's picker.
         let account = userID
@@ -1168,6 +1209,11 @@ public final class LiveCoordinator {
         }
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }
         session.acpmux.onDown = { [weak self] in self?.keepAgentsConnected(macID: macID) }
+        // A tab that opened on a chat the Mac no longer has shows nothing of it: it closes, as a
+        // tab the Mac closed does (the chat's page goes back and says so).
+        session.acpmux.onChatGone = { [weak self] sessionID, nothingShown in
+            if nothingShown { self?.closeTabs(ofGoneChat: sessionID, macID: macID) }
+        }
         wire(session)
         sessions[mac.id] = session
         if let parked = parkedTerminals.removeValue(forKey: mac.id) {
@@ -1175,6 +1221,17 @@ public final class LiveCoordinator {
             session.terminals = parked.filter { $0.session != nil }
         }
         return session
+    }
+
+    /// Closes every tab of `macID` bound to a chat its Mac said is gone (``AcpmuxHub/onChatGone``).
+    /// The Mac's next list leaves them out, which is how a chat's page learns its tab closed.
+    func closeTabs(ofGoneChat sessionID: String, macID: String) {
+        guard let session = sessions[macID], let tree = session.tree else { return }
+        for workspace in tree.workspaces {
+            for tab in workspace.tabs where tree.agentTabs[tab.id]?.session == sessionID {
+                Task { try? await session.creation.closeTab(tab, in: workspace) }
+            }
+        }
     }
 
     /// Closes a Mac's link and forgets its session.
@@ -1205,7 +1262,11 @@ public final class LiveCoordinator {
         session.acpmux.cancelWaiters()
         // Signed out: the unbind below ends each chat's link, which saves its kept copy; nothing
         // of the account may be written back after sign-out deleted it.
-        if stopped { session.acpmux.transcriptCache = nil }
+        if stopped {
+            session.acpmux.transcriptCache = nil
+            session.acpmux.stopKeepingList()
+            session.acpmux.pageCache = nil
+        }
         Task {
             await session.workspaces.unbind()
             await session.acpmux.bind(nil)
@@ -1219,6 +1280,8 @@ public final class LiveCoordinator {
         // The chrome keeps the last Mac's theme (a device look, cached), and no link changes it now.
         appearance.focus(macID: nil)
         pairingState = .idle
+        // Another team or signed out: Chief has no Mac.
+        chiefHomeID = nil
         chiefOffline()
         lastShown = [:]
         expiryTask?.cancel()
@@ -1352,7 +1415,9 @@ public final class LiveCoordinator {
     /// Signs Chief question answers for the linked Mac with this phone's
     /// approval key; nil without pairing keys or a paired Mac.
     public func chiefAnswerSigner() -> ChiefAnswerSigner? {
-        guard let pairing, let macID = link.target?.macID, focused.pairingState == .paired else { return nil }
+        // Chief's Mac, which is the focused one unless the focus fell to another (``chiefHome()``).
+        let owner = chiefHomeID.flatMap { sessions[$0] } ?? focused
+        guard let pairing, let macID = owner.link.target?.macID, owner.pairingState == .paired else { return nil }
         return ChiefAnswerSigner(keys: pairing.keys, macDevice: macID, phoneID: pairing.phoneID)
     }
 
@@ -1392,7 +1457,9 @@ public final class LiveCoordinator {
         restTask?.cancel()
         restTask = nil
         transcriptCache = nil
+        pageCache = nil
         catalogCache = nil
+        chatListDisk = nil
         keptSessionIDs = [:]
         ChiefSources.shared.stop()
         incidents.stop()
@@ -1469,6 +1536,8 @@ public final class LiveCoordinator {
             saveSnapshot()
         }
         incidents.appActive(false)
+        // Each Mac's chat list as held now: a launch after a kill here follows from it.
+        for session in sessions.values { session.acpmux.saveList() }
         for session in sessions.values { session.link.send(.background) }
         discovery.pause()
         presence?.backgrounded = true

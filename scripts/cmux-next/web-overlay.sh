@@ -397,7 +397,13 @@ start_local() {
     # cmux-tui/crates/cmux-github-refs, was nowhere).
     local reason
     reason="$(awk '/^error: script "/ { if (last != "") print last; exit } NF { last = $0 }' "$state/dev-server.log" 2>/dev/null)"
-    echo "the dev server did not start: ${reason:+$reason | }$(grep -E 'Error|error' "$state/dev-server.log" 2>/dev/null | head -n 3 | tr '\n' ' ')(log: $state/dev-server.log)" >&2; exit 1
+    echo "the dev server did not start: ${reason:+$reason | }$(grep -E 'Error|error' "$state/dev-server.log" 2>/dev/null | head -n 3 | tr '\n' ' ')(log: $state/dev-server.log)" >&2
+    # A server still starting when the wait ran out says no error at all (a toolchain download, a slow codegen):
+    # its last lines say what it was doing (perf cron hot-swap step e46a7fc1, 2026-12-13: the bare line above,
+    # and the log went with the step's scratch).
+    echo "its last lines:" >&2
+    tail -n 15 "$state/dev-server.log" 2>/dev/null | sed 's/^/  /' >&2
+    exit 1
   fi
   # Warm the agent chat entry first so the app points at a hot server in seconds; warm Settings and
   # the Monaco editor in the background right after so they never block chat iteration startup.
@@ -477,7 +483,7 @@ point_at() {
 server_apps() {
   local ids=() id app
   if [[ -n "${CMUX_WEB_DEV_APPS:-}" ]]; then
-    [[ "$CMUX_WEB_DEV_APPS" == none ]] || IFS=',' read -r -a ids <<<"$CMUX_WEB_DEV_APPS"
+    [[ "$CMUX_WEB_DEV_APPS" == none ]] || IFS=',' read -r -a ids < <(printf '%s\n' "$CMUX_WEB_DEV_APPS")
   elif [[ -n "${CMUX_AGENT_SESSION:-}" ]]; then
     [[ "$web_dev" != "$HOME/.config/cmux-next/web-dev.json" ]] || echo "web-overlay.sh: an agent session's server is followed by no installed app (set CMUX_WEB_DEV_APPS=<bundle id> to name one, or use \`cmux app try .\`)" >&2
   elif [[ -n "${CMUX_BUNDLE_ID:-}" ]]; then

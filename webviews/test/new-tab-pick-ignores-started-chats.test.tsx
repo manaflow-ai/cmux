@@ -106,7 +106,7 @@ const FOLDER = "/home/dev/new-tab-pick";
 
 /// The bundled catalog plus Antigravity on its Gemini models (the chat the person looked at).
 async function catalog(): Promise<Snapshot["catalog"]> {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   return [
     ...BUNDLED_MODEL_CATALOG.harnesses
       .filter((harness) => harness.id !== "antigravity")

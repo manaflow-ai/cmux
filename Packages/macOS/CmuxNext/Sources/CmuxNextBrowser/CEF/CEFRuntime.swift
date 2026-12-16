@@ -39,7 +39,7 @@ final class CEFRuntime {
     let resizeFences = CEFResizeFences()
 
     // Routing tables (main thread).
-    var tabsByBrowser: [Int32: CEFTab] = [:]
+    var tabsByBrowser: [Int32: CEFTab] = [:]; var liveWebPageBrowsers: Set<Int32> = []; var linkClicksWired = false
     /// The focus asks pages kept while their cmux window was not on screen or another window had the keys, by page
     /// (``windowOcclusionChanged(_:)``, ``windowBecameKey(_:)``).
     var asksAwaitingWindow: [ObjectIdentifier: CEFAskAwaitingWindow] = [:]
@@ -352,7 +352,7 @@ final class CEFRuntime {
     func adopt(stores: BrowserSharedStores, signInCallbacks: CEFSignInCallbacks) {
         self.signInCallbacks = signInCallbacks
         guard stores !== self.stores else { return }
-        self.stores = stores
+        self.stores = stores; CEFZoomSync.observeSiteZoom(on: self)
         // An incognito session ended: drop its in-memory contexts, so
         // Chromium destroys their profiles (and data) once no browser uses
         // them.
@@ -369,7 +369,7 @@ final class CEFRuntime {
         self.storage = storage
         self.clock = clock
         libraryLoader = { _ in .failure(.notEmbedded) }
-        state = .ready
+        state = .ready; CEFZoomSync.observeSiteZoom(on: self)
     }
 
     /// `cef_log_severity_t` LOGSEVERITY_WARNING for cef.log and every helper.

@@ -4,7 +4,7 @@
 // as one message to the pane the routing picks, the caret's menu picks another visible pane or Chief.
 // Shown while the page has an annotation.
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Icon } from "../agent-session/acpmux/icons/Icon";
+import { ViewerIcon as Icon } from "../agent-session/acpmux/icons/ViewerIcon";
 import { Button } from "../ui/Button";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup } from "../ui/Menu";
 import { MenuCheckGlyph } from "../ui/MenuCheckGlyph";
@@ -32,7 +32,7 @@ const path = (d: string) => (
 /** Each target's icon: the one its tab shows (the chat, terminal and Chief tabs' own). */
 const ICONS = { chat: "agent.chat", terminal: "tab.terminal", chief: "agent.chief" } as const satisfies Record<
   SendTarget["kind"],
-  string
+  "agent.chat" | "tab.terminal" | "agent.chief"
 >;
 function Glyph({ paths, size = 16 }: { paths: string[]; size?: number }) {
   return (

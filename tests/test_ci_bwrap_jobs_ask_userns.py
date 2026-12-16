@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""A job that runs bwrap and may start on our own `cmux-linux` label also asks for `cmux-has-netem`.
+"""Reserve the one-job VM for bwrap by asking for `cmux-has-netem` alone.
 
 bwrap needs an unprivileged user namespace. Plain `cmux-linux` also starts on container runners that have none, and
 there the job's own probe fails before any test runs: `bwrap: No permissions to create new namespace`
 (cmux-tui-sdks.yml `code-mode MCP cancellation`, job 150870094249 of run 49047622890; the same job passed on a VM in
-run 49058107668). `cmux-has-netem` is carried only by one-job VMs, so asking for it keeps the job on one, as the
-Docker jobs in backend.yml do.
+run 49058107668). Only one-job VMs carry `cmux-has-netem`. Adding `cmux-linux` also lets a generic Linux job
+take the VM before the bwrap job can start.
 Run: python3 tests/test_ci_bwrap_jobs_ask_userns.py
 """
 from __future__ import annotations
@@ -45,17 +45,24 @@ def violations(directory: Path) -> list[str]:
                 text = " ".join(cell)
                 # A label list is one cell; a string runs-on is one expression whose literal branches are the routes.
                 labels, _ = workflow_jobs.runs_on_values({"runs-on": text}, name, tree)
-                if OWNED in labels and USERNS not in labels:
+                if OWNED in labels:
                     out.append(f"{name}#{job_id}")
                     break
     return out
 
 
 class BwrapJobsAskUserns(unittest.TestCase):
-    def test_every_bwrap_job_on_cmux_linux_asks_for_a_vm(self):
-        self.assertEqual(violations(ROOT / ".github" / "workflows"), [],
-                         f"a job that runs bwrap asks for fromJSON('[\"{OWNED}\",\"{USERNS}\"]'): plain {OWNED} "
-                         "includes container runners with no user namespaces")
+    def test_bwrap_jobs_leave_the_shared_linux_pool(self):
+        workflows = ROOT / ".github" / "workflows"
+        self.assertEqual(violations(workflows), [], f"ask for {USERNS} alone to reserve the VM for bwrap")
+
+    def test_owned_bwrap_routes_keep_the_vm(self):
+        for name, job_id in (("cmux-tui.yml", "test"), ("cmux-tui-sdks.yml", "code-mode")):
+            with self.subTest(workflow=name, job=job_id):
+                job = workflow_jobs.document(ROOT / ".github" / "workflows" / name)["jobs"][job_id]
+                labels, _ = workflow_jobs.runs_on_values(job)
+                self.assertIn(USERNS, labels)
+                self.assertIn("ubuntu-24.04", labels)
 
     def test_the_detector_tells_the_routes_apart(self):
         with tempfile.TemporaryDirectory() as d:
@@ -64,15 +71,16 @@ class BwrapJobsAskUserns(unittest.TestCase):
                 "on: push\njobs:\n"
                 "  bare:\n    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}\n"
                 "    steps:\n      - run: bwrap --unshare-all --ro-bind / / true\n"
-                "  vm:\n    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                "  shared:\n    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                 "fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]') }}\n"
                 "    steps:\n      - run: bwrap --unshare-all --ro-bind / / true\n"
+                "  vm:\n    runs-on: cmux-has-netem\n    steps:\n      - run: bwrap --unshare-all --ro-bind / / true\n"
                 "  matrix:\n    strategy:\n      matrix:\n        include:\n          - runner: cmux-linux\n"
                 "    runs-on: ${{ matrix.runner }}\n    steps:\n      - run: |\n          set -e\n"
                 "          bwrap --ro-bind / / true\n"
                 "  nobwrap:\n    runs-on: cmux-linux\n    steps:\n      - run: sudo apt-get install -y bubblewrap\n",
                 encoding="utf-8")
-            self.assertEqual(violations(root), ["a.yml#bare", "a.yml#matrix"])
+            self.assertEqual(violations(root), ["a.yml#bare", "a.yml#shared", "a.yml#matrix"])
 
 
 if __name__ == "__main__":

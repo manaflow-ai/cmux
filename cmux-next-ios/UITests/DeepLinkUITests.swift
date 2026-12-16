@@ -121,8 +121,20 @@ final class DeepLinkUITests: XCTestCase {
         let app = launch()
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         app.tabBars.buttons["Settings"].tap()
+        // Terms of Use and Privacy Policy sit on Settings → About; Help on the root.
+        let about = app.buttons["settings.about"]
+        for _ in 0..<8 where !about.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(about.waitForExistence(timeout: 10), "About row\n\(app.debugDescription)")
+        about.tap()
+        XCTAssertTrue(app.navigationBars["About"].waitForExistence(timeout: 10), "About page\n\(app.debugDescription)")
         for (row, heading, step) in [("Terms of Use", "Terms of Service", "12-terms"), ("Privacy Policy", "Privacy Policy", "13-privacy"),
                                      ("Help", "docs", "14-help")] {
+            if row == "Help", app.navigationBars["About"].exists {
+                app.navigationBars["About"].buttons.firstMatch.tap()
+                XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10), "back to Settings")
+            }
             let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", row)).firstMatch
             for _ in 0..<8 where !button.isHittable {
                 app.swipeUp()

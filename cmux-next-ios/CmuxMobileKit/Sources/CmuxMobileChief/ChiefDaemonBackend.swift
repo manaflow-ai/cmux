@@ -80,16 +80,20 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     /// ignores it and sends text, which reads the same.
     public static let channelArgs = ["compression": "deflate"]
 
-    /// Opens a second `chief` channel for attachment bytes (photo reads and uploads), on the
-    /// link's bulk stream. With one, a send, a reply and typing never wait behind a photo's
-    /// pieces on `client`'s channel (verified against a Mac, 2026-12-11). The owner
-    /// keeps attachments by hash per conversation, so an upload on one connection is named by a
-    /// message sent on another.
+    /// Opens a second `chief` channel for attachment bytes (photo reads and uploads). With one, a
+    /// send, a reply and typing never wait behind a photo's pieces on `client`'s channel (verified
+    /// against a Mac, 2026-12-11). The owner keeps attachments by hash per conversation, so an
+    /// upload on one connection is named by a message sent on another.
     public typealias BytesChannel = @Sendable () async throws -> DaemonClient
 
-    /// A bytes channel on `link`'s bulk stream.
+    /// A bytes channel on `link`: on the lane for large bodies
+    /// (``BodyRouting``), like a terminal composer's upload and a file preview, so a picture is
+    /// last in the tunnel's order (keys, the tab on screen, the list, the other chats, then
+    /// media). On the main stream it ranked with the other chats and the list's deltas (pair run
+    /// V9: Chief's picture on Bulk in both arms). A Mac without the lane: the main
+    /// stream, as before.
     public static func bytesChannel(on link: any MacLink) -> BytesChannel {
-        { client(on: try await link.openChannel(service: service, args: channelArgs)) }
+        { client(on: try await BodyRouting.open(on: link, service: service, args: channelArgs)) }
     }
 
     /// The client of a channel opened with ``channelArgs``.

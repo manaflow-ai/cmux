@@ -226,6 +226,47 @@ async fn another_persons_or_hubs_join_is_left_alone() {
     assert_eq!(load_at(home.path()).unwrap().unwrap().credential, "cmm_old");
 }
 
+fn pin(home: &Path, team: &str) {
+    std::fs::write(home.join(TEAM_PIN_FILE), format!("{{\"teamId\":\"{team}\"}}")).unwrap();
+}
+
+#[tokio::test]
+async fn a_machine_pinned_to_its_fleet_team_is_not_joined_by_a_sign_in_in_another_team() {
+    // A team machine with no join, signed in by a person in another team: it must not land there.
+    let home = tempfile::tempdir().unwrap();
+    pin(home.path(), "team_fleet");
+    let port = FakeHub { person_team: Some("team_personal".into()), ..FakeHub::at(home.path()) };
+    assert_eq!(enroll(home.path(), &port).await, EnrollOutcome::TeamPinned);
+    // A token naming no team does not prove the fleet's either.
+    let port = FakeHub::at(home.path());
+    assert_eq!(enroll(home.path(), &port).await, EnrollOutcome::TeamPinned);
+    assert_eq!(port.mints.load(Ordering::SeqCst), 0);
+    assert!(load_at(home.path()).unwrap().is_none(), "nothing joined");
+}
+
+#[tokio::test]
+async fn a_pinned_machines_sign_in_join_is_not_moved_to_another_team() {
+    let home = tempfile::tempdir().unwrap();
+    joined(home.path(), |r| {
+        signed_in(r);
+        r.team_id = "team_fleet".into();
+    });
+    pin(home.path(), "team_fleet");
+    let port = FakeHub { person_team: Some("team_personal".into()), ..FakeHub::at(home.path()) };
+    assert_eq!(enroll(home.path(), &port).await, EnrollOutcome::TeamPinned);
+    assert!(port.own_revokes.lock().unwrap().is_empty(), "the fleet join is not left");
+    assert_eq!(load_at(home.path()).unwrap().unwrap().team_id, "team_fleet");
+}
+
+#[tokio::test]
+async fn a_sign_in_in_the_pinned_team_enrolls_as_before() {
+    let home = tempfile::tempdir().unwrap();
+    pin(home.path(), "team_fleet");
+    let port = FakeHub { person_team: Some("team_fleet".into()), ..FakeHub::at(home.path()) };
+    assert_eq!(enroll(home.path(), &port).await, EnrollOutcome::Joined);
+    assert_eq!(load_at(home.path()).unwrap().unwrap().team_id, "team_fleet");
+}
+
 #[tokio::test]
 async fn a_sign_in_join_in_another_team_than_the_sign_ins_moves_to_that_team() {
     // cloud-carrier-ssh-failover 2026-11-15T21:18Z: the Mac's sign-in join sat in the

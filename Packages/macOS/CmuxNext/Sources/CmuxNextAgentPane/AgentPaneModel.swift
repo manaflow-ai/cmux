@@ -601,9 +601,8 @@ public final class AgentPaneModel {
         case .cloudFolderEnv: break
         case .imessage(let action) where action.isPassive: break
         default:
-            let name = String(String(describing: request).prefix { $0 != "(" })
-            if touchedBy?.split(separator: ",").contains(Substring(name)) != true, (touchedBy?.count ?? 0) < 200 {
-                touchedBy = touchedBy.map { $0 + "," + name } ?? name
+            if let updated = AgentPaneRequest.appendTouchCase(request.touchCaseName, to: touchedBy) {
+                touchedBy = updated
             }
             if !pageTouched { AgentPaneNewTabFrame.shared.pageReportedTouch(self) } // a picture taken from this page may hold input the host did not see
             pageTouched = true
@@ -822,6 +821,7 @@ public final class AgentPaneModel {
         case .sandboxState(let wait):
             return await sandboxRuns.state(wait: wait)
         case .cloudMachine(let request): return await request.reply(cloudMachines, gestures: transport.gestures)
+        case .cloudHybridKeepCount(let request): return request.reply()
         case .cloudRepository(let request):
             return await request.reply(remoteChat: remoteChat, sessionID: sessionId,
                                        request: transport.cloudRepository ?? { [host] method, params, timeout in
@@ -975,6 +975,7 @@ public final class AgentPaneModel {
     func adoptSession(_ id: String) {
         guard id != sessionId else { return }
         if sessionId != nil { droppedPaths.clearForSessionChange() }
+        bootPaint.reset()
         sessionId = id
         newTab = nil
         onQuestionKeySessionChange?()

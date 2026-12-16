@@ -112,4 +112,32 @@ import Testing
         #expect(!CEFPageRendererGC.isCmuxPage(URL(string: "https://example.com/")))
         #expect(!CEFPageRendererGC.isCmuxPage(nil))
     }
+
+    @Test func maintenanceArmsWhileCmuxPagesLiveAndCancelsWhenEmpty() async {
+        let renderers = Renderers()
+        var currentPages = [Page(browser: 4, isCmuxPage: true, rendererClients: [6])]
+        var checkedCalls = 0
+        let gc = CEFPageRendererGC(
+            pages: { currentPages },
+            heapUsed: { renderers.used[$0] },
+            collect: { browser in
+                renderers.collected.append(browser)
+                renderers.used[browser] = 80 * Self.mb
+            },
+            maintenanceDelay: .milliseconds(20))
+        gc.checked = { checkedCalls += 1 }
+        // Initial check collects bloated renderer and arms periodic maintenance.
+        await gc.check()
+        #expect(renderers.collected == [4])
+        #expect(gc.hasMaintenanceScheduled)
+        // Simulate a long-lived streaming chat growing again with no close or hide events.
+        renderers.used[4] = 220 * Self.mb
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(renderers.collected.count >= 2)
+        #expect(checkedCalls >= 2)
+        // Once all cmux pages close, maintenance disarms cleanly (zero idle timers).
+        currentPages = []
+        await gc.check()
+        #expect(!gc.hasMaintenanceScheduled)
+    }
 }

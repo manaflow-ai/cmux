@@ -60,11 +60,32 @@ fn a_folder_outside_home_or_a_relative_target_home_is_refused() {
 }
 
 #[test]
-fn a_detached_or_dirty_checkout_is_refused() {
+fn a_detached_checkout_moves_as_a_snapshot_and_a_dirty_checkout_is_refused() {
     let home = Path::new("/Users/me");
     let cwd = Path::new("/Users/me/w");
-    let e = plan_folder(cwd, home, Some(&checkout("/Users/me/w", None, false)), "/h", false, None);
-    assert!(e.unwrap_err().contains("detached HEAD"));
+    let detached = checkout("/Users/me/w", None, false);
+    assert_eq!(
+        plan_folder(cwd, home, Some(&detached), "/h", false, None).unwrap(),
+        Folder::Worktree {
+            repo: "manaflow-ai/cmux".into(),
+            url: "git@github.com:manaflow-ai/cmux.git".into(),
+            branch: String::new(),
+            subdir: String::new(),
+            dirty: false,
+            snapshot: true,
+        }
+    );
+    let mut detached_local = detached.clone();
+    detached_local.origin = None;
+    assert_eq!(
+        plan_folder(cwd, home, Some(&detached_local), "/h", false, None).unwrap(),
+        Folder::Bundle {
+            top: "/h/w".into(),
+            branch: String::new(),
+            subdir: String::new(),
+            dirty: false,
+        }
+    );
     let dirty = checkout("/Users/me/w", Some("b"), true);
     let e = plan_folder(cwd, home, Some(&dirty), "/h", false, None).unwrap_err();
     assert!(e.contains("uncommitted changes") && e.contains("--leave-dirty"), "{e}");

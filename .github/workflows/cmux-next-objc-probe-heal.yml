@@ -49,6 +49,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             Packages/macOS/CmuxNext/Sources
             scripts/cmux-next
             /.gitmodules
@@ -72,7 +73,7 @@ jobs:
           fi
 
   probe:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: objc selector probe and table push
     needs: detect
     if: ${{ needs.detect.outputs.needed == 'true' }}
@@ -84,6 +85,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             Packages/macOS/CmuxNext/Sources
             scripts/cmux-next
             /.gitmodules

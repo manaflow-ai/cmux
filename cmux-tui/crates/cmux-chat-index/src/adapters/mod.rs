@@ -2,6 +2,7 @@
 //! `list` + `read`; database stores implement `read_store`.
 
 mod amp;
+mod antigravity;
 mod auggie;
 mod claude;
 mod claude_desktop;
@@ -70,7 +71,8 @@ pub(crate) fn list_files(kind: AdapterKind, root: &Path) -> io::Result<Vec<PathB
         | AdapterKind::KiloCode
         | AdapterKind::Crush
         | AdapterKind::Continue
-        | AdapterKind::Muse => Ok(Vec::new()),
+        | AdapterKind::Muse
+        | AdapterKind::Antigravity => Ok(Vec::new()),
     }
 }
 
@@ -103,7 +105,44 @@ pub(crate) fn read_file(
     path: &Path,
     prev: Option<&FileState>,
 ) -> io::Result<FileRead> {
-    let stamp = FileStamp::of(&fs::metadata(path)?);
+    read_file_with_event(kind, path, prev, false)
+}
+
+/// An explicit file event is authoritative even when the filesystem's timestamp did not
+/// advance. Keep incremental append state, but refold equal-size rewrites past the head print.
+pub(crate) fn read_changed_file(
+    kind: AdapterKind,
+    path: &Path,
+    prev: Option<&FileState>,
+) -> io::Result<FileRead> {
+    read_file_with_event(kind, path, prev, true)
+}
+
+fn read_file_with_event(
+    kind: AdapterKind,
+    path: &Path,
+    prev: Option<&FileState>,
+    changed: bool,
+) -> io::Result<FileRead> {
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() {
+        // No session file remains at this path. Do not open directories, FIFOs, or devices:
+        // an explicit event removes their cached entry without blocking on a special file.
+        return Err(io::Error::new(io::ErrorKind::NotFound, "not a regular session file"));
+    }
+    let stamp = FileStamp::of(&metadata);
+    let changed_prev = if changed {
+        prev.cloned().map(|mut prev| {
+            prev.kept = None;
+            if stamp.size <= prev.stamp.size {
+                prev.head = None;
+            }
+            prev
+        })
+    } else {
+        None
+    };
+    let prev = if changed { changed_prev.as_ref() } else { prev };
     let side = match read_inputs(kind, path) {
         ReadInputs::Unknown => None,
         ReadInputs::File => Some(None),
@@ -154,7 +193,8 @@ fn read_uncached(
         | AdapterKind::KiloCode
         | AdapterKind::Crush
         | AdapterKind::Continue
-        | AdapterKind::Muse => {
+        | AdapterKind::Muse
+        | AdapterKind::Antigravity => {
             Err(io::Error::new(io::ErrorKind::InvalidInput, "a database or index store"))
         }
     }
@@ -175,6 +215,7 @@ pub(crate) fn read_store(kind: AdapterKind, root: &Path) -> io::Result<Option<Ve
         AdapterKind::Crush => crush::read_store(root)?,
         AdapterKind::Continue => continue_dev::read_store(root)?,
         AdapterKind::Muse => muse::read_store(root)?,
+        AdapterKind::Antigravity => antigravity::read_store(root)?,
         _ => return Ok(None),
     };
     Ok(Some(entries))
@@ -260,6 +301,7 @@ pub fn classify_path(kind: AdapterKind, root: &Path, path: &Path) -> PathRole {
         AdapterKind::Continue => continue_dev::classify(&parts),
         AdapterKind::OpenHands => openhands::classify(&parts),
         AdapterKind::Muse => muse::classify(&parts),
+        AdapterKind::Antigravity => antigravity::classify(&parts),
     }
 }
 

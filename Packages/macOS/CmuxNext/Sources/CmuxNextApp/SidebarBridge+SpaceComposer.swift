@@ -39,7 +39,7 @@ final class SpaceComposerController {
     let space: ProfileID
     let previous: ProfileID
     let view = SpaceComposerView()
-    private unowned let services: AppServices
+    private let services: AppServices
     private weak var bridge: SidebarBridge?
     private var observation: Task<Void, Never>?
     /// The browser profiles before New Profile ran: the first one past them becomes the space's.

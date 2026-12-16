@@ -175,8 +175,8 @@ test("a folder row of this Mac draws the project's badge, as the chip does", asy
     { id: root, label: "cmux", repo: { root, top: root, name: "cmux-workspace", branch: "main" } },
     { id: "/projects/site", label: "site" },
   ]);
-  const rows = [...popup().querySelectorAll<HTMLElement>(".acpmux-location-row[title]")];
-  expect(rows.map((row) => row.title)).toEqual([root, "/projects/site"]);
+  const rows = [...popup().querySelectorAll<HTMLElement>(".acpmux-location-row[data-path]")];
+  expect(rows.map((row) => row.dataset.path)).toEqual([root, "/projects/site"]);
   for (const row of rows) {
     expect(row.querySelector(".acpmux-project-badge")).not.toBeNull();
     expect(row.querySelector('[data-icon="folder"]')).toBeNull();

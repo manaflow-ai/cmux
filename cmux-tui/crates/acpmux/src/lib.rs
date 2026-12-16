@@ -61,6 +61,7 @@ pub mod acpmux_mcp_names;
 pub mod adopt;
 pub mod adopt_live;
 pub mod adopt_replay;
+pub mod adopt_subagents;
 pub mod adopt_tools;
 pub mod agent;
 pub mod agent_card;
@@ -76,6 +77,7 @@ pub mod agent_login;
 pub mod agent_sandbox;
 pub mod agent_text;
 pub mod agent_tools;
+pub mod artifact_store;
 mod artifacts_fs;
 pub mod artifacts_sync;
 pub mod attach;
@@ -285,6 +287,7 @@ pub mod spec_exec;
 pub mod stop_note;
 mod subscription_store;
 mod subscriptions;
+pub use subscriptions::openrouter::openrouter_login;
 /// GitHub's MCP server needs the Cloud agent's unix socket (`github_mcp.rs`): elsewhere it is
 /// never offered, and the command says so.
 #[cfg(not(unix))]
@@ -358,6 +361,7 @@ pub mod hub_carrier_pipe_host;
 #[cfg(all(windows, feature = "hub-carrier"))]
 mod hub_carrier_session_windows;
 pub(crate) mod hub_origin;
+pub(crate) mod hub_parts;
 pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
@@ -541,6 +545,9 @@ pub mod routes;
 pub mod rows;
 pub mod rpc;
 // `acpmux run-ask`: run an accepted forum `run` ask here or through the scheduler.
+/// A long-lived child hands over to the build an update installed (RFD 0224).
+#[cfg(unix)]
+pub mod exe_handover;
 pub mod run_ask;
 pub mod run_elsewhere;
 pub mod sccache_env;

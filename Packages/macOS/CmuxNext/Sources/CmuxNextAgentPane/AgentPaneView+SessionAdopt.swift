@@ -95,7 +95,7 @@ extension AgentPaneView {
         if let subagentTone, (0..<5).contains(subagentTone) { detail["subagentTone"] = .number(Double(subagentTone)) }
         if let tail { detail["tail"] = tail }
         if let place {
-            detail["scrollAnchor"] = place.map { .object(["rowId": .string($0.rowId), "offset": .number($0.offset)]) } ?? .null
+            detail["scrollAnchor"] = place.map { .object($0.pageObject) } ?? .null
         }
         return JSONValue.object(detail).compactText
     }
@@ -124,5 +124,14 @@ extension AgentPaneView {
             needsLayout = true
             moved?()
         }
+    }
+}
+
+extension AgentPaneScrollAnchor {
+    /// The place as the page reads it (`chat.scrollAnchor.get`, the adopt event): `seq` only when kept.
+    nonisolated var pageObject: [String: JSONValue] {
+        var object: [String: JSONValue] = ["rowId": .string(rowId), "offset": .number(offset)]
+        if let seq { object["seq"] = .number(Double(seq)) }
+        return object
     }
 }
