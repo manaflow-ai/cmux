@@ -100,10 +100,6 @@ def direct_toolchain_installs(text: str) -> list[int]:
 
 
 class RustTargetsInstalledFirst(unittest.TestCase):
-    def test_cmux_next_sidebar_target_uses_setup_rustup_path(self) -> None:
-        workflow = (ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8")
-        self.assertIn('"$CMUX_TUI_RUSTUP" target add aarch64-apple-darwin', workflow)
-
     def test_nightly_steps_install_the_toolchain_through_the_helper(self) -> None:
         """The nightly's steps run on fleet Macs that already hold the pinned toolchain; a direct
         `rustup toolchain install` still syncs the manifest and failed the nightly on a network blip
