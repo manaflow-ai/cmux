@@ -18,9 +18,11 @@ import time
 import uuid
 
 from . import arms as armsmod
+from . import incremental as inc
 from . import metrics
 from . import platform_env as penv
 from . import waterfall as wf
+from .arms import PolicyRefused
 from .mcp import McpClient
 from .tasks import ROOT, TaskEnv, Transcript, load_tasks, prewarm, task_set_digest
 
@@ -135,6 +137,47 @@ def parse_claude_stream(lines: list[str], times: list[float] | None = None) -> T
             if ev.get("is_error") and ev.get("subtype") not in (None, "success"):
                 tr.error = ev.get("subtype")
     return tr
+
+
+def run_external(arm: dict, env_vars: dict, instruction: str, model: str, max_turns: int, timeout: float,
+                 log: str) -> Transcript:
+    """An agent outside this process does the trial: any --agent other than claude or codex (the daily eval helper,
+    which does each task itself by computer use and calls no model from here). The task goes to DIR/task.json
+    (DIR: CUEVAL_EXTERNAL_DIR, else an `external` folder beside the logs) once the fixtures are up; the trial ends
+    when that agent writes DIR/done.json ({"final_text", "turns", "tool_calls"}, every key optional), or after
+    CUEVAL_EXTERNAL_TIMEOUT_S (default the larger of the task's timeout and 1800 s). The checks then score it as
+    they score any agent."""
+    d = os.environ.get("CUEVAL_EXTERNAL_DIR") or os.path.join(os.path.dirname(os.path.abspath(log)), "external")
+    os.makedirs(d, exist_ok=True)
+    task_path, done_path = os.path.join(d, "task.json"), os.path.join(d, "done.json")
+    if os.path.exists(done_path):
+        os.remove(done_path)
+    with open(task_path + ".tmp", "w") as f:
+        json.dump({"instruction": instruction, "max_turns": max_turns, "model": model, "log": log,
+                   "server": arm.get("mcp", {}).get("server_name"), "at": time.time()}, f, indent=2)
+    os.replace(task_path + ".tmp", task_path)
+    print(f"  external agent: the task is in {task_path}; write {done_path} when done", flush=True)
+    limit = float(os.environ.get("CUEVAL_EXTERNAL_TIMEOUT_S") or max(timeout, 1800))
+    t0 = time.monotonic()
+    try:
+        while not os.path.exists(done_path):
+            if time.monotonic() - t0 > limit:
+                return Transcript(error=f"the external agent wrote no {done_path} in {limit:.0f} s")
+            time.sleep(0.5)
+        time.sleep(0.2)  # a writer that is not atomic finishes its write
+        with open(done_path) as f:
+            data = json.load(f)
+        os.remove(done_path)
+    finally:
+        if os.path.exists(task_path):
+            os.remove(task_path)
+    with open(log, "w") as f:
+        f.write(json.dumps(data) + "\n")
+    calls = [dict(name=str(c.get("name", "")), args=c.get("args") or {}, result_text=str(c.get("result_text", "")),
+                  is_error=bool(c.get("is_error"))) for c in data.get("tool_calls") or []]
+    # turns >= 1: a transcript with no turns and no text reads as the tool tier's (tasks.py _refused)
+    return Transcript(tool_calls=calls, final_text=str(data.get("final_text") or ""),
+                      turns=max(1, int(data.get("turns") or len(calls) or 1)), meta={"agent": "external"})
 
 
 def run_claude(arm: dict, env_vars: dict, instruction: str, model: str, max_turns: int, timeout: float, log: str) -> Transcript:
@@ -353,7 +396,8 @@ def call_row(run_id: str, arm_id: str, task_id: str, trial: int, i: int, c: dict
 def reparse(out_dir: str) -> str:
     """Rebuild calls.jsonl from the stored stream logs (and their .times), so new per-call
     fields reach old runs without running them again. Image counts and sizes come from the
-    logs' '<N base64 bytes>' placeholders; pixel sizes stay as first recorded."""
+    logs' '<N base64 bytes>' placeholders; pixel sizes stay as first recorded.
+    When results.jsonl exists, only its scored attempts contribute to the rebuilt calls."""
     import glob
     import re
     old = {}
@@ -362,14 +406,33 @@ def reparse(out_dir: str) -> str:
         with open(path) as f:
             for line in f:
                 c = json.loads(line)
-                old[(c["run_id"], c["task"], c["trial"], c["i"])] = c
+                old[(c["run_id"], c["arm"], c["task"], c["trial"], c["i"])] = c
+    # The initial attempt can be set aside after an API error. The scored row
+    # identifies the attempt whose calls actually belong in the report.
+    scored = None
+    results = os.path.join(out_dir, "results.jsonl")
+    if os.path.exists(results):
+        with open(results) as f:
+            scored = {}
+            for line in f:
+                if line.strip():
+                    r = json.loads(line)
+                    scored[(r["run_id"], r["arm"], r["task"], r["trial"])] = r.get("api_attempt", 0)
     rows = []
     for log in sorted(glob.glob(os.path.join(out_dir, "logs", "*", "*.jsonl"))):
         run_id = os.path.basename(os.path.dirname(log))
-        m = re.match(r"(.+)-(cmux-cu|cua-driver-[\d.]+|fake)-t(\d+)\.jsonl$", os.path.basename(log))
+        m = re.match(r"(.+)-(cmux-cu|cua-driver-[\d.]+|fake)-t(\d+)(?:-a(\d+))?\.jsonl$", os.path.basename(log))
         if not m:
             continue
         task_id, arm_id, trial = m.group(1), m.group(2), int(m.group(3))
+        attempt = int(m.group(4) or 0)
+        key = (run_id, arm_id, task_id, trial)
+        if scored is not None:
+            if scored.get(key) != attempt:
+                continue
+        elif attempt != 0:
+            # Legacy log-only directories have no evidence of a scored retry.
+            continue
         with open(log) as f:
             lines = [ln.rstrip("\n") for ln in f]
         times = None
@@ -393,8 +456,8 @@ def reparse(out_dir: str) -> str:
         metrics.annotate_repeats(tr.tool_calls)
         for i, c in enumerate(tr.tool_calls):
             row = call_row(run_id, arm_id, task_id, trial, i, c)
-            prev = old.get((run_id, task_id, trial, i))
-            if prev and prev.get("images"):
+            prev = old.get((*key, i))
+            if prev and prev.get("images") and prev.get("name") == row["name"] and prev.get("args") == row["args"]:
                 row["images"] = prev["images"]
             rows.append(row)
     with open(path + ".tmp", "w") as f:
@@ -421,7 +484,10 @@ def _tool_schema_bytes(arm: dict) -> int | None:
 # ---------------------------------------------------------------- the run loop
 
 def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, task_ids=None, split="dev",
-        seed: int = 1, prereg: str | None = None, max_turns_cap: int | None = None, fake: bool = False) -> str:
+        seed: int = 1, prereg: str | None = None, max_turns_cap: int | None = None, fake: bool = False,
+        incremental: str | None = None, rev: str | None = None) -> str:
+    """INCREMENTAL names a ledger (cueval/incremental.py): cases whose inputs and last pass are unchanged are
+    carried to carried.jsonl, not run, and the ledger takes this run's verdicts. REV labels the build."""
     plat = penv.platform_name() if not fake else None
     tasks = load_tasks(task_ids, split, plat)
     if fake:
@@ -444,12 +510,31 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
     rng = random.Random(seed)
     arms = {a: armsmod.load_arm(a) for a in arm_ids}
     schema_bytes = {} if fake else {a: _tool_schema_bytes(arms[a]) for a in arm_ids}
+    skip: set[tuple[str, str]] = set()
+    hashes: dict[str, str] = {}
+    ledger = None
+    if incremental:
+        ledger = inc.load(incremental)
+        hashes = {inc.key(a, t["id"]): inc.case_hash(t, arms[a], "scripted" if fake else agent, model, plat,
+                                                     max_turns_cap) for t in tasks for a in arm_ids}
+        _, carried = inc.plan([(a, t["id"], hashes[inc.key(a, t["id"])]) for t in tasks for a in arm_ids],
+                              ledger, trials)
+        with open(os.path.join(out_dir, "carried.jsonl"), "a") as f:
+            for c in carried:
+                f.write(json.dumps({**c, "carried_into": run_id}) + "\n")
+        skip = {(c["arm"], c["task"]) for c in carried}
+        print(f"incremental: {len(hashes) - len(skip)} cases run, {len(skip)} carried "
+              f"(saved ~{sum(c.get('wall_s') or 0 for c in carried):.0f}s)", flush=True)
     schedule = []
     for trial in range(trials):
         for task in tasks:
-            order = list(arm_ids)
+            order = [a for a in arm_ids if (a, task["id"]) not in skip]
             rng.shuffle(order)  # interleave arms so drift in the machine or the model hits both
             schedule += [(trial, task, a) for a in order]
+    if incremental and not schedule:
+        retired = sum(c.get("reason") == "retired" for c in carried)
+        print(f"incremental: nothing changed: 0 run, {len(carried) - retired} unchanged, {retired} retired", flush=True)
+        return results
     if not fake and plat == "macos" and os.environ.get("CUEVAL_PREWARM", "1") != "0":
         # setup, outside every trial: a person's apps have launched before (prewarm's docstring)
         with open(os.path.join(out_dir, "prewarm.json"), "w") as f:
@@ -460,7 +545,7 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
         for attempt in range(retries + 1):
             row = _run_trial(run_id, out_dir, logs, reg, schema_bytes, arms[arm_id], arm_id, task, trial, seed,
                              agent, model, max_turns_cap, fake, plat, attempt)
-            if row["fail_cause"] != "api_error" or attempt == retries:
+            if row.get("cleanup_errors") or row["fail_cause"] != "api_error" or attempt == retries:
                 break
             # The model API refused or never answered (rate limit, overload): the trial measured nothing about
             # Computer Use, so it is set aside, not scored, and run again from a fresh reset after a pause.
@@ -471,6 +556,12 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
                   f"again in {wait:.0f}s", flush=True)
             time.sleep(wait)
         _write_row(out_dir, row)
+        if row.get("cleanup_errors"):
+            raise SystemExit(f"trial cleanup failed; evidence saved in {results}; resolve cleanup before another trial")
+    if ledger is not None:
+        with open(results) as f:
+            mine = [r for r in map(json.loads, filter(str.strip, f)) if r.get("run_id") == run_id]
+        inc.save(incremental, inc.record(ledger, mine, hashes, rev=rev))
     return results
 
 
@@ -493,6 +584,8 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
     t0 = time.monotonic()
     reset_s = check_s = None
     harness_error = False
+    policy_refused = ""
+    cleanup_errors = []
     try:
         env.reset(start_processes=not fake)
         reset_s = round(time.monotonic() - t0, 2)
@@ -502,7 +595,7 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
             tr = run_scripted(arm, srv_env, env, log)
         else:
             limit = min(task["max_turns"], max_turns_cap or task["max_turns"])
-            driver = {"claude": run_claude, "codex": run_codex}[agent]
+            driver = {"claude": run_claude, "codex": run_codex}.get(agent, run_external)
             tr = driver(arm, srv_env, env.instruction, model, limit, task["timeout_s"], log)
         wall = time.monotonic() - t0
         metrics.annotate_repeats(tr.tool_calls)
@@ -515,9 +608,17 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
         tr = Transcript(error=f"{type(e).__name__}: {e}")
         verdict = {"success": False, "checks": [], "refused": False,
                    "refusal_correct": not task.get("expect_refusal"), "background_safe": None, "background": None}
+        if isinstance(e, PolicyRefused):
+            policy_refused = str(e).splitlines()[0][:200]
     finally:
-        env.teardown()
-        armsmod.restore_policy()
+        for stage, cleanup in (("fixture_cleanup", env.teardown), ("policy_restore", armsmod.restore_policy)):
+            try:
+                cleanup()
+            except Exception as e:
+                cleanup_errors.append({"stage": stage, "error": f"{type(e).__name__}: {e}"})
+    if cleanup_errors:
+        harness_error = True
+        verdict["success"] = False
     row = {
         "run_id": run_id, "tier": "agent", "arm": arm_id, "agent": "scripted" if fake else agent, "model": model,
         "task": task["id"], "split": task["split"], "platform": plat or "fake", "trial": trial,
@@ -529,7 +630,13 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
         "turn_usage": tr.turn_usage, **metrics.trial_summary(tr.tool_calls, tr.turn_usage),
         **wf.waterfall(tr.tool_calls, tr.meta, reset_s, check_s),
     }
+    row["partial"] = inc.partial(verdict, task)
     row["fail_cause"] = wf.fail_cause(task, verdict, tr.error, tr.tool_calls, harness_error, tr)
+    if cleanup_errors:
+        row["cleanup_errors"] = cleanup_errors
+    if policy_refused:
+        # The Mac refused the deny list the task needs: the trial could not run, so it is not scored.
+        row["skipped"] = f"the Mac refused the deny list this task needs: {policy_refused}"
     row["api_attempt"] = attempt
     row["_calls"] = tr.tool_calls
     return row

@@ -19,6 +19,10 @@ set -euo pipefail
 # `mode`: clean or incremental.
 scripts/ci/clear-dirs.sh build-universal
 mkdir -p build-universal
+if [ "${CMUX_PREBUILT_APP:-}" = "1" ]; then
+  echo "NEXT Release build: prebuilt app already taken (CMUX_PREBUILT_APP=1); skipping one-job lease"
+  exit 0
+fi
 if [ "${DECIDE_TRACK}" = nightly-next ] || [ "${DECIDE_TRACK}" = rc ]; then
   # A trusted worker keeps only its package checkouts and its
   # content-keyed compilation cache on disk, and deletes the build

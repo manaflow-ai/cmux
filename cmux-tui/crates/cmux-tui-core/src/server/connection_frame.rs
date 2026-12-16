@@ -381,7 +381,8 @@ fn handle_request_uncounted(
             limit: None,
             after: None,
             since: None,
-            snapshot: None
+            snapshot: None,
+            have: None
         }
     ) && writer.row_shape() == tree_json::RowShape::Full
         && reads_the_built_tree(mux, client)

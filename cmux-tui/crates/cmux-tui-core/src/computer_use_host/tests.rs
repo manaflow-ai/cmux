@@ -241,6 +241,73 @@ fn off_stops_the_worker_and_answers_off() {
     assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 2);
 }
 
+/// Pause the actual launch before its worker receives any configuration.
+struct PausedLaunch {
+    inner: Arc<InProcess>,
+    entered: mpsc::SyncSender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Launcher for PausedLaunch {
+    fn launch(&self, log: &Path) -> Result<WorkerProcess, String> {
+        self.entered.send(()).map_err(|error| error.to_string())?;
+        lock(&self.release)
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|error| error.to_string())?;
+        self.inner.launch(log)
+    }
+}
+
+fn pause_launch(f: &Fixture) -> (mpsc::SyncSender<()>, std::thread::JoinHandle<()>) {
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::sync_channel(1);
+    lock(&f.host.inner.setup).as_mut().unwrap().launcher = Arc::new(PausedLaunch {
+        inner: f.launcher.clone(),
+        entered: entered_tx,
+        release: Mutex::new(release_rx),
+    });
+    let inner = Arc::clone(&f.host.inner);
+    let starting = std::thread::spawn(move || Inner::ensure(&inner));
+    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    (release_tx, starting)
+}
+
+#[test]
+fn a_worker_finishing_launch_after_off_is_never_configured() {
+    let f = fixture("offlaunch", Mode::FullAccess, InProcess::default());
+    let (release, starting) = pause_launch(&f);
+    f.host.set_config(
+        PolicyConfig { mode: Mode::Off, ..PolicyConfig::default() },
+        config::Source::Settings,
+    );
+    release.send(()).unwrap();
+    starting.join().unwrap();
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 1);
+    assert!(lock(&f.host.inner.link).is_none());
+    assert!(!f.dir.join("state").exists(), "the worker opened its state");
+    assert_eq!(f.host.endpoint(Duration::ZERO)["state"], "off");
+    assert_eq!(f.host.status()["state"], "idle");
+}
+
+#[test]
+fn a_worker_finishing_launch_uses_the_current_restricted_policy() {
+    let f = fixture("policylaunch", Mode::FullAccess, InProcess::default());
+    let (release, starting) = pause_launch(&f);
+    f.host.set_config(
+        PolicyConfig { mode: Mode::LookOnly, ..PolicyConfig::default() },
+        config::Source::Settings,
+    );
+    release.send(()).unwrap();
+    starting.join().unwrap();
+
+    let endpoint = f.host.endpoint(ENDPOINT_WAIT);
+    assert_eq!(endpoint["state"], "ready", "{endpoint}");
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 1);
+    let (mut w, mut r) = agent(&endpoint);
+    writeln!(w, "{}", json!({"id": 1, "method": "status"})).unwrap();
+    assert_eq!(recv(&mut r)["result"]["body"]["mode"], "lookOnly");
+}
+
 #[test]
 fn turning_off_during_startup_wakes_endpoint_waiters_with_off() {
     let (entered_tx, entered_rx) = mpsc::sync_channel(1);
@@ -323,6 +390,39 @@ fn questions_go_to_the_app_and_its_answer_back_to_the_worker() {
     let refused = recv(&mut r);
     assert_eq!(refused["result"]["is_error"], true, "{refused}");
     assert!(f.host.pending().is_empty());
+}
+
+#[test]
+fn approval_answer_reports_a_disconnected_control_link() {
+    let host = ComputerUseHost::default();
+    // The generation is still current, but its control input has closed.
+    // Keep the link published to exercise the send failure deterministically.
+    let link = Arc::new(Link {
+        generation: 1,
+        input: Mutex::new(None),
+        started: Instant::now(),
+        secret: String::new(),
+        pid: Mutex::new(None),
+        exited: Mutex::new(false),
+        exit: Condvar::new(),
+        replaced: AtomicBool::new(false),
+    });
+    *lock(&host.inner.link) = Some(link);
+    lock(&host.inner.asks).insert(
+        1,
+        PendingAsk {
+            id: 1,
+            question: json!({}),
+            generation: 1,
+            worker_id: 1,
+            asked: Instant::now(),
+        },
+    );
+
+    let error = host.answer(1, "deny").unwrap_err();
+    assert!(error.contains("disconnected"), "{error}");
+    assert!(host.pending().is_empty());
+    assert!(host.answer(1, "deny").is_err());
 }
 
 #[test]

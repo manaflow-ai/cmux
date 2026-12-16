@@ -100,9 +100,17 @@ public final class TerminalModel {
         didSet { updateCovered() }
     }
     /// Sends one attachment to the Mac and returns its path there (the
-    /// link's `upload` service). Nil until the page has a Mac to send to:
-    /// Send then keeps the attachments and says so.
-    public var uploader: (@MainActor (_ payload: LinkUpload.Payload, _ name: String) async throws -> String)?
+    /// link's `upload` service), reporting the bytes the link took. Nil until the page has a Mac
+    /// to send to: an attachment added then fails at once, and goes when this is set.
+    public var uploader: AttachmentUploads.Uploader? {
+        didSet {
+            uploads.uploader = uploader
+            if uploader != nil { retryUploadsWaitingForAMac() }
+        }
+    }
+    /// The composer's attachments' uploads, started as each is added (ChatGPT's composer): each
+    /// chip draws its own, and Send waits until every one is on the Mac.
+    public let uploads = AttachmentUploads()
     /// The composer shows its `+` menu: on every terminal of a Mac, from the
     /// page's first frame, connected or not (the composer is whole in every
     /// state of the link; a `+` that came with the live session moved the
@@ -129,15 +137,16 @@ public final class TerminalModel {
     public internal(set) var composerPresented = true
     /// Hide Toolbar took the key row and the composer away until the next terminal tap.
     public internal(set) var chromeHidden = false
-    /// Attachments are being sent; the composer waits.
-    public internal(set) var isUploading = false
+    /// Attachments are on their way to the Mac; Send waits for them.
+    public var isUploading: Bool { uploads.isUploading }
+    /// Some attachment is not on the Mac yet (on its way, failed or cancelled): Send waits.
+    public var attachmentsBlockSend: Bool { !attachments.isEmpty && uploads.blocksSend }
     /// Why the last send with attachments failed (said in the page's top toast, ``pageNotice``).
     public internal(set) var attachmentError: String?
     /// The composer's text was not sent (the Mac is unreachable), or keys
     /// typed meanwhile were dropped: said in the page's top toast (``pageNotice``) until the
     /// person sends again or edits (termfix-r13 D5, T-INPUT-17).
     public internal(set) var composerNotice: String?
-    @ObservationIgnored private var uploadTask: Task<Void, Never>?
 
     // Artifacts
     public internal(set) var artifacts: [TerminalArtifact] = []
@@ -514,37 +523,40 @@ public final class TerminalModel {
         }
     }
 
-    /// Opens a web link on the Mac: a cmux browser tab beside the terminal in the workspace
-    /// (the page sets it, like the Mac's Cmd-click); nil when the Mac can't open tabs. Not
-    /// observed: the page sets it while SwiftUI builds it.
+    /// Opens a link in a cmux browser tab beside the terminal in the workspace (the page
+    /// sets it, like the Mac's Cmd-click); nil when the Mac can't open tabs. Not observed:
+    /// the page sets it while SwiftUI builds it.
     @ObservationIgnored public var linkOpener: (@MainActor (URL) -> Void)?
 
     /// Where this terminal's links open (``TerminalLinkRoute``).
     var linkRoute: TerminalLinkRoute { TerminalLinkRoute(opensOnMac: linkOpener != nil) }
 
-    /// Who can reach `url`: the Rust classifier (`link_open_side`) reads its host.
+    /// Who can reach `url`: a file is the Mac's; for an address the Rust classifier
+    /// (`link_open_side`) reads its host.
     func linkReach(_ url: URL) -> TerminalLinkReach {
+        if url.isFileURL { return .macFile }
         switch linkOpenSide(url: url.absoluteString) {
-        case .phone: .phone
-        case .mac: .mac
-        case .notWeb: .notWeb
+        case .phone: return .phone
+        case .mac: return .mac
+        case .notWeb: return .notWeb
         }
     }
 
-    /// The long-press menu's row for the device a tap does not open `url` on.
-    func otherLinkDevice(_ url: URL) -> TerminalLinkAction? {
-        linkRoute.otherDevice(for: linkReach(url))
+    /// The selection's edit menu rows for `url` (``TerminalLinkRoute/menu(for:reach:)``).
+    func linkMenu(_ url: URL) -> [TerminalLinkMenuItem] {
+        linkRoute.menu(for: url, reach: linkReach(url))
     }
 
-    /// Opens a web link the person tapped or picked in the menu, where
-    /// ``TerminalLinkRoute`` says: a public page on this iPhone in a Safari view (Safari's
-    /// passkeys, AutoFill and cookies work there, unlike in a web view or a page streamed
-    /// from the Mac), a page only the Mac reaches in a browser tab on the Mac.
+    /// Opens a link the person tapped or picked in the selection's menu, where
+    /// ``TerminalLinkRoute`` says: Open Link in a cmux browser tab beside the terminal (the
+    /// in-app browser, the Mac's Cmd-click); a tapped public page on this iPhone in a Safari
+    /// view (Safari's passkeys, AutoFill and cookies work there, unlike in a web view or a
+    /// page streamed from the Mac); a tapped page only the Mac reaches in that browser tab.
     public func openLink(_ url: URL, action: TerminalLinkAction = .tap) {
         switch linkRoute.destination(for: url, reach: linkReach(url), action: action) {
         case .phone(let page): if controller?.presentWebPage(page) != true { UIApplication.shared.open(page) }
         case .systemBrowser(let page): UIApplication.shared.open(page)
-        case .mac(let page): linkOpener?(page)
+        case .browserTab(let page): linkOpener?(page)
         case .none: break
         }
     }
@@ -702,6 +714,9 @@ public final class TerminalModel {
         // no Mac daemon goes through the mirror as before.
         let submit = ComposerSubmit(text: composerText, pressReturn: true, fullScreenApp: isTUI)
         let text = composerText
+        #if DEBUG
+        ComposerKeyTrace.sent(text)
+        #endif
         composerSending = true
         let viaDaemon = submit.steps.first == .paste(text)
             && session.sendPasteAndSubmit(text, notSent: { [weak self] in self?.composerSendNotSent(text) })
@@ -847,48 +862,31 @@ public final class TerminalModel {
         composerText = text
     }
 
-    /// The composer's text taken at the Send tap, while its attachments upload: still the draft
-    /// until it went (``draftToKeep``), and the person's again if the upload fails.
-    @ObservationIgnored var textGoingWithUpload: String? {
-        didSet { if oldValue != textGoingWithUpload { onDraftChange?() } }
-    }
-
+    /// Pastes every attachment's path on the Mac (shell-quoted) and the composer's text, as one
+    /// paste. The attachments uploaded as they were added: Send is refused until each is on the
+    /// Mac (the button is disabled meanwhile), so nothing waits after the tap and a key typed
+    /// right after it stays in the composer (pair run V9, #82030).
     private func sendAttachments(pressReturn: Bool) {
-        guard !isUploading else { return }
-        guard let uploader else {
-            attachmentError = "Connect to the Mac to send attachments."
+        guard !uploads.blocksSend else {
+            // retry-prompt-ok: only once an upload was cancelled by the person or failed past the quiet
+            // bound (AttachmentUploads retries by itself until then, and in the background after).
+            attachmentError = uploads.isUploading ? nil : "Retry or remove the attachments that didn't upload."
             return
         }
-        let pending = attachments
-        // The text that goes is the text at the tap, as in a send without attachments: a key
-        // that reaches the composer while the files upload is neither sent with them nor
-        // cleared after them (pair run V9: 79 of 80 keys beside an upload).
-        let text = composerText
-        textGoingWithUpload = text
-        composerText = ""
-        isUploading = true
+        let paths = attachments.compactMap { uploads.path($0.id.uuidString) }
+        guard paths.count == attachments.count else { return }
         attachmentError = nil
-        uploadTask = Task { [weak self] in
-            var paths: [String] = []
-            for attachment in pending {
-                do {
-                    paths.append(try await uploader(try attachment.payload(), attachment.name))
-                } catch {
-                    guard let self else { return }
-                    self.isUploading = false
-                    self.attachmentError = "Couldn't send \(attachment.name): \(Self.message(error))"
-                    // Nothing went: the text is the person's again, ahead of what they typed since.
-                    self.textGoingWithUpload = nil
-                    if !text.isEmpty { self.putBackComposerText(text + self.composerText) }
-                    return
-                }
-            }
-            guard let self else { return }
-            self.isUploading = false
-            let submit = ComposerSubmit(attachmentPaths: paths, text: text, pressReturn: pressReturn)
-            self.controller?.surface.perform(submit)
-            self.textGoingWithUpload = nil
-            self.attachments.removeAll { attachment in pending.contains { $0.id == attachment.id } }
+        let submit = ComposerSubmit(attachmentPaths: paths, text: composerText, pressReturn: pressReturn)
+        controller?.surface.perform(submit)
+        composerText = ""
+        attachments.removeAll()
+        uploads.removeAll()
+    }
+
+    /// Attachments added before the page had a Mac go now that it has one.
+    private func retryUploadsWaitingForAMac() {
+        for attachment in attachments where uploads.phase(attachment.id.uuidString) == .failed(message: uploads.offlineMessage) {
+            uploads.retry(attachment.id.uuidString)
         }
     }
 
@@ -899,7 +897,16 @@ public final class TerminalModel {
 
     func addAttachment(_ attachment: ComposerAttachment) {
         attachments.append(attachment)
+        attachmentError = nil
+        do {
+            uploads.add(id: attachment.id.uuidString, payload: try attachment.payload(), name: attachment.name)
+        } catch {
+            uploads.fail(attachment.id.uuidString, message: Self.message(error))
+        }
     }
+
+    func cancelUpload(_ id: ComposerAttachment.ID) { uploads.cancel(id.uuidString) }
+    func retryUpload(_ id: ComposerAttachment.ID) { uploads.retry(id.uuidString) }
 
     /// A tapped attachment, before sending: every attachment opens full screen, to swipe between.
     func previewAttachment(_ id: ComposerAttachment.ID) {
@@ -909,6 +916,7 @@ public final class TerminalModel {
 
     func removeAttachment(_ id: ComposerAttachment.ID) {
         attachments.removeAll { $0.id == id }
+        uploads.remove(id.uuidString)
         if attachments.isEmpty { attachmentError = nil }
     }
 
@@ -935,13 +943,44 @@ public final class TerminalModel {
         addAttachment(ComposerAttachment(kind: .file, name: "build.log", data: Data(repeating: 0x61, count: 18_432)))
     }
 
-    /// Demo drivers (`ws-terminal-composer` with `CMUX_MOBILE_DEMO_COMPOSER=sending`): attachments
-    /// upload to no Mac, each taking `seconds`, so captures see the send button while it sends.
-    public func demoSlowUploads(seconds: Double) {
-        uploader = { _, name in
-            try await Task.sleep(for: .seconds(seconds))
-            return "/tmp/cmux-demo/\(name)"
+    /// Demo drivers (`ws-terminal-composer` with `CMUX_MOBILE_DEMO_ATTACH`): the plan's attachments,
+    /// added one after another over the demo's throttled link, each uploading as it lands.
+    public func demoAttach(_ plan: DemoUploadPlan) async {
+        uploader = ThrottledUploadLink.uploader(bytesPerSecond: plan.bytesPerSecond, failing: plan.failing)
+        let hues: [UIColor] = [.systemOrange, .systemTeal, .systemPurple, .systemGreen]
+        for index in plan.kinds.indices {
+            let name = plan.name(index)
+            let kind = plan.kinds[index]
+            let thumbnail = UIGraphicsImageRenderer(size: CGSize(width: 168, height: 168)).image { context in
+                (kind == .video ? UIColor.systemIndigo : hues[index % hues.count]).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 168, height: 168))
+                UIColor.white.withAlphaComponent(0.35).setFill()
+                context.cgContext.fillEllipse(in: CGRect(x: 40, y: 40, width: 88, height: 88))
+            }
+            switch kind {
+            case .image:
+                // A photo's real bytes are a few hundred KB: the demo sends `bytes / 4` of PNG-sized data.
+                let data = thumbnail.pngData().map { png in
+                    var data = png
+                    while data.count < plan.bytes / 4 { data.append(png) }
+                    return data
+                }
+                addAttachment(ComposerAttachment(kind: .image, name: name, thumbnail: thumbnail, data: data))
+            case .video:
+                addAttachment(ComposerAttachment(kind: .video, name: name, thumbnail: thumbnail, byteCount: plan.bytes,
+                                                 fileURL: plan.file(name)))
+            case .file:
+                addAttachment(ComposerAttachment(kind: .file, name: name, byteCount: plan.bytes, fileURL: plan.file(name)))
+            }
+            try? await Task.sleep(for: .milliseconds(250))
         }
+    }
+
+    /// Demo drivers (`ws-terminal-composer` with `CMUX_MOBILE_DEMO_COMPOSER=sending`): attachments
+    /// upload over an in-process link that takes `bytesPerSecond` (``ThrottledUploadLink``),
+    /// through the app's own ``LinkUpload``, so captures see real progress on a slow network.
+    public func demoSlowUploads(bytesPerSecond: Int, failing: Set<String> = []) {
+        uploader = ThrottledUploadLink.uploader(bytesPerSecond: bytesPerSecond, failing: failing)
     }
 
     /// Demo drivers (`ws-terminal-reattach`): the session's link changes as a

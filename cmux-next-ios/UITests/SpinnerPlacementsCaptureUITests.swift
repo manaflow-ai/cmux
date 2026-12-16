@@ -246,15 +246,7 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         },
 
         // MARK: Buttons
-        // Buttons.swift:111 (PrimaryCapsule): email sign-in's Continue while the code is sent.
-        Place(id: "button-email-continue", env: signedOut, signedIn: false, settle: 5, hold: 3) { app in
-            steps([
-                { tap(label(app, contains: "Continue with email"), "Continue with email") },
-                { showKeyboard(app, field: app.textFields.firstMatch, "email field") },
-                { app.typeText("someone@example.com"); return nil },
-                { tap(app.buttons["Continue"].firstMatch, "Continue") },
-            ])
-        },
+        // Email sign-in's Continue no longer spins: the code step slides in while the code is sent.
         // EmailSignIn.swift:149, the code being checked.
         Place(id: "email-code-verifying", args: ["-cmux-mobile-email", "someone@example.com", "-cmux-mobile-no-restore"],
               env: signedOut, signedIn: false, settle: 4, hold: 3) { app in

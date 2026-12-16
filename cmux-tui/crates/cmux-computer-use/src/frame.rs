@@ -100,7 +100,7 @@ pub fn downscale(frame: &RawFrame, max_edge: u32) -> (u32, u32, Vec<u8>) {
 }
 
 /// Borrow native-size pixels; allocate only when resizing is required.
-fn downscale_pixels(frame: &RawFrame, max_edge: u32) -> (u32, u32, Cow<'_, [u8]>) {
+pub(crate) fn downscale_pixels(frame: &RawFrame, max_edge: u32) -> (u32, u32, Cow<'_, [u8]>) {
     let (w, h) = (frame.width.max(1), frame.height.max(1));
     let long = w.max(h);
     if long <= max_edge {
@@ -110,12 +110,18 @@ fn downscale_pixels(frame: &RawFrame, max_edge: u32) -> (u32, u32, Cow<'_, [u8]>
     let nw = ((w as f64 * k).round() as u32).max(1);
     let nh = ((h as f64 * k).round() as u32).max(1);
     let mut out = vec![0u8; (nw * nh * 4) as usize];
+    // Every output row uses the same horizontal source intervals.
+    let columns: Vec<(u32, u32)> = (0..nw)
+        .map(|nx| {
+            let sx0 = (nx as u64 * w as u64 / nw as u64) as u32;
+            let sx1 = (((nx + 1) as u64 * w as u64).div_ceil(nw as u64) as u32).min(w).max(sx0 + 1);
+            (sx0, sx1)
+        })
+        .collect();
     for ny in 0..nh {
         let sy0 = (ny as u64 * h as u64 / nh as u64) as u32;
         let sy1 = (((ny + 1) as u64 * h as u64).div_ceil(nh as u64) as u32).min(h).max(sy0 + 1);
-        for nx in 0..nw {
-            let sx0 = (nx as u64 * w as u64 / nw as u64) as u32;
-            let sx1 = (((nx + 1) as u64 * w as u64).div_ceil(nw as u64) as u32).min(w).max(sx0 + 1);
+        for (nx, &(sx0, sx1)) in columns.iter().enumerate() {
             let mut acc = [0u64; 4];
             let mut n = 0u64;
             for sy in sy0..sy1 {
@@ -132,7 +138,7 @@ fn downscale_pixels(frame: &RawFrame, max_edge: u32) -> (u32, u32, Cow<'_, [u8]>
                     n += 1;
                 }
             }
-            let o = ((ny * nw + nx) * 4) as usize;
+            let o = ((ny * nw + nx as u32) * 4) as usize;
             if let Some(px) = out.get_mut(o..o.saturating_add(4)) {
                 for (dst, sum) in px.iter_mut().zip(acc) {
                     *dst = (sum / n.max(1)) as u8;
@@ -272,8 +278,7 @@ fn process_inner(
         points_per_pixel_y,
         origin: frame.origin,
     };
-    let unchanged =
-        previous == Some(digest) && previous_geometry.is_none_or(|old| old == geometry);
+    let unchanged = previous == Some(digest) && previous_geometry.is_none_or(|old| old == geometry);
     let png_base64 = match image {
         ImageOutput::Omit => None,
         ImageOutput::IfChanged if unchanged => None,

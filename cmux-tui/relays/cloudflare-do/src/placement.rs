@@ -133,6 +133,21 @@ pub(crate) fn hint(
     }
 }
 
+/// What a slot object's answer to [`HOME_PATH`] says of the slot's home: `Some(home)` when it
+/// said (`Some(None)`: no home recorded yet), `None` when it could not say, and the router asks
+/// the caller to retry. A deploy rolls out gradually, so for minutes some slot objects still run
+/// the build from before homes, which answers every plain request 426 (upgrade required): such
+/// an object has never recorded a home, so the slot stays on the object it always had (the
+/// placement from before homes) instead of every Register and Connect to it being turned away
+/// until the rollout ends.
+pub(crate) fn home_from_lookup(status: u16, body: &str) -> Option<Option<&'static str>> {
+    match status {
+        200 => Some(region(body.trim())),
+        426 => Some(None),
+        _ => None,
+    }
+}
+
 /// [`hint`] for the edge `request` reached; `None` off Cloudflare (no `cf`).
 pub(crate) fn hint_of(request: &worker::Request) -> Option<&'static str> {
     let cf = request.cf()?;

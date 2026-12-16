@@ -144,6 +144,8 @@ export function SubagentsSection({
   // with the sections under it and the panel's edge (foldMotion.ts).
   const moreFold = useFoldMotion<HTMLUListElement>(more, (list) => heightAbove(list, list.children[SUBAGENTS_SHOWN]));
   const endedFold = useFoldMotion<HTMLDivElement>(endedOpen, () => 0);
+  const { ref: moreFoldRef } = moreFold;
+  const { ref: endedFoldRef } = endedFold;
   const agentLine = (agent: Subagent, depth: number): Line => {
     const status = subagentStatus(agent, waiting, now);
     return {
@@ -225,7 +227,7 @@ export function SubagentsSection({
   return (
     <div className="acpmux-session-info-subagents">
       {runningLines.length > 0 && (
-        <ul ref={moreFold.ref} className="acpmux-summary-list acpmux-session-info-subagents__running">
+        <ul ref={moreFoldRef} className="acpmux-summary-list acpmux-session-info-subagents__running">
           <WindowedRows items={shown} render={line} />
         </ul>
       )}
@@ -251,7 +253,7 @@ export function SubagentsSection({
             {endedCounts(t, endedLines)}
           </SessionInfoFold>
           {endedFold.drawn && (
-            <div ref={endedFold.ref} className="acpmux-session-info-fold-box">
+            <div ref={endedFoldRef} className="acpmux-session-info-fold-box">
               <ul
                 ref={endedEdges}
                 className="acpmux-summary-list acpmux-session-info-scroll acpmux-session-info-subagents__list ui-scroll-edge-fade"

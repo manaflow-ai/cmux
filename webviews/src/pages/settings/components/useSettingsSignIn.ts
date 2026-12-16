@@ -10,7 +10,7 @@
 // has no `_acpmux/account/sign_in` runs the start's terminal sign-in itself inside the same call
 // (`terminal`, while the click still counts as the person's); an older host that answers without a
 // sign-in gets the gesture's own terminal fallback, the one the caller passed with that start.
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useSettingsSelector, useStore } from "../context";
 import type { HarnessesRun } from "../ops";
 import {
@@ -39,7 +39,9 @@ export function useSettingsSignIn(onSignedIn?: () => void): SettingsSignIn {
   const store = useStore();
   const inPlace = useSettingsSelector((state) => Array.isArray(state.accounts?.signInAccounts));
   const signedIn = useRef(onSignedIn);
-  signedIn.current = onSignedIn;
+  useEffect(() => {
+    signedIn.current = onSignedIn;
+  });
   const transport = useMemo<AccountSignInTransport>(
     () => ({
       run: async (params: AccountRunParams) => {
