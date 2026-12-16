@@ -423,7 +423,7 @@ struct ChiefBenchScript: Sendable {
         let mine = rng.below(100) < 34
         if longBodies { return longMessage(seq: seq, mine: mine, rng: &rng, liveAt: liveAt) }
         let raw = mine ? Self.mineText(&rng, seq: seq) : Self.chiefText(&rng, seq: seq)
-        let shown = mine ? ChiefMarkdownBold.Rendered(text: raw, runs: [], links: [], mentions: []) : ChiefMarkdownBold.render(raw)
+        let shown = mine ? ChiefMarkdown.Rendered(text: raw, runs: [], links: [], mentions: []) : ChiefMarkdown.render(raw)
         var message = ConversationMessage(
             id: Self.id(seq), seq: seq, clientMessageID: "seed-\(seq)",
             senderID: mine ? identity.meID : identity.chiefID,
@@ -451,7 +451,7 @@ struct ChiefBenchScript: Sendable {
         )
         if !mine {
             let linked = ConversationMarkdownLinks.extract(raw, mentions: [])
-            let styled = ChiefMarkdownBold.render(linked.text, links: linked.links, mentions: linked.mentions)
+            let styled = ChiefMarkdown.render(linked.text, links: linked.links, mentions: linked.mentions)
             let tabled = ConversationMarkdownTables.extract(styled.text, runs: styled.runs, links: styled.links, mentions: styled.mentions)
             message.text = tabled.text
             message.textRuns = tabled.runs
@@ -498,7 +498,7 @@ struct ChiefBenchScript: Sendable {
     }
 
     func reply(seq: Int, run: Int, words: Int, sentAt: Date) -> ConversationMessage {
-        let shown = ChiefMarkdownBold.render(replyWords(run: run, count: words).joined(separator: " "))
+        let shown = ChiefMarkdown.render(replyWords(run: run, count: words).joined(separator: " "))
         return ConversationMessage(id: Self.id(seq), seq: seq, clientMessageID: "bench-reply-\(run)", senderID: identity.chiefID,
                                    sentAt: sentAt, text: shown.text, textRuns: shown.runs)
     }

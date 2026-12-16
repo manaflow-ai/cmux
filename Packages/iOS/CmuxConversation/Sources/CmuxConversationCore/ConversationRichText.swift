@@ -9,6 +9,10 @@ public struct ConversationTextStyle: OptionSet, Sendable, Hashable, Codable {
     public static let italic = ConversationTextStyle(rawValue: 1 << 1)
     public static let underline = ConversationTextStyle(rawValue: 1 << 2)
     public static let strikethrough = ConversationTextStyle(rawValue: 1 << 3)
+    /// Inline code in an agent's Markdown, drawn monospaced. Display only: not
+    /// in ``all``, so the composer's palette never offers it and the wire never
+    /// carries it (a host derives it from the Markdown it renders).
+    public static let code = ConversationTextStyle(rawValue: 1 << 4)
 
     /// Canonical order, matching the formatting palette and the wire.
     public static let all: [(style: ConversationTextStyle, name: String)] = [
