@@ -111,14 +111,27 @@ function isAlnumChar(text: string, index: number): boolean {
   return ALNUM_CHAR.test(text[index]!);
 }
 
+function maskOf(text: string): number {
+  let mask = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 97 && code <= 122) mask |= 1 << (code - 97);
+    else if (code >= 48 && code <= 57) mask |= 1 << (26 + ((code - 48) % 5));
+    else if (code > 127) mask |= 1 << 31;
+  }
+  return mask >>> 0;
+}
+
 /// How well a query's model words match a name, strongest 0: the whole name of a numbered model
 /// (letters and digits, "fable 5" is "Fable 5"), every word starting a word of the name, every word inside the name,
 /// else 3 (it matched the id or the harness name).
 export function matchStrength(name: string, queryWords: readonly string[]): number {
   const count = queryWords.length;
   if (count === 0) return 0;
-  const { text, wordOffsets, flatName, numbered } = nameParts(name);
-  const { flats, flatQuery } = compiled(queryWords);
+  const { text, wordOffsets, flatName, mask, numbered } = nameParts(name);
+  const { flats, flatQuery, queryMask } = compiled(queryWords);
+  // Fast bitmask reject: if the name lacks any letter/digit required by the query words, it can only be tier 3.
+  if ((mask & queryMask) >>> 0 !== queryMask) return 3;
   // A name with no version that the query spells names its line ("fable"), not one model: its
   // numbered models stay ahead of it.
   if (flatQuery !== "" && flatQuery === flatName && numbered) return 0;
@@ -185,19 +198,22 @@ export function matchStrength(name: string, queryWords: readonly string[]): numb
 }
 
 /// A query's words with only their letters and digits, and those joined: once per query, not per name.
-let lastQuery: { ref?: readonly string[]; key: string; flats: string[]; flatQuery: string } | undefined;
-function compiled(queryWords: readonly string[]): { flats: string[]; flatQuery: string } {
+let lastQuery:
+  | { ref?: readonly string[]; key: string; flats: string[]; flatQuery: string; queryMask: number }
+  | undefined;
+function compiled(queryWords: readonly string[]): { flats: string[]; flatQuery: string; queryMask: number } {
   if (lastQuery?.ref === queryWords) return lastQuery;
   const key = queryWords.join("\u0000");
   if (lastQuery?.key !== key) {
     const flats = queryWords.map((word) => words(word).join(""));
-    lastQuery = { ref: queryWords, key, flats, flatQuery: flats.join("") };
+    const flatQuery = flats.join("");
+    lastQuery = { ref: queryWords, key, flats, flatQuery, queryMask: maskOf(flatQuery) };
   } else lastQuery.ref = queryWords;
   return lastQuery;
 }
 
-/// A name lowercased, its word offsets in `flatName`, `flatName`, and whether it states a version: once per name.
-type NameParts = { text: string; wordOffsets: Uint16Array; flatName: string; numbered: boolean };
+/// A name lowercased, its word offsets in `flatName`, `flatName`, letter/digit bitmask, and whether it states a version: once per name.
+type NameParts = { text: string; wordOffsets: Uint16Array; flatName: string; mask: number; numbered: boolean };
 function nameParts(name: string): NameParts {
   const entry = nameEntry(name);
   if (entry.parts) return entry.parts;
@@ -208,10 +224,12 @@ function nameParts(name: string): NameParts {
     wordOffsets[i] = offset;
     offset += nameWords[i]!.length;
   }
+  const flatName = nameWords.join("");
   const parts: NameParts = {
     text: name.toLowerCase(),
     wordOffsets,
-    flatName: nameWords.join(""),
+    flatName,
+    mask: maskOf(flatName),
     numbered: entry.key.version.length > 0,
   };
   entry.parts = parts;
@@ -233,11 +251,44 @@ function lineOf(key: VersionKey, numbered: ReadonlySet<string>): string {
 
 type RankedItem<T> = { row: T; index: number; name: string; key: VersionKey; strength: number };
 
+const RANK_POS = 2 ** 20;
+const RANK_MAX_V = 2 ** 31;
+
+/** Sorts `members` by descending `VersionKey` then ascending `index`; uses a native Float64Array
+ * sort when every entry has a single bounded non-negative integer version and no snapshot date. */
+function sortMembers<T>(members: RankedItem<T>[]): void {
+  const count = members.length;
+  if (count >= 16 && count < RANK_POS) {
+    let packable = true;
+    for (let i = 0; i < count; i += 1) {
+      const k = members[i]!.key;
+      const v = k.version;
+      if (k.date !== 0 || v.length !== 1 || v[0]! < 0 || v[0]! >= RANK_MAX_V || (v[0]! | 0) !== v[0]!) {
+        packable = false;
+        break;
+      }
+    }
+    if (packable) {
+      const keys = new Float64Array(count);
+      const copy = members.slice();
+      // `members` is in ascending `item.index` order within one strength run, so packing slot `i`
+      // breaks version ties identically to `a.index - b.index` with zero JS comparator callbacks.
+      for (let i = 0; i < count; i += 1) {
+        keys[i] = (RANK_MAX_V - copy[i]!.key.version[0]!) * RANK_POS + i;
+      }
+      keys.sort();
+      for (let i = 0; i < count; i += 1) members[i] = copy[keys[i]! % RANK_POS]!;
+      return;
+    }
+  }
+  members.sort((a, b) => compareVersions(a.key, b.key) || a.index - b.index);
+}
+
 function sortLinePlaces<T>(items: RankedItem<T>[], lines: Map<string, number[]>): void {
   if (lines.size === 1) {
     const places = lines.values().next().value!;
     if (places.length === items.length && items.length >= 2) {
-      items.sort((a, b) => compareVersions(a.key, b.key) || a.index - b.index);
+      sortMembers(items);
       return;
     }
   }
@@ -246,7 +297,7 @@ function sortLinePlaces<T>(items: RankedItem<T>[], lines: Map<string, number[]>)
     if (count < 2) continue;
     const members: RankedItem<T>[] = [];
     for (let i = 0; i < count; i += 1) members.push(items[places[i]!]!);
-    members.sort((a, b) => compareVersions(a.key, b.key) || a.index - b.index);
+    sortMembers(members);
     for (let slot = 0; slot < count; slot += 1) items[places[slot]!] = members[slot]!;
   }
 }
