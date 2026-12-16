@@ -162,7 +162,7 @@ async fn repeated_identical_hook_failures_deduplicate_cleanly() {
     assert_eq!(first.len(), 1, "first occurrence must surface");
     assert!(second.is_empty(), "second identical hook failure must be deduplicated: {second:?}");
     assert!(third.is_empty(), "third identical hook failure must be deduplicated: {third:?}");
-    assert_eq!(t.hook_failures.suppressed_count(), 2);
+    assert_eq!(t.hook_bytes.failures.suppressed_count(), 2);
 
     // Distinct exit code surfaces cleanly.
     let different_exit =

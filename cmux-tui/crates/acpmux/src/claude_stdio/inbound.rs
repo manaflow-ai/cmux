@@ -25,7 +25,7 @@ impl Translator {
             }
             let parent = line.get("parent_tool_use_id").and_then(Value::as_str);
             let sid = self.line_session(parent);
-            let Some(run) = self.hook_failures.accept(&sid, line) else { return Vec::new() };
+            let Some(run) = self.hook_bytes.failures.accept(&sid, line) else { return Vec::new() };
             return vec![Message::notification(
                 method::SESSION_UPDATE,
                 json!({"sessionId": sid, "update": run}),
