@@ -18,11 +18,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
@@ -242,7 +246,7 @@ class Evaluator:
 
 def strip_expr(value) -> str:
     text = str(value).strip()
-    m = re.fullmatch(r"\$\{\{(.*)\}\}", text, re.S)
+    m = gh_expressions.STRIPPED.fullmatch(text)
     return m.group(1) if m else text
 
 
@@ -579,7 +583,7 @@ class RcPreparation(unittest.TestCase):
                     def replace(match):
                         expression = match[1].replace("[matrix.variant]", "." + variant)
                         return Evaluator(context.__getitem__).evaluate(expression)
-                    return re.sub(r"\$\{\{(.*?)\}\}", replace, template)
+                    return gh_expressions.EXPRESSION.sub(replace, template)
 
                 original = render(upload)
                 self.assertEqual(original, f"cmux-nightly-variant-{variant}-{self.PIN}-{attempt}")

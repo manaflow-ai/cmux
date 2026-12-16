@@ -63,6 +63,10 @@
 # answers tools/list from the catalog compiled into it (cmux-computer-use src/tools.rs), so a tool
 # description change at SHA reaches the agent. Calls still run in the Nightly's worker (cmux Helper.app's
 # cmux-screen-sharing links the engine), so an engine behaviour change needs a Nightly that has it.
+# Before the agent tier, the guest runs cueval's no-model tiers (tools: every tool case, the agent cursor
+# on screen among them; multi-agent: leases, waiting and parallel-no-thrash) against the same Nightly,
+# into cueval/tool-tier.jsonl and multi-agent.jsonl. A route that does not answer stops only the agent
+# tier: the no-model tiers still run, and vm.json keeps the route's reason as "blocked" (exit 4).
 set -uo pipefail
 started_at=$(date +%s)
 base_url="" suite=probe reps=3 drivers="cmux-cua,cua-driver-0.38.0" bench=preflight condition=background tasks="" waive=""
@@ -471,23 +475,33 @@ if [[ "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite"
     guest 'sudo -n mkdir -p "/Library/Application Support/ClaudeCode" && sudo -n tee "/Library/Application Support/ClaudeCode/managed-settings.json" >/dev/null' ||
     { finish "could not write the guest's managed Claude Code settings"; exit 4; }
   # One call as the bench makes them (its claude_env(): an allowlist environment, project settings
-  # only), bounded at 150 s. A 529 or an overloaded answer is the route's load, not the guest's.
+  # only), bounded at 150 s. A 529 or an overloaded answer is the route's load, not the guest's. So is
+  # "Your account can't receive replies": the route picks one of its pooled accounts per call, and one
+  # flagged account stopped a cueval run at this probe on 2026-12-16 while four probes a minute apart
+  # all answered OK. Both are retried; only an answer the retries never get stops the run.
   retries=0 answered=0 started=$(date +%s)
   for wait_s in 15 30 60 0; do
     guest_n 'cd /tmp && env -i HOME="$HOME" USER="$USER" LANG=en_US.UTF-8 PATH=/opt/homebrew/bin:/usr/bin:/bin \
       perl -e "\$t=shift; defined(\$p=fork) or die qq(fork \$!); if(!\$p){setpgrp; exec @ARGV or die qq(exec \$ARGV[0]: \$!)} \$SIG{\$_}=sub{kill KILL=>-\$p,\$p; exit 142} for qw(ALRM INT TERM HUP); alarm \$t; waitpid \$p,0; exit(\$?&127 ? 128+(\$?&127) : \$?>>8)" 150 /opt/homebrew/bin/claude -p --model claude-haiku-4-5 --setting-sources project \
       --strict-mcp-config --tools "" --no-session-persistence --max-turns 1 "Reply with the word OK."' >"$out/route-probe.txt" 2>&1
     if grep -qiw ok "$out/route-probe.txt" && ! grep -qiE 'error|529|overloaded' "$out/route-probe.txt"; then answered=1; break; fi
-    grep -qiE '529|overloaded' "$out/route-probe.txt" || break
+    grep -qiE "529|overloaded|account can.t receive replies" "$out/route-probe.txt" || break
     (( wait_s > 0 )) || break
     retries=$(( retries + 1 ))
-    note "the route is overloaded; retry $retries in $wait_s s"
+    note "the route is overloaded or gave a refused account ($(grep -oiE "529|overloaded|account can.t receive replies" "$out/route-probe.txt" | head -1)); retry $retries in $wait_s s"
     sleep "$wait_s"
   done
   setfact route retries "$retries"
   setfact route probe_s "$(( $(date +%s) - started ))"
   setfact route answered "$([[ $answered == 1 ]] && echo true || echo false)"
-  [[ $answered == 1 ]] || { head -c 2000 "$out/route-probe.txt"; finish "the guest's claude -p did not answer through the route (route-probe.txt)"; exit 4; }
+  route_blocked=""
+  if [[ $answered != 1 ]]; then
+    head -c 2000 "$out/route-probe.txt"
+    # cueval's tool and multi-agent tiers call no model: they run anyway, the agent tier does not.
+    [[ "$suite" == cueval ]] || { finish "the guest's claude -p did not answer through the route (route-probe.txt)"; exit 4; }
+    route_blocked="the guest's claude -p did not answer through the route (route-probe.txt); the no-model tiers ran, the agent tier did not"
+    note "the route did not answer: running cueval's no-model tiers only"
+  fi
   note "the guest's Claude Code $cc_version answered through the route"
   if [[ "$suite" == arena && ",$harness," == *,codex:* ]]; then
     # The pinned Codex, its native binaries; its route is given per run on the command line (arena.py).
@@ -525,7 +539,9 @@ arena_budget=$(( started_at + budget_s - 300 - 600 - $(date +%s) ))
 # cueval reads the engine's default deny list from policy.rs (cueval/arms.py default_denied_apps).
 runner="" cueval_paths=()
 if [[ "$suite" == cueval ]]; then
-  eval_args=$(printf ' %q' "trials=$reps" "tasks=$arena_tasks" ${cu_cli:+"cu_cli=$cu_cli"})
+  agent_tier=1
+  [[ -n "${route_blocked:-}" ]] && agent_tier=0
+  eval_args=$(printf ' %q' "trials=$reps" "tasks=$arena_tasks" ${cu_cli:+"cu_cli=$cu_cli"} "agent=$agent_tier")
   runner="CU_EVAL_RUNNER=scripts/measure/cu-driver-eval/cueval-guest.sh "
   cueval_paths=(evals/computer-use cmux-tui/crates/cmux-computer-use/src/policy.rs)
 fi
@@ -614,5 +630,10 @@ if guest_n 'cat ~/cu-eval/artifacts/cu-driver-eval.tgz' >"$out/guest-eval.tgz" 2
 else
   note "the guest wrote no cu-driver-eval.tgz"
   eval_status=4
+fi
+if [[ -n "${route_blocked:-}" ]]; then
+  finish "$route_blocked"
+  [[ -d "$root/artifacts/cu-driver-eval" ]] && cp "$out/vm.json" "$root/artifacts/cu-driver-eval/" && tar -czf "$root/artifacts/cu-driver-eval.tgz" -C "$root/artifacts" cu-driver-eval
+  exit 4
 fi
 exit "$eval_status"
