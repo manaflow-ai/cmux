@@ -44,6 +44,7 @@ public final class DockEmptyView: NSView {
             guard chiefTitle != oldValue else { return }
             chiefButton.title = chiefTitle ?? ""
             chiefButton.isHidden = chiefTitle == nil
+            needsLayout = true
             applyColors()
         }
     }
@@ -56,11 +57,31 @@ public final class DockEmptyView: NSView {
         }
     }
 
+    private var dropHighlight: DropHighlightView?
+
+    /// There is no layout overlay until the first pane arrives.
+    public func showDropTarget(_ visible: Bool) {
+        guard visible else {
+            dropHighlight?.removeFromSuperview()
+            dropHighlight = nil
+            return
+        }
+        if dropHighlight?.frame == bounds { return }
+        let highlight = dropHighlight ?? DropHighlightView()
+        if dropHighlight == nil { addSubview(highlight) }
+        dropHighlight = highlight
+        highlight.frame = bounds
+        let rect = highlight.bounds
+        _ = highlight.show(rect, region: rect, zone: .center, text: "", inset: Metrics.space2,
+                           cornerRadius: Metrics.space4, pointer: CGPoint(x: rect.midX, y: rect.midY), animated: false)
+    }
+
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: LayoutStrings.dockEmptyTitle)
     private let subtitleLabel = NSTextField(wrappingLabelWithString: LayoutStrings.dockEmptyExplainer)
     private let hintLabel = NSTextField(labelWithString: "")
     private lazy var chiefButton = Self.button("", icon: .home, action: #selector(openChief), target: self)
+    private lazy var actionWidth = starts.widthAnchor.constraint(equalToConstant: 220)
     private lazy var starts = NSStackView(views: [chatButton, terminalButton])
     private lazy var chatButton = Self.button(LayoutStrings.dockEmptyNewChat, icon: .agentChat, action: #selector(newChat), target: self)
     private lazy var terminalButton = Self.button(LayoutStrings.dockEmptyNewTerminal, icon: .tabTerminal, action: #selector(newTerminal), target: self)
@@ -90,7 +111,7 @@ public final class DockEmptyView: NSView {
         hintLabel.alignment = .center
         hintLabel.isHidden = true
 
-        starts.orientation = .horizontal // side by side; stacked in a dock too narrow for both (`layout`)
+        starts.orientation = .horizontal
         starts.spacing = Metrics.space5
         starts.alignment = .centerY
         starts.distribution = .fillEqually
@@ -133,8 +154,16 @@ public final class DockEmptyView: NSView {
     override public func layout() {
         let width = min(280, max(0, bounds.width - 2 * Metrics.space6))
         if subtitleLabel.preferredMaxLayoutWidth != width { subtitleLabel.preferredMaxLayoutWidth = width }
-        let side: NSUserInterfaceLayoutOrientation = bounds.width < 2 * 128 + Metrics.space5 + 2 * Metrics.space6 ? .vertical : .horizontal
-        if starts.orientation != side { starts.orientation = side }
+        let stacked = chiefTitle != nil || width < 2 * 128 + Metrics.space5
+        let side: NSUserInterfaceLayoutOrientation = stacked ? .vertical : .horizontal
+        if starts.orientation != side {
+            starts.orientation = side
+            starts.alignment = stacked ? .width : .centerY
+            starts.spacing = stacked ? Metrics.space4 : Metrics.space5
+        }
+        actionWidth.constant = max(128, min(220, width))
+        actionWidth.isActive = stacked
+        if dropHighlight != nil { showDropTarget(true) }
         super.layout()
     }
 

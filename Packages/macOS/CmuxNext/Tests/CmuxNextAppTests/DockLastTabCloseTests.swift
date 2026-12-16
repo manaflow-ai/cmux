@@ -83,6 +83,8 @@ struct DockLastTabCloseTests {
             page.frame.size.width = width
             page.layoutSubtreeIfNeeded()
             #expect(!chief.isHidden && chief.bounds.width > 0 && chief.bounds.width <= width)
+            #expect(chat.bounds.width == terminal.bounds.width && terminal.bounds.width == chief.bounds.width)
+            #expect(page.convert(chat.bounds, from: chat).minX == page.convert(chief.bounds, from: chief).minX)
             #expect(!page.convert(chief.bounds, from: chief).intersects(page.convert(terminal.bounds, from: terminal)))
         }
         chief.performClick(nil)
