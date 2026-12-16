@@ -753,8 +753,8 @@ jobs:
         timeout-minutes: 8
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: &release-presign-name release-presign-${{ matrix.variant }}-${{ github.run_id }}-1
-          path: &release-presign-dir ${{ runner.temp }}/release-presign-ckpt-${{ matrix.variant }}-${{ github.run_attempt }}
+          name: release-presign-${{ matrix.variant }}-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/release-presign-ckpt-${{ matrix.variant }}-${{ github.run_attempt }}
 
       - name: Restore pre-sign unsigned release checkpoint
         id: presign-checkpoint
@@ -764,7 +764,7 @@ jobs:
           steps.guard_release_assets.outputs.skip_all != 'true' &&
           github.repository == 'manaflow-ai/cmux'
         timeout-minutes: 8
-        env: &release-presign-env
+        env:
           CHECKPOINT_KEY: ${{ secrets.RELEASE_DMG_CHECKPOINT_KEY || secrets.NIGHTLY_DMG_CHECKPOINT_KEY }}
           RESUME_FROM: ${{ inputs.resume_from || 'auto' }}
           RELEASE_TAG: ${{ inputs.prepare_tag || github.ref_name }}
