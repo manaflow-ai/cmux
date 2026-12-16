@@ -72,6 +72,23 @@ l5.launch = launch
 
 _quit_app = q.quit_app
 _attribution: dict = {}
+_before_quit: dict[int, str] = {}  # pid -> "ppid pgid command" of the run's processes just before the force quit
+LOG_FILE_MAX = 20 * 1024 * 1024
+LOG_TOTAL_MAX = 120 * 1024 * 1024
+
+
+def process_rows(pids) -> dict[int, str]:
+    """pid -> "ppid pgid command" of each of PIDS still running (one ps call)."""
+    if not pids:
+        return {}
+    done = subprocess.run(["ps", "-o", "pid=,ppid=,pgid=,comm=", "-p", ",".join(map(str, pids))],
+                          capture_output=True, text=True, timeout=10)
+    rows = {}
+    for line in done.stdout.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) == 4 and parts[0].isdigit():
+            rows[int(parts[0])] = f"{parts[1]} {parts[2]} {os.path.basename(parts[3])}"
+    return rows
 
 
 def quit_app(app, path: str):
@@ -79,6 +96,8 @@ def quit_app(app, path: str):
         return _quit_app(app, path)
     pid = app.process.pid
     pids = [p for p in smoke.own_pids(app.root) if p != pid]
+    _before_quit.clear()
+    _before_quit.update(process_rows(pids))
     owners = {p: responsible_for(p) for p in pids}
     own = responsible_for(pid)
     _attribution.clear()
@@ -93,7 +112,12 @@ def quit_app(app, path: str):
     if "sent" not in done.stdout:
         return f"the force quit was not sent: {(done.stdout + done.stderr).strip()[:200]}", None
     why, _ = _quit_app(app, path)  # an unknown path only waits for the app's end (QuitFailed past 20 s)
-    return why, round((time.monotonic() - asked) * 1000)
+    quit_ms = round((time.monotonic() - asked) * 1000)
+    # Which of the run's processes the force quit itself ended: gone 1 s after the app was.
+    time.sleep(1)  # sleep-ok: macOS signals the app's responsible processes as the app ends
+    alive_now = process_rows(list(_before_quit))
+    _attribution["ended_by_quit"] = [f"{p} {row}" for p, row in _before_quit.items() if p not in alive_now]
+    return why, quit_ms
 
 
 q.quit_app = quit_app
@@ -178,10 +202,39 @@ def round_(self, path: str, state: str, update_bundle, staged=None) -> dict:
             else:
                 row["video"] = f"none: {recorder.note}"
     row.update(_attribution)
+    # The run's processes of before the quit that ended later, by the round's end: the reopen's doing.
+    still = process_rows(list(_before_quit))
+    by_quit = {r.split(" ", 1)[0] for r in row.get("ended_by_quit") or []}
+    row["ended_after_quit"] = [f"{p} {r}" for p, r in _before_quit.items() if p not in still and str(p) not in by_quit]
+    row["logs"] = keep_logs(Path(self.root), self.out / f"logs-{path}-{state}-{row.get('round')}")
+    print("FQH-PROCS " + q.json.dumps({k: row.get(k) for k in (
+        "path", "state", "round", "agent_pid_before", "ended_by_quit", "ended_after_quit", "logs")}, default=str), flush=True)
     print("FQH-ROUND " + q.json.dumps({k: row.get(k) for k in (
         "path", "state", "not_run", "quit_ms", "app_responsible_for_itself", "responsible_to_app",
         "responsible_unknown", "agent_pid_before", "agent_alive_while_quit", "agent_alive_after", "video", "failures")}, default=str), flush=True)
     return row
+
+
+def keep_logs(root: Path, dest: Path) -> int:
+    """Copies of the round home's log files (acpmux's daemon and host logs among them) into DEST; how many."""
+    kept = total = 0
+    for path in sorted(root.rglob("*")):
+        try:
+            if not path.is_file() or path.is_symlink() or ".log" not in path.name:
+                continue
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if size > LOG_FILE_MAX or total + size > LOG_TOTAL_MAX:
+            continue
+        target = dest / path.relative_to(root)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copyfile(path, target)
+        except OSError:
+            continue
+        kept, total = kept + 1, total + size
+    return kept
 
 
 q.Gamut.record_start = record_start
