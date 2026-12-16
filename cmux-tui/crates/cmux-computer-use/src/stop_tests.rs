@@ -199,6 +199,9 @@ fn session_grant_is_scoped_and_revocation_requires_fresh_approval() {
     assert!(!first.is_error, "{:?}", first.body);
     assert_eq!(d.events().len(), 1);
 
+    // s1 now leases the window, and a lease refuses s2 before approval is
+    // asked; this test is about grants, so the lease ends first.
+    e.leases().release_session("s1");
     let peer = e.call(&ctx("s2", "b"), "click", &args);
     assert_eq!(peer.code.as_deref(), Some("approval_unavailable"));
     assert_eq!(d.events().len(), 1);
