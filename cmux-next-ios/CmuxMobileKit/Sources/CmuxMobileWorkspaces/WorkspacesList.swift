@@ -1337,7 +1337,7 @@ public struct WorkspacesList: View {
         }
         .buttonStyle(.cmuxPressFill)
         .disabled(fold.isForcedOpen || (fold.reason != .offline && reconnect == nil))
-        .accessibilityValue(fold.reason == .offline && !fold.isForcedOpen ? (isOpen ? "Expanded" : "Collapsed") : "")
+        .accessibilityValue(fold.reason == .offline && !fold.isForcedOpen ? (isOpen ? ComposeText.expanded : ComposeText.collapsed) : "")
         .background { FrameProbe(id: "fold.\(fold.mac.id)") { rowFrames.rows["fold.\(fold.mac.id)"] = WeakProbe(view: $0) } }
         .accessibilityIdentifier("workspaces.fold.\(fold.mac.id)")
     }

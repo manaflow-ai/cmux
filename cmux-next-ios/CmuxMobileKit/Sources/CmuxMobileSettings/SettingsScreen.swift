@@ -668,7 +668,7 @@ struct SettingsDisclosureStyle: DisclosureGroupStyle {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityValue(Text(configuration.isExpanded ? "Expanded" : "Collapsed"))
+            .accessibilityValue(configuration.isExpanded ? Text("Expanded", bundle: .module) : Text("Collapsed", bundle: .module))
             if configuration.isExpanded {
                 // Under the title, on the page's text column.
                 VStack(alignment: .leading, spacing: 10) {

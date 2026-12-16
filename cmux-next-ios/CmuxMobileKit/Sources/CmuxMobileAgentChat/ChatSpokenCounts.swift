@@ -18,6 +18,13 @@ enum ChatSpokenCounts {
             : String(localized: "mobile.agentChat.ax.editedFile", defaultValue: "Edited \(name), \(counts). Open diff", bundle: .module)
     }
 
+    /// A disclosure row's VoiceOver value: "Expanded" or "Collapsed".
+    static func disclosure(open: Bool) -> String {
+        open
+            ? String(localized: "mobile.agentChat.ax.expanded", defaultValue: "Expanded", bundle: .module)
+            : String(localized: "mobile.agentChat.ax.collapsed", defaultValue: "Collapsed", bundle: .module)
+    }
+
     /// The edited-files card's header: "3 files changed, 40 additions, 2 deletions. Review".
     static func review(_ title: String, additions: Int, deletions: Int) -> String {
         let counts = counts(additions: additions, deletions: deletions)

@@ -76,7 +76,7 @@ struct ChiefContextRow: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressLine)
-                .accessibilityValue(open ? "Expanded" : "Collapsed")
+                .accessibilityValue(ChatSpokenCounts.disclosure(open: open))
                 Button {
                     UIPasteboard.general.string = context
                     // The glyph morphs to a checkmark and back, as the answer's copy does.

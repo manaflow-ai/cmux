@@ -32,6 +32,9 @@ BARE = (
     # An English plural built in code (`\(n == 1 ? "file" : "files")`): no catalog can translate it, and
     # other languages' plural forms are not one/other. Use a plural catalog entry ("%lld files changed").
     re.compile(r'== 1 \? "[A-Za-z ]+" : "[A-Za-z ]+"'),
+    # A VoiceOver value picked between two English words (`open ? "Expanded" : "Collapsed"`): a String,
+    # never looked up, so a German phone heard "Collapsed" on every "Worked for" fold.
+    re.compile(r'\.accessibilityValue\([^)\n]*\? "[A-Z][A-Za-z ]*" : "[A-Z][A-Za-z ]*"'),
 )
 
 # Dialog, field, page and empty-state titles: a literal is a LocalizedStringKey looked up in Bundle.main, so a
@@ -120,6 +123,8 @@ def test_patterns() -> None:
     assert bare_lookups('view.accessibilityLabel = "Bar trace"') == []
     assert bare_lookups('mark.accessibilityLabel = "short \\(n)"') == []
     assert bare_lookups('Text("\\(n) \\(n == 1 ? "file" : "files") changed")') != []
+    assert bare_lookups('.accessibilityValue(line.empty ? "" : (line.open ? "Expanded" : "Collapsed"))') != []
+    assert bare_lookups('.accessibilityValue(ChatSpokenCounts.disclosure(open: line.open))') == []
     assert bare_lookups('Text("\\(n) files changed", bundle: .module)') == []
     assert bare_lookups('.alert("Rename Workspace", isPresented: $x)') == ['.alert("Rename Workspace"']
     assert bare_lookups('.navigationTitle("Panes")') == ['.navigationTitle("Panes"']
