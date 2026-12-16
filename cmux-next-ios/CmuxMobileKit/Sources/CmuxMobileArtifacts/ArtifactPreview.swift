@@ -166,6 +166,8 @@ public struct ArtifactPreview: View {
             // A load replaced by another (a new artifact, a retry) is cancelled: after each
             // wait it writes nothing, so it never overwrites the newer preview.
             do {
+                // A video's start is timed from here, so one read whole first counts its read.
+                if artifact.kind == .video { StreamingVideo.markOpen() }
                 let loaded = try await source.load(artifact)
                 guard !Task.isCancelled else { return }
                 if case .image(let data) = loaded {
@@ -427,6 +429,11 @@ struct AutoplayVideo: View {
     var body: some View {
         VideoPlayer(player: player)
             .background(.black)
+            #if DEBUG
+            .overlay(alignment: .top) {
+                if StreamingVideoHUD.isEnabled, let player { VideoHUDView(player: player, url: url).padding(.top, 8) }
+            }
+            #endif
             .onAppear {
                 // Every video plays through CmuxStreamingVideo: a large one streams as it plays.
                 let player = StreamingVideo.player(for: url)
@@ -436,6 +443,22 @@ struct AutoplayVideo: View {
             .onDisappear { player?.pause() }
     }
 }
+
+#if DEBUG
+/// The streaming runs' HUD over the preview's player (``StreamingVideoHUD``).
+private struct VideoHUDView: UIViewRepresentable {
+    let player: AVPlayer
+    let url: URL
+
+    func makeUIView(context: Context) -> StreamingVideoHUD {
+        let hud = StreamingVideoHUD()
+        hud.attach(player, url: url)
+        return hud
+    }
+
+    func updateUIView(_ view: StreamingVideoHUD, context: Context) {}
+}
+#endif
 
 /// PDFKit with continuous vertical pages.
 struct PDFPreview: UIViewRepresentable {

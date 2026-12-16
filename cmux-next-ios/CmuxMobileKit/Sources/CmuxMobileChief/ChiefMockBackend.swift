@@ -630,7 +630,17 @@ struct ChiefMockScript {
         let path = "/tmp/cmux-record/sidebar-fix.mp4"
         var movies: [String: ChiefMacMovie] = [:]
         #if os(iOS)
-        if reads, let url = try? await MockArtifactSource.recordingURL(), let movie = await ChiefMacMovie.read(url) {
+        if reads, StreamingVideoDemo.isEnabled, let url = try? await StreamingVideoDemoFiles.largeRecordingURL() {
+            // The streaming runs: the 30 MB recording over the demo link, streamed when the policy streams it.
+            let source = StreamingVideoDemo.ThrottledFileSource(url: url)
+            if StreamingVideoPolicy.streams(byteCount: source.byteCount) {
+                let stream = StreamingVideo.register(source, chunkBytes: 1 << 20)
+                let head = (try? await source.read(offset: 0, length: 12)) ?? Data()
+                movies[path] = await ChiefMacMovie.streamed(stream, byteCount: source.byteCount, head: head)
+            } else if (try? await StreamingVideoDemo.wholeRead(byteCount: source.byteCount)) != nil {
+                movies[path] = await ChiefMacMovie.read(url)
+            }
+        } else if reads, let url = try? await MockArtifactSource.recordingURL(), let movie = await ChiefMacMovie.read(url) {
             movies[path] = movie
         }
         #endif

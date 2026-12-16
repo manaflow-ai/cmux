@@ -290,6 +290,19 @@ extension UIViewController {
         let player = AVPlayerViewController()
         player.player = StreamingVideo.player(for: url)
         player.view.accessibilityIdentifier = "conversation.video.player"
+        #if DEBUG
+        if StreamingVideoHUD.isEnabled, let overlay = player.contentOverlayView, let playing = player.player {
+            let hud = StreamingVideoHUD()
+            hud.attach(playing, url: url)
+            hud.translatesAutoresizingMaskIntoConstraints = false
+            overlay.addSubview(hud)
+            NSLayoutConstraint.activate([
+                hud.leadingAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+                hud.trailingAnchor.constraint(lessThanOrEqualTo: overlay.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+                hud.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor, constant: 56),
+            ])
+        }
+        #endif
         present(player, animated: true) { player.player?.play() }
     }
 }

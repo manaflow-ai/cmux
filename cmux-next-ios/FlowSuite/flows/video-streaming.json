@@ -1,0 +1,36 @@
+{
+  "id": "video-streaming",
+  "title": "A video over 4 MiB plays as it arrives instead of after its last byte (Chief's received videos, Chief's Mac recordings, Files and Links and agent chat previews, their thumbnails): one shared path (CmuxStreamingVideo) answers the native player's byte-range reads from the Mac over `conversation-attachment-read` or `file-preview` ranges, its scrubber's lighter bar shows the bytes that came, a seek reads the part it lands in, a link that drops is waited for, a file changed on the Mac or a Mac gone for good says it can't play, and a small video still reads whole",
+  "source": [
+    "aziz:2026-12-15-video-streaming"
+  ],
+  "kit": [
+    "CmuxMobileAgentChatTests/StreamingVideoCacheTests",
+    "CmuxMobileAgentChatTests/ByteRangesTests",
+    "CmuxMobileAgentChatTests/StreamingVideoRegistryTests",
+    "CmuxMobileAgentChatTests/StreamingVideoBufferTests",
+    "CmuxMobileAgentChatTests/StreamingVideoPolicyTests",
+    "CmuxMobileAgentChatTests/LinkFileVideoStreamTests"
+  ],
+  "ui": [
+    "VideoStreamingUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxStreamingVideo/**",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationVideoStreaming.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationPhotoViewer.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationVideoViews.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Apps.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationVideo.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/LinkFileVideoStream.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/LinkFileArtifactSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/ArtifactPreview.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/ArtifactThumbnail.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/StreamingVideoDemoFiles.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefDaemonBackend.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefLocalVideo.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefMockBackend.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/file_range.rs",
+    "cmux-next-ios/UITests/VideoStreamingUITests.swift"
+  ]
+}

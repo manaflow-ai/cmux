@@ -144,6 +144,8 @@ public enum StreamingVideo {
 enum StartTiming {
     private static var observations: [ObjectIdentifier: NSKeyValueObservation] = [:]
     static var open: ContinuousClock.Instant?
+    /// Each player's tap-to-first-frame time, once it played (the DEBUG HUD reads it).
+    static var firstFrameMs: [ObjectIdentifier: Int] = [:]
 
     /// The last tap's instant if it was recent (else now), used once.
     static func takeOpen() -> ContinuousClock.Instant {
@@ -154,12 +156,16 @@ enum StartTiming {
 
     static func watch(_ player: AVPlayer, mode: String, openedAt: ContinuousClock.Instant) {
         let key = ObjectIdentifier(player)
-        observations[key] = player.observe(\.timeControlStatus, options: [.new]) { player, _ in
+        // KVO may call from any thread: the handler is nonisolated and hops to the main actor.
+        observations[key] = player.observe(\.timeControlStatus, options: [.new]) { @Sendable player, _ in
             guard player.timeControlStatus == .playing else { return }
             let elapsed = ContinuousClock.now - openedAt
             let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
             StreamingVideo.log.info("video.first_frame mode=\(mode, privacy: .public) ms=\(ms, privacy: .public)")
-            Task { @MainActor in observations[key] = nil }
+            Task { @MainActor in
+                observations[key] = nil
+                firstFrameMs[key] = ms
+            }
         }
     }
 }

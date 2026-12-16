@@ -45,6 +45,9 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
     /// The scrubber's track: the part that has arrived drawn lighter (a streamed video's bytes as they come).
     private let bufferedTrack = ConversationBufferedTrack()
     private var statusObservation: NSKeyValueObservation?
+    #if DEBUG
+    private var hud: StreamingVideoHUD?
+    #endif
     private let elapsedLabel = UILabel()
     private let remainingLabel = UILabel()
     private var timeObserver: Any?
@@ -225,7 +228,7 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         let player = StreamingVideo.player(for: videoURL)
         player.actionAtItemEnd = .pause
         // A stream that cannot go on (the Mac went away past the wait, the file changed) says so.
-        statusObservation = player.currentItem?.observe(\.status, options: [.new]) { [weak self] item, _ in
+        statusObservation = player.currentItem?.observe(\.status, options: [.new]) { @Sendable [weak self] item, _ in
             guard item.status == .failed else { return }
             Task { @MainActor in self?.videoFailed() }
         }
@@ -282,6 +285,14 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         scrubberBar.addSubview(scrubber)
         view.addSubview(scrubberBar)
         NotificationCenter.default.addObserver(self, selector: #selector(playedToEnd), name: .AVPlayerItemDidPlayToEndTime, object: player.currentItem)
+        #if DEBUG
+        if StreamingVideoHUD.isEnabled {
+            let hud = StreamingVideoHUD()
+            hud.attach(player, url: videoURL)
+            view.addSubview(hud)
+            self.hud = hud
+        }
+        #endif
         refreshTransport()
     }
 
@@ -388,6 +399,12 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         remainingLabel.frame = CGRect(x: bar.width - 16 - 58, y: 0, width: 58, height: bar.height)
         scrubber.frame = CGRect(x: elapsedLabel.frame.maxX + 6, y: 0, width: max(0, remainingLabel.frame.minX - 6 - elapsedLabel.frame.maxX - 6), height: bar.height)
         bufferedTrack.frame = scrubber.convert(scrubber.trackRect(forBounds: scrubber.bounds), to: scrubberBar)
+        #if DEBUG
+        if let hud {
+            let size = hud.sizeThatFits(CGSize(width: view.bounds.width - 32, height: 80))
+            hud.frame = CGRect(x: 16, y: scrubberBar.frame.minY - size.height - 12, width: min(size.width, view.bounds.width - 32), height: size.height)
+        }
+        #endif
     }
 
     private func videoFailed() {

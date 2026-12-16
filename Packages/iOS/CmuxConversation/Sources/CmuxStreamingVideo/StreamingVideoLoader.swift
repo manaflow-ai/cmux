@@ -35,6 +35,7 @@ final class StreamingVideoLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
         let end: Int64 = dataRequest.requestsAllDataToEndOfResource
             ? source.byteCount
             : min(source.byteCount, dataRequest.requestedOffset + Int64(dataRequest.requestedLength))
+        StreamingVideo.log.info("video.range start=\(start, privacy: .public) end=\(end, privacy: .public) to_end=\(dataRequest.requestsAllDataToEndOfResource, privacy: .public)")
         let request = LoadingRequest(loadingRequest)
         let key = ObjectIdentifier(loadingRequest)
         // Held while the task is made, so its end (``forget``) never runs before it is recorded.
