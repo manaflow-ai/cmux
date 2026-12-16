@@ -7935,6 +7935,8 @@ jobs:
     outputs:
       app: ${{ steps.graft.outputs.app }}
       scripts_sha256: ${{ steps.scripts-pack.outputs.sha256 }}
+      grafted_id: ${{ steps.upload-grafted.outputs.artifact-id }}
+      grafted_digest: ${{ steps.upload-grafted.outputs.artifact-digest }}
     env: &live-code-variant-env
       CMUX_CI_XCODE_APP: *xcode-26
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: *required-sdk-major
@@ -7972,6 +7974,7 @@ jobs:
       - *signer-scripts-pack
       - *signer-scripts-upload
       - name: Upload the grafted variant
+        id: upload-grafted
         uses: *a-upload
         with:
           name: live-code-variant-unsigned-${{ env.BUILD }}
@@ -7997,6 +8000,7 @@ jobs:
     timeout-minutes: ${{ 160 }}
     permissions:
       contents: read
+      actions: read # the grafted variant's artifact ZIP, over parallel range requests
     outputs:
       signed: ${{ steps.signed-up.outcome == 'success' }}
     env: *live-code-variant-env
@@ -8009,8 +8013,21 @@ jobs:
           path: ${{ runner.temp }}/nightly-scripts
       - *admit-signer-scripts
       - *nightly-step-dup-8
+      # One actions/download-artifact stream read the ~550 MB variant at under 0.4 MB/s on a signing Mac, so the
+      # 8 and 15 min attempts both timed out; 16 range requests read the same digest-pinned ZIP.
+      - name: Download the grafted variant (parallel ranges)
+        id: grafted-parallel
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_PRODUCT_KIND: live-code-variant
+          ARTIFACT_ID: ${{ needs.prepare-live-code-variant.outputs.grafted_id }}
+          ARTIFACT_PROVIDER_DIGEST: ${{ needs.prepare-live-code-variant.outputs.grafted_digest }}
+        run: python3 scripts/ci/parallel_artifact_download.py
       - name: Download the grafted variant
         id: grafted-download
+        if: steps.grafted-parallel.outputs.hit != 'true'
         continue-on-error: true
         timeout-minutes: 8
         uses: *a-download
