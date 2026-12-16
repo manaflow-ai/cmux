@@ -2181,6 +2181,32 @@ test("An installed coding agent signs in from Connect providers", async () => {
   expect(ops(page.provider, "cmux.settings.harnesses.run")).toContainEqual({ action: "signIn", id: "kiro" });
 });
 
+test("Muse Code's own sign-in is its own stack with the account name, and leaves Connect providers", async () => {
+  const models = structuredClone(mockModels.empty);
+  models.personal.connections.push({
+    id: "muse-native-login",
+    kind: "native-login",
+    // The daemon sends Muse with provider "openai": it must not land in the Codex stack.
+    provider: "openai",
+    families: ["muse"],
+    label: "Ada Lovelace",
+    email: null,
+    plan: null,
+    signedIn: true,
+    enabled: true,
+    defaultFor: [],
+    servesCloud: false,
+  });
+  const rendered = await render(models);
+  await settle();
+  const stack = card(rendered).querySelector<HTMLElement>('[data-models-stack="muse"]')!;
+  expect(stack.querySelector(".models-stack-parent")?.textContent).toContain("Muse Code");
+  expect(stack.textContent).toContain("Ada Lovelace");
+  expect(card(rendered).querySelector('[data-models-stack="codex"]')).toBeNull();
+  await click(add());
+  expect(agentChoices()).not.toContain("muse");
+});
+
 test("Cloud connections do not request local picker harnesses", async () => {
   const rendered = await render(mockModels.macOnly, "/settings/cloud");
   expect(card(rendered).querySelector("[data-model-harness]")).toBeNull();
