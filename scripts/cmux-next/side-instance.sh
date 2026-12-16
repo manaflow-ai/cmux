@@ -76,6 +76,19 @@
 #   side-instance.sh cli-env NAME   only those CLI exports and unsets (eval "$(... cli-env NAME)")
 #   side-instance.sh cli NAME -- ARGS...
 #                                   run the copy's bundled `cmux` with that environment
+#   side-instance.sh windows NAME [--json]
+#                                   every window the copy has (debug.window_list): id, kind, visible, size, title; sheets,
+#                                   Settings, the palette and popovers included (Computer Use lists only the main window)
+#   side-instance.sh shot NAME --out F.png [--title T | --kind K | --id N] [--all]
+#                                   the app draws one of its own windows into F.png (debug.window_snapshot: webviews and
+#                                   sheets included, no Screen Recording grant, parked copies too). No selector: the key
+#                                   window, with a sheet or card over it winning. --all: OUT-<id>.png for every match
+#   side-instance.sh open-settings NAME [--setting KEY] [--out F.png]
+#                                   open Settings (at the pane that holds KEY, e.g. tabs.newTabTemplate) through the
+#                                   `openSettings` action, not Cmd-comma, which Computer Use blocks; with --out, then
+#                                   wait for the window and shot it
+#   side-instance.sh open-palette NAME [--out F.png]
+#                                   the same for the command palette (`commandPalette` action)
 #   side-instance.sh agents-ready NAME [--timeout S]
 #                                   fail fast unless the copy's bundled CLI, under cli-env, reaches the copy's acpmux: the
 #                                   app answers `agent.acpmux` and that daemon lists models (`app health`), and the
@@ -1268,6 +1281,53 @@ PY
     [[ -n "${CMUX_SIDE_NO_TOUCH:-}" ]] || touch "$dir/cli-used" 2>/dev/null || true
     eval "$(cli_env)"
     exec "$copy/Contents/Resources/bin/cmux" "$@"
+    ;;
+  windows|shot)
+    app_of >/dev/null
+    sock="$(socket_of)"
+    [[ -n "$sock" ]] || die "$name was made before side instances named their socket: side-instance.sh make $name again"
+    # side_window.py's own verbs are list and shot: `windows` is `list`; `shot` was passed on without its verb and
+    # argparse took --out for it (2026-12-16, a leased slot: "invalid choice").
+    if [[ "$cmd" == windows ]]; then set -- list "$@"; else set -- shot "$@"; fi
+    touch "$dir/cli-used" 2>/dev/null || true
+    exec python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" "$@"
+    ;;
+  open-settings|open-palette)
+    copy="$(app_of)"
+    sock="$(socket_of)"
+    out="" setting=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --out) out="${2:?--out needs a file}"; shift 2 ;;
+        --setting) [[ "$cmd" == open-settings ]] || usage 1; setting="${2:?--setting needs a key}"; shift 2 ;;
+        *) usage 1 ;;
+      esac
+    done
+    touch "$dir/cli-used" 2>/dev/null || true
+    sw="$(dirname "${BASH_SOURCE[0]}")/side_window.py"
+    before=" $(python3 -I "$sw" "$sock" list | awk '{print $1}' | tr '\n' ' ') "
+    action=openSettings; kind=settings
+    [[ "$cmd" == open-palette ]] && { action=commandPalette; kind=palette; }
+    (eval "$(cli_env)"; "$copy/Contents/Resources/bin/cmux" action run "$action" ${setting:+--setting "$setting"}) || die "the $action action failed in $name"
+    if [[ -n "$out" ]]; then
+      # The action answers while the window still opens: wait up to 15 s for a visible window that was not there
+      # before (Settings is an untitled web window, so no kind or title names it), and shoot that one by id.
+      new=""
+      for _ in $(seq 1 30); do
+        while read -r wid wkind wvis _; do
+          [[ "$wvis" == visible && "$before" != *" $wid "* && "$wid" -gt 0 ]] 2>/dev/null && new="$wid"
+        done < <(python3 -I "$sw" "$sock" list)
+        [[ -n "$new" ]] && break
+        /bin/sleep 0.5
+      done
+      if [[ -z "$new" ]]; then
+        # Already open (a second run): the action raised it again, so shoot the newest visible window that is not main.
+        new="$(python3 -I "$sw" "$sock" list | awk -v pal="$([[ "$cmd" == open-palette ]] && echo 1 || echo 0)" '$3 == "visible" && $2 != "main" && $1 > 0 && ($2 == "panel") == (pal == 1) {id=$1} END {print id}')"
+      fi
+      [[ -n "$new" ]] || die "no window of $action in $name (see: side-instance.sh windows $name)"
+      /bin/sleep 1
+      python3 -I "$sw" "$sock" shot --out "$out" --id "$new"
+    fi
     ;;
   agents-ready)
     timeout=120

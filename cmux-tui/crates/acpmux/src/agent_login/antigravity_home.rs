@@ -27,6 +27,8 @@ const LIBRARY: &str = "Library";
 const KEYCHAINS: &str = "Keychains";
 /// The private home's own keychain, the one `security` opens as the login keychain.
 const KEYCHAIN: &str = "login.keychain-db";
+/// How long one `security` call that makes the private keychain has.
+const SECURITY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Where the private home of the account stored at `store` is: `<accounts>/.agy-homes/<id>`.
 pub fn private_home_of(store: &Path) -> PathBuf {
@@ -123,11 +125,10 @@ fn make_keychain(home: &Path, path: &Path) -> io::Result<()> {
         return Ok(());
     }
     let run = |args: &[&std::ffi::OsStr]| -> io::Result<()> {
-        let out = std::process::Command::new("/usr/bin/security")
+        let out = cmux_process::Command::new("/usr/bin/security")
             .args(args)
             .env("HOME", home)
-            .stdin(std::process::Stdio::null())
-            .output()?;
+            .output_within(SECURITY_WAIT)?;
         if out.status.success() {
             Ok(())
         } else {
