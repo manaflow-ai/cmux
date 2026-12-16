@@ -532,6 +532,7 @@ inputs = [
   "scripts/ci/ci_timing_readout.py",
   "scripts/ci/check_repo_variables.py",
   "scripts/ci/ios_fast_verdict.*",
+  "scripts/ci/fleet_no_verdict_reason.sh",
   "scripts/ci/ios_fast_dispatch.py",
   "scripts/ci/proof_record.py",
   "scripts/ci/ui_proof_verdict.py",
@@ -5077,6 +5078,7 @@ inputs = [
   "scripts/ci/ios_app_package_paths.py",
   "scripts/ci/ios_link_ffi_key.py",
   "scripts/ci/ios_link_ffi.sh",
+  "scripts/ci/fleet_no_verdict_reason.sh",
   "scripts/ci/ios_sim_udid.py",
   "scripts/ci/ios-sim-pool.sh",
   # ios-sim-pool.sh off the tailnet: upload and submit by OIDC to the controller's public route.
@@ -5216,6 +5218,7 @@ inputs = [
   "scripts/ci/ios_app_package_paths.py",
   "scripts/ci/ios_link_ffi_key.py",
   "scripts/ci/ios_link_ffi.sh",
+  "scripts/ci/fleet_no_verdict_reason.sh",
   # ios_link_ffi.sh fetches the FFI from the fleet by OIDC with it.
   "scripts/ci/fleet_ios_build.py",
   "scripts/ci/ios_macos_leg.py",
@@ -5412,6 +5415,7 @@ inputs = [
   "scripts/ci/ios_reliability_matrix.py",
   "scripts/ci/ios_sim_udid.py",
   "scripts/ci/ios_link_ffi.sh",
+  "scripts/ci/fleet_no_verdict_reason.sh",
   "scripts/ci/ios_link_ffi_key.py",
 ]
 run = '''
