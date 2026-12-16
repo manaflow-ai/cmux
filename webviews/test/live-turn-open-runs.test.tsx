@@ -112,11 +112,17 @@ test("a running turn folds no run, before a steer, after it and after more calls
     for (const entry of runsOf(shaped)) expect(drawn(entry)).not.toMatch(/Ran \d+ commands, read/);
   }
   const text = drawn(runsOf(live(going)).find((entry) => entry.id === "t-1")!);
-  // Check the stable command arguments and locations without coupling this test to a locale's
-  // translated labels.
-  for (const step of ["foldRun", "src/turns.ts", "codexRuns", "src/toolGroups.ts"]) {
+  // ToolRows uses catalog keys in this server-rendered fixture. Keep checking the rendered calls
+  // and locations without coupling this test to a particular locale's prose.
+  for (const step of [
+    "command.searched",
+    "command.git.log",
+    "src/turns.ts",
+    "command.read",
+    "src/toolGroups.ts",
+    "command.git.status",
+  ])
     expect(text).toContain(step);
-  }
 });
 
 test("a steer changes nothing drawn above it", () => {
