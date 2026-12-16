@@ -481,6 +481,8 @@ class AgentPreflightWorkflowContractTests(unittest.TestCase):
         self.assertIn('--depth="$((ahead + 1))"', run)
         self.assertIn('echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"', run)
         self.assertIn('diff --name-only --diff-filter=ACMRT "$merge_base" "$HEAD_SHA"', run)
+        self.assertIn('git -C pr-head rev-parse --git-path shallow', run)
+        self.assertIn('grep -Fqx "$1" "$shallow_file"', run)
         # The registry check reads every workflow and test, so a change that triggers it checks them out.
         self.assertIn("printf '%s/\\n' .github ci tests scripts", run)
         check = steps["Run parity checks and publish agent-preflight Check Run"]
