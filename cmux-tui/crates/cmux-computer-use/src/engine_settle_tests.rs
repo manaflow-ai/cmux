@@ -4,7 +4,7 @@
 
 use std::sync::atomic::Ordering;
 
-use super::tests::{ctx, default_settling_engine, engine, settling_engine};
+use super::tests::{ctx, default_settling_engine, engine, settled, settling_engine};
 use super::*;
 use crate::desktop::fake::FakeDesktop;
 

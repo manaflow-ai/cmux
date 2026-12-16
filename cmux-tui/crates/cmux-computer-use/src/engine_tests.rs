@@ -628,7 +628,7 @@ fn a_replayed_action_makes_the_next_screenshot_carry_the_image() {
     assert!(shot.png_base64.is_some());
 }
 
-fn settled(mode: &str) -> (Arc<FakeDesktop>, Engine, Arc<Slept>) {
+pub(super) fn settled(mode: &str) -> (Arc<FakeDesktop>, Engine, Arc<Slept>) {
     let d = Arc::new(FakeDesktop::standard());
     let (e, slept) = settling_engine(d.clone());
     let mut config = e.config();
