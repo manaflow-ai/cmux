@@ -1,10 +1,10 @@
 import CoreGraphics
-import Foundation
+import ObjectiveC
 
 enum LayoutTreeWireGeometry {
-    private static let states = NSMapTable<ScreenContentView, LayoutTreeWireState>(
-        keyOptions: .weakMemory, valueOptions: .strongMemory
-    )
+    private static var stateKey: UnsafeRawPointer {
+        unsafeBitCast(LayoutTreeWireState.self as AnyClass, to: UnsafeRawPointer.self)
+    }
 
     /// Incremental Rust geometry is valid for the plain split surface only. The full Swift path remains the fallback
     /// for columns, row previews, canvas and floating panes, and for any wire failure.
@@ -48,14 +48,14 @@ enum LayoutTreeWireGeometry {
     }
 
     private static func state(for screen: ScreenContentView) -> LayoutTreeWireState {
-        if let state = states.object(forKey: screen) { return state }
+        if let state = objc_getAssociatedObject(screen, stateKey) as? LayoutTreeWireState { return state }
         let state = LayoutTreeWireState()
-        states.setObject(state, forKey: screen)
+        objc_setAssociatedObject(screen, stateKey, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return state
     }
 
     private static func invalidate(for screen: ScreenContentView) {
-        states.object(forKey: screen)?.invalidate()
-        states.removeObject(forKey: screen)
+        (objc_getAssociatedObject(screen, stateKey) as? LayoutTreeWireState)?.invalidate()
+        objc_setAssociatedObject(screen, stateKey, nil, .OBJC_ASSOCIATION_ASSIGN)
     }
 }
