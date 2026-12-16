@@ -121,8 +121,10 @@ impl ReactionWakeConfig {
         };
         let configured_model =
             own(&choice.classifier_model).or_else(|| text("chief.reactionClassifier.model"));
-        let model = crate::compactor::sanitize_model_for_family(family, configured_model)
-            .or_else(|| (family == crate::acpmux::Family::Claude).then(|| DEFAULT_MODEL.to_owned()));
+        let model =
+            crate::compactor::sanitize_model_for_family(family, configured_model).or_else(|| {
+                (family == crate::acpmux::Family::Claude).then(|| DEFAULT_MODEL.to_owned())
+            });
         ReactionWakeConfig {
             can_wake: choice
                 .reactions_can_wake

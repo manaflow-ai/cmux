@@ -879,9 +879,28 @@ impl Hub {
         // Antigravity with no key in its launch: the person's own one from `~/.gemini/.env`, where
         // the Cloud sign-in card saves it; `agy` reads only its environment (acp_key_auth.rs).
         let family = crate::config::derive_family(&meta.harness, &p);
-        crate::acp_key_auth::fill_key_from_gemini_dotenv(&mut p.env, &family, |k| {
-            std::env::var(k).ok()
-        });
+        if family == "antigravity"
+            && let Some(store) = p.env.get("GEMINI_HOME")
+            && (account_home.is_some() || meta.chat_store.as_deref() == Some(Path::new(store)))
+        {
+            let store = store.clone();
+            p.argv.extend(["--gemini-dir".to_owned(), store.clone()]);
+            // agy reads a Google sign-in from the person's keychain before `--gemini-dir`: the
+            // account's private home has none, so agy runs on this account's own token
+            // (agent_login/antigravity_home.rs), never the default login's.
+            let private = crate::agent_login::antigravity_home::private_home(Path::new(&store))
+                .map_err(|e| {
+                    RpcError::internal(format!("Antigravity account home {store}: {e}"))
+                })?;
+            p.env.insert("HOME".into(), private.display().to_string());
+            // Never let a machine-wide key take precedence over the selected OAuth account.
+            p.env.insert("GEMINI_API_KEY".into(), String::new());
+            p.env.insert("GOOGLE_API_KEY".into(), String::new());
+        } else {
+            crate::acp_key_auth::fill_key_from_gemini_dotenv(&mut p.env, &family, |k| {
+                std::env::var(k).ok()
+            });
+        }
         if meta.remote_origin {
             // Validate every executable after expansion and launcher
             // substitution. The Codex bridge replaces argv0 with CODEX_PATH
