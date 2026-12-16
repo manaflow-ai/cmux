@@ -1,9 +1,11 @@
 // l10n-allow-file: test fixture titles and logins, not shipped UI.
 // Leo, 2026-11-06, on a GitHub link's hover card: "when I hover on a link, it plays this really
-// laggy, slow animation for the GitHub ones. I want it to be fast". The card shows in the frame it
-// opens in, with no fade and no rise (a rise moved its blur hole over the transcript every frame,
-// ui/glass/seeThroughBlur.ts), and opens at its full size: while the host is still reading the pull
-// request, placeholder rows hold the space its rows will take, so no row pops in after it shows.
+// laggy, slow animation for the GitHub ones. I want it to be fast". Nothing of the card moves (a rise
+// moved its blur hole over the transcript every frame, ui/glass/seeThroughBlur.ts), and it opens at
+// its full size: while the host is still reading the pull request, placeholder rows hold the space
+// its rows will take, so no row pops in after it shows. Leo, 2026-12-16: "help! our hover previews
+// for links and such are slower + dont have animation": every link's card opens after the tooltip
+// delay, not the rows' 1300 ms, and fades in and out (opacity only).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { until } from "./support/until";
@@ -114,16 +116,81 @@ async function openCard(answer: (params: Record<string, unknown>) => unknown) {
   };
 }
 
-test("a pull request link's card shows at once: no fade in and no rise", async () => {
-  const opened = await openCard(() => full);
+/** The link's card, the pointer having rested on the link for `ms` (a real wait, the real dwell). */
+async function cardAfterRest(href: string, ms: number) {
+  const { act } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { UiProvider } = await import("../src/ui/UiProvider");
+  const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
+  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { resetPullRequestStore } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
+  const { resetLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
+  const { resetPointerRestForTests } = await import("../src/ui/scrollHover");
+  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
+  setPaneLanguage("en");
+  resetPullRequestStore();
+  resetLinkStore();
+  resetPointerRestForTests();
+  setChipHost(async (method) => (method === "pr.inspect" ? full : undefined));
+  const element = dom.window.document.getElementById("root")!;
+  const root = createRoot(element);
   try {
-    const card = opened.card();
-    expect(card).not.toBeNull();
-    // desktop.css: a [data-instant] tooltip has no transition (not its opacity, not its rise).
-    expect(card!.hasAttribute("data-instant")).toBe(true);
+    await act(async () =>
+      root.render(
+        <UiProvider container={element}>
+          <UrlChip href={href}>{href}</UrlChip>
+        </UiProvider>,
+      ),
+    );
+    const link = element.querySelector<HTMLElement>("a.cv-chip")!;
+    await act(async () => {
+      link.dispatchEvent(new dom.window.MouseEvent("pointerover", { bubbles: true, clientX: 4, clientY: 4 }));
+    });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+    const card = element.querySelector<HTMLElement>(".cv-link-preview");
+    return { shown: card !== null, instant: card?.hasAttribute("data-instant") ?? false };
   } finally {
-    await opened.done();
+    await act(async () => root.unmount());
+    setChipHost(undefined);
   }
+}
+
+// Each kind of link a reply draws: a pull request, a commit, an issue and a web page. All share one
+// card and one hover path (useLinkHoverCard), so all open as fast, with the fade.
+const LINKS = [
+  PR_URL,
+  "https://github.com/manaflow-ai/cmux/commit/2eaf1ecfb90a1b2c3d4e5f60718293a4b5c6d7e8",
+  "https://github.com/manaflow-ai/cmux/issues/37155",
+  "https://example.com/docs/hover",
+];
+
+test("every link's card opens within half a second of a rest on it, and fades in (no data-instant)", async () => {
+  const hoverIntent: Record<string, unknown> = await import("../src/ui/hoverIntent");
+  const { HOVER_INTENT } = await import("../src/ui/hoverIntent");
+  // Before the 11-15 Chrome delay, link cards waited 1000 ms; they now wait the tooltip delay, well
+  // under the rows' 1300 ms.
+  expect(hoverIntent.LINK_CARD_DWELL).toBe(HOVER_INTENT.tooltipDelay);
+  expect(HOVER_INTENT.tooltipDelay).toBeLessThan(1000);
+  for (const href of LINKS) {
+    const card = await cardAfterRest(href, 500);
+    expect({ href, ...card }).toEqual({ href, shown: true, instant: false });
+  }
+});
+
+test("a link's card fades in and out on opacity only, and motion off draws it at once", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const styles = readFileSync(path.join(import.meta.dir, "../src/agent-session/acpmux/chips/linkCard.css"), "utf8");
+  const rule = (selector: string) => {
+    const at = styles.indexOf(`\n${selector}{`);
+    return at < 0 ? undefined : styles.slice(at + selector.length + 2, styles.indexOf("}", at));
+  };
+  expect(rule(".ui-tooltip.ui-card.cv-link-preview")).toMatch(/^transition:opacity /);
+  expect(rule(".ui-tooltip.ui-card.cv-link-preview[data-starting-style]")).toBe("opacity:0");
+  expect(rule(".ui-tooltip.ui-card.cv-link-preview[data-ending-style]")).toContain("opacity:0");
+  expect(styles).toContain('[data-cmux-motion="off"]) .ui-tooltip.ui-card.cv-link-preview{transition:none}');
+  // Nothing of the card moves: no transform or translate in its transition (the 11-06 lag).
+  expect(rule(".ui-tooltip.ui-card.cv-link-preview")).not.toMatch(/transform|translate/);
 });
 
 test("while the host reads, placeholder rows hold the card at its full size; the answer replaces them", async () => {
