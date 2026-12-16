@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_no_retired_gcp_labels.py"
+lane = "linux-guard"

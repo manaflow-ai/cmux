@@ -228,7 +228,7 @@ final class OnboardingService {
             existing.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha); return
         }
         let recorded = Set(firstLaunchDefaults.stringArray(forKey: ImmersiveDemoWorkspaceTracker.demoWorkspacesKey) ?? [])
-        let hasExistingSetup = services.windows.controllers.count > 1 || launchFirstWorkspaceID == nil || immersiveFinishedThisLaunch || services.windows.previousLaunch != nil || services.machines.local.store.profiles.count > 1 || services.machines.allWorkspaces.contains { $0.0.id != launchFirstWorkspaceID && !recorded.contains($0.0.id) }
+        let hasExistingSetup = services.windows.controllers.count > 1 || services.windows.controllers.contains { $0.window?.styleMask.contains(.fullScreen) == true } || launchFirstWorkspaceID == nil || immersiveFinishedThisLaunch || services.windows.previousLaunch != nil || services.machines.local.store.profiles.count > 1 || services.machines.allWorkspaces.contains { $0.0.id != launchFirstWorkspaceID && !recorded.contains($0.0.id) }
         immersivePreviousUserWindow = hasExistingSetup ? (services.windows.active?.window ?? services.windows.controllers.first { !services.windows.isIncognito(window: $0.state.id) }?.window) : nil
         immersiveDedicatedWindowID = hasExistingSetup ? UUID().uuidString.lowercased() : nil; immersiveDedicatedSpaceID = nil
         if hasExistingSetup { immersivePinnedController = nil }

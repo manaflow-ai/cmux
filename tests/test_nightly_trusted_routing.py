@@ -66,7 +66,7 @@ NIGHTLY_ONLY = 'glaeda-nightly-only-m4pro'
 NIGHTLY_SLOT = 'mac-nightly'
 # The signer's label: only a trusted-only mini that runs no pull request job carries it, and the secret-bearing
 # jobs end on it as a literal, never on a label nightly builds or PR side lanes share.
-SIGNING_SLOT = 'glaeda-trusted-next-signing'
+SIGNING_SLOT = 'mac-trusted-signing'
 HOSTED = 'ubuntu-24.04'
 OUR_LABELS = {NIGHTLY_ONLY, NIGHTLY_SLOT, SIGNING_SLOT, HOSTED}
 # The light jobs that hold no routing key run on our Linux pool under the NIGHTLY's own label: a runner started for a
@@ -141,7 +141,6 @@ NIGHTLY_NEXT_ONLY_OWNED = ('republish-nightly-deltas',)
 OWNED_SECRET_JOBS = {
     "place-nightly-next-hedge": "polls the hedge placement with the CI pool tokens (POOL_TOKENS) on the ephemeral nightly Linux label (#81145)",
     "retry-nightly-next": "dispatches nightly-next loop retries with CMUX_RELEASE_APP_ID/KEY on the ephemeral nightly Linux label",
-    "report-nightly-failure": "posts or updates nightly failure incidents with CMUX_BOT_APP_KEY on the owned nightly-only pool",
     "nightly-next-deltas": "signs the prebuilt post-feed deltas on the owned signing Mac behind its own whole-Mac claim",
     "nightly-next-deltas-prebuild": "the CI pool tokens (ci-routing-agent) for its artifact reads; keyless BinaryDelta on the nightly-only Mac pool",
     "nightly-next-deltas-publish": "feed R2 keys to upload the signed deltas; the one-job secret nightly Linux label",
@@ -1008,7 +1007,7 @@ class NightlyTrustedRouting(unittest.TestCase):
             for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
                 for owner in ('manaflow-ai', 'fork'):
                     with self.subTest(job=job, owner=owner, mini=mini):
-                        expected = 'macos-26' if owner != 'manaflow-ai' else 'glaeda-trusted-next-signing'
+                        expected = 'macos-26' if owner != 'manaflow-ai' else SIGNING_SLOT
                         self.assertEqual(evaluate(route, {'github.repository_owner': owner,
                                                          'vars.CI_NIGHTLY_MINI': mini}), expected)
 
@@ -1325,7 +1324,6 @@ class SourceAdmission(unittest.TestCase):
         'needs.decide.outputs.push_like': 'true',
         'needs.decide.outputs.should_build': 'true',
         'needs.decide.outputs.should_publish': 'true',
-        'needs.decide.outputs.push_like': 'true',
         'needs.runner-preflight.result': 'success',
         'needs.resolve-nightly-cmux-tui-client.result': 'success',
     }
