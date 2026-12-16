@@ -142,6 +142,7 @@ jobs:
             /.github/actions/ci-infra-lay
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: steps.resolver.outcome != 'success'
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
