@@ -79,6 +79,9 @@ struct ChatComposer: View {
     @State private var expandRequested = false
     /// Accessibility sizes put a slash command's description under its name.
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The controls' glyphs grow with the text, a little (``ComposerGlyphs``).
+    @ScaledMetric(relativeTo: .body) private var glyphScale: CGFloat = 1
+    private var glyph: ComposerGlyphs { ComposerGlyphs(scale: glyphScale) }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var hasContent: Bool { !trimmed.isEmpty || !attachments.isEmpty }
@@ -328,9 +331,9 @@ struct ChatComposer: View {
                 if let openPalette = CommandPaletteEntry.shared.open {
                     Button { openPalette() } label: {
                         Image(systemName: "command")
-                            .font(.system(size: ChatComposerMetrics.plusSize - 1, weight: .regular))
+                            .font(.system(size: glyph.plus - 1, weight: .regular))
                             .foregroundStyle(.primary)
-                            .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
+                            .frame(width: glyph.target, height: glyph.target)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.cmuxPressFill)
@@ -342,7 +345,7 @@ struct ChatComposer: View {
                     Text(placeholder)
                         .lineLimit(1)
                         .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity, minHeight: ChatComposerMetrics.target, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: glyph.target, alignment: .leading)
                         .contentShape(.rect)
                         .onTapGesture { expand() }
                         .accessibilityAddTraits(.isButton)
@@ -706,9 +709,9 @@ struct ChatComposer: View {
                 .font(.system(size: style.isFilled ? 15 : 17, weight: style.isFilled ? .semibold : .regular))
                 .foregroundStyle(active ? Color.cmuxMobileOnAccent : Color.primary)
                 .symbolEffect(.variableColor.iterative, isActive: active)
-                .frame(width: ChatComposerMetrics.sendCircle, height: ChatComposerMetrics.sendCircle)
+                .frame(width: glyph.circle, height: glyph.circle)
                 .cmuxMobilePressBackground(style.fillColor, in: .circle)
-                .padding((ChatComposerMetrics.target - ChatComposerMetrics.sendCircle) / 2)
+                .padding((glyph.target - glyph.circle) / 2)
                 .contentShape(.circle)
         }
         .buttonStyle(.cmuxPressFillInLabel)
@@ -732,16 +735,16 @@ struct ChatComposer: View {
             // nothing moves when the last upload lands and it lights up.
             let idle = state == .empty || state == .waiting
             Image(systemName: state == .stop ? "stop.fill" : "arrow.up")
-                .font(.system(size: state == .stop ? ChatComposerMetrics.stopSize : ChatComposerMetrics.arrowSize,
+                .font(.system(size: state == .stop ? glyph.stop : glyph.arrow,
                               weight: state == .stop ? .semibold : .medium))
                 .foregroundStyle(idle ? Color(uiColor: .tertiaryLabel) : Color.cmuxMobileOnAccent)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: ChatComposerMetrics.sendCircle, height: ChatComposerMetrics.sendCircle)
+                .frame(width: glyph.circle, height: glyph.circle)
                 .cmuxMobilePressBackground(idle ? Color.cmuxMobileFill : Color.cmuxMobileAccent, in: .circle)
                 // The circle as drawn, for the trace that judges a send's frames (DEBUG, under the trace only).
                 .chatSendTransitionMark(ChatSendTransitionMark.sendButton)
                 // 32 pt drawn, 44 pt to touch.
-                .padding((ChatComposerMetrics.target - ChatComposerMetrics.sendCircle) / 2)
+                .padding((glyph.target - glyph.circle) / 2)
                 .contentShape(.circle)
         }
         .buttonStyle(.cmuxPressFillInLabel)
@@ -766,11 +769,11 @@ struct ChatComposer: View {
     private var stopBesideSend: some View {
         Button { store.cancel() } label: {
             Image(systemName: "stop.fill")
-                .font(.system(size: ChatComposerMetrics.stopSize - 1, weight: .semibold))
+                .font(.system(size: glyph.stop - 1, weight: .semibold))
                 .foregroundStyle(.primary)
-                .frame(width: ChatComposerMetrics.sendCircle, height: ChatComposerMetrics.sendCircle)
+                .frame(width: glyph.circle, height: glyph.circle)
                 .cmuxMobilePressBackground(Color.cmuxMobileFill, in: .circle)
-                .padding((ChatComposerMetrics.target - ChatComposerMetrics.sendCircle) / 2)
+                .padding((glyph.target - glyph.circle) / 2)
                 .contentShape(.circle)
         }
         .buttonStyle(.cmuxPressFillInLabel)
@@ -1082,6 +1085,27 @@ enum ChatComposerMetrics {
     static func sideMargin(keyboardUp: Bool) -> CGFloat { keyboardUp ? 12 : 24 }
 }
 
+/// The composer controls' sizes at the person's text size: ChatGPT's measures
+/// (``ChatComposerMetrics``) at the default size, growing with Dynamic Type up to 1.4 times.
+/// Fixed, + and the send circle read as specks beside an accessibility size's draft, and the
+/// targets stay at least 44 pt.
+struct ComposerGlyphs {
+    let circle: CGFloat
+    let target: CGFloat
+    let arrow: CGFloat
+    let stop: CGFloat
+    let plus: CGFloat
+
+    init(scale: CGFloat) {
+        let factor = min(max(scale, 1), 1.4)
+        circle = (ChatComposerMetrics.sendCircle * factor).rounded()
+        target = max(ChatComposerMetrics.target, circle + 12)
+        arrow = (ChatComposerMetrics.arrowSize * factor).rounded()
+        stop = (ChatComposerMetrics.stopSize * factor).rounded()
+        plus = (ChatComposerMetrics.plusSize * factor).rounded()
+    }
+}
+
 /// Messages waiting for the current turn to end, above the composer or the
 /// permission bar (so a queued message stays visible when the bar takes the
 /// composer's place). The X takes a message back into an empty composer; with a
@@ -1273,8 +1297,12 @@ struct AttachmentThumb: View {
                         }
                         .frame(maxWidth: 110, alignment: .leading)
                     }
+                    // At the largest text sizes the name and size stopped at AX1 and the chip grew
+                    // to hold them: at 56 pt they were cut through ("buil…" over half a "393").
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .padding(.horizontal, 12)
-                    .frame(height: 56)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 56)
                     .background(Color.cmuxMobileFill)
                 }
             }
@@ -1349,6 +1377,8 @@ struct ChatPlusMenu: View, Equatable {
     let commands: [ACPAvailableCommand]
     /// The composer's one actions object (the same instance on every redraw).
     let actions: ChatPlusMenuActions
+    @ScaledMetric(relativeTo: .body) private var glyphScale: CGFloat = 1
+    private var glyph: ComposerGlyphs { ComposerGlyphs(scale: glyphScale) }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.store === rhs.store && lhs.actions === rhs.actions && lhs.commands == rhs.commands
@@ -1388,9 +1418,9 @@ struct ChatPlusMenu: View, Equatable {
         } label: {
             // ChatGPT's `+`: an 18 pt cross of 2 pt bars on the card, no circle behind it.
             Image(systemName: "plus")
-                .font(.system(size: ChatComposerMetrics.plusSize, weight: .regular))
+                .font(.system(size: glyph.plus, weight: .regular))
                 .foregroundStyle(.primary)
-                .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
+                .frame(width: glyph.target, height: glyph.target)
                 .contentShape(.rect)
         }
         .accessibilityLabel("Add")
