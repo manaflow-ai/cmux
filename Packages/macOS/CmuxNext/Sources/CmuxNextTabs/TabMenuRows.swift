@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 
 public enum TabMenuRows {
     public static func prepend(_ rows: [NSMenuItem], to menu: NSMenu) {
