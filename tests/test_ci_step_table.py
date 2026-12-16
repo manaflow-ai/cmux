@@ -40,7 +40,7 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 
 ROOT = Path(__file__).resolve().parents[1]
 # pr-pipeline.yml linux job timeout: a ceiling, since ci/run bounds each step (PipelineTest).
-LINUX_JOB_CEILING_MINUTES = 2880
+LINUX_JOB_CEILING_MINUTES = 4320
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import gh_expressions  # noqa: E402
@@ -1000,12 +1000,15 @@ PIPELINE_LABEL_GUARD = '!(github.event_name == \'pull_request\' && github.event.
 # ios-macos lead with this, so a push or a dispatch alone reaches the rest of their condition.
 PIPELINE_NO_PULL_REQUEST = "github.event_name != 'pull_request'"
 # #76204: the overflow switch (vars.CI_OVERFLOW_LINUX) reaches web-browser, whose environment holds no secret, on every
-# event. linux never reads it (#79871: a secret-holding job never reads overflow or a vendor label;
-# tests/test_ci_overflow_holds_no_secret.py). A fork pull request and a fork's own run stay on GitHub's runners.
+# event. linux reads it on a pull request only: its pull request run holds no secret (the base-red decide reads with
+# github.token; #79871: a secret-holding job never reads overflow), and its push run keeps the owned label and its
+# ci-routing-agent environment. A fork pull request and a fork's own run stay on GitHub's runners.
 PIPELINE_RUNS_ON_FORKS = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
                           "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
                           "'ubuntu-24.04' || ")
-PIPELINE_LINUX_RUNS_ON = PIPELINE_RUNS_ON_FORKS + "'cmux-linux' }}"
+PIPELINE_LINUX_RUNS_ON = (PIPELINE_RUNS_ON_FORKS + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX && "
+                          "vars.CI_OVERFLOW_LINUX_L || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || "
+                          "'cmux-linux' }}")
 # Both measure over the 4x8 overflow shape under pr-router.yml (11.3 and 15.0 GiB): the L label first (overflow_memory_floor.py).
 PIPELINE_WEB_BROWSER_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
                                 + "vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
@@ -2928,10 +2931,9 @@ class PipelineTest(unittest.TestCase):
         self.assertIn('scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests"',
                       decide["run"])
         self.assertIs(decide["continue-on-error"], True)
-        # #67012: the base-red read goes out as its own App's pushed actions-read token, github.token when it is unset
-        # and as the fallback when it is refused.
-        self.assertEqual(decide["env"], {"GH_TOKEN": "${{ secrets.BASE_RED_READ_TOKEN || github.token }}",
-                                         "GH_TOKEN_FALLBACK": "${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}"})
+        # The linux job may overflow on a pull request, so it holds no secret: the read goes out as github.token
+        # (#67012's own App token stays on the owned decides).
+        self.assertEqual(decide["env"], {"GH_TOKEN": "${{ github.token }}"})
         for part in ("github.event_name == 'pull_request'", "format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0'",
                      "!(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))"):
             self.assertIn(part, decide["if"])

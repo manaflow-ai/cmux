@@ -33,6 +33,26 @@ public struct DaemonTree: Sendable {
     /// `close-terminal` names when the phone closes the tab (T-TABS-08).
     public var terminals: [String: TerminalRef] = [:]
 
+    /// The `tab_resource_id` of each terminal tab (kind `pty`) whose row names no terminal, by tab id:
+    /// every one under the second slim row (`list-workspaces-slim-v2`), and a parked tab under the
+    /// first. The tab is what names its terminal then (`resolve-terminal {tab}`): on a reattach, and
+    /// when the phone closes the tab (``terminalEnded(byClosing:resolved:)``).
+    public var terminalTabs: [String: String] = [:]
+
+    /// The terminal to end when the tabs `closing` (their `tab_resource_id`s) close, from the Mac's
+    /// answer to `resolve-terminal {tab}` for one of them: the terminal that tab shows, unless a
+    /// tab outside `closing` shows it too, it never started, or it has ended already.
+    public static func terminalEnded(byClosing closing: Set<String>, resolved reply: Data) -> TerminalRef? {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+              object["ok"] as? Bool != false, object["error"] == nil else { return nil }
+        let data = object["data"] as? [String: Any] ?? object
+        guard let terminal = data["terminal_id"] as? String, !terminal.isEmpty,
+              let shown = data["tabs"] as? [String], !shown.isEmpty, shown.allSatisfy(closing.contains) else { return nil }
+        if let lifecycle = data["lifecycle"] as? String, lifecycle == "exited" || lifecycle == "tombstoned" { return nil }
+        return TerminalRef(id: terminal, incarnation: data["terminal_incarnation"] as? String,
+                           resourceID: data["terminal_resource_id"] as? String)
+    }
+
     public struct TerminalRef: Hashable, Sendable {
         public var id: String
         public var incarnation: String?
@@ -263,6 +283,8 @@ public struct DaemonTree: Sendable {
                         if tab["kind"] as? String == "pty", let terminal = tab["terminal_id"] as? String, !terminal.isEmpty {
                             terminals[id] = TerminalRef(id: terminal, incarnation: tab["terminal_incarnation"] as? String,
                                                         resourceID: tab["terminal_resource_id"] as? String)
+                        } else if tab["kind"] as? String == "pty", let resource = tab["tab_resource_id"] as? String {
+                            terminalTabs[id] = resource
                         }
                         if let marker = tab["notification"] as? [String: Any], let notification = marker["notification"] as? Int {
                             markers[surface] = NotificationMarker(notification: notification, unread: marker["unread"] as? Bool == true,

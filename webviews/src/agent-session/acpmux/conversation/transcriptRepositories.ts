@@ -3,7 +3,7 @@
 // including that row, else `fallback` (the header pull request's). Only prompts and replies count.
 import { mentionedRepository } from "../../../githubReferences";
 import type { AcpmuxRow } from "../model";
-import { keptPrefix } from "./prefixFlatMap";
+import { keptPrefix, keptSuffix } from "./prefixFlatMap";
 
 /** Each row's mention by id, kept with the text it was read from: only a changed row is read again. */
 export type RepositoryCache = Map<string, { text: string; repository: string | undefined }>;
@@ -49,6 +49,46 @@ export function transcriptRepositoriesFrom(
   if (previous && previous.fallback === fallback) {
     start = keptPrefix(previous.rows, rows);
     if (start === rows.length && rows.length === previous.rows.length) return previous;
+    if (start === 0) {
+      const suffixLen = keptSuffix(previous.rows, rows);
+      const delta = rows.length - previous.rows.length;
+      if (suffixLen > 0 && delta > 0) {
+        const prependEnd = rows.length - suffixLen;
+        const marks: { index: number; repository: string }[] = [];
+        let latest: string | undefined;
+        for (let index = 0; index < prependEnd; index += 1) {
+          const row = rows[index]!;
+          if ((row.kind === "user" || row.kind === "assistant") && row.text) {
+            const cached = cache.get(row.id);
+            const known =
+              cached?.text === row.text ? cached : { text: row.text, repository: mentionedRepository(row.text) };
+            if (known !== cached) cache.set(row.id, known);
+            if (known.repository !== undefined && known.repository !== latest) {
+              latest = known.repository;
+              marks.push({ index, repository: latest });
+            }
+          }
+        }
+        const prevSuffixStart = previous.rows.length - suffixLen;
+        for (const mark of previous.marks) {
+          if (mark.index < prevSuffixStart) continue;
+          if (mark.repository === latest) continue;
+          latest = mark.repository;
+          marks.push({ index: mark.index + delta, repository: latest });
+        }
+        const at = (index: number) => {
+          let low = 0;
+          let high = marks.length;
+          while (low < high) {
+            const middle = (low + high) >> 1;
+            if (marks[middle]!.index <= index) low = middle + 1;
+            else high = middle;
+          }
+          return low > 0 ? marks[low - 1]!.repository : fallback;
+        };
+        return { rows, fallback, marks, at };
+      }
+    }
   }
   let keep = start > 0 ? previous!.marks.length : 0;
   while (keep > 0 && previous!.marks[keep - 1]!.index >= start) keep -= 1;

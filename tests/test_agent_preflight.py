@@ -315,6 +315,76 @@ class AgentPreflightDifferentialTests(unittest.TestCase):
         self.assertIn(str(repo), text)
         self.assertNotIn(str(ROOT / "tests" / "test-execution.d"), text)
 
+    def _fake_validator(self, stdout: str, stderr: str, code: int) -> Path:
+        root = Path(tempfile.mkdtemp(prefix="agent-preflight-fake-validator-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        script = root / "scripts" / "ci" / "validate_test_execution_registry.py"
+        script.parent.mkdir(parents=True)
+        script.write_text(
+            "import sys\n"
+            f"sys.stdout.write({stdout!r})\n"
+            f"sys.stderr.write({stderr!r})\n"
+            f"raise SystemExit({code})\n",
+            encoding="utf-8",
+        )
+        return root
+
+    # The validator's warnings for the base's unregistered tests, as it printed them on cmux#82820.
+    BASE_WARNINGS = "".join(
+        f"warning: tests/{name}.py: test exists but has no execution registry entry. It was not added by this "
+        "pull request, so this is a warning and does not fail the build.\n"
+        "      Run python3 scripts/ci/validate_test_execution_registry.py --write, or paste into\n"
+        f"      tests/test-execution.d/{name}.toml:\n\n"
+        "          [[test]]\n"
+        f"          path = \"tests/{name}.py\"\n"
+        "          lane = \"<lane>\"\n\n"
+        f"      No workflow runs tests/{name}.py directly, so pick the lane that should own it.\n"
+        for name in [f"test_base_unregistered_{i:03d}" for i in range(200)]
+    )
+
+    def test_test_registry_reports_the_validators_errors_not_its_warnings(self) -> None:
+        # cmux#82820 (check run 153130516000): the validator failed on the PR's own entry, but every line
+        # of its ~200 base warnings matched a keyword, filled the 15-diagnostic cap as "error"s, and the
+        # PR's real error was cut.
+        own = (
+            "tests/test_crash_gate_split.py: added to an area fragment of tests/test-execution.d/; a new entry "
+            "goes in its own file, tests/test-execution.d/test_crash_gate_split.toml"
+        )
+        root = self._fake_validator(
+            self.BASE_WARNINGS,
+            f"Python test execution registry validation failed:\n  - {own}\n",
+            1,
+        )
+        repo, base_sha, _ = _make_repo({"README.md": "x\n"}, {"tests/test_crash_gate_split.py": "x\n"})
+        self.addCleanup(shutil.rmtree, repo, True)
+        res = ap.check_test_registry(repo, root, ["tests/test-execution.d/other.toml", "tests/test_crash_gate_split.py"], base_sha)
+        self.assertEqual(res["status"], "fail", res)
+        messages = [d["message"] for d in res["diagnostics"]]
+        self.assertEqual(messages, [own[:300]], messages)
+        self.assertEqual(res["diagnostics"][0]["file"], "tests/test_crash_gate_split.py")
+
+    def test_test_registry_passes_on_warnings_alone(self) -> None:
+        root = self._fake_validator(self.BASE_WARNINGS + "Python test execution registry valid: 9 tests\n", "", 0)
+        repo, base_sha, _ = _make_repo({"README.md": "x\n"}, {"tests/test_probe.py": "x\n"})
+        self.addCleanup(shutil.rmtree, repo, True)
+        res = ap.check_test_registry(repo, root, ["tests/test_probe.py"], base_sha)
+        self.assertEqual(res["status"], "pass", res)
+
+    def test_test_registry_still_fails_a_validator_that_crashes(self) -> None:
+        # No itemized errors (a traceback) is still a failure, and it shows the traceback, not a warning.
+        root = self._fake_validator(
+            self.BASE_WARNINGS,
+            "Traceback (most recent call last):\n  File \"x.py\", line 1\nPermissionError: [Errno 1] boom\n",
+            1,
+        )
+        repo, base_sha, _ = _make_repo({"README.md": "x\n"}, {"tests/test_probe.py": "x\n"})
+        self.addCleanup(shutil.rmtree, repo, True)
+        res = ap.check_test_registry(repo, root, ["tests/test_probe.py"], base_sha)
+        self.assertEqual(res["status"], "fail", res)
+        self.assertEqual(len(res["diagnostics"]), 1, res)
+        self.assertIn("PermissionError", res["diagnostics"][0]["message"])
+        self.assertNotIn("warning", res["diagnostics"][0]["message"])
+
     def test_test_registry_ignores_base_warnings_and_reports_only_real_stderr_errors(self) -> None:
         repo, base_sha, _ = _make_repo(
             {"README.md": "x\n"},
@@ -869,6 +939,39 @@ class AgentPreflightWorkflowContractTests(unittest.TestCase):
         self.assertEqual(check["env"]["MERGE_BASE"], "${{ steps.head.outputs.merge_base }}")
         self.assertIn('--base "$MERGE_BASE"', check["run"])
 
+    def _sparse_paths(self, changed: list[str]) -> list[str]:
+        """The paths the head checkout step's sparse list gives for these changed paths (its bash run)."""
+        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        steps = {step.get("name"): step for step in doc["jobs"]["preflight"]["steps"]}
+        run = steps["Checkout PR head read-only for diff and parity inspection"]["run"]
+        block = re.search(r"sparse-checkout init --no-cone\n(.*?\} \| awk [^\n]*?> \"\$RUNNER_TEMP/preflight-sparse\.txt\")", run, re.S)
+        self.assertIsNotNone(block, "the sparse list block of the head checkout step")
+        tmp = Path(tempfile.mkdtemp(prefix="agent-preflight-sparse-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "changed-paths.txt").write_text("".join(f"{p}\n" for p in changed), encoding="utf-8")
+        subprocess.run(["bash", "-euo", "pipefail", "-c", block.group(1)], env={**os.environ, "RUNNER_TEMP": str(tmp)}, check=True)
+        return (tmp / "preflight-sparse.txt").read_text(encoding="utf-8").split()
+
+    def test_the_acpmux_protocol_check_gets_every_input_it_reads(self) -> None:
+        # check-swift-acpmux-protocol.py scans every Swift source of the app and renders the pane policy;
+        # a sparse tree without them names nothing, so each allowlist entry read as "no longer named" and
+        # a spec-only change failed acpmux-protocol with an empty list.
+        for changed in (
+            ["cmux-tui/crates/acpmux/spec/acpmux-protocol.json"],
+            ["cmux-tui/crates/cmux-agent-pane-policy/policy.json"],
+            ["scripts/ci/swift-acpmux-protocol-allowlist.txt"],
+            ["Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods.swift"],
+        ):
+            paths = self._sparse_paths(changed)
+            for need in (
+                "/Packages/macOS/CmuxNext/Sources/",
+                "/cmux-tui/crates/cmux-agent-pane-policy/policy.json",
+                "/scripts/cmux-next/gen-agent-pane-policy-swift.py",
+                "/scripts/ci/swift-acpmux-protocol-allowlist.txt",
+            ):
+                self.assertIn(need, paths, changed)
+        # A change the check does not run for keeps the checkout small.
+        self.assertNotIn("/Packages/macOS/CmuxNext/Sources/", self._sparse_paths(["README.md"]))
 
     def test_trusted_scripts_and_base_come_from_the_base_branch_not_the_events_stale_base_sha(self) -> None:
         # pull_request.base.sha is the base as of the PR's last head push, not the base the merge ref

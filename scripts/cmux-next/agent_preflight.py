@@ -1000,7 +1000,9 @@ def _parse_test_registry_errors(out: str, err: str) -> list[str]:
         if ln != "Python test execution registry validation failed:"
     ]
     if err_lines:
-        return err_lines
+        # No itemized errors (a traceback, an option error): one diagnostic with stderr's last lines,
+        # so the crash is not split into one "error" per traceback line.
+        return [" ".join(err_lines[-3:])]
     out_bullets = _extract_registry_bullet_errors(out)
     if out_bullets:
         return out_bullets
