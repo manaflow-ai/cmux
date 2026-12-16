@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49883619961",
+  "recorded_at": "2026-12-16T19:39:02Z",
+  "reason": "cmux-tui d04b97d44cc5 changes the image's cmux-tui (pinned f0fc2b52cc2d)",
+  "dry_run": false,
+  "cmux_tui": "d04b97d44cc511a471119c77209e809616f9b5d7",
+  "fixes": [
+    {
+      "sha": "b222232d7e97facf8b3de4ff9a3dda5e379ff445",
+      "mergedAt": "2026-12-16T19:15:07Z",
+      "subject": "computer-use: the denied-during-recording test waits on frames, not the clock (#85896)"
+    },
+    {
+      "sha": "8b87f458449041fd7ac10042c9e158f43995f473",
+      "mergedAt": "2026-12-16T19:00:04Z",
+      "subject": "Computer Use: fix the macOS compile after the actions.rs split (#85860)"
+    },
+    {
+      "sha": "043f51afeb7c077ceedbbd563e9159cd644df3aa",
+      "mergedAt": "2026-12-16T18:49:47Z",
+      "subject": "computer-use: three lib tests expect what #83573 and #83551 changed on purpose (#85869)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T19:39:02Z",
+    "snapshot_id": "sh-49be9b8c93934d91a6292de7f4a48f40",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49883619961): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c2e0146a9f04fc4da53ac2145285c200badd1976",
+    "image": "cloud-native-auto-d04b97d4-49883619961-1",
+    "revision": "ci-49883619961-1",
+    "at": "2026-12-16T19:39:02Z"
+  },
+  "rolled_back": false
+}
