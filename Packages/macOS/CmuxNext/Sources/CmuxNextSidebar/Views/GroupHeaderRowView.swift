@@ -46,6 +46,8 @@ final class GroupHeaderRowView: SidebarRowView {
     private lazy var activitySlot = SidebarRevealSlotView(activity) { [weak activity] in activity?.showsGlyph ?? false }
     /// Loading stopped: the spinner keeps drawing while its slot fades and collapses, then goes idle.
     private var activityEnding = false
+    /// Counts stay hidden until the hover actions have finished fading out, so a mark never draws beside a fading action.
+    private var actionMarksHidden = false
     /// The next layout came from a status change, not a reload: the spinner's slot animates.
     private var fadesNextActivity = false
     private let badge = UnreadBadgeView()
@@ -132,6 +134,10 @@ final class GroupHeaderRowView: SidebarRowView {
         dot.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
         [glyph, name, count, pin, chevron, activitySlot, badge, machineMark, machineWords, addButton, moreButton, pinButton].forEach(addSubview)
         nameMarquee.install(over: name, in: self)
+        // The hover actions replace the unread mark and the count (Leo 2026-11-22, `HoverSwap`); the loading spinner gives
+        // way on its own column (`layout`). The machine dot and words say where the group runs, and stay.
+        hoverSwap.tag([moreButton, addButton, pinButton], .action, in: self)
+        hoverSwap.tag([badge, count, activity], .mark, in: self)
         // Hidden until a hover first shows them; from then on a hover sets their opacity only (`setHoverPainted`).
         [addButton, moreButton, pinButton].forEach { $0.isHidden = true }
         // The header's label says the name, the count and (through AXExpanded) the chevron.
@@ -166,6 +172,7 @@ final class GroupHeaderRowView: SidebarRowView {
         configuredOnce = false
         chevron.setOpen(true, animated: false)
         activityEnding = false
+        actionMarksHidden = false
         activity.configure(.idle); activity.unreadOverlay = .none
         onMore = nil
         onEdit = nil
@@ -590,6 +597,20 @@ final class GroupHeaderRowView: SidebarRowView {
         // Lawrence 2026-10-19 (u2397): a hover fades them in and out (opacity
         // only); focus, the editor and Reduce Motion show them at once.
         let fades = fadesNextHover && !onColumn
+        let restoreMarksAfterActionFade = !showsActions && actionMarksHidden && fades
+        if showsActions {
+            actionMarksHidden = true
+            hoverSwap.hide([badge, count])
+        }
+        if restoreMarksAfterActionFade {
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self] in
+                guard let self, !self.isHovered, !self.isKeyboardFocused, !self.isEditing, !self.renaming else { return }
+                self.actionMarksHidden = false
+                self.needsLayout = true
+            }
+        }
+        if !showsActions && actionMarksHidden && !restoreMarksAfterActionFade { actionMarksHidden = false }
         setHoverPainted(moreButton, showsActions, fades: fades, token: .hoverReveal)
         moreButton.setAccessibilityElement(showsActions)
         addButton.frame = columns.trailingFrame(index: 2, centerY: b.midY, side: control)
@@ -603,6 +624,7 @@ final class GroupHeaderRowView: SidebarRowView {
         pinButton.frame = columns.trailingFrame(index: offersAdd ? 3 : 2, centerY: b.midY, side: control)
         setHoverPainted(pinButton, offersUnpin && showsActions, fades: fades, token: .hoverReveal)
         pinButton.setAccessibilityElement(offersUnpin && showsActions)
+        if restoreMarksAfterActionFade { CATransaction.commit() }
         // Lawrence 2026-10-20: at rest a loading spinner takes the chevron's place, on the trailing
         // column every row's dot and spinner share (a296). Leo 2026-10-28: "If you're hovering over a
         // workspace or whatever, just don't show the spinner": a hover hides it at once and brings the
@@ -680,6 +702,12 @@ final class GroupHeaderRowView: SidebarRowView {
             count.frame = columns.trailingFrame(before: trailing, centerY: b.midY, size: CGSize(width: countWidth, height: nh))
             count.frame.origin.y = SidebarStyle.textY(count, centerY: b.midY)
             trailing = count.frame.minX - LayoutGrid.base
+        }
+        // The hovered actions replace the unread dot or count and the group's count, in place (no layout shift; Leo
+        // 2026-11-22: "the dot shouldnt show up when i hover; the cross should be there instead. liekwise with the
+        // other icons"). The layout is their one writer, so a display pass never brings them back under the actions.
+        if !actionMarksHidden {
+            for mark in [badge, count] as [NSView] { fadeOpacity(mark, to: 1, fades: false) }
         }
         let nameWidth = min(titleIntrinsicWidth, max(0, trailing - nx))
         name.frame = NSRect(x: nx, y: SidebarStyle.textY(name, centerY: b.midY), width: nameWidth, height: nh)

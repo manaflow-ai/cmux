@@ -12,7 +12,8 @@ import Testing
 /// (`CMUX_TEST_REQUIRE_GUI=1`).
 @MainActor @Suite(.serialized, .closesItsWindows) struct SidebarHoverReplacesMarksGalleryTests {
     /// Each mark set.
-    static let variants: [SidebarRowCloseClearsMarksTests.Marks] = [.unreadDot, .unreadCount, .error, .pullRequestCount, .everything]
+    static let variants: [SidebarRowCloseClearsMarksTests.Marks] = [.pullRequest, .unreadDot, .unreadCount, .running,
+                                                                      .runningUnread, .error, .pullRequestCount, .everything]
 
     static func render(_ marks: SidebarRowCloseClearsMarksTests.Marks, hovered: Bool, dark: Bool) throws -> CGImage {
         Motion.reduceMotionOverride = true
@@ -41,6 +42,8 @@ import Testing
         row.isHovered = hovered
         for view in AANestedGroupsGalleryTests.all(root) { view.layoutSubtreeIfNeeded(); view.needsDisplay = true; view.displayIfNeeded() }
         CATransaction.flush()
+        #expect(HoverSwapTestSupport.violations(in: row, owner: row.hoverSwap).isEmpty,
+                "\(marks) \(dark ? "dark" : "light"): \(HoverSwapTestSupport.violations(in: row, owner: row.hoverSwap))")
         // The hovered row alone, so a column reads rest | hovered per mark set.
         let frame = row.convert(row.bounds, to: root)
         let rep = try #require(root.bitmapImageRepForCachingDisplay(in: frame))

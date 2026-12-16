@@ -12,19 +12,20 @@ struct SidebarRowCloseClearsMarksTests {
     static let row = WorkspaceID("cc-row"), other = WorkspaceID("cc-other")
 
     enum Marks: String, CaseIterable, CustomTestStringConvertible {
-        case pullRequest, pullRequestUnread, pullRequestError, pullRequestCount, unreadDot, unreadCount, error, hookText,
-             everything
+        case pullRequest, pullRequestUnread, pullRequestError, pullRequestCount, unreadDot, unreadCount, running,
+             runningUnread, error, hookText, everything
 
         var testDescription: String { rawValue }
 
         var workspace: SidebarWorkspace {
             let unread: UnreadState = switch self {
-            case .pullRequestUnread, .unreadDot, .everything: .dot
+            case .pullRequestUnread, .unreadDot, .runningUnread, .everything: .dot
             case .pullRequestCount, .unreadCount: .count(3)
             default: .none
             }
             let activity: StatusIndicatorState = switch self {
             case .pullRequestError, .error, .everything: .error
+            case .running, .runningUnread: .working(progress: nil)
             default: .idle
             }
             let hook = self == .hookText || self == .everything ? "#48363 checks failing" : nil

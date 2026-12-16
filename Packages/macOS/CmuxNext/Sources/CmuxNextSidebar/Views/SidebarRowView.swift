@@ -6,6 +6,7 @@ import QuartzCore
 /// handling, hover, and drag, so rows return nil from hit testing except for
 /// their own buttons.
 class SidebarRowView: NSView {
+    let hoverSwap = HoverSwap()
     var key: SidebarRowKey
     var isHovered = false { didSet { if isHovered != oldValue { hoverChanged() } } }
     /// The row is the sidebar's selected item and paints the selection fill.

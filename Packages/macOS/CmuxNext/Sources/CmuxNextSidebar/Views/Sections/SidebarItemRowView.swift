@@ -12,6 +12,7 @@ import QuartzCore
 /// pointer changes. The rail's icon-only items show unread items as a dot
 /// on the glyph instead of a count; the sidebar's own icon looks hide them.
 class SidebarItemRowView: NSView {
+    let hoverSwap = HoverSwap()
     enum Style: Hashable {
         /// Bare glyph and label: reads as app chrome (Home).
         case builtIn

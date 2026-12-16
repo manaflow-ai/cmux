@@ -197,6 +197,11 @@ extension WorkspaceRowView {
         // counts, the keycap and the hover close and more sit left of it.
         let markReplacesStatus = !agentMark.isHidden && agentMarkVariant == .replacesStatus
         activity.isHidden = markReplacesStatus
+        // An agent mark that stands in for the status is a mark the hover actions replace; beside the title it is not.
+        hoverSwap.tag([agentMark], markReplacesStatus ? .mark : nil, in: self)
+        // These trailing indicators occupy the same visual territory as the hover actions. Tag them once they exist so
+        // the display-pass invariant checks the complete row, including counts and the warning/status marks.
+        hoverSwap.tag([activity, rowBadge, badge, keycap, mutedMark, presenceDots, tabCount, prBadge, timeLabel], .mark, in: self)
         // `experiments.agentBadges`: the status pill owns the column in the status mark's place, and every row keeps
         // the widest pill's slot while the pills are on, so no title moves as a pill comes, changes or goes.
         let pillEdge = layoutAgentBadges(rowWidth: b.width, cy: cy, full: full)

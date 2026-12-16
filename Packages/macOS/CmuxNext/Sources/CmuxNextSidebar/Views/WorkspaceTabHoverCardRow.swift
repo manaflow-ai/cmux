@@ -12,6 +12,7 @@ import CmuxNextIcons
 /// stays on the column.
 @MainActor
 final class WorkspaceTabHoverCardRow: NSView {
+    private let hoverSwap = HoverSwap()
     /// How far the row (and its hover fill) reaches past the list's leading and trailing edges, in whole points: a
     /// half point put the list's scroll view off the pixel grid and its rows a point and a half off the icon column.
     static var fillOutset: CGFloat { HoverCardRowView.iconGap }
@@ -74,6 +75,8 @@ final class WorkspaceTabHoverCardRow: NSView {
         closeButton.isHidden = true
         closeButton.onPress = { [weak self] in self?.onClose?() }
         for view in [icon, title, detail, trailingLabel, activity, unreadDot, closeButton] { addSubview(view) }
+        hoverSwap.tag([closeButton], .action, in: self)
+        hoverSwap.tag([unreadDot, activity], .mark, in: self)
         keepVisibleRectTrackingArea(&tracking, options: [.activeAlways, .mouseEnteredAndExited])
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -260,10 +263,10 @@ final class WorkspaceTabHoverCardRow: NSView {
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
 
-    /// The ✕ shows on the hovered row in the trailing slot, over the unread dot.
+    /// The ✕ shows on the hovered row in the trailing slot, in place of the unread dot and status mark.
     private func updateCloseButton() {
         closeButton.isHidden = !isHovered || onClose == nil
-        unreadDot.alphaValue = closeButton.isHidden ? 1 : 0
+        for mark in [unreadDot, activity] as [NSView] { mark.alphaValue = closeButton.isHidden ? 1 : 0 }
     }
     override func mouseExited(with event: NSEvent) { isHovered = false }
     /// The press focuses the tab at once (Lawrence u2819: "why is mouse-down tab focus unimplemented?");
