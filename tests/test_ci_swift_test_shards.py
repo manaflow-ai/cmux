@@ -66,15 +66,18 @@ class Plan(unittest.TestCase):
 
     def test_the_cloud_suites_run_in_a_shard_of_their_own(self) -> None:
         # Run 40723548016, shard 4: three Cloud tests sat 300 s packed beside other suites, and pass alone.
+        # The family later grew to 282 tests and its single own process deadlocked before the first test printed.
         plan = shards.plan(PACKAGE / "Tests", PACKAGE / "Package.swift", "all", 10)
-        cloud = [s for s in plan if s["filter"] == r"^(CmuxNextAppTests\.Cloud)"]
-        self.assertEqual(len(cloud), 1)
+        cloud = [s for s in plan if s["filter"].startswith(r"^(CmuxNextAppTests\.Cloud")]
+        self.assertEqual(len(cloud), 2)
+        self.assertEqual(sum(s["tests"] for s in cloud), 282)
+        self.assertLess(max(s["tests"] for s in cloud), 1.5 * sum(s["tests"] for s in cloud) / len(cloud))
         for suite in ("CloudCodexDeviceRecoveryTests", "CloudWorkerMachineFilesTests", "CloudStartSessionTests"):
             with self.subTest(suite=suite):
-                self.assertEqual(matching(plan, f"CmuxNextAppTests.{suite}/aTest()"), [cloud[0]["name"]])
+                self.assertEqual(len(matching(plan, f"CmuxNextAppTests.{suite}/aTest()")), 1)
         self.assertEqual(len(matching(plan, "CmuxNextAppTests.ClipboardTests/aTest()")), 1)
-        self.assertNotIn(cloud[0]["name"], matching(plan, "CmuxNextAppTests.ClipboardTests/aTest()"))
-        self.assertEqual([s for s in plan if s["filter"] == r"^(CmuxNextAppTests\.Cloud)"][0]["skip"], [])
+        self.assertTrue(set(s["name"] for s in cloud).isdisjoint(matching(plan, "CmuxNextAppTests.ClipboardTests/aTest()")))
+        self.assertEqual([s["skip"] for s in cloud], [[], []])
 
     def test_shards_are_balanced_and_the_largest_runs_first(self) -> None:
         plan = shards.plan(PACKAGE / "Tests", PACKAGE / "Package.swift", "all", 10)
