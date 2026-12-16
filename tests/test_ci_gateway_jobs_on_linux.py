@@ -12,6 +12,7 @@ GATEWAY_CLIENTS is the thin-client set. Every one uses the packed controller slo
 from __future__ import annotations
 
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -493,7 +494,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertNotIn("--suite=budgets", workflow)
         self.assertNotIn("perf-budgets-fleet", jobs)
         self.assertNotIn("slack-perf-budgets", jobs)
-        gates = ["crash-class", "sign", "smoke-27", "smoke-26", "soak"]
+        gates = ["crash-class", "sign", "smoke-27", "smoke-26"]
         self.assertCountEqual(jobs["publish"]["needs"], ["plan", *gates])
         self.assertCountEqual(jobs["publish"]["if"].split(" && "), [
             "needs.plan.outputs.go == 'true'", "!cancelled()",
@@ -508,6 +509,33 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
             with self.subTest(job=job_id):
                 gates = [need for need in job.get("needs") or [] if jobs[need].get("name", need) == lane]
                 self.assertEqual(len(gates), 1, f"{job_id} needs one job named {lane}: {job.get('needs')}")
+
+    def test_stable_checks_live_health_once_before_writing(self) -> None:
+        jobs = yaml.safe_load((WORKFLOWS / "stable-next.yml").read_text())["jobs"]
+        self.assertNotIn("soak", jobs)
+        self.assertNotIn("slack-soak", jobs)
+        steps = jobs["publish"]["steps"]
+        runs = [step.get("run", "") for step in steps]
+        sentry, = [i for i, run in enumerate(runs) if "sentry-new-crashes" in run]
+        pulled, = [i for i, run in enumerate(runs) if "stable_next.py soak " in run]
+        write, = [i for i, run in enumerate(runs) if "stable-next-publish.sh" in run]
+        self.assertLess(sentry, pulled)
+        self.assertLess(pulled, write)
+        self.assertIn('--verdicts "$NEXT_VERDICTS_BASE/verdicts"', runs[pulled])
+        self.assertNotIn("if", steps[sentry])
+        self.assertNotIn("if", steps[pulled])
+        # Replay the actual shell policy without querying Sentry or writing a feed.
+        for result, policy, mode, expected in [
+            (0, "enforce", "publish", 0), (1, "warn", "publish", 1),
+            (2, "warn", "publish", 0), (2, "enforce", "publish", 1), (2, "enforce", "dry-run", 0),
+        ]:
+            with self.subTest(result=result, policy=policy, mode=mode), tempfile.TemporaryDirectory() as tmp:
+                run = subprocess.run(["bash", "-c", 'python3() { return "$STATUS"; }\n' + runs[sentry]],
+                                     env={"MODE": mode, "SENTRY_GATE": policy, "RELEASE": "test",
+                                          "STATUS": str(result), "RUNNER_TEMP": tmp, "GITHUB_STEP_SUMMARY": tmp + "/log"},
+                                     capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode, expected, run.stderr)
+                self.assertEqual("::warning" in run.stdout, result == 2 and expected == 0)
 
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
         text = ACTION.read_text(encoding="utf-8")
