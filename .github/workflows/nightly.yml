@@ -1618,7 +1618,7 @@ jobs:
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
-        run: &warm-checkout-run bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+        run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
       - &x10
         name: Select Xcode
         if: *same-if-3
@@ -6560,7 +6560,13 @@ jobs:
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ steps.warm-fetch-token.outputs.token || github.token }}
-        run: *warm-checkout-run
+        run: &warm-checkout-run |
+          # The pinned overlay replaces both scripts in .publish-tooling while Bash is reading them.
+          stage=$(mktemp -d "$RUNNER_TEMP/warm-checkout.XXXXXXXX")
+          trap 'rm -rf "$stage"' EXIT
+          cp .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh \
+             .publish-tooling/scripts/ci/nightly-steps/relay-infra-overlay.sh "$stage/"
+          bash "$stage/warm-checkout.sh"
       - name: Leave the push slot to a newer nightly-next push
         id: one-leave
         if: github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && needs.nightly-next-build.outputs.app_sha256 == ''
