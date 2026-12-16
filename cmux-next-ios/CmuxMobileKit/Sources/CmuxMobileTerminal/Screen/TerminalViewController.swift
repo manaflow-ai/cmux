@@ -474,6 +474,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var dockBottomMargin: NSLayoutConstraint!
     /// The docked keyboard's top edge, which the bottom stack rides.
     private var keyboardDock: MobileKeyboardDock!
+    /// A pull down on the composer takes the keyboard (`MobileComposerPull`).
+    private var composerPull: MobileComposerPull?
     /// Keyboard notifications for `keyboardDock`; the controller lives as
     /// long as its tab, so it hears every one from its creation on.
     private let keyboardTracker: MobileKeyboardFrameTracker
@@ -752,6 +754,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // bottom the stack rests at the chrome's line instead.
         keyboardDock = MobileKeyboardDock(view: view, usesBottomSafeArea: false, keyboard: keyboardTracker)
         keyboardDock.trackInteractiveDismissal(of: scrollView)
+        // A pull down on the composer takes the keyboard with the finger, as a pull on the terminal
+        // does (`MobileComposerPull`); before, it moved nothing. Not the key bar: its joystick takes
+        // downward drags as arrow keys.
+        let pull = MobileComposerPull(bar: composer.view, paddingView: view)
+        keyboardDock.trackInteractiveDismissal(of: pull.driver)
+        composerPull = pull
         let guide = keyboardDock.guide
         keyRowCollapsed = keyBarClip.heightAnchor.constraint(equalToConstant: 0)
         composerCollapsed = composer.view.heightAnchor.constraint(equalToConstant: 0)
@@ -1935,7 +1943,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         let budget = catchUp
             ? Self.hiddenFeedBudget
-            : TerminalOutputQueue.budget(interacting: scroll.isInteracting && !Self.legacyInteraction && !replayGate.isReplaying)
+            // A pull on the composer is a finger on the page too: each of its frames moves the page's insets and
+            // asks Ghostty for the viewport under the terminal lock a batch's parse holds (a full batch held the
+            // main thread for 300 to 1000 ms per pull, ComposerPullDownFramesUITests).
+            : TerminalOutputQueue.budget(interacting: (scroll.isInteracting || composerPull?.isPulling == true)
+                                         && !Self.legacyInteraction && !replayGate.isReplaying)
         while !feedInFlight, !holdsAtGrid(), let step = output.next(budget: budget) {
             switch step {
             case .alternateScreen(let on):

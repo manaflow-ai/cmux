@@ -53,6 +53,9 @@
 # there), then exits 0 with no VM booted. A lane host that runs suite=cueval pre-pulls with it off the
 # eval's clock (cmux-infra tools/cu_eval_daily.py prepull): a cold pull took 4692 s on 2026-12-16.
 #
+# hold_s=N keeps the guest up for up to N seconds after the suite, for an agent that does the agent tier
+# itself by computer use (cmux-infra tools/cu_eval_daily.py: the helper is the agent). hold.env beside
+# the run's log names the guest's IP and the run's key; touching hold.release ends the hold early.
 # suite=cueval base_url=... runs the CU hill-climb suite (evals/computer-use, its macOS prereg: 20 tasks
 # x reps=3 trials, arm cmux-cu, claude opus) against the newest NEXT Nightly installed in the guest
 # (cu-driver-eval/cueval-guest.sh); arena_tasks=a,b or another reps= runs it unregistered. The
@@ -89,6 +92,7 @@ for arg in "$@"; do
     chief_desktop=*) chief_desktop="${arg#chief_desktop=}" ;;
     cu_cli=*) cu_cli="${arg#cu_cli=}" ;;
     budget_s=*) budget_s="${arg#budget_s=}" ;;
+    hold_s=*) hold_s="${arg#hold_s=}" ;;
     *) echo "cu-driver-bench.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
@@ -105,7 +109,9 @@ for sha in "$cu_fast" "$cu_rewrite" "$chief_desktop" "$cu_cli"; do [[ -z "$sha" 
 [[ "$drivers" =~ ^[a-z0-9.,-]*$ ]] || { echo "cu-driver-bench.sh: drivers= is a comma list of names" >&2; exit 2; }
 [[ -z "$base_url" || "$base_url" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || { echo "cu-driver-bench.sh: base_url=http://HOST[:PORT]" >&2; exit 2; }
 # The guest reaches the route through a TCP forward to a plain http:// URL on its own loopback.
-[[ ( "$suite" != route && "$suite" != bench-v2 && "$suite" != arena && "$suite" != cueval ) || "$base_url" =~ ^http://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || { echo "cu-driver-bench.sh: suite=$suite needs base_url=http://HOST[:PORT]" >&2; exit 2; }
+# suite=cueval with no base_url runs only the no-model tiers: the daily eval's agent tier is done by a helper
+# that drives the held guest itself (hold_s=), so it needs no model route.
+[[ ( "$suite" != route && "$suite" != bench-v2 && "$suite" != arena && "$suite" != cueval ) || ( "$suite" == cueval && -z "$base_url" ) || "$base_url" =~ ^http://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || { echo "cu-driver-bench.sh: suite=$suite needs base_url=http://HOST[:PORT]" >&2; exit 2; }
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 here="$root/scripts/measure/cu-driver-eval"
@@ -197,6 +203,20 @@ lume_env=(env HOME="$lume_home" CFFIXED_USER_HOME="$lume_home" XDG_CONFIG_HOME="
   LUME_TELEMETRY_ENABLED=0 LUME_LOG_LEVEL=error "$lume_dir/lume")
 lume() { "${lume_env[@]}" "$@"; }
 note "lume home $lume_home"
+# Every base or clone this script deletes goes to deletes.log beside it, with the time, the run and the reason. On one
+# bench Mac (2026-12-16) the 23 GB base went between 06:41Z and 06:46Z and no log named the deleter.
+lume_delete() {
+  printf '%s pid=%s suite=%s delete %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$suite" "$1" "$2" >>"$lume_home/deletes.log"
+  note "deleting $1: $2"
+  lume delete "$1" --force >/dev/null 2>&1
+}
+# One run at a time reads, pulls, deletes or clones the base. Without the lock, a second run that found the base
+# mid-pull (provisioning) or mid-clone took it for a cut-short pull and deleted it under the first.
+# The lock is held on fd 8 from here until the clone exists; Lume's run of the clone does not inherit it.
+exec 8>>"$lume_home/base.lock"
+note "waiting for the base lock ($lume_home/base.lock)"
+perl -MFcntl=:flock -e 'open(my $fh, ">&=", 8) or die "base lock: $!"; flock($fh, LOCK_EX) or die "base lock: $!"' ||
+  { finish "could not take the base lock $lume_home/base.lock"; exit 4; }
 
 note "STAGE image"
 image_name=$(pin image name)
@@ -230,9 +250,14 @@ if [[ -z "$base_status" && -d "$lume_home/.lume/$base" ]]; then
 fi
 # A base counts only with the digest file this script writes after checking what Lume pulled.
 base_digest_file="$lume_home/$base.digest"
+if [[ "$base_status" == running ]]; then
+  # Only something outside this script boots the base itself; deleting it would take that VM's disk.
+  finish "the base $base is running outside this script; it was not deleted or pulled again"
+  exit 4
+fi
 if [[ -n "$base_status" && ( "$base_status" != stopped || "$(cat "$base_digest_file" 2>/dev/null)" != "$image_digest" ) ]]; then
   note "base $base is $base_status without a checked $image_digest; pulling it again"
-  lume delete "$base" --force >/dev/null 2>&1 || true
+  lume_delete "$base" "status $base_status, digest file $(cat "$base_digest_file" 2>/dev/null || echo missing), pin $image_digest" || true
   base_status=""
 fi
 pull_s=0
@@ -278,14 +303,14 @@ if [[ -z "$base_status" ]]; then
   pull_status=$?
   if [[ -n "$pull_stalled" ]]; then
     tail -20 "$out/pull.log"
-    lume delete "$base" --force >/dev/null 2>&1 || true
+    lume_delete "$base" "its pull moved no bytes for $pull_stall_s s" || true
     finish "lume pull moved no bytes for $pull_stall_s s (last: ${pull_done:-none}; pull.log); stopped and the base deleted"
     exit 4
   fi
   (( pull_status == 0 )) || { tail -20 "$out/pull.log"; finish "lume pull failed (pull.log)"; exit 4; }
   pulled=$(sed -n 's/.*DEBUG: Pulling image .*manifest_id=\(sha256_[0-9a-f]*\).*/\1/p' "$out/pull.log" | head -1)
   if [[ "${pulled/sha256_/sha256:}" != "$image_digest" ]]; then
-    lume delete "$base" --force >/dev/null 2>&1 || true
+    lume_delete "$base" "it pulled ${pulled:-an unlogged manifest}, not the pin $image_digest" || true
     finish "lume pulled ${pulled:-an unlogged manifest}, not the pinned $image_digest; the base was deleted"
     exit 4
   fi
@@ -308,9 +333,10 @@ note "STAGE boot"
 if [[ -s "$lume_home/leftover" ]]; then
   still=()
   while read -r old; do
-    [[ "$old" == cu-bench-* ]] || continue
+    # A clone only: the base's name (cu-bench-base-*) also starts with cu-bench-.
+    [[ "$old" == cu-bench-* && "$old" != cu-bench-base-* ]] || continue
     lume stop "$old" >/dev/null 2>&1 || true
-    lume delete "$old" --force >/dev/null 2>&1 || still+=("$old")
+    lume_delete "$old" "a clone an earlier run left (leftover)" || still+=("$old")
   done <"$lume_home/leftover"
   printf '%s\n' ${still[@]+"${still[@]}"} >"$lume_home/leftover"
 fi
@@ -323,11 +349,12 @@ cleanup() {
     kill "$run_pid" 2>/dev/null || true
     wait "$run_pid" 2>/dev/null || true
   fi
-  lume delete "$vm" --force >/dev/null 2>&1 && grep -v -x "$vm" "$lume_home/leftover" >"$lume_home/leftover.new" 2>/dev/null
+  lume_delete "$vm" "this run's clone, at its exit" && grep -v -x "$vm" "$lume_home/leftover" >"$lume_home/leftover.new" 2>/dev/null
   [[ -f "$lume_home/leftover.new" ]] && mv "$lume_home/leftover.new" "$lume_home/leftover"
 }
 trap cleanup EXIT
 lume clone "$base" "$vm" >"$out/clone.log" 2>&1 || { finish "lume clone failed (clone.log)"; exit 4; }
+exec 8>&- # the clone exists: the next run may read the base
 lume set "$vm" --cpu 6 --memory 12GB --display 1920x1080 >"$out/set.log" 2>&1 || { finish "lume set failed (set.log)"; exit 4; }
 # One boot that never answers SSH used to void the whole suite run (step 462455435aa3, 11-27): the clone gets a
 # second boot before the step gives up, and each failed try records whether Lume's run was alive and how many VM
@@ -439,7 +466,7 @@ f.setdefault(sys.argv[2], {})[sys.argv[3]] = value
 print(json.dumps(f))' "$facts" "$@")
 }
 
-if [[ "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite" == cueval ]]; then
+if [[ "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || ( "$suite" == cueval && -n "$base_url" ) ]]; then
   note "STAGE route"
   # The guest's 127.0.0.1:4016 becomes the route, through this worker. Only this ssh is killed on exit.
   route_hostport=${base_url#http://}
@@ -540,7 +567,7 @@ arena_budget=$(( started_at + budget_s - 300 - 600 - $(date +%s) ))
 runner="" cueval_paths=()
 if [[ "$suite" == cueval ]]; then
   agent_tier=1
-  [[ -n "${route_blocked:-}" ]] && agent_tier=0
+  [[ -n "${route_blocked:-}" || -z "$base_url" ]] && agent_tier=0
   eval_args=$(printf ' %q' "trials=$reps" "tasks=$arena_tasks" ${cu_cli:+"cu_cli=$cu_cli"} "agent=$agent_tier")
   runner="CU_EVAL_RUNNER=scripts/measure/cu-driver-eval/cueval-guest.sh "
   cueval_paths=(evals/computer-use cmux-tui/crates/cmux-computer-use/src/policy.rs)
@@ -630,6 +657,14 @@ if guest_n 'cat ~/cu-eval/artifacts/cu-driver-eval.tgz' >"$out/guest-eval.tgz" 2
 else
   note "the guest wrote no cu-driver-eval.tgz"
   eval_status=4
+fi
+if [[ "${hold_s:-0}" =~ ^[0-9]+$ ]] && (( ${hold_s:-0} > 0 )); then
+  printf 'ip=%s\nkey=%s\nvm=%s\nuntil=%s\n' "$ip" "$keydir/id" "$vm" "$(( $(date +%s) + hold_s ))" >"$out/hold.env"
+  note "holding the guest for up to $hold_s s: $out/hold.env (touch $out/hold.release to end it)"
+  hold_end=$(( $(date +%s) + hold_s ))
+  while (( $(date +%s) < hold_end )) && [[ ! -e "$out/hold.release" ]] && guest_n true 2>/dev/null; do sleep 10; done
+  rm -f "$out/hold.env"
+  note "hold over"
 fi
 if [[ -n "${route_blocked:-}" ]]; then
   finish "$route_blocked"

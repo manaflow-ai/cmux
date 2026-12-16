@@ -599,10 +599,19 @@ final class ChatNativeLayouts {
             guard environment != oldValue else { return }
             entries = [:]
             queued = [:]
+            alternates = [:]
             generation &+= 1
         }
     }
     private var entries: [String: Entry] = [:]
+    /// The other state of rows a tap flips (a code card cut to its cap, and the same card shown whole):
+    /// laid out off the main thread while the row is on screen (`prepareAlternate`), so the tap's frame
+    /// takes it from here instead of laying out a 400-line card (syntax colours and text) on the spot.
+    /// The state a tap leaves stays here too, so flipping it back is free as well.
+    private var alternates: [String: Entry] = [:]
+    private var alternatesQueued: [String: Queued] = [:]
+    /// At most this many rows keep an alternate (a screen holds a few code cards).
+    static let alternateCap = 12
     /// Rows with a layout on its way, and for which revision, state and environment: a
     /// newer revision or a new environment queues the row again instead of waiting for a
     /// batch whose result will be discarded.
@@ -622,28 +631,45 @@ final class ChatNativeLayouts {
     func reset() {
         entries = [:]
         queued = [:]
+        alternates = [:]
+        alternatesQueued = [:]
         generation &+= 1
     }
 
     func retain(_ ids: Set<String>) {
         entries = entries.filter { ids.contains($0.key) }
+        alternates = alternates.filter { ids.contains($0.key) }
+    }
+
+    /// The row's entry in this state: its kept one, or its alternate (which then becomes the kept one).
+    private func entry(_ id: String, revision: Int, expanded: Bool) -> Entry? {
+        if let entry = entries[id], entry.revision == revision, entry.expanded == expanded { return entry }
+        guard let alternate = alternates[id], alternate.revision == revision, alternate.expanded == expanded else { return nil }
+        alternates[id] = entries[id].flatMap { $0.revision == revision ? $0 : nil }
+        entries[id] = alternate
+        alternatesTaken += 1
+        return alternate
     }
 
     func has(_ id: String, revision: Int, expanded: Bool) -> Bool {
-        guard let entry = entries[id] else { return false }
-        return entry.revision == revision && entry.expanded == expanded
+        entry(id, revision: revision, expanded: expanded) != nil
     }
 
     /// The row's height if it is laid out natively (nil when unknown or SwiftUI).
     func height(_ id: String, revision: Int, expanded: Bool) -> CGFloat? {
-        guard let entry = entries[id], entry.revision == revision, entry.expanded == expanded else { return nil }
-        return entry.layout?.height
+        entry(id, revision: revision, expanded: expanded)?.layout?.height
     }
+
+    /// Alternates a tap took (tests and the rig's log).
+    private(set) var alternatesTaken = 0
+
+    /// Whether the row's other state is laid out and waiting (tests).
+    func hasAlternate(_ id: String) -> Bool { alternates[id] != nil }
 
     /// The row's layout, made here if missing (nil: SwiftUI, or no environment yet).
     @discardableResult
     func makeNow(_ row: ChatRow, revision: Int, expanded: Bool) -> ChatNativeLayout? {
-        if let entry = entries[row.id], entry.revision == revision, entry.expanded == expanded { return entry.layout }
+        if let entry = entry(row.id, revision: revision, expanded: expanded) { return entry.layout }
         guard let environment else { return nil }
         madeNow += 1
         #if DEBUG
@@ -677,6 +703,27 @@ final class ChatNativeLayouts {
                                     layout: ChatNativeLayout.make(job.kind, id: job.id, expanded: job.expanded, environment: environment))
         }
         madeNow += fresh.count
+    }
+
+    /// Lays out off the main thread the other state of `job`'s row (`alternates`): what a tap on it shows.
+    func prepareAlternate(_ job: Job) {
+        guard let environment else { return }
+        let generation = generation
+        let want = Queued(generation: generation, revision: job.revision, expanded: job.expanded)
+        if let alternate = alternates[job.id], alternate.revision == job.revision, alternate.expanded == job.expanded { return }
+        guard alternatesQueued[job.id] != want else { return }
+        alternatesQueued[job.id] = want
+        Task { [weak self] in
+            let layout = await Task.detached(priority: .utility) {
+                ChatNativeLayout.make(job.kind, id: job.id, expanded: job.expanded, environment: environment)
+            }.value
+            guard let self, self.generation == generation else { return }
+            if self.alternatesQueued[job.id] == want { self.alternatesQueued[job.id] = nil }
+            // Taken already (the tap came first and laid it out), or the row changed since.
+            if let entry = self.entries[job.id], entry.revision != job.revision || entry.expanded == job.expanded { return }
+            if self.alternates.count >= Self.alternateCap { self.alternates.removeAll() }
+            self.alternates[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: layout)
+        }
     }
 
     /// Lays out `jobs` off the main thread; `ready` gets the ids that landed (still current).

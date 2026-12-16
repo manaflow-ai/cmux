@@ -40,7 +40,15 @@
     "glaeda-minis": {
       "kind": "runner-set",
       "serves": [
-        "glaeda-*"
+        "glaeda-*",
+        "mac-nightly-only",
+        "mac-nightly-only-builder",
+        "mac-nightly-only-xl-builder",
+        "mac-trusted-signing",
+        "mac-trusted-std",
+        "mac-trusted-light",
+        "mac-trusted-nightly",
+        "mac-ios-sim"
       ],
       "what": "Persistent runner registrations of the glaeda daemon on the owned Macs (cmuxterm-hq build-fleet/mini-fleet.json): pool labels (glaeda-*-xcode-*), the nightly-only and signing labels, capability labels such as glaeda-ios-sim.",
       "runs_on": [

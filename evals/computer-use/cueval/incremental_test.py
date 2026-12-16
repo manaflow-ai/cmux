@@ -102,5 +102,29 @@ class IncrementalTest(unittest.TestCase):
             self.assertEqual(inc.load(path)["cases"], {})
 
 
+    def test_helper_results_fold_into_a_kept_ledger_and_retire_after_three_runs(self):
+        from unittest import mock
+        task = dict(TASK, split="dev")
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch("cueval.tasks.load_tasks", return_value=[task]), \
+                mock.patch("cueval.arms.load_arm", return_value=ARM):
+            ledger = os.path.join(d, "kept", "ledger.json")
+            for n in range(3):
+                results = os.path.join(d, f"out{n}", "results.jsonl")
+                os.makedirs(os.path.dirname(results))
+                with open(results, "w") as f:
+                    for r in (dict(row(True, run_id="old"), agent="self-driven", platform="macos"),
+                              dict(row(True, run_id=f"r{n}"), agent="self-driven", platform="macos"),
+                              dict(row(False, run_id=f"r{n}"), agent="self-driven", platform="macos", task="t2",
+                                   skipped="the Mac refused the deny list")):
+                        f.write(json.dumps(r) + "\n")
+                self.assertEqual(inc.record_results(results, ledger, rev="sha"), (f"r{n}", 1))
+            want = inc.case_hash(task, ARM, "self-driven", "m", "macos")
+            cases = inc.load(ledger)["cases"]
+            self.assertEqual(sorted(cases), ["a1/t1"])
+            self.assertEqual(cases["a1/t1"]["hash"], want)
+            self.assertEqual(inc.plan([("a1", "t1", want)], inc.load(ledger), 1, NOW, 7)[1][0]["reason"], "retired")
+
+
 if __name__ == "__main__":
     unittest.main()
