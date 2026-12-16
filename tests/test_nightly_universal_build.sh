@@ -605,7 +605,13 @@ dispatch = [
     *ci_stable[3:],
     "core.setOutput('feeds', oneJobArm64 ? 'appcast-arm64.xml' : feeds.join(' '));",
 ]
-layouts = (in_tree, ci_stable, dispatch)
+# The overlay can require every requested leg for a pinned RC preparation.
+# Once that decision is present, only accept the layout with its explicit veto.
+if "const rcPrepareOnly =" in lines:
+    layouts = ([line.replace("!isRcDryRun && variants.length", "!isRcDryRun && !rcPrepareOnly && variants.length")
+                for line in dispatch],)
+else:
+    layouts = (in_tree, ci_stable, dispatch)
 sys.exit(0 if any(all(b in lines for b in layout) for layout in layouts) else 1)
 NIGHTLY_VARIANTS
 then
@@ -698,6 +704,7 @@ for step in "Gate distribution with syspolicy_check" "Generate Sparkle appcasts 
   step_if="$(awk -v name="      - name: $step" '$0 == name { found=1; next } found && /^        if: / { sub(/^        if: /, ""); print; exit }' "$WORKFLOW_FILE")"
   expected="$ACCEPTED_ONLY"
   [ "$step" = "Gate distribution with syspolicy_check" ] || expected="$NOT_NOTARY_TEST"
+  [ "$step" != "Generate Sparkle appcasts (nightly)" ] || expected="inputs.rc_dry == '' && $expected"
   # Shared with nightly-next-one, whose steps also skip once its run left the push slot (LEFT_SLOT).
   step_if="${step_if% && !env.LEFT_SLOT}"
   if [ "$step_if" != "$expected" ]; then
@@ -920,7 +927,15 @@ if ! grep -Fq 'const label = `${process.env.CHANNEL_RELEASE_TAG}-failure`;' "$RO
 fi
 
 # #80049: an rc-dry/** run (an RC that signs and publishes nothing) never publishes.
-if ! grep -Fq "const shouldPublish = !seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;" "$WORKFLOW_FILE" \
+prepare_guard=""
+if grep -Fq 'const rcPrepareOnly =' "$WORKFLOW_FILE"; then
+  prepare_guard='!rcPrepareOnly && '
+  grep -Fq "core.setOutput('no_publish', rcPrepareOnly || notaryPaused || notaryTest ? 'true' : 'false');" "$WORKFLOW_FILE" || {
+    echo "FAIL: pinned RC preparation must disable the publish job"
+    exit 1
+  }
+fi
+if ! grep -Fq "const shouldPublish = ${prepare_guard}!seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;" "$WORKFLOW_FILE" \
   || ! grep -Fq "core.setOutput('should_publish', shouldPublish ? 'true' : 'false');" "$WORKFLOW_FILE"; then
   echo "FAIL: nightly decide step must expose should_publish only for main, nightly-next and rc/ refs that are not rc-dry, measurement or fast runs"
   exit 1
