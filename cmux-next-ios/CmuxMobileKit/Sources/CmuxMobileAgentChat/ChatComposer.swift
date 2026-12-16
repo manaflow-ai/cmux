@@ -1073,6 +1073,7 @@ private struct ChatPickerLabel: View {
                 HStack(spacing: 5) {
                     Text(model ?? modeName ?? effort ?? "Model")
                         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .multilineTextAlignment(.leading)
                         .truncationMode(.middle)
                     modeSymbol
                 }
@@ -1086,7 +1087,7 @@ private struct ChatPickerLabel: View {
         .redacted(reason: loading ? .placeholder : [])
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(Color.primary)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, typeSize.isAccessibilitySize ? 0 : 4)
         // Take the space between Add and the meter. A competing Spacer made
         // ViewThatFits choose the abbreviated name even when both fit.
         .frame(minWidth: ChatComposerMetrics.target, maxWidth: .infinity,
@@ -1098,7 +1099,8 @@ private struct ChatPickerLabel: View {
         if let markedMode {
             Image(systemName: ACPMode.pillSymbol(markedMode))
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(ACPMode.isFullAccess(markedMode) ? AnyShapeStyle(.orange) : AnyShapeStyle(Color.secondary))
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                .foregroundStyle(ACPMode.isFullAccess(markedMode) ? Color.orange : Color.primary.opacity(0.64))
                 .accessibilityHidden(true)
         }
     }
