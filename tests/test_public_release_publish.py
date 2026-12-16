@@ -227,6 +227,83 @@ class Handoff(unittest.TestCase):
             self.promote()
         self.assertFalse(self.writes)
 
+    def replace_receipt(self, arch, **changes):
+        # Re-pin the ZIP so the publisher reaches the inner receipt checks.
+        ident = int(self.c["receipts"][arch]["id"])
+        path = f"actions/artifacts/{ident}"
+        with zipfile.ZipFile(io.BytesIO(self.api[path + "/zip"])) as z:
+            record = json.loads(z.read("release-receipt.json"))
+        record.update(changes)
+        self.c["receipts"][arch] = self.archive(
+            ident, self.api[path]["name"], {"release-receipt.json": json.dumps(record)})
+
+    def test_rehearsal_missing_or_foreign_slice_receipt(self):
+        for change in (None, {"draft": "18"}, {"source": "b"*40}):
+            with self.subTest(change=change):
+                self.lanes(["arm64", "x86_64", "universal"])
+                if change is None:
+                    del self.c["receipts"]["x86_64"]
+                else:
+                    self.replace_receipt("x86_64", **change)
+                for write in (False, True):
+                    with self.assertRaisesRegex(ValueError, "wrong candidate" if change else "universal archive"):
+                        self.promote(write)
+                self.assertFalse(self.writes)
+                self.preflight.assert_not_called()
+                self.publish.assert_not_called()
+
+    def test_rehearsal_valid_zip_with_wrong_dmg_bytes(self):
+        self.lanes(["arm64", "x86_64", "universal"])
+        dmg = p.DMGS["x86_64"]
+        del self.files[dmg]
+        package = self.archive(101, "cmux-release-variant-x86_64", {dmg: b"forged"})
+        self.replace_receipt("x86_64", artifact_digest=package["digest"][7:])
+        self.assertEqual(self.promote(False)["fallback_packages"], ["x86_64"])
+        with self.assertRaisesRegex(ValueError, "bad member digest"):
+            self.promote()
+        self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+
+    def test_rehearsal_retry_after_lost_upload_response(self):
+        self.lanes(["arm64", "x86_64", "universal"])
+        dmg = p.DMGS["x86_64"]
+        original = self.files.pop(dmg)
+        upload = self.upload
+
+        def lose_response(rid, asset):
+            upload(rid, asset)
+            if asset.path.name in p.feeds.NAMES:
+                raise ConnectionError("lost upload response")
+
+        with patch.object(self, "upload", lose_response), self.assertRaisesRegex(ConnectionError, "lost upload"):
+            self.promote()
+        self.assertEqual(self.files[dmg], original)
+        self.assertEqual(len(self.writes), 2)
+        self.assertEqual(self.writes[0], dmg)
+        staged = self.writes[1]
+        self.assertIn(staged, p.feeds.NAMES)
+        self.assertTrue(self.release["draft"])
+        self.publish.assert_not_called()
+
+        self.writes.clear()
+        with patch.dict(self.files[staged], digest="sha256:" + "0"*64):
+            with self.assertRaisesRegex(ValueError, "conflicting draft asset"):
+                self.promote()
+        self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+
+        remaining = set(p.feeds.NAMES) - {staged}
+        plan = self.promote(False)
+        self.assertCountEqual(plan["missing"], remaining)
+        self.assertFalse(plan["fallback_packages"])
+        self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+        self.promote()
+        self.assertCountEqual(self.writes[:-2], remaining)
+        self.assertEqual(self.writes[-2:], [{"prerelease": False}, {"draft": False, "make_latest": "true"}])
+        self.assertEqual(self.downloads.count("actions/artifacts/101/zip"), 1)
+        self.publish.assert_called_once()
+
     def test_dispatch_has_no_compilation_inputs_or_automatic_event(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/publish-prepared-release.yml").read_text())
         events = workflow.get("on", workflow.get(True))
