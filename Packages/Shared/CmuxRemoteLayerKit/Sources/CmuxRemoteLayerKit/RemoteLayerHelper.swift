@@ -628,29 +628,8 @@ public final class RemoteLayerHelper {
         }
         guard let session = drag else { return }
         session.draggingLocation = point
-        let view = session.registeredView(in: window)
-        var operation: NSDragOperation = []
-        var accepted = false
-        if session.destination !== view {
-            session.destination?.draggingExited(session)
-            session.destination = view
-            if let view { operation = view.draggingEntered(session) }
-        } else if let view {
-            operation = view.draggingUpdated(session)
-        }
-        switch message.phase {
-        case .exit:
-            view?.draggingExited(session)
-            drag = nil
-        case .drop:
-            if let view, view.prepareForDragOperation(session) {
-                accepted = view.performDragOperation(session)
-                view.concludeDragOperation(session)
-            }
-            drag = nil
-        case .enter, .update:
-            break
-        }
+        let (operation, accepted) = session.deliver(message.phase, to: session.registeredView(in: window))
+        if message.phase == .exit || message.phase == .drop { drag = nil }
         send(.dragReply(.init(seq: message.seq, operation: operation.rawValue, accepted: accepted)))
     }
 
