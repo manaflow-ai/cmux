@@ -251,6 +251,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Choose a CI pool token for resume verification
         if: (inputs.resume_run != '' || inputs.resume_attempt != '' || inputs.source_sha != '' || inputs.dmg_sha256 != '') && github.repository == 'manaflow-ai/cmux'
         continue-on-error: true
@@ -301,10 +305,6 @@ jobs:
           curl -fsS --retry 3 -A cmux-stable-next/1 -o "$RUNNER_TEMP/stable-pulled.json" "$STABLE_FEED_BASE/pulled.json" \
             || echo '[]' > "$RUNNER_TEMP/stable-pulled.json"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
