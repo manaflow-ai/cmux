@@ -5,9 +5,15 @@
 import type { AcpmuxActivity } from "../../agent-session/acpmux/model";
 import { tool } from "./acpmux";
 
-/** A completed render tool call with `input` (`html`, `title?`, `recommended?`). */
-export const renderTool = (input: { html: string; title?: string; recommended?: boolean }): AcpmuxActivity =>
-  tool("mcp__cmux-render__render", "other", "completed", { inputSummary: JSON.stringify(input) });
+/** One side of a paired render (`render({ pair: [left, right] })`). */
+export type RenderPaneInput = { html: string; label?: string };
+
+/** A completed render tool call with `input` (`html` or `pair`, `title?`, `recommended?`). */
+export const renderTool = (
+  input:
+    | { html: string; title?: string; recommended?: boolean }
+    | { pair: [RenderPaneInput, RenderPaneInput]; title?: string },
+): AcpmuxActivity => tool("mcp__cmux-render__render", "other", "completed", { inputSummary: JSON.stringify(input) });
 
 /** A bar chart of median keystroke-to-paint per layout. */
 export function latencyChart(): string {
