@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, lazy,
 import { Tooltip, TooltipProvider } from "../../../ui/Tooltip";
 import { focusRoute } from "../../../ui/focusRoute";
 import { setAppLanguage } from "../../shared/appLanguage";
+import { NEXT_PLAN_OFFERS } from "../../shared/nextPlanOffers";
 import type { Strings } from "../../shared/i18n";
 import type { PageClient } from "../../shared/pageClient";
 import { ImmersiveAgentsList, type ImmersiveAgentsState } from "./ImmersiveAgents";
@@ -1836,38 +1837,23 @@ function PersonalizeStage({ state, send, strings }: { state: ImmersivePayload; s
 const ONBOARDING_PLANS = [
   {
     id: "next_plus",
-    shortName: "Plus",
-    price: "$10",
+    ...NEXT_PLAN_OFFERS.next_plus,
     taglineKey: "onboarding.imm.plans.plus.tagline",
     taglineFallback: "Everyday cloud chats on fast isolated VMs.",
-    compute: "4 vCPU, 16 GB RAM",
-    disk: "64 GB disk per VM",
-    machinesKey: "onboarding.imm.plans.machines.one",
-    machinesFallback: "Up to 1 active machine",
     popular: false,
   },
   {
     id: "next_pro",
-    shortName: "Pro",
-    price: "$50",
+    ...NEXT_PLAN_OFFERS.next_pro,
     taglineKey: "onboarding.imm.plans.pro.tagline",
     taglineFallback: "Larger repos, parallel builds, and faster agents.",
-    compute: "8 vCPU, 32 GB RAM",
-    disk: "128 GB disk per VM",
-    machinesKey: "onboarding.imm.plans.machines.five",
-    machinesFallback: "Up to 5 active machines",
     popular: true,
   },
   {
     id: "next_max",
-    shortName: "Max",
-    price: "$200",
+    ...NEXT_PLAN_OFFERS.next_max,
     taglineKey: "onboarding.imm.plans.max.tagline",
-    taglineFallback: "Heavy monorepos and up to 5 machines at once.",
-    compute: "32 vCPU, 64 GB RAM",
-    disk: "256 GB disk per VM",
-    machinesKey: "onboarding.imm.plans.machines.five",
-    machinesFallback: "Up to 5 active machines",
+    taglineFallback: "Heavy monorepos and up to %@ machines at once.",
     popular: false,
   },
 ] as const;
@@ -1941,7 +1927,9 @@ function PricingWallStage({ state, send, strings }: { state: ImmersivePayload; s
                   <span>{perMonthLabel}</span>
                 </div>
 
-                <p className="imm-plan-tier-tagline">{tr(strings, plan.taglineKey, plan.taglineFallback)}</p>
+                <p className="imm-plan-tier-tagline">
+                  {trFormat(strings, plan.taglineKey, plan.taglineFallback, String(plan.maxActive))}
+                </p>
 
                 <ul className="imm-plan-tier-specs">
                   <li>
@@ -1954,7 +1942,11 @@ function PricingWallStage({ state, send, strings }: { state: ImmersivePayload; s
                         strokeLinejoin="round"
                       />
                     </svg>
-                    <span>{plan.compute}</span>
+                    <span>
+                      {tr(strings, "pricing.spec.compute", "{cpu} vCPU, {memory} GB RAM")
+                        .replace("{cpu}", String(plan.cpu))
+                        .replace("{memory}", String(plan.memory))}
+                    </span>
                   </li>
                   <li>
                     <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -1966,7 +1958,9 @@ function PricingWallStage({ state, send, strings }: { state: ImmersivePayload; s
                         strokeLinejoin="round"
                       />
                     </svg>
-                    <span>{plan.disk}</span>
+                    <span>
+                      {tr(strings, "pricing.spec.disk", "{disk} GB disk per VM").replace("{disk}", String(plan.disk))}
+                    </span>
                   </li>
                   <li>
                     <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -1978,7 +1972,14 @@ function PricingWallStage({ state, send, strings }: { state: ImmersivePayload; s
                         strokeLinejoin="round"
                       />
                     </svg>
-                    <span>{tr(strings, plan.machinesKey, plan.machinesFallback)}</span>
+                    <span>
+                      {trFormat(
+                        strings,
+                        "onboarding.imm.plans.machines",
+                        "Up to %@ active machines",
+                        String(plan.maxActive),
+                      )}
+                    </span>
                   </li>
                   <li>
                     <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">

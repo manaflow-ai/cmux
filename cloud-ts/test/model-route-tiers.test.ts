@@ -712,6 +712,8 @@ test("a free shared-data offer never moves a paid account off ZDR until consent 
       retention: { free: true, retained_multiplier: null },
     });
     if (paid.state === "included") expect(paid.offer[0]).not.toHaveProperty("prepaid_zdr");
+    const usage = await get<AccountUsage>(token, "/v1/account/usage", { [MODEL_ROUTE_ACCOUNT_HEADER]: token });
+    expect(usage.plan).toEqual({ id: "next_plus", label: "Plus", price_usd: 20, upgrade_to: "next_pro" });
     account.retention = { free: true, active: true, consented_at: 123 };
     expect(await status()).toMatchObject({ default: { tier: "retained", consent_needed: false }, offer: [{ tier: "retained", inference_mode: "free" }] });
     account.unavailable = true;

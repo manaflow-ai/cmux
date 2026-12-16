@@ -1,8 +1,8 @@
 import type { MachineSize } from "../index.ts";
 
 // cmux NEXT pricing in one file: what each plan includes, what model usage costs, what a credit pack buys, and the
-// shape of every limit refusal. A PROPOSAL for development (2026-12-05): production plan config, Stripe products and
-// prices are not changed by this file. Nothing here is unlimited: every plan has a number for every quota, and a
+// shape of every limit refusal. Account usage reports the monthly web list price. Checkout and the platform
+// determine actual charges and limits. Nothing here is unlimited: every plan has a number for every quota, and a
 // missing number means "not offered", never "no limit".
 //
 // Units. Model usage is counted in USD at the provider's list price (PRICES). Machine time is counted in
@@ -17,11 +17,10 @@ import type { MachineSize } from "../index.ts";
 // `matched` unless set),
 // and a page reads the numbers a backend answers, never these constants.
 //
-// PRO AND MAX MACHINE TIME IS A THIRD OF WHAT THE LIVE PLANS GIVE TODAY (9,000 / 225,000 / 900,000 vCPU-minutes):
-// shipping it needs a decision on existing subscribers and new plan descriptions. Machines at once, kept machines and
-// sizes are the live plans' (8 / 32 / 64 at once).
+// The default profile tracks the NEXT web offers. Standalone control planes apply these machine allowances only
+// with CLOUD_TS_PLAN_PRICING=proposed. Hosted accounts read the platform's own meters.
 
-export const PRICING_VERSION = "2026-12-15.1";
+export const PRICING_VERSION = "2026-12-16.1";
 
 /** The plans people buy. Other plans get the same free shared-data quota. */
 export type PricedPlanId = "next_plus" | "next_pro" | "next_max";
@@ -43,7 +42,7 @@ export type PricingProfileNumbers = {
   zdr_service_tier: "standard" | "flex";
 };
 export const PRICING_PROFILES: Readonly<Record<PricingProfile, PricingProfileNumbers>> = {
-  matched: { machine_minutes: { next_plus: 9_000, next_pro: 75_000, next_max: 300_000 }, team_machine_minutes_per_dollar: 1_500, zdr_usage_per_dollar: 0.4, retained_multiplier: 1.5, zdr_service_tier: "flex" },
+  matched: { machine_minutes: { next_plus: 30_000, next_pro: 75_000, next_max: 300_000 }, team_machine_minutes_per_dollar: 1_500, zdr_usage_per_dollar: 0.4, retained_multiplier: 1.5, zdr_service_tier: "flex" },
   safe3x: { machine_minutes: { next_plus: 7_500, next_pro: 48_000, next_max: 200_000 }, team_machine_minutes_per_dollar: 900, zdr_usage_per_dollar: 0.4, retained_multiplier: 1.5, zdr_service_tier: "flex" },
   factor7: { machine_minutes: { next_plus: 15_000, next_pro: 90_000, next_max: 500_000 }, team_machine_minutes_per_dollar: 1_800, zdr_usage_per_dollar: 0.4, retained_multiplier: 1.5, zdr_service_tier: "flex" },
   generous: { machine_minutes: { next_plus: 22_500, next_pro: 112_500, next_max: 450_000 }, team_machine_minutes_per_dollar: 2_250, zdr_usage_per_dollar: 0.5, retained_multiplier: 1.5, zdr_service_tier: "standard" },
@@ -112,15 +111,14 @@ export type PlanPricing = {
 
 /**
  * The proposal (the default profile). One Particle-1 call of a coding agent is about $0.009 at list with no cache
- * discount (30k input, 1.5k output), and an agent prompt about $0.10 (PROMPT_COST_USD), so Plus's $4 of zero data
- * retention is about 40 prompts. Shared data is free for everyone signed in, $10 at list a month with any plan or none
- * (SIGNED_IN_FREE_QUOTA). Plus is $10 a month (Austin, 2026-12-06); what a subscriber is charged is the checkout's
- * price, which this file does not set.
+ * discount (30k input, 1.5k output), and an agent prompt about $0.10 (PROMPT_COST_USD). The matched profile's
+ * $8 of zero data retention on Plus is about 80 prompts. Shared data is free for everyone signed in, $10 at
+ * list a month with any plan or none (SIGNED_IN_FREE_QUOTA). The actual quota comes from the account's meters.
  *
  * | Plan        | Machine time (vCPU-min) | Zero data retention | Shared data (free) |
  * | ----------- | ----------------------- | ------------------- | ------------------ |
  * | Signed in   | 0                       | credits only        | $10                |
- * | Plus  $10   | 9,000                   | $4                  | $10                |
+ * | Plus  $20   | 30,000                  | $8                  | $10                |
  * | Pro   $50   | 75,000                  | $20                 | $10                |
  * | Max   $200  | 300,000                 | $80                 | $10                |
  */
@@ -134,7 +132,7 @@ const plan = (profile: PricingProfile, id: PricedPlanId, label: string, price_us
 });
 /** The table of one profile. */
 export const planPricingFor = (profile: PricingProfile): Readonly<Record<PricedPlanId, PlanPricing>> => ({
-  next_plus: plan(profile, "next_plus", "Plus", 10, "next_pro", { max_active: 8, max_saved: 20, sizes: ["sm", "md"] }, { default_cap_usd: 10, max_cap_usd: 100 }),
+  next_plus: plan(profile, "next_plus", "Plus", 20, "next_pro", { max_active: 8, max_saved: 20, sizes: ["sm", "md"] }, { default_cap_usd: 10, max_cap_usd: 100 }),
   next_pro: plan(profile, "next_pro", "Pro", 50, "next_max", { max_active: 32, max_saved: 20, sizes: ["sm", "md", "lg"] }, { default_cap_usd: 25, max_cap_usd: 250 }),
   next_max: plan(profile, "next_max", "Max", 200, null, { max_active: 64, max_saved: 50, sizes: ["sm", "md", "lg", "xl", "2xl"] }, { default_cap_usd: 100, max_cap_usd: 1_000 }),
 });

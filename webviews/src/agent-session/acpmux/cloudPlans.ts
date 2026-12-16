@@ -8,6 +8,7 @@
 // (`pro`, `max`) still shows them.
 // A start the platform refuses for its size (`cloud_size_locked`) carries what it needed and what the plan
 // allows (`details`); the card names the needed size in vCPU and memory, never the ladder's name.
+import { NEXT_PLAN_OFFERS } from "../../pages/shared/nextPlanOffers";
 import { translate, type Translate } from "./i18n";
 
 export type CloudPlanState = "active" | "none" | "unknown";
@@ -49,12 +50,7 @@ export const CLOUD_PLANS: Record<
   CloudPlanId,
   { name: string; shortName: string; price: string; cpu: number; memory: number; disk: number; maxActive: number }
 > = {
-  // l10n-allow: a product name, never translated.
-  next_plus: { name: "cmux NEXT Plus", shortName: "Plus", price: "$10", cpu: 4, memory: 16, disk: 64, maxActive: 1 },
-  // l10n-allow: a product name, never translated.
-  next_pro: { name: "cmux NEXT Pro", shortName: "Pro", price: "$50", cpu: 8, memory: 32, disk: 128, maxActive: 5 },
-  // l10n-allow: a product name, never translated.
-  next_max: { name: "cmux NEXT Max", shortName: "Max", price: "$200", cpu: 32, memory: 64, disk: 256, maxActive: 5 },
+  ...NEXT_PLAN_OFFERS,
   // l10n-allow: a product name, never translated.
   pro: { name: "Pro", shortName: "Pro", price: "$50", cpu: 8, memory: 16, disk: 128, maxActive: 5 },
   // l10n-allow: a product name, never translated.
