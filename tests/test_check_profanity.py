@@ -231,11 +231,9 @@ class DiffAndCommitModeTests(RepoTestCase):
     def test_first_parent_range_ignores_commits_merged_from_base(self) -> None:
         base = git(self.repo, "rev-parse", "HEAD")
         git(self.repo, "checkout", "-q", "-b", "topic")
-        self.commit({"topic.txt": "clean
-"}, "topic change")
+        self.commit({"topic.txt": "clean\n"}, "topic change")
         git(self.repo, "checkout", "-q", "main")
-        self.commit({"upstream.txt": "clean
-"}, f"upstream {STRONG}")
+        self.commit({"upstream.txt": "clean\n"}, f"upstream {STRONG}")
         git(self.repo, "checkout", "-q", "topic")
         git(self.repo, "merge", "-q", "--no-ff", "--no-edit", "main")
 
