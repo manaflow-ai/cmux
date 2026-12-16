@@ -2455,6 +2455,7 @@ jobs:
       - name: Validate the workflow guards no step ran
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
+          python3 tests/test_nightly_deltas_variant_from_feed.py
           python3 tests/test_accounts_nightly_workflow.py
           python3 tests/test_app_token_admin_mints.py
           python3 tests/test_base_coalesce_failed_lookup.py
@@ -2565,6 +2566,7 @@ jobs:
           python3 tests/test_rc_no_same_sha_owner.py
           python3 tests/test_rc_tui_reuse.py
           python3 tests/test_react_apps_shard_fail_fast.py
+          python3 tests/test_release_ghostty_r2.py
           python3 tests/test_release_ghostty_stage.py
           python3 tests/test_release_one_command_helper.py
           python3 tests/test_release_publish_preflight.py
@@ -2579,11 +2581,15 @@ jobs:
           python3 tests/test_swift_linux_packages_checkout.py
           python3 tests/test_sync_reviewed_release_producers.py
           python3 tests/test_test_reds_counts_in_units.py
+          python3 tests/test_rc_darwin_cargo_cache.py
+          python3 tests/test_tui_binary_cas.py
+          python3 tests/test_tui_intel_prewarm.py
           python3 tests/test_tui_clippy_seed_cargo_home.py
           python3 tests/test_ui_proof_checked_outputs.py
           python3 tests/test_webviews_batch_half.py
           python3 tests/test_workflow_launched_tag_derived_data.py
           python3 tests/test_workflow_mac_nounset_empty_array.py
+          python3 tests/test_ci_workflow_cache_reachability.py
 
       # More guards that read .github/workflows/ but no step ran (Validate every workflow guard is wired was red on
       # feat-cmux-next 5bd3116a with 40 of them); these 31 pass at that tip.
@@ -3099,6 +3105,7 @@ jobs:
         run: |
           python3 tests/test_compose_stable_appcast.py
           python3 -IB tests/test_ci_public_release_preparation.py
+          python3 -IB tests/test_public_release_state_machine.py
 
       - name: Validate Homebrew cask macOS dependency syntax
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
@@ -3115,6 +3122,10 @@ jobs:
       - name: Validate unit-test SwiftPM retry guard
         if: ${{ !cancelled() && matrix.group == 'app-host-execution' }}
         run: ./tests/test_ci_unit_test_spm_retry.sh
+
+      - name: Validate release bundle permissions preflight
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 -IB tests/test_release_bundle_permissions_preflight.py
 
       - name: Validate checkout failure network diagnostics
         if: ${{ !cancelled() && matrix.group == 'ci' }}
