@@ -577,7 +577,7 @@ struct WorkedLine: View {
             .disabled(line.empty)
             .padding(.vertical, -6)
             .accessibilityLabel(line.label)
-            .accessibilityValue(line.empty ? "" : (line.open ? "Expanded" : "Collapsed"))
+            .accessibilityValue(line.empty ? "" : ChatSpokenCounts.disclosure(open: line.open))
             .accessibilityIdentifier("chat.worked")
             if !(line.empty || (line.alone && !line.open)) {
                 Rectangle()
@@ -641,7 +641,7 @@ struct BackgroundTaskLine: View {
             .buttonStyle(.cmuxPressFill)
             .padding(.vertical, -6)
             .accessibilityLabel(line.end.text)
-            .accessibilityValue(line.open ? "Expanded" : "Collapsed")
+            .accessibilityValue(ChatSpokenCounts.disclosure(open: line.open))
             .accessibilityIdentifier("chat.backgroundTask")
         } else {
             // Nothing to open (a failure, a report, which draw under it): a line, no button.

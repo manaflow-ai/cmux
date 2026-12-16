@@ -148,25 +148,25 @@ enum MacTurnFold {
     /// `turnTimeKey` reads it: "You stopped after" only for the person's own Stop (Leo, 2026-12-08:
     /// "it shouldnt really say "you stopped"").
     static func label(_ status: AgentTurn.Status, _ ms: Double?, calls: Int, cause: String? = nil) -> String {
-        guard let ms else { return calls == 0 ? "" : (calls == 1 ? "1 tool call" : "\(calls) tool calls") }
+        guard let ms else { return calls == 0 ? "" : String(localized: "\(calls) tool calls", bundle: .module) }
         let time = formatDuration(ms)
-        if cause == "restart", status != .completed, status != .running { return "Interrupted by restart after \(time)" }
+        if cause == "restart", status != .completed, status != .running { return stoppedLabel("restart", time) }
         switch status {
-        case .failed: return "Failed after \(time)"
+        case .failed: return String(localized: "mobile.agentChat.fold.failedAfter", defaultValue: "Failed after \(time)", bundle: .module)
         case .cancelled: return stoppedLabel(cause, time)
-        case .completed, .running: return "Worked for \(time)"
+        case .completed, .running: return String(localized: "mobile.agentChat.fold.workedFor", defaultValue: "Worked for \(time)", bundle: .module)
         }
     }
 
     /// A stopped turn's words by what stopped it (turns.ts `stoppedKey`).
     static func stoppedLabel(_ cause: String?, _ time: String) -> String {
         switch cause {
-        case "person": "You stopped after \(time)"
-        case "restart": "Interrupted by restart after \(time)"
-        case "quit": "Interrupted by quit after \(time)"
-        case "moved": "Interrupted by move after \(time)"
-        case "message": "Interrupted by a message after \(time)"
-        default: "Stopped after \(time)"
+        case "person": String(localized: "mobile.agentChat.fold.youStoppedAfter", defaultValue: "You stopped after \(time)", bundle: .module)
+        case "restart": String(localized: "mobile.agentChat.fold.restartAfter", defaultValue: "Interrupted by restart after \(time)", bundle: .module)
+        case "quit": String(localized: "mobile.agentChat.fold.quitAfter", defaultValue: "Interrupted by quit after \(time)", bundle: .module)
+        case "moved": String(localized: "mobile.agentChat.fold.movedAfter", defaultValue: "Interrupted by move after \(time)", bundle: .module)
+        case "message": String(localized: "mobile.agentChat.fold.messageAfter", defaultValue: "Interrupted by a message after \(time)", bundle: .module)
+        default: String(localized: "mobile.agentChat.fold.stoppedAfter", defaultValue: "Stopped after \(time)", bundle: .module)
         }
     }
 

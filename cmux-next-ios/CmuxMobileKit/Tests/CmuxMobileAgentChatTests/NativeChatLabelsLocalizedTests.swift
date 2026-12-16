@@ -31,4 +31,23 @@ import Testing
         #expect(de("Reply to %@") == "Auf %@ antworten")
         #expect(de("mobile.agentChat.ax.editedFile") == "%1$@ bearbeitet, %2$@. Diff öffnen")
     }
+
+    /// A finished turn's fold read "Worked for 1m", the chat's first line "Session started 3. Dez. 2026, 9:00"
+    /// and every disclosure's VoiceOver value "Collapsed" on a German phone: they were English Strings.
+    @Test func foldSessionLineAndDisclosureComeFromTheCatalog() throws {
+        #expect(MacTurnFold.label(.completed, 60_000, calls: 0) == "Worked for 1m")
+        #expect(MacTurnFold.label(.failed, 40_000, calls: 0) == "Failed after 40s")
+        #expect(MacTurnFold.label(.cancelled, 40_000, calls: 0, cause: "person") == "You stopped after 40s")
+        #expect(MacTurnFold.label(.completed, nil, calls: 1) == "1 tool call")
+        #expect(MacTurnFold.label(.completed, nil, calls: 3) == "3 tool calls")
+        #expect(ChatSpokenCounts.disclosure(open: true) == "Expanded")
+        #expect(ChatSpokenCounts.disclosure(open: false) == "Collapsed")
+        let path = try #require(ChatSpokenCounts.catalogBundle.path(forResource: "de", ofType: "lproj"))
+        let german = try #require(Bundle(path: path))
+        func de(_ key: String) -> String { german.localizedString(forKey: key, value: "-", table: nil) }
+        #expect(de("mobile.agentChat.fold.workedFor") == "Gearbeitet: %@")
+        #expect(de("mobile.agentChat.session.started") == "Sitzung gestartet am %@")
+        #expect(de("mobile.agentChat.ax.collapsed") == "Reduziert")
+        #expect(String.localizedStringWithFormat(de("%lld tool calls"), 3) == "3 Toolaufrufe")
+    }
 }
