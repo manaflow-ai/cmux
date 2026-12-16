@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_ci_workflow_cache_reachability.py"
-lane = "linux-guard"

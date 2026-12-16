@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_release_bundle_permissions_preflight.py"
-lane = "linux-guard"

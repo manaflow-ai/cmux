@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_nightly_state_machine.py"
-lane = "linux-guard"

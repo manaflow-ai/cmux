@@ -104,6 +104,10 @@ path = "tests/test_ci_base_red_skip.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_base_tier_new_red_only.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_base_verdict_cadence.py"
 lane = "linux-guard"
 
@@ -416,6 +420,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 path = "tests/test_ci_fast_tier_seed_reservation.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fast_tier_seed_reservation.py"
+
+[[test]]
+path = "tests/test_ci_fast_yaml.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fetch_complexity_base.py"
@@ -1020,6 +1028,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_no_github_token_polling.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_no_glaeda_names.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1761,6 +1773,10 @@ path = "tests/test_ci_stable_next_ui_journey_viewers.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_stable_resume.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_staging_journey_builds_bounded.py"
 lane = "linux-guard"
 
@@ -2041,6 +2057,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_workflow_apt_mirror_sync.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_workflow_cache_reachability.py"
 lane = "linux-guard"
 
 [[test]]
