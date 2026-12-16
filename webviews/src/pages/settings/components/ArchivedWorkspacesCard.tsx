@@ -31,15 +31,18 @@ export function ArchivedWorkspacesCard({ reveal = false }: { reveal?: boolean })
     if (drawn && reveal) card.current?.scrollIntoView?.({ block: "start" });
   }, [drawn, reveal]);
   const rows = state?.available ? (state.rows ?? []) : [];
-  const run = async (action: ArchivedAction, row: ArchivedEntryWire) => {
+  const run = (action: ArchivedAction, row: ArchivedEntryWire) => {
     setBusy(true);
-    try {
-      setError(await store.runArchived({ action, kind: row.kind, id: row.id }));
-      await queryClient.invalidateQueries({ queryKey: ARCHIVED_KEY });
-    } finally {
-      setBusy(false);
-      setConfirming(null);
-    }
+    return store
+      .runArchived({ action, kind: row.kind, id: row.id })
+      .then((nextError) => {
+        setError(nextError);
+        return queryClient.invalidateQueries({ queryKey: ARCHIVED_KEY });
+      })
+      .finally(() => {
+        setBusy(false);
+        setConfirming(null);
+      });
   };
   const unavailable = drawn && (state === null || !state.available);
   return (

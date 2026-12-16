@@ -15,6 +15,7 @@ import {
   type BrowserDeviceIdentity,
 } from "./browserDevice";
 import { pageAttention } from "./attention";
+import { ScrollStormGate } from "./direct/scrollStormGate";
 import { pageScrollQuiet } from "./scrollQuiet";
 import { replyRowKey } from "./replyRowKey";
 import { sentFrom, type SentFrom } from "./conversation/sentFromHarness";
@@ -176,7 +177,7 @@ import { DECISION_TEXT, PERMISSION_RECORD, permissionDecision } from "./permissi
 import { isNotification, typedRequest } from "./protocol/client";
 import type { AcpmuxRequestName, AcpmuxRequests } from "./protocol/generated/methods";
 import type { LastReturn, SessionChanged, SessionSummary } from "./protocol/generated/types";
-import { supportsPermissionGroups, type PermissionDecision } from "./permissions/protocol";
+import { PERMISSION_GROUP_OPS, supportsPermissionGroups, type PermissionDecision } from "./permissions/protocol";
 import { AcpmuxRpcError, supportsHandoff } from "./handoff/protocol";
 import { sessionEnforcement } from "./handoff/review";
 import type { HandoffReviewInput } from "./handoff/review";
@@ -1849,7 +1850,7 @@ export class AcpmuxDirectClient {
   /// `_meta.acpmux.origin: "local"`; else WebSocket is remote, never pooled.
   private localOrigin = false;
   /// Origin acpmux names, else `unknown`.
-  private origin: NonNullable<AcpmuxSnapshot["origin"]> = "unknown";
+  private origin: NonNullable<AcpmuxSnapshot["origin"]> = "pending";
   /// On the person's own Cloud machine.
   private ownerCloud = false;
   /// First list page read.
@@ -1933,7 +1934,8 @@ export class AcpmuxDirectClient {
     () => shownPresence.set(this.presence.chat, this.presence.presence),
   );
   readonly permissions = new PermissionGroupClient(
-    (method, params) => this.request(method, params, 15000),
+    (method, params) =>
+      this.request(method, params, method === PERMISSION_GROUP_OPS.groups ? CHAT_OPEN_PROGRESS_MS : 15_000),
     () => {
       for (const group of this.permissions.state.groups)
         for (const item of group.items) if (item.state !== "pending") this.groupedPermissions.delete(item.permissionId);
@@ -2755,6 +2757,8 @@ export class AcpmuxDirectClient {
     this.features.clear();
     this.opening = true;
     // New socket re-proves feature and origin.
+    this.origin = "pending";
+    this.ownerCloud = false;
     this.peerEvents.configure(undefined);
     // Reconnect owns the copy's attach; a back-row waits (`copyBack`), no double.
     if (this.peerCopy && this.peerCopy.sessionId === this.selectedSessionId) this.peerCopy.attaching = true;
@@ -7806,6 +7810,7 @@ export class AcpmuxDirectClient {
     }
     // While any renderer chat scrolls (scrollQuiet.ts), other chats' changes wait for rest and draw in
     // one snapshot, so wheel frames stay the scrolled chat's. A New Tab page too.
+    if (!rebuilt && !this.following && this.scrollStorm.holdIfScrolling(false, "session changed", false)) return;
     if (!rebuilt && session.sessionId !== this.selectedSessionId && this.holdForScroll()) return;
     // A shown chat draws others' changes at most every OTHER_CHATS_DRAW_MS, never mid-scroll
     // (`drawOtherChats`). Chats it started or offers (App.tsx `spawnedSessions`), the one to reopen, a
@@ -7852,6 +7857,9 @@ export class AcpmuxDirectClient {
 
   /// The pending hold of other chats' changes during a scroll; one at a time.
   private scrollHold?: () => void;
+  private readonly scrollStorm = new ScrollStormGate(pageScrollQuiet, (reason) => {
+    if (!this.closed) this.emitInFrame(reason);
+  });
   private holdForScroll(): boolean {
     if (this.scrollHold) return true;
     const quiet = pageScrollQuiet();
@@ -8083,6 +8091,7 @@ export class AcpmuxDirectClient {
   /// The pane's transcript follows its latest row, or the reader scrolled away (VirtualTranscript `following`).
   setFollowing(following: boolean): void {
     this.following = following;
+    if (following) this.scrollStorm.flushNow();
     // Scrolled up in a chat with drawn rows: records after the last followed one are new
     // (`placeScrolledSince`). A chat still opening has no place.
     const sessionId = this.selectedSessionId;
@@ -9281,6 +9290,7 @@ export class AcpmuxDirectClient {
 
   /// Snapshots once per display frame.
   private emitInFrame(connection: string, streamGrew = false): void {
+    if (this.scrollStorm.holdIfScrolling(this.following, connection, streamGrew)) return;
     const schedule = AcpmuxDirectClient.scheduleFrame;
     if (!schedule) return this.emit(connection);
     const scheduled = this.frameSnapshot !== undefined;
@@ -11994,8 +12004,11 @@ export class AcpmuxDirectClient {
     let calls = 0;
     for (const row of this.rows.inOrder()) {
       if (row.pending || row.failed) continue;
-      const pastHeld = row.kind === "turnSummary" && this.rows.orderOf(row.id) >= below;
+      const order = this.rows.orderOf(row.id);
+      if (from === undefined && order >= below) return;
+      const pastHeld = row.kind === "turnSummary" && order >= below;
       if (opensTurn(row)) {
+        if (order >= below) return;
         from = row.at;
         calls = 0;
       } else if (row.kind === "activity") {
@@ -12382,6 +12395,7 @@ export class AcpmuxDirectClient {
       if (this.attachedGeneration === this.selectionGeneration) drawn.attached = true;
       if (this.drewKeptTail) drawn.tail = true;
     }
+    this.scrollStorm.release();
     this.hiddenEmit = undefined;
     acpmuxPerf.timed("client.emit", () => this.emitNow(connection));
   }
@@ -14431,7 +14445,9 @@ export class AcpmuxDirectClient {
   /// (conversation/QueuedMessageCard.tsx); rejects on refusal.
   /// Recover the full prompt when its record predates the attached transcript page. A live record
   /// wins. For guest approvals, the read must also carry the current revision.
-  private queueTextReads = new Set<string>();
+  // In-flight requests coalesce. A failed read can retry on a later listing without
+  // asking on every streamed change when the daemon is unavailable.
+  private queueTextReads = new Map<string, number>();
   private fetchQueueText(): void {
     const sessionId = this.selectedSessionId;
     const generation = this.selectionGeneration;
@@ -14443,15 +14459,23 @@ export class AcpmuxDirectClient {
     const current = () => generation === this.selectionGeneration && this.selectedSessionId === sessionId;
     for (const entry of wanted) {
       const key = JSON.stringify([generation, entry.id, entry.turnId, entry.listedRevision, entry.prompt]);
-      if (this.queueTextReads.has(key)) continue;
-      this.queueTextReads.add(key);
+      if ((this.queueTextReads.get(key) ?? 0) > Date.now()) continue;
+      this.queueTextReads.set(key, Infinity);
       void this.request("_acpmux/queue_get", { sessionId, promptId: entry.id })
         .then((record: Record<string, any> | undefined) => {
           if (!current() || !record) return;
           if (entry.awaitingOwner) this.installHeldRecord(entry.id, record);
           else this.installQueueText(entry, record);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          if (!current()) return;
+          const incomplete = this.queue.some(
+            (row) => row.id === entry.id && row.prompt === entry.prompt && (row.previewOnly || row.updating),
+          );
+          if (incomplete) this.queueTextReads.set(key, Date.now() + 1000);
+          else this.queueTextReads.delete(key);
+        });
     }
   }
   private installQueueText(listed: QueuedPrompt, record: Record<string, any>): void {
@@ -15051,10 +15075,15 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/agent_login/cancel", { loginId, ...(sessionId ? { sessionId } : {}) });
   }
   /// Starts an account sign-in (`_acpmux/account/sign_in`): GitHub's on chat `sessionId`'s machine
-  /// (only its owner may run it), or, with no chat named, a new Claude or ChatGPT account on this Mac
-  /// (`name`: its typed name; the daemon lists it only once signed in). Returns the page and the
-  /// one-time code, shown on its card only.
-  accountSignInStart(family: "github" | "claude" | "codex", sessionId?: string, name?: string): Promise<unknown> {
+  /// (only its owner may run it), or, with no chat named, a new Claude or ChatGPT account or
+  /// Antigravity's Google sign-in on this Mac (`name`: a new Claude/ChatGPT account's typed name;
+  /// the daemon lists it only once signed in). Returns the page and any one-time code, shown on
+  /// its card only.
+  accountSignInStart(
+    family: "github" | "claude" | "codex" | "antigravity",
+    sessionId?: string,
+    name?: string,
+  ): Promise<unknown> {
     return this.request("_acpmux/account/sign_in", {
       family,
       ...(sessionId ? { sessionId } : {}),
@@ -19203,7 +19232,37 @@ export class AcpmuxDirectClient {
       interrupting: this.interrupting,
       awaiting: this.awaiting,
     };
-    const held = new Map(this.rows);
+    // O(1) view of rows held prior to `foldOlder`: avoids cloning all held rows (10k+) on every
+    // older page while preserving exact `has`/`get`/`delete` semantics for boundary joins and restores.
+    const removedHeld = new Set<string>();
+    const addedHeld = new Map<string, AcpmuxRow>();
+    const rowsMap = this.rows;
+    const hasHeld = (id: string): boolean => {
+      if (removedHeld.has(id)) return false;
+      if (addedHeld.has(id)) return true;
+      if (rowsMap.prependedCreatedIds().has(id)) return false;
+      return rowsMap.prependedSavedHeld().has(id) || rowsMap.has(id);
+    };
+    const held = {
+      has: hasHeld,
+      get(id: string) {
+        if (removedHeld.has(id)) return undefined;
+        if (addedHeld.has(id)) return addedHeld.get(id);
+        if (rowsMap.prependedCreatedIds().has(id)) return undefined;
+        return rowsMap.prependedSavedHeld().get(id) ?? rowsMap.get(id);
+      },
+      set(id: string, row: AcpmuxRow) {
+        removedHeld.delete(id);
+        addedHeld.set(id, row);
+        return held;
+      },
+      delete(id: string) {
+        const had = hasHeld(id);
+        removedHeld.add(id);
+        addedHeld.delete(id);
+        return had;
+      },
+    } as unknown as Map<string, AcpmuxRow>;
     this.runningTurnId = undefined;
     this.turnOpen = false;
     this.turnEndSeen = false;
@@ -19250,8 +19309,9 @@ export class AcpmuxDirectClient {
     this.presetApprovalRemoved.clear();
     const below = this.foldingBelow;
     let pageMade: readonly string[] | undefined;
-    // Split calls get own rows (`beginSplitFill`).
+    // Split calls get own rows (`beginSplitFill`); those temporary rows are never held rows.
     const fills = this.beginSplitFill();
+    for (const fill of fills.values()) removedHeld.add(fill);
     const pageSeqs = new Set<number>();
     this.rows.beginPrepend(below);
     try {
@@ -19305,8 +19365,9 @@ export class AcpmuxDirectClient {
           (row) => !held.has(row.id) && (row.compaction?.state === "running" || row.compaction?.inferred === true),
         );
     let continued = false;
-    for (const next of [...held.values()]
-      .filter((row) => row.kind === "compaction")
+    for (const next of this.rows
+      .compactionRows()
+      .filter((row) => held.has(row.id))
       .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))) {
       const opened = openedAs(next);
       if (opened === undefined) continue;
@@ -19357,8 +19418,12 @@ export class AcpmuxDirectClient {
           compaction: { ...row.compaction, state: "failed", inferred: true },
         });
     // Held background-shell ends move onto their call's row, now loaded; own row goes.
-    for (const row of held.values())
-      if (row.backgroundTask && this.markBackgroundCall(row.backgroundTask, row.at, this.rows.orderOf(row.id))) {
+    for (const row of this.rows.backgroundTaskRows())
+      if (
+        held.has(row.id) &&
+        row.backgroundTask &&
+        this.markBackgroundCall(row.backgroundTask, row.at, this.rows.orderOf(row.id))
+      ) {
         held.delete(row.id);
         this.rows.delete(row.id);
       }
@@ -19396,26 +19461,32 @@ export class AcpmuxDirectClient {
         (this.messageRows.get(messageId) ?? []).filter((rowId) => rowId !== pageId),
       );
     }
-    // Index once: paging is O(page tools), not quadratic over a 20k-row chat.
+    // Lookup only held rows whose tool call id appears in `pageToolRows` via OrderedRows index:
+    // O(page tools), zero full-history scans even in 20k-row chats.
     type HeldTool = { rowId: string; tool: NonNullable<AcpmuxActivity["tool"]>; scope?: string };
     const heldTools = new Map<string, HeldTool[]>();
-    // The same entries by call id alone, for a page tool with no scope: it matches the call in every scope, and
-    // finding those by a prefix scan of `heldTools` cost every held tool per page tool, so each older page a
-    // fling brought in cost the held history again (degenerate-chat-frames, god fling).
     const heldToolsByCall = new Map<string, HeldTool[]>();
-    for (const row of held.values())
-      for (const entry of row.items ?? [])
-        if (entry.tool) {
+    if (pageToolRows.length > 0) {
+      const wantedCalls = new Set<string>();
+      for (const entry of pageToolRows) wantedCalls.add(entry.callId);
+      for (const callId of wantedCalls) {
+        for (const row of this.rows.rowsForToolCall(callId)) {
+          if (!held.has(row.id)) continue;
           const scope = this.toolRowScopes.get(row.id);
-          const key = `${entry.tool.id}\u0000${scope ?? ""}`;
-          const held_ = { rowId: row.id, tool: entry.tool, scope };
-          const list = heldTools.get(key) ?? [];
-          list.push(held_);
-          heldTools.set(key, list);
-          const byCall = heldToolsByCall.get(entry.tool.id) ?? [];
-          byCall.push(held_);
-          heldToolsByCall.set(entry.tool.id, byCall);
+          for (const entry of row.items ?? []) {
+            if (entry.tool?.id !== callId) continue;
+            const key = `${callId}\u0000${scope ?? ""}`;
+            const held_ = { rowId: row.id, tool: entry.tool, scope };
+            const list = heldTools.get(key) ?? [];
+            list.push(held_);
+            heldTools.set(key, list);
+            const byCall = heldToolsByCall.get(callId) ?? [];
+            byCall.push(held_);
+            heldToolsByCall.set(callId, byCall);
+          }
         }
+      }
+    }
     for (const { callId, rowId, item, scope } of pageToolRows) {
       const liveRowId = live.toolRows.get(callId);
       const pageTool = item.tool;
@@ -19505,9 +19576,10 @@ export class AcpmuxDirectClient {
       if (scope !== undefined) this.toolRowScopes.set(rowId, scope);
     }
     // Older turns end on own result (live typing row stays); `drawRunChanges` model lines and
-    // merged approvals stay gone.
-    for (const [id, row] of held)
+    // merged approvals stay gone. Only held rows touched/deleted during `beginPrepend` can be missing.
+    for (const [id, row] of this.rows.prependedSavedHeld())
       if (
+        !removedHeld.has(id) &&
         !this.rows.has(id) &&
         !this.presetApprovalRemoved.has(id) &&
         (row.kind !== "sessionStart" || this.runChangeRows.has(id))
@@ -19515,11 +19587,13 @@ export class AcpmuxDirectClient {
         this.rows.set(id, row);
     this.presetApprovalRemoved.clear();
     // A held page's prompt whose cancel only this page holds goes on, so the turn isn't stopped.
-    for (const event of this.events) {
-      const promptId = event.kind === "user_message" ? event.msg?.promptId : undefined;
-      if (typeof promptId !== "string" || !this.continuations.has(promptId)) continue;
-      const row = this.rows.get(this.promptRowKeys.get(promptId) ?? `user-${event.seq}`);
-      if (row && !row.continues) this.rows.set(row.id, { ...row, continues: true, version: row.version + 1 });
+    if (this.continuations.size > 0) {
+      for (const event of this.events) {
+        const promptId = event.kind === "user_message" ? event.msg?.promptId : undefined;
+        if (typeof promptId !== "string" || !this.continuations.has(promptId)) continue;
+        const row = this.rows.get(this.promptRowKeys.get(promptId) ?? `user-${event.seq}`);
+        if (row && !row.continues) this.rows.set(row.id, { ...row, continues: true, version: row.version + 1 });
+      }
     }
   }
   /// onclose skips a let-go socket; settle here.
@@ -19602,6 +19676,7 @@ export class AcpmuxDirectClient {
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.showChanged);
     this.scrollHold?.();
     this.scrollHold = undefined;
+    this.scrollStorm.release();
     this.stopAttention?.();
     this.stopAttention = undefined;
     if (typeof window !== "undefined") {

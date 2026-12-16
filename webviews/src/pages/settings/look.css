@@ -894,8 +894,6 @@
 
 :root[data-settings-look="refined"] .settings .rows .row-label {
   max-width: none;
-  flex: 1 1 auto;
-  min-width: 0;
 }
 
 :root[data-settings-look="refined"] .settings .row-title {
@@ -1943,6 +1941,10 @@
 
 :root[data-settings-look="refined"] .settings .crafted-seg {
   display: inline-flex;
+  /* On its own line in a row narrower than its segments, they wrap inside the pill instead of
+     running past the card. Beside a label it keeps one line: the row wraps it below first. */
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   padding: var(--grid-half-step);
   gap: var(--grid-half-step);
@@ -3969,7 +3971,7 @@
 }
 
 :root[data-settings-look="refined"] .settings .models-stack-parent.row {
-  padding: var(--ds-space-3) var(--look-row-pad-x);
+  padding: var(--ds-space-1) var(--look-row-pad-x) 0;
   background-image: none;
   box-shadow: none;
 }
@@ -4089,12 +4091,12 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 0 var(--look-row-pad-x) var(--ds-space-2) calc(var(--look-row-pad-x) + 20px + var(--row-main-gap));
+  padding: 0 var(--look-row-pad-x) var(--ds-space-1) calc(var(--look-row-pad-x) + 20px + var(--row-main-gap));
 }
 
 :root[data-settings-look="refined"] .settings .models-stack-children > .models-stack-child.row {
-  padding: var(--ds-space-3) 0;
-  min-block-size: 56px;
+  padding: var(--ds-space-1) 0;
+  min-block-size: var(--ds-control-row);
   background-image: none;
   box-shadow: none;
   border-top: 1px solid color-mix(in srgb, var(--look-line) 75%, transparent);
@@ -4126,9 +4128,11 @@
 :root[data-settings-look="refined"] .settings .models-stack-add-link {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-2);
-  align-self: flex-start;
-  padding: var(--ds-space-2) 0 var(--ds-space-1);
+  justify-content: center;
+  margin-inline-start: auto;
+  inline-size: var(--ds-control-row);
+  block-size: var(--ds-control-row);
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--polish-muted);
@@ -5077,10 +5081,6 @@
 
   :root[data-settings-look="refined"] .settings .rows .row {
     padding: 12px;
-  }
-
-  :root[data-settings-look="refined"] .settings .rows .row-label {
-    flex-basis: 10rem;
   }
 
   :root[data-settings-look="refined"] .settings .bg-shelf-grid,

@@ -87,7 +87,7 @@ pub fn reduce(state: &mut FocusState, event: &FocusEvent, effects: &mut Vec<Focu
             } else if !next.topology.contains_pane(pane) {
                 // A pane this window does not show: remembered selection only.
                 effects.push(FocusEffect::Select { pane: pane.clone(), tab: tab.clone() });
-            } else if next.topology.pane(pane).and_then(|p| p.tab(tab)).is_some() {
+            } else if next.topology.tab_in_pane(pane, tab).is_some() {
                 // Only a tab the pane holds (a stale CLI or menu request named
                 // a tab that moved or closed; input-spec.md bug B1).
                 effects.push(FocusEffect::Select { pane: pane.clone(), tab: tab.clone() });
@@ -252,21 +252,25 @@ fn is_settled_on(state: &FocusState, topology: &Topology) -> bool {
     if state.expectation.is_some() || state.topology != *topology {
         return false;
     }
-    let settled_pane = match (topology.workspace.as_deref(), state.pane.as_deref()) {
-        (_, None) => topology.panes.is_empty(),
+    // `state.topology` equals `topology` and is already indexed, so an unindexed incoming
+    // topology never pays for HashMap construction on a settled report.
+    let current = &state.topology;
+    let settled_pane = match (current.workspace.as_deref(), state.pane.as_deref()) {
+        (_, None) => current.panes.is_empty(),
         (Some(workspace), Some(pane)) => {
-            topology.contains_pane(pane) && is_remembered(pane, workspace, state)
+            current.contains_pane(pane) && is_remembered(pane, workspace, state)
         }
-        (None, Some(pane)) => topology.contains_pane(pane),
+        (None, Some(pane)) => current.contains_pane(pane),
     };
     settled_pane
         && !(matches!(state.target, Target::AddressBar {} | Target::FindBar {})
-            && topology.selected_kind(state.pane.as_deref()) != Some(Kind::Browser))
-        && state.recent_panes().iter().all(|p| topology.contains_pane(p))
-        && state.browser_focus_mode.iter().all(|t| topology.contains_tab(t))
+            && current.selected_kind(state.pane.as_deref()) != Some(Kind::Browser))
+        && state.recent_panes().iter().all(|p| current.contains_pane(p))
+        && state.browser_focus_mode.iter().all(|t| current.contains_tab(t))
 }
 
-fn apply_topology(topology: Topology, state: &mut FocusState, effects: &mut Vec<FocusEffect>) {
+fn apply_topology(mut topology: Topology, state: &mut FocusState, effects: &mut Vec<FocusEffect>) {
+    topology.ensure_indexed();
     let old = std::mem::replace(&mut state.topology, topology);
     let topology = &state.topology;
     if old.workspace != topology.workspace {
@@ -285,11 +289,12 @@ fn apply_topology(topology: Topology, state: &mut FocusState, effects: &mut Vec<
             state.target = Target::Content {};
         }
         state.drag = None;
-    } else if let Some(pane) = state.pane.clone()
-        && !topology.contains_pane(&pane)
+    } else if let Some(pane) = state.pane.as_deref()
+        && !topology.contains_pane(pane)
     {
+        let missing = pane.to_owned();
         state.pane =
-            successor(&pane, state.recent_panes(), &old, &state.topology, state.close_focus);
+            successor(&missing, state.recent_panes(), &old, &state.topology, state.close_focus);
         if state.target.is_pane_scoped() {
             state.target = Target::Content {};
         }
@@ -312,7 +317,9 @@ fn apply_topology(topology: Topology, state: &mut FocusState, effects: &mut Vec<
             state.history.remove(workspace);
         }
     }
-    if !state.browser_focus_mode.is_empty() {
+    if !state.browser_focus_mode.is_empty()
+        && state.browser_focus_mode.iter().any(|t| !state.topology.contains_tab(t))
+    {
         let topology = &state.topology;
         let dead: Vec<String> = state
             .browser_focus_mode

@@ -9,7 +9,7 @@
 // click outside of it"). Return and a digit land the highlighted row and close it, as does a control
 // that hands off to another surface (Add account, Sign in, Install, Add harness, Update, a launch-only
 // harness). Left/Right move between columns, Up/Down within one; arrows only move the highlight.
-import { HarnessUpdatesSection } from "./HarnessUpdates";
+import { HarnessUpdateDismissButton, HarnessUpdatesSection } from "./HarnessUpdates";
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { AgentMark } from "../shared/AgentMark";
@@ -23,6 +23,7 @@ import { isMousePress } from "../../ui/pressRelease";
 import { useOpenSide } from "../../ui/openSide";
 import { AddAccountPanel } from "./lazyScreens";
 import { signsInInPlace } from "./localAccountSignIn";
+import { mergeScopedTargetAuth, resolveQuickTabAuth } from "./modelPickerState";
 import {
   builtinConnectionIdForFamily,
   defaultAccountLabel,
@@ -39,14 +40,7 @@ import { ChatViewParked, registerAccountsOpener, registerAddAccountOpener } from
 import { isModelRouterKind } from "./routerKinds";
 import { agentKey } from "../shared/agentKey";
 import { agentDisplayName } from "./agents";
-import {
-  authLoginText,
-  authText,
-  canSessionLogin,
-  authBlocksSend,
-  readSessionAuth,
-  type SessionAuthState,
-} from "./sessionAuth";
+import { authLoginText, authText, canSessionLogin, UNKNOWN_AUTH, type SessionAuth } from "./sessionAuth";
 import {
   signInName,
   useChatAccounts,
@@ -59,7 +53,7 @@ import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { droppedOrder, orderTabs, setModelPickerOrder, useModelPickerOrder } from "./modelPickerOrder";
 import { startRailDrag } from "./railReorder";
 import { CHAT_COLUMN } from "./modelPickerLayout";
-import { heldRanks, inHeldOrder, mergedLadder } from "./pickerHeldOrder";
+import { heldRanks, inHeldOrder } from "./pickerHeldOrder";
 import { startPopupResize, type PopupResizeAxes } from "../../ui/popupResizeDrag";
 import {
   effortColumnWidth,
@@ -479,7 +473,7 @@ function Columns({
   const parked = useContext(ChatViewParked);
   const accountsOpen = accountView !== "closed";
   const signInCtx = useSignIn();
-  const [targetAuthMap, setTargetAuthMap] = useState<Record<string, SessionAuthState>>({});
+  const [targetAuthMap, setTargetAuthMap] = useState<Record<string, SessionAuth>>({});
   const targetAuthEpoch = `${signInCtx?.authEpoch ?? 0}:${signInCtx?.authRefresh ?? 0}`;
   const checkedAuthRef = useRef<{ epoch: string; ids: Set<string> }>({ epoch: "", ids: new Set() });
   useEffect(() => {
@@ -495,28 +489,26 @@ function Columns({
       .filter((id) => health[id] === "unknown" && !checkedAuthRef.current.ids.has(id));
     if (unknownIds.length === 0) return;
     let live = true;
-    void Promise.all(
-      unknownIds.map((id) =>
-        read({ target: { harness: id } }, false).then(
-          (reply) => [id, readSessionAuth(reply).state] as const,
-          () => [id, "unknown" as SessionAuthState] as const,
-        ),
-      ),
-    ).then((entries) => {
-      if (!live) return;
-      for (const [id] of entries) checkedAuthRef.current.ids.add(id);
-      setTargetAuthMap((prev) => {
-        let changed = false;
-        const next = { ...prev };
-        for (const [id, state] of entries) {
-          if (next[id] !== state) {
-            next[id] = state;
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
-    });
+    for (const id of unknownIds) {
+      void read({ target: { harness: id } }, false).then(
+        (reply) => {
+          if (!live) return;
+          checkedAuthRef.current.ids.add(id);
+          setTargetAuthMap((prev) => {
+            const merged = mergeScopedTargetAuth(prev, id, reply);
+            return merged.changed ? merged.next : prev;
+          });
+        },
+        () => {
+          if (!live) return;
+          checkedAuthRef.current.ids.add(id);
+          setTargetAuthMap((prev) => {
+            const merged = mergeScopedTargetAuth(prev, id, UNKNOWN_AUTH);
+            return merged.changed ? merged.next : prev;
+          });
+        },
+      );
+    }
     return () => {
       live = false;
     };
@@ -876,6 +868,18 @@ function Columns({
       ),
     );
   const shownTab = tabs.find((entry) => entry.routes.some((route) => route.id === shown?.id));
+  // The shown tab of a harness whose models have not come asks for them now (`checksOnShow`): once
+  // per opening per harness, never for tabs not shown.
+  const checkedOnShow = useRef(new Set<string>());
+  useEffect(() => {
+    if (!open) {
+      checkedOnShow.current.clear();
+      return;
+    }
+    if (query || !shown?.checksOnShow || !shown.logIn || checkedOnShow.current.has(shown.id)) return;
+    checkedOnShow.current.add(shown.id);
+    shown.logIn();
+  }, [open, query, shown]);
   // A setup shows under its own harness's tab only (the person, 2026-12-13: oh-my-pi's install showed
   // over Prime Intellect's Install); a menu handed one setup of its own (`setup`) shows it.
   const shownSetup = shown?.setup ?? setup;
@@ -1050,17 +1054,10 @@ function Columns({
     (!!model.fast || (!!(held?.fast ?? fast?.checked) && !!model.canFast));
   // Lowest first: Low up to Max, then Ultracode (Lucas 2026-11-12).
   const ownLadder = focus ? levelsOf(focus) : [];
-  // Every level of the tab's rows, the shown model's own enabled and the rest disabled, so the column
-  // keeps its rows as the highlight or a pick moves between models (Max and Ultra came and went). A
-  // search mixes harnesses' ladders and keeps the shown model's own.
-  const ownLevelIds = new Set(ownLadder.map((choice) => choice.id));
-  const ladder =
-    ownLadder.length > 0 && !groups
-      ? mergedLadder([ownLadder, ...rows.map(levelsOf)]).map(
-          (choice) => ownLadder.find((own) => own.id === choice.id) ?? choice,
-        )
-      : ownLadder;
-  const levelOff = (id: string) => !ownLevelIds.has(id);
+  // Only the shown model's own levels (the person, 2026-12-14, on Grok's Opus 5.5 drawn with other models'
+  // Minimal, None and Extra High dimmed: "we should just not show it in the reasoning, if it is not an
+  // available effort to pick"). The column's fixed default height keeps its size as the highlight moves.
+  const ladder = ownLadder;
   // The key includes the names' font, so density, Text Size or font changes re-measure on next open; a loading web font re-measures once loaded.
   // The effort column is measured from a level row: with none shown, the width is kept and re-measured when one draws.
   const tuneHasLevels = ladder.length > 0;
@@ -1390,7 +1387,7 @@ function Columns({
   const runTune = (index: number) => {
     const row = tuneRows[index];
     if (!row) return;
-    if (row.kind === "level") return levelOff(row.choice.id) ? undefined : pickLevel(row.choice.id);
+    if (row.kind === "level") return pickLevel(row.choice.id);
     if (row.kind === "offer") return pickOffer(row.offer);
     return toggleFast();
   };
@@ -1577,33 +1574,52 @@ function Columns({
     ? (signInCtx?.harnessAuth?.[owner.id] ??
       (owner.accountFamily ? signInCtx?.harnessAuth?.[owner.accountFamily] : undefined))
     : undefined;
-  const ownerTargetAuth = owner ? targetAuthMap[owner.id] : undefined;
+  const ownerTargetAuth = owner ? targetAuthMap[owner.id]?.state : undefined;
   const ownerHasActiveRoute = Boolean(
     (owner?.accountFamily && signInCtx?.activeFamilyRoutes?.has(owner.accountFamily)) ||
     (owner?.id && signInCtx?.activeFamilyRoutes?.has(owner.id)),
   );
-  const signedOut =
-    (!ownerHasActiveRoute && !rawActiveAccount && !!owner?.note && !!owner.logIn) ||
-    (authAppliesToOwner && !!auth && canSessionLogin(auth.verdict));
   // No harness (empty Starred tab) or one this Mac lacks: no account to open.
   const avatarShown = !!owner && !owner.setUp;
   const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
   // An entry whose models run on no login of the harness's (the plan's included models) names that, never "CLI login".
   const planAccount = owner?.accountName;
-  const healthDisconnected =
-    ownerHealthAuth === "signedOut" ||
-    ownerHealthAuth === "expired" ||
-    ownerTargetAuth === "signedOut" ||
-    ownerTargetAuth === "expired" ||
-    ownerTargetAuth === "routeAuthNeeded";
-  const authBlockedOwner = authAppliesToOwner && !!auth && authBlocksSend(auth.verdict);
-  const notConnected =
-    signedOut ||
-    authBlockedOwner ||
-    !!owner?.notInstalled ||
-    !!owner?.setUp ||
-    !!owner?.locked ||
-    (healthDisconnected && !planAccount && !rawActiveAccount && !ownerHasActiveRoute && !signIn && !hasOtherRoutes);
+  const shownTargetAuth = shown ? targetAuthMap[shown.id] : undefined;
+  const shownHealthAuth = shown
+    ? (signInCtx?.harnessAuth?.[shown.id] ??
+      (shown.accountFamily ? signInCtx?.harnessAuth?.[shown.accountFamily] : undefined))
+    : undefined;
+  const shownHasActiveRoute = Boolean(
+    (shown?.accountFamily && signInCtx?.activeFamilyRoutes?.has(shown.accountFamily)) ||
+    (shown?.id && signInCtx?.activeFamilyRoutes?.has(shown.id)),
+  );
+  const tabAuth = resolveQuickTabAuth({
+    owner,
+    shown,
+    ownerHealthAuth,
+    shownHealthAuth,
+    ownerTargetAuth,
+    shownTargetAuth,
+    ownerHasActiveRoute,
+    shownHasActiveRoute,
+    planAccount,
+    rawActiveAccount,
+    signIn,
+    hasOtherRoutes,
+    authAppliesToOwner,
+    sessionAuth: auth?.verdict,
+    canRunLogIn: Boolean(signInCtx?.logIn),
+    canRunSessionLogin: Boolean(auth?.onLogin),
+  });
+  const {
+    signedOut,
+    healthDisconnected,
+    authBlockedOwner,
+    notConnected,
+    shownNeedsLogIn,
+    shownLogInCommand,
+    shownAwaitsSignIn,
+  } = tabAuth;
   useLayoutEffect(() => {
     if (!open) return;
     syncVerticalAnchor();
@@ -1650,7 +1666,9 @@ function Columns({
       ? { id: builtinId, name: customBuiltinLabel || builtinEmail! }
       : undefined;
   const builtinKnownSignedOut =
-    healthDisconnected || (!!owner?.note && !!owner.logIn) || (authBlockedOwner && !auth?.verdict.routeId);
+    healthDisconnected ||
+    (!!owner?.note && !!owner.logIn && !owner.logInKeepsOpen) ||
+    (authBlockedOwner && !auth?.verdict.routeId);
   const builtinSignedIn =
     builtinMeta?.signedIn !== undefined ? builtinMeta.signedIn : !notConnected && !builtinKnownSignedOut;
   const includeBuiltin = !notConnected && (builtinSignedIn || !accounts.list?.active);
@@ -1707,8 +1725,9 @@ function Columns({
     const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
+    const signInDiffers = !!signIn && name.trim().toLowerCase() !== signIn.trim().toLowerCase();
     // No "Default" line: the picker uses the last account picked, so no account is the default.
-    const detail = custom && emailDiffers ? email : custom || email ? signIn : undefined;
+    const detail = custom && emailDiffers ? email : (custom || email) && signInDiffers ? signIn : undefined;
     const groupFace: Face =
       custom || email
         ? { id: builtinId ?? name, name }
@@ -1751,7 +1770,7 @@ function Columns({
     : notConnected
       ? owner?.notInstalled
         ? t("harnesses.notInstalled")
-        : ((owner?.logInLabel ? owner.note : undefined) ?? emptyAccountLabel)
+        : ((owner?.logInLabel && !owner.logInKeepsOpen ? owner.note : undefined) ?? emptyAccountLabel)
       : activeGroupInfo
         ? activeGroupInfo.name
         : showAccountsForOwner && activeAccount
@@ -2405,6 +2424,16 @@ function Columns({
   };
 
   const tabEmpty = !query && !!shown && !shown.cloudSoon && rows.length === 0;
+  const shownNote = shownNeedsLogIn ? t("harnesses.signedOut") : shown?.note;
+  const shownLogIn = shownNeedsLogIn
+    ? shown?.id === owner?.id && authAppliesToOwner && auth?.onLogin && canSessionLogin(auth.verdict)
+      ? () => auth.onLogin?.()
+      : shownLogInCommand && signInCtx?.logIn
+        ? () => signInCtx.logIn(shown!.id, shownLogInCommand)
+        : undefined
+    : shown?.logIn;
+  const shownLogInLabel = shownNeedsLogIn ? undefined : shown?.logInLabel;
+  const shownLogInKeepsOpen = shownNeedsLogIn ? false : !!shown?.logInKeepsOpen;
   return (
     <>
       <button
@@ -2762,7 +2791,9 @@ function Columns({
                         <span className="acpmux-cols-name">
                           {shown.setUp
                             ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
-                            : (shown.note ?? (shown.starred ? t("picker.starredNone") : t("picker.noModelsYet")))}
+                            : shownAwaitsSignIn
+                              ? t("picker.signInToUse", { harness: shownTab?.name ?? shown.name })
+                              : (shownNote ?? (shown.starred ? t("picker.starredNone") : t("picker.noModelsYet")))}
                         </span>
                       </div>
                     )}
@@ -2773,7 +2804,7 @@ function Columns({
                         </span>
                       </div>
                     )}
-                    {!query && !locked && !shown?.cloudSoon && shown?.note && shown.logIn && (
+                    {!query && !locked && !!shown && !shown.cloudSoon && shownNote && shownLogIn && (
                       <DrivenRow
                         kind="button"
                         className="acpmux-cols-row"
@@ -2782,11 +2813,11 @@ function Columns({
                             openAdd("models");
                             return;
                           }
-                          if (!shown.logInKeepsOpen) close();
-                          shown.logIn?.();
+                          if (!shownLogInKeepsOpen) close();
+                          shownLogIn();
                         }}
                       >
-                        <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
+                        <span className="acpmux-cols-name">{shownLogInLabel ?? t("harness.logIn")}</span>
                       </DrivenRow>
                     )}
                     {!query && shown?.cloudSoon && !shown.logIn && (
@@ -2865,7 +2896,7 @@ function Columns({
                           tuneRow(
                             choice.id,
                             levelChosen && choice.id === level,
-                            focusOff || !canLandEffort || levelOff(choice.id),
+                            focusOff || !canLandEffort,
                             () => pickLevel(choice.id),
                             <>
                               <span className="acpmux-cols-name">{choice.name}</span>
@@ -3021,6 +3052,7 @@ function Columns({
                     <hr className="acpmux-cols-sep" />
                     <div className="acpmux-cols-update">
                       <span>{menu.update.text}</span>
+                      {menu.update.skip && <HarnessUpdateDismissButton onDismiss={menu.update.skip} />}
                       <button
                         ref={updateAction}
                         type="button"

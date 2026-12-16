@@ -26,6 +26,8 @@
 //! `install_id` a request names (client-enforced single writer) until
 //! connections carry an authenticated install identity.
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
@@ -241,6 +243,38 @@ pub(crate) fn write_record(
         ],
     )?;
     snapshot_value(install_id, window_id, install_id, revision, record_json, updated_at_ms)
+}
+
+/// Workspace keys currently docked in any open window record (`docks[].workspace_key`).
+///
+/// Even when a window record is stored in parts (`window_record_parts`), `open` and `docks` stay
+/// in the head `record_json`, so this reads only rows that mention `"docks"`.
+pub(crate) fn open_window_docked_workspace_keys(
+    connection: &Connection,
+) -> anyhow::Result<HashSet<String>> {
+    let mut statement = connection.prepare(
+        "SELECT record_json FROM window_records WHERE instr(record_json, '\"docks\"') > 0",
+    )?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    let mut docked = HashSet::new();
+    for row in rows {
+        let json = row?;
+        let Ok(record) = serde_json::from_str::<Value>(&json) else {
+            continue;
+        };
+        if !super::window_records::is_open(&record) {
+            continue;
+        }
+        let Some(docks) = record.get("docks").and_then(Value::as_array) else {
+            continue;
+        };
+        for dock in docks {
+            if let Some(key) = dock.get("workspace_key").and_then(Value::as_str) {
+                docked.insert(key.to_string());
+            }
+        }
+    }
+    Ok(docked)
 }
 
 /// Remove one record. Returns whether it existed.

@@ -122,6 +122,22 @@ pub(crate) fn stale_job_program(
     (program.is_absolute() && !exists(program)).then(|| program.to_path_buf())
 }
 
+/// From `launchctl print gui/<uid>/<label>`: the home of a job that has ended (`state = not
+/// running`) whose home folder no longer exists (`exists`): a test's or a CI run's temporary
+/// home, deleted while its job stayed loaded (135 of them piled up, each a
+/// `com.cmux.acpmux.daemon.<hash>` whose plist sat in a deleted `tmp*/.acpmux`). Such a job
+/// can never be started again from that home. None for any other job: running, home there,
+/// or home not readable.
+pub(crate) fn stale_job_home(
+    job_print: &str,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<std::path::PathBuf> {
+    if !job_print.lines().any(|l| l.trim() == "state = not running") {
+        return None;
+    }
+    job_home(job_print).filter(|home| !exists(home))
+}
+
 /// What a `launchctl bootstrap` left: the job, or nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Bootstrap {

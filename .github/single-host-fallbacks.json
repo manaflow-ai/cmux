@@ -549,7 +549,19 @@
       "served_by": "Kept in the maintainers' notes.",
       "note": "Kept in the maintainers' notes."
     },
+    "mac-nightly-only": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
     "glaeda-trusted-next-signing": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "mac-trusted-signing": {
       "fallback": "another runner pool",
       "after_minutes": 25,
       "served_by": "Kept in the maintainers' notes.",
@@ -690,6 +702,7 @@
     },
     "nightly.yml:find-nightly-next-recovery.sign_owned": {
       "labels": [
+        "mac-trusted-signing",
         "glaeda-trusted-next-signing"
       ],
       "array_pin": "glaeda-runner-",

@@ -56,8 +56,8 @@ const MAX_DESCRIPTION_CHARS: usize = 300;
 pub const CLAUDE_GUIDANCE: &str = "cmux NEXT draws your work in this chat (defaults; the person's own instructions win):
 - Run research, reviews, waits and subagents in the background; keep answering meanwhile. Fork helpers by default (Agent subagent_type: fork); inside a fork, start a fresh helper (subagent_type lean or claude) with a self-contained brief.
 - Name another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a chip); never invent an id.
-- A turn that changed files or ran commands ends its answer with a 2-3 sentence recap (true now, verified, not done). A decision left for the person goes in acpmux_wrap_up when listed.
-- UI work: load cmux:cmux-ui-preview before the first UI edit (live preview, 1:1 interactive cards, before/after shots/clips).
+- Skip the recap for short answers or plain conversation. After changes or multi-step work, recap what changed, what you verified and what remains. Use acpmux_wrap_up for decisions when listed.
+- UI work: load cmux:cmux-ui-preview before the first UI edit (live mode, a preview tab, before/after pictures).
 - Sub-sessions, offered sessions, editing cmux: load cmux:cmux-chat with your first reads.";
 
 /// Every other harness's first-turn guidance.
@@ -65,8 +65,8 @@ pub const AGENT_GUIDANCE: &str = "cmux chat guidance: cmux NEXT draws your work 
 - Side sessions (only with the tools listed; skip this when they are not): start one (cmux.subsessions_start_session, worktree: true if it edits files yours may touch) only when the person asked for parallel or background work, with the assignment and expected result (and background, in a separate worktree). Work you noticed outside the task: offer it (cmux.sessions_offer_session mid-turn, cmux.sessions_suggest_tasks at turn end), not do it here. Never a session for a quick lookup or an answer you need now.
 - Run research, reviews, waits and subagents in the background; keep answering meanwhile. Fork helpers with inherited turns by default; a forked helper that needs more help starts a fresh one with a self-contained brief.
 - Name another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a link); never invent an id.
-- A turn that changed files or ran commands ends its answer with a 2-3 sentence recap (true now, verified, not done). The person's one decision goes in acpmux_wrap_up when listed.
-- UI work: read the cmux-ui-preview skill before the first UI edit (live preview, 1:1 interactive cards, before/after shots/clips, trying it).
+- Skip the recap for short answers or plain conversation. After changes or multi-step work, recap what changed, what you verified and what remains. Use acpmux_wrap_up for decisions when listed.
+- UI work: read the cmux-ui-preview skill before the first UI edit (live mode, a preview tab, 1:1 interactive cards, before/after shots/clips, trying it at turn end).
 - Editing cmux itself: the cmux-live and cmux-customization guides (`cmux docs search live`).";
 
 /// The harness families the switches name.
@@ -101,24 +101,27 @@ pub struct Switches {
 
 impl Default for Switches {
     fn default() -> Self {
-        Switches { claude: true, codex: true, other: true, user_skills: true }
+        Switches { claude: false, codex: false, other: false, user_skills: true }
     }
 }
 
 impl Switches {
-    /// From the settings file's text. A missing or unreadable file, or a key that is not a
-    /// boolean, keeps the default (on): these keys only add text an agent reads.
+    /// From the settings file's text. Built-in guidance switches default off unless explicitly
+    /// enabled; `userSkills` defaults on so the person's own skills reach new chats.
     pub fn from_settings_text(text: Option<&str>) -> Self {
         let doc = text.and_then(crate::user_settings::document);
-        let on = |key: &str| match doc.as_ref().and_then(|d| crate::user_settings::value(d, key)) {
+        let flag = |key: &str, default: bool| match doc
+            .as_ref()
+            .and_then(|d| crate::user_settings::value(d, key))
+        {
             Some(Value::Bool(b)) => b,
-            _ => true,
+            _ => default,
         };
         Switches {
-            claude: on("agents.guidance.claude"),
-            codex: on("agents.guidance.codex"),
-            other: on("agents.guidance.otherAgents"),
-            user_skills: on("agents.guidance.userSkills"),
+            claude: flag("agents.guidance.claude", false),
+            codex: flag("agents.guidance.codex", false),
+            other: flag("agents.guidance.otherAgents", false),
+            user_skills: flag("agents.guidance.userSkills", true),
         }
     }
 
@@ -255,6 +258,12 @@ pub fn for_session(
     harness: &str,
     remote_origin: bool,
 ) -> Option<String> {
+    // Antigravity (`agy`) discovers skills natively (`~/.agents/skills`, `.agents/skills`) and has
+    // its own subagent/workflow loop (`invoke_subagent`, `run_workflow`); cmux generic guidance
+    // steers it away from base behavior and duplicates its skill index.
+    if crate::context_inventory::family_for_folder(cfg, harness) == "antigravity" {
+        return None;
+    }
     let family = Family::of(&cfg.family(harness).unwrap_or_else(|| harness.to_owned()));
     let switches = Switches::current();
     let skills = if switches.user_skills {

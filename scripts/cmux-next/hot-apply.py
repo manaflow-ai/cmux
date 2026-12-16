@@ -222,9 +222,8 @@ DEFAULT_APP = "/Applications/cmux NIGHTLY.app"
 BIN = "Contents/Resources/bin"
 APP_ABI = "Contents/Resources/CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/web-abi.json"
 SHA = re.compile(r"[0-9a-f]{40}")
-# What a temporary checkout of SHA needs to compute its web source key (web-bundle-key.py reads
-# the files): everything but the large folders no web bundle imports.
-WEB_KEY_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/cmux-tui/crates/", "!/ghostty/"]
+WEB_KEY_BOOTSTRAP = ["/webviews/", "/scripts/cmux-next/web-bundle-key.py", "/scripts/cmux-next/build-web-bundles.sh",
+                     "/scripts/webviews_bun_version.py", "/.node-version"]
 
 
 class Phases:
@@ -1849,13 +1848,12 @@ def _web_key(repo: Path, sha: str) -> str:
     tree = scratch / "tree"
     try:
         git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), sha)
-        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_SPARSE)
+        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_BOOTSTRAP)
         git(tree, "checkout", "-q", sha)
-        # The inputs the key names outside those folders (web/data, a cmux-tui binding) come back.
         named = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
-                               capture_output=True, text=True, check=True).stdout.split()
-        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_SPARSE,
-            *[f"/{p.rstrip('/')}" for p in named if not p.startswith(":")])
+                               capture_output=True, text=True, check=True).stdout.splitlines()
+        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_BOOTSTRAP,
+            *[f"/{name.removeprefix(':(glob)').strip('/')}" for name in named if name])
         done = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--source"],
                               capture_output=True, text=True)
         key = done.stdout.strip()
