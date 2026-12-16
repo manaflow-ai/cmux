@@ -80,6 +80,12 @@ public struct ListMotionAudit {
         public var kind: Kind
         public var id: String
         public var points: CGFloat
+
+        public init(kind: Kind, id: String, points: CGFloat) {
+            self.kind = kind
+            self.id = id
+            self.points = points
+        }
     }
 
     /// Over this in one frame from rest, a row moving against its neighbours with no animation of

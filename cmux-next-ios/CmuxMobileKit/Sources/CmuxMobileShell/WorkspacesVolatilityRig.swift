@@ -414,6 +414,8 @@ final class WorkspacesVolatilityRig: NSObject {
         var motion: [String: Int] = [:]
         var motionMax: [String: Double] = [:]
         var motionFrames = 0
+        /// Frames whose run-loop pass never reached its commit before the next frame (not judged).
+        var motionUnmeasured = 0
         var motionExamples: [String] = []
         /// Main-thread ms by named step of a list update (`ListApplyProbe.phase`: `ws.inbox`,
         /// `ws.model`, `ws.cell`, `ws.plan`, `ws.ls.*`) and the store's own writes (`store.write`).
@@ -621,8 +623,34 @@ final class WorkspacesVolatilityRig: NSObject {
         busyObserver = observer
     }
 
+    /// The frame waiting for its commit: the interval before it, the expected interval, its time.
+    private var pendingMeasure: (interval: CFTimeInterval?, expected: CFTimeInterval, now: CFTimeInterval)?
+    private var commitObserver: CFRunLoopObserver?
+
+    /// Core Animation commits in a before-waiting observer of order 2000000; this one runs after it,
+    /// so the presentation layers it reads are what the render server draws next.
+    private func startCommitWatch() {
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.measureCommitted() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        commitObserver = observer
+    }
+
+    private func measureCommitted() {
+        guard let frame = pendingMeasure, let list else { return }
+        pendingMeasure = nil
+        let rigStart = CACurrentMediaTime()
+        defer { record { $0.rigMs += (CACurrentMediaTime() - rigStart) * 1000 } }
+        measureOrder(list)
+        measureDrift(list)
+        measureCellAnimations(list, now: frame.now)
+        measureMotion(list, interval: frame.interval, expected: frame.expected)
+    }
+
     private func startFrames() {
         startBusyWatch()
+        startCommitWatch()
         let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
@@ -648,10 +676,15 @@ final class WorkspacesVolatilityRig: NSObject {
         }
         lastTimestamp = link.timestamp
         measureValues(shownAt: link.targetTimestamp)
-        measureOrder(list)
-        measureDrift(list)
-        measureCellAnimations(list, now: link.timestamp)
-        measureMotion(list, interval: lastInterval, expected: link.targetTimestamp - link.timestamp)
+        // Where rows are is judged after this pass's Core Animation commit (`measureCommitted`):
+        // an apply that ran earlier in the pass has moved its rows and attached their slides, but
+        // until the commit the presentation layer reports the moved place, a jump the screen never
+        // draws. A frame whose pass never reached the commit is not judged against the next.
+        if pendingMeasure != nil {
+            motionUnjudged = true
+            record { $0.motionUnmeasured += 1 }
+        }
+        pendingMeasure = (lastInterval, link.targetTimestamp - link.timestamp, link.timestamp)
         if link.timestamp - lastMemorySample > 1 {
             lastMemorySample = link.timestamp
             let memory = Usage.footprintMB()
@@ -1043,6 +1076,7 @@ final class WorkspacesVolatilityRig: NSObject {
     private func finish(error: String?) {
         link?.invalidate()
         if let busyObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), busyObserver, .commonModes) }
+        if let commitObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
         stopFeed()
         ListApplyProbe.shared.codeDrivenScroll = false
         let probe = ListApplyProbe.shared
@@ -1125,6 +1159,7 @@ final class WorkspacesVolatilityRig: NSObject {
             total.motion.merge(l.motion, uniquingKeysWith: +)
             total.motionMax.merge(l.motionMax, uniquingKeysWith: max)
             total.motionFrames += l.motionFrames
+            total.motionUnmeasured += l.motionUnmeasured
             total.stepMs.merge(l.stepMs, uniquingKeysWith: +)
             total.stepMaxMs.merge(l.stepMaxMs, uniquingKeysWith: max)
             total.motionExamples += l.motionExamples.prefix(max(0, 12 - total.motionExamples.count))
@@ -1211,7 +1246,7 @@ final class WorkspacesVolatilityRig: NSObject {
                           "unanimatedWhileMoving": l.structureUnanimatedMoving, "reduceMotion": l.structureReduceMotion,
                           "heldWhileMoving": l.held],
             "values": ["redrawn": l.valueRedraws, "animated": l.valueAnimated, "cellAnimationFrames": l.cellAnimationFrames],
-            "motion": ["frames": l.motionFrames, "snap": l.motion["snap", default: 0], "resize": l.motion["resize", default: 0],
+            "motion": ["frames": l.motionFrames, "unmeasured": l.motionUnmeasured, "snap": l.motion["snap", default: 0], "resize": l.motion["resize", default: 0],
                        "pop": l.motion["pop", default: 0], "vanish": l.motion["vanish", default: 0],
                        "maxPt": l.motionMax.mapValues(round1), "examples": l.motionExamples],
             "droppedFrames": stats?.droppedFrames ?? 0,
