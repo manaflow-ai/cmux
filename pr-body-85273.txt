@@ -1,0 +1,25 @@
+This PR replaces real tailnet names and addresses in tests, docs, fixtures and scripts with placeholders: `*.tail1234.ts.net` and `100.64.0.x`. These changes make no behaviour change. Where a script needs a real host, it now reads it from the environment or a repository variable:
+
+Visual: none. This is a placeholder/privacy scrub across tests, docs, fixtures, and scripts; it does not change rendered UI, layout, styling, or visual states.
+
+- `.github/workflows/ios-e2e.yml` reads `vars.CMUX_E2E_BACKEND_NAME`
+- `scripts/reload.sh` and `scripts/lib/dev-backend-origin.sh` read `CMUX_DEV_BACKEND_TAILSCALE_HOST`
+- `scripts/gallery-matrix/runner.ts` reads `CMUX_GALLERY_PUBLISH_URL`
+- `cmux-next-ios/scripts/review_mac.py` reads `CMUX_TEAM_TAILNET_SUFFIX`
+
+Split out of this PR:
+- The four product defaults (client_config.rs, CloudBackendOverride.swift, optchat-chief control.rs, chief-turn-runner.rs) are in draft #85286. They change what real clients connect to and need sign-off.
+- The guard test `brain_gateway.rs` stays as it is on base.
+- The cmux CI copies are scrubbed in cmux-infra #9250.
+- Reserved spec addresses are handled by a checker fix in cmux-infra #9255.
+
+Fleet proof for `tests/test_check_tailnet_names.py`:
+- base 7baa3fde867f59a8403b724e25051f5594697d72: red, an assertion, 216 files (job 40a0fd078cf96a5f012978b3)
+- head 1d82f863b3f707f5aa67058cd7b0c194b533c7d4: still red with the current checker copy (job 71d839f6a693a985ffd8e783)
+- With #9255's checker, 12 files remain. 7 clear with #9250; 5 wait on #85286 and the guard-test decision.
+
+The old values remain in git history; history was not rewritten.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+Agent session: [agent session](https://cmux.com/deeplink/agent?id=aid-b8407900440788762f4b)
