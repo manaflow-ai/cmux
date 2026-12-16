@@ -257,8 +257,6 @@ pub fn probe_needs_person(message: &str) -> bool {
         || lower.contains("api key is missing")
         // Muse 1.4.28 signed out: "log in to Muse before opening a session" (2026-12-14).
         || (lower.contains("log in to ") && lower.contains(" before "))
-        // Gemini Code Assist individual deprecation: retrying a background probe cannot clear it.
-        || lower.contains("no longer supported for gemini code assist")
         || (lower.starts_with("connect ") && lower.ends_with(" in models"))
 }
 
@@ -272,7 +270,6 @@ pub fn probe_wants_sign_in(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     probe_needs_person(message)
         && !says_api_key(message)
-        && !lower.contains("no longer supported for gemini code assist")
         && !(lower.starts_with("connect ") && lower.ends_with(" in models"))
 }
 

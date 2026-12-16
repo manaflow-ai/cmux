@@ -152,16 +152,6 @@ export function makeAcpAdapter(def: ProviderDef): Adapter {
   return adapter;
 }
 
-/** Headless ACP subprocesses must never open an interactive browser OAuth window on their own. */
-export function acpSpawnEnv(base: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
-  return {
-    ...base,
-    NO_BROWSER: "true",
-    NO_OPEN_BROWSER: "1",
-    CODEROUTER_NO_BROWSER: "1",
-  };
-}
-
 interface AcpState {
   proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
   acpSessionId: string;
@@ -241,7 +231,7 @@ async function startAcp(sess: SessionCtx, def: ProviderDef): Promise<AcpState | 
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
-    env: acpSpawnEnv(),
+    env: { ...process.env },
   });
   sess.internal.acpStartingProc = proc;
 
@@ -658,7 +648,7 @@ async function fetchAcpCommands(def: ProviderDef, cwd: string): Promise<CommandE
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
-    env: acpSpawnEnv(),
+    env: { ...process.env },
   });
   try {
     return await new Promise<CommandEntry[]>((resolve, reject) => {
@@ -710,7 +700,7 @@ async function fetchAcpOptions(def: ProviderDef, cwd: string, fallback: SessionO
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
-    env: acpSpawnEnv(),
+    env: { ...process.env },
   });
   try {
     return await new Promise<SessionOption[]>((resolve, reject) => {
