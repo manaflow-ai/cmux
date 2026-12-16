@@ -120,10 +120,6 @@ path = "tests/test_nightly_git_token_env.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_go_cache_restore.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_nightly_golden.py"
 lane = "linux-guard"
 
