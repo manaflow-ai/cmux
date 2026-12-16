@@ -114,6 +114,19 @@ fn new_pane(harness: &RecoveryHarness, name: &str) -> Pane {
     Pane { terminal_id, incarnation, surface }
 }
 
+/// The pane's screen through whatever surface it has now. Killing a pane's
+/// shell and then its host respawns it twice (the shell's exit, then the
+/// host's loss), each time with a new surface, so a surface read after the
+/// first respawn can be gone by the next read.
+fn pane_screen(harness: &RecoveryHarness, terminal_id: &str) -> String {
+    let surface = new_surface_of(harness, terminal_id);
+    let response = request_response(
+        &harness.socket,
+        serde_json::json!({"cmd":"read-screen","surface":surface}),
+    );
+    response["data"]["text"].as_str().unwrap_or_default().to_string()
+}
+
 fn screen(harness: &RecoveryHarness, surface: u64) -> String {
     request(&harness.socket, serde_json::json!({"cmd":"read-screen","surface":surface}))["text"]
         .as_str()
@@ -617,11 +630,10 @@ fn a_reported_program_resumes_after_a_crash_with_its_arguments_intact() {
     assert_eq!(argv_of(&held[0]), ["resumable", "x y", "$(reboot)", "a; b", ""]);
     kill_pane_shell_and_host(&harness, &pane.terminal_id);
     wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
-    let surface = new_surface_of(&harness, &pane.terminal_id);
     let expected = format!("resumed-7577:[x y][$(reboot)][a; b][] cwd={}", work.display());
     let deadline = Instant::now() + test_timeout(Duration::from_secs(20));
     loop {
-        let text = screen(&harness, surface);
+        let text = pane_screen(&harness, &pane.terminal_id);
         let after = text.rsplit_once("session restored").map(|(_, tail)| tail).unwrap_or_default();
         let compact = |s: &str| s.split_whitespace().collect::<String>();
         if compact(after).contains(&compact(&expected)) {
@@ -844,10 +856,10 @@ fn an_agent_resumed_by_its_hooks_is_not_resumed_again_by_its_report() {
 
     kill_pane_shell_and_host(&harness, &pane.terminal_id);
     let second = wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
-    let surface = new_surface_of(&harness, &pane.terminal_id);
     let deadline = Instant::now() + test_timeout(Duration::from_secs(20));
     loop {
-        let compact = screen(&harness, surface).split_whitespace().collect::<String>();
+        let compact =
+            pane_screen(&harness, &pane.terminal_id).split_whitespace().collect::<String>();
         if compact.rsplit_once("resumed:").is_some_and(|(_, args)| args.contains("--resumeabc-123"))
         {
             break;
@@ -855,7 +867,7 @@ fn an_agent_resumed_by_its_hooks_is_not_resumed_again_by_its_report() {
         assert!(
             Instant::now() < deadline,
             "the agent did not resume: {}\nprefilled {:?}",
-            screen(&harness, surface),
+            pane_screen(&harness, &pane.terminal_id),
             respawn_prefills(&harness, &pane.terminal_id)
         );
         std::thread::sleep(Duration::from_millis(50));
@@ -1009,7 +1021,7 @@ fn neovim_reports_resumes_after_a_crash_and_clears_on_quit() {
     );
     let deadline = Instant::now() + test_timeout(Duration::from_secs(20));
     loop {
-        let text = screen(&harness, surface);
+        let text = pane_screen(&harness, &pane.terminal_id);
         if text.contains("open=first.txt,second.txt windows=2") {
             break;
         }
@@ -1089,10 +1101,9 @@ fn a_crash_resumes_the_program_in_its_original_tab_and_adds_no_tab() {
     }
     harness.restart();
     wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
-    let surface = new_surface_of(&harness, &pane.terminal_id);
     let deadline = Instant::now() + test_timeout(Duration::from_secs(20));
     loop {
-        let text = screen(&harness, surface);
+        let text = pane_screen(&harness, &pane.terminal_id);
         let after = text.rsplit_once("session restored").map(|(_, tail)| tail).unwrap_or_default();
         if after.contains("resumed-7577:[in-place]") {
             break;
