@@ -106,7 +106,9 @@ impl Hub {
         let settled = self.settled_seq(session);
         // With the process table, so the adoption that resumes it reads no copy of it either.
         let (checkpoint, read) = self.fold_checkpoint_reading(session, incarnation, settled);
-        if let Some(checkpoint) = checkpoint {
+        if !self.shutting_down()
+            && let Some(checkpoint) = checkpoint
+        {
             let _ = self.save_adoption_checkpoint(session, checkpoint);
         }
         // A fold of a long stretch freed what it read; its pages go back once, not kept for
@@ -364,6 +366,22 @@ impl Hub {
         incarnation: &str,
         fold: Fold,
     ) -> (OpenWork, Option<Checkpoint>) {
+        self.fold_open_work_until(session, incarnation, fold, || false)
+    }
+
+    /// [`Self::fold_open_work`] with a cancellation check for background checkpoint folds.
+    /// Checking every 1024 records keeps a shutdown from waiting on a long chat while avoiding
+    /// a shutdown-plan lock on every record in the normal path.
+    fn fold_open_work_until(
+        &self,
+        session: &Session,
+        incarnation: &str,
+        fold: Fold,
+        should_stop: impl Fn() -> bool,
+    ) -> (OpenWork, Option<Checkpoint>) {
+        if should_stop() {
+            return (OpenWork::default(), None);
+        }
         let stamp = self.store.log_stamp(&session.id).ok();
         let (reads, resume, settled) = match fold {
             Fold::Whole(reads) => (reads, false, None),
@@ -428,7 +446,12 @@ impl Hub {
         // the background fold's peak in a 1 GB god chat (`stress::god_chat`, dhat).
         let mut folds = Some(folds);
         let mut past: Option<WorkFold> = None;
+        let mut cancelled = false;
         let mut visit = |head: &RecordHead<'_>, at: Option<crate::store::LinePos>| {
+            if head.seq & 1023 == 0 && should_stop() {
+                cancelled = true;
+                return false;
+            }
             if let Some(bound) = bound
                 && kept.is_none()
                 && head.seq > bound
@@ -462,6 +485,9 @@ impl Hub {
         } else {
             self.store.scan_heads_from(&session.id, from, next, &mut visit)
         };
+        if cancelled {
+            return (OpenWork::default(), None);
+        }
         // Kept at the end (the usual adoption: no record past the settled one): the folds move
         // into the checkpoint and only the work fold, which `finish` takes, is copied. The
         // whole copy (the subagent tree is MBs in a long chat) was the restart's peak. It names
@@ -524,8 +550,31 @@ impl Hub {
         incarnation: &str,
         settled: u64,
     ) -> (Option<Checkpoint>, u64) {
-        let (mut work, checkpoint) =
-            self.fold_open_work(session, incarnation, Fold::Resume { settled: Some(settled) });
+        self.fold_checkpoint_reading_until(session, incarnation, settled, || self.shutting_down())
+    }
+
+    /// [`Self::fold_checkpoint_reading`] with an explicit cancellation check for tests and
+    /// callers that own a more specific shutdown signal.
+    pub(super) fn fold_checkpoint_reading_until(
+        &self,
+        session: &Session,
+        incarnation: &str,
+        settled: u64,
+        should_stop: impl Fn() -> bool,
+    ) -> (Option<Checkpoint>, u64) {
+        if should_stop() {
+            return (None, 0);
+        }
+        let stop = &should_stop;
+        let (mut work, checkpoint) = self.fold_open_work_until(
+            session,
+            incarnation,
+            Fold::Resume { settled: Some(settled) },
+            || stop(),
+        );
+        if checkpoint.is_none() && should_stop() {
+            return (None, 0);
+        }
         let read = settled.saturating_add(1).saturating_sub(work.read_from);
         (self.keep_processes(session, &mut work, checkpoint), read)
     }
