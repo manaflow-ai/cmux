@@ -44,7 +44,7 @@ fn spawn_agy_subagent(session: &Session, call_id: &str) {
             }
         }
     });
-    session.subagents.lock().unwrap().annotate_live(&mut params, false);
+    session.subagents.lock().unwrap().annotate_live(&mut params, true);
     // `invoke_subagent` completes ~1s after spawning while the child continues running.
     let mut done = json!({
         "sessionId": "agy-conv-1",
@@ -56,7 +56,7 @@ fn spawn_agy_subagent(session: &Session, call_id: &str) {
             "rawOutput": {"conversationId": "child-conv-1"}
         }
     });
-    session.subagents.lock().unwrap().annotate_live(&mut done, false);
+    session.subagents.lock().unwrap().annotate_live(&mut done, true);
 }
 
 const HOUR: u64 = 3_600_000_000_000;
@@ -85,7 +85,7 @@ fn running_subagents_extend_stalled_period_and_hold_turn_even_with_open_goal() {
             "state": "completed"
         }
     });
-    agy.subagents.lock().unwrap().annotate_live(&mut ended, false);
+    agy.subagents.lock().unwrap().annotate_live(&mut ended, true);
     assert_eq!(Hub::own_period(&agy, 6 * HOUR), 6 * HOUR);
     assert_eq!(hub.turn_held(&agy), None);
 
@@ -102,7 +102,7 @@ fn running_subagents_extend_stalled_period_and_hold_turn_even_with_open_goal() {
             "name": "helper"
         }
     });
-    codex.subagents.lock().unwrap().annotate_live(&mut spawned, false);
+    codex.subagents.lock().unwrap().annotate_live(&mut spawned, true);
     assert_eq!(Hub::own_period(&codex, 6 * HOUR), goal * OPEN_TOOL_PERIODS);
     assert_eq!(hub.turn_held(&codex), Some(Hold::Watched));
 }
