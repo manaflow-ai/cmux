@@ -3531,7 +3531,7 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with:
-          name: &signed-app-artifact cmux-${{ needs.decide.outputs.channel }}-signed-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          name: &signed-app-artifact cmux-${{ needs.decide.outputs.channel }}-signed-app-${{ matrix.variant }}-${{ needs.decide.outputs.rc_prepare && format('{0}-{1}-{2}-{3}-{4}', needs.resolve-nightly-cmux-tui-client.outputs.build_sha, needs.decide.outputs.release_tag, needs.build-nightly-app.outputs.daemon_version, needs.build-nightly-app.outputs.daemon_build, github.run_attempt) || needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           path: signed-app-handoff/*
           compression-level: 0
           if-no-files-found: error
@@ -3788,7 +3788,7 @@ jobs:
         timeout-minutes: &ranged-download-timeout ${{ needs.decide.outputs.track == 'rc' && 18 || 5 }}
         uses: *a-github-script
         env:
-          ARTIFACT: *signed-app-artifact
+          ARTIFACT: &verify-signed-app cmux-${{ needs.decide.outputs.channel }}-signed-app-${{ matrix.variant }}-${{ needs.decide.outputs.rc_prepare && format('{0}-{1}-{2}-{3}-{4}', needs.decide.outputs.rc_prepare, needs.decide.outputs.release_tag, needs.build-nightly-app.outputs.daemon_version, needs.build-nightly-app.outputs.daemon_build, needs.build-sign-notarize-nightly.outputs[matrix.variant]) || needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           FETCH_DEST: signed-app-handoff
           # RC keeps three minutes for digest verification and extraction.
           FETCH_BUDGET: &rc-ranged-download-budget ${{ needs.decide.outputs.track == 'rc' && '900' || '' }}
@@ -3803,7 +3803,7 @@ jobs:
         if: steps.fetch-signed-app.outcome != 'success'
         uses: *a-download
         with:
-          name: *signed-app-artifact
+          name: *verify-signed-app
           path: signed-app-handoff
       - *download-ssh-daemon-assets-2
       - &x73
