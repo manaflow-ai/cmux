@@ -371,7 +371,7 @@ const fieldRests = (field: HTMLElement) =>
   void ((field as unknown as { getAnimations: () => Animation[] }).getAnimations = () => []);
 
 describe("growth that needs the room rendered", () => {
-  function watch(follows = true) {
+  function watch(follows = true, withRow = false) {
     const stack = makeStack({ card: 88 });
     const view = doc.createElement("div");
     view.className = "acpmux-scroll";
@@ -380,6 +380,12 @@ describe("growth that needs the room rendered", () => {
     spacer.style.height = follows ? "600px" : "2000px";
     const thread = doc.createElement("div");
     thread.className = "acpmux-thread";
+    if (withRow) {
+      const row = doc.createElement("div");
+      row.className = "acpmux-row";
+      row.dataset.rowId = "latest";
+      thread.append(row);
+    }
     spacer.append(thread);
     view.append(spacer);
     doc.body.append(view);
@@ -426,6 +432,22 @@ describe("growth that needs the room rendered", () => {
       await nextFrame();
       expect(chat.measured).toEqual([66]);
     } finally {
+      chat.stop();
+    }
+  });
+
+  test("a followed chat with no prior overflow starts the row rise before the room render", async () => {
+    const chat = watch(true, true);
+    const plays = playsOnThread();
+    try {
+      fieldGrows(chat.stack.field, 62);
+      chat.motion.resized();
+      expect(chat.measured).toEqual([]);
+      await nextFrame();
+      expect(chat.measured).toEqual([]);
+      expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -22px"]]);
+    } finally {
+      plays.stop();
       chat.stop();
     }
   });
