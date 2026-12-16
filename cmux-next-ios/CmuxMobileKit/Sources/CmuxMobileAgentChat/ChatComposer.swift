@@ -346,6 +346,9 @@ struct ChatComposer: View {
                     // One placeholder: the collapsed capsule reads the same as the field it opens.
                     Text(placeholder)
                         .lineLimit(1)
+                        // One line in the capsule: past AX1 the line outgrew the row and the capsule
+                        // drew as a rounded rectangle; the field it opens keeps the full size.
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, minHeight: glyph.target, alignment: .leading)
                         .contentShape(.rect)
