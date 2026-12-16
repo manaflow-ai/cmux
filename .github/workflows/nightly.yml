@@ -6573,6 +6573,9 @@ jobs:
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
           CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
           CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
+          # Binary artifacts (a new CCmuxAppFFI zip on most FFI changes) come through the release cache first and
+          # GitHub after (swiftpm_prefetch_binary_artifacts.py): a slow GitHub download held the compile for minutes.
+          CMUX_CI_GITHUB_RELEASE_PROXY: ${{ vars.CMUX_FLEET_CONTROLLER && format('{0}/v1/github-release', vars.CMUX_FLEET_CONTROLLER) || '' }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
       - name: Bundle the OptChat Chief and the iPhone host
         id: chief-bundle
