@@ -101,10 +101,15 @@ pub(super) fn signed_out_refusal(
     signed_in_on_file: Option<bool>,
 ) -> Option<String> {
     let lower = message.to_ascii_lowercase();
-    (family == "gemini"
+    // With `NO_BROWSER=true`, Gemini CLI fails fast with "Manual authorization is required..."
+    // even when a stale or invalid `oauth_creds.json` is still on disk (`signed_in_on_file ==
+    // Some(true)`). Treat that as a sign-in owed so probes stop retrying and offer Sign In.
+    let gemini_manual_auth =
+        family == "gemini" && lower.contains("manual authorization is required");
+    let gemini_missing_key = family == "gemini"
         && signed_in_on_file != Some(true)
-        && lower.contains("gemini api key is missing"))
-    .then(|| {
+        && lower.contains("gemini api key is missing");
+    (gemini_manual_auth || gemini_missing_key).then(|| {
         "Authentication required: Gemini CLI is not signed in. Run `gemini` and sign in with \
          Google."
             .to_owned()

@@ -35,8 +35,18 @@ pub const GUARD: &[(&str, &str)] = &[
     ("AWS_EC2_METADATA_DISABLED", "true"),
 ];
 
+/// What every unattended run sets regardless of provider: never open a browser
+/// OAuth tab on its own. Without `NO_BROWSER=true`, Gemini CLI in ACP mode
+/// skips its consent prompt and opens Google's OAuth page in the system browser
+/// whenever cached credentials are missing, expired, or rejected.
+pub const NO_BROWSER_GUARD: &[(&str, &str)] = &[
+    ("NO_BROWSER", "true"),
+    ("NO_OPEN_BROWSER", "1"),
+    ("CODEROUTER_NO_BROWSER", "1"),
+];
+
 /// `env` (a harness's own) for a run nobody asked to sign in: with [`GUARD`]
-/// added unless the person picked AWS for it.
+/// added unless the person picked AWS for it, and [`NO_BROWSER_GUARD`] always.
 pub fn guarded(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     guarded_with(env, |key| std::env::var(key).ok().or_else(|| crate::login_env::var(key)))
 }
@@ -55,6 +65,9 @@ pub fn guarded_with(
         for (key, value) in GUARD {
             out.insert((*key).to_owned(), (*value).to_owned());
         }
+    }
+    for (key, value) in NO_BROWSER_GUARD {
+        out.insert((*key).to_owned(), (*value).to_owned());
     }
     out
 }

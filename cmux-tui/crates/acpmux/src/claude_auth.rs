@@ -540,6 +540,9 @@ pub fn is_sign_in_failure(message: &str) -> bool {
         || m.contains("authentication_failed")
         || m.contains("authentication_error")
         || m.contains("failed to authenticate. api error")
+        // Gemini CLI with `NO_BROWSER=true` when cached OAuth creds are missing, expired, or
+        // rejected: "Manual authorization is required but the current session is non-interactive."
+        || m.contains("manual authorization is required")
         || (m.contains("failed to authenticate:") && !is_revoked_token(message))
         || is_expired_credential(message)
 }

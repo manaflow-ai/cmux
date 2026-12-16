@@ -753,6 +753,23 @@ fn build_harness_command(
             cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
         }
     }
+    // Headless child processes must never open an interactive browser OAuth window on their own:
+    // non-session probes suppress every CLI browser launcher, and headless ACP sessions for
+    // Gemini CLI / Cursor suppress their out-of-band browser OAuth launch (explicit user sign-in
+    // runs separately through `agent_login`).
+    if session.is_none() {
+        for (key, value) in crate::unattended_credentials::NO_BROWSER_GUARD {
+            cmd.env(key, value);
+        }
+    } else if profile.kind == crate::config::HarnessKind::Acp {
+        let base = crate::config::base_agent(name, profile);
+        if family_name == "gemini" || base == "gemini" {
+            cmd.env("NO_BROWSER", "true");
+        }
+        if family_name == "cursor" || base == "cursor" {
+            cmd.env("NO_OPEN_BROWSER", "1");
+        }
+    }
     // Claude Code's question previews in the format the hub labels them with
     // (`preview_format`, which the hub records at this launch): set last, so a
     // login or daemon value can never make the agent write HTML the hub would
