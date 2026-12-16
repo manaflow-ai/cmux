@@ -3114,6 +3114,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'app-host-execution' }}
         run: ./tests/test_ci_unit_test_spm_retry.sh
 
+      - name: Validate release bundle permissions preflight
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 -IB tests/test_release_bundle_permissions_preflight.py
+
       - name: Validate checkout failure network diagnostics
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_checkout_network_diagnostics.py
