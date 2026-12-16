@@ -297,6 +297,28 @@ class Handoff(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unreviewed producer"):
             self.promote(False)
 
+    def test_go_restore_producer_requires_all_four_reviewed_files(self):
+        # Independent git ls-tree snapshot. Only release.yml changed from #85365.
+        source = "d9bd4e27b6dec56e330138d2b50ab4321372ae3b"
+        self.c.update(source=source, tag="v2.0.0")
+        self.run_data.update(head_sha=source, head_branch="rc/v2.0.0")
+        self.jobs[0]["head_sha"] = source
+        blobs = {
+            ".github/workflows/release.yml": "d59b80b5d5146328fe7b7f45681529e39c156206",
+            ".github/scripts/public_release_prepare.py": "85a290841d6b6a6f84a2893905b17e6bf506f9a9",
+            ".github/scripts/public_release_tag.py": "c337460cf7ada749617a33b9848f89e56b760ccc",
+            "scripts/cmux-next/appcast-require-arm64.py": "b6bf0af078175b9f1e257ce20780935b4a4e7ebd",
+        }
+        self.api.update({f"contents/{path}?ref={source}": {"sha": sha} for path, sha in blobs.items()})
+        self.assertEqual(p.producer(self.c, self.read), "rc/v2.0.0")
+        for path, sha in blobs.items():
+            with self.subTest(path=path):
+                record = self.api[f"contents/{path}?ref={source}"]
+                record["sha"] = "f" * 40
+                with self.assertRaisesRegex(ValueError, "unreviewed producer"):
+                    p.producer(self.c, self.read)
+                record["sha"] = sha
+
     def test_split_or_thin_only_candidates_are_rejected_without_mutations(self):
         for thin_set in (["arm64", "x86_64"], ["arm64"], ["x86_64"]):
             with self.subTest(variants=thin_set):
