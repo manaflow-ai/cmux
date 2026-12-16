@@ -8,14 +8,15 @@ import Dispatch
 final class RemoteLayerPaneResizing {
     /// Off only for a comparison (`debug.remote_layer {op: "resize"}` in DEV builds): new sizes go without fences.
     var inStep = true
-    /// A window live resize (the person dragging the window's edge) fences each new size too, as a split moved does, and
-    /// cmux lets its own commit go at the vsync it makes (``hostMargin``). Fences with only the helper's deadline cost
-    /// the drag frames: eight sample panes missed 47-59% of the drag's refreshes on screen with them, 33-39% without,
-    /// while cmux's own frames were as late either way (37-39% of display-link frames missed): the window server showed
-    /// a commit a fence held at a later vsync. Made and sent but let go before cmux's commit, fences cost nothing
-    /// (28-36% missed; 2026-12-15, cmux21, Debug build). False only for a comparison
+    /// A window live resize (the person dragging the window's edge) goes without fences unless this is on: with only the
+    /// helper's deadline, fences cost the drag frames: eight sample panes missed 53-56% of the drag's refreshes on screen
+    /// with them, 28-33% without, while every frame was in step (0% out of step against 39-46%), and cmux's own frames
+    /// were as late either way (36-39% of display-link frames missed): not main-thread time, the window server showing
+    /// a commit a fence held at a later vsync. Made and sent but let go before cmux's commit, they cost nothing
+    /// (2026-12-15, cmux21 and cmux22, Debug build). On, cmux also lets each commit go itself at its vsync
+    /// (``hostMargin``), which is to make them cost nothing; it stays off until that is measured
     /// (`debug.remote_layer {op: "resize", live_fences}` in DEV builds).
-    var fencesInLiveResize = true
+    var fencesInLiveResize = false
     /// New sizes sent without a fence because the window was in a live resize (`remoteLayer.state`).
     private(set) var liveResizeSizes = 0
     private var answers = RemoteLayerFenceAnswers()

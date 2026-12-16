@@ -265,7 +265,7 @@ struct RemoteLayerFenceComparisonTests {
         #expect(ran == 1)
     }
 
-    /// The default in a live resize: cmux's real commit (Core Animation's post-commit handler) gets one wait, to the vsync
+    /// With fences in a live resize: cmux's real commit (Core Animation's post-commit handler) gets one wait, to the vsync
     /// that commit makes less the margin, then lets the commit go if a fence still holds it; a split moved has only the
     /// helper's deadline.
     @Test func aLiveResizesFencesHoldCmuxsRealCommitNoLaterThanTheVsyncItMakes() async throws {
@@ -274,6 +274,7 @@ struct RemoteLayerFenceComparisonTests {
         let resizing = RemoteLayerPaneResizing(clock: clock)
         _ = resizing.started()
         resizing.ready(fenceInbox: inbox.name, peer: getpid())
+        resizing.fencesInLiveResize = true
         #expect(resizing.hostMargin == RemoteLayerPaneResizing.liveResizeHostMargin)
         let context = ThreadedContext()
         let period: UInt64 = 16_666_667
