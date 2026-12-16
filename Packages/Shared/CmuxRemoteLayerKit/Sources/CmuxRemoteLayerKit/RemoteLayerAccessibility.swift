@@ -36,7 +36,7 @@ final class RemoteLayerAccessibility {
             var id = parent
             if !ignored, let element {
                 id = nodes.count
-                let frame = element.frame
+                let frame = Self.finite(element.frame)
                 var actions: [RemoteLayerMessage.AccessibilityVerb] = []
                 if object.responds(to: #selector(NSAccessibilityButton.accessibilityPerformPress)) { actions.append(.press) }
                 if object.responds(to: #selector(NSAccessibilityStepper.accessibilityPerformIncrement)) { actions += [.increment, .decrement] }
@@ -53,6 +53,13 @@ final class RemoteLayerAccessibility {
         visit(content, parent: -1)
         self.elements = elements
         return nodes
+    }
+
+    /// `frame`, or an empty one at zero when it is not finite. An element with no frame answers `NSRect.null`, whose
+    /// origin is infinite (a lazy SwiftUI list's rows past the ones it shows, the pane app campaign's 22-logtail), and
+    /// JSON has no infinity: the whole tree failed to encode, so cmux got `unencodable` and kept a stale tree.
+    nonisolated static func finite(_ frame: NSRect) -> NSRect {
+        [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite) ? frame : .zero
     }
 
     func perform(_ action: RemoteLayerMessage.AccessibilityAction) {
