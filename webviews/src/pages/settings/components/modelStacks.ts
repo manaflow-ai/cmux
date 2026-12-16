@@ -1,5 +1,5 @@
 // l10n-allow-file: stack labels and method captions align with the Models collapsible-stacks UI.
-import { dedupeAccountsByEmail } from "../../shared/dedupeAccountsByEmail";
+import { dedupeAccountsByEmail, normalizeAccountEmail } from "../../shared/dedupeAccountsByEmail";
 import type { AcpmuxUsageLimits } from "../../../agent-session/acpmux/model";
 import type { ModelConnection, ModelDeviceProvider, ProviderAccount } from "../ops";
 import { ENDPOINT_MARK, endpointPresetId, providerById, providerName, type CatalogProvider } from "../providerCatalog";
@@ -423,17 +423,31 @@ export function buildProviderStacks(
   }
 
   for (const stack of map.values()) {
+    // Different ChatGPT workspaces may share both an email and a plan. The daemon
+    // deduplicates by workspace, so never combine their management actions by email.
+    const planCounts = new Map<string, number>();
+    for (const item of stack.items) {
+      if (item.kind !== "connection" || item.connection.kind !== "chatgpt-plan") continue;
+      const email = normalizeAccountEmail(item.connection.email ?? item.harnessAccount?.email);
+      if (email) planCounts.set(email, (planCounts.get(email) ?? 0) + 1);
+    }
     const groups = dedupeAccountsByEmail<StackItem>(
       stack.items.map((item) => {
         if (item.kind === "connection") {
           const { connection, harnessAccount } = item;
+          const email = connection.email ?? harnessAccount?.email ?? null;
+          const multiplePlans =
+            connection.kind === "chatgpt-plan" && (planCounts.get(normalizeAccountEmail(email) ?? "") ?? 0) > 1;
           const mergeable =
-            connection.kind !== "api-key" && connection.kind !== "endpoint" && connection.kind !== "claude-token";
+            !multiplePlans &&
+            connection.kind !== "api-key" &&
+            connection.kind !== "endpoint" &&
+            connection.kind !== "claude-token";
           return {
             item,
             scope: stack.id,
             mergeable,
-            email: connection.email ?? harnessAccount?.email ?? null,
+            email,
             signedIn: connection.signedIn || connection.kind === "endpoint",
             enabled: connection.enabled,
             healthy: connection.signedIn && connection.signInReason !== "keychain_other_build",

@@ -217,3 +217,11 @@ test("the bridge accepts managed subscriptions and direct keys only", () => {
   for (const id of ["google", "copilot", "openrouter", "kimi-code"])
     expect(canAddProvider(providerById(id)!, true, true)).toBe(false);
 });
+
+test("two ChatGPT workspaces with the same email and plan have independent controls", () => {
+  const plan = chosen.personal.connections.find((c) => c.kind === "chatgpt-plan")!;
+  const other = { ...plan, id: "chatgpt-2", credentialInstance: "second", servesCloud: false };
+  const [stack] = buildProviderStacks([plan, other], []);
+  expect(stack!.items.map(stackItemPlace)).toEqual(["both", "local"]);
+  expect(stack!.items.map((row) => row.members?.length)).toEqual([1, 1]);
+});

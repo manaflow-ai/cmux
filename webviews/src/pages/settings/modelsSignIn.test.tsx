@@ -193,6 +193,8 @@ test("Sign In Again renews a standalone ChatGPT plan through its device flow on 
   await click(rendered.container.querySelector('[data-menu="connection-chatgpt"]')!);
   await click(document.querySelector('[role="menuitem"][data-value="signInAgain"]')!);
   const form = document.querySelector("[data-models-dialog]")!;
+  // Targeted reauthentication opens the browser form first.
+  await click(form.querySelector('[data-models-action="chatgptDeviceCode"]')!);
   await click(form.querySelector('[data-models-action="connectChatGPTDevice"]')!);
   expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true, id: plan.id }]);
   expect(rendered.provider.accountRuns).toEqual([]);
