@@ -326,6 +326,7 @@ tests/test_ci_sparse_checkout_own_path.py
 tests/test_ci_stable_next_ui_journey_viewers.py
 tests/test_ci_stable_overlay_steps.py
 tests/test_ci_step_shadow_keys.py
+tests/test_ci_swift_logic_ratchet_route.py
 tests/test_ci_tailnet_oidc_identity_scope.py
 tests/test_ci_tailscale_action_keeps_host_identity.py
 tests/test_ci_team_signed_on_branch_check.py
