@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "build": "4969489416101",
+  "notes": "notes/4969489416101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 85076,
+      "title": "cmux-next tests: RightDockToggleTests' listed() helper is @MainActor (test-compile base red from #85015)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85054,
+      "title": "Stage and verify the unstripped RC Ghostty helper for opt-in release reuse",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84743,
+      "title": "test(next new tab): the full New Tab context sets parked and postOnboardingAgents",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85049,
+      "title": "Route the universal release helper by Xcode capability",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85082,
+      "title": "ci(nightly): deltas read rc_prepare from published-build, not needs.decide",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84598,
+      "title": "perf(webviews): add persistent warm headless Chromium and HMR visual-proof daemon and CLI",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85050,
+      "title": "fix home chief cold open and resize setup",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85074,
+      "title": "agent-preflight: the trusted base checkout has tests/test-execution.d and Packages/macOS/CmuxNext",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82652,
+      "title": "iOS: a Search button at the tab bar's right (UISearchTab as a button) that opens the Workspaces search",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82652/search-17pro-ios27.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 83912,
+      "title": "ios: buddy is the agent's mark everywhere the sparkle was; Claude and Codex rows use their logos",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84817,
+      "title": "test(TerminalStatusBannerLazyTests): a lasting restore shows the panes' loading mark, never words (swift test base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85067,
+      "title": "Replay pinned RC checkpoints offline and retain verified unsigned inputs",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85078,
+      "title": "ui-proof-look: pass the worker's capture kit to hot-verify look (--kit)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85055,
+      "title": "acpmux tests: credential_restart reads the agent's token by digest",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
