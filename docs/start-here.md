@@ -4,9 +4,9 @@ You want to change something in cmux and you have not done it before. This page
 is the shortest path from that to a merged pull request. It assumes nothing
 except that you can use git.
 
-cmux is a macOS terminal that treats agents as first-class panes. The app and
-the `cmux` CLI are Swift. `cmux-tui`, the SDKs and the repository tooling are
-Rust, Python and TypeScript.
+cmux is a macOS terminal that treats agents as first-class panes. In cmux NEXT,
+the Mac app uses Swift and React webviews; the `cmux` CLI and terminal daemon
+are Rust. The SDKs and repository tooling also use Rust, Python and TypeScript.
 
 ## The 5-minute path
 
@@ -22,7 +22,7 @@ cd cmux && git switch feat-cmux-next && git switch -c my-change
 | Step | A Linux-only change (docs, `scripts/`, `tests/`, `cmux-tui/`, `webviews/`) | A Mac change (Swift under `Packages/macOS/`, `App/`, `Native/`) |
 |---|---|---|
 | Build | Nothing for docs and Python. `cmux-tui/`: see [its README](../cmux-tui/README.md) for the Zig and submodules. `webviews/`: `bun install` there. | `./scripts/setup.sh` once, then `CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag my-change --launch` |
-| Test | `python3 tests/test_x.py`; `python3 scripts/ci/focused_tests.py --files PATH` finds the tests for a file. `cmux-tui/`: a focused `cargo test`. `webviews/`: `bun run test`. | Use the tagged app it launched. The [verification ladder](contributor-verification.md) covers package tests and compiling. |
+| Test | `python3 tests/test_x.py`; `python3 scripts/ci/focused_tests.py --files PATH` finds the tests for a file. `cmux-tui/`: [pick the owning package and test target](../cmux-tui/README.md#source-and-test-ownership). `webviews/`: `bun run test`. | Use the tagged app it launched. The [verification ladder](contributor-verification.md) covers package tests and compiling. |
 | Check | `python3 scripts/verify-local.py`, plus `scripts/web-lint.sh` for `webviews/` or `web/` | `python3 scripts/verify-local.py` |
 | Land | Push, open a PR against `feat-cmux-next`, fill in the template ([section 4](#4-open-the-pull-request)) and let CI run. | Same. |
 

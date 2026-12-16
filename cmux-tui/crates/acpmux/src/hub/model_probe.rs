@@ -113,6 +113,27 @@ impl Hub {
         fingerprint: Option<AcpFingerprint>,
         written: cmux_tag_cache::Stamp,
     ) -> ModelReport {
+        self.remember_models_from_walked(
+            agent,
+            config_options,
+            models,
+            Default::default(),
+            fingerprint,
+            written,
+        )
+    }
+
+    /// `walked`: the levels a probe learned by selecting each model (`model_probe_efforts`),
+    /// kept beside the ones the answer named.
+    fn remember_models_from_walked(
+        &self,
+        agent: &str,
+        config_options: Option<&Value>,
+        models: Option<&Value>,
+        walked: std::collections::HashMap<String, Vec<String>>,
+        fingerprint: Option<AcpFingerprint>,
+        written: cmux_tag_cache::Stamp,
+    ) -> ModelReport {
         let options = config_options.and_then(Value::as_array);
         let mut list = options
             .and_then(|opts| {
@@ -145,10 +166,19 @@ impl Hub {
         {
             efforts.entry(model).or_insert(levels);
         }
+        for (model, levels) in walked {
+            efforts.entry(model).or_insert(levels);
+        }
+        // Grok lists each model's levels on the model itself (`meta_effort.rs`).
+        for (model, levels) in super::meta_effort::catalog_efforts(models) {
+            efforts.entry(model).or_insert(levels);
+        }
+        // Grok lists each model's Speed switch on the model itself (`meta_fast.rs`).
+        let fast = super::meta_fast::catalog_fast(models);
         // A resumed chat can omit availableModels. Keep the levels it did not report.
         let update = self.model_lists.put_acp_with(
             agent,
-            AcpModelList { models: list, efforts, from_model_option, ..Default::default() },
+            AcpModelList { models: list, efforts, fast, from_model_option, ..Default::default() },
             fingerprint,
             reported,
             available.is_some(),
@@ -611,6 +641,8 @@ impl Hub {
         // after this point will be detected on the next `_acpmux/models` read.
         let program = resolved.argv.first().map(std::path::PathBuf::from);
         let family = crate::config::derive_family(name, profile);
+        let probed_family = family.clone();
+        let walks = efforts::probe_walks(name, profile);
         let env = profile.env.clone();
         let (binary, auth) = tokio::task::spawn_blocking(move || {
             let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
@@ -619,14 +651,7 @@ impl Hub {
         })
         .await
         .unwrap_or((None, None));
-        // Kept whether or not this probe lists anything: a probe that fails records no list, and
-        // so no fingerprint to compare an update against (`changed_acp_fingerprints`).
-        if let Some(b) = &binary {
-            self.probed_binaries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(name.to_owned(), b.clone());
-        }
+        self.remember_probe_stamps(name, binary.as_ref(), auth.as_ref());
         let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
         if quiet && let Some(pid) = child.pid {
             crate::cpu_class::CpuClass::Background.enter(pid);
@@ -647,6 +672,10 @@ impl Hub {
                 .request(method::SESSION_NEW, json!({"cwd": cwd, "mcpServers": []}))
                 .await
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            // oh-my-pi with no model provider signed in lists no model at all: a sign-in owed.
+            if let Some(refusal) = efforts::no_provider_refusal(&probed_family, &res) {
+                anyhow::bail!(refusal);
+            }
             // MDM forces full access off (#23322, review 32): a session that came up in it (its
             // mode or a config option, a profile that pins nothing included) keeps nothing. Read
             // once it answered, so an off that landed during the handshake counts.
@@ -656,6 +685,9 @@ impl Hub {
             if latch.off() && super::full_access_bound::runs_full_access(&view).is_some() {
                 anyhow::bail!("{name}: its session came up in full access, which MDM forces off");
             }
+            // A harness that names a model's levels only once it is selected (OpenCode): each
+            // listed model's, asked on this session before it ends (`model_probe_efforts`).
+            let walked = if walks { efforts::walk(&child, &res).await } else { Default::default() };
             // The config read ends before the announcement, which reads it again.
             let remembered = {
                 let cfg = self.config.read().await;
@@ -668,10 +700,11 @@ impl Hub {
                         )
                     }))
                 .then(|| {
-                    self.remember_models_from_with(
+                    self.remember_models_from_walked(
                         name,
                         res.get("configOptions").filter(|v| !v.is_null()),
                         res.get("models").filter(|v| !v.is_null()),
+                        walked,
                         Some((binary, auth)),
                         written,
                     )
@@ -766,7 +799,8 @@ impl Hub {
                         // No list: its last probe failed or listed nothing (an `agy` older than
                         // 1.5.0 has no `agy acp`; a signed-out one lists no models). The binary
                         // that probe ran is the one an update replaces.
-                        None => (Some(self.probed_binary(name)?), None),
+                        // The auth files it saw stand in too: a sign-in after it is seen at once.
+                        None => self.probed_stamps(name),
                     };
                     if read_binary.is_none() && read_auth.is_none() {
                         return None;
@@ -805,16 +839,10 @@ impl Hub {
         let mut changed = std::collections::BTreeSet::new();
         for (harness, read_binary, current_binary, read_auth, current_auth) in now {
             if self.model_lists.acp_fingerprint(&harness).is_none() {
-                // No list to mark stale: claim the new binary here, once per update.
-                if current_binary.is_some() && current_binary != read_binary {
-                    let mut probed =
-                        self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner);
-                    if probed.get(&harness) == read_binary.as_ref() {
-                        if let Some(current) = current_binary {
-                            probed.insert(harness.clone(), current);
-                        }
-                        changed.insert(harness);
-                    }
+                // No list to mark stale: claim a new binary or a sign-in here, once per change.
+                let binaries = (read_binary, current_binary);
+                if self.claim_unlisted_change(&harness, binaries, (read_auth, current_auth)) {
+                    changed.insert(harness);
                 }
                 continue;
             }
@@ -829,11 +857,6 @@ impl Hub {
             }
         }
         changed
-    }
-
-    /// The binary the last probe of `name` ran (`probed_binaries`).
-    fn probed_binary(&self, name: &str) -> Option<crate::live_models::CacheKey> {
-        self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner).get(name).cloned()
     }
 
     /// Why the probe of `name` failed, as the picker shows it: an Antigravity CLI older than
@@ -881,8 +904,11 @@ impl Hub {
                         agents = ?changed,
                         "an ACP harness binary or sign-in changed; probing again"
                     );
-                    // Spare pooled sessions may still run the previous binary or account.
-                    hub.drain_pool();
+                    // Evict pooled entries and advance invalidation epochs only for changed
+                    // harnesses, keeping unrelated harnesses' warm spares intact.
+                    for harness in &changed {
+                        hub.pool_evict_harness(harness);
+                    }
                 }
                 due.extend(changed);
             }
@@ -952,6 +978,11 @@ pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String
 /// The longest a kept list's background probe waits after startup for the list's first read
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[path = "model_probe_efforts.rs"]
+mod efforts;
+#[path = "probe_stamps.rs"]
+pub(super) mod probe_stamps;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_tests.rs"]

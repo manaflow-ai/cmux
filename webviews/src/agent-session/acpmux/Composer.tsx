@@ -54,6 +54,7 @@ import { ComposerContext, ComposerBranch } from "./ComposerContext";
 import type { CloudMachine } from "./cloudMachines";
 import { chatHasFirstSend, showsLocationRow, stripSlot, type StripSlot } from "./locationRow";
 import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
+import type { QueueReturns } from "./composerRestore";
 import { ComposerQueue, type ComposerQueueHandle } from "./ComposerQueue";
 import { ownQueue } from "./conversation/queuedMessages";
 import { BuildIcon, PlanIcon, LiveContextRing } from "./ComposerPickers";
@@ -393,6 +394,7 @@ type Props = {
   onResume?(): Promise<void | boolean>;
   /// Withdraws a queued prompt (`_acpmux/queue_remove`); false if it already started.
   onQueueRemove?(promptId: string): Promise<boolean>;
+  queueReturns?: QueueReturns;
   /// Pulls a queued prompt back into the composer with its text and attachments.
   onQueueCancelEdit?(promptId: string, text: string, attachments: ComposerAttachment[]): Promise<boolean>;
   /// Pulls multiple queued prompts into the composer at once in queue order; returns per-item removal success.
@@ -765,10 +767,10 @@ function useRelayProps(props: Props): Props {
 /// The composer redraws only when a prop changes: handlers keep identity across pane renders
 /// (stableHandlers.ts) and the snapshot keeps identity while nothing shown changed
 /// (composer/composerView.ts). A relayed one (`relay`) is the same composer.
-/// Function props called only at send, never while drawing, are held like `on*` handlers. The pane
+/// Function props called only on send or queue restore, never while drawing, are held like `on*` handlers. The pane
 /// passes `holdsSend` inline, so every streamed tool-output chunk redrew the composer in the frames
 /// a typed key waits on.
-const CALL_TIME_PROPS = ["holdsSend"] as const;
+const CALL_TIME_PROPS = ["holdsSend", "readLocalQueueDraft"] as const;
 
 export function Composer(props: Props) {
   const stable = useStableHandlers(useRelayProps(props), CALL_TIME_PROPS);
@@ -803,6 +805,7 @@ function ComposerFrame({
   transcriptFollowing,
   onStop,
   onResume,
+  queueReturns,
   onQueueRemove,
   onQueueCancelEdit,
   onQueuePullAll,
@@ -1830,6 +1833,17 @@ function ComposerFrame({
     writePersistedDraft(session, text);
   };
   useEffect(() => persistText(sessionId, promptRef.current.text), [sessionId]);
+  // Detach at commit. Reattach after the session reset and its saved chips, even
+  // when the next chat uses the same component. A later draft read merges this edit.
+  useLayoutEffect(() => () => queueReturns?.detach(), [queueReturns, sessionId, keptRead, relayed]);
+  useEffect(() => {
+    if (!queueReturns || !sessionId || !keptRead || relayed) return;
+    queueReturns.show(sessionId, (items) => {
+      if (hydratedSession.current !== sessionId) editedBeforeHydration.current = true;
+      noteDraftEdited(sessionId);
+      restoreAllNow.current(items);
+    });
+  }, [queueReturns, sessionId, keptRead, relayed]);
   useEffect(() => {
     if (sessionId || !onUnsentDraft) return;
     const throttle = createUnsentDraftThrottle({

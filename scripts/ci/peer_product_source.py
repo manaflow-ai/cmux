@@ -522,6 +522,25 @@ def lan_helper(env=os.environ, helper: Path = LAN_FETCH_HELPER) -> Path | None:
     return helper
 
 
+def _lan_miss_detail(output: str, digest: str) -> str:
+    """Report only known helper outcomes for this lookup. Never echo helper text into Actions."""
+    for line in reversed(output.splitlines()):
+        try:
+            record = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if (not isinstance(record, dict) or record.get("verb") != "product"
+                or record.get("sha256") != digest):
+            continue
+        if record.get("reason") == "no mesh config":
+            return "no mesh config"
+        peers = record.get("peers")
+        if record.get("reason") == "no peer has it" and type(peers) is int and 1 <= peers <= 16:
+            # Transport failures also count as misses. No offer does not prove the object was absent.
+            return f"no offer from configured peers (count={peers})"
+    return ""
+
+
 def lan_fetch_exact(
     identity: cache.Identity,
     destination: Path,
@@ -570,6 +589,10 @@ def lan_fetch_exact(
             elapsed = time.monotonic() - started
             if proc.returncode != 0:
                 status = "miss" if proc.returncode == 3 else "error"
+                if proc.returncode == 3:
+                    detail = _lan_miss_detail(proc.stdout, identity.archive_digest)
+                    if detail:
+                        miss["miss_detail"] = detail
                 return {**miss, "lan_status": status, "lan_seconds": round(elapsed, 6)}
             info = obj.lstat()
             # One link, checked before hashing: a helper that kept another name for the file

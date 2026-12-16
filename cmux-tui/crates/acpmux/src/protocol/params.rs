@@ -121,6 +121,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "ifNameTaken",
     "inlineParts",
     "interrupt",
+    "linkWaitMs",
     "localAppToken",
     // A peer link's own machine name (`caller_stats.rs` `PEER_MACHINE_FIELD`).
     "machine",

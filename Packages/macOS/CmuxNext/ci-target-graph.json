@@ -577,6 +577,7 @@
         "CmuxNextNotifications",
         "CmuxNextNowPlaying",
         "CmuxNextOnboarding",
+        "CmuxNextPages",
         "CmuxNextPagesTestSupport",
         "CmuxNextPalette",
         "CmuxNextProcessEnvironment",
@@ -869,6 +870,7 @@
         "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFRuntime.swift",
         "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h",
         "Resources/Info.plist",
+        "Resources/en.lproj/",
         "scripts/cmux-next/cef-manifest.json",
         "scripts/cmux-next/safe-storage-keys.json"
       ]

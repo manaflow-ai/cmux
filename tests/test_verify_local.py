@@ -312,6 +312,14 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(result["evidence"]["executions"][1]["status"], "skipped")
             self.assertEqual(result["outcome"]["status"], "interrupted")
 
+    def test_help_recommends_current_integration_branch_for_explicit_checks(self):
+        with repo_fixture() as repo:
+            result = cli(repo, "--help")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            base = f"origin/{verify.INTEGRATION_BRANCH}"
+            self.assertIn(f"--swift-changed {base}", result.stdout)
+            self.assertIn(f"--affected {base} --list", result.stdout)
+
     def test_cli_rejects_unknown_selection_and_lists_without_repo(self):
         with repo_fixture() as repo:
             self.assertEqual(cli(repo, "--only", "typo").returncode, 2)

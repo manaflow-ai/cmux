@@ -576,21 +576,23 @@ def main():
         description="Fast pre-build checks: shared CI sanity checks, with optional Swift syntax parsing.",
         usage="%(prog)s [--all | --affected [BASE] | --only CHECK] [options]",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""Start here:
+        epilog=f"""Start here:
   python3 scripts/verify-local.py                         Choose checks and parse changed Swift automatically
   python3 scripts/verify-local.py --all                   Full CI static recipe
-  python3 scripts/verify-local.py --swift-changed origin/main  Include committed branch edits
+  python3 scripts/verify-local.py --swift-changed origin/{INTEGRATION_BRANCH}  Include committed NEXT branch edits
   python3 scripts/verify-local.py --affected               Run affected static checks
-  python3 scripts/verify-local.py --affected origin/main --list  Explain selection without running checks
+  python3 scripts/verify-local.py --affected origin/{INTEGRATION_BRANCH} --list  Explain selection without running checks
   python3 scripts/verify-local.py --list                   Preview automatic selection
   python3 scripts/verify-local.py --all --list             Discover every check
+  python3 scripts/verify-local.py --jobs 2                 Overlap two independent checks
 
 Compose (use shell pipefail to preserve producer/check failures):
   git diff --name-only -z --diff-filter=ACMR HEAD -- |
     python3 scripts/verify-local.py --only swift-syntax --swift-stdin0 --receipt -
 
-Defaults use local upstream/HEAD, then origin/HEAD; no fetch. Missing base or CI
-uses the full static recipe. Explicit selections override automatic selection.
+Defaults choose the nearest usable local default or {INTEGRATION_BRANCH} ref
+from upstream and origin; no fetch. Missing base or CI uses the full static
+recipe. Explicit selections override automatic selection.
 Parsing is not typechecking or test execution. Empty Swift selections are skipped
 (exit 0); a failed, interrupted or unsupported check exits nonzero.
 Details and examples: docs/verification-receipts.md""")

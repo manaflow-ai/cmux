@@ -12,6 +12,49 @@ fn delivered(accepted: Value) -> Value {
     json!({"status": "delivered", "accepted": accepted})
 }
 
+#[tokio::test(start_paused = true)]
+async fn quick_status_keeps_a_queued_receipt_when_the_read_stalls() {
+    let start = tokio::time::Instant::now();
+    let queued = json!({"deliveryId": "d1", "status": "queued"});
+    let status = quick_status(&queued, None, std::future::pending::<Result<Value>>()).await;
+    assert_eq!(status, queued);
+    assert_eq!(
+        tokio::time::Instant::now(),
+        start + std::time::Duration::from_millis(QUICK_STATUS_REPLY_MS)
+    );
+    let handoff = handed_off("lane", &queued, &status);
+    assert_eq!(exit_of(&handoff), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_status_respects_the_remaining_caller_deadline() {
+    let queued = json!({"deliveryId": "d1", "status": "queued"});
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(25);
+    let status = quick_status(&queued, Some(deadline), std::future::pending::<Result<Value>>())
+        .await;
+    assert_eq!(status, queued);
+    assert_eq!(tokio::time::Instant::now(), deadline);
+    let polled = std::cell::Cell::new(false);
+    let status = quick_status(&queued, Some(deadline), async {
+        polled.set(true);
+        Ok(Value::Null)
+    })
+    .await;
+    assert_eq!(status, queued);
+    assert!(!polled.get());
+}
+
+#[tokio::test]
+async fn quick_status_preserves_a_completed_status_and_falls_back_on_read_error() {
+    let queued = json!({"deliveryId": "d1", "status": "queued"});
+    let done = delivered(json!({"steer": true}));
+    let status = quick_status(&queued, None, std::future::ready(Ok(done.clone()))).await;
+    assert_eq!(status, done);
+    let status =
+        quick_status(&queued, None, std::future::ready(Err(anyhow::anyhow!("read failed")))).await;
+    assert_eq!(status, queued);
+}
+
 /// Every hand-off exits 0 and opens with `sent STATE id=ID to=TARGET`, in text and as
 /// `--json`'s `ok`, `state` and `id`: queued in the outbox (the target busy or its machine
 /// down), held in an idle receiver's inbox, delivered, or steered into a running turn.
@@ -119,11 +162,23 @@ fn list_lines_show_state_target_age_and_the_waiting_ones_error() {
     assert_eq!(
         list_lines(&v, 70_000),
         [
-            "1 waiting, 2 in all",
+            "1 waiting, 2 shown",
             "queued      gcp-agent-lane-1/lane  60s ago  attempt 3  d2  last error: peer_unreachable",
             "delivered   lane  69s ago  attempt 1  d1",
         ]
     );
+}
+
+#[test]
+fn a_bounded_status_page_reports_total_pending_and_rows_shown() {
+    let row = json!({"deliveryId": "d1", "target": "lane", "status": "queued"});
+    let page = json!({"pending": 250, "deliveries": [row]});
+    let lines = list_lines(&page, 0);
+    assert_eq!(lines.first().map(String::as_str), Some("250 waiting, 1 shown"));
+    assert_eq!(lines.len(), 2);
+
+    let empty_page = json!({"pending": 250, "deliveries": []});
+    assert_eq!(list_lines(&empty_page, 0), ["250 waiting, 0 shown"]);
 }
 
 #[test]

@@ -109,14 +109,16 @@ async fn a_refused_forward_reads_the_receiver_journal_once() {
         1234
     ));
     forward_refused(&local, &taken, &refusal);
-    let done = outbox_status(&local, &taken, &json!({"waitMs": 10_000})).await.unwrap();
+    let (done, settled) = outbox_status(&local, &taken, &json!({"waitMs": 10_000})).await.unwrap();
+    assert!(settled);
     assert_eq!(done["status"], "delivered", "{done}");
 
     // The receiver's copy is not there at the first read: the intent stays open, and the
     // copy a repair appends later still gains the sender's.
     let repaired = intent("p-repaired").await;
     forward_refused(&local, &repaired, &refusal);
-    let open = outbox_status(&local, &repaired, &json!({"waitMs": 1_000})).await.unwrap();
+    let (open, settled) = outbox_status(&local, &repaired, &json!({"waitMs": 1_000})).await.unwrap();
+    assert!(!settled);
     assert_eq!(open["status"], "held", "{open}");
     assert!(remote.append_message_event(
         &receiver,
@@ -125,7 +127,8 @@ async fn a_refused_forward_reads_the_receiver_journal_once() {
         "p-repaired".into(),
         1234
     ));
-    let done = outbox_status(&local, &repaired, &json!({"waitMs": 10_000})).await.unwrap();
+    let (done, settled) = outbox_status(&local, &repaired, &json!({"waitMs": 10_000})).await.unwrap();
+    assert!(settled);
     assert_eq!(done["status"], "delivered", "{done}");
 
     let page = local
@@ -237,7 +240,8 @@ async fn restarted_forward_recovers_sender_projection_without_resending_prompt()
     resume(&restarted, pending);
     let loading = restarted.clone();
     tokio::spawn(async move { loading.load_store_async().await });
-    let done = outbox_status(&restarted, &intent_id, &json!({"waitMs": 10_000})).await.unwrap();
+    let (done, settled) = outbox_status(&restarted, &intent_id, &json!({"waitMs": 10_000})).await.unwrap();
+    assert!(settled);
     assert_eq!(done["status"], "delivered", "{done}");
     let page = restarted
         .events_page(&sender.id, 0, None, 500, None, false, &EventFilter::parse(None).unwrap())

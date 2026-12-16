@@ -1,4 +1,5 @@
 import { loginTerminal } from "./loginTerminal";
+import { watchLogin } from "./loginWatch";
 import { agentKey } from "../shared/agentKey";
 import { afterNextPaint } from "./afterNextPaint";
 import { composerHealthHarness } from "./composerPickerEntries";
@@ -212,6 +213,7 @@ import {
 import {
   createPaneQueryClient,
   harnessCatalogKey,
+  rereadHarnesses,
   useHarnessCatalog,
   useHarnessesListed,
   type HarnessCatalogSource,
@@ -247,7 +249,13 @@ import {
 import type { BrowseRequest } from "./browseProject";
 import { cloudRepositoryPick, cloudV2ChipFolder } from "./sourcePickerModel";
 import { noteHandedBack, onHandedBackRecorded, wasRecorded } from "./handedBack";
-import { handBackQuotes, quoteIntoComposer, replayHeldForComposer, restoreComposerDraft } from "./composerRestore";
+import {
+  handBackQuotes,
+  QueueReturns,
+  quoteIntoComposer,
+  replayHeldForComposer,
+  restoreComposerDraft,
+} from "./composerRestore";
 import {
   linkAttachment,
   linkItems,
@@ -2228,6 +2236,33 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The chat's folder, where a login terminal opens.
   const cwdRef = useRef(snapshot.summary?.cwd);
   cwdRef.current = snapshot.summary?.cwd;
+  const loginCatalog = useRef(pickerState.catalog);
+  loginCatalog.current = pickerState.catalog;
+  // A Log In's terminal is followed until the harness reads signed in or lists models, each look
+  // re-reading the lists (acpmux re-probes a harness whose sign-in files changed), then auth is
+  // read at once: a login in a split beside the composer never takes the pane's focus.
+  const followLogin = useCallback(
+    (harness: string) =>
+      watchLogin(harness, {
+        check: async (id) => {
+          const { health } = await readHarnessHealth({ id, refresh: true });
+          await rereadHarnesses(queryClient).catch(() => undefined);
+          return health ?? undefined;
+        },
+        listed: (id) =>
+          loginCatalog.current.harnesses.some((h) => (h.acpmuxHarness ?? h.id) === id && h.models.length > 0),
+        signedIn: recheckAuth,
+      }),
+    [readHarnessHealth, recheckAuth, queryClient],
+  );
+  const openLogIn = useCallback(
+    (harness: string, login: string) => {
+      healthStale.current = true;
+      followLogin(harness);
+      return callNative("tab.open", loginTerminal(login, cwdRef.current)).then(() => true, () => false);
+    },
+    [followLogin],
+  );
   const signedOutRechecked = useRef(0);
   useEffect(() => {
     const client = directClient.current;
@@ -2449,17 +2484,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           () => callNative("action.run", { id: CONNECT_ACTIONS.cloudSignIn }),
         ).catch(() => undefined);
       },
-      logIn: (_harness, login) => {
-        healthStale.current = true;
-        void callNative("tab.open", loginTerminal(login, snapshot.summary?.cwd)).catch(() => undefined);
-      },
-      openLogIn: (_harness, login) => {
-        healthStale.current = true;
-        return callNative("tab.open", loginTerminal(login, snapshot.summary?.cwd)).then(
-          () => true,
-          () => false,
-        );
-      },
+      logIn: (harness, login) => void openLogIn(harness, login),
+      openLogIn,
     }),
     [
       signedOut,
@@ -2475,6 +2501,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       healthRecheck,
       authObservation,
       snapshot.summary?.cwd,
+      openLogIn,
     ],
   );
   // The composer's Account menu: this Mac's acpmux routes for the chat (refused to Web and peer
@@ -2520,6 +2547,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             // terminal tab on this click; coming back to the chat checks the harnesses again.
             logIn: (harness) => {
               healthStale.current = true;
+              followLogin(harness);
               return openAccountLogin(
                 healthRowsRef.current,
                 catalogRef.current,
@@ -2530,7 +2558,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             },
           }
         : undefined,
-    [connected, healthLocal, switchRoute, recheckAuth],
+    [connected, healthLocal, switchRoute, recheckAuth, followLogin],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.
@@ -7829,6 +7857,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// What the new chat shown leaves when its tab opens another chat (set below, cmux#32276).
   const newChatLeftover = useRef<() => { leave: () => void; cancel: () => void } | undefined>(() => undefined);
   const heldBack = useRef<{ text: string; attachments: ComposerAttachment[] }[] | undefined>(undefined);
+  const [queueReturns] = useState(() => new QueueReturns());
   /// A start an earlier page of this pane sent that failed (cloudStartResume.ts): its prompt returns to the
   /// composer once, as the sending page's failure puts it back, so Retry loses nothing.
   const resumedPromptBack = useRef<string | undefined>(undefined);
@@ -8187,11 +8216,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       steer: (promptId) => editQueued(promptId, { op: "send_now" }),
       remove: removeQueued,
       edit: async (promptId, text, images) => {
+        const chat = sessionIdRef.current;
+        if (!chat) return false;
         const attachments = await queuedAttachments(images, readQueuedImage);
         // An unreadable image would be lost with the prompt: it stays queued.
-        if (lacksImageBytes(attachments)) return false;
+        if (lacksImageBytes(attachments) || sessionIdRef.current !== chat) return false;
         const removed = await removeQueued(promptId);
-        if (removed) restoreComposerDraft(composerHandle, heldBack, text, attachments);
+        if (removed) queueReturns.put(chat, [{ text, attachments }]);
         return removed;
       },
       // The queue row's Move up/down: acpmux's `move` to a place in the whole queue.
@@ -8207,7 +8238,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           queueSideChatRef.current?.(promptId, text) ?? Promise.resolve(false),
       }),
     }),
-    [sideChatOffered, readQueuedImage, queueApproval],
+    [sideChatOffered, readQueuedImage, queueApproval, queueReturns],
   );
   // Read by the cards as they draw (TurnActions `queuedMessages`): set before the rows draw.
   queuedMessageActionsRef.current = queuedMessageActions;
@@ -8225,6 +8256,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           (untakenSends.current > 0 ||
           startingSends.busy ||
           trustHeldNow.current.holdsAny() ||
+          queueReturns.pending ||
           heldBack.current?.length ||
           heldQuotes.current?.length
             ? "composer.send-untaken"
@@ -8232,7 +8264,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           // A Sandboxed send runs: the reload waits for it (sandboxRun.ts SandboxTab.busy, bounded).
           (sandbox.busy() ? "sandbox.running" : null),
       ),
-    [startingSends, sandbox],
+    [startingSends, sandbox, queueReturns],
   );
   /// What a released page's composer held (the handshake's `wake`), for the composer on mount.
   const pendingWake = useRef<ComposerWake | undefined>(undefined);
@@ -12776,6 +12808,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     trustAsk,
     holdPrompt,
     holdRefused,
+    queueReturns,
     sessionIdRef,
     startInBackground,
     heldBack,

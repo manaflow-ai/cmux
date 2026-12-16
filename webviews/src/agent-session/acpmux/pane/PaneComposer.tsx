@@ -30,7 +30,7 @@ import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import { writePersistedDraft } from "../composerDraft";
 import { Composer, type ComposerHandle, type ComposerRelay, type ComposerWake } from "../Composer";
 import type { BrowseRequest } from "../browseProject";
-import { restoreComposerDraft, restoreComposerPrompts } from "../composerRestore";
+import { type QueueReturns, restoreComposerDraft, restoreComposerPrompts } from "../composerRestore";
 import { openPicker } from "../pickerOpeners";
 import { startRefusalRoute } from "../startRefusal";
 import { paneKnowsNewChat } from "../locationRow";
@@ -384,6 +384,7 @@ export type PaneComposerDeps = {
   holdRefused: React.RefObject<
     (text: string, attachments: ComposerAttachment[], error: unknown, sentFrom: SentFrom) => void
   >;
+  queueReturns: QueueReturns;
   sessionIdRef: React.RefObject<string | undefined>;
   startInBackground: (text: string, taken: Promise<unknown>) => void;
   heldBack: React.RefObject<{ text: string; attachments: ComposerAttachment[] }[] | undefined>;
@@ -634,6 +635,7 @@ export function drawPaneComposer({
   trustAsk,
   holdPrompt,
   holdRefused,
+  queueReturns,
   sessionIdRef,
   startInBackground,
   heldBack,
@@ -1104,6 +1106,7 @@ export function drawPaneComposer({
             cloudStarting={cloudStarting}
             {...(onCloudStartQueue ? { onCloudStartQueue } : {})}
             snapshot={composerDrawn}
+            queueReturns={queueReturns}
             queueTranscriptTarget={queueTranscriptTarget}
             guestHarnesses={guestsHere ? composerSnapshot.catalog : undefined}
             headerCwd={snapshot.summary?.cwd ?? ""}
@@ -1710,12 +1713,14 @@ export function drawPaneComposer({
                   restoreComposerDraft(composerHandle, heldBack, row?.text ?? text, row?.attachments ?? attachments);
                 return removed;
               }
+              const chat = snapshot.sessionId ?? snapshot.summary?.sessionId;
+              if (!chat) return false;
               const removed = await removeQueued(promptId);
-              if (removed) restoreComposerDraft(composerHandle, heldBack, text, attachments);
+              if (removed) queueReturns.put(chat, [{ text, attachments }]);
               return removed;
             }}
             onQueuePullAll={async (items) => {
-              const pullSession = snapshot.sessionId;
+              const pullSession = snapshot.sessionId ?? snapshot.summary?.sessionId;
               const outcomes = await Promise.all(
                 items.map(async ({ id, text, attachments }) => {
                   const own = trustHeld.get(id);
@@ -1734,6 +1739,7 @@ export function drawPaneComposer({
                       : { removed: false as const };
                   }
                   try {
+                    if (!pullSession) return { removed: false as const };
                     const removed = await removeQueued(id);
                     return removed ? { removed: true as const, text, attachments } : { removed: false as const };
                   } catch {
@@ -1742,7 +1748,8 @@ export function drawPaneComposer({
                 }),
               );
               const pulled = outcomes.filter((outcome) => outcome.removed);
-              if (pulled.length > 0 && sessionIdRef.current === pullSession) {
+              if (pullSession) queueReturns.put(pullSession, pulled);
+              else if (pulled.length && sessionIdRef.current === undefined) {
                 restoreComposerPrompts(composerHandle, heldBack, pulled);
               }
               return outcomes.map((outcome) => outcome.removed);
@@ -1801,6 +1808,10 @@ export function drawPaneComposer({
                           : !(await removeQueued(promptId))
                       )
                         return false;
+                      if (sessionIdRef.current !== sessionId) {
+                        queueReturns.put(sessionId, [{ text: prompt, attachments: [] }]);
+                        return false;
+                      }
                       setBtwFailure(undefined);
                       // The side session's notice says it plainly (prompt is back in the composer); a reason only
                       // when the pane words it, the rest in the log.
@@ -1811,14 +1822,14 @@ export function drawPaneComposer({
                       // Asked again once the row left the queue (removal awaited): it holds, says why, and the text
                       // returns to the composer.
                       if (holdsForComputerUseSetup(prompt, false, computerUsePlace, false)) {
-                        composerHandle.current?.restore(prompt, []);
+                        queueReturns.put(sessionId, [{ text: prompt, attachments: [] }]);
                         return false;
                       }
                       callNative<string>("chat.btw", { question: prompt }).then(
                         (side) => postNative("chat.sideChat", { sessionId: side }).catch(fail),
                         (error: unknown) => {
                           fail(error);
-                          composerHandle.current?.restore(prompt, []);
+                          queueReturns.put(sessionId, [{ text: prompt, attachments: [] }]);
                         },
                       );
                       return true;

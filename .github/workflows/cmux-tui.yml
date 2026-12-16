@@ -1775,6 +1775,14 @@ jobs:
         shell: bash
         run: ld.lld --version
 
+      # Native Windows backend unit tests run without a live desktop.
+      # The interactive smoke tests remain opt-in on an isolated test desktop.
+      - name: Windows Computer Use native unit tests
+        working-directory: cmux-tui
+        shell: bash
+        run: |
+          ../scripts/ci/cargo-test-selected.sh -p cmux-computer-use --lib --locked --target x86_64-pc-windows-gnu platform::windows:: -- --test-threads=1
+
       - name: Run Windows platform Cargo tests
         working-directory: cmux-tui
         shell: bash

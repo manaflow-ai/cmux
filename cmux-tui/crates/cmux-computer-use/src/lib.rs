@@ -52,6 +52,13 @@ pub mod takeover;
 pub mod tools;
 pub mod wire;
 
+// The pure Windows backend has no Win32 dependencies. Reuse its exact unit
+// tests on non-Windows hosts without compiling the native backend.
+#[cfg(all(test, not(windows)))]
+#[path = "platform/windows/pure.rs"]
+#[allow(dead_code)]
+mod windows_pure;
+
 #[cfg(feature = "desktop")]
 pub mod platform;
 #[cfg(feature = "server")]

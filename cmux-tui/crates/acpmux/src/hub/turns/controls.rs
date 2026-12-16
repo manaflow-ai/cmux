@@ -321,6 +321,10 @@ impl Hub {
             && let Some(answer) = self.set_muse_effort(session, &value).await?
         {
             answer
+        } else if config_id == "effort"
+            && let Some(answer) = self.set_meta_effort(session, &value).await?
+        {
+            answer
         } else {
             self.forward_as(
                 session,

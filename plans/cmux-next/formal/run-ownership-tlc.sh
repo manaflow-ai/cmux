@@ -4,7 +4,7 @@
 #   cfg defaults to OwnershipConvergence.cfg (2 clients, 2 tabs, 2 panes, 1 op each,
 #   1 fault, 1 retry). Larger: -faults2.cfg (~8 min), -2ops.cfg (longer, ~4 GB),
 #   -live.cfg (liveness EventuallyConverged, no symmetry).
-#   --mutants also checks seven broken variants and requires each to fail.
+#   --mutants also checks seven broken variants against their documented invariants.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 jar="${TLA2TOOLS_JAR:-$HOME/.cache/cmux-tla/tla2tools-1.8.0.jar}"
@@ -41,11 +41,27 @@ mutant("TrustClaimedOwner", "IF op.kind = \"write\" THEN op.target = from ELSE",
 mutant("NoResendOnReconnect", "/\\ toOwner' = toOwner \\cup {[op |-> o, from |-> c] : o \\in Range(pending[c])}",
        "/\\ UNCHANGED toOwner")
 PY
-  for m in NoLedger NoGapCheck DropAtNextDelta SettleBeforeMirror PublishBeforeCommit TrustClaimedOwner NoResendOnReconnect; do
-    if out="$(tlc "$m")"; grep -q "is violated" <<<"$out"; then
-      echo "$m: fails as expected: $(grep -m1 'is violated' <<<"$out")"
-    else
-      echo "$m: expected a violation, got none" >&2; exit 1
+  # The expected invariants are the historical results in ../ownership.md.
+  # TLC 1.8.0: ExitStatus.VIOLATION_SAFETY = 12. A different invariant,
+  # evaluation failure or interrupted verifier is not evidence of this bug.
+  check_mutant() {
+    local name="$1" property="$2" out rc=0
+    out="$(tlc "$name")" || rc=$?
+    printf '%s\n' "$out"
+    if [[ "$rc" -eq 12 ]] && grep -Fxq "Error: Invariant $property is violated." <<<"$out"; then
+      echo "$name: caught $property (TLC exit $rc)"
+      return 0
     fi
-  done
+    echo "$name: expected $property violation (TLC exit 12), got exit $rc without matching evidence" >&2
+    return 1
+  }
+  status=0
+  check_mutant NoLedger NoDoubleApply || status=1
+  check_mutant NoGapCheck MirrorIsPrefix || status=1
+  check_mutant DropAtNextDelta PendingVisible || status=1
+  check_mutant SettleBeforeMirror NoFlicker || status=1
+  check_mutant PublishBeforeCommit NoLostAck || status=1
+  check_mutant TrustClaimedOwner RecordSingleWriter || status=1
+  check_mutant NoResendOnReconnect Convergence || status=1
+  exit "$status"
 fi

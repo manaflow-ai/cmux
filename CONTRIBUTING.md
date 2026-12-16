@@ -82,8 +82,8 @@ build: see [team dev setup](docs/team-dev-setup.md).
 
 Run `python3 scripts/verify-local.py` on your reviewed checkout. It selects
 affected static checks and parses changed Swift, including committed branch edits.
-The base comes from local `upstream/HEAD`, then `origin/HEAD`; nothing is fetched.
-Unknown inputs or a missing base select the full static recipe.
+The base is the closest usable local default-branch or `feat-cmux-next` reference;
+nothing is fetched. Unknown inputs or a missing base select the full static recipe.
 
 Use `--list` to preview, `--all` for the full CI static recipe, or
 `--affected BASE --swift-changed BASE` to select static checks and Swift parsing

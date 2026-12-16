@@ -232,12 +232,12 @@ export function watchDockMotion(
     takeRoom();
     const rows = thread();
     const move = rise;
-    const before = rows ? drawnY(rows) : 0;
+    const before = rows?.getBoundingClientRect().top ?? 0;
     release(false);
     if (!move || rise !== move) return;
     move.cancel();
     rise = undefined;
-    if (rows) list?.moveBy(drawnY(rows) - before);
+    if (rows) list?.moveBy(rows.getBoundingClientRect().top - before);
   };
   /// Whether the room this growth makes moves the rows up by exactly `rise` px, so the rows can ride
   /// that far on the compositor and the room wait for the field to land: the view follows its latest

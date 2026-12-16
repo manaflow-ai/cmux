@@ -17,7 +17,21 @@ import type { SearchWords } from "./modelQuery";
 // page), the user's cmux.json `agentPane.models`, and what acpmux reports it can run. The picker
 // reads only `PickerCatalog`; it never matches model ids itself.
 
-export type EffortValue = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+/** A reasoning level the picker names and orders itself (`EFFORT_ORDER`). */
+export type KnownEffortValue =
+  | "off"
+  | "none"
+  | "thinking"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max"
+  | "ultra";
+/** A reasoning level: a known one, or any other a harness advertises for a model, kept as it wrote it
+ *  (the 2026-12-13 live sweep: Pi's `off`, OpenCode MiniMax M3's `thinking` were dropped). */
+export type EffortValue = KnownEffortValue | (string & {});
 /** `disabled`: the catalog withdrew the model; it never shows (see `readModelCatalog`). */
 export type ModelStatus = "preview" | "deprecated" | "disabled";
 
@@ -153,6 +167,8 @@ export type PickerHarness = {
   unavailable?: string;
   /** `unavailable` is only a failed model probe: the harness may still run. */
   probeFailed?: boolean;
+  /** `unavailable` is the agent's own sign-in (acpmux's `probeSignIn`): the picker offers its login. */
+  signInRefusal?: true;
   /** acpmux is retrying a failed model probe: unknown, so the picker says Checking…, not Unavailable. */
   checking?: true;
   defaultModel?: string;
@@ -374,7 +390,45 @@ export function getBundledCatalogFallback(): ModelCatalog | undefined {
   return bundledCatalogFallback;
 }
 
-const EFFORT_ORDER: readonly EffortValue[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+/** The known levels, lowest first: the order a model's levels are listed in, the rest after them. */
+export const EFFORT_ORDER: readonly KnownEffortValue[] = [
+  "off",
+  "none",
+  "thinking",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultra",
+];
+
+/** Values an effort option lists that are no level: the agent's own default (an internal sentinel),
+ *  Claude Code's Ultracode (its own switch) and Ultrathink (a prompt keyword). */
+const NOT_LEVELS = new Set(["default", "ultracode", "ultrathink"]);
+
+/** The levels among `values` a harness advertised, once each and in its order: every one but the
+ *  non-levels. A value no list names is kept beside another level (MiniMax M3's `thinking` beside
+ *  `none`); alone it is no choice of a level, and a model that offers only it has none. */
+export function advertisedEfforts(values: readonly unknown[]): EffortValue[] {
+  const kept = [
+    ...new Set(
+      values.filter(
+        (value): value is string =>
+          typeof value === "string" && value.length > 0 && value.length <= 64 && !NOT_LEVELS.has(value),
+      ),
+    ),
+  ];
+  return kept.length > 1 ? kept : kept.filter((value) => (EFFORT_ORDER as readonly string[]).includes(value));
+}
+
+/** `advertisedEfforts`, the known levels first in their order and the rest after, as advertised. */
+export function orderedEfforts(values: readonly unknown[]): EffortValue[] {
+  const kept = advertisedEfforts(values);
+  const known = EFFORT_ORDER.filter((effort) => kept.includes(effort));
+  return [...known, ...kept.filter((effort) => !(EFFORT_ORDER as readonly string[]).includes(effort))];
+}
 
 /** A host payload when it is a schema 1 catalog, else undefined (the page keeps what it has). */
 export function readModelCatalog(value: unknown): ModelCatalog | undefined {
@@ -516,10 +570,9 @@ function modelFields(raw: Record<string, unknown>): Partial<HarnessModel> {
   const fields: Partial<HarnessModel> = {};
   for (const key of ["name", "shortName", "family", "provider"] as const)
     if (typeof raw[key] === "string" && (raw[key] as string).trim()) fields[key] = (raw[key] as string).trim();
-  if (Array.isArray(raw.efforts))
-    fields.efforts = EFFORT_ORDER.filter((effort) => (raw.efforts as unknown[]).includes(effort));
-  if (typeof raw.defaultEffort === "string" && EFFORT_ORDER.includes(raw.defaultEffort as EffortValue))
-    fields.defaultEffort = raw.defaultEffort as EffortValue;
+  if (Array.isArray(raw.efforts)) fields.efforts = orderedEfforts(raw.efforts as unknown[]);
+  if (typeof raw.defaultEffort === "string" && advertisedEfforts([raw.defaultEffort]).length === 1)
+    fields.defaultEffort = raw.defaultEffort;
   if (typeof raw.fast === "boolean") fields.fast = raw.fast;
   if (typeof raw.inlineFast === "boolean") fields.inlineFast = raw.inlineFast;
   if (typeof raw.contextWindow === "number" && Number.isInteger(raw.contextWindow) && raw.contextWindow > 0)
@@ -804,6 +857,7 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
       (chosen === undefined || entryPickable(chosen)),
     ...(chosen?.unavailable ? { unavailable: chosen.unavailable } : {}),
     ...(chosen?.probeFailed ? { probeFailed: true } : {}),
+    ...(chosen?.unavailable && chosen.signInRefusal ? { signInRefusal: true as const } : {}),
     ...(chosen?.checking ? { checking: true as const } : {}),
     ...(harness.defaultModel ? { defaultModel: harness.defaultModel } : {}),
     ...(harness.docsUrl ? { docsUrl: harness.docsUrl } : {}),
@@ -890,6 +944,7 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
     pickable: entryPickable(entry),
     ...(entry.unavailable ? { unavailable: entry.unavailable } : {}),
     ...(entry.probeFailed ? { probeFailed: true } : {}),
+    ...(entry.unavailable && entry.signInRefusal ? { signInRefusal: true as const } : {}),
     ...(entry.checking ? { checking: true as const } : {}),
     ...(kin ? { kin: kin.id } : {}),
     topModels: menuModels(entry.topModels, live, offered, reported, join),
@@ -1325,9 +1380,7 @@ function isIconFile(icon: string): boolean {
 /** The session's own effort and fast options are the truth for the model it runs. */
 function withLiveOptions(model: PickerModel, options: ConfigOptions): PickerModel {
   const effort = options.find(isEffortOption);
-  const offered = effort?.options
-    ?.map((choice) => choice.value)
-    .filter((value): value is EffortValue => EFFORT_ORDER.includes(value as EffortValue));
+  const offered = effort?.options ? advertisedEfforts(effort.options.map((choice) => choice.value)) : undefined;
   // An adapter can list one set for every model (Claude Code's): the model's own levels bound it.
   // Levels the profile declared or the user set (none included) are only narrowed, never widened.
   const efforts =

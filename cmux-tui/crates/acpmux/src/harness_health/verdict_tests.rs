@@ -60,3 +60,37 @@ fn the_health_answer_carries_each_rows_verdict() {
     assert_eq!(answered[1]["auth"], "signedIn");
     assert_eq!(answered[1]["path"], "/bin/claude");
 }
+
+// Cursor installed and signed out on the person's Nightly (2026-12-14): its health check ran at
+// daemon start, before Cursor's model probe answered "Authentication required", and kept
+// `auth: unknown` (verdict ready) until the next check. The picker found no Sign In and read
+// Unavailable with Refresh models. A later probe refusal that names a sign-in is the evidence.
+#[test]
+fn a_probe_refusal_after_the_check_reads_signed_out() {
+    let mut cursor = row(Some("/bin/cursor-agent"), "native", "unknown", false);
+    cursor.id = "cursor".to_owned();
+    let errors = std::collections::HashMap::from([(
+        "cursor".to_owned(),
+        "Authentication required (code -32000)".to_owned(),
+    )]);
+    let rows = with_probe_refusals(vec![cursor], &errors);
+    assert_eq!(rows[0].auth, Auth::SignedOut);
+    assert_eq!(rows[0].verdict(), Verdict::SignedOut);
+    assert_eq!(rows[0].auth_detail.as_deref(), Some("Authentication required (code -32000)"));
+}
+
+#[test]
+fn a_probe_error_never_overrides_a_known_sign_in_or_a_transport_failure() {
+    let mut signed_in = row(Some("/bin/claude"), "native", "signedIn", false);
+    signed_in.id = "claude".to_owned();
+    let mut timed_out = row(Some("/bin/kiro-cli"), "native", "unknown", false);
+    timed_out.id = "kiro".to_owned();
+    let errors = std::collections::HashMap::from([
+        ("claude".to_owned(), "Authentication required".to_owned()),
+        ("kiro".to_owned(), "the model probe timed out after 50 s".to_owned()),
+    ]);
+    let rows = with_probe_refusals(vec![signed_in, timed_out], &errors);
+    assert_eq!(rows[0].auth, Auth::SignedIn);
+    assert_eq!(rows[1].auth, Auth::Unknown);
+    assert_eq!(rows[1].verdict(), Verdict::Ready);
+}

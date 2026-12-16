@@ -5,7 +5,7 @@
 // (`cmux.chief.backend.*`: acpmux's list, add, doctor). A bring-your-own key goes to the host in
 // the one add call and to the Keychain from there; the page keeps no copy.
 import { isDefaultChoice } from "../../agent-session/acpmux/defaultChoice";
-import { type EffortValue } from "../../agent-session/acpmux/modelCatalogData";
+import { EFFORT_ORDER } from "../../agent-session/acpmux/modelCatalogData";
 import { BUNDLED_MODEL_CATALOG } from "../../agent-session/acpmux/bundledModelCatalog";
 import { isPickerHarness } from "../../agent-session/acpmux/routerKinds";
 import { parseHarnessIconSpec, rememberHarnessIcons } from "../../agent-session/shared/harnessIcons";
@@ -151,8 +151,6 @@ function actorId(actor: unknown): string {
 /** Internal / transport-variant harnesses that should never be offered as Chief backends. */
 const HIDDEN_CHIEF_BACKENDS = new Set(["chief", "cloud-v2", "cmux", "codex-acp", "codex-app-server", "opencode-v2"]);
 
-const EFFORT_ORDER: readonly EffortValue[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
-
 function sortEfforts(efforts: readonly string[]): string[] {
   const seen = new Set<string>();
   const unique = efforts.filter((effort) => {
@@ -161,8 +159,8 @@ function sortEfforts(efforts: readonly string[]): string[] {
     return true;
   });
   return unique.sort((a, b) => {
-    const ai = EFFORT_ORDER.indexOf(a as EffortValue);
-    const bi = EFFORT_ORDER.indexOf(b as EffortValue);
+    const ai = (EFFORT_ORDER as readonly string[]).indexOf(a);
+    const bi = (EFFORT_ORDER as readonly string[]).indexOf(b);
     if (ai !== -1 && bi !== -1) return ai - bi;
     if (ai !== -1) return -1;
     if (bi !== -1) return 1;

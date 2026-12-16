@@ -112,9 +112,12 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 target = checkout / "scripts/ci" / script
                 original = target.read_bytes()
                 command = ("bash", "-eo", "pipefail", "-c", step["run"])
+                # The runner starts the step in its working-directory (the picker's .publish-tooling checkout).
+                wd = str(step.get("working-directory") or "").replace("${{ github.workspace }}", "").strip("/")
+                step_cwd = workspace / wd if wd else workspace
                 env["CI_INFRA_PIN"] = "1" * 40
                 self.assertTrue((checkout / SCRIPT).is_file(), f"{job} did not stage {SCRIPT}")
-                self.assertIn("no local copy", run(*command))
+                self.assertIn("no local copy", run(*command, cwd=step_cwd))
                 self.assertEqual(target.read_bytes(), original)
                 del env["CI_INFRA_PIN"]
                 # A reused picker workspace can also have a stale copy at the root.
@@ -127,7 +130,7 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 source = host / "scripts/ci" / script
                 source.parent.mkdir(parents=True)
                 source.write_text("local overlay")
-                run(*command)
+                run(*command, cwd=step_cwd)
                 self.assertEqual(target.read_text(), "local overlay")
                 self.assertEqual(stale_target.read_text(), "unrelated")
 
@@ -136,7 +139,7 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 if layout != "picker":
                     env["GITHUB_JOB"] = "decide"
                 target.write_bytes(original)
-                run(*command)
+                run(*command, cwd=step_cwd)
                 self.assertEqual(target.read_text(), "local overlay")
                 env.update(GITHUB_JOB=job, GITHUB_REF="refs/heads/nightly-next")
 
@@ -146,11 +149,12 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 for state in ("broken", "missing"):
                     if state == "missing":
                         required.unlink()
-                    result = subprocess.run(command, cwd=workspace, env=env, capture_output=True, timeout=10)
+                    result = subprocess.run(command, cwd=step_cwd, env=env, capture_output=True, timeout=10)
                     self.assertNotIn(result.returncode, (0, 47), state)
                 if layout == "picker":
-                    env["GITHUB_REF"] = "refs/heads/main"  # This ref intentionally skips checkout.
-                    run(*command)
+                    # Another ref skips the checkout, so the step is gated exactly as the checkout is.
+                    self.assertEqual(step.get("if"), action.get("if"))
+                    self.assertIn("refs/heads/nightly-next", step["if"])
 
     def check_launch_smoke(self, checkout, env, run, command):
         # The signer smokes through its own sparse copy before any CI overlay can fill missing files.

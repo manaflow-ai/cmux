@@ -120,6 +120,36 @@ class Selection(unittest.TestCase):
         self.assertEqual(flow["name"], "composer-attachment")
         self.assertEqual(paths, COMPOSER)
 
+    def test_a_transcript_change_looks_at_a_reply_while_it_streams(self):
+        # cmux#81198 (transcript height estimates while streaming) got the generic walk: a New Tab and Settings,
+        # its dark frame byte-identical before and after, so the gate could not judge it. A transcript change
+        # gets a chat with history and a scripted reply (the fake agent's "ticking": a word every few ms) shot
+        # while it streams and once it is in, the same on NIGHTLY's copy and with the change.
+        changed = ["webviews/src/agent-session/acpmux/conversation/TurnRows.tsx",
+                   "webviews/src/agent-session/acpmux/conversation/turnRowsModel.ts",
+                   "webviews/src/agent-session/acpmux/model.ts"]
+        flow, paths = lf.select(lf.load_flows(), ["README.md", *changed])
+        self.assertIsNotNone(flow, "a transcript change picks a flow, not the generic walk")
+        self.assertEqual(flow["name"], "transcript-streaming")
+        self.assertEqual(paths, changed)
+        steps = flow["steps"]
+        sent = next(i for i, s in enumerate(steps) if s.get("type", {}).get("text", "").startswith("ticking:"))
+        self.assertEqual(steps[sent + 1].get("key"), "return")
+        count, ms = (int(v) for v in steps[sent]["type"]["text"][len("ticking:"):].split(":"))
+        streamed = count * ms / 1000
+        clock, mid = 0.0, []
+        for step in steps[sent + 2:]:
+            clock += float(step.get("wait", 0))
+            if "shot" in step and clock < streamed:
+                mid.append(step["shot"])
+            elif "shot" in step:
+                self.assertIn(f"tick{count - 1}", step.get("with", []))
+                break
+        else:
+            self.fail("no shot once the scripted reply is in")
+        self.assertGreaterEqual(len(mid), 2, "shots while the reply streams")
+        self.assertGreaterEqual(next(s["chat"] for s in steps if "chat" in s).get("history", 0), 8)
+
     def test_no_match_is_no_flow(self):
         self.assertEqual(lf.select(lf.load_flows(), ["README.md", "rust/x.rs"]), (None, []))
         self.assertEqual(lf.select(lf.load_flows(), []), (None, []))
@@ -160,6 +190,16 @@ class Choosing(unittest.TestCase):
         self.assertEqual(info["matched_paths"], COMPOSER)
         self.assertEqual(info["errors"], [])
         self.assertNotIn(lf.FIXTURE_TOKEN, json.dumps(steps))
+
+    def test_stop_and_send_follows_the_prompt_from_queue_to_transcript(self):
+        for source in ("ComposerQueue.tsx", "conversation/PendingSteer.tsx", "conversation/pendingSteerModel.ts"):
+            with self.subTest(source=source):
+                path = "webviews/src/agent-session/acpmux/" + source
+                flow, steps, info = self.choose([path], kit=self.validating_kit())
+                self.assertEqual(info["errors"], [])
+                self.assertEqual(flow["name"], "stop-and-send")
+                self.assertEqual([s["key"] for s in steps if "key" in s], ["return", "cmd+return"])
+                self.assertFalse(next(s["chat"] for s in steps if "chat" in s)["reply"])
 
     def test_no_match_is_the_generic_walk(self):
         flow, steps, info = self.choose(["README.md"], kit=self.validating_kit())

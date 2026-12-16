@@ -473,6 +473,11 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_fleet_test_host.py"
 
 [[test]]
+path = "tests/test_formal_rows_tlc.py"
+lane = "manual"
+reason = "Run python3 tests/test_formal_rows_tlc.py after changing plans/cmux-next/formal/run-rows-tlc.sh. The changed-test gate exercises edits to this test; permanent affected-source routing is pending."
+
+[[test]]
 path = "tests/test_format_post_edit.py"
 lane = "linux-guard"
 

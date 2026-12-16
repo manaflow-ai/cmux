@@ -529,7 +529,13 @@ PARTS = [
     # agent pane in 81 s, and seven benches, each building its page cold inside its own timeout, were killed with exit
     # 137 (Actions run 45457645242, 2026-11-24): no web-ui row stored. The suite now makes those builds once before the
     # benches, within its SHARED_BUILDS_CAP_MS, and the sum of its timeouts and that (SUITE_CAP_MS) sits 30 s under.
-    {"name": "web-ui", "where": "linux", "kind": "webui", "needs": "web-ui", "run_seconds": 3000},
+    # feeds_goal: NOW's idle_cpu_wakeups_per_s (goal idle-cpu-wakeups) reads this part's webui.*.idle_wakeups rows.
+    # Untagged, it was never side-asked at a newer tip, so its rows waited on the Mac pass of the tip measurement in
+    # flight. goal_rows: on 2026-12-14 tip 53f79be8's run (13:16Z) lost its headless shell mid-job, stored 22 rows
+    # and no chat_switch row, and moved its date (store_part_rows), so webui.chat_switch.read_ahead.idle_wakeups read
+    # 31 h old while the Mac pass held the tip; a store without those rows now leaves the part due.
+    {"name": "web-ui", "where": "linux", "kind": "webui", "needs": "web-ui", "run_seconds": 3000,
+     "feeds_goal": "idle-cpu-wakeups", "goal_rows": r"webui\.chat_switch\.(unread|read_ahead)\.idle_wakeups@"},
     # The update-one bench (webviews/bench/update-one.bench.ts): one session's change at 100, 1,000 and 3,000 listed
     # sessions, its cost and its growth. Its own part, so the suite's other benches keep their 30-minute cap.
     {"name": "web-ui-scale", "where": "linux", "kind": "webui", "needs": "web-ui-scale"},

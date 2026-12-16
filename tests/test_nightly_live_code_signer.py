@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Demand replay before an optional sign-live-code-variant job requests a trusted Mac."""
+"""Demand replay before optional live-code and delta jobs request a trusted Mac."""
 
 import json
 import os
 import runpy
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -15,6 +17,39 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class LiveCodeSignerAdmission(unittest.TestCase):
+    def test_failed_delta_prebuild_still_yields_and_rechecks_the_feed(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
+        prep = jobs["build-nightly-deltas"]
+        delay, check = prep["steps"][-2:]
+        # 49284630198 failed its download after 49282795319 packed. The default
+        # success() skipped the final check and the fallback requested a signer.
+        guard = "!cancelled() && steps.delta-tools.outcome == 'success' && needs.published-build.outputs.track == 'nightly-next'"
+        self.assertEqual(check["if"], guard)
+        self.assertEqual(delay["if"], guard + " && matrix.variant == 'arm64' && (vars.NIGHTLY_NEXT_SIGNERS || '2') == '2'")
+        checkout = next(step for step in prep["steps"] if step.get("id") == "delta-tools")
+        self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
+        self.assertEqual(checkout["with"]["path"], ".publish-tooling")
+        self.assertEqual(checkout["with"]["sparse-checkout"], "scripts")
+        self.assertTrue(delay["continue-on-error"])
+        self.assertEqual(delay["timeout-minutes"], 6)
+        self.assertEqual(delay["env"], {"GH_TOKEN": "${{ github.token }}"})
+        primary = jobs["prepare-live-code-variant"]["steps"][-1]
+        self.assertEqual(delay["run"], primary["run"].replace("scripts/", ".publish-tooling/scripts/"))
+        self.assertEqual(prep["outputs"]["skip"], "${{ steps.deltas-yield.outputs.skip }}")
+        self.assertIn("needs.build-nightly-deltas.outputs.skip != 'true'", jobs["generate-nightly-deltas"]["if"])
+        self.assertEqual(check["id"], "deltas-yield")
+        script = check["run"].split()[1].split(".publish-tooling/")[1]
+        with patch.object(sys, "path", sys.path.copy()):
+            decide = runpy.run_path(str(ROOT / script))["main"]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "outputs"
+            args = ["--repo", "owner/repo", "--feed", "unused", "--signers", "2", "--build", "4927483815001"]
+            for live, skip in [("4927879566101", "true"), ("4927483815001", "false"), ("", "false")]:
+                out.write_text("")
+                with patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}):
+                    self.assertEqual(decide(args, feed=lambda _: f"<item><version>{live}</version></item>"), 0)
+                self.assertEqual(out.read_text().strip(), f"skip={skip}")
+
     def test_yield_before_requesting_the_signer(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
         prep = jobs["prepare-live-code-variant"]

@@ -3050,7 +3050,9 @@ impl Brain {
             .and_then(|t| t.conversation.clone());
         // The turn moved its running work to the background (`steer.rs`):
         // ending the session would kill that work and its promised report.
-        let moved = self.moved.as_deref() == Some(key);
+        // The runner read the move's answer before it finished; the brain's
+        // own note of it (`SteerBackgrounded`) may come after this.
+        let moved = self.moved.as_deref() == Some(key) || self.interrupt.moved_work();
         match pending {
             Some((_, sig, view_identity))
                 if !uncached && !steer_left && tokens < KEEP_MAX_TOKENS =>
