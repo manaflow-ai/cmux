@@ -47,6 +47,10 @@ sys.path.insert(0, str(ROOT / "tests"))
 from blacksmith_linux_sizes import label as size_label, table  # noqa: E402
 from runs_on_labels import holds_signing_material, unwrap_fork_pool_reads  # noqa: E402
 import workflow_jobs  # noqa: E402
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+# A route written as owned_linux_spill.rung() is judged here as attempt 1 sees it (unrung): its owned label; the
+# re-run's Namespace label is judged by tests/test_ci_owned_linux_spill.py, as tests/test_ci_write_token_jit_label.py does.
+from owned_linux_spill import unrung  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 BIG = "blacksmith-32vcpu-ubuntu-2404"
@@ -283,6 +287,10 @@ def load(name: str) -> dict:
 
 
 def selector(job: dict, where: str) -> str:
+    return unrung(raw_selector(job, where))
+
+
+def raw_selector(job: dict, where: str) -> str:
     if where == "runs-on":
         cells = workflow_jobs.runs_on_cells(job)
         if cells is None or len(cells) != 1:
