@@ -24,7 +24,7 @@
 
 use super::*;
 use crate::no_panic::LockExt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -192,7 +192,7 @@ fn keep_transcript(session_dir: &Path, store: &Path, sid: &str) -> io::Result<()
     // Through Claude's name: the kept file itself when linked, and the copy
     // Claude goes on writing (taken back at the next keep) on another volume.
     // Claude's name deleted again meanwhile: the kept file, which a start puts back.
-    let mut whole = match OpenOptions::new().append(true).open(&live) {
+    let mut whole = match crate::home_fs::OpenOptions::new().append(true).open(&live) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             crate::home_fs::OpenOptions::new().append(true).open(&kept)?
         }
@@ -232,7 +232,7 @@ fn mirror(from: &Path, to: &Path, refresh: bool) -> io::Result<()> {
             match share(&src, &dst) {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                     if refresh && grew_from(&src, &dst)? {
-                        fs::copy(&src, &dst)?;
+                        crate::home_fs::copy(&src, &dst)?;
                     }
                 }
                 other => other?,
@@ -267,9 +267,9 @@ fn append_rest(from: &mut File, to: &mut File) -> io::Result<()> {
     }
 }
 
-/// Makes one folder whose parent must exist; one already there is fine.
+/// Makes the folder (its parents too, with the default mode); one already there is fine.
 fn make_dir(dir: &Path) -> io::Result<()> {
-    match fs::create_dir(dir) {
+    match crate::home_fs::create_dirs(dir) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         other => other,
     }
@@ -299,12 +299,15 @@ pub(super) fn restore(session_dir: &Path, store: &Path, sid: &str) -> io::Result
             };
             let Some(project) = kept.parent().and_then(Path::file_name) else { return Ok(false) };
             let live = store.join("projects").join(project).join(file_name(sid));
-            fs::create_dir_all(live.parent().unwrap_or(store))?;
+            crate::home_fs::create_dirs(live.parent().unwrap_or(store))?;
             share(&kept, &live)?;
             (live, Some(kept))
         }
     };
-    OpenOptions::new().write(true).open(&live)?.set_modified(std::time::SystemTime::now())?;
+    crate::home_fs::OpenOptions::new()
+        .write(true)
+        .open(&live)?
+        .set_modified(std::time::SystemTime::now())?;
     // What Claude's cleanup took of the companion folder comes back too, also
     // when a Claude still running then wrote its transcript again since. Claude's
     // own files win; a file that fails to come back does not stop the resume.
@@ -332,19 +335,19 @@ fn kept_file(session_dir: &Path, sid: &str) -> Option<PathBuf> {
 
 /// Gives `to` the file at `from`: a hard link, or a copy across volumes.
 fn share(from: &Path, to: &Path) -> io::Result<()> {
-    match fs::hard_link(from, to) {
+    match crate::home_fs::hard_link(from, to) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
-        Err(_) => fs::copy(from, to).map(|_| ()),
+        Err(_) => crate::home_fs::copy(from, to).map(|_| ()),
     }
 }
 
 /// Points `to` at the file at `from`, replacing what `to` named.
 fn replace(from: &Path, to: &Path) -> io::Result<()> {
     let staged = to.with_extension("jsonl.keeping");
-    let _ = fs::remove_file(&staged);
+    let _ = crate::home_fs::remove_file(&staged);
     share(from, &staged)?;
-    fs::rename(&staged, to)
+    crate::home_fs::rename(&staged, to)
 }
 
 #[cfg(unix)]
@@ -397,6 +400,7 @@ fn ends_with_newline(path: &Path) -> io::Result<bool> {
 #[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::*;
+    use std::fs::OpenOptions;
 
     const SID: &str = "01a1613b-5c32-7883-92f9-5859cbdac786";
 
