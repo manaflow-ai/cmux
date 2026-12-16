@@ -526,9 +526,10 @@ class ReleasePresignCheckpointTests(unittest.TestCase):
         names = list(self.steps)
         sequence = ["Restore pre-sign unsigned release checkpoint",
                     "Verify pinned release toolchains and Xcode notary tools before compile",
-                    "Restore compiled unsigned release checkpoint", "Build app (Release)",
+                    "Restore compiled unsigned release checkpoint", "Install universal Ghostty CLI helper",
+                    "Build app (Release)",
                     "Build and embed verified SSH daemon assets", "Save compiled unsigned release checkpoint",
-                    "Install universal Ghostty CLI helper", "Verify binary architectures",
+                    "Bundle verified release helpers", "Verify binary architectures",
                     "Strip release binaries", "Retain compiled release checkpoint on failure",
                     "Save pre-sign unsigned release checkpoint", "Codesign app", "Notarize app"]
         self.assertEqual([n for n in names if n in sequence], sequence)
@@ -545,6 +546,7 @@ class ReleasePresignCheckpointTests(unittest.TestCase):
                      "Start the OptChat Chief, iPhone host and Screen Sharing helper builds"):
             self.assertIn("steps.compiled-checkpoint.outputs.restored != 'true'", self.steps[name]["if"])
         for name in ("Attest SSH daemon release assets", "Install universal Ghostty CLI helper",
+                     "Bundle verified release helpers", "Thin release app",
                      "Verify binary architectures", "Embed release provisioning profile",
                      "Strip release binaries", "Codesign app", "Notarize app", "Gate distribution with syspolicy_check"):
             self.assertNotIn("compiled-checkpoint", self.steps[name].get("if", ""))
