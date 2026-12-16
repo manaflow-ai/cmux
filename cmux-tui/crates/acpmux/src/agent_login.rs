@@ -92,6 +92,7 @@ use zeroize::Zeroizing;
 
 #[path = "agent_login/antigravity.rs"]
 mod antigravity;
+pub mod antigravity_home;
 mod cursor_keychain;
 mod device_flow;
 pub(crate) use device_flow::pending;
@@ -1331,6 +1332,13 @@ pub async fn start_in_flow(
     if agent == Agent::Antigravity && home.is_some() {
         // agy itself ignores GEMINI_HOME. Use the same explicit directory at chat launch.
         cmd.arg("--gemini-dir").arg(&store);
+        // agy keeps a Google sign-in in the person's keychain whatever `--gemini-dir` says: an
+        // added account signs in from a private home, so its token lands in its own store
+        // (antigravity_home.rs) and the default login's is never replaced.
+        let private = antigravity_home::private_home(&store).map_err(|e| {
+            LoginError::new(reason::FAILED, format!("make the account's private home: {e}"))
+        })?;
+        cmd.env("HOME", private);
     }
     if agent == Agent::Claude {
         let shim = folder.browser_shim().map_err(|e| {
