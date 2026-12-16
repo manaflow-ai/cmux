@@ -45,3 +45,8 @@ if [ "$status" != 0 ]; then
   generate
 fi
 python3 scripts/ci/nightly_inputs.py bundle-notices build-universal/Build/Products/Release/cmux.app
+if [ "${CMUX_NIGHTLY_KEEP_STATE:-}" = "1" ]; then
+  state_script=scripts/ci/nightly_build_state.py
+  [[ -n "${PUBLISH_TOOLING:-}" && -f "$PUBLISH_TOOLING/ci/nightly_build_state.py" ]] && state_script="$PUBLISH_TOOLING/ci/nightly_build_state.py"
+  [[ -f "$state_script" ]] && python3 "$state_script" release-after-build || true
+fi

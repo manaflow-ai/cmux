@@ -15,6 +15,7 @@
 // here. What is asserted is which motions were finished, never any timing.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { MOTION_MS } from "../src/motion/scale.generated";
 import { endOffscreenMotion, outOfView } from "../src/agent-session/acpmux/conversation/offscreenMotion";
 
 /// A stand-in for one of the engine's animations: everything offscreenMotion.ts reads of it, and a
@@ -499,6 +500,105 @@ test("the commits of one frame have their motions read once, in that frame, not 
     expect(reads).toBe(10);
   } finally {
     proto.getAnimations = motionsOf;
+    stop();
+    sheet.close();
+  }
+});
+
+test("historical rows matching no finite stylesheet animation skip getAnimations; animated mounts and class changes still finish", async () => {
+  const sheet = page({ top: 0, height: 300 });
+  const style = sheet.window.document.createElement("style");
+  style.textContent = `
+    .acpmux-row--enter { animation: row-in ${MOTION_MS.standard}ms ease-out; }
+    .cv-fade-word { animation-name: word-in; animation-duration: ${MOTION_MS.micro}ms; }
+    .cv-spinner { animation: spin 800ms linear infinite; }
+  `;
+  sheet.window.document.head.append(style);
+
+  const doc = sheet.window.document;
+  const active: Array<{ animation: ReturnType<typeof sheet.fade>; target: Element }> = [];
+  let docReads = 0;
+  (doc as unknown as { getAnimations: () => Animation[] }).getAnimations = () => {
+    docReads += 1;
+    return active.map(({ animation, target }) => {
+      Object.assign(animation.effect, { target });
+      return animation as unknown as Animation;
+    });
+  };
+  let elReads = 0;
+  const origElGet = sheet.window.Element.prototype.getAnimations;
+  sheet.window.Element.prototype.getAnimations = function (this: Element, opts?: GetAnimationsOptions) {
+    elReads += 1;
+    return origElGet.call(this, opts);
+  };
+
+  const stop = endOffscreenMotion(sheet.scroller);
+  try {
+    // Mounting 20 plain historical rows and an infinite spinner triggers zero getAnimations calls.
+    for (let i = 0; i < 20; i += 1) {
+      const row = sheet.add(sheet.scroller, "acpmux-row", { top: -3000 + i * 60, height: 60 });
+      sheet.add(row, "acpmux-row__line", { top: -3000 + i * 60, height: 20 });
+    }
+    const spinRow = sheet.add(sheet.scroller, "acpmux-row", { top: -800, height: 60 });
+    const spinner = sheet.add(spinRow, "cv-spinner", { top: -800, height: 20 });
+    active.push({ animation: sheet.loop(), target: spinner });
+    await sheet.flush();
+    expect(docReads).toBe(0);
+    expect(elReads).toBe(0);
+
+    // A row with a stylesheet finite animation still triggers one document.getAnimations() scan and finishes.
+    const entering = sheet.add(sheet.scroller, "acpmux-row acpmux-row--enter", { top: -600, height: 60 });
+    const enterAnim = sheet.fade();
+    active.push({ animation: enterAnim, target: entering });
+    await sheet.flush();
+    expect(docReads).toBe(1);
+    expect(elReads).toBe(0);
+    expect(enterAnim.finished).toBe(1);
+
+    // A descendant matching a stylesheet finite animation finishes too.
+    const hostRow = sheet.add(sheet.scroller, "acpmux-row", { top: -500, height: 60 });
+    const word = sheet.add(hostRow, "cv-fade-word", { top: -500, height: 20 });
+    const wordAnim = sheet.fade();
+    active.push({ animation: wordAnim, target: word });
+    await sheet.flush();
+    expect(wordAnim.finished).toBe(1);
+
+    // Inline style animation still finishes.
+    const inlineRow = sheet.add(sheet.scroller, "acpmux-row", { top: -400, height: 60 });
+    inlineRow.setAttribute("style", "top: -400px; height: 60px; animation: fade 200ms");
+    const inlineAnim = sheet.fade();
+    active.push({ animation: inlineAnim, target: inlineRow });
+    await sheet.flush();
+    expect(inlineAnim.finished).toBe(1);
+
+    // A class mutation starting a CSS transition on an existing row is never skipped.
+    const plainRow = sheet.add(sheet.scroller, "acpmux-row", { top: -300, height: 60 });
+    await sheet.flush();
+    const readsBeforeClass = docReads;
+    const rollAnim = sheet.roll();
+    active.push({ animation: rollAnim, target: plainRow });
+    plainRow.classList.add("acpmux-row--working");
+    await sheet.flush();
+    expect(docReads).toBe(readsBeforeClass + 1);
+    expect(rollAnim.finished).toBe(1);
+
+    // An infinite animation firing animationstart forces zero getBoundingClientRect calls.
+    const proto = sheet.window.HTMLElement.prototype;
+    const origRect = proto.getBoundingClientRect;
+    let rectReads = 0;
+    proto.getBoundingClientRect = function (this: HTMLElement) {
+      rectReads += 1;
+      return origRect.call(this);
+    };
+    try {
+      sheet.plays(spinner, sheet.loop());
+      spinner.dispatchEvent(new sheet.window.Event("animationstart", { bubbles: true }));
+      expect(rectReads).toBe(0);
+    } finally {
+      proto.getBoundingClientRect = origRect;
+    }
+  } finally {
+    sheet.window.Element.prototype.getAnimations = origElGet;
     stop();
     sheet.close();
   }

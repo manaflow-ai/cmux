@@ -270,11 +270,14 @@ fn ensure_refuses_the_owner_of_a_recreated_state_dir(round: usize) {
     assert!(error["message"].as_str().is_some_and(|m| m.contains("stop")), "{error}");
 }
 
+/// An owner of the app's session that serves another, intact state dir and
+/// that a client still uses is kept: stopping it would cut that client off.
 #[test]
 fn app_launcher_ensure_preserves_the_owner_of_an_intact_state_dir() {
     let fixture = EnsureFixture::new("intact-app");
     let first = fixture.run("ensure");
     assert_eq!(first["status"], "started", "{first}");
+    let client = connected_client(&first);
 
     let output = fixture
         .command("ensure")
@@ -284,11 +287,56 @@ fn app_launcher_ensure_preserves_the_owner_of_an_intact_state_dir() {
         .output()
         .unwrap();
 
+    drop(client);
     assert!(!output.status.success(), "the app replaced a live owner: {output:?}");
     let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["code"], "server.different_state", "{error}");
     let owner = fixture.run("status");
     assert_eq!(owner["pid"], first["pid"], "{owner}");
+}
+
+/// 2026-12-14: a `cmux daemon restart` run from a shell started the app's
+/// session in the default state dir. Its registry was intact, so the app's
+/// ensure was refused (`server.different_state`) at every launch and the app
+/// never connected. An owner that no client uses and that runs no terminal
+/// loses nothing when it stops: the app's ensure stops it (`shutdown-daemon`
+/// with `if_idle`) and starts its own.
+#[test]
+fn app_launcher_ensure_replaces_an_idle_owner_of_another_intact_state_dir() {
+    let fixture = EnsureFixture::new("idle-app");
+    let first = fixture.run("ensure");
+    assert_eq!(first["status"], "started", "{first}");
+    let first_pid = first["pid"].as_u64().expect("owner pid");
+
+    let output = fixture
+        .command("ensure")
+        .env("CMUX_NEXT_CLOUD_LAUNCHER", "1")
+        .env_remove("CMUX_NEXT_CLOUD_RUNTIME")
+        .env("CMUX_TUI_STATE_DIR", fixture.dir.join("other-state"))
+        .output()
+        .unwrap();
+    let second = parse_success("ensure", &output);
+    assert_eq!(second["status"], "started", "{second}");
+    assert_ne!(second["pid"].as_u64(), Some(first_pid), "{second}");
+    // SAFETY: signal 0 only checks that the pid exists.
+    let first_alive = unsafe { libc::kill(first_pid as libc::pid_t, 0) } == 0;
+    assert!(!first_alive, "the idle owner of the other state dir {first_pid} still runs");
+    // The stopped owner's state stays where it was.
+    assert!(fixture.dir.join("state").is_dir(), "the other owner's state dir was removed");
+}
+
+/// A client connected to `owner`'s socket whose identify was answered, so
+/// the owner counts it.
+fn connected_client(owner: &serde_json::Value) -> std::os::unix::net::UnixStream {
+    let mut client =
+        std::os::unix::net::UnixStream::connect(owner["socket"].as_str().unwrap()).unwrap();
+    client.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    std::io::Write::write_all(&mut client, b"{\"id\":1,\"cmd\":\"identify\"}\n").unwrap();
+    let answered = std::io::BufRead::lines(std::io::BufReader::new(&client))
+        .map_while(Result::ok)
+        .any(|line| line.contains("\"id\":1"));
+    assert!(answered, "the owner never answered identify");
+    client
 }
 
 /// The NEXT app launcher can recover when a connected client keeps the old

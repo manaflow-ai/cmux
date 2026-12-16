@@ -72,3 +72,36 @@ async fn a_refused_connection_outlasts_the_configured_attempts_and_completes() {
     assert_eq!(user_messages(&hub, &id).len(), 5);
     assert_eq!(row(&hub, &id)["retry"], Value::Null);
 }
+
+/// A gateway's 5xx (Codex: "unexpected status 502 Bad Gateway: upstream request failed") is an
+/// outage like a refused connection: injected five times against two configured waits, the turn
+/// never runs out of attempts and completes once the gateway answers. Before, it was used up
+/// after the configured attempts and the chat sat failed (2026-12-14: two Codex lanes lost their
+/// work this way).
+#[tokio::test]
+async fn a_gateway_5xx_outlasts_the_configured_attempts_and_completes() {
+    const BAD_GATEWAY: &str = "unexpected status 502 Bad Gateway: upstream request failed, url: http://gw.invalid/v1/responses";
+    let (hub, mut c) = setup_queue(PermissionPolicy::ApproveAll).await;
+    hub.config.write().await.auto_resume_delays_ms = Some(vec![20, 20]);
+    let id = new_session(&mut c, "gateway-502").await;
+    let _ = c
+        .request(
+            method::SESSION_PROMPT,
+            json!({"sessionId": id, "prompt": [{"type": "text", "text": format!("rate-fail-n:5:{BAD_GATEWAY}")}], "_meta": {"acpmux": {"promptId": "p-502"}}}),
+        )
+        .await
+        .unwrap_err();
+    until(&hub, &id, |k| {
+        k.iter().any(|k| k == "auto_resume_exhausted")
+            || row(&hub, &id)["lastTurn"]["status"] == "completed"
+    })
+    .await;
+    assert!(records(&hub, &id, "auto_resume_exhausted").is_empty(), "{:?}", kinds(&hub, &id));
+    assert_eq!(row(&hub, &id)["lastTurn"]["status"], "completed", "{:?}", kinds(&hub, &id));
+    let scheduled = records(&hub, &id, "auto_resume_scheduled");
+    assert_eq!(scheduled.len(), 5, "{scheduled:?}");
+    assert!(scheduled.iter().all(|s| s["reason"] == "transport"), "{scheduled:?}");
+    assert!(scheduled.iter().all(|s| s["untilCapacity"] == true), "{scheduled:?}");
+    assert_eq!(user_messages(&hub, &id).len(), 6);
+    assert_eq!(row(&hub, &id)["retry"], Value::Null);
+}

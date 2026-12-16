@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cmux-tui release builds use thin LTO and one codegen unit.
+"""cmux-tui release builds use thin LTO and 16 codegen units by default.
 
 Every cmux-tui tree build compiles this profile, and NEXT nightly waits on the
 tree. Leo chose thin over fat on 2026-11-14 ("yes"): on one fleet Mac the
@@ -49,7 +49,7 @@ class CmuxTuiReleaseProfileTest(unittest.TestCase):
 
     def test_release_profile_uses_thin_lto(self):
         self.assertEqual(self.release.get("lto"), "thin")
-        self.assertEqual(self.release.get("codegen-units"), 1)
+        self.assertEqual(self.release.get("codegen-units"), 16)
 
     def test_heavy_crates_get_one_codegen_unit(self):
         packages = self.release.get("package", {})
@@ -191,8 +191,7 @@ class ChannelOnlyThinTest(unittest.TestCase):
             self.assertIn("needs.plan.outputs.from_run != ''", job["if"])
             self.assertIn(f"needs.{twin} != ''", job["if"])
             self.assertIn("github.event_name == 'push'", job["if"])
-            # The thin binaries' download, not the ci-infra overlay's lay step (RFD 0284), which reads this
-            # run's own ci-infra-overlay-* artifact.
+            # The thin binaries' download, not the ci-stable lay step (RFD 0284).
             downloads = [step for step in without_ci_infra_overlay(job["steps"])
                          if "download-artifact" in str(step.get("uses", ""))]
             run_ids = [step["with"].get("run-id") for step in downloads]
@@ -249,7 +248,8 @@ class NightlyReleaseProfileTest(unittest.TestCase):
                           if entry.get("codegen-units") == 1)
         self.assertEqual(one_unit, sorted(HEAVY_CRATES))
         # cmux-tui-lib is the `cmux_tui` library, nearly all of cmux-tui's code: its own package, which the
-        # cmux-tui entry does not reach, so it compiles at the profile's one unit.
+        # cmux-tui entry does not reach, so it used to compile at the profile's one unit. The release default
+        # now supplies 16 units, and nightly keeps the explicit package override for this giant crate.
         split = sorted(one_unit + ["cmux-tui-lib"])
         lib = tomllib.loads((ROOT / "cmux-tui/crates/cmux-tui-lib/Cargo.toml").read_text(encoding="utf-8"))
         self.assertEqual((lib["package"]["name"], lib["lib"]["name"]), ("cmux-tui-lib", "cmux_tui"))

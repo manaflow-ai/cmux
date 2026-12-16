@@ -78,20 +78,10 @@ def lib_modules() -> dict[str, str | None]:
     return out
 
 
-def module_files(name: str, path_attr: str | None) -> list[Path]:
-    """Every file of top-level module `name`: its file, its folder, and what its `#[path]`s name."""
-    roots = []
-    if path_attr:
-        roots.append(SRC / path_attr)
-        folder = (SRC / path_attr).with_suffix("")
-        if folder.is_dir():
-            roots.append(folder)
-    else:
-        roots += [c for c in (SRC / f"{name}.rs", SRC / name) if c.exists()]
+def _path_closure(start: list[Path]) -> set[Path]:
+    """`start` and every file their `#[path]`s name, transitively (inside src/ only)."""
     files: set[Path] = set()
-    todo: list[Path] = []
-    for r in roots:
-        todo += [r.resolve()] if r.is_file() else [p.resolve() for p in r.rglob("*") if p.is_file()]
+    todo = list(start)
     src = SRC.resolve()
     while todo:
         f = todo.pop()
@@ -106,7 +96,59 @@ def module_files(name: str, path_attr: str | None) -> list[Path]:
                 target = (f.with_suffix("") / m.group(1)).resolve()
             if target.exists() and src in target.parents:
                 todo.append(target)
-    return sorted(files)
+    return files
+
+
+_CLAIMS: dict[str, dict[Path, set[str]]] = {}
+
+
+def explicit_claims() -> dict[Path, set[str]]:
+    """file -> the top-level modules that name it: their own file (lib.rs's `#[path]`, `m.rs` or
+    `m/mod.rs`) and what its `#[path]`s name, transitively. A module promoted out of `cli`
+    keeps its file in `cli/` (`#[path = "cli/place.rs"] pub mod place;`), and a server module
+    can keep a file in `tailnet/`: those files are theirs, not the folder's module's."""
+    key = str(SRC.resolve())
+    if key not in _CLAIMS:
+        claims: dict[Path, set[str]] = {}
+        for name, path_attr in lib_modules().items():
+            if path_attr:
+                root = SRC / path_attr
+            else:
+                root = next((c for c in (SRC / f"{name}.rs", SRC / name / "mod.rs") if c.is_file()), None)
+            if root is None or not root.is_file():
+                continue
+            for f in _path_closure([root.resolve()]):
+                claims.setdefault(f, set()).add(name)
+        _CLAIMS[key] = claims
+    return _CLAIMS[key]
+
+
+def module_files(name: str, path_attr: str | None) -> list[Path]:
+    """Every file of top-level module `name`: its file, its folder, and what its `#[path]`s name.
+    A file in the folder that another module names as its own ([`explicit_claims`]) is that
+    module's, not this one's."""
+    roots = []
+    if path_attr:
+        roots.append(SRC / path_attr)
+        folder = (SRC / path_attr).with_suffix("")
+        if folder.is_dir():
+            roots.append(folder)
+    else:
+        roots += [c for c in (SRC / f"{name}.rs", SRC / name) if c.exists()]
+    claims = explicit_claims()
+    todo: list[Path] = []
+    for r in roots:
+        if r.is_file():
+            todo.append(r.resolve())
+            continue
+        for p in r.rglob("*"):
+            if not p.is_file():
+                continue
+            owners = claims.get(p.resolve(), set())
+            if owners and name not in owners:
+                continue
+            todo.append(p.resolve())
+    return sorted(_path_closure(todo))
 
 
 def ownership() -> dict[str, str]:

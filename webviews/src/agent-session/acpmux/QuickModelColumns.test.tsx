@@ -143,6 +143,7 @@ type Calls = {
   defaults: string[];
   listFamilyCalls: string[];
   recheckAuthCalls: number;
+  launches: string[];
 };
 
 function Harness({
@@ -220,6 +221,9 @@ function Harness({
             : { current: session.current ?? "claude-Opus" }),
         ...(session.signIn ? { signIn: session.signIn } : {}),
         onModel() {},
+        onModelEffort(_id, value) {
+          calls.efforts.push(value);
+        },
         inlineEffort: true,
         ...(auth
           ? {
@@ -234,19 +238,23 @@ function Harness({
               },
             }
           : {}),
-        effort: {
-          levels: [
-            { id: "low", name: "Low" },
-            { id: "medium", name: "Medium", recommended: true },
-            { id: "high", name: "High" },
-            ...(startEffort === "ultracode" ? [{ id: "ultracode", name: "Ultracode" }] : []),
-          ],
-          current: effort,
-          onPick(value) {
-            calls.efforts.push(value);
-            setEffort(value);
-          },
-        },
+        ...(session.noEffort
+          ? {}
+          : {
+              effort: {
+                levels: [
+                  { id: "low", name: "Low" },
+                  { id: "medium", name: "Medium", recommended: true },
+                  { id: "high", name: "High" },
+                  ...(startEffort === "ultracode" ? [{ id: "ultracode", name: "Ultracode" }] : []),
+                ],
+                current: effort,
+                onPick(value) {
+                  calls.efforts.push(value);
+                  setEffort(value);
+                },
+              },
+            }),
         // The session reports Fast later: the switch must show the pick before it does.
         fast: {
           checked: session.fastOn === true,
@@ -280,6 +288,10 @@ function Harness({
             calls.picks.push(row);
             if (session.landsPicks) setLanded(row);
           },
+          onLaunch(id) {
+            calls.launches.push(id);
+            return !session.refuseLaunch;
+          },
           stars: { has: () => false, toggle() {} },
         },
         ...(session.setup ? { setup: session.setup } : {}),
@@ -312,10 +324,13 @@ type Session = {
   accountSignIn?: ChatAccounts["signIn"];
   listFamily?: (family: string) => Promise<ChatAccountList> | ChatAccountList;
   noSessionId?: boolean;
+  noEffort?: boolean;
   failSwitch?: boolean;
   signInCtx?: Partial<SignIn>;
   signIn?: string;
   landsPicks?: boolean;
+  /// onLaunch refuses (a signed-out or unsupported harness): nothing starts.
+  refuseLaunch?: boolean;
   /// The pane runs a harness's own login in a terminal (ChatAccounts.logIn).
   terminalLogIn?: boolean;
   setup?: { text: string; detail?: string; busy: boolean; actions: { label: string; run(): void }[] };
@@ -342,6 +357,7 @@ async function openMenu(
     terminalLogins: [],
     listFamilyCalls: [],
     recheckAuthCalls: 0,
+    launches: [],
   };
   await act(async () => {
     root = createRoot(container);
@@ -369,8 +385,8 @@ const levels = () =>
     name: node.querySelector(".acpmux-cols-name")?.textContent,
     checked: node.getAttribute("aria-checked") === "true",
   }));
-/// The levels shown but not the shown model's own: the tab's other models have them (disabled, so the
-/// column keeps its rows as the highlight moves).
+/// Levels drawn disabled. The column lists only the shown model's own levels (the person, 2026-12-14:
+/// "we should just not show it in the reasoning, if it is not an available effort to pick"), so none.
 const offLevels = () =>
   [...tune().querySelectorAll<HTMLElement>("[role=radio][aria-disabled=true]")].map(
     (node) => node.querySelector(".acpmux-cols-name")?.textContent,
@@ -839,6 +855,48 @@ test("by default the Reasoning column is as wide as its widest row, Extra High w
   expect(fit).toBeGreaterThan("Fast".length * CHAR + gap + 28 + padding);
 });
 
+test("an open menu keeps its size when names and levels change under it, and measures them at the next opening (cmux#83634)", async () => {
+  // A catalog landing, a pick the session answers with other levels, or a provider list arriving while the
+  // menu is open re-measured it and the open menu changed size under the pointer.
+  fakeLayout = installFakeLayout;
+  const calls = await openMenu();
+  const sizes = () => ({
+    width: popup().style.width,
+    tuneFit: popup().querySelector<HTMLElement>(".acpmux-cols-body")!.dataset.tuneFit,
+    fitHeight: popup().querySelector<HTMLElement>(".acpmux-cols-frame")!.dataset.fitHeight,
+  });
+  const opened = sizes();
+  expect(opened.width).toContain("em");
+  expect(Number(opened.tuneFit)).toBeGreaterThan(0);
+  const longName = "A Much Longer Model Name Than Any Other Model";
+  const routed = model("claude", "Routed", {
+    efforts: ["low", "high"],
+    offers: ["Anthropic", "A Provider With A Very Long Name"].map((provider) => ({
+      ...model("claude", `Routed-${provider}`),
+      provider,
+    })),
+  });
+  const grown = [{ ...claude, models: [...claude.models, routed, model("claude", longName)] }, codex, gemini];
+  await act(async () => {
+    root!.render(<Harness calls={calls} list={grown} startEffort="medium" />);
+  });
+  await settle();
+  await press("ArrowDown");
+  await press("ArrowDown");
+  expect(calls.open).toBe(true);
+  expect(sizes()).toEqual(opened);
+  // The next opening measures the longer name and the provider.
+  await press("Escape");
+  expect(calls.open).toBe(false);
+  await act(async () => document.querySelector<HTMLButtonElement>("button[data-menu='model']")!.click());
+  await settle();
+  const reopened = sizes();
+  expect(Number.parseFloat(reopened.width.replace(/^min\(/, ""))).toBeGreaterThan(
+    Number.parseFloat(opened.width.replace(/^min\(/, "")),
+  );
+  expect(Number(reopened.tuneFit)).toBeGreaterThan(Number(opened.tuneFit));
+});
+
 test("arrows move the highlight without landing; Return lands it and closes", async () => {
   const calls = await openMenu();
   await press("ArrowDown");
@@ -943,14 +1001,13 @@ test("the running model clicked after another pick in the same opening lands it 
 test("a picked model keeps the chat's level when it has it, else takes its recommended one", async () => {
   const calls = await openMenu();
   await click(tab("Codex"));
-  // The chat is on Medium: Sol has no Medium (Astra's, shown disabled), so it takes its recommended Low.
+  // The chat is on Medium: Sol has no Medium (Astra's, not listed for Sol), so it takes its recommended Low.
   await click(row("Sol"));
   expect(levels()).toEqual([
     { name: "Low", checked: true },
-    { name: "Medium", checked: false },
     { name: "High", checked: false },
   ]);
-  expect(offLevels()).toEqual(["Medium"]);
+  expect(offLevels()).toEqual([]);
   expect(calls.picks[0]).toMatchObject({ id: "codex-Sol", effort: "low" });
   // Astra has Medium: it keeps it.
   await click(row("Astra"));
@@ -1055,9 +1112,9 @@ test("a Claude Code model shown but not picked lists Ultracode, and its pick lan
   await press("ArrowDown");
   expect(row("Sonnet").hasAttribute("data-hl")).toBe(true);
   expect(calls.picks).toEqual([]);
-  // Medium is Opus's (the running model's session levels), disabled for Sonnet.
-  expect(levels().map((level) => level.name)).toEqual(["Low", "Medium", "High", "Extra High", "Ultracode"]);
-  expect(offLevels()).toEqual(["Medium"]);
+  // Medium is Opus's (the running model's session levels), not Sonnet's: not listed for it.
+  expect(levels().map((level) => level.name)).toEqual(["Low", "High", "Extra High", "Ultracode"]);
+  expect(offLevels()).toEqual([]);
   const ultracode = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].find(
     (node) => node.textContent === "Ultracode",
   )!;
@@ -1080,7 +1137,6 @@ test("another model, then a level, then Fast each land at once, the level kept w
   await click(fastSwitch());
   expect(levels()).toEqual([
     { name: "Low", checked: false },
-    { name: "Medium", checked: false },
     { name: "High", checked: true },
   ]);
   expect(calls.picks.map((pick) => [pick.id, pick.effort, !!pick.fast])).toEqual([
@@ -1099,8 +1155,8 @@ test("a tab without the running model shows its first model's catalog levels", a
   await openMenu();
   await click(tab("Codex"));
   expect(row("Sol").hasAttribute("data-hl")).toBe(true);
-  expect(levels().map((level) => level.name)).toEqual(["Low", "Medium", "High"]);
-  expect(offLevels()).toEqual(["Medium"]);
+  expect(levels().map((level) => level.name)).toEqual(["Low", "High"]);
+  expect(offLevels()).toEqual([]);
 });
 
 test("a level on the running model goes through the session's effort", async () => {
@@ -1196,6 +1252,43 @@ test("the inline accounts view lists active and other accounts, and Add account 
   expect(popup().querySelector('[data-testid="add-account-inline"]')).toBeNull();
   expect(accountsPanel()).not.toBeNull();
   expect(calls.open).toBe(true);
+});
+
+test("Antigravity keeps multiple signed-in Google accounts selectable in the picker", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Hydrogen", { efforts: [] })],
+    more: [],
+  };
+  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Hydrogen",
+    accounts: {
+      family: "antigravity",
+      builtins: { antigravity: { signedIn: true, email: "home@example.com" } },
+      accounts: [
+        {
+          id: "antigravity-work",
+          name: "work@example.com",
+          email: "work@example.com",
+          kind: "direct-subscription",
+          signedIn: true,
+        },
+      ],
+    },
+  });
+
+  await openCard();
+  const panel = accountsPanel()!;
+  const rows = [...panel.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")];
+  expect(rows.some((row) => row.textContent?.includes("home@example.com"))).toBe(true);
+  await click(rows.find((row) => row.textContent?.includes("work@example.com"))!);
+  await settle();
+  expect(calls.routes).toEqual(["antigravity-work"]);
+  expect(calls.defaults).toEqual(["antigravity:antigravity-work"]);
+  expect(accountsPanel()).toBeNull();
 });
 
 test("an account switch returns to the models view and keeps the menu open (#50998)", async () => {
@@ -1726,6 +1819,22 @@ test("an expired default claude auth verdict does not bleed onto claude-sr2", as
   expect(accountsPanel()!.querySelector(".acpmux-cols-signin")?.textContent).toBe(SIGN_IN_CLAUDE);
 });
 
+for (const refuseLaunch of [true, false])
+  test(`a launch-only harness picked in the card ${refuseLaunch ? "stays open when refused" : "closes the menu once launched"}`, async () => {
+    const launcher: QuickFamily = { ...claudeCode, launch: true, models: [], more: [] };
+    const calls = await openMenu([sr2, launcher, codex], "medium", undefined, {
+      ...onSr2,
+      accounts: noRoutes,
+      refuseLaunch,
+    });
+    await openCard();
+    await click(
+      [...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]')][1]!,
+    );
+    expect(calls.launches).toEqual(["claude"]);
+    expect(!!document.querySelector(".acpmux-cols")).toBe(refuseLaunch);
+  });
+
 test("when an auth note has no terminal/cmux login action, the inline accounts view keeps the owner's own sign-in CTA", async () => {
   let ownerLogins = 0;
   const claudeSignedOut: QuickFamily = {
@@ -2186,7 +2295,10 @@ test("frames: no two model rows ever draw in one slot when a pick or late data r
   expectNoOverlapInAnyFrame();
 });
 
-test("the Reasoning column keeps every level of the tab, a level the shown model lacks disabled", async () => {
+// The person, 2026-12-14, on Grok's Opus 5.5 drawn with Minimal, None and Extra High dimmed: "for some of
+// these, we should just not show it in the reasoning, if it is not an available effort to pick.. come on".
+// The column lists the shown model's own levels only, and the next model's when the highlight moves.
+test("the Reasoning column lists only the shown model's own levels, none of the tab's others", async () => {
   const wide: QuickFamily = {
     ...codex,
     models: [gpt("6.2 Sol"), gpt("6.1 Sol", ["low", "medium", "high", "xhigh", "max", "ultra"]), gpt("6 Luna")],
@@ -2197,27 +2309,22 @@ test("the Reasoning column keeps every level of the tab, a level the shown model
       node.querySelector(".acpmux-cols-name")?.textContent,
       node.getAttribute("aria-disabled") === "true",
     ]);
-  // The running 6.2 Sol shows the session's levels; Extra High, Max and Ultra are the tab's, disabled for it.
+  // The running 6.2 Sol shows the session's levels alone: 6.1 Sol's Extra High, Max and Ultra are not its.
   const onRunning = shownLevels();
-  expect(onRunning.map(([name]) => name)).toEqual(["Low", "Medium", "High", "Extra High", "Max", "Ultra"]);
-  expect(onRunning.filter(([, off]) => off).map(([name]) => name)).toEqual(["Extra High", "Max", "Ultra"]);
+  expect(onRunning.map(([name]) => name)).toEqual(["Low", "Medium", "High"]);
+  expect(onRunning.every(([, off]) => !off)).toBe(true);
   await press("ArrowDown");
   expect(row("6.1 Sol").hasAttribute("data-hl")).toBe(true);
-  expect(shownLevels().map(([name]) => name)).toEqual(onRunning.map(([name]) => name));
+  expect(shownLevels().map(([name]) => name)).toEqual(["Low", "Medium", "High", "Extra High", "Max", "Ultra"]);
   expect(shownLevels().every(([, off]) => !off)).toBe(true);
-  await press("ArrowDown");
-  expect(shownLevels().map(([name]) => name)).toEqual(onRunning.map(([name]) => name));
 });
 
-test("a disabled level lands nothing, by click or by key", async () => {
+test("a level the shown model lacks is not listed, so nothing lands it", async () => {
   const calls = await openMenu();
   await click(tab("Codex"));
   await click(row("Sol"));
-  const medium = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].find(
-    (node) => node.textContent === "Medium",
-  )!;
-  expect(medium.getAttribute("aria-disabled")).toBe("true");
-  await click(medium);
+  const names = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].map((node) => node.textContent);
+  expect(names).not.toContain("Medium");
   expect(calls.picks.map((pick) => [pick.id, pick.effort])).toEqual([["codex-Sol", "low"]]);
   expect(calls.efforts).toEqual([]);
 });
@@ -2280,11 +2387,15 @@ test("isHarnessUnsigned flags conclusive refusals without false positives on mac
     routes: [
       { id: "claude-token", enabled: true, families: ["claude"] },
       { id: "codex-off", enabled: false, families: ["codex"] },
+      { id: "antigravity-2", enabled: true, signedIn: true, families: ["antigravity"] },
+      { id: "gemini-out", enabled: true, signedIn: false, families: ["gemini"] },
     ],
-    bindings: { families: { claude: "claude-token", codex: "codex-off" } },
+    bindings: { families: { claude: "claude-token", codex: "codex-off", gemini: "gemini-out" } },
   });
   expect(bound.has("claude")).toBe(true);
   expect(bound.has("codex")).toBe(false);
+  expect(bound.has("antigravity")).toBe(true);
+  expect(bound.has("gemini")).toBe(false);
 });
 
 test("UnsignedTopStrip renders lead/detail with Switch model and Add account actions", async () => {
@@ -2826,4 +2937,100 @@ test("subscription rows show no plan line (not the plan, Subscription or OAuth)"
   expect(subRow?.querySelector(".acpmux-cols-acct-sub")).toBeNull();
   expect(accountsPanel()!.textContent).not.toContain("Subscription");
   expect(accountsPanel()!.textContent).not.toContain("OAuth");
+});
+
+test("running model keeps its catalog reasoning levels when the session has not reported effort yet", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Gemini 4 Neon", { efforts: ["low", "medium", "high", "xhigh"] })],
+    more: [],
+  };
+  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    noEffort: true,
+    landsPicks: true,
+  });
+  expect(tune().querySelector(".acpmux-cols-none")).toBeNull();
+  expect(levels().map((choice) => choice.name)).toEqual(["Low", "Medium", "High", "Extra High"]);
+  // Clicking a fallback level still lands through onModelEffort while the live effort option is absent.
+  const highRow = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].find(
+    (node) => node.querySelector(".acpmux-cols-name")?.textContent === "High",
+  )!;
+  await click(highRow);
+  expect(calls.efforts).toEqual(["high"]);
+});
+
+// Antigravity signs in through its own CLI (`agy acp --login`): a footer reading "No Antigravity account" with a
+// chevron opened an accounts view with nothing to pick (2026-12-16). Not connected, the footer is its Log in.
+const antigravity: QuickFamily = {
+  id: "antigravity",
+  name: "Antigravity",
+  accountFamily: "antigravity",
+  loginCommand: "agy acp --login",
+  models: [model("antigravity", "Gemini 4 Neon")],
+  more: [],
+};
+
+test("a signed-out Antigravity footer offers Log in, which runs agy's own login", async () => {
+  const logins: [string, string][] = [];
+  await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    accounts: { accounts: [], family: "antigravity" },
+    signInCtx: {
+      harnessAuth: { antigravity: "signedOut" },
+      logIn: (harness: string, command: string) => {
+        logins.push([harness, command]);
+      },
+    },
+  });
+  const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+  const bar = foot.querySelector<HTMLElement>(".acpmux-cols-profile-bar")!;
+  expect(bar.hasAttribute("data-log-in")).toBe(true);
+  expect(bar.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("Log In");
+  expect(foot.textContent).not.toContain("No Antigravity account");
+  // A button that acts, not a row that opens an empty accounts view.
+  expect(bar.querySelector(".acpmux-cols-profile-right")).toBeNull();
+  await click(bar);
+  expect(logins).toEqual([["antigravity", "agy acp --login"]]);
+  // The login runs in its terminal: the menu closes, no empty accounts view opened.
+  expect(document.querySelector(".acpmux-cols-accounts")).toBeNull();
+});
+
+test("an Antigravity tab with no models yet and no health read never claims No Antigravity account", async () => {
+  const unprobed: QuickFamily = { ...antigravity, models: [] };
+  await openMenu([unprobed, claude], "medium", undefined, {
+    family: "antigravity",
+    current: null,
+    accounts: { accounts: [], family: "antigravity" },
+    signInCtx: { logIn() {} },
+  });
+  const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+  expect(foot.textContent).not.toContain("No Antigravity account");
+  expect(foot.querySelector("[data-log-in]")).toBeNull();
+});
+
+test("a signed-out Antigravity footer's Log In signs in in place when acpmux can, never in a terminal", async () => {
+  const logins: string[] = [];
+  await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    accounts: { accounts: [], family: "antigravity" },
+    accountSignIn: { run: async () => ({ ok: true, value: {} }) },
+    signInCtx: {
+      harnessAuth: { antigravity: "signedOut" },
+      logIn: (harness: string) => {
+        logins.push(harness);
+      },
+    },
+  });
+  const bar = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot .acpmux-cols-profile-bar")!;
+  expect(bar.hasAttribute("data-log-in")).toBe(true);
+  await click(bar);
+  expect(popup().querySelector('[data-testid="add-account-inline"]')).not.toBeNull();
+  expect(logins).toEqual([]);
 });

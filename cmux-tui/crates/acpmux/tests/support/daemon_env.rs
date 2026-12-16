@@ -350,8 +350,14 @@ impl AsRef<Path> for Scratch {
     }
 }
 
+/// The keyring of kept credentials of the daemons whose scratch folder is `scratch` ([`vars`]).
+pub fn test_keyring(scratch: &Path) -> String {
+    scratch.display().to_string()
+}
+
 impl Drop for Scratch {
     fn drop(&mut self) {
+        acpmux::forget_test_keyring(&test_keyring(&self.path));
         if self.keep {
             eprintln!("{KEEP_SCRATCH}: kept scratch {}", self.path.display());
         } else {
@@ -456,8 +462,15 @@ impl ReadyDaemon {
         if !matches!(self.child.try_wait(), Ok(None)) {
             return false;
         }
-        // SAFETY: the pid of the child this test spawned and has not reaped.
-        unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        #[cfg(unix)]
+        {
+            // SAFETY: the pid of the child this test spawned and has not reaped.
+            unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = self.child.kill();
+        }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < deadline {
             if !matches!(self.child.try_wait(), Ok(None)) {
@@ -582,6 +595,10 @@ pub fn vars(scratch: &Path, agents: Agents, tools: &[&str]) -> Vec<(String, Stri
     // Saved peers dial at start, as before they waited to be used (`peer_demand.rs`): a test
     // that writes a peer into config.json reads it linked.
     env.push((acpmux::peer::DIAL_AT_START_ENV.into(), "1".into()));
+    // Kept launch credentials in this test's own keyring (`kept_credential.rs`), dropped with its
+    // scratch folder, never in the user's keyring: left there for 7 days, they filled the CI
+    // user's key quota and a later test's keep was refused on one host and not another.
+    env.push((acpmux::TEST_KEYRING_ENV.into(), test_keyring(scratch)));
     env
 }
 
@@ -595,6 +612,25 @@ pub fn sh_quote(text: impl std::fmt::Display) -> String {
 /// The `HOME` the hermetic environment gives: `<scratch>/home`.
 pub fn home(scratch: &Path) -> PathBuf {
     scratch.join("home")
+}
+
+/// The folder a test's chats run in when its scratch folder is also its daemon's `ACPMUX_HOME`:
+/// `<scratch>-chat`, beside that home and never in it. `acpmux new` refuses a current folder in
+/// acpmux's own state folder (`cli/session_folder.rs` `implicit_cwd`, #68193), so a chat folder
+/// under the scratch (`<scratch>/p`, `<scratch>/work`) failed each such test's first `new`. Only
+/// the path; [`make_chat_folder`] makes it.
+pub fn chat_folder(scratch: impl AsRef<Path>) -> PathBuf {
+    let scratch = scratch.as_ref();
+    let name = scratch.file_name().expect("a scratch folder has a name").to_string_lossy();
+    scratch.with_file_name(format!("{name}-chat"))
+}
+
+/// Makes `scratch` and its [`chat_folder`], as `create_dir_all(<scratch>/p)` made both.
+pub fn make_chat_folder(scratch: impl AsRef<Path>) {
+    let scratch = scratch.as_ref();
+    std::fs::create_dir_all(scratch).unwrap_or_else(|e| panic!("{}: {e}", scratch.display()));
+    let chat = chat_folder(scratch);
+    std::fs::create_dir_all(&chat).unwrap_or_else(|e| panic!("{}: {e}", chat.display()));
 }
 
 #[cfg(unix)]
@@ -700,4 +736,14 @@ fn host_tool(name: &str) -> PathBuf {
             std::fs::canonicalize(&exe).unwrap_or(exe)
         })
         .clone()
+}
+
+/// The acpmux home of this test process: the hermetic HOME's `.acpmux`, the same for every file.
+/// `acpmux::config::set_home_override` is process-wide and only its first call counts, so in a
+/// test binary that runs many files (`stand_in_tests/main.rs`) a file that named its own home
+/// read and wrote a folder the process did not use. Every file asks here instead.
+pub fn process_home() -> PathBuf {
+    let account = PathBuf::from(std::env::var_os("HOME").expect("the hermetic HOME"));
+    acpmux::config::set_home_override(acpmux::config::default_home_in(&account));
+    acpmux::config::home()
 }

@@ -93,6 +93,45 @@ describe("readChatAccounts", () => {
     expect(parsed.accounts.map((a) => a.id)).toEqual(["codex-2"]);
     expect(parsed.ids).toEqual(["claude-2", "codex-2", "codex-off"]);
   });
+
+  test("treats antigravity-login as a materialized built-in while keeping secondary Antigravity accounts", () => {
+    const parsed = readChatAccounts(
+      {
+        routes: [
+          {
+            id: "antigravity-login",
+            name: "Antigravity login",
+            kind: "antigravity-login",
+            families: ["antigravity"],
+            email: "primary@gmail.com",
+            signedIn: true,
+            enabled: true,
+          },
+          {
+            id: "antigravity-2",
+            name: "Antigravity 2",
+            kind: "direct-subscription",
+            families: ["antigravity"],
+            email: "second@gmail.com",
+            signedIn: true,
+            enabled: true,
+          },
+        ],
+        bindings: { families: { antigravity: "antigravity-2" } },
+        active: null,
+        family: null,
+      },
+      "antigravity",
+    );
+    expect(parsed.family).toBe("antigravity");
+    expect(parsed.active).toBe("antigravity-2");
+    expect(parsed.accounts.map((a) => a.id)).toEqual(["antigravity-2"]);
+    expect(parsed.builtins?.antigravity).toEqual({
+      email: "primary@gmail.com",
+      signedIn: true,
+      enabled: true,
+    });
+  });
 });
 
 describe("mergePickerAccounts", () => {

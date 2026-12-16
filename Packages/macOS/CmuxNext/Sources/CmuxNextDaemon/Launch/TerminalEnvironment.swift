@@ -10,6 +10,9 @@ public import Foundation
 /// user's rc files for everything else.
 public struct TerminalEnvironment: Sendable {
     public static let instance = Self()
+
+    /// Named default for `integration` (crash_ratchet.py `async_closure_default_arg`, cx-bsue).
+    public static func noIntegration() async -> GhosttyShellIntegration? { nil }
     /// Process identity the daemon itself needs (state root, temp dir, ssh
     /// agent). Taken from the app process, never from the login shell, and
     /// only for the daemon process: terminals inherit them from it.
@@ -106,7 +109,7 @@ public struct TerminalEnvironment: Sendable {
         base: [String: String] = ProcessInfo.processInfo.environment,
         overrides: [String: String] = [:],
         login: (@Sendable () async -> [String: String]?)? = nil,
-        integration: @escaping @Sendable () async -> GhosttyShellIntegration? = { nil },
+        integration: @escaping @Sendable () async -> GhosttyShellIntegration? = TerminalEnvironment.noIntegration,
         cli: BundledCLIEnvironment? = nil,
         prefersGhosttyTerm: @escaping @MainActor @Sendable () -> Bool = { false }
     ) -> @Sendable () async -> [String: String] {

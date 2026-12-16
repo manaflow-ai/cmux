@@ -44,6 +44,7 @@ mod agent_login;
 mod agent_messages;
 mod app_assets;
 mod app_reply;
+mod artifacts;
 #[cfg(test)]
 mod attach_latency_bench;
 pub(crate) mod bg_rearm;
@@ -118,8 +119,8 @@ mod forum;
 mod github_lane;
 mod github_prs;
 mod github_write;
-mod github_write_leaks;
-mod github_write_pr_target;
+pub(crate) mod github_write_leaks;
+pub(crate) mod github_write_pr_target;
 mod goal;
 mod harness_admin;
 mod harness_enable;
@@ -146,6 +147,9 @@ mod link_v2_serve;
 #[cfg(test)]
 #[path = "list_fit_tests.rs"]
 mod list_fit_tests;
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "list_flight_tests.rs"]
+mod list_flight_tests;
 #[cfg(test)]
 #[path = "list_follow_link_tests.rs"]
 mod list_follow_link_tests;
@@ -1158,11 +1162,9 @@ impl Conn {
                 if reply_to == Some(controls::METHOD) {
                     self.controls.reply(self, msg, line);
                 } else {
-                    self.out.lock().push_row(
-                        line,
-                        outbound::reply_lane(msg, reply_to, in_order),
-                        row,
-                    );
+                    let line = conn_capture::mark_status(&self.transport, reply_to, msg, line);
+                    let lane = outbound::reply_lane(msg, reply_to, in_order);
+                    self.out.lock().push_row(line, lane, row);
                 }
             }
             Err(bytes) => self.left_out_too_large(msg.method(), bytes),
@@ -1353,7 +1355,7 @@ use unix_bind::tighten_socket_dir;
 #[cfg(unix)]
 pub(crate) use unix_bind::{peer_uid_allowed, stream_peer_uid};
 
-#[cfg_attr(not(any(feature = "tailnet", feature = "hub-carrier")), allow(unused_imports))]
+#[cfg(all(unix, feature = "tailnet"))] // its one user is the tailnet ingress
 pub(crate) use crate::accept_errors::accept_ends_listener;
 pub(crate) use crate::accept_errors::accept_retry_delay;
 

@@ -70,6 +70,8 @@ import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 UPLOADER = HERE / "upload-r2-object.py"
@@ -364,7 +366,7 @@ def canonical_pq_message(name: str, length: int, sha256_hex: str, signed_at: int
 
 def _openssl_supports_mldsa87(binary: str) -> bool:
     try:
-        probe = subprocess.run(
+        probe = run_bounded(
             [binary, "list", "-signature-algorithms"],
             capture_output=True,
             text=True,
@@ -414,7 +416,7 @@ def sign_mldsa87(message: bytes, key_pem: str, openssl_bin: str | None = None) -
             key_path = Path(key_pem)
             if not key_path.is_file():
                 raise RuntimeError("ML-DSA-87 signing key file not found (or inline PEM missing '-----BEGIN ' header)")
-        proc = subprocess.run(
+        proc = run_bounded(
             [openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(key_path), "-in", str(msg_path), "-out", str(sig_path)],
             capture_output=True,
             text=True,
@@ -670,12 +672,12 @@ def mirror_source_order(live_source: str, candidate_source: str) -> bool | None:
             continue
         git = ["git", "--git-dir", str(mirror)]
         try:
-            held = all(subprocess.run(git + ["cat-file", "-e", f"{sha}^{{commit}}"], check=False,
+            held = all(run_bounded(git + ["cat-file", "-e", f"{sha}^{{commit}}"], check=False,
                                       capture_output=True, timeout=30).returncode == 0
                        for sha in (live_source, candidate_source))
             if not held:
                 continue
-            ancestry = subprocess.run(git + ["merge-base", "--is-ancestor", live_source, candidate_source],
+            ancestry = run_bounded(git + ["merge-base", "--is-ancestor", live_source, candidate_source],
                                       check=False, capture_output=True, timeout=60)
         except (OSError, subprocess.TimeoutExpired):
             continue
@@ -973,6 +975,37 @@ def add_publication_history(candidate: bytes, live: bytes | None, same_build: bo
     return bind_feed_prefixes(clean.replace(b"</channel>", ET.tostring(history, encoding="utf-8") + b"</channel>", 1))
 
 
+def previous_nightly_dmg(feed: Path, build: int, dmg_prefix: str) -> tuple[str, str] | None:
+    """Read the predecessor from the appcast saved by the successful feed write."""
+    try:
+        root = ET.parse(feed).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    history = root.find(f"channel/{{{CMUX_NS}}}publicationHistory")
+    if history is None or history.get("schemaVersion") != "1":
+        return None
+    entries = history.findall(f"{{{CMUX_NS}}}publication")
+    if len(entries) < 2 or entries[0].get("build") != str(build):
+        return None
+    previous = entries[1].attrib
+    if not publication_receipt_valid(previous) or int(previous["build"]) >= build:
+        return None
+    url = f'{public_base()}{dmg_prefix}-{previous["build"]}.dmg'
+    if previous["enclosure"] != url:
+        return None
+
+    lengths = set()
+    for item in root.findall("channel/item"):
+        enclosure = item.find("enclosure")
+        if (enclosure is None or enclosure.get("url") != url
+                or item.findtext(f"{{{SPARKLE_NS}}}version", "").strip() != previous["build"]):
+            continue
+        length = enclosure.get("length", "")
+        if re.fullmatch(r"[1-9][0-9]*", length):
+            lengths.add(length)
+    return url, next(iter(lengths)) if len(lengths) == 1 else ""
+
+
 def _uploader_module():
     spec = importlib.util.spec_from_file_location("upload_r2_object", UPLOADER)
     module = importlib.util.module_from_spec(spec)
@@ -1125,10 +1158,19 @@ def main(argv: list[str]) -> int:
     wf.add_argument("--pack-pins", action="append", type=Path, default=[],
                     help="the build's language-packs.json or tool-packs.json; every pack must be public first")
     wf.add_argument("--no-pack-pins", action="store_true", help="this build's app pins no downloadable pack")
+    previous = sub.add_parser("previous-nightly-dmg")
+    previous.add_argument("--feed", type=Path, required=True)
+    previous.add_argument("--build", type=int, required=True)
+    previous.add_argument("--dmg-prefix", required=True)
     ss = sub.add_parser("superseded", help="exit 0 when every live source is the candidate or a descendant of it")
     ss.add_argument("--live", action="append", required=True)
     ss.add_argument("--source-sha", required=True)
     args = parser.parse_args(argv)
+    if args.command == "previous-nightly-dmg":
+        baseline = previous_nightly_dmg(args.feed, args.build, args.dmg_prefix)
+        if baseline is not None:
+            print(*baseline)
+        return 0
     if args.command == "superseded":
         stale = all(superseded(live, args.source_sha) for live in args.live)
         print("every refusal is this source or a newer one already live: nothing to publish" if stale

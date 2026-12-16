@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::Origin;
-use super::accounts::{self, CLAUDE_LOGIN_ID};
+use super::accounts::{self, ANTIGRAVITY_LOGIN_ID, CLAUDE_LOGIN_ID};
 use crate::agent_credentials::AgentCredential;
 use crate::agent_login::{Agent, Cli};
 use crate::byo_endpoint::{self, Kind};
@@ -140,6 +140,10 @@ pub(super) struct Connection {
     pub cloud_families: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_harness: Option<&'static str>,
+    /// An endpoint that runs Particle's inference (`byo_endpoint::is_particle`): the app lists it
+    /// only while Particle's release gate is open.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub particle: bool,
 }
 
 /// An API-key provider: its label, the families it serves and its base URLs.
@@ -421,6 +425,7 @@ fn connection(route: &Route, facts: Facts, b: &Bindings) -> Connection {
                 if provider.family() == "github-copilot" { "opencode" } else { provider.family() }
             })
         }),
+        particle: false,
     }
 }
 
@@ -510,6 +515,7 @@ fn endpoint_connection(
         endpoint_credentials: can_serve_cloud.then_some(true),
         cloud_families: None,
         launch_harness: can_serve_cloud.then(|| kind.harness()),
+        particle: byo_endpoint::is_particle(id, profile),
     })
 }
 
@@ -561,11 +567,16 @@ fn list(
                 let login = match family.as_str() {
                     "codex" => accounts::codex_login(folder),
                     "claude" => accounts::claude_login(Some(folder)),
+                    "antigravity" => accounts::antigravity_login(Some(folder)),
                     _ => continue,
                 };
                 Facts {
                     kind: "subscription",
-                    provider: file.provider().to_owned(),
+                    provider: if family == "antigravity" {
+                        family.clone()
+                    } else {
+                        file.provider().to_owned()
+                    },
                     families: file.families.clone(),
                     signed_in: login.signed_in,
                     email: login.email,
@@ -788,7 +799,9 @@ pub(super) fn set_order(
     let mut order = Vec::new();
     for id in ids {
         if !known.contains(id) {
-            if NATIVE_SIGN_INS.iter().any(|(_, native_id, _)| id.as_str() == *native_id) {
+            if id == MUSE_SIGN_IN_ID
+                || NATIVE_SIGN_INS.iter().any(|(_, native_id, _)| id.as_str() == *native_id)
+            {
                 continue;
             }
             return Err(RpcError::invalid_params(format!("no connection {id:?}"))
@@ -1113,6 +1126,12 @@ fn subscription_failure(code: crate::subscriptions::Failure) -> RpcError {
         .with_data(json!({"reason": format!("subscription.{code}"), "code": code}))
 }
 
+/// A subscription this daemon does not start: invalid params, reason `subscription.unsupported`.
+fn unsupported_subscription(message: &str) -> RpcError {
+    RpcError::invalid_params(message)
+        .with_data(json!({"reason": "subscription.unsupported", "code": "unsupported"}))
+}
+
 fn failure(f: chatgpt::Failure) -> RpcError {
     failure_in("chatgpt", f)
 }
@@ -1180,17 +1199,54 @@ const NATIVE_SIGN_INS: [(Agent, &str, &str); 4] = [
     (Agent::Cursor, "cursor-native-login", "Cursor"),
 ];
 
+/// Muse Code's own sign-in (`cli_identity::muse_sign_in`): no `Agent`, as cmux runs no sign-in
+/// for it; it is listed like the others, named for the person when Muse kept their name.
+pub(super) const MUSE_SIGN_IN_ID: &str = "muse-native-login";
+
+/// What `_acpmux/account/sign_out` runs for a native sign-in the accounts list does not hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NativeSignOut {
+    /// The CLI's own login: its logout, or Gemini CLI's sign-in file (`agent_login::sign_out_in`).
+    Agent(Agent),
+    /// Muse Code's own login: `muse logout`.
+    Muse,
+}
+
+/// The native sign-in `id` names, for its sign-out. Antigravity's own login is in the accounts
+/// list (`accounts::with_native`), so its sign-out stays there.
+pub(super) fn native_sign_out(id: &str) -> Option<NativeSignOut> {
+    if id == MUSE_SIGN_IN_ID {
+        return Some(NativeSignOut::Muse);
+    }
+    NATIVE_SIGN_INS
+        .into_iter()
+        .find(|(agent, native_id, _)| *native_id == id && *agent != Agent::Antigravity)
+        .map(|(agent, _, _)| NativeSignOut::Agent(agent))
+}
+
 /// The CLI owns these credentials. They appear in Models without a route or a Cloud credential.
 fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Connection> {
-    cli.has_stored_sign_in(agent).then(|| Connection {
+    cli.has_stored_sign_in(agent).then(|| {
+        let email = match agent {
+            // Grok's file keeps no email: the background `grok whoami` lookup's, once it ran.
+            Agent::Grok => cli_identity::grok_email(&cli.store(agent)),
+            _ => cli.stored_sign_in_email(agent),
+        };
+        native_connection(id, agent.name(), label.into(), email)
+    })
+}
+
+/// A native sign-in's row: signed in, enabled, no route or Cloud credential behind it.
+fn native_connection(id: &str, family: &str, label: String, email: Option<String>) -> Connection {
+    Connection {
         id: id.into(),
         credential_instance: None,
         key_revision: None,
         kind: "native-login",
-        provider: agent.name().into(),
-        families: vec![agent.name().into()],
-        label: label.into(),
-        email: cli.stored_sign_in_email(agent),
+        provider: family.into(),
+        families: vec![family.into()],
+        label,
+        email,
         plan: None,
         signed_in: true,
         sign_in_reason: None,
@@ -1205,7 +1261,40 @@ fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Conn
         endpoint_credentials: None,
         cloud_families: None,
         launch_harness: None,
-    })
+        particle: false,
+    }
+}
+
+/// Muse Code's row when it is signed in: titled with the person's name, else "Muse Code".
+fn muse_native_sign_in(cli: &Cli) -> Option<Connection> {
+    let name = cli_identity::muse_sign_in(&cli_identity::muse_store(cli))?;
+    Some(native_connection(
+        MUSE_SIGN_IN_ID,
+        "muse",
+        name.unwrap_or_else(|| "Muse Code".into()),
+        None,
+    ))
+}
+
+/// Every native sign-in on this Mac, in the order Models lists them.
+fn native_rows(config: &config::Config, bindings: Option<&routes::Bindings>) -> Vec<Connection> {
+    let mut rows = superseded_gemini(
+        NATIVE_SIGN_INS
+            .into_iter()
+            .filter_map(|(agent, id, label)| {
+                let cli = super::agent_login::cli_for(config, agent, None)?;
+                let mut row = native_sign_in(agent, id, label, &cli)?;
+                if let Some(b) = bindings.filter(|_| id == ANTIGRAVITY_LOGIN_ID) {
+                    let (en, def) = accounts::antigravity_native_status(b);
+                    (row.enabled, row.default_for) =
+                        (en, def.then(|| vec!["antigravity".into()]).unwrap_or_default());
+                }
+                Some(row)
+            })
+            .collect(),
+    );
+    rows.extend(muse_native_sign_in(&Cli::default()));
+    rows
 }
 
 /// The native rows without Gemini CLI's when Antigravity's is there: one Google sign-in, named
@@ -1220,45 +1309,37 @@ fn superseded_gemini(mut rows: Vec<Connection>) -> Vec<Connection> {
 /// The CLIs' own sign-ins Models lists (Antigravity, Gemini CLI, Grok Build, Cursor), for the route
 /// list's `builtins`, so the model picker names each as Settings does: its family, then its email.
 pub(super) fn native_builtins(config: &config::Config) -> Vec<(String, Option<String>)> {
-    superseded_gemini(
-        NATIVE_SIGN_INS
-            .into_iter()
-            .filter_map(|(agent, id, label)| {
-                let cli = super::agent_login::cli_for(config, agent, None)?;
-                native_sign_in(agent, id, label, &cli)
-            })
-            .collect(),
-    )
-    .into_iter()
-    .filter_map(|row| Some((row.families.into_iter().next()?, row.email)))
-    .collect()
+    native_rows(config, None)
+        .into_iter()
+        .filter_map(|row| Some((row.families.into_iter().next()?, row.email)))
+        .collect()
 }
 
-async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
+async fn include_native_sign_ins(hub: &Arc<Hub>, mut state: Value) -> Value {
     let Some(connections) = state.get_mut("connections").and_then(Value::as_array_mut) else {
         return state;
     };
     let config = hub.config.read().await.clone();
-    if let Ok((rows, claude_available)) = blocking(move || {
+    if let Ok((rows, claude_available, grok)) = blocking(move || {
+        let bindings = routes::bindings(&routes::places(&config).1);
         let claude_available = cfg!(target_os = "macos") && installed_claude_cli(&config).is_some();
-        let rows = superseded_gemini(
-            NATIVE_SIGN_INS
-                .into_iter()
-                .filter_map(|(agent, id, label)| {
-                    let cli = super::agent_login::cli_for(&config, agent, None)?;
-                    native_sign_in(agent, id, label, &cli)
-                })
-                .collect::<Vec<_>>(),
-        );
-        (rows, claude_available)
+        let rows = native_rows(&config, Some(&bindings));
+        // A Grok sign-in with no email yet: look it up in the background (`cli_identity`).
+        let grok = rows
+            .iter()
+            .any(|row| row.id == "grok-native-login" && row.email.is_none())
+            .then(|| super::agent_login::cli_for(&config, Agent::Grok, None))
+            .flatten()
+            .map(|cli| (cli.store(Agent::Grok), cli.home(), cli));
+        (rows, claude_available, grok)
     })
     .await
     {
+        if let Some((store, home, cli)) = grok {
+            cli_identity::refresh_grok_later(hub, cli, store, home);
+        }
         for row in rows {
-            if !connections
-                .iter()
-                .any(|connection| connection["id"].as_str() == Some(row.id.as_str()))
-            {
+            if !connections.iter().any(|c| c["id"].as_str() == Some(row.id.as_str())) {
                 connections.push(json!(row));
             }
         }
@@ -1278,10 +1359,12 @@ fn installed_claude_cli(config: &config::Config) -> Option<Cli> {
 }
 
 mod announce;
+mod cli_identity;
 use announce::announce_if_changed_later;
 pub(crate) use announce::announce_later;
 #[cfg(test)]
 pub(super) use announce::announce_scope;
+pub(super) use cli_identity::muse_cli;
 
 /// `_acpmux/connections/chatgpt.import`: refused on any connection but the local socket (the
 /// remote relay and the web listener never reach a login file here) and unless the daemon's
@@ -1472,7 +1555,7 @@ pub(crate) async fn handle(
         method::MUX_CONNECTIONS_REMOVE => {
             let id = need("id")?;
             let instance = text("instance").map(str::to_owned);
-            if id == routes::CODEX_LOGIN_ROUTE_ID || id == CLAUDE_LOGIN_ID {
+            if crate::route_account::is_builtin_login_route_id(&id) {
                 return Err(RpcError::invalid_params(format!(
                     "{id} is the CLI's own login: sign out in the CLI, or turn it off"
                 )));
@@ -1599,11 +1682,14 @@ pub(crate) async fn handle(
                     announce_later(&hub);
                 }
             };
+            // Grok Build signs in with its own CLI login; a Copilot plan has no launch path
+            // yet (`agent/command.rs` refuses its token). The refusal carries a reason so
+            // Settings says so instead of "Couldn't reach ...".
             if matches!(name.as_str(), "grok" | "copilot") {
-                return Err(RpcError::invalid_params("This subscription cannot be connected here"));
+                return Err(unsupported_subscription("This subscription cannot be connected here"));
             }
             let provider = crate::subscriptions::Provider::parse(&name)
-                .ok_or_else(|| RpcError::invalid_params("invalid subscription provider"))?;
+                .ok_or_else(|| unsupported_subscription("invalid subscription provider"))?;
             let region = text("region")
                 .map(|value| {
                     crate::subscriptions::KimiRegion::parse(value)

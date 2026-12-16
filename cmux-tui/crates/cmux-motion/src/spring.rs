@@ -200,27 +200,34 @@ impl SpringValue {
         let w0 = p.omega();
         let zeta = p.damping_fraction.max(0.);
         let t = time;
-        if (zeta - 1.).abs() < 1e-4 {
+        if zeta == 1. {
             let decay = (-w0 * t).exp();
             let b = v0 + w0 * x0;
             return ((x0 + b * t) * decay, (v0 - w0 * b * t) * decay);
         }
         if zeta < 1. {
-            let wd = w0 * (1. - zeta * zeta).sqrt();
+            // Factor the difference of squares near critical damping.
+            let wd = w0 * ((1. - zeta) * (1. + zeta)).sqrt();
             let decay = (-zeta * w0 * t).exp();
             let (s, c) = (wd * t).sin_cos();
-            let b = (v0 + zeta * w0 * x0) / wd;
+            let sinc = s / wd;
             return (
-                decay * (x0 * c + b * s),
-                decay * (v0 * c - (w0 * w0 * x0 + zeta * w0 * v0) / wd * s),
+                decay * (x0 * c + (v0 + zeta * w0 * x0) * sinc),
+                decay * (v0 * c - (w0 * w0 * x0 + zeta * w0 * v0) * sinc),
             );
         }
-        let root = (zeta * zeta - 1.).sqrt();
-        let (r1, r2) = (-w0 * (zeta - root), -w0 * (zeta + root));
-        let c2 = (v0 - r1 * x0) / (r2 - r1);
-        let c1 = x0 - c2;
-        let (e1, e2) = ((r1 * t).exp(), (r2 * t).exp());
-        (c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2)
+        // Use the slow root and the difference of exponentials without
+        // subtracting nearly equal roots or large opposing coefficients.
+        // The limit of -expm1(-gap*t)/gap as gap tends to zero is t.
+        let root = ((zeta - 1.) * (zeta + 1.)).sqrt();
+        let r1 = -w0 / (zeta + root);
+        let gap = 2. * w0 * root;
+        let decay = (r1 * t).exp();
+        let relative = (-gap * t).exp();
+        let mix = -(-gap * t).exp_m1() / gap;
+        let delta = v0 - r1 * x0;
+        let pos = x0 + delta * mix;
+        (decay * pos, decay * (r1 * pos + delta * relative))
     }
 
     pub fn is_settled(&self, epsilon: f32) -> bool {

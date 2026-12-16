@@ -426,6 +426,43 @@ async fn startup_latency_300_chats() {
     }
 }
 
+/// The pane reads permission groups alongside attach on restart. Both reads must answer
+/// for the chosen chat while the rest of the session index is still loading.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn antigravity_permission_groups_restore_while_the_store_is_loading() {
+    let mut daemon = Daemon::new("restore-asks", "ask");
+    daemon.sigterm();
+    let id = "01a15800-0000-7000-9000-000000000017";
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    {
+        let store = acpmux::store::open(&cfg.store, &daemon.home).unwrap();
+        stored_chat(&*store, id, &daemon.home, "idle", 5_000);
+        let mut meta = store.load(id).unwrap().unwrap();
+        meta.harness = "antigravity".into();
+        store.save(&meta).unwrap();
+        store.flush().unwrap();
+    }
+    daemon.env = vec![("ACPMUX_TEST_DELAY_LOAD_STORE_MS".into(), "5000".into())];
+    let started = Instant::now();
+    daemon.start();
+    let mut chat = daemon.rpc().await;
+    let mut permissions = daemon.rpc().await;
+    let status = chat.call("_acpmux/status", json!({})).await;
+    assert_eq!(status["loading"]["phase"], "loading-store", "{status}");
+    let (attached, groups) = tokio::join!(
+        chat.call("_acpmux/attach", json!({"sessionId": id, "waitLogs": false, "limit": 20})),
+        permissions.call("_acpmux/permission_groups", json!({"sessionId": id})),
+    );
+    let restore_ms = started.elapsed().as_millis();
+    let status = chat.call("_acpmux/status", json!({})).await;
+    println!("antigravity restore: attach and permission groups in {restore_ms} ms");
+    assert_eq!(attached["session"]["sessionId"], id);
+    assert_eq!(groups["groups"], json!([]));
+    assert_eq!(groups["chatAllowance"]["active"], false);
+    assert_eq!(status["loading"]["phase"], "loading-store", "restore waited for the index");
+}
+
 /// Socket readiness includes serving status and one chosen chat while the bulk metadata
 /// reader is deliberately held. The fixture's live agent survives the restart throughout.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -53,6 +53,7 @@ REAL = {
     "scripts/ci/apfs_clone.py": ROOT / "scripts/ci/apfs_clone.py",
     "scripts/cmux-next/dev_cas_seed.py": ROOT / "scripts/cmux-next/dev_cas_seed.py",
     "scripts/ci/dev_release_product_reuse.py": ROOT / "scripts/ci/dev_release_product_reuse.py",
+    "scripts/ci/ci_process_tree.py": ROOT / "scripts/ci/ci_process_tree.py",
     "scripts/ci/deadline_http.py": ROOT / "scripts/ci/deadline_http.py",
 }
 # A real one on macOS, where /usr/bin/git and /usr/bin/python3 resolve through it; only hashed here.
@@ -162,6 +163,8 @@ class HostRootTests(unittest.TestCase):
             "RUNNER_NAME": runner, "GITHUB_WORKSPACE": str(ws), "TEST_LOG": str(job / "seen.json"),
             "CMUX_NEXT_RUNNER": "glaeda-side-std-xcode-26.6", "CMUX_NEXT_COMPILATION_CACHE": "1",
             "DEVELOPER_DIR": DEVELOPER_DIR,
+            # The bare compile: the product parts (dev-product-components.sh) fetch and build for real.
+            "CMUX_NEXT_DEV_PRODUCT": "0",
         })
         env.update(overrides)
         proc = subprocess.Popen(["/bin/bash", str(ws / "scripts/cmux-next/compile-dev-release.sh"),

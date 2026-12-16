@@ -5,8 +5,8 @@
 // (pendingMessages.ts), never under a "Read after this turn" (Leo, 2026-10-29: "why do you
 // guys keep doing this nonsense with the red after this turn?"). Its ⋯ menu is a message's,
 // not the person's queue row's: Deliver now, Copy, Dismiss (QueuedMessageCard.tsx). Once acpmux
-// starts it, the queue drops it and the prompt's own row is its card, delivered. The composer's queue, its fold and its count, are the person's own
-// prompts alone (ComposerQueue.tsx).
+// starts it, the queue drops it and the prompt's own row is its card, delivered. Pending prompts
+// the person can edit are drawn by ComposerQueue.tsx.
 // acpmux's inbox notice (provenance `inbox_notice`) is no prompt of the person's either (Leo,
 // 2026-11-03, on one drawn as a queued prompt with Steer, × and a trash can: "have it be rendered
 // differently than just a regular queued message. we don't really wanna be cancelling agent back and
@@ -29,11 +29,11 @@ type QueuedEntry = AcpmuxSnapshot["queue"][number];
 export const isAgentEntry = (entry: QueuedEntry) => entry.message !== undefined || entry.inbox !== undefined;
 
 /// Whether a queue entry is a guest's prompt: held for the owner, or a guest's the owner approved.
-/// A teammate's prompt stays a composer-queue row under their name (ComposerQueue.tsx).
+/// A teammate's prompt stays a pending prompt under their name (ComposerQueue.tsx).
 export const isHeldEntry = (entry: QueuedEntry) => entry.awaitingOwner === true || isGuest(entry.author);
 
-/// Whether a queue entry draws in the transcript rather than as a composer-queue row.
-const inTranscript = (entry: QueuedEntry) => isAgentEntry(entry) || isHeldEntry(entry);
+/// Whether a queue entry draws as a received message.
+const isReceivedEntry = (entry: QueuedEntry) => isAgentEntry(entry) || isHeldEntry(entry);
 
 /// Whether a queue entry is acpmux's own prompt to the chat's agent (a surge digest, a subagent's
 /// resume, a cut turn's continuation: model.ts `system`, acpmux hub/queue_origin.rs). Leo,
@@ -42,16 +42,16 @@ const inTranscript = (entry: QueuedEntry) => isAgentEntry(entry) || isHeldEntry(
 /// steer rows, with none of the person's actions (ComposerQueue.tsx `SystemNotes`).
 export const isSystemEntry = (entry: QueuedEntry) => entry.system !== undefined || entry.retry !== undefined;
 
-const notOwn = (entry: QueuedEntry) => inTranscript(entry) || isSystemEntry(entry);
+const notOwn = (entry: QueuedEntry) => isReceivedEntry(entry) || isSystemEntry(entry);
 
-/// The person's own queued prompts, in the queue's order: the composer's queue rows.
+/// The person's own queued prompts, in the queue's order.
 export function ownQueue(queue: AcpmuxSnapshot["queue"]): AcpmuxSnapshot["queue"] {
   return queue.some(notOwn) ? queue.filter((entry) => !notOwn(entry)) : queue;
 }
 
 /// acpmux's own prompts waiting in the queue, in its order: the notes apart from the steer rows.
 export function systemQueue(queue: AcpmuxSnapshot["queue"]): AcpmuxSnapshot["queue"] {
-  return queue.filter((entry) => !inTranscript(entry) && isSystemEntry(entry));
+  return queue.filter((entry) => !isReceivedEntry(entry) && isSystemEntry(entry));
 }
 
 /// Whether a queue entry shows at once. A person's prompt does: one the person just sent is a whole
@@ -167,7 +167,7 @@ export function lacksImageBytes(attachments: readonly ComposerAttachment[]): boo
 export async function queuedPromptRestore(
   entry: Pick<QueuedEntry, "id" | "prompt" | "images" | "inlineParts">,
   readImage?: (id: string) => Promise<string | undefined>,
-): Promise<{ text: string; attachments: ComposerAttachment[] }> {
+): Promise<{ text: string; attachments: ComposerAttachment[]; unavailable?: string }> {
   const parts = entry.inlineParts;
   if (!parts?.length) {
     return {
@@ -188,7 +188,9 @@ export async function queuedPromptRestore(
       continue;
     }
     if (part.kind === "file" && part.text && !part.uri) {
-      sawTextPart = true;
+      // A strip-mode attachment summary can contain a file's text but no typed text.
+      // The queue's prompt already holds the question and the file in this case.
+      sawPlaced ||= part.placed === true;
       text += part.text;
       continue;
     }
@@ -230,7 +232,7 @@ export async function queuedPromptRestore(
     }
     if (part.kind === "file" && part.uri) {
       const path = attachmentPath(part.uri);
-      if (!path) continue;
+      if (!path) return { text: entry.prompt, attachments: [], unavailable: part.name };
       const id = part.attachmentId ?? `queued-${entry.id}-${index}`;
       const placed = part.placed === true;
       attachments.push({
@@ -266,12 +268,16 @@ export async function queuedPromptRestore(
         sawPlaced = true;
         text += inlineToken(id);
       }
+      continue;
     }
+    // A summary of a document or audio block contains no original bytes. Never
+    // report a partial draft as safe to dequeue (also covers unknown file parts).
+    return { text: entry.prompt, attachments: [], unavailable: part.name };
   }
   const extraImages = (entry.images ?? []).filter((image) => !usedImageIds.has(image.id));
   if (extraImages.length) {
     attachments.unshift(...(await queuedAttachments(extraImages, readImage)));
   }
-  const finalText = sawTextPart || sawPlaced ? text : withoutAttachedFileNotes(entry.prompt);
+  const finalText = sawTextPart || sawPlaced ? text : withoutAttachedFileNotes(entry.prompt) || text;
   return { text: finalText, attachments };
 }

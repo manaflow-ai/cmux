@@ -6,7 +6,7 @@
 //! proxy before the relay that counts every byte the dial sends.
 #![cfg(target_os = "linux")]
 
-mod carrier_support;
+use crate::carrier_support;
 
 use std::io::{BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -109,7 +109,7 @@ fn an_idle_dial_sends_nothing_to_a_paused_machine_and_a_keystroke_still_goes_out
 #[test]
 fn an_idle_dial_probes_again_once_the_machine_reads_up() {
     let asked = Arc::new(AtomicUsize::new(0));
-    let world = world_counted(asked.clone());
+    let world = world_counted(asked);
     let (mut child, mut stdin, mut stdout) = connected(&world);
     keystroke(&mut stdin, &mut stdout, 1);
 

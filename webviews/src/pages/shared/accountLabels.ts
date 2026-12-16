@@ -64,7 +64,7 @@ const AUTO_NUMBERED_ACCOUNT_LABEL =
   /^(?:claude(?:\s+code)?|codex|chatgpt|antigravity|gemini(?:\s+cli)?|grok(?:\s+build)?|opencode|copilot|kimi(?:\s+code)?|cursor)(?:[\s_-]+#?\d+)$/i;
 
 const GENERIC_LOGIN_LABEL =
-  /^(?:chatgpt|codex|claude(?:\s+code)?|antigravity|gemini(?:\s+cli)?|grok(?:\s+build)?|supergrok|opencode|copilot|github(?:\s+copilot|\s+cli)?|kimi(?:\s+code)?|cursor)(?:\s+(?:subscription|plan|login|account|cli|cli\s+login|code\s+login|local\s+login))?(?:\s*\([^)]*\))?$/i;
+  /^(?:chatgpt|codex|claude(?:\s+code)?|antigravity|gemini(?:\s+cli)?|grok(?:\s+build)?|supergrok|opencode|copilot|github(?:\s+copilot|\s+cli)?|kimi(?:\s+code)?|cursor|muse(?:\s+code)?)(?:\s+(?:subscription|plan|login|account|cli|cli\s+login|code\s+login|local\s+login))?(?:\s*\([^)]*\))?$/i;
 
 const GENERIC_CLI_PHRASE = /\b(?:cli\s+login|code\s+login|local\s+login)\b/i;
 
@@ -284,6 +284,19 @@ export function defaultAccountLabel(id: string, rawLabel: string, email?: string
   const cleanEmail = email?.trim();
   if (cleanEmail && isGenericAccountLabel(rawLabel, id)) return cleanEmail;
   return rawLabel;
+}
+
+/** A stack account's default name: its email; with none, "Account N" in place of a CLI's own name
+ * ("Grok Build"), which says nothing about whose account it is. `numbered` formats N. */
+export function stackAccountLabel(
+  id: string,
+  rawLabel: string,
+  email: string | null | undefined,
+  number: number | undefined,
+  numbered: (n: number) => string,
+): string {
+  if (!email?.trim() && number && isGenericAccountLabel(rawLabel, id)) return numbered(number);
+  return defaultAccountLabel(id, rawLabel, email);
 }
 
 export function resolveAccountLabel(id: string, fallback: string, labels: Record<string, string>): string {

@@ -14,6 +14,17 @@ passes = "the commit's nightly.yml carries the switch that pauses notarization"
 refusals = ["its nightly.yml has no NIGHTLY_NEXT_NOTARY_PAUSED gate"]
 
 [[gate]]
+id = "golden-compile"
+passes = "nightly-golden-compile.yml compiled the commit in Release on the nightly's own Xcode (its own nightly-golden/compile success status); a red one refuses, and one not finished yet refuses only with NIGHTLY_NEXT_GOLDEN_WAIT=1"
+refusals = ["$golden_reason; the newest older commit with a golden compile is promoted"]
+off = "NIGHTLY_NEXT_GOLDEN=0"
+
+[[gate]]
+id = "app-ffi-pin"
+passes = "the commit's pinned CCmuxAppFFI carries every FFI source its Swift calls (check_app_ffi_ops.py --check-modified, the nightly's own first check), or a published release carries them and its app-build-release.sh runs the tip pin"
+refusals = ["$ffi_pin_reason; an older commit whose pin carries its FFI sources is promoted"]
+
+[[gate]]
 id = "release-compile"
 passes = "the build fleet's Release compile of the commit, or of the nearest ancestor with the same app, is not red; a verdict still pending does not refuse (the nightly's own Release compile is then the check)"
 refusals = ["precheck red: ", "not prechecked yet: "]
@@ -38,10 +49,10 @@ off = "NIGHTLY_NEXT_WEB_MATRIX=0"
 
 [[gate]]
 id = "cmux-tui-tree"
-passes = "the commit's own cmux-tui tree is published and verified, and its tree-commit marker is written"
+passes = "the commit's own cmux-tui tree is published and verified: its tree-commit marker is written, or tree/<key> of its Rust inputs is ready (RFD 0279)"
 refusals = [
   "the nightly cannot resolve a published cmux-tui tree for it yet",
-  "its tree is ready but it has no tree-commit marker yet",
+  "its tree is not published",
   "read failure on its tree-commit marker",
 ]
 
