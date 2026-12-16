@@ -87,6 +87,13 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         }
     }
 
+    /// Shows the bar's state `shown` for the page at `site`: its indicator, and while input is in progress the
+    /// highlighted page row's site icon in place of the globe, asked as that row asks.
+    func show(_ shown: OmnibarPresentation, site: PageInfoSite, source: ((_ url: URL, _ fetching: Bool) async -> NSImage?)?) {
+        indicator = PageInfoIndicator.resolve(site: site, chip: shown.chip)
+        showSite(shown.chipRow.flatMap(SuggestionRowView.siteIconRequest), source: source)
+    }
+
     /// Draws `request`'s site icon (``SuggestionRowView/siteIconRequest(_:)``, read through `source`, the rows' own
     /// `AddressBarView.rowFavicon`) once it is known; nil or no icon: the indicator's glyph.
     func showSite(_ request: (url: URL, fetching: Bool)?, source: ((_ url: URL, _ fetching: Bool) async -> NSImage?)?) {
