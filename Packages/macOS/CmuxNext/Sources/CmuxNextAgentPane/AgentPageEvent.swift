@@ -73,16 +73,10 @@ public nonisolated struct AgentPageEvent: Equatable, Sendable {
         AgentPageEvent(kind: "dictationHandoff", value: ["code": .string(code)])
     }
 
-    /// Shows the turn a `#turn-<id>` link names (or opens a subagent pane with `subagent:<id>`).
-    /// Plain turn reveals stay `.string(turnId)`; subagent reveals carry optional `tone` and
-    /// `session` so the page pins its subagent home even across a transient chat switch.
+    /// Shows the turn a `#turn-<id>` link names (or opens a subagent pane with optional tone and session).
     public static func revealTurn(_ turnId: String, tone: Int? = nil, session: String? = nil) -> AgentPageEvent {
-        guard tone != nil || session != nil else {
-            return AgentPageEvent(kind: "revealTurn", value: .string(turnId))
-        }
-        var payload: [String: JSONValue] = ["turn": .string(turnId)]
-        if let tone { payload["tone"] = JSONValue(tone) }
-        if let session { payload["session"] = .string(session) }
+        guard tone != nil || session != nil else { return AgentPageEvent(kind: "revealTurn", value: .string(turnId)) }
+        let payload = ["turn": JSONValue.string(turnId), "tone": tone.map(JSONValue.init), "session": session.map(JSONValue.string)].compactMapValues { $0 }
         return AgentPageEvent(kind: "revealTurn", value: .object(payload))
     }
 
