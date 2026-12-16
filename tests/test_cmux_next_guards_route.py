@@ -27,6 +27,8 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 
 
 def callers():
@@ -40,11 +42,10 @@ def callers():
 
 class CmuxNextGuardsRouteTests(unittest.TestCase):
     def test_control_plane_guards_use_the_small_linux_pool(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
-        jobs = workflow["jobs"]
+        jobs = workflow_jobs.jobs(ROOT / ".github/workflows/cmux-next-guards.yml")
         for name in ("fast-check-route", "security-holes", "workflow-start-lint"):
             with self.subTest(job=name):
-                runs_on = jobs[name]["runs-on"]
+                runs_on = workflow_jobs.single_runs_on(jobs[name])
                 # The classifier and security-holes stay on cmux-linux; workflow-start-lint uses the owned ctl-linux
                 # slots (#78308).
                 expected = "cmux-ctl-linux-x64" if name == "workflow-start-lint" else "cmux-linux"
@@ -54,7 +55,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
 
         # static-checks executes the larger, multi-step nightly capability and generated-string checks.
-        self.assertTrue(jobs["static-checks"]["runs-on"].endswith("|| 'cmux-linux' }}"))
+        self.assertTrue(workflow_jobs.single_runs_on(jobs["static-checks"]).endswith("|| 'cmux-linux' }}"))
 
     def test_feat_cmux_next_runs_release_notary_on_pushes(self):
         # A push runs every release-notary step in parallel, judged at the tip. The ci-guards.yml matrix leg ran them

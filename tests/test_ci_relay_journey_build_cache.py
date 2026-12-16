@@ -24,6 +24,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 KEY_SCRIPT = "scripts/cmux-next/cloud-journey-cargo-key.sh"
 
@@ -34,7 +36,7 @@ def load(name: str) -> dict:
 
 def profile_env(document: dict, job: str) -> dict[str, str]:
     """The key's inputs as the job sees them: workflow env, then job env."""
-    merged = {**(document.get("env") or {}), **(document["jobs"][job].get("env") or {})}
+    merged = workflow_jobs.effective_env(document, workflow_jobs.jobs(document)[job])
     return {
         name: str(value)
         for name, value in merged.items()

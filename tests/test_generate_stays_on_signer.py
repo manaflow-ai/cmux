@@ -37,12 +37,18 @@ def failures(jobs: dict) -> list[str]:
     for name, job in jobs.items():
         if not isinstance(job, dict) or not holds_sparkle_key(job):
             continue
-        runs_on = json.dumps(job.get("runs-on"))
-        if SIGNER not in runs_on:
-            found.append(f"{name}: holds a Sparkle private key but runs-on {runs_on} does not name {SIGNER}")
-        for word in SHARED:
-            if word in runs_on:
-                found.append(f"{name}: holds a Sparkle private key but runs-on names shared capacity ({word})")
+        cells = workflow_jobs.runs_on_cells(job)
+        if cells is None:
+            found.append(f"{name}: holds a Sparkle private key but its runs-on has a matrix value nothing resolves")
+            cells = []
+        elif not cells:
+            found.append(f"{name}: holds a Sparkle private key but has no runs-on naming {SIGNER}")
+        for runs_on in cells:
+            if SIGNER not in runs_on:
+                found.append(f"{name}: holds a Sparkle private key but runs-on {runs_on} does not name {SIGNER}")
+            for word in SHARED:
+                if word in runs_on:
+                    found.append(f"{name}: holds a Sparkle private key but runs-on names shared capacity ({word})")
         steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
         if not any(s.get("id") == "claim-gate" for s in steps):
             found.append(f"{name}: holds a Sparkle private key without the whole-Mac hold (claim-gate)")

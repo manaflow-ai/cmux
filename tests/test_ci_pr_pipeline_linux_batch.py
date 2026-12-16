@@ -16,6 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ci_steps  # noqa: E402
 
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
+
 PIPELINE = ROOT / ".github/workflows/pr-pipeline.yml"
 BATCH = ROOT / ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml"
 POST_MERGE = ROOT / ".github/workflows/cmux-next-post-merge.yml"
@@ -23,7 +26,7 @@ MANIFEST = ROOT / ".github/post-merge-batch.json"
 
 
 def job_of(path: Path) -> dict:
-    return yaml.safe_load(path.read_text())["jobs"]["linux"]
+    return workflow_jobs.jobs(path)["linux"]
 
 
 def table(steps: dict) -> ci_steps.Table:
@@ -79,7 +82,7 @@ class PrPipelineLinuxBatch(unittest.TestCase):
 
     def test_the_batch_is_six_legs_a_probe_runs_one_of(self) -> None:
         job = job_of(BATCH)
-        self.assertEqual(job["env"]["CI_RUN_SHARD"], "${{ matrix.shard }}")
+        self.assertEqual(workflow_jobs.effective_env(None, job)["CI_RUN_SHARD"], "${{ matrix.shard }}")
         self.assertIn("startsWith(inputs.only, 'linux-')", job["if"])
         legs = job["strategy"]["matrix"]["shard"]
         for n in range(1, 7):

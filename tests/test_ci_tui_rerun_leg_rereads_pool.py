@@ -15,6 +15,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
+import workflow_jobs  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
 CALLER = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
@@ -26,7 +27,8 @@ RETRY_LINUX_BUILD = "cmux-need-secret-nightly"
 
 def runs_on() -> str:
     jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
-    return jobs["build"]["runs-on"]
+    # The route as written: label() below fills in the matrix values each case routes.
+    return workflow_jobs.runs_on(jobs["build"])
 
 
 def label(
@@ -108,7 +110,7 @@ class DaemonTestsRunner(unittest.TestCase):
             "github.event_name": event,
             "github.ref": ref,
         }
-        return route(jobs["cmux-next-daemon-tests"]["runs-on"], context)
+        return route(workflow_jobs.single_runs_on(jobs["cmux-next-daemon-tests"]), context)
 
     # #65532: the nightly path (a feat-cmux-next push, nightly-next, a dispatch) runs every attempt on a whole one-job
     # VM, the nightly's JIT label, not a 14 GiB pool slot; so it leaves the shared pool on the first attempt already.

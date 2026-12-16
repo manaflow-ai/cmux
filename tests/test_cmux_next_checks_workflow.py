@@ -5362,8 +5362,9 @@ class NetemJobsAskForTheNetemCap(unittest.TestCase):
             for job_id, job in jobs.items():
                 if not isinstance(job, dict):
                     continue
-                runs_on = str(job.get("runs-on") or "")
-                if not re.search(r"cmux-(linux|fleet-linux-x64)\b", runs_on) or "cmux-has-netem" in runs_on:
+                cells = workflow_jobs.runs_on_cells(job)  # None: a matrix nothing resolves, checked as a Linux job
+                if cells is not None and not any(re.search(r"cmux-(linux|fleet-linux-x64)\b", cell)
+                                                 and "cmux-has-netem" not in cell for cell in cells):
                     continue
                 for step in job.get("steps") or []:
                     lines = [line.split("#", 1)[0] for line in step_run(step).splitlines()]
