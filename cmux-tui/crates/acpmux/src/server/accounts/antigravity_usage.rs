@@ -45,7 +45,8 @@ pub(super) async fn read(
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?
         .map_err(|e| RpcError::internal(format!("Antigravity usage: account home: {e}")))?;
-        cmd.env("HOME", private);
+        let (name, value) = crate::agent_login::antigravity_home::FILE_TOKENS;
+        cmd.env("HOME", private).env(name, value);
     }
     let out = tokio::time::timeout(READ_TIMEOUT, cmd.output())
         .await

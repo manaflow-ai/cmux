@@ -217,7 +217,12 @@ jobs:
   resolve-release-cmux-tui-client:
     needs: [pick-sign-runner, resolve-variants]
     if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    environment:
+      name: ci-routing-agent
+      deployment: false
+    env:
+      GH_BUDGET_WAIT_MAX_SECONDS: "3000"
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     permissions:
       # actions: write requests an unpublished tree (cmux-tui-tree-request.yml) and reads its runs.
       actions: write
@@ -238,10 +243,22 @@ jobs:
           ref: ${{ github.sha }}
           submodules: false
 
+      - name: Choose a CI pool token for cmux-tui tree resolution
+        if: github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+        run: python3 scripts/ci/ci_pool_tokens.py
+
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        run: if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install --job-minutes 55; fi
+
       - name: Resolve this commit's cmux-tui client
         id: resolve
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           CMUX_TUI_TREE_WAIT_SECONDS: "2700"
           RELEASE_SHA: ${{ github.sha }}
           # When the tree's publishing commit lacks a slice these need, RELEASE_SHA's own complete manifest is used.
@@ -280,6 +297,8 @@ jobs:
     continue-on-error: ${{ github.event_name != 'push' }}
     # Checkout, then the token mints 1 + 1 and the pick 3.
     timeout-minutes: 8
+    env:
+      GH_HTTP_DEADLINE_S: "420"
     permissions:
       actions: read
       contents: read
@@ -301,10 +320,19 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay\n.github/scripts"
 
+      - name: Choose a CI pool token for tag routing and runner snapshots
+        if: github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v'))
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
+        run: python3 scripts/ci/ci_pool_tokens.py
+
       - name: Check for a staged release before scheduling any Mac job
         id: tag-route
         if: github.event_name == 'push' && github.repository == 'manaflow-ai/cmux'
         env:
+          GH_APP_TOKEN: ${{ env.CI_POOL_GH_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -IB .github/scripts/public_release_tag.py --reuse-bridge
 
@@ -346,7 +374,7 @@ jobs:
           ENABLED: ${{ vars.CI_SIGN_OWNED }}
           ROUTE_TOKEN: ${{ steps.route-token.outputs.token || steps.route-token-repo.outputs.token }}
           OWNED_LABELS: ${{ vars.CI_SIDE_LANE_RUNNER }}
-          SNAPSHOT_TOKEN: ${{ github.token }}
+          SNAPSHOT_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
           CANDIDATE: ${{ vars.MACOS_RUNNER_26 }}
         run: python3 scripts/ci/signing_runner.py
 
@@ -522,11 +550,11 @@ jobs:
       - name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
 
-      - name: Mint release App token for prepared release check and draft staging
-        id: prepare-app-token
-        if: (inputs.prepare_tag || inputs.prepare_sha || inputs.prepare_draft_id) && github.repository == 'manaflow-ai/cmux'
+      - name: Mint the release App token for this job's GitHub calls
+        id: release-app-token
+        if: github.repository == 'manaflow-ai/cmux'
         continue-on-error: true
-        timeout-minutes: 1
+        timeout-minutes: 2
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
@@ -535,10 +563,19 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
 
+      - name: Send this job's gh calls as the release App, github.token as the fallback
+        env:
+          GH_APP_TOKEN: ${{ steps.release-app-token.outputs.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
+        run: if [ -f scripts/ci/gh_app_token.sh ]; then bash scripts/ci/gh_app_token.sh --install; fi
+
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        run: if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install --job-minutes 100; fi
+
       - name: Check the intended public tag before signing
         if: inputs.prepare_tag || inputs.prepare_sha || inputs.prepare_draft_id
         env:
-          GH_TOKEN: ${{ steps.prepare-app-token.outputs.token || github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 -I .github/scripts/public_release_prepare.py check
 
       - name: Validate Sparkle build number is monotonic
@@ -557,6 +594,7 @@ jobs:
           PREPARED_PLAN: ${{ needs.pick-sign-runner.outputs.prepared_plan }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
+          github-token: ${{ steps.release-app-token.outputs.token || github.token }}
           script: |
             const { evaluateReleaseAssetGuard } = require('./scripts/release_asset_guard');
             const tag = context.ref.startsWith('refs/tags/')
@@ -1701,6 +1739,34 @@ jobs:
           set -euo pipefail
           syspolicy_check distribution "build-universal/Build/Products/Release/cmux.app"
 
+      - name: Refresh the release App token after notarization
+        id: release-app-token-post
+        if: steps.guard_release_assets.outputs.skip_all != 'true' && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Update this job's gh wrapper with the refreshed release App token
+        if: steps.guard_release_assets.outputs.skip_all != 'true' && steps.release-app-token-post.outputs.token != ''
+        env:
+          GH_APP_TOKEN: ${{ steps.release-app-token-post.outputs.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
+        run: |
+          dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-app-token"
+          if [ -x "$dir/bin/gh" ]; then
+            (umask 077 && printf '%s' "$GH_APP_TOKEN" >"$dir/token.tmp" && mv -f "$dir/token.tmp" "$dir/token")
+            rm -f "$dir/unscoped"
+            echo "Refreshed release App token for gh calls in this job"
+          elif [ -f scripts/ci/gh_app_token.sh ]; then
+            bash scripts/ci/gh_app_token.sh --install
+          fi
+
       - name: Generate Sparkle appcast
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         env:
@@ -1823,7 +1889,8 @@ jobs:
       - name: Record the prepared public release and stage only to the pinned draft
         if: inputs.prepare_tag && steps.package.outcome == 'success'
         env:
-          GH_TOKEN: ${{ steps.prepare-app-token.outputs.token || github.token }}
+          GH_APP_TOKEN: ${{ steps.release-app-token-post.outputs.token || steps.release-app-token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           PRIMARY: ${{ needs.resolve-variants.outputs.primary_variant }}
           PACKAGE_ID: ${{ steps.package.outputs.artifact-id }}
           PACKAGE_DIGEST: ${{ steps.package.outputs.artifact-digest }}
@@ -1875,6 +1942,8 @@ jobs:
     if: "!cancelled() && needs.pick-sign-runner.outputs.tag_route == 'build' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && (needs.build-sign-notarize-blacksmith.result == 'skipped' && needs.build-sign-notarize.result || needs.build-sign-notarize-blacksmith.result) == 'success'"
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 30
+    env:
+      GH_BUDGET_WAIT_MAX_SECONDS: "1500"
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1887,6 +1956,29 @@ jobs:
         with:
           path: scripts/ci
 
+      - name: Mint the release App token for publication
+        id: publish-app-token
+        if: github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-actions: read
+
+      - name: Send this job's gh calls as the release App, github.token as the fallback
+        env:
+          GH_APP_TOKEN: ${{ steps.publish-app-token.outputs.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
+        run: if [ -f scripts/ci/gh_app_token.sh ]; then bash scripts/ci/gh_app_token.sh --install; fi
+
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        run: if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install --job-minutes 30; fi
+
       - name: Download signed variant bundles
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -1897,6 +1989,7 @@ jobs:
       - name: Restore verified prepared variant bundles
         if: needs.pick-sign-runner.outputs.reuse_mode == 'partial'
         env:
+          GH_APP_TOKEN: ${{ steps.publish-app-token.outputs.token }}
           GH_TOKEN: ${{ github.token }}
           PREPARED_PLAN: ${{ needs.pick-sign-runner.outputs.prepared_plan }}
         run: python3 -IB .github/scripts/public_release_tag.py --restore-plan "$PREPARED_PLAN" --dest release-stage
@@ -1949,6 +2042,7 @@ jobs:
       - name: Upload release asset
         id: upload_release
         env:
+          GH_APP_TOKEN: ${{ steps.publish-app-token.outputs.token }}
           GH_TOKEN: ${{ github.token }}
           FEEDS: ${{ steps.compose.outputs.feeds }}
         run: |
@@ -1993,6 +2087,7 @@ jobs:
 
       - name: Publish verified release
         env:
+          GH_APP_TOKEN: ${{ steps.publish-app-token.outputs.token }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ steps.upload_release.outputs.release_id }}
           UPLOADED_ASSETS: ${{ steps.upload_release.outputs.asset_names }}
