@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.findViewTreeLifecycleOwner
@@ -23,6 +24,7 @@ internal data class SettingsLink(
     val rtt: String,
     val echo: String,
     val more: List<Pair<String, String>> = emptyList(),
+    val diagnostics: LinkDiagnosticsSample? = null,
 ) {
     val routeLabel get() = when (path) {
         "direct-lan" -> "Direct LAN"
@@ -39,6 +41,12 @@ internal fun settingsTiming(last: UInt?, median: UInt?): String = when {
     last != null && median != null -> "$last ms (median $median ms)"
     last != null || median != null -> "${last ?: median} ms"
     else -> "Measuring…"
+}
+
+private fun settingsAge(ageMs: Long): String = when {
+    ageMs < 1_000L -> "just now"
+    ageMs < 60_000L -> "${ageMs / 1_000L}s ago"
+    else -> "${ageMs / 60_000L}m ago"
 }
 
 private fun settingsRate(bytes: ULong): String {
@@ -59,7 +67,7 @@ private fun candidateName(raw: String?) = when (raw) {
     else -> raw?.lowercase() ?: "?"
 }
 
-internal fun LinkReport.display(name: String): SettingsLink {
+internal fun LinkReport.display(name: String, diagnostics: LinkDiagnosticsSample? = null): SettingsLink {
     val mode = when (transport.name) {
         "WEB_RTC" -> "WebRTC"
         "TAILNET" -> "Tailnet"
@@ -83,11 +91,17 @@ internal fun LinkReport.display(name: String): SettingsLink {
                 add("Loss repair" to "Turned on $turns · Rebuilt $rebuilt")
             }
         }
+        diagnostics?.receivedAgoMs?.let { add("Last received" to settingsAge(it)) }
+        diagnostics?.trafficAgoMs?.let { add("Last traffic" to settingsAge(it)) }
+        diagnostics?.bandwidth?.let { window ->
+            val moved = settingsRate(window.bytesOut) + " out · " + settingsRate(window.bytesIn) + " in"
+            add("Bandwidth" to (window.verdict.replace('_', ' ') + " · " + moved))
+        }
     }
     return SettingsLink(
         name, path.name.lowercase().replace('_', '-'), pair, settingsTiming(rttMillis, rttP50Millis),
         if (echoSamples > 0uL) settingsTiming(echoMillis, echoP50Millis) else "No keystrokes yet",
-        details,
+        details, diagnostics,
     )
 }
 
@@ -121,17 +135,19 @@ internal fun SettingsConnectionStatus(scene: String?) {
     val demo = LocalDemo.current
     val identity = LocalIdentity.current
     val session = LocalLive.current
+    val latestDiagnostics by session.telemetry.latestLink.collectAsState()
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
     val reports = if (demo) remember(scene) { demoSettingsLinks(scene) } else {
         var readings by remember(session) { mutableStateOf(emptyList<SettingsLink>()) }
-        LaunchedEffect(session, lifecycle) {
+        LaunchedEffect(session, lifecycle, latestDiagnostics) {
             lifecycle?.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (isActive) {
                     readings = withContext(Dispatchers.IO) {
                         val active = session.status.value
                         session.macs.value.asSequence().filter { active[it.id] == LiveStatus.CONNECTED }
                             .sortedBy { it.name.lowercase() }.take(8).mapNotNull { mac ->
-                                identity.linkReport(mac.id)?.display(mac.name)
+                                identity.linkReport(mac.id)?.display(mac.name,
+                                    latestDiagnostics.takeIf { mac.id == session.macId.value })
                             }.toList()
                     }
                     delay(1000)
@@ -142,15 +158,15 @@ internal fun SettingsConnectionStatus(scene: String?) {
     }
     if (reports.isEmpty()) return
     Box(Modifier.testTag("settings.transport.status")) {
-        SettingsGroup("Status", "A direct path reaches your Mac without a relay. A relay sends each keystroke through a server, which adds delay.") {
+        SettingsGroup(stringResource(R.string.ios_settings_mobile_link_section), "A direct path reaches your Mac without a relay. A relay sends each keystroke through a server, which adds delay.") {
             reports.forEach { report ->
                 if (reports.size > 1) SettingsItem(report.mac)
                 Box(Modifier.testTag("settings.transport.connection.${report.path}")) {
-                    SettingsItem("Path", report.routeLabel)
+                    SettingsItem(stringResource(R.string.ios_settings_mobile_link_row_path), report.routeLabel)
                 }
-                SettingsItem("Round trip", report.rtt)
-                SettingsItem("Keystroke echo", report.echo)
-                SettingsItem("Candidates", report.candidates)
+                SettingsItem(stringResource(R.string.ios_settings_mobile_link_row_roundtrip), report.rtt)
+                SettingsItem(stringResource(R.string.ios_settings_mobile_link_row_echo), report.echo)
+                SettingsItem(stringResource(R.string.ios_settings_mobile_link_row_candidates), report.candidates)
                 report.more.forEach { (title, metric) -> SettingsItem(title, metric) }
             }
         }

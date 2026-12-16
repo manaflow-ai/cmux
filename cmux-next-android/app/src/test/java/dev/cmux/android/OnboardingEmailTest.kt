@@ -4,6 +4,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class OnboardingEmailTest {
+    @Test fun emailFixturesNeverResumeAnUnsentLiveCode() {
+        for (route in listOf("email", "signin", "email-code", "email-error")) {
+            assertEquals(EmailEntry.Page.ADDRESS, EmailEntry.page(route, preview = false))
+        }
+        assertEquals(EmailEntry.Page.ADDRESS, EmailEntry.page("email", preview = true))
+        assertEquals(EmailEntry.Page.CODE, EmailEntry.page("email-code", preview = true))
+        assertEquals(EmailEntry.Page.ERROR, EmailEntry.page("email-error", preview = true))
+        for (route in listOf("welcome", "emails", "email:someone@example.com", "email-code-extra")) {
+            assertEquals(null, EmailEntry.page(route, preview = true))
+        }
+    }
+
     @Test
     fun acceptsTypedAndPastedLettersAndDigits() {
         assertEquals("FWT88N", EmailEntry.insert("FWT", "88n"))

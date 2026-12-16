@@ -25,6 +25,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.scrollBy
 import androidx.compose.ui.semantics.semantics
@@ -324,7 +325,7 @@ private fun AgentCodeCard(block: AgentBlock.Code, query: String) {
             Icon(if (shell) Icons.Outlined.Terminal else Icons.Outlined.Code, null,
                 Modifier.size(15.dp).testTag("agent.code.language"), tint = palette.onSurfaceVariant)
             Text(
-                language.ifBlank { "Code" }, Modifier.weight(1f).padding(start = 6.dp),
+                language.ifBlank { stringResource(R.string.ios_design_codeboxes_label) }, Modifier.weight(1f).padding(start = 6.dp),
                 color = palette.onSurfaceVariant, fontSize = 13.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )

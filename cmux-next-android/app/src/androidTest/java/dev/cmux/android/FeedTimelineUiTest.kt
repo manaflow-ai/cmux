@@ -181,6 +181,46 @@ class FeedTimelineUiTest {
         compose.onNodeWithTag("feed.row.f-run-3").assertDoesNotExist()
     }
 
+    @Test fun freshNeedsYouFilterShowsTheFirstQuestionAndNoPricingRow() = launch("feed-ask") {
+        compose.onNodeWithTag("feed.chip.NEEDS_YOU").assertIsSelected()
+        compose.onNodeWithTag("feed.chip.ALL").assertIsNotSelected()
+        compose.onNodeWithText("RELEASE", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("1 of 3", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("feed.row.f-pricing").assertDoesNotExist()
+        compose.onNodeWithTag("feed.chip.ALL").performClick().assertIsSelected()
+        compose.onNodeWithTag("feed.list").performScrollToNode(hasTestTag("feed.row.f-pricing"))
+        compose.onNodeWithTag("feed.row.f-pricing").assertIsDisplayed()
+    }
+
+    @Test fun permissionSceneKeepsEarlierRowsAndAllOfferedActions() = launch("feed-permission") {
+        compose.onNodeWithContentDescription("Copy command").assertIsDisplayed()
+        for (key in listOf("ALLOW", "ALWAYS_ALLOW", "DENY")) {
+            compose.onNodeWithTag("feed.permission.f-permission.$key").assertIsDisplayed()
+        }
+        compose.onNodeWithTag("feed.permission.f-permission.ALWAYS_DENY").assertDoesNotExist()
+        compose.onNodeWithTag("feed.list").performScrollToIndex(0)
+        compose.onNodeWithTag("feed.chip.ALL").assertIsSelected()
+        compose.onNodeWithTag("feed.row.f-question").assertIsDisplayed()
+    }
+
+    @Test fun anExplicitLastingChoiceDisplaysItsOwnResult() = launch("feed-permission") {
+        compose.onNodeWithTag("feed.permission.f-permission.ALWAYS_ALLOW").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Allowed: Always allow"), 10_000)
+        compose.onNodeWithText("Allowed once", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun clearingAnEmptyFilterLeavesWorkspaceMutesIntact() = launch("feed-empty") {
+        compose.onNodeWithTag("feed.filter").performClick()
+        compose.onNodeWithTag("feed.workspace.cmux").performClick()
+        compose.onNodeWithText("No events").assertIsDisplayed()
+        compose.onNodeWithTag("feed.chip.NEEDS_YOU").performClick()
+        compose.onNodeWithText("No matching events").assertIsDisplayed()
+        compose.onNodeWithText("Show all").performScrollTo().performClick()
+        compose.onNodeWithTag("feed.chip.ALL").assertIsSelected()
+        compose.onNodeWithTag("feed.filter").performClick()
+        compose.onNodeWithTag("feed.workspace.cmux").assertIsOff()
+    }
+
     @Test fun fullSwipeOfPermissionDeniesAndNeverApproves() = launch("feed-permission") {
         compose.onNodeWithTag("feed.row.f-permission").performTouchInput { swipeLeft() }
         compose.waitUntil(10_000) {

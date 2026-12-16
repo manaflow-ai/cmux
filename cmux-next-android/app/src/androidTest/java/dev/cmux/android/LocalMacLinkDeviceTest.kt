@@ -1,9 +1,15 @@
 package dev.cmux.android
 
 import android.os.Bundle
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.spec.ECGenParameterSpec
 import java.util.UUID
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -80,6 +86,106 @@ class LocalMacLinkDeviceTest {
         }
     }
 
+    /** Opt in with verify-local-link.py --reconnect. The fixture deliberately keeps the
+     * identity and approval keys in AndroidKeyStore between two links, then checks that a
+     * different pinned Mac key is refused and all disposable aliases are removed. */
+    @Test fun packagedLinkPerformsTrustedReconnectAndRejectsWrongKey() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.containsKey("localReconnect"))
+        check(BuildConfig.DEBUG)
+        val owner = requireNotNull(args.getString("localReconnect"))
+        require(owner.matches(Regex("[0-9a-f]{32}")))
+        val port = requireNotNull(args.getString("localPort")).toInt()
+        require(port in 1024..65535)
+        val mac = UUID.fromString(requireNotNull(args.getString("localMac"))).toString()
+        val phone = UUID.fromString(requireNotNull(args.getString("localPhone"))).toString()
+        val runner = InstrumentationRegistry.getInstrumentation()
+        fun stage(name: String) = runner.sendStatus(2, Bundle().apply { putString("pairStage", name) })
+        val prefix = "cmux.test.reconnect.$owner"
+        val identityAlias = "$prefix.identity"
+        val approvalAlias = "$prefix.approval"
+        val wrongPinned = requireNotNull(args.getString("localWrongPinned"))
+        require(wrongPinned.matches(Regex("04[0-9a-f]{128}")))
+        val aliases = listOf(identityAlias, approvalAlias)
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        check(aliases.none(store::containsAlias))
+        try {
+            val phoneIdentity = fixtureKey(identityAlias)
+            val phoneApproval = fixtureKey(approvalAlias)
+            LinkTransport.init(runner.targetContext)
+            runBlocking {
+                withTimeout(180_000L) {
+                    suspend fun connect() = LinkTransport.connect(
+                        "http://127.0.0.1:$port", "user:$owner", "local", phone, mac,
+                        transport = "wireguard", forceRelay = true, noVideoLane = true,
+                        noWebrtcMedia = true, ultra = "off",
+                    )
+                    LinkTransport.resetWarmState()
+                    val first = connect()
+                    val firstProof = PairProof(mac, phone, phoneIdentity, phoneApproval, null)
+                    try {
+                        stage("connect")
+                        firstProof.exchange("Android reconnect fixture", { asked ->
+                            stage(if (asked) "asked" else "held")
+                        }) { values -> first.auth(values) }
+                        check(!firstProof.provenKey.isNullOrBlank())
+                        echo(first)
+                        stage("paired")
+                    } finally {
+                        withContext(NonCancellable) { first.close() }
+                        stage("closed")
+                    }
+
+                    LinkTransport.resetWarmState()
+                    val reconnect = connect()
+                    val reconnectProof = PairProof(
+                        mac, phone, fixtureKey(identityAlias), fixtureKey(approvalAlias), firstProof.provenKey,
+                    )
+                    try {
+                        stage("reconnect-connect")
+                        reconnectProof.exchange("Android reconnect fixture", { error("trusted reconnect was held") }) {
+                            reconnect.auth(it)
+                        }
+                        check(reconnectProof.provenKey == firstProof.provenKey)
+                        echo(reconnect)
+                        stage("reconnect-paired")
+                    } finally {
+                        withContext(NonCancellable) { reconnect.close() }
+                        stage("reconnect-closed")
+                    }
+
+                    LinkTransport.resetWarmState()
+                    val wrong = connect()
+                    val wrongProof = PairProof(
+                        mac, phone, phoneIdentity, phoneApproval, wrongPinned,
+                    )
+                    try {
+                        stage("wrong-connect")
+                        try {
+                            wrongProof.exchange("Android wrong-key fixture", { asked ->
+                                stage(if (asked) "wrong-asked" else "wrong-held")
+                            }) { values -> wrong.auth(values) }
+                            error("wrong Mac key was accepted")
+                        } catch (failure: IdentityError) {
+                            check(failure.issue == IdentityIssue.CHANGED_KEY && wrongProof.provenKey == null)
+                            stage("wrong-refused")
+                        }
+                    } finally {
+                        withContext(NonCancellable) { wrong.close() }
+                        stage("wrong-closed")
+                    }
+                    LinkTransport.resetWarmState()
+                }
+            }
+        } finally {
+            val cleanup = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            aliases.forEach { if (cleanup.containsAlias(it)) cleanup.deleteEntry(it) }
+            check(aliases.none(cleanup::containsAlias))
+            stage("removed")
+            runBlocking { LinkTransport.resetWarmState() }
+        }
+    }
+
     @Test fun packagedLinkReachesLocalHost() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.containsKey("localFixture"))
@@ -140,6 +246,29 @@ class LocalMacLinkDeviceTest {
             assertArrayEquals(sent, received.toByteArray())
         } finally {
             withContext(NonCancellable) { channel.close() }
+        }
+    }
+
+    private fun fixtureKey(alias: String): KeyPair {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = store.getEntry(alias, null) as? KeyStore.PrivateKeyEntry
+        if (existing != null) return KeyPair(existing.certificate.publicKey, existing.privateKey)
+        return KeyPairGenerator.getInstance("EC", "AndroidKeyStore").apply {
+            initialize(
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+                    .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .build()
+            )
+        }.generateKeyPair()
+    }
+
+    private suspend fun MacLink.auth(values: Map<String, String>): IdentityChannel {
+        val channel = openChannel("auth", org.json.JSONObject(values).toString())
+        return object : IdentityChannel {
+            override suspend fun send(data: ByteArray) = channel.send(data)
+            override suspend fun receive(): ByteArray = checkNotNull(channel.recv())
+            override suspend fun close() = channel.close()
         }
     }
 

@@ -402,9 +402,11 @@ private fun WorkspaceFolderActions(
 ) {
     val measurer = rememberTextMeasurer()
     val style = MaterialTheme.typography.labelLarge
+    val newAgentChat = stringResource(R.string.ios_workspaces_mobile_folders_newagentchat)
+    val newTerminal = stringResource(R.string.ios_workspaces_mobile_folders_newterminal)
     val width = maxOf(
-        measurer.measure("New Agent Chat", style, maxLines = 1).size.width,
-        measurer.measure("New Terminal", style, maxLines = 1).size.width,
+        measurer.measure(newAgentChat, style, maxLines = 1).size.width,
+        measurer.measure(newTerminal, style, maxLines = 1).size.width,
     )
     val terminal: @Composable (Modifier) -> Unit = { modifier ->
         Button(

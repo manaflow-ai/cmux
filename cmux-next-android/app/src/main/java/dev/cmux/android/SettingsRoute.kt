@@ -103,7 +103,7 @@ private fun SettingsStack(start: String, menu: () -> Unit, open: (String) -> Uni
         screenSharing = developer && prefs.getBoolean("screenSharing", false),
         billingDemo = developer && (prefs.getBoolean("billingDemo", false) || demo && initialPage == "billing"),
         matchMac = developer && prefs.getBoolean("matchMacThemeAvailable", false),
-        longPressMenus = developer && (prefs.getBoolean("longPressMenusAvailable", false) || demo && start == "long-press"),
+        longPressMenus = developer && (prefs.getBoolean("longPressMenusAvailable", false) || demo && start in setOf("long-press", "general")),
     )
     val catalog = remember(features) { settingsCatalog(features) }
     val defaultRoute = catalog.firstOrNull { it.id == initialPage }?.path?.joinToString("/").orEmpty()
@@ -112,7 +112,8 @@ private fun SettingsStack(start: String, menu: () -> Unit, open: (String) -> Uni
     var browserMacId by rememberSaveable { mutableStateOf("") }
     var browserMacName by rememberSaveable { mutableStateOf("") }
     val title = if (page == "sign-ins") browserMacName
-        else catalog.firstOrNull { it.id == page }?.title ?: "Settings"
+        else catalog.firstOrNull { it.id == page }?.title
+            ?: stringResource(R.string.ios_model_mobile_navigation_settings)
     val onEnabled = LocalDrawerEnabled.current
     DisposableEffect(onEnabled, page) {
         onEnabled(page.isEmpty())
@@ -293,7 +294,9 @@ private fun SettingsSearch(query: String, set: (String) -> Unit) {
 @Composable
 private fun notificationSummary(): String {
     val prefs = settingsPrefs()
-    if (LocalDemo.current) return if (prefs.getBoolean("notifications", true)) "On" else "Off"
+    if (LocalDemo.current) return if (prefs.getBoolean("notifications", true))
+        stringResource(R.string.ios_voice_chieflive_value_on)
+    else stringResource(R.string.ios_voice_chieflive_value_off)
     val context = LocalContext.current
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
     var enabled by remember(context) { mutableStateOf(allowsFeedNotices(context)) }
@@ -305,9 +308,9 @@ private fun notificationSummary(): String {
         onDispose { lifecycle?.removeObserver(observer) }
     }
     return when {
-        enabled -> "On"
+        enabled -> stringResource(R.string.ios_voice_chieflive_value_on)
         Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("askedNotifications", false) -> "Not set"
-        else -> "Off"
+        else -> stringResource(R.string.ios_voice_chieflive_value_off)
     }
 }
 
@@ -339,7 +342,7 @@ private fun SettingsRootGroup(
                     "tailscale" -> "Tailscale"
                     else -> "Built-in"
                 }
-                "appearance" -> when (prefs.getString("appearance", "system")) {
+                "appearance" -> when (LocalAppearanceSelection.current?.value ?: prefs.getString("appearance", "system")) {
                     "light" -> "Light"
                     "dark" -> "Dark"
                     else -> "Automatic"

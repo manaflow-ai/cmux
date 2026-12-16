@@ -120,6 +120,8 @@ internal object LinkEventTelemetry {
 internal class TelemetryRecorder(private val maxRecords: Int = 256) {
     private val held = ArrayDeque<TelemetryRecord>()
     val features = MutableStateFlow<Map<Any, String>>(emptyMap())
+    /** Latest fixed-word link sample for the local Settings status surface. */
+    val latestLink = MutableStateFlow<LinkDiagnosticsSample?>(null)
     private val consent = MutableStateFlow(false)
     private val size = MutableStateFlow(0)
     val enabled = consent.asStateFlow()
@@ -132,6 +134,7 @@ internal class TelemetryRecorder(private val maxRecords: Int = 256) {
         consent.value = value
         if (!value) {
             features.value = emptyMap()
+            latestLink.value = null
             held.clear()
             size.value = 0
             dropped = 0
@@ -148,6 +151,11 @@ internal class TelemetryRecorder(private val maxRecords: Int = 256) {
         held.addLast(record)
         size.value = held.size
         return true
+    }
+
+    @Synchronized
+    fun publishLinkSample(sample: LinkDiagnosticsSample) {
+        if (consent.value) latestLink.value = sample
     }
 
     @Synchronized

@@ -15,8 +15,6 @@ private const val CONTROL = 0xe0
 /** HID codes match MacShortcutsBar. Translation to VNC keysyms is shared with iOS. */
 internal val streamShortcuts = listOf(
     StreamShortcut("Spotlight", 0x2c, listOf(COMMAND)),
-    StreamShortcut("Escape", 0x29, emptyList()),
-    StreamShortcut("Control-Option-Delete", 0x4c, listOf(CONTROL, 0xe2)),
     StreamShortcut("Mission Control", 0x52, listOf(CONTROL)),
     StreamShortcut("App Windows", 0x51, listOf(CONTROL)),
     StreamShortcut("Switch App", 0x2b, listOf(COMMAND)),
@@ -30,6 +28,8 @@ internal val streamShortcuts = listOf(
     StreamShortcut("Screenshot", 0x21, listOf(COMMAND, 0xe1)),
     StreamShortcut("Force Quit", 0x29, listOf(COMMAND, 0xe2)),
     StreamShortcut("Lock Screen", 0x14, listOf(CONTROL, COMMAND)),
+    StreamShortcut("Escape", 0x29, emptyList()),
+    StreamShortcut("Control-Option-Delete", 0x4c, listOf(CONTROL, 0xe2)),
 )
 
 internal class StreamInput(

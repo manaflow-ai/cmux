@@ -50,21 +50,18 @@ class AgentPromptImagesTest {
     }
 
     @Test fun realRpcShapeAndCacheAreScopedToOneAttach() = runBlocking {
-        var pending: ByteArray? = null
         val calls = mutableListOf<String>()
-        val rpc = AgentRpc(
-            readFrame = { pending.also { pending = null } },
-            sendFrame = { packet ->
-                val envelope = JSONObject(packet.decodeToString())
-                assertEquals("_acpmux/attachment", envelope.getString("method"))
-                val params = envelope.getJSONObject("params")
-                assertEquals(2, params.length())
-                assertEquals(id, params.getString("id"))
-                calls.add(params.getString("sessionId"))
-                pending = JSONObject().put("id", envelope.getInt("id")).put("result", reply())
-                    .toString().toByteArray()
-            },
-        )
+        val port = FakeSplitPort()
+        port.response = { envelope ->
+            assertEquals("_acpmux/attachment", envelope.getString("method"))
+            val params = envelope.getJSONObject("params")
+            assertEquals(2, params.length())
+            assertEquals(id, params.getString("id"))
+            calls.add(params.getString("sessionId"))
+            reply()
+        }
+        val hub = AgentHub(AcpmuxSplitChannel(port)) { true }
+        val rpc = AgentRpc(hub)
         fun loader(chat: String) = AgentPromptImages(chat, "pinned", { it === row }) { method, params, mac ->
             assertEquals("pinned", mac)
             rpc.request(method, params)
@@ -77,6 +74,7 @@ class AgentPromptImagesTest {
         assertEquals(bytes.size, loader("other").readSize())
         assertEquals(bytes.size, loader("chat").readSize())
         assertEquals(listOf("chat", "other", "chat"), calls)
+        hub.close()
     }
 
     @Test fun refusalsMalformedPayloadsAndFailedDecodesAreRetryable() = runBlocking {
@@ -131,12 +129,16 @@ class AgentPromptImagesTest {
     }
 
     @Test fun attachmentReplyHasAnIndependentWireLimit() = runBlocking {
-        val rpc = AgentRpc(readFrame = { ByteArray(agentPhotoPacketLimit + 1) }, sendFrame = {})
+        val port = FakeSplitPort().also { it.oversizedAttachment = true }
+        val hub = AgentHub(AcpmuxSplitChannel(port)) { true }
+        val rpc = AgentRpc(hub)
         try {
             rpc.request("_acpmux/attachment", JSONObject())
             fail("Oversized attachment packet was accepted")
         } catch (error: IOException) {
             assertEquals("Invalid agent message size.", error.message)
+        } finally {
+            hub.close()
         }
     }
 }

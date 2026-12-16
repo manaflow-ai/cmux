@@ -37,7 +37,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -84,21 +86,21 @@ private fun FeedSwipe(
     Box(Modifier.fillMaxWidth().clipToBounds()) {
         if (revealed || dragged != null || resting > 0f) {
             val outer = when (actions.first()) {
-                FeedAction.DENY, FeedAction.DECLINE -> Color(0xffd53131)
+                FeedAction.DENY, FeedAction.ALWAYS_DENY, FeedAction.DECLINE -> Color(0xffd53131)
                 FeedAction.DONE -> Color(0xff9045d0)
-                FeedAction.ALLOW -> Color(0xff19844b)
+                FeedAction.ALLOW, FeedAction.ALWAYS_ALLOW -> Color(0xff19844b)
                 else -> palette.primary
             }
             Box(Modifier.matchParentSize().background(outer), contentAlignment = Alignment.CenterEnd) {
                 Row(Modifier.width(tray).fillMaxHeight()) {
                     actions.asReversed().forEach { action ->
                         val color = when (action) {
-                            FeedAction.ALLOW -> Color(0xff19844b)
+                            FeedAction.ALLOW, FeedAction.ALWAYS_ALLOW -> Color(0xff19844b)
                             actions.first() -> outer
                             else -> palette.primary
                         }
                         Column(
-                            Modifier.weight(1f).fillMaxHeight().background(color)
+                            Modifier.weight(1f).fillMaxHeight().testTag("feed.swipe.${action.name}").background(color)
                                 .clickable(enabled = enabled && revealed, role = Role.Button) {
                                     currentReveal(false)
                                     currentAction(action)
@@ -107,8 +109,8 @@ private fun FeedSwipe(
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Icon(when (action) {
-                                FeedAction.ALLOW -> Icons.Outlined.VerifiedUser
-                                FeedAction.DECLINE, FeedAction.DENY -> Icons.Outlined.Close
+                                FeedAction.ALLOW, FeedAction.ALWAYS_ALLOW -> Icons.Outlined.VerifiedUser
+                                FeedAction.DECLINE, FeedAction.DENY, FeedAction.ALWAYS_DENY -> Icons.Outlined.Close
                                 FeedAction.READ -> Icons.Outlined.Drafts
                                 FeedAction.UNREAD -> Icons.Outlined.MarkEmailUnread
                                 FeedAction.DONE -> Icons.Outlined.Check
@@ -140,7 +142,9 @@ private fun FeedSwipe(
                     }
                 },
         ) {
-            content()
+            // The covered card cannot compete with the revealed tray for a
+            // "Deny" tap or expose a second approval through accessibility.
+            Box(if (revealed) Modifier.clearAndSetSemantics {} else Modifier) { content() }
             if (revealed) Box(Modifier.matchParentSize().clickable(onClickLabel = "Close actions") { reveal(false) })
         }
     }
@@ -160,11 +164,11 @@ internal fun FeedCard(
     answer: (Map<String, AgentAnswer>) -> Unit,
     reply: (String) -> Unit,
     initiallyExpanded: Boolean = false,
+    permissionAnchor: ((Int) -> Unit)? = null,
 ) {
     val palette = MaterialTheme.colorScheme
     val muted = palette.onSurfaceVariant
     var menuOpen by remember { mutableStateOf(false) }
-    val clipboard = LocalClipboardManager.current
     val swipe = post.swipeActions(read)
     FeedSwipe(!pending && !replying, swipe, revealed, reveal, action) {
         Row(
@@ -279,51 +283,12 @@ internal fun FeedCard(
                     post.row.resolved != null -> Text(post.row.resolved, fontSize = 15.sp, color = muted)
                     post.needsInput -> Button(onClick = { action(FeedAction.OPEN) }) { Text("Open in Terminal") }
                     post.row.kind == AgentRowKind.QUESTION -> {
-                        AgentQuestionCard(post.row, answer)
+                        val owner = if (LocalDemo.current || post.terminal) null
+                            else LocalLive.current.draftOwner(post.sourceMac, post.tabId)
+                        AgentQuestionCard(post.row, answer, owner)
                         if (post.terminal) Button(onClick = { action(FeedAction.OPEN) }) { Text("Open in Terminal") }
                     }
-                    post.row.kind == AgentRowKind.PERMISSION -> {
-                        if (post.row.detail.isNotBlank()) {
-                            Column(Modifier.fillMaxWidth().background(palette.surface, RoundedCornerShape(14.dp)).padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Command", Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                                    IconButton(onClick = { clipboard.setText(AnnotatedString(post.row.detail)) }) {
-                                        Icon(Icons.Outlined.ContentCopy, "Copy command")
-                                    }
-                                }
-                                SelectionContainer {
-                                    Text(post.row.detail, Modifier.horizontalScroll(rememberScrollState()),
-                                        fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                                }
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (post.acceptsDecision(FeedAction.ALLOW)) {
-                                Button(onClick = { action(FeedAction.ALLOW) }) { Text("Allow once") }
-                            }
-                            if (post.acceptsDecision(FeedAction.DENY)) {
-                                OutlinedButton(onClick = { action(FeedAction.DENY) }) { Text("Deny", color = palette.error) }
-                            }
-                            if (swipe == listOf(FeedAction.OPEN)) {
-                                Button(onClick = { action(FeedAction.OPEN) }) { Text("Open tab") }
-                            }
-                        }
-                        if (post.acceptsDecision(FeedAction.ALWAYS_ALLOW)) {
-                            var confirm by remember(post) { mutableStateOf(false) }
-                            TextButton(onClick = { confirm = true }) { Text("Always allow") }
-                            if (confirm) AlertDialog(
-                                onDismissRequest = { confirm = false },
-                                title = { Text("Always allow this action?") },
-                                text = { Text(post.row.detail.ifBlank { post.row.text }) },
-                                dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
-                                confirmButton = {
-                                    TextButton(onClick = { confirm = false; action(FeedAction.ALWAYS_ALLOW) }) {
-                                        Text("Always allow")
-                                    }
-                                },
-                            )
-                        }
-                    }
+                    post.row.kind == AgentRowKind.PERMISSION -> FeedPermissionCard(post, permissionAnchor, action)
                 }
                 if (failure != null) {
                     Text(failure, color = palette.error, fontSize = 14.sp)
@@ -360,6 +325,84 @@ internal fun FeedCard(
                     }
                 }
                 HorizontalDivider(color = palette.outlineVariant, thickness = .5.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedPermissionCard(post: FeedPost, anchor: ((Int) -> Unit)?, action: (FeedAction) -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
+    val command = post.row.detail
+    val offered = post.permissionActions()
+    val measure = if (anchor == null) Modifier else Modifier.onGloballyPositioned {
+        anchor(it.positionInParent().y.roundToInt())
+    }
+    Column(Modifier.fillMaxWidth().then(measure), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (command.isNotBlank()) {
+            val lineCount = remember(command) { command.count { it == '\n' } + 1 }
+            var expanded by rememberSaveable(post.id, post.row.permissionFingerprint) { mutableStateOf(false) }
+            val capped = !expanded && with(LocalDensity.current) { 19.sp.toDp() * lineCount + 20.dp > 120.dp }
+            Column(Modifier.fillMaxWidth().background(palette.surface, RoundedCornerShape(14.dp))) {
+                Row(Modifier.padding(horizontal = 16.dp).heightIn(min = 40.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Command", Modifier.weight(1f), fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp, color = palette.onSurfaceVariant)
+                    IconButton(onClick = { clipboard.setText(AnnotatedString(command)) }, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Outlined.ContentCopy, "Copy command", Modifier.size(18.dp))
+                    }
+                }
+                Box(Modifier.fillMaxWidth().then(if (capped) Modifier.height(80.dp) else Modifier)) {
+                    SelectionContainer {
+                        Text(command, Modifier.horizontalScroll(rememberScrollState()).padding(16.dp, 4.dp, 16.dp, 16.dp),
+                            fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
+                    }
+                    if (capped) Box(Modifier.matchParentSize().background(
+                        Brush.verticalGradient(listOf(Color.Transparent, palette.surface))),
+                        contentAlignment = Alignment.BottomCenter) {
+                        TextButton(onClick = { expanded = true }) { Text("Show all $lineCount lines", color = palette.onSurface) }
+                    }
+                }
+            }
+        }
+        if (offered.isEmpty()) Button(onClick = { action(FeedAction.OPEN) }) { Text("Open tab") }
+        for (choices in offered.chunked(2)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (choice in choices) {
+                    val primary = choice == FeedAction.ALLOW
+                    val destructive = choice == FeedAction.DENY || choice == FeedAction.ALWAYS_DENY
+                    val label = if (primary) "Allow once" else choice.title
+                    var confirm by remember(post, choice) { mutableStateOf(false) }
+                    Button(
+                        onClick = {
+                            if (post.terminal && choice == FeedAction.ALWAYS_ALLOW) confirm = true
+                            else action(choice)
+                        },
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                            .testTag("feed.permission.${post.id}.${choice.name}"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (primary) palette.onBackground else palette.surfaceVariant,
+                            contentColor = when {
+                                destructive -> palette.error
+                                primary -> palette.background
+                                else -> palette.onSurface
+                            },
+                        ),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    ) { Text(label, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 21.sp) }
+                    if (confirm) AlertDialog(
+                        onDismissRequest = { confirm = false },
+                        title = { Text("Always allow this action?") },
+                        text = { Text(command.ifBlank { post.row.text }) },
+                        dismissButton = { TextButton(onClick = { confirm = false }) {
+                            Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel))
+                        } },
+                        confirmButton = { TextButton(onClick = { confirm = false; action(choice) }) { Text(label) } },
+                    )
+                }
+                if (offered.size > 1 && choices.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }

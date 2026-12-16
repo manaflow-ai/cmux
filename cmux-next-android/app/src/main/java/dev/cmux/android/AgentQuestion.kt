@@ -12,8 +12,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,39 +27,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val answerSaver = listSaver<Map<String, AgentAnswer>, String>(
-    save = { answers ->
-        buildList {
-            for ((id, answer) in answers) {
-                add(id)
-                add(answer.other)
-                add(answer.choices.size.toString())
-                addAll(answer.choices)
-            }
-        }
-    },
-    restore = { items ->
-        buildMap {
-            var i = 0
-            while (i < items.size) {
-                val id = items[i++]
-                val other = items[i++]
-                val count = items[i++].toInt()
-                put(id, AgentAnswer(items.subList(i, i + count).toSet(), other))
-                i += count
-            }
-        }
-    },
-)
-
 @Composable
-internal fun AgentQuestionCard(row: AgentRow, submit: (Map<String, AgentAnswer>) -> Unit) {
+internal fun AgentQuestionCard(
+    row: AgentRow,
+    submit: (Map<String, AgentAnswer>) -> Unit,
+    draftOwner: String? = null,
+) {
     val palette = MaterialTheme.colorScheme
     val questions = row.questions
     if (questions.isEmpty()) return
-    var page by rememberSaveable(row.id, row.permissionFingerprint) { mutableIntStateOf(0) }
-    var answers by rememberSaveable(row.id, row.permissionFingerprint, stateSaver = answerSaver) {
-        mutableStateOf(emptyMap<String, AgentAnswer>())
+    val demo = LocalDemo.current
+    val prefs = LocalPrefs.current
+    val drafts = remember(prefs) { AgentQuestionDraftStore(prefs) }
+    val restored = remember(row.id, row.permissionFingerprint, draftOwner, demo, prefs) {
+        if (demo) null else drafts.load(row, draftOwner)
+    }
+    var page by remember(row.id, row.permissionFingerprint, draftOwner, prefs) {
+        mutableIntStateOf(restored?.activeItem ?: 0)
+    }
+    var answers by remember(row.id, row.permissionFingerprint, draftOwner, prefs) {
+        mutableStateOf(restored?.answers ?: emptyMap())
+    }
+    LaunchedEffect(page, answers, row.id, row.permissionFingerprint, draftOwner, demo) {
+        if (!demo && (page != 0 || answers.isNotEmpty() || restored != null)) {
+            drafts.save(row, draftOwner, page.coerceIn(questions.indices), answers)
+        }
     }
     val focus = LocalFocusManager.current
     val index = page.coerceIn(questions.indices)

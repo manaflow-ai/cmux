@@ -247,7 +247,7 @@ internal fun AgentComposer(
                     }
                     if (!hasContent) {
                         IconButton(onClick = { setVoice(!voice) }) {
-                            Icon(Icons.Outlined.GraphicEq, if (voice) "End Voice Mode" else "Voice Mode",
+                            Icon(Icons.Outlined.GraphicEq, if (voice) stringResource(R.string.ios_voice_voicemode_button_end) else "Voice Mode",
                                 tint = if (voice) colors.primary else colors.onSurface)
                         }
                     }

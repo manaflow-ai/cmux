@@ -351,7 +351,13 @@ private fun AgentConversation(
             AgentAction.RETRY -> if (remote?.resend(row) != true) promptFor(row)?.let { draft = it.text }
             AgentAction.REVIEW -> if (demo && row.text == "transport-report.html") open("diff-report") else review = row
             AgentAction.VIEW -> if (row.kind == AgentRowKind.SUBAGENT) childPath = childPath + row.id
-                else detail = "Full output" to row.detail
+                else if (row.outputCut != null && remote != null) {
+                    detail = "Full output" to "Loading the full output…"
+                    remote.loadFullOutput(row) { full ->
+                        detail = "Full output" to (full?.detail?.ifBlank { "No output" }
+                            ?: "Couldn’t load the full output. Dismiss and open Full output to retry.")
+                    }
+                } else detail = "Full output" to row.detail
             AgentAction.THREAD -> detail = "Thread" to listOfNotNull(
                 row.replyingTo?.let { byId[it]?.text }, row.text,
             ).joinToString("\n\n")
@@ -429,7 +435,7 @@ private fun AgentConversation(
                 }
             },
             confirmButton = {},
-            dismissButton = { TextButton({ choosingFork = false }) { Text("Cancel") } },
+            dismissButton = { TextButton({ choosingFork = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
     }
     if (showConfig) {
@@ -492,7 +498,10 @@ private fun AgentConversation(
             }
         }
     }
-    detail?.let { (heading, body) -> AgentDetail(heading, body) { detail = null } }
+        detail?.let { (heading, body) -> AgentDetail(heading, body) {
+            detail = null
+            remote?.cancelFullOutput()
+        } }
     if (preview.isNotEmpty()) {
         FeedArtifactPreview(preview, 0) { preview = emptyList() }
         return
@@ -568,7 +577,7 @@ private fun AgentConversation(
                     }
                 }
                 Box {
-                    IconButton({ menu = true }) { Icon(Icons.Outlined.MoreHoriz, "More") }
+                    IconButton({ menu = true }) { Icon(Icons.Outlined.MoreHoriz, stringResource(R.string.ios_chief_mobile_chief_menu_more)) }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text("Files and Artifacts") }, onClick = {
                             menu = false
@@ -647,6 +656,7 @@ private fun AgentConversation(
                                 AgentMessage(
                                     row, query, bookmarked(row), row.replyingTo?.let { byId[it]?.text },
                                     act = { act(byId[row.id] ?: row, it) },
+                                    draftOwner = remote?.draftOwner,
                                     promptImages = if (LocalWorkspaceTabVisible.current) remote?.promptImages else null,
                                     open = open,
                                     preview = { path ->

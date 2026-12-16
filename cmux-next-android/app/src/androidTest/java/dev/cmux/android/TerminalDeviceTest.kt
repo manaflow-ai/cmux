@@ -4,6 +4,7 @@ import android.content.Intent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -123,9 +124,65 @@ class TerminalDeviceTest {
     }
 
     @Test fun selectionCanBeCancelledWithoutChangingTheBuffer() = launch("terminal-select") { app ->
-        app.await("getSelection().toString().includes('ls -la')")
+        app.await("holdSelection && ['Checking','Compiling','Finished'].includes(getSelection().toString())")
+        ui.waitUntilAtLeastOneExists(hasTestTag("terminal-selection"), 5_000)
+        ui.onNodeWithTag("terminal-message").assertTextEquals("ls -la")
+        ui.onNodeWithTag("terminal-send").assertIsEnabled()
+        val before = app.evaluate("JSON.stringify(lines())")
+        ui.onNodeWithText("Select All").performClick()
+        app.await("terminalSelection.text().includes('ls -la') && terminalSelection.text().includes('Finished')")
+        ui.onNodeWithTag("terminal-grid").performTouchInput { click(center) }
+        app.await("getSelection().isCollapsed && !holdSelection")
+        ui.onNodeWithTag("terminal-message").assertTextEquals("ls -la")
+        assertEquals(before, app.evaluate("JSON.stringify(lines())"))
+    }
+
+    @Test fun longPressSelectsAWordAndTheHandleExtendsIt() = launch("terminal-links") { app ->
+        app.await("lines().some(line=>line.includes('ls -la'))")
+        val text = "alpha beta gamma"
+        val encoded = java.util.Base64.getEncoder().encodeToString(("\r\n".repeat(10) + text).toByteArray())
+        assertEquals("true", app.evaluate("write('$encoded',cols,rows,true,true)"))
+        app.await("lines().includes('$text')")
+        fun point(expression: String): Offset {
+            val values = org.json.JSONArray(checkNotNull(app.evaluate(expression)))
+            return Offset(values.getDouble(0).toFloat(), values.getDouble(1).toFloat())
+        }
+        val at = point("""(() => {
+            const r=document.createRange();
+            const row=main.children[lines().indexOf('$text')];
+            row.scrollIntoView({block:"center"});
+            r.setStart(row.firstChild.firstChild,6);
+            r.setEnd(row.firstChild.firstChild,10);
+            const b=r.getBoundingClientRect();
+            return [(b.left+b.width/2)/innerWidth,(b.top+b.height/2)/innerHeight];
+        })()""")
+        val grid = ui.onNodeWithTag("terminal-grid")
+        grid.performTouchInput { longClick(Offset(width * at.x, height * at.y), durationMillis = 700L) }
+        app.await("holdSelection && terminalSelection.text()==='beta'")
+        ui.waitUntilAtLeastOneExists(hasTestTag("terminal-selection"), 5_000)
+        val knob = point("""(() => {
+            const b=document.getElementById("selection-end").getBoundingClientRect();
+            return [(b.left+b.width/2)/innerWidth,(b.bottom-7)/innerHeight];
+        })()""")
+        grid.performTouchInput {
+            down(Offset(width * knob.x, height * knob.y))
+            moveTo(Offset(width * at.x * 2f, height * at.y))
+            up()
+        }
+        app.await("terminalSelection.text().trimEnd()==='beta gamma'")
+    }
+
+    @Test fun copyModeCanMoveAndExitWithoutWritingToTheShell() = launch("terminal-links") { app ->
+        app.await("lines().some(line=>line.includes('ls -la'))")
+        val before = app.evaluate("JSON.stringify(lines())")
+        ui.onNodeWithContentDescription("Select text").performScrollTo().performClick()
+        ui.waitUntilAtLeastOneExists(hasTestTag("terminal.copyMode"), 5_000)
+        app.await("holdSelection && terminalSelection.text().includes('❯')")
+        app.evaluate("terminalSelection.move('g');terminalSelection.move('v')")
+        app.await("terminalSelection.text().startsWith('Last login')")
         ui.onNodeWithText("Done").performClick()
-        app.await("getSelection().isCollapsed && lines().some(line=>line.includes('ls -la'))")
+        app.await("!holdSelection && getSelection().isCollapsed")
+        assertEquals(before, app.evaluate("JSON.stringify(lines())"))
     }
 
     @Test fun findNavigatesPaintedTextAndClearsHighlight() = launch("terminal-find") { app ->
@@ -133,6 +190,30 @@ class TerminalDeviceTest {
         ui.onNodeWithContentDescription("Previous match").performClick()
         ui.onNodeWithContentDescription("Close find").performClick()
         app.await("mark===null")
+    }
+
+    @Test fun hybridResizeClearsReflowedHistoryButRestoresTheCurrentScreenAndInputModes() = launch("terminal-links") { app ->
+        app.await("lines().some(line=>line.includes('ls -la'))")
+        fun send(event: TerminalEvent.Bytes) {
+            assertEquals("true", app.evaluate(event.writeScript(0, event.data.size)))
+        }
+        val old = (0..10).joinToString("\r\n") { "old line $it" }
+        val active = "\u001b[?1h\u001b[?1006h\u001b[?2004h"
+        val key = "\u001b[?25l\u001b[0m\u001b[H\u001b[2Jnew"
+        val original = TerminalGrid(24, 4)
+        val resized = TerminalGrid(26, 3)
+        send(TerminalEvent.Bytes((old + active).toByteArray(), reset = original))
+        app.await("historyRows > 0 && lines().some(s => s.includes('old line'))")
+        send(TerminalEvent.Bytes(key.toByteArray(), resize = resized))
+        val restored = "[1,1006,2004].every(m => g.ghostty_terminal_get_mode(t,m,0))"
+        app.await("!alt && !historyRows && lines().length === 3 && lines()[0] === 'new' && $restored")
+        send(TerminalEvent.Bytes("\u001b[?1049h\u001b[Hother".toByteArray()))
+        app.await("alt && lines()[0] === 'other'")
+        send(TerminalEvent.Bytes(key.toByteArray(), resize = original))
+        app.await("alt && lines().length === 4 && lines()[0] === 'new' && $restored")
+        send(TerminalEvent.Bytes("\u001b[?2004l\u001b[?1l\u001b[?1006l\u001b[?1049l".toByteArray()))
+        send(TerminalEvent.Bytes(key.toByteArray(), resize = resized))
+        app.await("!alt && lines()[0] === 'new' && [1,1006,2004].every(m => !g.ghostty_terminal_get_mode(t,m,0))")
     }
 
     @Test fun nativePredictionAndGridPolicyUseThePackagedRustLibrary() {

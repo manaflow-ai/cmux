@@ -35,6 +35,10 @@ internal data class AgentRow(
     val sentAt: Long? = null,
     val promptImage: AgentToolImage? = null,
     val recordedImages: List<AgentRecordedImage> = emptyList(),
+    // Recognized ACP permission kinds in display order, each bound to a unique option ID.
+    val permissionOptions: Map<String, String> = emptyMap(),
+    val toolCallId: String? = null,
+    val outputCut: AgentToolOutputCut? = null,
 )
 
 internal data class AgentAsk(

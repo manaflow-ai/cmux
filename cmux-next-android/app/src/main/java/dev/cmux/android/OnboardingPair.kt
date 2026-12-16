@@ -218,7 +218,7 @@ internal fun OnboardingPair(start: String, email: String?, next: () -> Unit) {
 }
 
 @Composable
-private fun NumberedStep(number: Int, lead: String, highlight: String, tail: String) {
+internal fun NumberedStep(number: Int, lead: String, highlight: String, tail: String) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
         Box(Modifier.sizeIn(minWidth = 22.dp, minHeight = 22.dp).background(colors.surface, CircleShape),
@@ -246,7 +246,10 @@ private fun ApprovalStatus(row: ApprovalRow, retry: () -> Unit) {
             else -> Icon(Icons.Default.Error, null, marker, tint = Color(0xffff9500))
         }
         Column {
-            Text(row.title, fontSize = 15.sp, color = colors.onBackground, fontWeight = FontWeight.SemiBold)
+            val title = if (row.phase == ApprovalPhase.FAILED)
+                stringResource(R.string.ios_transport_mobile_link_line_failed_mac, row.name)
+            else row.title
+            Text(title, fontSize = 15.sp, color = colors.onBackground, fontWeight = FontWeight.SemiBold)
             val detail = when (row.phase) {
                 ApprovalPhase.ASKING -> "Look for cmux on your Mac"
                 ApprovalPhase.DECLINED -> "Ask again, then click Allow on the Mac"

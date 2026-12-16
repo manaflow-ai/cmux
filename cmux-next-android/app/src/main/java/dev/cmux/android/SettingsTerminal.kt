@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.SpanStyle
@@ -53,7 +54,7 @@ internal fun SettingsTerminal(page: String, go: (String) -> Unit) {
         "key-bar" -> SettingsKeyBar()
         "sizing" -> SettingsSizing()
         else -> {
-            SettingsGroup("Text") {
+            SettingsGroup(stringResource(R.string.ios_chief_mobile_chief_colors_text)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Font size", Modifier.weight(1f), fontSize = 17.sp, color = colors.onSurface)
                     Text("$size pt", color = colors.onSurfaceVariant)
@@ -77,7 +78,7 @@ internal fun SettingsTerminal(page: String, go: (String) -> Unit) {
                 SettingsToggle("Jump to Bottom Button", "terminalJumpToBottom", true,
                     "Show above the composer when you scroll up.")
             }
-            SettingsGroup("Code") {
+            SettingsGroup(stringResource(R.string.ios_design_codeboxes_label)) {
                 SettingsToggle("Wrap code and diff lines", "wrapCode")
                 SettingsToggle("Key clicks", "keyClicks", true)
                 SettingsItem("Key bar") { go("key-bar") }

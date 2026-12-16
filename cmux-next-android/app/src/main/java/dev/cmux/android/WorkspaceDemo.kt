@@ -52,7 +52,7 @@ internal object WorkspaceDemo {
             if (id == "cmux") {
                 add(WsTab("$id-browser", "Preview", "browser"))
                 add(WsTab("$id-stream-browser", "On Mac", "stream-browser"))
-                add(WsTab("$id-simulator", "iPhone", "simulator"))
+                add(WsTab("$id-simulator", "iPhone 17", "simulator"))
                 add(WsTab("$id-screen-sharing", "Demo desktop", "screen-sharing"))
                 add(WsTab("$id-terminal-chat", "Terminal chat", "terminal-chat"))
             }

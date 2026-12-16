@@ -20,6 +20,37 @@ class FeedTimelineTest {
         assertEquals(listOf(FeedAction.DECLINE, FeedAction.ANSWER), posts.first().swipeActions(false))
     }
 
+    @Test fun freshQuestionsStartAtReleaseAndThePermissionShowsItsExactOptions() {
+        val posts = FeedSamples.posts(10_000_000L)
+        val asks = posts.filter(FeedFilter.NEEDS_YOU::accepts)
+        assertEquals(listOf("Release", "Changelog", "Notify"), asks.first().row.questions.map { it.header })
+        val permission = asks.last()
+        assertEquals(listOf(FeedAction.ALLOW, FeedAction.ALWAYS_ALLOW, FeedAction.DENY), permission.permissionActions())
+        assertFalse(permission.acceptsDecision(FeedAction.ALWAYS_DENY))
+        assertEquals(listOf(FeedAction.DENY, FeedAction.ALLOW), permission.swipeActions(false))
+        assertFalse(permission.copy(terminal = true).acceptsDecision(FeedAction.ALWAYS_ALLOW))
+        assertTrue(permission.copy(row = permission.row.copy(resolved = "Denied")).permissionActions().isEmpty())
+    }
+
+    @Test fun permissionButtonOrderComesFromTheActualMacRequest() {
+        val request = JSONObject("""{
+            "toolCall":{"title":"Allow changes?"},
+            "options":[{"kind":"reject_always","optionId":"always-no"},
+                       {"kind":"allow_once","optionId":"yes"},
+                       {"kind":"allow_always","optionId":"always-yes"},
+                       {"kind":"reject_once","optionId":"no"}]
+        }""")
+        val permission = post("a").copy(row = agentPermissionRow("p", request))
+        assertEquals(listOf(FeedAction.ALWAYS_DENY, FeedAction.ALLOW, FeedAction.ALWAYS_ALLOW, FeedAction.DENY),
+            permission.permissionActions())
+        assertEquals(listOf(FeedAction.DENY, FeedAction.ALLOW), permission.swipeActions(false))
+        request.getJSONArray("options").remove(3)
+        request.getJSONArray("options").remove(1)
+        val lasting = permission.copy(row = agentPermissionRow("p", request)).swipeActions(false)
+        assertEquals(listOf(FeedAction.ALWAYS_DENY, FeedAction.ALWAYS_ALLOW), lasting)
+        assertNull(feedSwipeResult(380f, 390, 164f, lasting))
+    }
+
     @Test fun foldsOnlyAdjacentChatUpdatesFromTheSameMacAndWorkspace() {
         val posts = listOf(
             post("a"), post("b"), post("c").copy(sourceMac = "mac-b"),

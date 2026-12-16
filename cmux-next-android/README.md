@@ -41,7 +41,7 @@ Run `./gradlew :app:connectedDebugAndroidTest` with only the intended test emula
 
 ### Exercise the packaged Rust link
 
-The optional [host check](scripts/verify-local-link.py) creates a temporary Rust signaling server, host and stub terminal daemon. It checks an encrypted WireGuard relay, a 100,000-byte round trip and an Android daemon request. Its synthetic account is isolated from the installed user's session. The relay runs on loopback. Production TLS, account authorization, pairing, direct routes and video still need separate checks.
+The optional [host check](scripts/verify-local-link.py) creates a temporary Rust signaling server, host and stub terminal daemon. It checks an encrypted WireGuard relay, a 100,000-byte round trip and an Android daemon request. Its synthetic account is isolated from the installed user's session. The relay runs on loopback. Production TLS, account authorization, direct routes and video still need separate checks.
 
 Build the three command-line binaries on a compatible build host using the same revision. Run the following from `cmux-next-ios/rust`.
 
@@ -57,4 +57,11 @@ python3 -IB scripts/verify-local-link.py --bin-dir /path/to/host-binaries \
   --serial emulator-5554 --avd YOUR_TEST_AVD
 ```
 
+Run the command again with `--pair` to exercise phone pairing. This requires OpenSSL. The supervised Rust host holds the request until the emulator observes it, presents an approval prompt through the control protocol and accepts only the matching disposable phone and proof keys. The Android client verifies the Mac proof and sends an echo over the authenticated link. The check uses ephemeral software keys. It does not establish key persistence or verify the Mac approval UI.
+
 The script checks the device identity before starting the fixture. It allocates a temporary port with `adb reverse` and removes that mapping on exit. The test skips ordinary instrumentation runs without fixture arguments.
+
+For a trusted reconnect test, run the same supervised local command with
+`--reconnect` in place of `--pair`. The fixture reloads temporary P-256 keys
+from Android Keystore, reconnects without another approval, rejects a changed
+Mac key, and removes the test aliases. Only use a dedicated emulator.

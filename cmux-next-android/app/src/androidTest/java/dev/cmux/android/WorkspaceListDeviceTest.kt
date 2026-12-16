@@ -88,6 +88,33 @@ class WorkspaceListDeviceTest {
         ui.waitUntilAtLeastOneExists(hasText("ghostty"), 5_000)
     }
 
+    @Test fun searchReplacesTheToolbarAndKeepsNeedsYouAtTheTop() = launch("search") {
+        waitForRow()
+        ui.onNode(hasSetTextAction()).assertIsFocused()
+        ui.onNodeWithText("Needs You").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Filter").assertDoesNotExist()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.onNodeWithContentDescription("Filter").assertIsDisplayed()
+        ui.onNodeWithText("Needs You").assertIsDisplayed()
+    }
+
+    @Test fun reconnectingPreservesThePlannedInboxUnderTheNotice() = launch("workspaces-reconnecting") {
+        waitForRow()
+        ui.onNodeWithText("Reconnecting…").assertIsDisplayed()
+        ui.onNodeWithText("2 need you").assertIsDisplayed()
+        ui.onNodeWithText("Needs You").assertIsDisplayed()
+        ui.onNodeWithText("Loading workspaces…").assertDoesNotExist()
+    }
+
+    @Test fun noMacsShowsSetupStepsAndKeepsPairingReachable() = launch("workspaces-no-macs") {
+        ui.waitUntilAtLeastOneExists(hasTestTag("workspaces.connect-mac"), 15_000)
+        ui.onNodeWithText("Connect your Mac").assertIsDisplayed()
+        ui.onNodeWithText("Account Settings").assertIsDisplayed()
+        ui.onNodeWithText("with this account", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Allow iPhone Connections", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Connect Mac").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun failedFirstLoadRetriesIntoRealRustPlannedRows() = launch("workspaces-error") {
         ui.waitUntilAtLeastOneExists(hasText("Retry"), 5_000)
         ui.onNodeWithText("Retry").performClick()

@@ -18,6 +18,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.isEnabled
@@ -209,11 +210,21 @@ class SceneCaptureTest {
     }
 
     /** A toolbar can become enabled before Ghostty paints the first PTY bytes. */
-    private fun awaitTerminalPaint(scenario: ActivityScenario<MainActivity>, intro: Boolean) {
-        val expression = if (intro) {
+    private fun awaitTerminalPaint(scenario: ActivityScenario<MainActivity>, scene: String) {
+        val expression = when {
+            scene == "terminal-select" -> {
+                compose.waitUntilAtLeastOneExists(hasTestTag("terminal-selection"), 15_000)
+                compose.waitUntilAtLeastOneExists(
+                    hasTestTag("terminal-message") and androidx.compose.ui.test.hasText("ls -la"), 15_000,
+                )
+                "holdSelection && !getSelection().isCollapsed && terminalSelection.text().trim().length>0" +
+                    " && lines().some(row => row.includes('Finished'))"
+            }
             // The first ls or git row may already be in scrollback on a short display.
-            "Array.from(main.children).some(row => row.textContent.includes('git log --on'))"
-        } else "lines().some(row => row.trim().length > 0)"
+            scene == "terminal" || scene.startsWith("terminal-theme-") ->
+                "Array.from(main.children).some(row => row.textContent.includes('HEAD -> main'))"
+            else -> "lines().some(row => row.trim().length > 0)"
+        }
         compose.waitUntil(30_000) {
             val done = CountDownLatch(1)
             val painted = AtomicBoolean(false)
@@ -469,17 +480,31 @@ class SceneCaptureTest {
                     .fetchSemanticsNodes().size == 1
             }
         }
+        if (scene == "agent-list-refreshing" && !afterInteraction) {
+            // The delayed status runs on the Compose test clock. Waiting for
+            // wall time alone never advances a LaunchedEffect's delay.
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithTag("agentChats.search").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.mainClock.advanceTimeBy(10_500)
+            compose.onNodeWithTag("agentChats.updating").assertIsDisplayed()
+        }
+        if (scene == "simulator" && !afterInteraction) {
+            // Wait for the codec to render and populate the diagnostic overlay.
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithTag("browser.meter", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
         val animationMs = when {
-            // The updating status is intentionally silent for the first ten seconds.
-            scene == "agent-list-refreshing" -> 10_500L
             scene.startsWith("welcome") -> 2600L
+            scene == "finale" -> 1550L
             scene == "setup" || scene.startsWith("setup-") -> 1150L
             scene.startsWith("terminal") || scene.startsWith("browser") -> 1000L
             wantsIme -> 750L
             else -> 450L
         }
         val requiresTerminal = scene == "terminal" || scene.startsWith("terminal-theme-") ||
-            scene in setOf("terminal-long", "terminal-vim", "terminal-alt", "terminal-claude",
+            scene in setOf("terminal-select", "terminal-long", "terminal-vim", "terminal-alt", "terminal-claude",
                 "terminal-claude-stream", "terminal-links", "terminal-streaming")
         if (requiresTerminal && !afterInteraction) {
             // Match the terminal device tests. Accessibility text can be a
@@ -488,7 +513,7 @@ class SceneCaptureTest {
                 compose.onAllNodes(hasContentDescription("Keyboard") and isEnabled() and
                     hasAnyAncestor(hasTestTag("terminal-keybar"))).fetchSemanticsNodes().isNotEmpty()
             }
-            awaitTerminalPaint(scenario, scene == "terminal" || scene.startsWith("terminal-theme-"))
+            awaitTerminalPaint(scenario, scene)
         }
         val expectedLabel = if (afterInteraction) null else when (scene) {
             "agent-incoming" -> "Rebasing now"
@@ -519,7 +544,10 @@ class SceneCaptureTest {
                 val view = activity.window.decorView
                 val config = activity.resources.configuration
                 val ime = WindowInsetsCompat.Type.ime()
-                if (!wantsIme && ViewCompat.getRootWindowInsets(view)?.isVisible(ime) == true) {
+                val visibleIme = ViewCompat.getRootWindowInsets(view)?.isVisible(ime) == true
+                val needsKeyboard = !afterInteraction && scene in setOf("chief-turn-failed", "chief-keyboard", "email")
+                if (needsKeyboard && !visibleIme) return@onActivity
+                if (!wantsIme && visibleIme) {
                     ViewCompat.getWindowInsetsController(view)?.hide(ime)
                 } else {
                     ready = view.isShown && view.width > 0 && when (variant) {

@@ -563,7 +563,7 @@
     },
     {
       "id": "interaction-feed-question-all-answered",
-      "scene": "feed-ask",
+      "scene": "feed",
       "steps": [
         {
           "op": "tap_text",
@@ -583,6 +583,10 @@
         },
         {
           "op": "tap_text",
+          "value": "Next"
+        },
+        {
+          "op": "tap_text",
           "value": "Yes, post it"
         }
       ],
@@ -594,15 +598,11 @@
     },
     {
       "id": "interaction-feed-question-decline-swipe",
-      "scene": "feed-ask",
+      "scene": "feed",
       "steps": [
         {
           "op": "swipe_left_tag",
           "value": "feed.row.f-question"
-        },
-        {
-          "op": "tap_text",
-          "value": "Decline"
         }
       ],
       "area": "feed",
@@ -646,8 +646,8 @@
       "scene": "feed-swipe",
       "steps": [
         {
-          "op": "tap_text",
-          "value": "Allow"
+          "op": "tap_tag",
+          "value": "feed.swipe.ALLOW"
         }
       ],
       "area": "feed",
@@ -660,8 +660,8 @@
       "scene": "feed-swipe",
       "steps": [
         {
-          "op": "tap_text",
-          "value": "Deny"
+          "op": "tap_tag",
+          "value": "feed.swipe.DENY"
         }
       ],
       "area": "feed",
@@ -745,14 +745,14 @@
     },
     {
       "id": "interaction-feed-menu-notifications",
-      "scene": "feed-menu",
+      "scene": "settings",
       "steps": [
         {
-          "op": "tap_text",
-          "value": "Notifications"
+          "op": "tap_tag",
+          "value": "settings.notifications"
         }
       ],
-      "area": "feed",
+      "area": "settings",
       "ios_key": [
         "ios-feed-question-notify-light",
         "ios-feed-question-notify-dark"
@@ -760,14 +760,14 @@
     },
     {
       "id": "interaction-feed-menu-review-changes",
-      "scene": "feed-menu",
+      "scene": "agent-markdown",
       "steps": [
         {
           "op": "tap_text",
-          "value": "Review changes"
+          "value": "Review"
         }
       ],
-      "area": "feed",
+      "area": "chat",
       "ios_key": [
         "diff-from-chat"
       ]
@@ -776,6 +776,10 @@
       "id": "interaction-feed-stack-expand-finished",
       "scene": "feed-finished",
       "steps": [
+        {
+          "op": "scroll_to_tag",
+          "value": "feed.fold.f-run-4"
+        },
         {
           "op": "tap_tag",
           "value": "feed.fold.f-run-4"
@@ -810,6 +814,10 @@
       "scene": "feed",
       "steps": [
         {
+          "op": "scroll_to_tag",
+          "value": "feed.action.f-pricing.OPEN"
+        },
+        {
           "op": "tap_tag",
           "value": "feed.action.f-pricing.OPEN"
         }
@@ -823,6 +831,10 @@
       "id": "interaction-feed-row-copy-pricing",
       "scene": "feed",
       "steps": [
+        {
+          "op": "scroll_to_tag",
+          "value": "feed.action.f-pricing.COPY"
+        },
         {
           "op": "tap_tag",
           "value": "feed.action.f-pricing.COPY"

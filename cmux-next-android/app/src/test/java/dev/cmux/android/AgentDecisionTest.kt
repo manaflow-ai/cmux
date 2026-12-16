@@ -61,6 +61,38 @@ class AgentDecisionTest {
     }
 
     @Test
+    fun lastingChoicesMustBeOfferedAndAnApprovalAlwaysNeedsProof() {
+        assertThrows(IllegalArgumentException::class.java) { agentDecision("s", info, row, true, lasting = true) }
+        assertThrows(IllegalArgumentException::class.java) { agentDecision("s", info, row, false, lasting = true) }
+        val options = request.getJSONArray("options")
+        options.put(JSONObject().put("kind", "allow_always").put("optionId", "allow-session"))
+        options.put(JSONObject().put("kind", "reject_always").put("optionId", "reject-session"))
+        val current = agentPermissionRow("p", request)
+        val allow = agentDecision("s", info, current, true, lasting = true)
+        val deny = agentDecision("s", info, current, false, lasting = true)
+        assertEquals("allow-session", allow.params.getString("optionId"))
+        assertEquals(true, allow.needsProof)
+        assertEquals("reject-session", deny.params.getString("optionId"))
+        assertEquals(false, deny.needsProof)
+        assertEquals("yes", agentDecision("s", info, current, true).params.getString("optionId"))
+        options.getJSONObject(2).put("optionId", "changed")
+        assertThrows(IllegalArgumentException::class.java) { agentDecision("s", info, current, true, lasting = true) }
+    }
+
+    @Test
+    fun malformedOrAmbiguousLastingChoicesCannotAuthorizeARequest() {
+        val options = request.getJSONArray("options")
+        options.put(JSONObject().put("kind", "allow_always").put("optionId", "no"))
+        options.put(JSONObject().put("kind", "reject_always").put("optionId", "a"))
+        options.put(JSONObject().put("kind", "reject_always").put("optionId", "b"))
+        options.put(JSONObject().put("kind", "allow_for_day").put("optionId", "day"))
+        val current = agentPermissionRow("p", request)
+        assertEquals(mapOf("allow_once" to "yes"), current.permissionOptions)
+        assertThrows(IllegalArgumentException::class.java) { agentDecision("s", info, current, true, lasting = true) }
+        assertThrows(IllegalArgumentException::class.java) { agentDecision("s", info, current, false, lasting = true) }
+    }
+
+    @Test
     fun sessionMismatchOrEditedToolRejectsAStaleTap() {
         assertThrows(IllegalArgumentException::class.java) { agentDecision("other", info, row, true) }
         request.getJSONObject("toolCall").put("toolCallId", "changed")

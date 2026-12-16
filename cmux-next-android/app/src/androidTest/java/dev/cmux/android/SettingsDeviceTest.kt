@@ -29,15 +29,30 @@ class SettingsDeviceTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val demo get() = context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
 
-    private fun launch(scene: String, body: () -> Unit) {
+    private fun launch(scene: String, look: String? = null, body: () -> Unit) {
         check(BuildConfig.DEBUG)
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             putExtra("screen", scene)
+            if (look != null) putExtra("appearance", look)
         }
         ActivityScenario.launch<MainActivity>(intent).use {
             compose.waitForIdle()
             body()
+        }
+    }
+
+    @Test fun demoAppearanceTracksWindowWithoutWritingAnOverrideToDisk() {
+        val before = demo.getString("appearance", null)
+        try {
+            demo.edit().putString("appearance", "dark").apply()
+            launch("appearance", "light") {
+                compose.onNodeWithTag("settings.appearance.light").assertIsSelected()
+                compose.runOnIdle { assertEquals("dark", demo.getString("appearance", null)) }
+                compose.onNodeWithTag("settings.appearance.dark").performClick().assertIsSelected()
+            }
+        } finally {
+            demo.edit().putString("appearance", before).apply()
         }
     }
 

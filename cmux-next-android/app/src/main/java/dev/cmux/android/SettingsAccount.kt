@@ -554,7 +554,7 @@ private fun DeviceDirectory(open: (String) -> Unit) {
     SettingsGroup("Macs", if (demo) null else "Removed Macs can return when you sign in again.") {
         if (loadError != null) RetryRow(loadError.orEmpty()) { reload++ }
         else if (devices == null) SettingsItem("Loading…")
-        else if (computers.isEmpty()) SettingsItem("Sign in to cmux on your Mac to connect it.")
+        else if (computers.isEmpty()) SettingsItem(stringResource(R.string.ios_settings_mobile_devices_empty))
         computers.forEach { device ->
             key(device.id) {
                 val current = macs.firstOrNull { it.id in device.ids }
@@ -837,7 +837,7 @@ private fun ConnectionPreferences(scene: String?) {
                     error = "Install Tailscale and connect it to your tailnet."
                 }
             }
-            SettingsToggle("Fall back to built-in", "tailscaleFallback")
+            SettingsToggle(stringResource(R.string.ios_settings_mobile_transport_tailscale_fallback), "tailscaleFallback")
         }
     }
     SettingsGroup(

@@ -1,5 +1,6 @@
 package dev.cmux.android
 
+import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
@@ -376,7 +377,8 @@ private fun PermissionRow(
                 )
                 item == SetupPermission.LAN -> Icon(
                     if (checked) Icons.Outlined.Check else Icons.Outlined.Close,
-                    if (checked) "On" else "Unavailable", tint = colors.onSurfaceVariant,
+                    if (checked) stringResource(R.string.ios_voice_chieflive_value_on) else "Unavailable",
+                    tint = colors.onSurfaceVariant,
                 )
                 else -> Switch(
                     checked, set, enabled = !requesting,

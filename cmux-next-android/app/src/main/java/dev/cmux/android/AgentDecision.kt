@@ -43,8 +43,10 @@ internal fun agentDecision(
     row: AgentRow,
     allow: Boolean,
     answers: Map<String, AgentAnswer>? = null,
+    lasting: Boolean = false,
 ): AgentDecision {
     require(info.text("sessionId") == sessionId)
+    require(!lasting || row.kind == AgentRowKind.PERMISSION && answers == null)
     require(row.resolved == null && row.kind in setOf(AgentRowKind.PERMISSION, AgentRowKind.QUESTION))
     val permission = requireNotNull(row.permissionId)
     val pending = info.optJSONArray("pending").decisionObjects()
@@ -67,8 +69,14 @@ internal fun agentDecision(
         require(item.choices.any { it.id == choice })
         options.single { it.text("optionId") == choice && it.text("kind") in setOf("allow_once", "reject_once") }
     } else {
-        val kind = if (allow) "allow_once" else "reject_once"
-        val id = requireNotNull(if (allow) current.allowOptionId else current.rejectOptionId)
+        val kind = if (lasting) {
+            if (allow) "allow_always" else "reject_always"
+        } else if (allow) "allow_once" else "reject_once"
+        val id = requireNotNull(when {
+            lasting -> current.permissionOptions[kind]
+            allow -> current.allowOptionId
+            else -> current.rejectOptionId
+        })
         options.single { it.text("kind") == kind && it.text("optionId") == id }
     }
     val optionId = requireNotNull(option.text("optionId"))
@@ -76,7 +84,7 @@ internal fun agentDecision(
     val decision = JSONObject().put("sessionId", sessionId).put("permissionId", permission)
         .put("optionId", optionId)
     if (encoded != null) decision.put("answers", encoded)
-    return AgentDecision(decision, option.text("kind") == "allow_once")
+    return AgentDecision(decision, option.text("kind") in setOf("allow_once", "allow_always"))
 }
 
 /** Re-read on the pinned Mac after the tap. Discard a stale, edited or already answered ask. */
@@ -87,10 +95,12 @@ internal suspend fun LiveSession.agentRespond(
     row: AgentRow,
     allow: Boolean,
     answers: Map<String, AgentAnswer>? = null,
+    lasting: Boolean = false,
 ) {
+    val owner = draftOwner(macId, sessionId)
     withAgent(macId) { rpc ->
         val info = rpc.request("_acpmux/info", JSONObject().put("sessionId", sessionId))
-        val (decision, needsProof) = agentDecision(sessionId, info, row, allow, answers)
+        val (decision, needsProof) = agentDecision(sessionId, info, row, allow, answers, lasting)
         if (needsProof) {
             val signature = identity.signedMeta(
                 macId, info, decision.getString("permissionId"), decision.getString("optionId"),
@@ -100,4 +110,5 @@ internal suspend fun LiveSession.agentRespond(
         }
         rpc.request("_acpmux/permission_respond", decision)
     }
+    discardQuestion(row, owner)
 }

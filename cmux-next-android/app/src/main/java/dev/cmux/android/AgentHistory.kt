@@ -55,6 +55,7 @@ internal class AgentHistory(
     private val current = AgentRecords()
     private var lastSequence = -1L
 
+    val cursor get() = lastSequence
     val through get() = if (canMarkSeen) lastSequence else -1L
     val busy get() = current.busy
     val commands get() = current.commands

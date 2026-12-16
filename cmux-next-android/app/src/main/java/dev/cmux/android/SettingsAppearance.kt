@@ -32,7 +32,8 @@ import androidx.compose.ui.unit.sp
 internal fun SettingsAppearance(matchMac: Boolean, go: (String) -> Unit) {
     val prefs = settingsPrefs()
     val colors = MaterialTheme.colorScheme
-    val appearance = prefs.getString("appearance", "system")
+    val selection = LocalAppearanceSelection.current
+    val appearance = selection?.value ?: prefs.getString("appearance", "system")
     val haptic = LocalHapticFeedback.current
     SettingsGroup("Theme") {
         Row(
@@ -45,6 +46,7 @@ internal fun SettingsAppearance(matchMac: Boolean, go: (String) -> Unit) {
                 Column(
                     Modifier.weight(1f).testTag("settings.appearance.$mode")
                         .selectable(selected, role = Role.RadioButton) {
+                            selection?.value = mode
                             prefs.edit().putString("appearance", mode).apply()
                             if (prefs.getBoolean("haptics", true)) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

@@ -111,6 +111,15 @@ internal fun IdentityService.linkPath(macId: String): String? = PairedLinks.acti
 
 internal fun IdentityService.linkReport(macId: String) = PairedLinks.active(macId)?.link?.report()
 
+/** One diagnostics reader per admitted Rust link. The active-account fence is PairedLinks. */
+internal fun IdentityService.startLinkDiagnostics(
+    macId: String,
+    scope: kotlinx.coroutines.CoroutineScope,
+    timelineOn: () -> Boolean,
+    onSample: (LinkDiagnosticsSample) -> Unit,
+    onRepair: (LinkRepairSample) -> Unit = {},
+): LinkDiagnosticsSession? = PairedLinks.active(macId)?.link?.startDiagnostics(scope, timelineOn, onSample, onRepair)
+
 /** A resume probes only an existing admitted link. An old timeout must
  * neither close a replacement nor cause a new pairing prompt. */
 internal suspend fun IdentityService.probeLink(macId: String): Boolean {
@@ -297,3 +306,7 @@ internal suspend fun IdentityService.removeThisPhoneFromMacs() = identityIO {
         }
     }
 }
+
+/** Exact link identity fence for long-lived acpmux hubs. */
+internal fun IdentityService.linkIsCurrent(macId: String, expected: MacLink): Boolean =
+    PairedLinks.active(macId)?.link === expected

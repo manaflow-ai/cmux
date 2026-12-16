@@ -121,12 +121,25 @@ internal fun agentPermissionRow(permissionId: String, request: JSONObject): Agen
         ?: input?.text("plan") ?: input?.agentCommand() ?: input?.text("file_path")
         ?: input?.text("path") ?: tool.agentOutput()
     val subject = questions.firstOrNull()?.prompt ?: title ?: return unsupported
+    // Never let a duplicate ID or ambiguous kind authorize a different choice.
+    val knownKinds = setOf("allow_once", "allow_always", "reject_once", "reject_always")
+    val ids = options.groupingBy { it.text("optionId") }.eachCount()
+    val kinds = options.groupingBy { it.text("kind") }.eachCount()
+    val offered = buildMap<String, String> {
+        for (option in options) {
+            val kind = option.text("kind") ?: continue
+            val optionId = option.text("optionId") ?: continue
+            if (kind !in knownKinds) continue
+            if (ids[optionId] == 1 && kinds[kind] == 1) put(kind, optionId)
+        }
+    }
     return AgentRow(
         key, if (questions.isEmpty()) AgentRowKind.PERMISSION else AgentRowKind.QUESTION,
         subject, listOfNotNull(request.text("cwd"), detail).joinToString("\n"),
         questions = questions, permissionId = permissionId, questionHarness = harness,
-        allowOptionId = options.singleOrNull { it.text("kind") == "allow_once" }?.text("optionId"),
-        rejectOptionId = options.singleOrNull { it.text("kind") == "reject_once" }?.text("optionId"),
+        allowOptionId = offered["allow_once"],
+        rejectOptionId = offered["reject_once"],
+        permissionOptions = if (questions.isEmpty()) offered else emptyMap(),
         permissionFingerprint = agentRequestDigest(request) ?: return unsupported,
     )
 }
@@ -177,6 +190,13 @@ private fun JSONObject.agentOutput(): String? {
 }
 
 /** Content and rawOutput are snapshots. pi's terminal data alone is incremental. */
+private fun JSONObject.toolOutputCut(): AgentToolOutputCut? {
+    val cut = optJSONObject("_meta")?.optJSONObject("acpmux")?.optJSONObject("cut") ?: return null
+    val bytes = cut.optLong("bytes", -1L)
+    val seq = cut.optLong("seq", -1L)
+    return if (bytes >= 0L && seq > 0L) AgentToolOutputCut(bytes, seq) else null
+}
+
 private class ToolOutput {
     private var content = ""
     private var raw: String? = null
@@ -188,6 +208,7 @@ private class ToolOutput {
     fun apply(update: JSONObject, row: AgentRow): AgentRow {
         val blocks = update.optJSONArray("content")
         if (blocks != null) content = blocks.agentText()
+        val cut = update.toolOutputCut()
         status = update.text("status") ?: status
         if (!update.isNull("rawOutput")) {
             raw = update.rawToolText()
@@ -215,6 +236,8 @@ private class ToolOutput {
             resolved = if (failed) "failed" else status,
             toolCommand = command,
             toolImages = blocks?.agentImages() ?: row.toolImages,
+            toolCallId = row.toolCallId ?: update.text("toolCallId"),
+            outputCut = cut ?: if (blocks != null) null else row.outputCut,
         )
     }
 }
@@ -520,6 +543,8 @@ internal class AgentRecords {
                     selected == row.rejectOptionId -> "Denied"
                     row.kind == AgentRowKind.QUESTION -> "Answered"
                     selected == row.allowOptionId -> "Allowed once"
+                    selected == row.permissionOptions["allow_always"] -> "Allowed: Always allow"
+                    selected == row.permissionOptions["reject_always"] -> "Denied"
                     else -> "Resolved"
                 }
                 byId[id] = row.copy(resolved = resolution)
@@ -642,8 +667,10 @@ internal class AgentRecords {
                     anonymousMessage = null
                     outputs.put(id, ToolOutput())?.patchIds?.forEach { byId.remove(it) }
                 } else if (before == null) return
-                val row = if (event == "tool_call") AgentRow(id, AgentRowKind.TOOL, "Tool", turnId = activeTurn)
-                    else before ?: return
+                val row = if (event == "tool_call") AgentRow(
+                    id, AgentRowKind.TOOL, update.text("title") ?: "Tool", turnId = activeTurn,
+                    toolCallId = update.text("toolCallId"),
+                ) else before ?: return
                 val tool = outputs[id] ?: return
                 val applied = tool.apply(update, row)
                 putItem(applied)

@@ -4,6 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TerminalComposerTest {
+    @Test fun selectionPreservesIndentationButCleansGridPadding() {
+        assertEquals("  foo\n\n\tbar", cleanTerminalSelection("  foo   \r\n    \n\tbar \n    \n\n"))
+        assertEquals("abc\t", cleanTerminalSelection("abc\t "))
+        assertEquals("", cleanTerminalSelection("  \r\n   "))
+    }
+
+    @Test fun copyModeHandlesViMotionAndRejectsArbitraryInput() {
+        assertEquals("j", terminalCopyKey(TerminalStroke("down")))
+        assertEquals("k", terminalCopyKey(TerminalStroke("up")))
+        assertEquals("h", terminalCopyKey(TerminalStroke("left")))
+        assertEquals("l", terminalCopyKey(TerminalStroke("right")))
+        assertEquals("esc", terminalCopyKey(TerminalStroke("esc")))
+        assertEquals("all", terminalCopyKey(TerminalStroke(text = "a", mods = terminalControl)))
+        assertEquals("y", terminalCopyKey(TerminalStroke(text = "c", mods = terminalCommand)))
+        for (ch in "hjklwb0\$gGvy") assertEquals(ch.toString(), terminalCopyKey(TerminalStroke(text = ch.toString())))
+        for (text in listOf("", "q", "hj", "');alert(1);", "\u001b")) assertNull(terminalCopyKey(TerminalStroke(text = text)))
+    }
+
     @Test fun bareReturnIsExactlyOneByteAndOnlyForAFullScreenProgram() {
         assertNull(terminalComposerInput("", emptyList(), alternate = false))
         assertNull(terminalComposerInput("\u001b", emptyList(), alternate = true))

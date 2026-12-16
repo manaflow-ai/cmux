@@ -189,6 +189,27 @@ class Emulator:
         return self.run("shell", *parts).decode(errors="replace").strip()
 
     @contextlib.contextmanager
+    def appearance(self, theme: str):
+        # The IME runs in another process. Follow the app's capture theme for
+        # system surfaces too, then restore this emulator even on interruption.
+        target = {"dark": "yes", "light": "no"}[theme]
+        current = self.shell("cmd", "uimode", "night")
+        match = re.fullmatch(r"Night mode: (no|yes|auto)", current)
+        if not match:
+            raise RuntimeError("Cannot safely restore this emulator's night mode")
+        old = match.group(1)
+        if target == old:
+            yield
+            return
+        try:
+            if self.shell("cmd", "uimode", "night", target) != f"Night mode: {target}":
+                raise RuntimeError("The emulator did not switch to the capture theme")
+            yield
+        finally:
+            if self.shell("cmd", "uimode", "night", old) != f"Night mode: {old}":
+                raise RuntimeError("The emulator did not restore its night mode")
+
+    @contextlib.contextmanager
     def configure(self, variant: str):
         # Register the previous value before each change. ExitStack also restores
         # earlier changes if a later command fails or the operator interrupts us.
@@ -404,50 +425,50 @@ def main() -> int:
     emulator = Emulator(args.serial, args.adb)
     failures = 0
     args.output.mkdir(exist_ok=True, parents=True)
-    if interactions:
-        for theme in args.themes:
-            for item in interactions:
-                target = args.output / f"{item['id']}-{theme}.png"
-                if args.resume and valid_frame(target):
-                    continue
-                try:
-                    emulator.interaction(item, theme, args.output)
-                except ERRORS as error:
-                    if not args.keep_going:
-                        raise
-                    failures += 1
-                    print(f"{theme} {item['id']} failed: {error}", file=sys.stderr)
-        return int(bool(failures))
-    for variant in args.variants:
-        with emulator.configure(variant):
-            for theme in args.themes:
-                for start in range(0, len(args.scenes), args.batch_size):
-                    batch = args.scenes[start:start + args.batch_size]
-                    print(f"{variant} {theme} · {start + 1}–{start + len(batch)} of {len(args.scenes)}", flush=True)
-                    suffix = theme + (f"-{variant}" if variant != "default" else "")
-                    frames = {scene: args.output / f"{scene}-{suffix}.png" for scene in batch}
-                    video = None
-                    if args.record:
-                        name = args.record_name or f"demo-{batch[0]}-to-{batch[-1]}"
-                        video = args.output.parent / "videos" / f"{name}-{suffix}.mp4"
-                        if args.resume and completed_movie(video, list(frames.values())):
-                            continue
-                    elif args.resume:
-                        frames = {k: path for k, path in frames.items() if not valid_frame(path)}
-                    while frames:
-                        try:
-                            emulator.batch(frames, theme, variant, video)
-                            break
-                        except ERRORS as error:
-                            if not args.keep_going:
-                                raise
-                            failures += 1
-                            print(f"{variant} {theme} · {batch[0]}–{batch[-1]} failed: {error}", file=sys.stderr)
-                            if video or not isinstance(error, PartialCapture):
+    for theme in args.themes:
+        with emulator.appearance(theme):
+            if interactions:
+                for item in interactions:
+                    target = args.output / f"{item['id']}-{theme}.png"
+                    if args.resume and valid_frame(target):
+                        continue
+                    try:
+                        emulator.interaction(item, theme, args.output)
+                    except ERRORS as error:
+                        if not args.keep_going:
+                            raise
+                        failures += 1
+                        print(f"{theme} {item['id']} failed: {error}", file=sys.stderr)
+                continue
+            for variant in args.variants:
+                with emulator.configure(variant):
+                    for start in range(0, len(args.scenes), args.batch_size):
+                        batch = args.scenes[start:start + args.batch_size]
+                        print(f"{variant} {theme} · {start + 1}–{start + len(batch)} of {len(args.scenes)}", flush=True)
+                        suffix = theme + (f"-{variant}" if variant != "default" else "")
+                        frames = {scene: args.output / f"{scene}-{suffix}.png" for scene in batch}
+                        video = None
+                        if args.record:
+                            name = args.record_name or f"demo-{batch[0]}-to-{batch[-1]}"
+                            video = args.output.parent / "videos" / f"{name}-{suffix}.mp4"
+                            if args.resume and completed_movie(video, list(frames.values())):
+                                continue
+                        elif args.resume:
+                            frames = {k: path for k, path in frames.items() if not valid_frame(path)}
+                        while frames:
+                            try:
+                                emulator.batch(frames, theme, variant, video)
                                 break
-                            # The first missing scene stopped the test. Leave it
-                            # for --resume and salvage the rest on a fresh launch.
-                            frames = {k: path for k, path in frames.items() if path in error.missing[1:]}
+                            except ERRORS as error:
+                                if not args.keep_going:
+                                    raise
+                                failures += 1
+                                print(f"{variant} {theme} · {batch[0]}–{batch[-1]} failed: {error}", file=sys.stderr)
+                                if video or not isinstance(error, PartialCapture):
+                                    break
+                                # The first missing scene stopped the test. Leave it
+                                # for --resume and salvage the rest on a fresh launch.
+                                frames = {k: path for k, path in frames.items() if path in error.missing[1:]}
     if failures:
         print(f"{failures} failed batches. Retry with --resume after resolving failures.", file=sys.stderr)
     return int(bool(failures))

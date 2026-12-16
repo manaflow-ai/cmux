@@ -1,4 +1,5 @@
 package dev.cmux.android
+import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -54,9 +55,10 @@ internal fun WorkspaceNewTab(
     val ink = MaterialTheme.colorScheme
     var address by remember { mutableStateOf("") }
     var chooseAgent by rememberSaveable { mutableStateOf(false) }
+    val newChatLabel = stringResource(R.string.ios_workspaces_mobile_folders_newagentchat)
     if (chooseAgent) AgentPicker(AgentConfig(), commit = { choice ->
         chooseAgent = false
-        open("agent", "New Agent Chat", null, choice)
+        open("agent", newChatLabel, null, choice)
     }, dismiss = { chooseAgent = false })
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
     fun submitAddress() {
@@ -103,9 +105,9 @@ internal fun WorkspaceNewTab(
                 Surface(shape = RoundedCornerShape(18.dp), color = ink.surface) {
                     Column {
                         val choices = listOf(
-                            "agent" to "New Agent Chat",
+                            "agent" to stringResource(R.string.ios_workspaces_mobile_folders_newagentchat),
                             "agent-choice" to "New Agent Chat With…",
-                            "terminal" to "New Terminal",
+                            "terminal" to stringResource(R.string.ios_workspaces_mobile_folders_newterminal),
                             "browser" to "New Browser Tab",
                             "stream-browser" to "Browser on Mac",
                             "terminal-chat" to "Terminal Chat",

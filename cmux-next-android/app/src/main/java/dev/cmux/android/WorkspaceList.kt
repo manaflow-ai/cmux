@@ -11,7 +11,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -21,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -32,7 +35,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
@@ -74,6 +79,7 @@ internal fun WorkspaceList(
     onPull: () -> Unit = onRefresh,
     pullReading: Boolean = loading,
     disconnected: Boolean = false,
+    onAccount: (() -> Unit)? = null,
 ) {
     val palette = MaterialTheme.colorScheme
     val prefs = LocalPrefs.current
@@ -102,22 +108,26 @@ internal fun WorkspaceList(
     if (demo) DeveloperStressScroll(state)
     Box(Modifier.fillMaxSize().background(palette.background)) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).heightIn(min = 62.dp),
+            // Search occupies the navigation row. Opening the keyboard shouldn't
+            // insert a second toolbar between the title and the first section.
+            if (searching) {
+                WorkspaceSearch(query, onQuery) { onSearch(false) }
+            } else Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).heightIn(min = 62.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 WorkspaceCircle(Icons.Default.Menu, "Teams", menu)
                 Column(Modifier.weight(1f).padding(horizontal = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Workspaces", fontSize = 16.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
+                    Text("Workspaces", fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold,
                         color = palette.onBackground, modifier = Modifier.semantics { heading() })
-                    if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, lineHeight = 15.sp,
+                    if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 13.sp, lineHeight = 16.sp,
                         color = palette.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Box {
-                    WorkspaceCircle(Icons.Default.FilterList, "Filter", { filters = true }, selectedMac != null)
+                    WorkspaceCircle(Icons.Default.FilterList, stringResource(R.string.ios_workspaces_mobile_workspaces_filter), { filters = true }, selectedMac != null)
                     DropdownMenu(expanded = filters, onDismissRequest = { filters = false }) {
                         for (enabled in listOf(false, true)) {
                             DropdownMenuItem(
-                                text = { Text(if (enabled) "Group by Folder" else "Group by None") },
+                                text = { Text(if (enabled) stringResource(R.string.ios_workspaces_mobile_workspaces_group_folder) else stringResource(R.string.ios_workspaces_mobile_workspaces_group_none)) },
                                 onClick = { filters = false; onFolder(enabled) },
                                 trailingIcon = { if (enabled == byFolder) Icon(Icons.Default.Check, "Selected") },
                             )
@@ -128,7 +138,7 @@ internal fun WorkspaceList(
                                 DropdownMenuItem(
                                     text = { Column {
                                         Text(choice?.name ?: "All Macs")
-                                        if (choice != null) Text(if (choice.online) "Online" else workspaceMacPresence(choice.name, choice.offlineReason, choice.lastSeen, clock.now),
+                                        if (choice != null) Text(if (choice.online) stringResource(R.string.ios_model_mobile_presence_online) else workspaceMacPresence(choice.name, choice.offlineReason, choice.lastSeen, clock.now),
                                             color = palette.onSurfaceVariant, fontSize = 12.sp)
                                     } },
                                     onClick = { filters = false; onFilter(choice) },
@@ -142,12 +152,17 @@ internal fun WorkspaceList(
                     }
                 }
             }
-            if (searching) WorkspaceSearch(query, onQuery) { onSearch(false) }
             if (notice != null && (starting == null || notice != "Updating…")) {
-                Text(notice, Modifier.align(Alignment.CenterHorizontally).clip(CircleShape)
+                Row(Modifier.align(Alignment.CenterHorizontally).clip(CircleShape)
                     .background(palette.surface).then(if (notice.contains("Retry")) Modifier.clickable(onClick = onRefresh) else Modifier)
-                    .padding(horizontal = 16.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                    color = palette.onBackground, fontSize = 14.sp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    when (notice) {
+                        "Offline" -> Icon(Icons.Default.WifiOff, null, Modifier.size(15.dp), tint = palette.onBackground)
+                        "Reconnecting…", "Updating…" -> CmuxSpinner(Modifier.size(14.dp), palette.onSurfaceVariant)
+                    }
+                    Text(notice, color = palette.onBackground, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
             }
             WorkspacePullRefresh(Modifier.weight(1f).fillMaxWidth(), state, pullReading, onPull, { onSearch(true) }) {
                 LazyColumn(Modifier.fillMaxSize().testTag("workspaces.list"), state = state,
@@ -160,11 +175,11 @@ internal fun WorkspaceList(
                                     if (disconnected) "This phone is offline. Workspaces load when it’s back online."
                                     else "cmux couldn't reach the service. It tries again on its own.", "Retry", onRefresh)
                                 WorkspaceInbox.NoSearchResults -> WorkspaceMessage("No results", "Try another name or branch.", "Clear Search") { onQuery("") }
-                                WorkspaceInbox.NoMacs -> WorkspaceMessage("Connect your Mac", "Sign in to cmux on your Mac with the same account.", "Connect Mac", onPair)
+                                WorkspaceInbox.NoMacs -> WorkspaceConnectMac(onPair, onAccount)
                                 WorkspaceInbox.Offline -> WorkspaceMessage("${selectedMac?.name} is offline",
                                     "Open cmux on the Mac to reconnect.", "Retry", onRefresh)
                                 WorkspaceInbox.Empty -> WorkspaceMessage("No workspaces", "Use the + button to create one.",
-                                    "New Workspace") { onDialog("create", null) }
+                                    stringResource(R.string.ios_workspaces_mobile_workspaces_new)) { onDialog("create", null) }
                                 WorkspaceInbox.Rows -> Unit
                             }
                         }
@@ -223,7 +238,7 @@ internal fun WorkspaceList(
             // An unavailable target still owns the whole touch area. In particular, a tap
             // while the connection is updating must never open the row behind the button.
             val canCreate = createTarget?.online == true && !loading && !failed && notice == null
-            Box(Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 4.dp).size(56.dp)
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = 21.dp, bottom = 8.dp).size(56.dp)
                 .clip(CircleShape).background(palette.surface).border(1.dp, palette.onBackground.copy(alpha = .1f), CircleShape)
                 .testTag("workspaces.new").clickable(role = Role.Button) { onDialog(if (canCreate) "create" else "unavailable", null) },
                 contentAlignment = Alignment.Center) {
@@ -249,12 +264,40 @@ private fun WorkspaceCircle(icon: ImageVector, label: String, action: () -> Unit
 private fun WorkspaceSearch(query: String, onQuery: (String) -> Unit, done: () -> Unit) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(value = query, onValueChange = onQuery, modifier = Modifier.weight(1f).focusRequester(focus),
-            singleLine = true, shape = CircleShape, placeholder = { Text("Search workspaces") },
-            leadingIcon = { Icon(Icons.Default.Search, null) },
-            trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Default.Close, "Clear") } })
-        TextButton(onClick = done) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
+    val palette = MaterialTheme.colorScheme
+    val cancel = stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)
+    Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).heightIn(min = 44.dp).background(palette.surface, CircleShape)
+                .border(1.dp, palette.onBackground.copy(alpha = .07f), CircleShape)
+                .padding(start = 12.dp, end = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.Search, null, Modifier.size(21.dp), tint = palette.onSurfaceVariant)
+            BasicTextField(
+                value = query, onValueChange = onQuery,
+                modifier = Modifier.weight(1f).focusRequester(focus).padding(vertical = 10.dp)
+                    .semantics { contentDescription = "Search workspaces" },
+                singleLine = true, textStyle = LocalTextStyle.current.copy(fontSize = 17.sp, color = palette.onBackground),
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+                cursorBrush = SolidColor(palette.primary),
+                decorationBox = { inner ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) Text("Search workspaces", fontSize = 17.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, color = palette.onSurfaceVariant)
+                        inner()
+                    }
+                },
+            )
+            if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Default.Cancel, "Clear", tint = palette.onSurfaceVariant)
+            }
+        }
+        IconButton(onClick = done, modifier = Modifier.size(48.dp).background(palette.surface, CircleShape)
+            .semantics { text = AnnotatedString(cancel) }) {
+            Icon(Icons.Default.Close, null, tint = palette.onBackground)
+        }
     }
     LaunchedEffect(focus) {
         focus.requestFocus()
@@ -269,7 +312,7 @@ private fun WorkspaceHeading(section: WsSection, folded: Boolean, toggle: () -> 
     val behavior = if (group) Modifier.combinedClickable(
         onClick = toggle, onLongClick = manage, onLongClickLabel = "Manage group",
     ) else Modifier
-    Row(Modifier.fillMaxWidth().then(behavior).padding(start = 33.dp, top = 14.dp, bottom = 3.dp, end = 13.dp)
+    Row(Modifier.fillMaxWidth().then(behavior).padding(start = 32.dp, top = 14.dp, bottom = 2.dp, end = 20.dp)
         .semantics {
             heading()
             if (group) stateDescription = if (folded) "Collapsed, ${section.members} workspaces" else "Expanded"
@@ -327,8 +370,10 @@ private fun WorkspaceInboxRow(
                     )
                 }
         ) {
-            Row(Modifier.fillMaxWidth().padding(top = 9.dp, end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(33.dp), contentAlignment = Alignment.Center) {
+            val detail = row.task.ifBlank { row.branch.ifBlank { row.folder.ifBlank { row.mac } } }
+            val twoLines = !compact && (row.status.isNotBlank() || detail.isNotBlank())
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp, end = 20.dp).heightIn(min = if (twoLines) 21.dp else 32.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) {
                     when {
                         row.waiting -> Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFFFCC00))
                             .semantics { contentDescription = "Needs you" })
@@ -345,14 +390,18 @@ private fun WorkspaceInboxRow(
                     else if (row.icon.isNotBlank()) Text(row.icon, fontSize = 16.sp, maxLines = 1,
                         modifier = Modifier.width(21.dp), color = color)
                     else Box(Modifier.size(11.dp).clip(CircleShape).background(color))
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
                 }
                 val age = row.currentAge(now)
                 val ageColor = if (row.waiting) p.onBackground else p.onSurfaceVariant
                 if (!largeType) {
                     Text(row.name, Modifier.weight(1f), fontSize = 17.sp, lineHeight = 21.sp,
                         fontWeight = FontWeight.SemiBold, color = p.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(age, fontSize = 13.sp, lineHeight = 16.sp, color = ageColor)
+                    if (age.isNotEmpty()) {
+                        Spacer(Modifier.width(16.dp))
+                        Text(age, fontSize = 13.sp, lineHeight = 16.sp, color = ageColor,
+                            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"))
+                    }
                 } else BoxWithConstraints(Modifier.weight(1f)) {
                     val nameStyle = LocalTextStyle.current.copy(
                         fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 21.sp,
@@ -414,24 +463,23 @@ private fun WorkspaceInboxRow(
                     }
                 }
             }
-            if (!compact) {
-                val detail = row.task.ifBlank { row.branch.ifBlank { row.folder.ifBlank { row.mac } } }
+            if (twoLines) {
                 val text = buildAnnotatedString {
                     if (row.status.isNotBlank()) {
                         withStyle(SpanStyle(
                             color = if (row.waiting || row.unread) p.onBackground else p.onSurfaceVariant,
-                            fontWeight = if (row.waiting) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = if (row.waiting || row.unread) FontWeight.SemiBold else FontWeight.Normal,
                         )) { append(row.status) }
                         if (detail.isNotBlank()) append(" · ")
                     }
                     append(detail)
                 }
                 if (text.isNotBlank()) Text(text,
-                    Modifier.padding(start = 33.dp, end = 16.dp, top = 1.dp), fontSize = 15.sp, lineHeight = 19.sp,
+                    Modifier.padding(start = 32.dp, end = 20.dp, top = 3.dp), fontSize = 15.sp, lineHeight = 18.sp,
                     maxLines = if (largeType) 2 else 1, overflow = TextOverflow.Ellipsis, color = p.onSurfaceVariant)
             }
-            HorizontalDivider(Modifier.padding(start = 33.dp, end = 15.dp, top = 9.dp), thickness = .5.dp,
-                color = p.onBackground.copy(alpha = .18f))
+            HorizontalDivider(Modifier.padding(start = 32.dp, end = 16.dp, top = 10.dp), thickness = .5.dp,
+                color = if (p.background.luminance() < .5f) Color(0xFF38383A) else Color(0xFFC6C6C8))
         }
         if (swiped) {
             for ((action, label) in listOf("rename" to "Rename", "close" to "Close")) {
@@ -441,6 +489,39 @@ private fun WorkspaceInboxRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WorkspaceConnectMac(onPair: () -> Unit, onAccount: (() -> Unit)?) {
+    val colors = MaterialTheme.colorScheme
+    // The enclosing list owns scrolling, including at accessibility sizes.
+    val available = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+            .heightIn(min = ((available - 140.dp) * .8f).coerceAtLeast(0.dp))
+            .testTag("workspaces.connect-mac"),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(Icons.Default.DesktopMac, null, Modifier.size(30.dp), tint = colors.onBackground)
+        Text("Connect your Mac", Modifier.padding(top = 16.dp, bottom = 12.dp).semantics { heading() },
+            fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
+        Text("No Macs in this team.", Modifier.padding(bottom = 20.dp),
+            fontSize = 15.sp, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+        Column(Modifier.widthIn(max = 340.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column {
+                NumberedStep(1, "Sign in to cmux on your Mac ", "with this account", ".")
+                if (onAccount != null) TextButton(onClick = onAccount) { Text("Account Settings") }
+            }
+            NumberedStep(2, "In cmux on your Mac, turn on ", "Settings → Mobile → Allow iPhone Connections", ".")
+            Row(Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CmuxSpinner(Modifier.size(15.dp), color = colors.onSurfaceVariant, role = "connecting")
+                Text(stringResource(R.string.ios_chief_mobile_chief_waitingforyourmac),
+                    fontSize = 15.sp, color = colors.onSurfaceVariant)
+            }
+        }
+        TextButton(onClick = onPair) { Text("Connect Mac") }
     }
 }
 
@@ -460,14 +541,16 @@ private fun WorkspaceMessage(title: String, description: String, button: String,
 @Composable
 private fun ListSkeleton(starting: String?) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(start = 33.dp, top = 30.dp, end = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(starting ?: "Loading workspaces…", color = colors.onSurfaceVariant)
+    val fill = if (colors.background.luminance() < .5f) colors.surfaceVariant else colors.surface
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp)) {
+        Text(starting ?: "Loading workspaces…", Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            color = colors.onSurfaceVariant, textAlign = TextAlign.Center, fontSize = 15.sp)
         repeat(6) {
-            Spacer(Modifier.fillMaxWidth(if (it % 2 == 0) .54f else .35f).height(14.dp)
-                .clip(RoundedCornerShape(6.dp)).background(colors.surface))
-            Spacer(Modifier.fillMaxWidth(.9f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(colors.surface))
-            HorizontalDivider(color = colors.onBackground.copy(alpha = .1f))
+            Column(Modifier.fillMaxWidth().height(60.dp), verticalArrangement = Arrangement.Center) {
+                Spacer(Modifier.fillMaxWidth(.6f).height(14.dp).background(fill, CircleShape))
+                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.fillMaxWidth(.4f).height(11.dp).background(fill, CircleShape))
+            }
         }
     }
 }

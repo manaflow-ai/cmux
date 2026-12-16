@@ -36,6 +36,9 @@ import kotlinx.coroutines.withContext
 internal val LocalOnSignOut = staticCompositionLocalOf<() -> Unit> { error("Missing sign out handler") }
 internal val LocalDemo = staticCompositionLocalOf { false }
 internal val LocalLaunchPrefs = staticCompositionLocalOf<SharedPreferences> { error("Missing launch preferences") }
+// Debug scene overrides affect the current window only. Settings reads the
+// same selection so switching to an already stored choice also updates this window.
+internal val LocalAppearanceSelection = staticCompositionLocalOf<androidx.compose.runtime.MutableState<String?>?> { null }
 internal val LocalPrefs = staticCompositionLocalOf<SharedPreferences> { error("Missing preferences") }
 internal val LocalIdentity = staticCompositionLocalOf<IdentityService> { error("Missing identity service") }
 
@@ -199,7 +202,8 @@ private fun AppRoot(
     val prefs = remember(demo, launchPrefs) {
         if (demo) context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE) else launchPrefs
     }
-    var appearance by remember(prefs) { mutableStateOf(look ?: prefs.getString("appearance", "system")) }
+    val selection = remember(prefs) { mutableStateOf(look ?: prefs.getString("appearance", "system")) }
+    var appearance by selection
     var accent by remember(prefs) { mutableIntStateOf(prefs.getInt("accent", 0)) }
     DisposableEffect(prefs) {
         val updates = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
@@ -311,6 +315,7 @@ private fun AppRoot(
     }
     CompositionLocalProvider(
         LocalPrefs provides prefs,
+        LocalAppearanceSelection provides selection,
         LocalLaunchPrefs provides launchPrefs,
         LocalDemo provides demo,
         LocalOnSignOut provides clearSession,

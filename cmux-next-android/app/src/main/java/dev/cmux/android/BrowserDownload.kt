@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,7 +82,7 @@ internal fun BrowserDownloadDialog(url: String, demo: Boolean, dismiss: () -> Un
             }
         },
         dismissButton = {
-            TextButton(onClick = cancel) { Text(if (demo || target == null) "Close" else "Cancel") }
+            TextButton(onClick = cancel) { Text(if (demo || target == null) "Close" else stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
         },
     )
 }

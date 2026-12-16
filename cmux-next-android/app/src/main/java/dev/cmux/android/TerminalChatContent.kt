@@ -80,6 +80,7 @@ private fun TerminalChatNotice(pair: TerminalChatPair, enabled: Boolean) {
                 } catch (_: ActivityNotFoundException) { error = "No sharing app available." }
                 FeedAction.ALLOW, FeedAction.ALWAYS_ALLOW, FeedAction.DENY, FeedAction.DECLINE ->
                     submit(FeedSubmission.Decision(action))
+                FeedAction.ALWAYS_DENY -> Unit // The terminal never advertises a lasting denial.
                 FeedAction.OPEN, FeedAction.ANSWER, FeedAction.REPLY -> pair.swap()
             }
         },
@@ -170,7 +171,13 @@ internal fun TerminalChatContent(pair: TerminalChatPair, open: (String) -> Unit,
                 files((row.attachmentPaths + row.text).joinToString("\n"), pair.place?.cwd)
             } else error = "Select this Mac before browsing its files."
             AgentAction.REVIEW -> review = row
-            AgentAction.VIEW -> detail = "Full output" to row.detail
+            AgentAction.VIEW -> if (row.outputCut != null && session != null) {
+                detail = "Full output" to "Loading the full output…"
+                session.loadFullOutput(row) { full ->
+                    detail = "Full output" to (full?.detail?.ifBlank { "No output" }
+                        ?: "Couldn’t load the full output. Dismiss and open Full output to retry.")
+                }
+            } else detail = "Full output" to row.detail
             AgentAction.THREAD -> detail = "Thread" to row.text
             AgentAction.MORE -> selected = rows.firstOrNull { it.id == row.id }
         }
@@ -210,7 +217,10 @@ internal fun TerminalChatContent(pair: TerminalChatPair, open: (String) -> Unit,
             }
         }
     }
-    detail?.let { (title, body) -> AgentDetail(title, body) { detail = null } }
+    detail?.let { (title, body) -> AgentDetail(title, body) {
+        detail = null
+        session?.cancelFullOutput()
+    } }
     Column(Modifier.fillMaxSize().background(palette.background)) {
         if (find) AgentFind(rows, list, query, { query = it }, ::closeFind)
         else Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -244,6 +254,7 @@ internal fun TerminalChatContent(pair: TerminalChatPair, open: (String) -> Unit,
                     Box(Modifier.fillMaxWidth().padding(horizontal = 15.dp)) {
                         AgentMessage(
                             row, query, marked(row), null, { act(row, it) }, { respond(row, true, it) },
+                            draftOwner = session?.takeIf { pair.verified && it.sessionId == pair.chat }?.draftOwner,
                             promptImages = if (enabled && pair.verified && pair.shown && LocalWorkspaceTabVisible.current &&
                                 session != null && session.sessionId == pair.chat) session.promptImages else null,
                         )

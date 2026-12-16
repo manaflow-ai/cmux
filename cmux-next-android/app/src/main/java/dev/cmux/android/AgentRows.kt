@@ -51,6 +51,7 @@ internal fun AgentMessage(
     open: (String) -> Unit = {},
     preview: (String) -> Unit = {},
     promptImages: AgentPromptImages? = null,
+    draftOwner: String? = null,
 ) {
     val palette = MaterialTheme.colorScheme
     val dark = palette.background.luminance() < .5f
@@ -135,7 +136,7 @@ internal fun AgentMessage(
                 if (row.resolved != null) {
                     Text(row.resolved, card.then(more).padding(16.dp))
                 } else {
-                    AgentQuestionCard(row, submit = answer)
+                    AgentQuestionCard(row, submit = answer, draftOwner = draftOwner)
                     if (row.rejectOptionId != null) {
                         TextButton(onClick = { act(AgentAction.DENY) }, modifier = Modifier.align(Alignment.End)) {
                             Text("Decline")
@@ -228,7 +229,7 @@ internal fun AgentMessage(
                         if (!child && row.detail.isBlank() && row.toolImages.isEmpty()) {
                             Text("No output", Modifier.padding(14.dp), color = muted, fontSize = 13.sp)
                         }
-                        if (child || row.detail.isNotBlank()) {
+                        if (child || row.detail.isNotBlank() || row.outputCut != null) {
                             TextButton(onClick = { act(AgentAction.VIEW) }) {
                                 Text(if (child) "Open subagent" else "Full output")
                             }

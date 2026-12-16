@@ -77,6 +77,7 @@ class WorkspaceTabsOverviewDeviceTest {
                     val done = frame("workspace.grid.done")
                     val count = frame("workspace.grid.count")
                     val more = frame("workspace.grid.more")
+                    assertEquals(grid.center.x, frame("workspace.grid.title").center.x, 2f)
                     assertEquals(grid.center.x, count.center.x, 2f)
                     assertEquals(grid.right - done.center.x, add.center.x - grid.left, 2f)
                     assertEquals(add.center.y, count.center.y, 2f)
@@ -172,18 +173,50 @@ class WorkspaceTabsOverviewDeviceTest {
     }
 
     @Test fun shortPinchKeepsEditorFocusAndCommittedPinchReleasesIt() = launch("tabs") {
-        compose.onNodeWithText("Reply to Refactor transport layer").performClick()
-        compose.onNode(hasSetTextAction()).assertIsFocused()
+        compose.onNodeWithTag("agent.composer.collapsed").performClick()
+        val editor = hasTestTag("agent.composer.field") and hasSetTextAction()
+        compose.waitUntilAtLeastOneExists(editor and isFocused(), 10_000)
+        compose.onNode(editor).assertIsFocused()
         fun pinchTo(factor: Float) = node("workspace.tabs.page").performTouchInput {
             val delta = Offset(width * .3f, 0f)
             pinch(center - delta, center + delta, center - delta * factor, center + delta * factor, 420L)
         }
         pinchTo(.91f)
         compose.onNodeWithTag("workspace.tabs.grid").assertDoesNotExist()
-        compose.onNode(hasSetTextAction()).assertIsFocused()
+        compose.onNode(editor).assertIsFocused()
         pinchTo(.45f)
         compose.onNodeWithTag("workspace.tabs.grid").assertIsDisplayed()
         compose.onNode(hasSetTextAction() and isFocused()).assertDoesNotExist()
+    }
+
+    @Test fun mountedPageCanLoseAllItsActionsAndRegainThem() = launch("tabs") { scenario ->
+        val store = WorkspaceQuickActions()
+        val tab = WsTab("page", "Browser", "browser")
+        val available = mutableStateOf(true)
+        var reloaded = false
+        scenario.onActivity { activity ->
+            activity.setContent {
+                CompositionLocalProvider(LocalWorkspaceQuickActions provides store, LocalWorkspaceTab provides tab) {
+                    WorkspacePageActionList(
+                        if (available.value) listOf("Reload" to { reloaded = true }, "Find…" to {}) else emptyList()
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        repeat(3) {
+            compose.runOnIdle {
+                assertEquals(listOf("Reload", "Find…"), store[tab.id].map { it.first })
+                store[tab.id].first().second.invoke()
+                assertTrue(reloaded)
+                reloaded = false
+                available.value = false
+            }
+            compose.runOnIdle {
+                assertTrue(store[tab.id].isEmpty())
+                available.value = true
+            }
+        }
     }
 
     @Test fun selectionTracksTabIdsAndReusesCloseButtonFramesAfterResize() = launch("overview") { scenario ->
@@ -217,6 +250,15 @@ class WorkspaceTabsOverviewDeviceTest {
         compose.onNodeWithContentDescription("Done").performClick()
         assertEquals(after, frames())
         assertEquals(after.first().top, after.last().top, 1f)
+    }
+
+    @Test fun overviewCloseActionExtendsBeyondTheVisibleBadge() = launch("overview") {
+        val tab = WorkspaceDemo.items.first().tabs.first()
+        val badge = frame("workspace.grid.badge.${tab.id}")
+        val button = compose.onNodeWithContentDescription("Close ${tab.title}").assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("Close must remain a separate touch target", button.width > 2 * badge.width &&
+            button.height > 2 * badge.height && button.contains(badge.center))
     }
 
     @Test fun groupCardsStackAboveTheScreenAndLeaveTheCloseTargetFree() {

@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -151,7 +152,7 @@ internal fun BrowserInput(
             IconButton({ next(false) }, enabled = value.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowUp, "Previous result") }
             IconButton({ next(true) }, enabled = value.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowDown, "Next result") }
         }
-        TextButton(close) { Text(if (find) "Done" else "Cancel") }
+        TextButton(close) { Text(if (find) "Done" else stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
     }
     LaunchedEffect(Unit) { focus.requestFocus() }
 }

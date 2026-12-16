@@ -9,14 +9,16 @@ After installing the debug and debug androidTest APKs on a dedicated emulator:
     python3 -IB verify-local-link.py --bin-dir PATH_TO_BINARIES \
         --serial emulator-5554 --avd YOUR_TEST_AVD
 
-The fixture only verifies the encrypted WireGuard link, echo and Android daemon
-RPC stack over a loopback WebSocket relay. It cannot establish production TLS,
-account, pairing, WebRTC, direct-path or UI behavior. No device data is erased.
+The default check exercises the encrypted link, echo and Android daemon RPCs.
+Pass --pair to exercise production pairing against a supervised Rust host with
+two disposable device identities. These checks use a loopback WebSocket relay.
+They cannot establish real sign-in, WebRTC, direct-path or UI behavior.
 """
 from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 from pathlib import Path
 import re
@@ -113,6 +115,157 @@ def exercise(args, owner: str, mac: str, port: int):
         adb(args, "reverse", "--remove", f"tcp:{value}")
 
 
+@contextlib.contextmanager
+def isolated_child(command, **options):
+    child = subprocess.Popen(command, stderr=subprocess.DEVNULL, stdout=subprocess.PIPE, **options)
+    try:
+        yield child
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        child.stdout.close()
+        if child.stdin is not None:
+            child.stdin.close()
+
+
+def pairing_identity(root):
+    # OpenSSL's SEC1 P-256 form has a fixed, named curve and uncompressed point.
+    # Parse only that exact layout. No private material goes to disk or argv.
+    key = subprocess.run(
+        ["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-outform", "DER"],
+        env={"HOME": str(root), "PATH": os.defpath}, stdin=subprocess.DEVNULL,
+        capture_output=True, check=True, timeout=15,
+    ).stdout
+    if (len(key) != 121 or key[:7] != bytes.fromhex("30770201010420") or
+            key[39:57] != bytes.fromhex("a00a06082a8648ce3d030107a14403420004")):
+        raise RuntimeError("Unsupported OpenSSL P-256 encoding")
+    return {"type": "mac_identity", "private_key": key[7:39].hex(), "public_key": key[56:].hex()}
+
+
+def fixture_lines(streams, seconds):
+    # Read both streams in one event loop. The phone and host must each observe
+    # one step before control advances. Reject oversized lines and silent stalls.
+    end = time.monotonic() + seconds
+    with selectors.DefaultSelector() as poll:
+        buffers = {k: bytearray() for k in streams}
+        for name, stream in streams.items():
+            poll.register(stream, selectors.EVENT_READ, name)
+        while time.monotonic() < end:
+            for key, _ in poll.select(max(0, end - time.monotonic())):
+                chunk = os.read(key.fd, 8192)
+                if not chunk:
+                    if key.data == "android":
+                        return
+                    raise RuntimeError("Supervised host exited unexpectedly")
+                data = buffers[key.data]
+                data.extend(chunk)
+                if len(data) > 1024 * 1024:
+                    raise RuntimeError("Fixture line too large")
+                while b"\n" in data:
+                    line, _, rest = data.partition(b"\n")
+                    data[:] = rest
+                    yield key.data, line.decode(errors="replace").rstrip("\r")
+        raise RuntimeError("Timed out waiting for supervised pairing")
+
+
+def trusted_phone(event, phone):
+    if (event.get("phone_device_id") != phone or event.get("kind", "phone") != "phone" or
+            not all(isinstance(event.get(k), str) and re.fullmatch("04[0-9a-f]{128}", event[k])
+                    for k in ("identity_key", "approval_key"))):
+        raise RuntimeError("Unexpected pairing request")
+    return {"id": phone, "kind": "phone", "identity_key": event["identity_key"],
+            "approval_key": event["approval_key"]}
+
+
+def pairing_steps(lines, send, phone, reconnect=False):
+    waiting = None
+    stages = []
+    order = ["connect", "held", "asked", "paired", "closed"]
+    if reconnect:
+        order.extend(["reconnect-connect", "reconnect-paired", "reconnect-closed",
+                      "wrong-connect", "wrong-refused", "wrong-closed", "removed"])
+    asking = approved = passed = completed = False
+    for source, line in lines:
+        if source == "host":
+            event = json.loads(line)
+            if event.get("type") != "pair_request":
+                continue
+            if approved and reconnect:
+                raise RuntimeError("Reconnect unexpectedly requested another approval")
+            request = trusted_phone(event, phone)
+            if waiting is not None and request != waiting:
+                raise RuntimeError("The phone's proof keys changed during pairing")
+            waiting = request
+        else:
+            passed |= line.strip() == "OK (1 test)"
+            completed |= line.strip() == "INSTRUMENTATION_CODE: -1"
+            stage = re.fullmatch(r"INSTRUMENTATION_STATUS: pairStage=([a-z-]+)\s*", line)
+            if stage:
+                stages.append(stage[1])
+                if stages != order[:len(stages)]:
+                    raise RuntimeError("Unexpected Android pairing step")
+                if stage[1] == "asked":
+                    if not asking:
+                        raise RuntimeError("Phone reported a prompt before the host asked")
+                    send({"type": "devices", "devices": [waiting], "denied": []})
+                    approved = True
+        if not asking and waiting is not None and stages == ["connect", "held"]:
+            send({"type": "pair_asking", "requests": [waiting]})
+            asking = True
+    if not (approved and passed and completed and stages == order):
+        where = stages[-1] if stages else "startup"
+        raise RuntimeError(f"Pairing test did not pass after {where}")
+
+
+def supervised(args, binary, root, env, owner, mac, port):
+    phone = str(uuid.uuid4())
+    host_env = {"HOME": str(root), "TMPDIR": str(root), "PATH": os.defpath,
+                "TOKIO_WORKER_THREADS": "2", "NO_PROXY": "127.0.0.1", **env,
+                "CMUX_MOBILE_CONTROL": "stdio"}
+    identity = pairing_identity(root)
+    with isolated_child([str(binary)], cwd=root, env=host_env, stdin=subprocess.PIPE) as host:
+        def send(message):
+            host.stdin.write(json.dumps(message, separators=(",", ":")).encode() + b"\n")
+            host.stdin.flush()
+        send({"type": "token", "token": f"user:{owner}"})
+        send({"type": "devices", "devices": [], "denied": []})
+        send(identity)
+        for _, line in fixture_lines({"host": host.stdout}, 45):
+            event = json.loads(line)
+            if event.get("type") == "online" and event.get("device_id") == mac:
+                break
+        value = adb(args, "reverse", "--no-rebind", "tcp:0", f"tcp:{port}")
+        if not re.fullmatch(r"[0-9]{4,5}", value) or not 1024 <= int(value) <= 65535:
+            raise RuntimeError("Could not allocate the fixture's reverse port")
+        try:
+            command = [args.adb, "-s", args.serial, "shell", "am", "instrument", "-w", "-r",
+                       "-e", "class", f"{APP}.LocalMacLinkDeviceTest#packagedLinkPerformsSupervisedPairing",
+                       "-e", "localPairing", owner, "-e", "localMac", mac, "-e", "localPhone", phone,
+                       "-e", "localPort", value, RUNNER]
+            if args.reconnect:
+                command[command.index("localPairing")] = "localReconnect"
+                command[command.index("class") + 1] = (
+                    f"{APP}.LocalMacLinkDeviceTest#packagedLinkPerformsTrustedReconnectAndRejectsWrongKey"
+                )
+                command[-1:-1] = ["-e", "localWrongPinned", pairing_identity(root)["public_key"]]
+            with isolated_child(command, stdin=subprocess.DEVNULL) as device:
+                pairing_steps(fixture_lines({"host": host.stdout, "android": device.stdout}, 240),
+                              send, phone, reconnect=args.reconnect)
+                if device.wait(timeout=10):
+                    raise RuntimeError("Pairing instrumentation failed")
+        finally:
+            adb(args, "reverse", "--remove", f"tcp:{value}")
+    if args.reconnect:
+        print("PASS  AndroidKeyStore · approved · reloaded · trusted reconnect · wrong Mac key refused · aliases removed")
+        return
+    print("PASS  Android PairProof ↔ supervised Rust host · held · asked · approved · echo · closed")
+
+
 def run(args):
     verify_emulator(args)
     bins = args.bin_dir.resolve(strict=True)
@@ -132,19 +285,23 @@ def run(args):
         ))
         if not (tui / "main.sock").is_socket():
             raise RuntimeError("Stub socket unavailable")
-        # As in scripts/ci/mobile-pair-skew.sh, only the unsupervised test daemon
-        # is used. DEV_PROXY_ONLY blocks UDP on the host before STUN gathering.
-        # The fake backend offers no TURN servers. The APK forces the relay.
-        stack.enter_context(service(
-            bins / "cmux-mobile-host", root, b"signaling connected",
+        # DEV_PROXY_ONLY blocks UDP before STUN gathering. The fake backend
+        # offers no TURN servers. The APK forces the loopback relay.
+        env = dict(
             CMUX_MOBILE_BASE_URL=f"http://127.0.0.1:{port}", CMUX_MOBILE_TEAM_ID="local",
             CMUX_MOBILE_DEVICE_ID=mac, CMUX_MOBILE_DEVICE_NAME="Disposable Mac",
-            CMUX_MOBILE_MACHINE_ID=secrets.token_hex(16), CMUX_MOBILE_ACCESS_TOKEN=f"user:{owner}",
+            CMUX_MOBILE_MACHINE_ID=secrets.token_hex(16),
             CMUX_MOBILE_OWNER_USER_ID=owner, CMUX_MOBILE_STATE_DIR=str(root / "state"),
             CMUX_MOBILE_TUI_SOCKET_DIR=str(tui), CMUX_MOBILE_TUI_SOCKET=str(tui / "main.sock"),
             CMUX_MOBILE_ACPMUX_URL="ws://127.0.0.1:1/none", CMUX_MOBILE_PUSH="0",
             CMUX_MOBILE_VIDEO_LANE="0", CMUX_MOBILE_WEBRTC_MEDIA="0",
             CMUX_MOBILE_DEV_PROXY_ONLY="1",
+        )
+        if args.pair or args.reconnect:
+            return supervised(args, bins / "cmux-mobile-host", root, env, owner, mac, port)
+        stack.enter_context(service(
+            bins / "cmux-mobile-host", root, b"signaling connected",
+            CMUX_MOBILE_ACCESS_TOKEN=f"user:{owner}", **env,
         ))
         exercise(args, owner, mac, port)
     print("PASS  Android ↔ Rust host via local relay · ping · 100000 echoed bytes · stub identify v12 · closed")
@@ -156,6 +313,9 @@ def main():
     parser.add_argument("--avd", required=True)
     parser.add_argument("--adb", default=os.environ.get("ADB", "adb"))
     parser.add_argument("--bin-dir", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--reconnect", action="store_true", help="Check trusted reconnect, key mismatch and cleanup")
+    mode.add_argument("--pair", action="store_true", help="Check the supervised phone pairing exchange")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     os.umask(0o077)
@@ -163,7 +323,7 @@ def main():
         run(args)
     except RuntimeError as error:
         sys.exit(str(error))
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
         sys.exit("Fixture process or ADB unavailable, interrupted or timed out")
 
 

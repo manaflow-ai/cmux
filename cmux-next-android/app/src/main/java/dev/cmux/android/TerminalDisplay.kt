@@ -18,6 +18,22 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.cmux_mobile_link_ffi.TerminalPrediction
 
+/** Only the first chunk may replace the mirror. A resized hybrid keyframe
+ * carries cells but the daemon leaves the input modes with the viewer. */
+internal fun TerminalEvent.Bytes.writeScript(offset: Int, end: Int): String {
+    val payload = Base64.getEncoder().encodeToString(data.copyOfRange(offset, end))
+    val grid = reset ?: resize
+    val begin = grid != null && offset == 0
+    val preserveModes = begin && resize != null
+    return "write('$payload'," + (grid?.cols ?: 0) + "," + (grid?.rows ?: 0) +
+        ",$begin," + (end == data.size) + ",$preserveModes)"
+}
+
+internal enum class TerminalSelection { NONE, TOUCH, COPY }
+
+internal fun cleanTerminalSelection(text: String) = text.split('\n')
+    .joinToString("\n") { it.trimEnd(' ', '\r') }.trimEnd('\n')
+
 internal class TerminalDisplay(
     val light: Boolean,
     val font: String,
@@ -32,6 +48,8 @@ internal class TerminalDisplay(
     var alternate by mutableStateOf(false)
     var failed by mutableStateOf(false)
     var presented by mutableStateOf(false)
+    var selection by mutableStateOf(TerminalSelection.NONE)
+        private set
     var onTap: () -> Unit = {}
     var onLink: (String, Boolean) -> Unit = { _, _ -> }
     var onInput: (ByteArray) -> Unit = {}
@@ -93,19 +111,14 @@ internal class TerminalDisplay(
         // A cancellation, partial write or lost WebView invalidates the previous base.
         // An event waiting in the reader queue is not yet part of the visible mirror.
         checkpoint.clear()
-        if (event.reset != null) sink?.missedOutput(clock())
-        event.resize?.let { script("localResize(" + it.cols + "," + it.rows + ")") }
+        if (event.reset != null || event.resize != null) sink?.missedOutput(clock())
         sink?.output(event.data, clock())
         // This acknowledgment bounds the amount of PTY data waiting in the WebView.
         // Each chunk is well below Android's Binder transaction size.
         var offset = 0
         do {
             val end = minOf(event.data.size, offset + 128 * 1024)
-            val payload = Base64.getEncoder().encodeToString(event.data.copyOfRange(offset, end))
-            val grid = event.reset
-            val begin = grid != null && offset == 0
-            val last = end == event.data.size
-            val call = "write('$payload'," + (grid?.cols ?: 0) + "," + (grid?.rows ?: 0) + ",$begin,$last)"
+            val call = event.writeScript(offset, end)
             val viewer = web ?: return@withContext
             val ok = withTimeoutOrNull(15_000) {
                 suspendCancellableCoroutine<Boolean> { waiting ->
@@ -145,13 +158,23 @@ internal class TerminalDisplay(
     }
 
     fun copySelection(callback: (String) -> Unit) {
-        web?.evaluateJavascript("[getSelection().toString()]") { encoded ->
-            runCatching { JSONArray(encoded).optString(0) }.getOrNull()?.let(callback)
+        web?.evaluateJavascript("[terminalSelection.text()]") { encoded ->
+            val text = runCatching { JSONArray(encoded).getString(0) }.getOrNull() ?: return@evaluateJavascript
+            callback(cleanTerminalSelection(text))
         }
     }
 
     /** No general JavaScript execution is exposed to the document. */
     private inner class Callbacks {
+        @JavascriptInterface fun selection(active: Boolean, copy: Boolean) {
+            lifetime.launch {
+                this@TerminalDisplay.selection = when {
+                    !active -> TerminalSelection.NONE
+                    copy -> TerminalSelection.COPY
+                    else -> TerminalSelection.TOUCH
+                }
+            }
+        }
         @JavascriptInterface fun changed() { lifetime.launch { contentRevision++ } }
         @JavascriptInterface fun failed() { lifetime.launch { failed = true } }
         @JavascriptInterface fun keys(encoded: String) {
@@ -199,6 +222,9 @@ internal class TerminalDisplay(
         }
         isSaveEnabled = false
         importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        // The painted grid has its own handles and menu. Let ordinary taps and
+        // scrolling pass through while suppressing the competing WebView menu.
+        setOnLongClickListener { true }
         addJavascriptInterface(Callbacks(), "Phone")
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
@@ -229,7 +255,7 @@ internal class TerminalDisplay(
             }
         }
         // The document is built exclusively from source constants, with no untrusted origin.
-        val page = terminalGhosttyPage.replace("</script>", "\n" + terminalKeyboardJS + "\n</script>")
+        val page = terminalGhosttyPage.replace("</script>", "\n" + terminalSelectionJS + "\n" + terminalKeyboardJS + "\n</script>")
         loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
     }
 

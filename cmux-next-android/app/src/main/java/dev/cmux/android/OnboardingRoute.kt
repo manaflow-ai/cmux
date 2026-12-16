@@ -122,9 +122,11 @@ fun OnboardingRoute(
     var step by rememberSaveable(start) { mutableStateOf(FirstRunStep.requested(start)) }
     val current = step
     if (current == null) {
-        OnboardingWelcome(start, tryDemo) {
-            if (demo) step = FirstRunStep.INTRO else signedIn()
-        }
+        // A mock verification may only advance the isolated debug setup stack.
+        val mockEmailDone: (() -> Unit)? = if (BuildConfig.DEBUG && demo && !reviewAccount) {
+            { step = FirstRunStep.INTRO }
+        } else null
+        OnboardingWelcome(start, tryDemo, signedIn, mockEmailDone)
         return
     }
     var email by remember(demo, reviewAccount) {
@@ -198,7 +200,9 @@ fun OnboardingRoute(
         }
     }
     if (current == FirstRunStep.FINISH) {
-        OnboardingFinale(::finish)
+        // Demo captures must hold the finale long enough to compare its settled frame.
+        // The live flow still completes automatically after the animation.
+        OnboardingFinale(::finish, holdInDemo = demo && BuildConfig.DEBUG && start == "finale")
         return
     }
     val previous = current.previous(plan)
@@ -306,7 +310,7 @@ internal fun OnboardingHeader(
 }
 
 @Composable
-private fun OnboardingFinale(finish: () -> Unit) {
+private fun OnboardingFinale(finish: () -> Unit, holdInDemo: Boolean = false) {
     var finished by remember { mutableStateOf(false) }
     fun done() {
         if (!finished) {
@@ -320,7 +324,7 @@ private fun OnboardingFinale(finish: () -> Unit) {
         view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         if (clock.value == 1.35f) kotlinx.coroutines.delay(500)
         else clock.animateTo(1.35f, tween(1350, easing = LinearEasing))
-        done()
+        if (!holdInDemo) done()
     }
     Column(Modifier.fillMaxSize().clickable { done() }.offset(y = (-24).dp),
         verticalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterVertically),

@@ -16,7 +16,38 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import uniffi.cmux_mobile_link_ffi.ChannelMessage
 import uniffi.cmux_mobile_link_ffi.retryDelayMs
+
+private class RecoverySplitPort : AcpmuxSplitPort {
+    override val id: UInt = 11u
+    override val hasSecondConnection = true
+    override val secondOnChatLane = true
+    override val hasBodyConnection = true
+    override val bodyOnBodyLane = true
+    private val inbound = Channel<ChannelMessage>(64)
+    var closed = false
+    val methods = mutableListOf<String>()
+    var response: (JSONObject) -> JSONObject = { JSONObject() }
+
+    override suspend fun send(data: ByteArray) {
+        val request = JSONObject(data.decodeToString())
+        val id = request.optInt("id", -1)
+        if (id < 0) return
+        methods.add(request.getString("method"))
+        val result = if (request.optString("method") == "initialize") {
+            JSONObject().put("_meta", JSONObject().put("acpmux", JSONObject().put("personInstance", "same-mac")))
+        } else response(request)
+        inbound.send(ChannelMessage.Data(JSONObject().put("id", id).put("result", result)
+            .toString().toByteArray()))
+    }
+
+    override suspend fun receive(): ChannelMessage = inbound.receive()
+    override suspend fun setOnScreen(sessions: List<String>) = Unit
+    override suspend fun chatsToMove(): List<String> = emptyList()
+    override suspend fun close(code: String, reason: String) { closed = true; inbound.close() }
+    override fun close() { closed = true; inbound.close() }
+}
 
 /** Exercise the actual subscription, decoding and Rust retry paths. Virtualize elapsed time
  * and the remote endpoint so the suite needs neither credentials nor a second device. */
@@ -89,43 +120,45 @@ class LiveRecoveryTest {
         ) { ready ->
             channels++
             assertTrue(channels <= 2)
-            val replies = ArrayDeque<ByteArray>()
-            val rpc = AgentRpc(
-                readFrame = { replies.removeFirstOrNull() },
-                sendFrame = { bytes ->
-                    val request = JSONObject(bytes.decodeToString())
-                    val method = request.getString("method")
-                    methods.add(method)
-                    val value = when (method) {
-                        "initialize" -> JSONObject("""{"_meta":{"acpmux":{"personInstance":"same-mac"}}}""")
-                        "_acpmux/attach" -> {
-                            val params = request.getJSONObject("params")
-                            assertEquals("chat", params.getString("sessionId"))
-                            assertTrue(params.getBoolean("eventStream"))
-                            val response = JSONObject("""{"events":[{"seq":1,"dir":"mux","kind":"user_message",
-                                "sessionId":"chat","msg":{"turnId":"one","text":"held prompt"}}]}""")
-                            if (channels == 2) {
-                                response.getJSONArray("events").put(JSONObject("""{"seq":2,"dir":"in",
-                                    "sessionId":"chat","msg":{"update":{"sessionUpdate":"agent_message_chunk",
-                                    "content":{"text":"reply after restart"}}}}"""))
-                            }
-                            response
-                        }
-                        else -> error("Unexpected agent request")
+            val port = RecoverySplitPort()
+            port.response = { request ->
+                val method = request.getString("method")
+                when (method) {
+                    "_acpmux/attach" -> {
+                        val params = request.getJSONObject("params")
+                        assertEquals("chat", params.getString("sessionId"))
+                        assertTrue(params.getBoolean("eventStream"))
+                        val response = JSONObject("""{"events":[{"seq":1,"dir":"mux","kind":"user_message",
+                            "sessionId":"chat","msg":{"turnId":"one","text":"held prompt"}}]}""")
+                        if (channels == 2) response.getJSONArray("events").put(JSONObject("""{"seq":2,"dir":"in",
+                            "sessionId":"chat","msg":{"update":{"sessionUpdate":"agent_message_chunk",
+                            "content":{"text":"reply after restart"}}}}"""))
+                        response
                     }
-                    val reply = JSONObject().put("id", request.getInt("id")).put("result", value)
-                    replies.addLast(reply.toString().toByteArray())
-                },
-            )
+                    else -> error("Unexpected agent request")
+                }
+            }
+            val hub = AgentHub(AcpmuxSplitChannel(port)) { true }
+            val rpc = AgentRpc(hub)
             rpc.initialize()
             assertEquals("same-mac", rpc.personInstance)
             val page = AgentPage.read(rpc.request("_acpmux/attach", agentPageRequest("chat")), "chat")
             val history = AgentHistory("chat", page)
+            methods.addAll(port.methods)
             visible.add(history.rows().map { it.text })
             ready()
             // A clean EOF from an acpmux restart. The live Mac transport remains in place.
-            if (channels == 1) rpc.read()
-            running = false
+            try {
+                if (channels == 1) {
+                    port.close()
+                    rpc.read()
+                    org.junit.Assert.fail("Unexpected frame after EOF")
+                }
+                running = false
+            } finally {
+                rpc.close()
+                hub.close()
+            }
         }
         assertEquals(2, channels)
         assertEquals(listOf("initialize", "_acpmux/attach", "initialize", "_acpmux/attach"), methods)

@@ -55,7 +55,7 @@ internal fun BoxScope.ChiefThreadHeader(
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
             Icon(Icons.Default.ChevronRight, null, Modifier.size(15.dp), tint = colors.onSurfaceVariant)
         }
-        if (!primary && session.rows.isNotEmpty() && !session.canSend) Text(offlineMac?.title ?: "Reconnecting…",
+        if (!primary && session.rows.isNotEmpty() && !session.canSend) Text(offlineMac?.title ?: stringResource(R.string.ios_chief_mobile_chief_reconnecting),
             color = colors.onSurfaceVariant, fontSize = 12.sp)
     }
 }

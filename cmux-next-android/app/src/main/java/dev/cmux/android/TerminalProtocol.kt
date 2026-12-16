@@ -123,15 +123,22 @@ internal class TerminalStream(
 ) {
     private var size: TerminalGrid? = null
     private var hybrid = TerminalHybridStream(resume)
-    private var last: TerminalHybridCursor? = null
-    private var alternatePrelude = false
+    private var last = resume
+    private var prelude = byteArrayOf()
+    var drawingHybrid = false
+        private set
 
     private companion object {
-        val enterAlternate = "\u001b[?1049h".toByteArray()
-        // The daemon tells the viewer its input modes as output after a frame.
-        // They do not change any cells. A screen switch waits for the next keyframe.
-        val resetInputModes = "\u001b[?1;1000;1002;1003;1004;1005;1006;1015;2004l".toByteArray()
-        val inputModes = Regex("""(?:\x1b\[\?(?:1|1000|1002|1003|1004|1005|1006|1015|2004)[hl])+""")
+        // ScreenModes::changes emits one DEC sequence per mode. A terminal can
+        // also group modes in a single CSI. Only input modes preserve old cells.
+        val numbers = listOf(1, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 2004)
+        val resetInputModes = ("\u001b[?" + numbers.joinToString(";") + "l").toByteArray()
+        fun modes(allowed: List<Int>): Regex {
+            val mode = allowed.joinToString("|", "(?:", ")")
+            return Regex("""(?:\x1b\[\?$mode(?:;$mode)*[hl])+""")
+        }
+        val inputModes = modes(numbers)
+        val screenModes = modes(numbers + 1049)
     }
 
     fun read(event: JSONObject): TerminalEvent? {
@@ -141,7 +148,8 @@ internal class TerminalStream(
                 val next = TerminalGrid(event.getInt("cols"), event.getInt("rows"))
                 if (kind == "resized" && size == next) return null
                 hybrid = TerminalHybridStream()
-                alternatePrelude = false
+                prelude = byteArrayOf()
+                drawingHybrid = false
                 last = null
                 size = next
                 val body = if (kind == "resized" && event.has("replay")) "replay" else "data"
@@ -154,14 +162,15 @@ internal class TerminalStream(
             }
             "output" -> {
                 val bytes = event.bytes("data")
-                if (wantsHybrid && size == null && bytes.contentEquals(enterAlternate)) {
-                    // A fresh alternate keyframe is preceded by this switch. Reset the
-                    // mirror before the switch, then paint both in the same transaction.
-                    alternatePrelude = true
+                if (bytes.isEmpty()) return null
+                val data = if (prelude.isEmpty()) bytes else prelude + bytes
+                if (wantsHybrid && size == null && data.size <= 256 && screenModes.matches(data.decodeToString())) {
+                    // Reset before applying the first screen and mode sequences,
+                    // even when several came together or in separate packets.
+                    prelude = data
                     return null
                 }
-                val data = if (alternatePrelude) enterAlternate + bytes else bytes
-                alternatePrelude = false
+                prelude = byteArrayOf()
                 if (last != null && (data.size > 256 || !inputModes.matches(data.decodeToString()))) last = null
                 TerminalEvent.Bytes(data, hybridCursor = last)
             }
@@ -172,16 +181,16 @@ internal class TerminalStream(
                 val frame = hybrid.decode(event) ?: throw TerminalHybridLost()
                 val next = TerminalGrid(frame.columns, frame.rows)
                 val first = size == null
-                if (alternatePrelude && frame.base != null) throw TerminalHybridLost()
+                // A switch or raw PTY output destroys the cell base even if the
+                // decoder still has a matching frame number and style dictionary.
+                if (frame.base != null && (last == null ||
+                        prelude.isNotEmpty() && !inputModes.matches(prelude.decodeToString()))) throw TerminalHybridLost()
                 val bytes = frame.terminalBytes() ?: throw TerminalHybridLost()
-                val data = when {
-                    alternatePrelude -> enterAlternate + bytes
-                    // The daemon only reasserts enabled input modes after a resume.
-                    // Clear stale modes without touching either screen or the cells.
-                    first && frame.base != null -> resetInputModes + bytes
-                    else -> bytes
-                }
-                alternatePrelude = false
+                // On resume the daemon reasserts enabled input modes only.
+                val prefix = if (first && frame.base != null) resetInputModes + prelude else prelude
+                val data = if (prefix.isEmpty()) bytes else prefix + bytes
+                prelude = byteArrayOf()
+                drawingHybrid = true
                 val cursor = TerminalHybridCursor(frame.stream, frame.frame, next)
                 // A rejected resume starts over. An accepted resume must keep the old
                 // grid and alternate screen. Later keyframes keep the input modes.
@@ -191,6 +200,7 @@ internal class TerminalStream(
                 last = cursor
                 TerminalEvent.Bytes(data, reset = reset, resize = resize, hybridCursor = cursor)
             }
+            null -> if (drawingHybrid) throw TerminalHybridLost() else null
             else -> null
         }
     }

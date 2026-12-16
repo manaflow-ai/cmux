@@ -61,12 +61,13 @@ internal fun TerminalComposer(
     onFocus: (Boolean) -> Unit = {},
     visible: Boolean = true,
     alternate: Boolean = false,
+    initialDraft: String = "",
 ) {
     val palette = LocalTerminalPalette.current
     val demo = LocalDemo.current
     var menu by remember { mutableStateOf(false) }
     var dictating by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf(if (demo) initialDraft else "") }
     var sending by remember { mutableStateOf(false) }
     var attachments by remember { mutableStateOf(emptyList<Uri>()) }
     val focus = remember { FocusRequester() }

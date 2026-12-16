@@ -373,8 +373,11 @@ private fun CallKeyboard(call: ChiefCallSession) {
 private fun RowScope.CallButton(
     title: String, icon: ImageVector, active: Boolean, press: () -> Unit, tint: Color? = null,
 ) {
+    val stateLabel = stringResource(
+        if (active) R.string.ios_voice_chieflive_value_on else R.string.ios_voice_chieflive_value_off,
+    )
     Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(onClick = press)
-        .semantics { if (tint == null) stateDescription = if (active) "On" else "Off" },
+        .semantics { if (tint == null) stateDescription = stateLabel },
         horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.padding(horizontal = 2.dp).widthIn(max = 68.dp).fillMaxWidth().aspectRatio(1f)
             .background(tint ?: if (active) Color.White else callCapsule, CircleShape),

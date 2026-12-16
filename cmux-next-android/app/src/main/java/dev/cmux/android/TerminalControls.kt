@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -351,7 +352,7 @@ internal fun TerminalKeys(
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("terminal-keybar"),
             verticalAlignment = Alignment.CenterVertically) {
             TerminalCap(
-                "Keyboard", enabled, icon = if (keyboardVisible) Icons.Default.KeyboardHide else Icons.Default.Keyboard,
+                stringResource(R.string.ios_voice_chieflive_button_keyboard), enabled, icon = if (keyboardVisible) Icons.Default.KeyboardHide else Icons.Default.Keyboard,
                 width = 40,
                 action = ::toggleKeyboard,
             )
@@ -511,19 +512,22 @@ private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
-                    val down = awaitFirstDown()
+                    // Accept a down already observed by an ancestor, and observe
+                    // movement before parents such as scroll containers.
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     try {
                         while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed || change.isConsumed) break
+                            val change = awaitPointerEvent(PointerEventPass.Initial)
+                                .changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
                             offset = change.position - down.position
-                            change.consume()
                             val direction = terminalDirection(offset.x / density, offset.y / density)
                             if (direction != held) {
                                 held = direction
                                 if (direction != null) emit(direction)
                             }
+                            if (direction != null) change.consume()
                         }
                     } finally {
                         offset = Offset.Zero

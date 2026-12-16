@@ -96,6 +96,10 @@ internal class StreamReceiver : BrowserObserver {
 @Composable
 private fun VideoViewer(start: String, tabId: String) {
     val demo = LocalDemo.current
+    if (simulatorDemoEnabled(BuildConfig.DEBUG, demo, start)) {
+        StreamSimulatorDemo()
+        return
+    }
     val simulator = start.startsWith("simulator")
     val activeTab = LocalWorkspaceTab.current
     val initial = activeTab?.url
@@ -142,7 +146,7 @@ private fun VideoViewer(start: String, tabId: String) {
         applied = false
         problem = null
         if (demo) {
-            // The simulator needs a running Mac. Do not show a fabricated frame in its absence.
+            // Other scenes retain their original loading and unavailable states.
             if (!start.endsWith("-loading")) problem = available
             return@LaunchedEffect
         }

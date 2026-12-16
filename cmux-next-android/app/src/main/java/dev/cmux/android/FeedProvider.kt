@@ -43,5 +43,6 @@ internal fun FeedProvider(enabled: Boolean, teamKey: String?, content: @Composab
 }
 
 internal fun List<FeedPost>.waitingCount(marks: FeedMarks) = count {
-    it.needsYou && it.id !in marks.done && it.workspaceId !in marks.muted
+    // The badge counts open requests. Muting filters rows without resolving them.
+    it.needsYou && it.id !in marks.done
 }

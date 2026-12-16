@@ -26,10 +26,13 @@ internal class AgentSession(
     private var surface: Int? = null,
     private val pane: Long? = null,
 ) {
+    val draftOwner get() = live.draftOwner(mac, sessionId)
     val controls = AgentControls(live, mac, scope)
     private var history by mutableStateOf<AgentHistory?>(null)
     var promptImages by mutableStateOf<AgentPromptImages?>(null)
         private set
+    private var fullOutputReader by mutableStateOf<AgentFullOutputReader?>(null)
+    private var fullOutputJob: kotlinx.coroutines.Job? = null
     var trust by mutableStateOf<AgentFolderTrust?>(null)
         private set
     private var acceptedFolder: AgentFolderTrust? = null
@@ -92,12 +95,18 @@ internal class AgentSession(
         val team = live.teamId.value
         val subscription = currentCoroutineContext().job
         promptImages = null
+        fullOutputReader = null
+        fullOutputJob?.cancel()
+        fullOutputJob = null
         loading = rows.isEmpty()
         if (loading) restoreRecent(target)
         followLiveChannel(
             allowed = { mac == live.macId.value },
             onUnavailable = {
                 promptImages = null
+                fullOutputReader = null
+                fullOutputJob?.cancel()
+                fullOutputJob = null
                 online = false
                 elevation = null
                 loading = false
@@ -121,6 +130,12 @@ internal class AgentSession(
                         subscription.isActive && online && history === attached && sessionId == target &&
                             live.macId.value == mac && live.teamId.value == team && rows.any { it === row }
                     }, request = live::agentRequest)
+                    fullOutputReader = AgentFullOutputReader(target, mac, current = { row ->
+                        subscription.isActive && online && history === attached && sessionId == target &&
+                            live.macId.value == mac && live.teamId.value == team && rows.any {
+                            it.id == row.id && it.outputCut == row.outputCut && it.toolCallId == row.toolCallId
+                        }
+                    }, request = live::agentRequest)
                 }
                 history = attached
                 through = attached.through
@@ -136,6 +151,30 @@ internal class AgentSession(
                 failed = failed - confirmed
                 online = true
                 loading = false
+            }
+        }
+    }
+
+    fun cancelFullOutput() {
+        fullOutputJob?.cancel()
+        fullOutputJob = null
+    }
+
+    fun loadFullOutput(row: AgentRow, done: (AgentRow?) -> Unit = {}) {
+        cancelFullOutput()
+        val target = sessionId ?: return done(null)
+        val reader = fullOutputReader ?: return done(null)
+        fullOutputJob = scope.launch {
+            try {
+                val full = reader.read(row)
+                if (full != null && sessionId == target && mac == live.macId.value) {
+                    rows = rows.map { current ->
+                        if (current.id == row.id && current.outputCut == row.outputCut) full else current
+                    }
+                    done(full)
+                } else done(null)
+            } finally {
+                if (fullOutputJob === currentCoroutineContext().job) fullOutputJob = null
             }
         }
     }

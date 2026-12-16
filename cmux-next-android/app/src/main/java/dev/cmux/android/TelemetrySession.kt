@@ -13,6 +13,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicReference
 
 private const val consentKey = "diagnostics.local"
 private const val runKey = "diagnostics.processStart"
@@ -50,7 +51,7 @@ internal fun telemetryFeature(route: String): String? = when (route.substringBef
     else -> null
 }
 
-/** Only the fixed feature word reaches the recorder. A nested workspace tab takes precedence. */
+/** Only the fixed feature word reaches the recorder. A nested tab takes precedence. */
 @Composable
 internal fun TelemetryUsage(route: String) {
     if (LocalDemo.current) return
@@ -63,6 +64,47 @@ internal fun TelemetryUsage(route: String) {
         recorder.features.update { it + (token to feature) }
         onDispose { recorder.features.update { it - token } }
     }
+}
+
+private fun linkDiagnosticsRecords(sample: LinkDiagnosticsSample, atMs: Long): List<TelemetryRecord> {
+    val proof = sample.proof
+    val records = mutableListOf<TelemetryRecord>()
+    fun histogram(op: String, values: List<UInt>, timeouts: ULong) {
+        if (values.isEmpty() && timeouts == 0uL) return
+        val fields = mutableMapOf<String, TelemetryValue>(
+            "surface" to TelemetryValue.Code("link_rtt"),
+            "op" to TelemetryValue.Code(op),
+        )
+        if (values.isNotEmpty()) {
+            fields["latency_ms"] = TelemetryValue.Histogram(values.map { it.toDouble() })
+            fields["count"] = TelemetryValue.Number(values.size.toDouble())
+        }
+        if (timeouts > 0uL) fields["timeout_count"] = TelemetryValue.Number(timeouts.toDouble())
+        records += TelemetryRecord("latency_window", atMs, fields)
+    }
+    histogram("busy", proof.busyRttMillis, proof.busyGivenUp)
+    histogram("path_change", proof.movedMillis, proof.movedGivenUp)
+    val quality = linkedMapOf<String, TelemetryValue>(
+        "surface" to TelemetryValue.Code("link_quality"),
+        "op" to TelemetryValue.Code("link"),
+    )
+    fun count(key: String, value: ULong) {
+        if (value > 0uL) quality[key] = TelemetryValue.Number(value.toDouble())
+    }
+    count("probe_count", proof.probes)
+    count("probe_late_count", proof.probesLate)
+    count("probe_lane_count", proof.probesLane)
+    count("repair_on_count", proof.repairTurnOns)
+    count("repair_rebuilt_count", proof.repairRebuilt)
+    count("held_ms", proof.heldMillis)
+    count("held_bytes", proof.heldBytes)
+    count("peak_up_bytes", proof.peakSendBytes)
+    count("peak_down_bytes", proof.peakReceiveBytes)
+    if (proof.closed) quality["drop_count"] = TelemetryValue.Number(1.0)
+    if (proof.closedBusy) quality["drop_busy_count"] = TelemetryValue.Number(1.0)
+    if (proof.closedAfterProbe) quality["drop_probe_count"] = TelemetryValue.Number(1.0)
+    if (quality.size > 2) records += TelemetryRecord("latency_window", atMs, quality)
+    return records
 }
 
 internal class TelemetryUsageWindow(private var start: Long) {
@@ -133,6 +175,11 @@ internal fun TelemetrySession(session: LiveSession, lifecycle: Lifecycle) {
                 var resources = TelemetryResourceWindow(start)
                 var windowStart = start
                 var connection: TelemetryConnection? = null
+                var linkDiagnostics: LinkDiagnosticsSession? = null
+                var diagnosticsMac: String? = null
+                // Samples can arrive from Rust callback threads after a selected-Mac switch.
+                // A generation fence keeps those late callbacks from repopulating this window.
+                val diagnosticsGeneration = AtomicReference<Any?>(null)
                 var freeBytes = disk.sample(this, start)
                 resources.sample(power)
                 launch {
@@ -149,6 +196,42 @@ internal fun TelemetrySession(session: LiveSession, lifecycle: Lifecycle) {
                         "reached_usable" to TelemetryValue.Flag(session.error.value == null),
                         "signed_in" to TelemetryValue.Flag(true),
                     )))
+                }
+                launch {
+                    val ownerScope = this
+                    try {
+                        combine(session.macId, session.status) { id, status ->
+                            id?.takeIf { status[it] == LiveStatus.CONNECTED }
+                        }.distinctUntilChanged().collect { id ->
+                            if (id == diagnosticsMac && linkDiagnostics?.isRetired == false) return@collect
+                            diagnosticsGeneration.set(null)
+                            linkDiagnostics?.retire(flush = true)
+                            linkDiagnostics = null
+                            diagnosticsMac = id
+                            recorder.latestLink.value = null
+                            if (id != null) {
+                                val generation = Any()
+                                diagnosticsGeneration.set(generation)
+                                linkDiagnostics = session.startLinkDiagnostics(
+                                    id, ownerScope, { recorder.enabled.value },
+                                    onSample = { sample ->
+                                        if (diagnosticsGeneration.get() === generation && recorder.enabled.value) {
+                                            recorder.publishLinkSample(sample)
+                                            linkDiagnosticsRecords(sample, System.currentTimeMillis())
+                                                .forEach(recorder::submit)
+                                        }
+                                    },
+                                )
+                                linkDiagnostics?.heartbeat()
+                            }
+                        }
+                    } finally {
+                        diagnosticsGeneration.set(null)
+                        linkDiagnostics?.retire(flush = true)
+                        linkDiagnostics = null
+                        diagnosticsMac = null
+                        recorder.latestLink.value = null
+                    }
                 }
                 launch {
                     var selected: String? = null
@@ -190,6 +273,7 @@ internal fun TelemetrySession(session: LiveSession, lifecycle: Lifecycle) {
                         val now = SystemClock.elapsedRealtime()
                         freeBytes = disk.sample(this, now)
                         resources.sample(power)
+                        linkDiagnostics?.heartbeat()
                         if (now - windowStart >= 300_000) {
                             flush(now)
                             windowStart = now

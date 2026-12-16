@@ -67,14 +67,16 @@ internal data class TerminalHybridFrame(
             val stream = event.text("stream") ?: return null
             val frame = event.longOrNull("frame") ?: return null
             if (!event.isNull("base") && event.longOrNull("base") == null) return null
-            val columns = event.optInt("cols", -1)
-            val rows = event.optInt("rows", -1)
-            if (columns <= 0 || rows <= 0) return null
+            val columns = event.coordinate("cols") ?: return null
+            val rows = event.coordinate("rows") ?: return null
+            if (columns == 0 || rows == 0) return null
+            val cursorX = event.coordinate("cursor_x", 0) ?: return null
+            val cursorY = event.coordinate("cursor_y", 0) ?: return null
             val data = event.text("data")?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
                 ?: return null
             return TerminalHybridFrame(
                 stream, frame, event.longOrNull("base"), columns, rows,
-                decodeHybridDelta(data), event.optInt("cursor_x", 0), event.optInt("cursor_y", 0),
+                decodeHybridDelta(data), cursorX, cursorY,
                 event.optBoolean("cursor_visible", false),
             )
         }
@@ -169,7 +171,16 @@ internal data class TerminalHybridFrame(
     }
 }
 
-private fun JSONObject.longOrNull(key: String) = (opt(key) as? Number)?.toLong()?.takeIf { it >= 0 }
+// JSONObject.optInt and Number.toLong silently truncate fractions and wrap
+// oversize values. A truncated frame/base pair can name a different mirror.
+private fun JSONObject.longOrNull(key: String) = when (val value = opt(key)) {
+    is Int -> value.toLong()
+    is Long -> value
+    else -> null
+}?.takeIf { it >= 0 }
+
+private fun JSONObject.coordinate(key: String, missing: Int? = null): Int? =
+    if (has(key)) longOrNull(key)?.takeIf { it <= 65_535 }?.toInt() else missing
 
 private class HybridReader(private val bytes: ByteArray) {
     private var position = 0

@@ -7,10 +7,12 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -23,8 +25,13 @@ import uniffi.cmux_mobile_link_ffi.ChannelMessage
 import uniffi.cmux_mobile_link_ffi.CmuxMobileException
 import uniffi.cmux_mobile_link_ffi.ConnectOptions
 import uniffi.cmux_mobile_link_ffi.DialCancel
+import uniffi.cmux_mobile_link_ffi.LinkEvent
 import uniffi.cmux_mobile_link_ffi.LinkHandle
+import uniffi.cmux_mobile_link_ffi.LinkObserver
 import uniffi.cmux_mobile_link_ffi.LinkReport
+import uniffi.cmux_mobile_link_ffi.BandwidthWindow
+import uniffi.cmux_mobile_link_ffi.LinkProofWindow
+import uniffi.cmux_mobile_link_ffi.RepairNotes
 import uniffi.cmux_mobile_link_ffi.TailnetFailure
 import uniffi.cmux_mobile_link_ffi.Transport
 import uniffi.cmux_mobile_link_ffi.connectCancellable
@@ -123,9 +130,9 @@ internal object LinkTransport {
         val dial = DialCancel()
         return try {
             safeLinkCall(tailnet = kind == Transport.TAILNET) {
-                MacLink(
-                    connectCancellable(baseUrl, token, teamId, deviceId, macDeviceId, kind, options, null, dial),
-                )
+                val observer = AndroidLinkObserver()
+                val handle = connectCancellable(baseUrl, token, teamId, deviceId, macDeviceId, kind, options, observer, dial)
+                MacLink(handle, observer)
             }
         } catch (cancelled: CancellationException) {
             // Dropping a UniFFI future alone does not cancel the Tokio dial.
@@ -137,8 +144,29 @@ internal object LinkTransport {
     }
 }
 
-internal class MacLink(private val handle: LinkHandle) {
+/** Rust link events are delivered on a library thread. Keep a bounded hot stream so
+ * connection surfaces can observe path, RTT, media and disconnect transitions without polling. */
+internal class AndroidLinkObserver : LinkObserver {
+    private val safeDisconnectReasons = setOf("closed", "timeout", "network", "cancelled", "unauthorized", "unpaired")
+    val events = MutableSharedFlow<LinkEvent>(replay = 8, extraBufferCapacity = 8)
+    override fun onEvent(event: LinkEvent) {
+        // The Rust callback's reason can contain peer text. Keep only the fixed lifecycle word.
+        val safe = if (event is LinkEvent.Disconnected) {
+            LinkEvent.Disconnected(event.reason.takeIf(safeDisconnectReasons::contains) ?: "other")
+        } else event
+        events.tryEmit(safe)
+    }
+}
+
+internal class MacLink(
+    private val handle: LinkHandle,
+    private val observer: AndroidLinkObserver,
+) {
+    val events = observer.events
     private val closed = AtomicBoolean()
+    /** Prevent two callers from retiring the same diagnostics owners concurrently. */
+    private val closeStarted = AtomicBoolean()
+    private val diagnosticSessions = CopyOnWriteArraySet<LinkDiagnosticsSession>()
     val isClosed: Boolean get() = synchronized(closed) { closed.get() || handle.isClosed() }
     val hasChatLane: Boolean get() = synchronized(closed) { !closed.get() && handle.hasChatLane() }
     val path: String get() = synchronized(closed) { if (closed.get()) "NO_PATH" else handle.path().name }
@@ -161,20 +189,74 @@ internal class MacLink(private val handle: LinkHandle) {
             )
         }
 
+    /** One Rust split handle supplies the shared, on-screen chat and body lanes. */
+    suspend fun openAcpmuxSplit(argsJson: String = "{}", secondOnMain: Boolean = true): AcpmuxSplitChannel =
+        safeLinkCall {
+            generatedAcpmuxSplitChannel(handle.openAcpmuxSplit(argsJson, secondOnMain), ownerStillCurrent = { true })
+        }
+
     suspend fun openBrowser(argsJson: String, observer: BrowserObserver): BrowserStream =
         safeLinkCall { handle.openBrowser(argsJson, observer) }
 
     suspend fun openSurface(argsJson: String, observer: BrowserObserver): BrowserStream =
         safeLinkCall { handle.openSurface(argsJson, observer) }
 
-    suspend fun close() {
-        synchronized(closed) {
-            if (!closed.compareAndSet(false, true)) return
-            try {
-                handle.disconnect()
-            } finally {
-                handle.close()
+    /** One diagnostics owner per link generation. Heartbeats and path events drive it. */
+    fun startDiagnostics(
+        scope: kotlinx.coroutines.CoroutineScope,
+        timelineOn: () -> Boolean,
+        onSample: (LinkDiagnosticsSample) -> Unit,
+        onRepair: (LinkRepairSample) -> Unit = {},
+    ): LinkDiagnosticsSession {
+        var owner: LinkDiagnosticsSession? = null
+        val session = LinkDiagnosticsSession(object : LinkDiagnosticsApi {
+            override fun isClosed() = synchronized(closed) { closed.get() || handle.isClosed() }
+            override fun peerScope() = synchronized(closed) { if (closed.get()) "" else handle.peerScope() }
+            override fun receivedAgoMs() = synchronized(closed) { if (closed.get()) ULong.MAX_VALUE else handle.receivedAgoMs() }
+            override fun trafficAgoMs() = synchronized(closed) { if (closed.get()) ULong.MAX_VALUE else handle.trafficAgoMs() }
+            override fun bandwidthTick(): BandwidthWindow? = synchronized(closed) { if (closed.get()) null else handle.bandwidthTick() }
+            override fun bandwidthFlush(): BandwidthWindow? = synchronized(closed) { if (closed.get()) null else handle.bandwidthFlush() }
+            override fun bandwidthReset() = synchronized(closed) { if (!closed.get()) handle.bandwidthReset() }
+            override fun takeProof(): LinkProofWindow = synchronized(closed) { handle.takeProof() }
+            override fun repairNotes(): RepairNotes? = synchronized(closed) { if (closed.get()) null else handle.repairNotes() }
+        }, scope, timelineOn, onSample, onRepair, events, onRetire = {
+            owner?.let { diagnosticSessions.remove(it) }
+        })
+        owner = session
+        val admitted = synchronized(closed) {
+            if (closed.get() || closeStarted.get()) false else {
+                diagnosticSessions += session
+                true
             }
+        }
+        if (admitted) session.start() else session.retire(flush = false)
+        return session
+    }
+
+    suspend fun close() {
+        if (!closeStarted.compareAndSet(false, true)) return
+
+        // Snapshot and detach owners before retiring them. Retirement performs reads through
+        // this link's API, whose methods also synchronize on `closed`, so holding that monitor
+        // while retiring would invert the API/session lock order. Keep `closed` false until all
+        // final samples have been read, then close the Rust handle exactly once.
+        val sessions = synchronized(closed) {
+            if (closed.get()) return
+            diagnosticSessions.toList().also { diagnosticSessions.clear() }
+        }
+        sessions.forEach { it.retire(flush = true) }
+
+        val shouldClose = synchronized(closed) {
+            if (closed.get()) false else {
+                closed.set(true)
+                true
+            }
+        }
+        if (!shouldClose) return
+        try {
+            handle.disconnect()
+        } finally {
+            handle.close()
         }
     }
 }

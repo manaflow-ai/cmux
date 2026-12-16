@@ -140,7 +140,7 @@ internal class IdentityService(context: Context) {
             IdentityServer.STACK, "/auth/otp/sign-in", "POST",
             body = JSONObject().put("code", fullCode)
         )
-        finish(response.value("That code is invalid or expired. Check the code or request a new one."), pending.getString("request"))
+        finish(response.value("Invalid code. Please try again."), pending.getString("request"))
     }
 
     suspend fun openProvider(activity: Activity, provider: String) {

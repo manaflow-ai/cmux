@@ -105,7 +105,7 @@ private fun WorkspaceHome(
     val offlinePreview = scene.startsWith("workspaces-offline-")
     val failed = source.failed || scene == "workspaces-error" || scene == "workspace-error"
     val macs = when (scene) {
-        "workspaces-no-macs", "workspaces-error", "workspaces-loading", "search-loading", "workspaces-reconnecting" -> emptyList()
+        "workspaces-no-macs", "workspaces-error", "workspaces-loading", "search-loading" -> emptyList()
         "workspaces-empty" -> source.macs.filter { it.online }
         "workspaces-offline", "workspace-error" -> emptyList()
         "workspaces-offline-macs" -> source.macs.map { it.copy(online = false) }
@@ -118,7 +118,7 @@ private fun WorkspaceHome(
         when (scene) {
             "workspaces-empty" -> source.rows.filterNot { it.id in emptyDemoStart }
             "workspaces-loading", "workspaces-no-macs", "workspaces-error",
-            "workspaces-reconnecting", "search-loading", "workspaces-starting", "workspaces-restoring" -> emptyList()
+            "search-loading", "workspaces-starting", "workspaces-restoring" -> emptyList()
             "workspaces-offline", "workspace-error" -> emptyList()
             "workspaces-offline-macs" -> source.rows.map { it.copy(offline = true, waiting = false, unread = false, busy = false) }
             "group" -> WorkspaceDemo.withTabGroup(source.rows)
@@ -396,7 +396,11 @@ private fun WorkspaceHome(
             if (layout.showList) {
                 Box(if (wide) Modifier.width(layout.listWidth.dp) else Modifier.weight(1f)) {
                     WorkspaceList(
-                        state, macs, selectedMac, byFolder, layout, sections, offline, folds, searching, query,
+                        // The offline Mac footer can arrive before the first Rust plan. If it
+                        // becomes the first lazy item, the keyboard-sized list stays anchored
+                        // to it when the online rows arrive above it. Publish both together.
+                        state, macs, selectedMac, byFolder, layout, sections,
+                        if (planning && sections.isEmpty()) emptyMap() else offline, folds, searching, query,
                         loading || planning, failed, notice, menu,
                         onFilter = { next ->
                             filterId = next?.id
@@ -415,7 +419,7 @@ private fun WorkspaceHome(
                             dialogGroup = section
                             if (section.macId != null) dialogMacId = section.macId
                         },
-                        createTarget = target, knownEmpty = knownEmpty,
+                        createTarget = target, knownEmpty = knownEmpty, onAccount = { open("settings-account") },
                         onPull = ::pull, pullReading = refreshing, disconnected = disconnected,
                     )
                 }

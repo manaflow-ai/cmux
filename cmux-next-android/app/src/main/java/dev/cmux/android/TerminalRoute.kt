@@ -1,8 +1,10 @@
 package dev.cmux.android
 
 import android.content.SharedPreferences
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -12,8 +14,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -179,7 +184,8 @@ private fun TerminalAttachment(
             val sample = TerminalDemo()
             val grid = checkNotNull(screen.viewport)
             sample.resize(grid.cols, grid.rows)
-            screen.write(TerminalEvent.Bytes(sample.intro(scene), grid))
+            val fixture = if (scene == "terminal-select") "terminal-long" else scene
+            screen.write(TerminalEvent.Bytes(sample.intro(fixture), grid))
             if (scene == "terminal-closed") {
                 controller.phase = TerminalPhase.CLOSED
                 return@LaunchedEffect
@@ -295,7 +301,9 @@ private fun TerminalPage(
     val clipboard = LocalClipboardManager.current
     val mac by LocalLive.current.macId.collectAsState()
     var find by remember { mutableStateOf(scene == "terminal-find") }
-    var selecting by remember { mutableStateOf(false) }
+    val selecting = display.selection != TerminalSelection.NONE
+    val copying = display.selection == TerminalSelection.COPY
+    val copyFocus = remember { FocusRequester() }
     var sizing by remember { mutableStateOf(scene == "terminal-sizing") }
     var keyboard by remember { mutableIntStateOf(0) }
     var composer by remember { mutableStateOf(true) }
@@ -313,18 +321,62 @@ private fun TerminalPage(
     LaunchedEffect(delayNotice) {
         if (delayNotice) { delay(3_500); showNotice = true }
     }
+    fun done() {
+        display.script("releaseSelection()")
+    }
     fun input(bytes: ByteArray) {
-        if (bytes.isEmpty() || pair.shown) return
+        if (bytes.isEmpty() || pair.shown || copying) return
+        if (selecting) done()
         if (!demo && enabled) display.sent(bytes)
         controller.send(TerminalSend(bytes, false), demo)
     }
     fun select() {
-        selecting = true
-        display.script("selectOutput()")
+        find = false
+        when {
+            copying -> done()
+            display.alternate -> display.script("terminalSelection.all()")
+            else -> display.script("terminalSelection.enter()")
+        }
     }
-    fun done() {
-        selecting = false
-        display.script("releaseSelection()")
+    fun copy() {
+        display.copySelection {
+            if (it.isNotEmpty()) clipboard.setText(AnnotatedString(it))
+            done()
+        }
+    }
+    fun copyKey(stroke: TerminalStroke) {
+        when (val key = terminalCopyKey(stroke)) {
+            null -> Unit
+            "esc" -> done()
+            "y" -> copy()
+            "all" -> display.script("terminalSelection.all()")
+            else -> display.script("terminalSelection.move('$key')")
+        }
+    }
+    fun preview(event: KeyEvent): Boolean {
+        if (pair.shown || !enabled || event.keyCode == KeyEvent.KEYCODE_BACK) return false
+        if (event.isMetaPressed && event.isShiftPressed && event.keyCode == KeyEvent.KEYCODE_M && !display.alternate) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                find = false
+                if (copying) done() else display.script("terminalSelection.enter(false)")
+            }
+            return true
+        }
+        if (!copying) return false
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val key = when (event.keyCode) {
+                KeyEvent.KEYCODE_ESCAPE -> "esc"
+                KeyEvent.KEYCODE_DPAD_LEFT -> "left"
+                KeyEvent.KEYCODE_DPAD_DOWN -> "down"
+                KeyEvent.KEYCODE_DPAD_UP -> "up"
+                KeyEvent.KEYCODE_DPAD_RIGHT -> "right"
+                else -> ""
+            }
+            val modified = event.isCtrlPressed || event.isMetaPressed
+            val char = if (modified) event.getUnicodeChar(0) else event.unicodeChar
+            copyKey(TerminalStroke(key, char.toChar().toString(), if (modified) terminalControl else 0))
+        }
+        return true
     }
     fun files() {
         if (!filesAllowed) {
@@ -353,13 +405,19 @@ private fun TerminalPage(
     if (!pair.shown && enabled) {
         WorkspacePageActions(
             "Paste" to { if (dock) paste++ else { dock = true; scope.launch { withFrameNanos { }; paste++ } }; Unit },
-            "Find…" to { dock = true; find = true },
+            "Find…" to { if (selecting) done(); dock = true; find = true },
+            (if (copying) "Exit Copy Mode" else if (display.alternate) "Select All" else "Select Text…") to ::select,
             "Clear" to { input(byteArrayOf(12)) },
             "Files and Links" to ::files,
         )
     }
     LaunchedEffect(scene, enabled, display.presented) {
-        if (enabled && display.presented && scene == "terminal-select") select()
+        if (demo && enabled && display.presented && scene == "terminal-select") {
+            display.script("terminalSelection.demo()")
+        }
+    }
+    LaunchedEffect(copying, pair.shown) {
+        if (copying && !pair.shown) copyFocus.requestFocus()
     }
     LaunchedEffect(pair.shown) {
         if (pair.shown) {
@@ -371,17 +429,7 @@ private fun TerminalPage(
         }
     }
     BackHandler(selecting) { done() }
-    Column(Modifier.fillMaxSize().background(palette.background)) {
-        if (selecting && !pair.shown) Row(verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = {
-                display.copySelection {
-                    if (it.isNotEmpty()) clipboard.setText(AnnotatedString(it))
-                    done()
-                }
-            }) { Text("Copy") }
-            TextButton(onClick = ::done) { Text("Done") }
-        }
+    Column(Modifier.fillMaxSize().background(palette.background).onPreviewKeyEvent { preview(it.nativeKeyEvent) }) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             AndroidView(
                 factory = display::create,
@@ -412,12 +460,36 @@ private fun TerminalPage(
                         }
                         Text(status, Modifier.weight(1f, fill = false), color = palette.foreground)
                         if (controller.phase == TerminalPhase.CONNECTING || controller.phase == TerminalPhase.CLOSED) {
-                            TextButton(onClick = { open("workspaces") }) { Text(if (controller.phase == TerminalPhase.CLOSED) "Back" else "Cancel") }
+                            TextButton(onClick = { open("workspaces") }) { Text(if (controller.phase == TerminalPhase.CLOSED) "Back" else stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
                         } else TextButton(onClick = retry) { Text(stringResource(R.string.ios_design_recovery_retry)) }
                     }
                 }
             }
-            if (display.away && !pair.shown && prefs.getBoolean("terminalJumpToBottom", true)) {
+            if (selecting && !pair.shown) {
+                // Overlay the grid so opening the menu never resizes the PTY.
+                Surface(
+                    Modifier.align(if (copying) Alignment.BottomCenter else Alignment.TopCenter)
+                        .padding(8.dp).testTag(if (copying) "terminal.copyMode" else "terminal-selection")
+                        .focusRequester(copyFocus).focusable(copying),
+                    shape = CircleShape, color = palette.surface.copy(alpha = .96f),
+                    contentColor = palette.foreground, shadowElevation = 5.dp,
+                ) {
+                    Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (copying) {
+                            Text("Copy Mode", Modifier.padding(horizontal = 10.dp), style = MaterialTheme.typography.titleSmall)
+                            Button(onClick = ::copy) { Text("Copy") }
+                            TextButton(onClick = ::done) { Text("Done", color = palette.foreground) }
+                        } else {
+                            TextButton(onClick = ::copy) { Text("Copy", color = palette.foreground) }
+                            VerticalDivider(Modifier.height(18.dp), color = palette.muted.copy(alpha = .4f))
+                            TextButton(onClick = { display.script("terminalSelection.all()") }) {
+                                Text("Select All", color = palette.foreground)
+                            }
+                        }
+                    }
+                }
+            }
+            if (display.away && !pair.shown && !selecting && prefs.getBoolean("terminalJumpToBottom", true)) {
                 FilledTonalButton(
                     onClick = { display.script("moveBottom()") },
                     modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp),
@@ -436,11 +508,13 @@ private fun TerminalPage(
             }
         }
         if (!pair.shown && dock) TerminalKeys(
-            onBytes = ::input, onFind = { find = !find }, onSelect = ::select,
+            onBytes = ::input, onFind = { if (selecting) done(); find = !find }, onSelect = ::select,
             onChat = if (pair.available) pair::swap else null, onFiles = ::files, onSizing = { sizing = true },
             showCustomize = scene == "terminal-keybar", enabled = enabled, keyboardRequest = keyboard,
-            onStroke = { display.script(it.asScript()) }, onPaste = { display.script(terminalPasteScript(it)) },
+            onStroke = { if (copying) copyKey(it) else display.script(it.asScript()) },
+            onPaste = { if (!copying) display.script(terminalPasteScript(it)) },
             onComposer = {
+                if (selecting) done()
                 find = false
                 if (composer && editing) {
                     composer = false
@@ -461,9 +535,11 @@ private fun TerminalPage(
             visible = composer && dock && !pair.shown && !find,
             alternate = display.alternate,
             focusRequest = focusRequest,
-            onFocus = { editing = it },
+            initialDraft = if (demo && scene == "terminal-select") "ls -la" else "",
+            onFocus = { editing = it; if (it && selecting) done() },
             notice = { controller.notice = it },
             send = { item ->
+                if (selecting) done()
                 controller.send(item.copy(acknowledge = { accepted ->
                     scope.launch { item.acknowledge?.invoke(accepted) }
                 }), demo)

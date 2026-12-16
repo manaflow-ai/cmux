@@ -277,7 +277,7 @@ internal fun ChiefInfo(session: ChiefSession, title: String, open: (String) -> U
 
         HorizontalDivider(Modifier.padding(top = 14.dp))
         Text("Privacy", style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp))
-        ChiefInfoToggle("Share Messages with AI", agreed, {
+        ChiefInfoToggle(stringResource(R.string.ios_chief_mobile_chief_aiconsent_toggle), agreed, {
             agreed = it
             if (it) session.grantConsent() else session.withdrawConsent()
         })

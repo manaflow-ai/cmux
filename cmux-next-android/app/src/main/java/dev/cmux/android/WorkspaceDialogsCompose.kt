@@ -1,5 +1,7 @@
 package dev.cmux.android
 
+import androidx.compose.ui.res.stringResource
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -106,6 +108,7 @@ internal fun WorkspaceComposePanel(
     val positions = remember(mac.id) { mutableMapOf<String, Int>() }
     val scroll = rememberScrollState()
     val palette = MaterialTheme.colorScheme
+    val newWorkspaceTitle = stringResource(R.string.ios_workspaces_mobile_workspaces_new)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val window = LocalConfiguration.current
     val workspaceLayout = WorkspaceLayout(window.screenWidthDp, window.screenHeightDp, null, true)
@@ -153,7 +156,7 @@ internal fun WorkspaceComposePanel(
             // keeping the lower trailing edge on top of the original 56 dp plus.
             Column(
                 Modifier.testTag("workspaces.compose.panel")
-                    .semantics { paneTitle = "New Workspace"; isTraversalGroup = true }
+                    .semantics { paneTitle = newWorkspaceTitle; isTraversalGroup = true }
                     .shadow(16.dp, shape).clip(shape).background(palette.surface)
                     .border(1.dp, palette.onSurface.copy(alpha = .1f), shape)
                     .pointerInput(Unit) {}
@@ -180,7 +183,7 @@ internal fun WorkspaceComposePanel(
                 ) {
                     if (destinations.isNotEmpty()) {
                         ComposeChoice("workspaces.newAgentChatOn", Icons.Outlined.ChatBubbleOutline,
-                            "New Agent Chat", if (destinations.size == 1) "In a folder on ${destinations.first().first.name}"
+                            stringResource(R.string.ios_workspaces_mobile_folders_newagentchat), if (destinations.size == 1) "In a folder on ${destinations.first().first.name}"
                             else "In a folder on one of your Macs", anchor("chat"), section == "chat") { toggle("chat") }
                         if (section == "chat") Choices {
                             for ((target, paths) in destinations) {
@@ -363,7 +366,7 @@ private fun ComposePill(
     val words by animateFloatAsState(target, if (opened) tween(100) else tween(70), label = "Words")
     val swap by animateFloatAsState(target, tween(50, if (opened) 50 else 60), label = "Compose icon")
     val foreground = lerp(palette.onSurface, palette.onPrimary, fill)
-    val title = "New Workspace"
+    val title = stringResource(R.string.ios_workspaces_mobile_workspaces_new)
     val style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current

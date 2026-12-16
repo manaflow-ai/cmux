@@ -148,7 +148,7 @@ internal fun WorkspaceLaunchers(mac: WsMac, act: (String, String) -> Unit) {
         }
     }
     when {
-        failed -> WorkspaceOption("Retry", Icons.Outlined.Refresh, "Couldn’t load agents on ${mac.name}") { attempt++ }
+        failed -> WorkspaceOption(stringResource(R.string.ios_design_recovery_retry), Icons.Outlined.Refresh, "Couldn’t load agents on ${mac.name}") { attempt++ }
         available == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
         available.isNullOrEmpty() -> Text("No agents on ${mac.name}", Modifier.padding(18.dp))
         else -> for (option in available.orEmpty()) {
@@ -471,7 +471,7 @@ private fun WorkspaceRowMenu(
         WorkspaceOption(if (row.pinned) "Unpin Workspace" else "Pin Workspace", Icons.Outlined.PushPin) { act("pin", "") }
         WorkspaceOption("Appearance", Icons.Outlined.Palette, more = true) { go("appearance") }
         WorkspaceOption("Options", Icons.Outlined.MoreHoriz, more = true) { go("options") }
-        WorkspaceOption("Group", Icons.Outlined.Folder, more = true) { go("group") }
+        WorkspaceOption(stringResource(R.string.ios_workspaces_mobile_workspaces_group), Icons.Outlined.Folder, more = true) { go("group") }
         if (members.size > 1) WorkspaceOption("Move", Icons.Outlined.SwapVert, more = true) { go("move") }
         HorizontalDivider()
     }

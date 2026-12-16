@@ -111,7 +111,7 @@ internal class FeedModel(
         val all = FeedSamples.posts(now)
         return when (scene) {
             "feed-empty", "feed-loading", "feed-error" -> emptyList()
-            "feed-permission", "feed-swipe", "feed-sending", "feed-send-error" -> all.drop(2)
+            "feed-swipe", "feed-sending", "feed-send-error" -> all.drop(2)
             "feed-denied" -> all.drop(2).map {
                 if (it.id == "f-permission") it.copy(row = it.row.copy(resolved = "Denied")) else it
             }
@@ -332,15 +332,20 @@ internal class FeedModel(
                 }
                 is FeedSubmission.Decision -> {
                     if (!post.acceptsDecision(input.action)) return false
-                    val always = input.action == FeedAction.ALWAYS_ALLOW
-                    val allow = input.action == FeedAction.ALLOW || always
+                    val lasting = input.action == FeedAction.ALWAYS_ALLOW || input.action == FeedAction.ALWAYS_DENY
+                    val allow = input.action == FeedAction.ALLOW || input.action == FeedAction.ALWAYS_ALLOW
                     val decline = input.action == FeedAction.DECLINE
                     val decision = withContext(Dispatchers.Default) { feedAnswer(if (allow) "FEED_ALLOW" else "FEED_DENY") }
                     if (decision?.opt("allow") != allow) return false
                     if (started != generation || !canOpen(post)) return false
                     if (post.terminal) live?.answerTerminalAsk(post, input)
-                    else live?.agentRespond(identity, post.tabId, post.sourceMac, post.row, allow)
-                    if (always) "Always allowed" else if (allow) "Allowed once" else if (decline) "Declined" else "Denied"
+                    else live?.agentRespond(identity, post.tabId, post.sourceMac, post.row, allow, lasting = lasting)
+                    when {
+                        allow && lasting -> "Allowed: Always allow"
+                        allow -> "Allowed once"
+                        decline -> "Declined"
+                        else -> "Denied"
+                    }
                 }
             }
             if (generation != started) return false

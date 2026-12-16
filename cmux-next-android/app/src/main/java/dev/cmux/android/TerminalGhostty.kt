@@ -26,7 +26,7 @@ let binary, g, t, ptr, scratch, chars, cols, rows, rowHeight, viewCols, viewRows
 let alt=false, follows=true, visibleCursor=false, cursorX=0, cursorY=0, lastCount=0;
 let main=document.getElementById("rows"), measure=document.getElementById("measure");
 let light=false, prediction=null, dirty=false, historyRows=0, pendingRestore=null;
-let holdSelection=false, snapshot=[], mark=null, previousTop=0, touch=null, selectionTimer=0, pinch=null;
+let holdSelection=false, resetAfterSelection=false, snapshot=[], mark=null, previousTop=0, touch=null, selectionTimer=0, pinch=null;
 const inputLimit=65536, maxHistory=10000;
 let contentChanged=false, hyperlinks;
 function encode(bytes) {
@@ -77,8 +77,19 @@ function resize(){
   if(!t) reset(c,r);
   Phone.size(c,r);
 }
-function reset(c,r){
-  if(!follows && snapshot.length)pendingRestore={
+function reset(c,r,preserveModes=false){
+  // A resized hybrid keyframe starts a fresh screen. Read the actual VT, which
+  // can be ahead of the DOM, including after an alternate-screen resume.
+  let restore="";
+  if(preserveModes && t){
+    if(g.ghostty_terminal_is_alternate_screen(t))restore+="\x1b[?1049h";
+    // AGENT_INPUT_MODES in cmux-tui-core's agent_cli_hybrid.rs.
+    for(const mode of [1,1000,1002,1003,1004,1005,1006,1015,2004]){
+      if(g.ghostty_terminal_get_mode(t,mode,0))restore+="\x1b[?"+mode+"h";
+    }
+  }
+  if(preserveModes)pendingRestore=null;
+  else if(!follows && snapshot.length)pendingRestore={
     index:Math.floor(scrollY/rowHeight), total:snapshot.length, fraction:scrollY%rowHeight
   };
   // The bundled allocator can leave old text in the blank cells of a replacement
@@ -97,18 +108,27 @@ function reset(c,r){
   cols=c; rows=r; historyRows=0; lastCount=0; prediction=null; mark=null;
   snapshot=[]; follows=true; holdSelection=false;
   hyperlinks=oscLinks();
+  if(restore){
+    const modes=new TextEncoder().encode(restore);
+    new Uint8Array(g.memory.buffer,scratch,modes.length).set(modes);
+    g.ghostty_terminal_write(t,scratch,modes.length);
+  }
 }
 function localResize(c,r) {
   if(!t || (cols===c && rows===r))return;
+  if(holdSelection || !getSelection().isCollapsed)releaseSelection();
   cols=c;rows=r;
   g.ghostty_terminal_resize(t,c,r);
   contentChanged=true;
   snapshot=[];
   schedule();
 }
-function write(data,c,r,replay,last){
+function write(data,c,r,replay,last,preserveModes=false){
   try {
-    if(replay)reset(c,r);
+    if(replay){
+      if(holdSelection || !getSelection().isCollapsed)releaseSelection();
+      reset(c,r,preserveModes);
+    }
     const bytes=decode(data);
     hyperlinks.observe(bytes);
     contentChanged=true;
@@ -135,7 +155,7 @@ function nearBottom(){
 window.addEventListener("scroll",()=>{
   if(!t)return;
   follows=nearBottom();Phone.scrolled(!follows);
-  if(!follows && scrollY<=rowHeight && previousTop>scrollY)Phone.older();
+  if(!holdSelection && !follows && scrollY<=rowHeight && previousTop>scrollY)Phone.older();
   previousTop=scrollY;
 },{passive:true});
 // This Ghostty ABI exposes a cell's hyperlink flag but not its URI. Keep only
@@ -213,7 +233,7 @@ function oscLinks(){
 }
 // Resolve the selected point inside a logical line, including soft wraps, without
 // putting links or terminal-controlled markup in the WebView document.
-function linkAt(row,col){
+function linkAt(row,col,until=col+1,seen=null){
   if(!snapshot[row])return null;
   let left=row, right=row;
   while(left>0 && row-left<32 && snapshot[left].wrap)left--;
@@ -228,30 +248,37 @@ function linkAt(row,col){
     }
     line+=snapshot[i].text;
   }
+  const overlaps=(start,end)=>at<end && at+until-col>start;
   for(const [start,end] of linked){
-    if(at>=start && at<=end)return hyperlinks.destination(line.slice(start,end));
+    if(!overlaps(start,end))continue;
+    const target=hyperlinks.destination(line.slice(start,end));
+    if(!seen)return target;
+    if(target)seen.add(target);
   }
   let matches=/(?:https?:\/\/|file:\/\/|localhost:|127\.0\.0\.1:|0\.0\.0\.0:|\[::1\]:|(?:^|(?<=\s))\/)[^\s<>"']+/gi;
   for(let m; (m=matches.exec(line));){
     let target=m[0].replace(/[.,;:!?)\]]+$/,"");
     if(target.startsWith("/") || target.startsWith("file:"))target=target.replace(/:\d+(?::\d+)?$/,"");
-    if(at>=m.index && at<=m.index+target.length && target.length<=8192)return target;
+    if(!overlaps(m.index,m.index+target.length) || target.length>8192)continue;
+    if(!seen)return target;
+    if(!linked.some(([a,b])=>m.index<b && m.index+target.length>a))seen.add(target);
   }
   return null;
 }
-function pointLink(node,offset){
+function domPoint(node,offset){
   if(!node || node.nodeType!==Node.TEXT_NODE)return null;
   let row=node.parentElement.parentElement;
   if(!row || row.parentElement!==main)return null;
   let column=offset;
   for(let part=node.parentElement.previousSibling;part;part=part.previousSibling)column+=part.textContent.length;
-  return linkAt(Array.prototype.indexOf.call(main.children,row),column);
+  return {y:Array.prototype.indexOf.call(main.children,row),x:column};
 }
 main.addEventListener("click",event=>{
+  if(terminalSelection.consumeTap())return;
   if(!getSelection().isCollapsed)return;
-  if(holdSelection){releaseSelection();return}
   const range=document.caretRangeFromPoint(event.clientX,event.clientY);
-  const url=range && pointLink(range.startContainer,range.startOffset);
+  const p=range && domPoint(range.startContainer,range.startOffset);
+  const url=p && linkAt(p.y,p.x);
   if(url)Phone.link(url,true);else Phone.tap();
 });
 function distance(touches){
@@ -291,19 +318,14 @@ document.addEventListener("selectionchange",()=>{
   selectionTimer=setTimeout(()=>{
     const s=getSelection();
     if(s.isCollapsed || holdSelection)return;
-    const url=pointLink(s.anchorNode,s.anchorOffset);
-    if(url && url===pointLink(s.focusNode,s.focusOffset))Phone.link(url,false);
+    if(!s.rangeCount)return;
+    const r=s.getRangeAt(0);
+    const a=domPoint(r.startContainer,r.startOffset),b=domPoint(r.endContainer,r.endOffset);
+    const url=a && b && terminalSelection.selectedLink(a,{y:b.y,x:b.x-1});
+    if(url)Phone.link(url,false);
   },350);
 });
-function releaseSelection(){
-  holdSelection=false;getSelection().removeAllRanges();schedule();
-}
-function selectOutput() {
-  if(!main.firstChild)return;
-  holdSelection=true;
-  let range=document.createRange();range.selectNodeContents(main);
-  const s=getSelection();s.removeAllRanges();s.addRange(range);
-}
+function releaseSelection(){terminalSelection.clear()}
 function color(code,fg) {
   if(code===0xcccccc && fg)return light?"#18181a":"#e6e6e6";
   if(!fg && !code)return canvasBackground;
@@ -430,6 +452,8 @@ function searchRows(){
   return snapshot.map((s,i)=>[snapshot[i+1]?.wrap?s.soft:s.text,s.wrap===true]);
 }
 function match(index,begin,end,lastRow=index){
+  if(holdSelection && index<0){mark=null;resetAfterSelection=true;return}
+  if(holdSelection || !getSelection().isCollapsed)releaseSelection();
   mark=index<0?null:[index,begin,end,lastRow];
   snapshot=[];
   if(mark)follows=false;

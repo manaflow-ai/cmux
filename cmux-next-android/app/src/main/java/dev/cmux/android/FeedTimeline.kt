@@ -49,17 +49,36 @@ internal data class FeedPost(
         AgentRowKind.PERMISSION -> when (action) {
             FeedAction.DENY -> canReject
             FeedAction.ALLOW -> canAllow
-            FeedAction.ALWAYS_ALLOW -> terminal && offersAlways
+            FeedAction.ALWAYS_ALLOW -> if (terminal) offersAlways else "allow_always" in row.permissionOptions
+            FeedAction.ALWAYS_DENY -> !terminal && "reject_always" in row.permissionOptions
             else -> false
         }
         AgentRowKind.QUESTION -> action == FeedAction.DECLINE && canReject
         else -> false
     }
 
+    fun permissionActions(): List<FeedAction> {
+        if (terminal || row.permissionOptions.isEmpty()) {
+            return listOf(FeedAction.ALLOW, FeedAction.ALWAYS_ALLOW, FeedAction.DENY).filter(::acceptsDecision)
+        }
+        return row.permissionOptions.keys.mapNotNull { kind ->
+            when (kind) {
+                "allow_once" -> FeedAction.ALLOW
+                "allow_always" -> FeedAction.ALWAYS_ALLOW
+                "reject_once" -> FeedAction.DENY
+                "reject_always" -> FeedAction.ALWAYS_DENY
+                else -> null
+            }
+        }.filter(::acceptsDecision)
+    }
+
     fun swipeActions(read: Boolean): List<FeedAction> = when {
         needsInput && needsYou -> listOf(FeedAction.DONE, FeedAction.OPEN)
         needsYou && row.kind == AgentRowKind.PERMISSION ->
-            listOf(FeedAction.DENY, FeedAction.ALLOW).filter(::acceptsDecision).ifEmpty { listOf(FeedAction.OPEN) }
+            listOfNotNull(
+                listOf(FeedAction.DENY, FeedAction.ALWAYS_DENY).firstOrNull(::acceptsDecision),
+                listOf(FeedAction.ALLOW, FeedAction.ALWAYS_ALLOW).firstOrNull(::acceptsDecision),
+            ).ifEmpty { listOf(FeedAction.OPEN) }
         needsYou -> listOfNotNull(FeedAction.DECLINE.takeIf(::acceptsDecision), FeedAction.ANSWER)
         else -> listOf(FeedAction.DONE, if (read) FeedAction.UNREAD else FeedAction.READ)
     }
@@ -67,7 +86,7 @@ internal data class FeedPost(
 
 internal enum class FeedAction(val title: String) {
     DONE("Done"), OPEN("Open"), DENY("Deny"), ALLOW("Allow"), DECLINE("Decline"),
-    ALWAYS_ALLOW("Always allow"), ANSWER("Answer"), READ("Read"), UNREAD("Unread"), MUTE("Mute this workspace"),
+    ALWAYS_ALLOW("Always allow"), ALWAYS_DENY("Always deny"), ANSWER("Answer"), READ("Read"), UNREAD("Unread"), MUTE("Mute this workspace"),
     COPY("Copy"), SHARE("Share"), REPLY("Reply")
 }
 
@@ -143,7 +162,11 @@ internal object FeedSamples {
                     else -> "t-claude"
                 },
                 if (web) "Codex" else "Claude",
-                AgentRow(id, kind, text, detail, if (kind == AgentRowKind.QUESTION) questions else emptyList()),
+                if (kind == AgentRowKind.PERMISSION) AgentRow(
+                    id, kind, text, detail, permissionId = "feed-perm-deploy",
+                    allowOptionId = "allow", rejectOptionId = "deny",
+                    permissionOptions = linkedMapOf("allow_once" to "allow", "allow_always" to "always", "reject_once" to "deny"),
+                ) else AgentRow(id, kind, text, detail, if (kind == AgentRowKind.QUESTION) questions else emptyList()),
                 now - ago * 1000L, prompt,
             )
         }
@@ -152,7 +175,7 @@ internal object FeedSamples {
                 "The release branch is green: **412 tests pass** and the dogfood build is signed. Before I tag it I need three decisions.",
                 "Cut a release once CI is green on feat-cmux-next-ios", kind = AgentRowKind.QUESTION),
             response("f-pricing", 240, """
-                Fixed the pricing table overflow on small screens. The grid now wraps on narrow displays.
+                Fixed the pricing table overflow on small screens. The grid now wraps instead of forcing three columns:
 
                 ```diff
                 - grid-template-columns: repeat(3, 1fr);
@@ -165,15 +188,29 @@ internal object FeedSamples {
                 | iPhone 17 Pro | clipped | 1 column |
                 | iPad mini | 3 columns | 2 columns |
 
-                I also checked dark mode and the annual toggle. All **14** tests pass.
+                I also checked dark mode and the annual toggle. Both render correctly. All **14** tests pass and Lighthouse stays at 98.
             """.trimIndent(), "the pricing page breaks on iPhone SE", "cmux.com"),
             response("f-permission", 420,
                 "I'm ready to deploy the pricing fix to **staging**. This publishes the Worker and purges the cache for `/pricing`.",
                 "ship it to staging when the tests pass", "cmux.com", AgentRowKind.PERMISSION,
                 "bunx wrangler deploy --env staging"),
-            response("f-math", 900, "Reconnect now uses exponential backoff with jitter, capped at 8 seconds. I added `BackoffTests` for the cap and jitter bounds.",
+            response("f-math", 900, """
+                The reconnect backoff now follows a capped exponential with jitter:
+
+                ${'$'}${'$'}
+                d_n = \min\left(d_{\max},\; d_0 \cdot 2^{n}\right) \cdot (1 + \epsilon), \quad \epsilon \sim \mathcal{U}(-0.2, 0.2)
+                ${'$'}${'$'}
+
+                With ${'$'}d_0 = 250\,\text{ms}${'$'} and ${'$'}d_{\max} = 8\,\text{s}${'$'} the fifth retry waits about ${'$'}4\,\text{s}${'$'}. The expected total before giving up is
+
+                ${'$'}${'$'}
+                \mathbb{E}[T] = \sum_{n=0}^{N-1} \min(d_{\max}, d_0 2^n) \approx 23.75\,\text{s}
+                ${'$'}${'$'}
+
+                I added `BackoffTests` covering the cap and the jitter bounds.
+            """.trimIndent(),
                 "why does reconnect hammer the relay after sleep?"),
-            response("f-run-4", 960, "**Finished** redesigning the workspaces list. Rows show the agent’s status and branch.",
+            response("f-run-4", 960, "**Finished:** the workspaces list is redesigned. Rows show the agent's status and the branch, and the list keeps its place when a workspace changes.",
                 "Redesign the workspaces list", "cmux-next-ios"),
             response("f-run-3", 1080, "All **38** list tests pass on the simulator. Recording the before and after next.", space = "cmux-next-ios"),
             response("f-run-2", 1200, "The rows are laid out. Wiring the status dot and unread badge now.", space = "cmux-next-ios"),

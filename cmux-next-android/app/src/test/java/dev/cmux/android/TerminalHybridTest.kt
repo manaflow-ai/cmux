@@ -197,6 +197,62 @@ class TerminalHybridTest {
         }
     }
 
+    private fun modes(bytes: String) = JSONObject().put("event", "output")
+        .put("data", Base64.getEncoder().encodeToString(bytes.toByteArray()))
+
+    @Test fun combinedModesReachTheFirstFrameAndOnlyTheFirstResizeChunkRestoresThem() {
+        val stream = TerminalStream(8, wantsHybrid = true)
+        val enter = "\u001b[?1049h\u001b[?2004h"
+        assertNull(stream.read(modes(enter)))
+        assertNull(stream.read(modes("\u001b[?1h")))
+        val page = stream.read(hybridEvent()) as TerminalEvent.Bytes
+        assertTrue(page.data.decodeToString().startsWith(enter + "\u001b[?1h"))
+        assertTrue(page.writeScript(0, page.data.size).endsWith(",4,2,true,true,false)"))
+        val same = stream.read(hybridEvent().put("frame", 2)) as TerminalEvent.Bytes
+        assertTrue(same.writeScript(0, same.data.size).endsWith(",0,0,false,true,false)"))
+        val resized = stream.read(hybridEvent(cols = 6).put("frame", 3)) as TerminalEvent.Bytes
+        assertEquals(TerminalGrid(6, 2), resized.resize)
+        assertTrue(resized.writeScript(0, 4).endsWith(",6,2,true,false,true)"))
+        assertTrue(resized.writeScript(4, resized.data.size).endsWith(",6,2,false,true,false)"))
+    }
+
+    @Test fun onlyInputModesCanInterveneBetweenADeltaAndItsBase() {
+        fun next() = hybridEvent().put("base", 1).put("frame", 2)
+        val stream = TerminalStream(8)
+        stream.read(hybridEvent())
+        stream.read(modes("\u001b[?1;1006;2004h\u001b[?1006l"))
+        assertEquals(2L, (stream.read(next()) as TerminalEvent.Bytes).hybridCursor?.frame)
+        for (payload in listOf("raw text", "\u001b[?1049l", "\u001b[?1h\u001b[?1049h")) {
+            val mixed = TerminalStream(8)
+            mixed.read(hybridEvent())
+            mixed.read(modes(payload))
+            org.junit.Assert.assertThrows(TerminalHybridLost::class.java) { mixed.read(next()) }
+        }
+        val resume = TerminalStream(8, TerminalHybridCursor("s", 1, TerminalGrid(4, 2)))
+        resume.read(modes("\u001b[?1049h\u001b[?2004h"))
+        org.junit.Assert.assertThrows(TerminalHybridLost::class.java) { resume.read(next()) }
+    }
+
+    @Test fun frameNumbersAndCoordinatesMustBeExactIntegers() {
+        for ((key, value) in listOf("frame" to 1.5, "base" to 0.5, "cols" to 4_294_967_300L,
+            "rows" to "2", "cursor_x" to 4_294_967_296L, "cursor_y" to 1.25)) {
+            assertNull(key, TerminalHybridFrame.from(hybridEvent().put(key, value)))
+        }
+        val stream = TerminalStream(8)
+        assertNull(stream.read(JSONObject()))
+        stream.read(hybridEvent())
+        org.junit.Assert.assertThrows(TerminalHybridLost::class.java) { stream.read(JSONObject()) }
+    }
+
+    @Test fun aResumedDeltaKeepsTheExistingGridUntilAResizeKeyframe() {
+        val stream = TerminalStream(8, TerminalHybridCursor("s", 1, TerminalGrid(4, 2)))
+        val resume = stream.read(hybridEvent().put("base", 1).put("frame", 8)) as TerminalEvent.Bytes
+        assertTrue(resume.writeScript(0, resume.data.size).endsWith(",0,0,false,true,false)"))
+        assertTrue(resume.data.decodeToString().startsWith("\u001b[?1;1000;1002;1003;1004;1005;1006;1015;2004l"))
+        val resized = stream.read(hybridEvent(cols = 10).put("frame", 9)) as TerminalEvent.Bytes
+        assertTrue(resized.writeScript(0, resized.data.size).endsWith(",10,2,true,true,true)"))
+    }
+
     @Test fun malformedLengthsAndTruncatedUtf8CannotReachTheRenderer() {
         val decoder = TerminalHybridStream()
         assertNull(decoder.decode(hybridEvent(ByteArray(10) { 0xff.toByte() })))

@@ -106,6 +106,15 @@ internal class LiveSession(
     private val prefs: SharedPreferences,
     private val demo: Boolean,
 ) {
+    private val questionDrafts = AgentQuestionDraftStore(prefs)
+
+    internal fun draftOwner(mac: String, session: String?): String? {
+        val team = activeTeam.value ?: return null
+        return if (ownsFeedMac(team, mac)) questionOwner(team, mac, session) else null
+    }
+
+    internal fun discardQuestion(row: AgentRow, owner: String?) = questionDrafts.clear(row, owner)
+
     val telemetry = TelemetryRecorder()
     private val roster = MutableStateFlow<List<IdentityTeam>>(emptyList())
     private val devices = MutableStateFlow<List<IdentityMac>>(emptyList())
@@ -145,7 +154,11 @@ internal class LiveSession(
     private val refreshes = MutableStateFlow(0L)
     private val lists = java.util.concurrent.ConcurrentHashMap<String, LiveEvents>()
     private val openChannels = java.util.WeakHashMap<MacChannel, String?>()
+    // One acpmux split hub per authenticated Mac. It outlives individual AgentRpc views.
+    private val agentHubs = mutableMapOf<String, AgentHub>()
+    private val agentHubLock = Mutex()
     private val switching = Mutex()
+    @Volatile private var ownerGeneration = 0L
     @Volatile private var approved = emptySet<String>()
 
     /** Retain only an existing subscription for an opted-in foreground service. A stopped
@@ -189,14 +202,16 @@ internal class LiveSession(
         if (demo) return
         switching.withLock {
             if (id == activeTeam.value) return
+            closeAgentHubs()
             identity.selectTeam(id)
             resetTeam(id)
             refresh()
         }
     }
 
-    private fun resetTeam(id: String) {
+    private suspend fun resetTeam(id: String) {
         approved = emptySet()
+        closeAgentHubs()
         activeMac.value = null
         rows.value = emptyList()
         documents.value = emptyMap()
@@ -227,7 +242,9 @@ internal class LiveSession(
             (prefs as? AccountPreferenceLease)?.current == true && !identity.sessionExpired.value &&
             mac in approved && devices.value.any { it.id == mac && it.teamId == team }
 
-    internal fun linkedForFeed(team: String, mac: String): Boolean =
+    internal fun linkedForFeed(team: String, mac: String): Boolean = activeApprovedMac(team, mac)
+
+    private fun activeApprovedMac(team: String, mac: String): Boolean =
         visible.value && ownsFeedMac(team, mac) && devices.value.any { it.id == mac && it.online }
 
     private fun target(requested: String?): String {
@@ -248,6 +265,55 @@ internal class LiveSession(
         if (link.isClosed) throw LiveError("closed")
         return link
     }
+
+    /** Return the authenticated Mac's shared acpmux hub, creating it once per link. */
+    internal suspend fun agentHub(macId: String): AgentHub {
+        val id = target(macId)
+        val team = activeTeam.value ?: throw LiveError("offline")
+        val generation = ownerGeneration
+        agentHubLock.withLock {
+            agentHubs[id]?.takeIf { it.isCurrent() }?.let { return it }
+        }
+        // Dial outside the cache mutex. A replacement team or login invalidates
+        // the generation while we wait and also before the first wire operation.
+        val observed = link(id)
+        fun current() = generation == ownerGeneration && activeApprovedMac(team, id) &&
+            LinkTransport.network.value != null && identity.linkIsCurrent(id, observed)
+        if (!current()) throw LiveError("closed")
+        val split = observed.openAcpmuxSplit()
+        val candidate = AgentHub(split, ::current)
+        var previous: AgentHub? = null
+        var admitted = false
+        try {
+            return agentHubLock.withLock {
+                if (!candidate.isCurrent()) throw LiveError("closed")
+                agentHubs[id]?.takeIf { it.isCurrent() }?.let { return@withLock it }
+                previous = agentHubs.put(id, candidate)
+                admitted = true
+                candidate
+            }
+        } finally {
+            if (!admitted) candidate.close()
+            previous?.close()
+        }
+    }
+
+    private suspend fun closeAgentHubs() = withContext(NonCancellable) {
+        val closing = agentHubLock.withLock {
+            ownerGeneration++
+            agentHubs.values.toList().also { agentHubs.clear() }
+        }
+        closing.forEach { it.close() }
+    }
+
+    /** Starts the one observer/diagnostic reader for this admitted link generation. */
+    internal fun startLinkDiagnostics(
+        macId: String,
+        scope: kotlinx.coroutines.CoroutineScope,
+        timelineOn: () -> Boolean,
+        onSample: (LinkDiagnosticsSample) -> Unit,
+        onRepair: (LinkRepairSample) -> Unit = {},
+    ): LinkDiagnosticsSession? = identity.startLinkDiagnostics(macId, scope, timelineOn, onSample, onRepair)
 
     suspend fun channel(
         service: String,
@@ -312,6 +378,8 @@ internal class LiveSession(
                     openChannels.filterValues { keep == null || it != keep }.keys.toList()
                 }
                 closing.forEach { release(it) }
+                // Retention is only for the daemon notification subscription.
+                closeAgentHubs()
             }
         }
         launch {
@@ -369,6 +437,7 @@ internal class LiveSession(
             disconnect = {
                 connections.update { current -> current.mapValues { LiveStatus.OFFLINE } }
                 startup.value = emptyMap()
+                closeAgentHubs()
                 identity.closeLinks()
             },
         ) {

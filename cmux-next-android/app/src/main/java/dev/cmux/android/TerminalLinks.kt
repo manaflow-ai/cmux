@@ -36,6 +36,15 @@ internal enum class TerminalLinkAction(val title: String) {
     COPY("Copy Link"), PATH("Copy Path"), BROWSER("Open in Browser"),
 }
 
+@Composable
+private fun TerminalLinkAction.localizedTitle(): String = when (this) {
+    TerminalLinkAction.TAB, TerminalLinkAction.PHONE, TerminalLinkAction.PREVIEW ->
+        stringResource(R.string.ios_agentchat_mobile_agentchat_menu_openlink)
+    TerminalLinkAction.COPY -> stringResource(R.string.ios_agentchat_mobile_agentchat_menu_copylink)
+    TerminalLinkAction.PATH -> "Copy Path"
+    TerminalLinkAction.BROWSER -> "Open in Browser"
+}
+
 // Keep the full address out of the menu title, saved state and diagnostics.
 internal class TerminalLinkTarget(
     val value: String,
@@ -204,7 +213,7 @@ internal fun TerminalLinkMenu(
                     DropdownMenuItem(
                         text = {
                             Column {
-                                Text(action.title)
+                                Text(action.localizedTitle())
                                 val destination = when (action) {
                                     TerminalLinkAction.PHONE -> "On this phone"
                                     TerminalLinkAction.TAB -> "New tab in this workspace"

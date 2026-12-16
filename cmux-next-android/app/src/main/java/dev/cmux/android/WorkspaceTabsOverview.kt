@@ -41,6 +41,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -392,7 +393,10 @@ internal fun WorkspaceTabGrid(
     val colors = MaterialTheme.colorScheme
     val style = pictureStyle()
     val dark = colors.background.luminance() < .5f
-    val tint = if (dark) Color.Black.copy(.6f) else Color.White.copy(.72f)
+    val tint = if (dark) Color.White.copy(alpha = .12f) else Color.White.copy(alpha = .84f)
+    val accent = if (dark) Color(0xFF636366) else Color(0xFF1C1C1E)
+    val control = Modifier.size(48.dp).background(tint, CircleShape)
+        .border(1.dp, colors.onBackground.copy(alpha = .07f), CircleShape)
     val background = if (dark) listOf(Color(0xFF1C1C1E), Color.Black)
         else listOf(Color(0xFFF2F2F7), Color(0xFFE5E5EA))
 
@@ -413,7 +417,7 @@ internal fun WorkspaceTabGrid(
             .testTag("workspace.tabs.grid")
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = 60.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp).heightIn(min = 54.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (searching) {
@@ -441,25 +445,30 @@ internal fun WorkspaceTabGrid(
                     selection = if (chosen.size == tabs.size) arrayListOf() else tabs.mapTo(arrayListOf()) { it.id }
                 }) { Text(if (chosen.size == tabs.size) "Deselect All" else "Select All") }
             } else {
-                IconButton(onClick = onBack) { Icon(Icons.Default.ChevronLeft, "Back") }
+                IconButton(onClick = onBack, modifier = control) {
+                    Icon(Icons.Default.ChevronLeft, "Back", Modifier.size(30.dp))
+                }
+                // Balance the trailing Search Tabs action so both lines center on the grid.
+                Spacer(Modifier.width(48.dp))
                 Column(
-                    Modifier.weight(1f).padding(horizontal = 8.dp),
+                    Modifier.weight(1f).testTag("workspace.grid.title"),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     Text(
                         workspace.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 21.sp,
                     )
                     Text(
                         workspaceGridMacLine(workspace), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 13.sp, lineHeight = 16.sp,
                         color = colors.onSurfaceVariant,
                         modifier = Modifier.testTag("workspace.grid.subtitle"),
                     )
                 }
                 IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, "Search Tabs") }
                 Box {
-                    IconButton(onClick = { options = true }, modifier = Modifier.background(tint, CircleShape)) {
+                    IconButton(onClick = { options = true }, modifier = control) {
                         Icon(Icons.Default.MoreHoriz, stringResource(R.string.ios_chief_mobile_chief_menu_more), Modifier.testTag("workspace.grid.more"))
                     }
                     DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
@@ -505,7 +514,8 @@ internal fun WorkspaceTabGrid(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns), state = grid, modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    // The caption includes the 2 dp gap above its 23 dp line.
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 ) {
                     itemsIndexed(tabs, key = { _, tab -> tab.id }, span = { index, tab ->
@@ -537,7 +547,8 @@ internal fun WorkspaceTabGrid(
                             GridCard(
                                 tab = tab, selected = checked, selecting = selecting, aspect = aspect,
                                 preview = previews?.image(tab.id, style), renderPage = renderPage,
-                                modifier = Modifier.width(cardWidth),
+                                modifier = Modifier.width(cardWidth), accent = accent,
+                                radius = if (wholePage) 15.dp else cardWidth * (13.7f / 177f),
                                 onTap = {
                                     if (selecting) {
                                         selection = ArrayList(if (checked) selection - tab.id else selection + tab.id)
@@ -559,12 +570,13 @@ internal fun WorkspaceTabGrid(
             }
         }
         Row(
-            Modifier.fillMaxWidth().testTag("workspace.grid.bottom").padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().testTag("workspace.grid.bottom")
+                .padding(start = 38.dp, end = 38.dp, top = 6.dp, bottom = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            IconButton(onClick = onNew, modifier = Modifier.background(tint, CircleShape), enabled = !selecting) {
-                Icon(Icons.Default.Add, "New Tab", Modifier.testTag("workspace.grid.new"))
+            IconButton(onClick = onNew, modifier = control, enabled = !selecting) {
+                Icon(Icons.Default.Add, "New Tab", Modifier.testTag("workspace.grid.new").size(28.dp))
             }
             Box(Modifier.weight(1f).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
                 val groups = workspace.tabs.mapNotNull { it.group }.distinct()
@@ -572,14 +584,15 @@ internal fun WorkspaceTabGrid(
                 val filtersAvailable = !selecting && (groups.isNotEmpty() || panes.size > 1 || pane != null || group != null)
                 Row(
                     Modifier.clip(CircleShape).background(tint).clickable(enabled = filtersAvailable) { filters = true }
-                        .heightIn(min = 48.dp).testTag("workspace.grid.count").padding(horizontal = 12.dp),
+                        .heightIn(min = 48.dp).testTag("workspace.grid.count")
+                        .padding(horizontal = if (filtersAvailable) 12.dp else 22.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         group ?: pane?.let { "Pane ${panes.indexOf(it) + 1}" } ?:
                             if (tabs.size == 1) "1 Tab" else "${tabs.size} Tabs",
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                     )
                     if (filtersAvailable) Icon(Icons.Default.ExpandMore, "Filter tabs", Modifier.size(18.dp))
                 }
@@ -599,8 +612,8 @@ internal fun WorkspaceTabGrid(
                     }
                 }
             }
-            IconButton(onClick = ::dismiss, modifier = Modifier.background(colors.primary, CircleShape)) {
-                Icon(Icons.Default.Check, "Done", Modifier.testTag("workspace.grid.done"), tint = colors.onPrimary)
+            IconButton(onClick = ::dismiss, modifier = Modifier.size(48.dp).background(accent, CircleShape)) {
+                Icon(Icons.Default.Check, "Done", Modifier.testTag("workspace.grid.done").size(26.dp), tint = Color.White)
             }
         }
     }
@@ -674,14 +687,18 @@ private fun WorkspaceCardPageHost(
     modifier: Modifier,
     content: @Composable () -> Unit,
 ) {
-    val pageWidth = LocalConfiguration.current.screenWidthDp.dp
+    val window = LocalConfiguration.current
+    val pageWidth = window.screenWidthDp.dp
+    val pageHeight = window.screenHeightDp.dp
     Layout(
         content = { Box(Modifier.fillMaxSize()) { content() } },
         modifier = modifier.clearAndSetSemantics { },
     ) { measurables, constraints ->
         val width = pageWidth.roundToPx().coerceAtLeast(constraints.maxWidth).coerceAtLeast(1)
         val scale = (constraints.maxWidth.toFloat() / width).coerceAtLeast(.01f)
-        val height = (constraints.maxHeight / scale).roundToInt()
+        // TabsKit lays out a full page and clips its bottom. A card-height page
+        // pulls the terminal keyboard and chat composer up into the thumbnail.
+        val height = maxOf(pageHeight.roundToPx(), (constraints.maxHeight / scale).roundToInt())
         val page = measurables.single().measure(Constraints.fixed(width, height))
         layout(constraints.maxWidth, constraints.maxHeight) {
             page.placeWithLayer(0, 0) {
@@ -699,6 +716,8 @@ private fun GridCard(
     selected: Boolean,
     selecting: Boolean,
     aspect: Float,
+    radius: Dp,
+    accent: Color,
     preview: ImageBitmap?,
     renderPage: (@Composable (kind: String, tabId: String) -> Unit)?,
     modifier: Modifier,
@@ -709,6 +728,7 @@ private fun GridCard(
     onMove: ((Int) -> Boolean)?,
 ) {
     val colors = MaterialTheme.colorScheme
+    val dark = colors.background.luminance() < .5f
     val haptics = LocalHapticFeedback.current
     val vibrate = LocalPrefs.current.getBoolean("haptics", true)
     val currentMenu by rememberUpdatedState(onMenu)
@@ -791,6 +811,7 @@ private fun GridCard(
     }
     val accessibility = Modifier.semantics {
         this.selected = selected
+        if (tab.unread) stateDescription = "Unread"
         customActions = buildList {
             add(CustomAccessibilityAction("Tab actions") { onMenu(); true })
             if (onClose != null) add(CustomAccessibilityAction("Close tab") { onClose(); true })
@@ -810,7 +831,7 @@ private fun GridCard(
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 30.dp)
                     .background(Color.Black, CircleShape)
-                    .then(if (selecting && selected) Modifier.border(3.dp, colors.primary, CircleShape) else Modifier)
+                    .then(if (selecting && selected) Modifier.border(3.dp, accent, CircleShape) else Modifier)
                     .padding(start = 9.dp, end = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -825,11 +846,11 @@ private fun GridCard(
                 )
             }
         } else {
-            val shape = RoundedCornerShape(15.dp)
+            val shape = RoundedCornerShape(radius)
             Box(
                 Modifier.fillMaxWidth().aspectRatio(aspect).shadow(4.dp, shape).clip(shape)
-                    .background(colors.surface)
-                    .then(if (selected) Modifier.border(2.dp, colors.primary, shape) else Modifier),
+                    .background(colors.background)
+                    .then(if (selecting && selected) Modifier.border(3.dp, accent, shape) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
                 if (preview == null && renderPage != null && tab.kind in setOf("agent", "terminal")) {
@@ -852,10 +873,14 @@ private fun GridCard(
                         })
                     }
                 } else if (preview == null) {
-                    Icon(workspaceTabIcon(tab.kind), null, Modifier.size(36.dp), tint = colors.onSurfaceVariant)
+                    // The native browser only has an image after visiting its page.
+                    // A cold card shows its globe on the system background.
+                    Icon(workspaceTabIcon(tab.kind), null, Modifier.size(36.dp),
+                        tint = if (tab.kind == "browser") colors.onBackground.copy(alpha = .29f)
+                            else colors.onSurfaceVariant)
                 } else {
                     Image(
-                        preview, contentDescription = null, modifier = Modifier.fillMaxSize().padding(2.dp).clip(shape)
+                        preview, contentDescription = null, modifier = Modifier.fillMaxSize().clip(shape)
                             .testTag("workspace.grid.image.${tab.id}"),
                         alignment = Alignment.TopCenter, contentScale = ContentScale.FillWidth,
                     )
@@ -867,28 +892,27 @@ private fun GridCard(
                         role = Role.Button, onClick = requireNotNull(onClose),
                     )
                     Box(
-                        Modifier.align(Alignment.TopEnd).size(44.dp).then(action).padding(5.dp),
+                        Modifier.align(Alignment.TopEnd).size(48.dp).then(action)
+                            .padding(top = 4.dp, end = 4.dp),
                         contentAlignment = Alignment.TopEnd,
                     ) {
                         val badge = Modifier.size(22.dp).testTag("workspace.grid.badge.${tab.id}")
-                            .background(colors.surfaceVariant, CircleShape)
+                            .background(if (dark) Color(0xFF3E3E3F) else Color(0xF0F2F2F7), CircleShape)
                         if (selecting) {
                             Icon(if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                                null, badge, tint = if (selected) colors.primary else colors.onSurfaceVariant)
+                                null, badge, tint = if (selected) accent else colors.onSurfaceVariant)
                         } else {
-                            Icon(Icons.Default.Close, "Close ${tab.title}", badge.padding(4.dp),
-                                tint = colors.onSurfaceVariant)
+                            Icon(Icons.Default.Close, "Close ${tab.title}", badge.padding(3.dp),
+                                tint = if (dark) Color(0xFFA7A7A9) else Color(0xFF7E7E83))
                         }
                     }
                 }
             }
             Row(
-                Modifier.heightIn(min = 25.dp), verticalAlignment = Alignment.CenterVertically,
+                Modifier.padding(top = 2.dp).heightIn(min = 23.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(workspaceTabIcon(tab.kind), null, Modifier.size(15.dp), tint = colors.onSurfaceVariant)
-                if (tab.unread) Box(Modifier.size(7.dp).background(colors.primary, CircleShape)
-                    .semantics { contentDescription = "Unread" })
+                Icon(workspaceTabIcon(tab.kind), null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
                 Text(tab.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }

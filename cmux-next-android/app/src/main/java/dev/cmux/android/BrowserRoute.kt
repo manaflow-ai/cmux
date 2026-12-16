@@ -31,7 +31,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import java.util.WeakHashMap
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 internal val LocalBrowserOverview = staticCompositionLocalOf<() -> Unit> { {} }
 
@@ -133,7 +132,6 @@ private fun NativeBrowserRoute(
         mutableStateOf(initialUrl.takeIf { demo && scene == "browser-localhost-consent" })
     }
     var stopped by remember { mutableStateOf(false) }
-    val browserUiScope = rememberCoroutineScope()
     val mirror: () -> Unit = { showMirror(state.url) }
     var restored by remember { mutableStateOf(false) }
     val tab by rememberUpdatedState(LocalWorkspaceTab.current)
@@ -213,22 +211,8 @@ private fun NativeBrowserRoute(
         state.panel = null
     }
 
-    val pageActions = buildList<Pair<String, () -> Unit>> {
-        if (BrowserUrlPolicy.isAllowed(state.url)) {
-            add("Copy Link" to { clipboard.setText(AnnotatedString(state.url)) })
-            add("Open in Browser" to {
-                try {
-                    val target = Intent(Intent.ACTION_VIEW, Uri.parse(state.url)).addCategory(Intent.CATEGORY_BROWSABLE)
-                    context.startActivity(target)
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(context, "No browser is available.", Toast.LENGTH_SHORT).show()
-                }
-            })
-        }
-        if (state.error?.retryable != false) add((if (state.progress in 1..99) "Stop" else "Reload") to ::reload)
-        if (state.error == null) add("Find…" to { state.panel = "find" })
-    }
-    WorkspacePageActions(*pageActions.toTypedArray())
+    val pageActions = browserActions(state, context, clipboard, ::reload)
+    WorkspacePageActionList(pageActions)
 
     BackHandler(enabled = state.panel != null || state.canBack) {
         if (state.panel != null) closePanel() else history(-1)
@@ -444,18 +428,8 @@ private fun NativeBrowserRoute(
             target = previewPending,
             macName = macName,
             cancel = {
-                // Dismiss Material3's dialog composition in its own frame before
-                // replacing it with the unavailable-page surface. Updating both
-                // branches in one click callback can dispose a SubcomposeLayout
-                // while ActivityScenario is tearing down the dialog.
                 previewPending = null
-                val declined = page
-                browserUiScope.launch {
-                    withFrameNanos { }
-                    if (page == declined && previewPending == null && previewApproved != declined) {
-                        state.error = BrowserProblem.MacOnly
-                    }
-                }
+                state.error = BrowserProblem.MacOnly
             },
             allow = { target -> previewPending = null; previewApproved = target },
             mirror = { previewPending = null; mirror() },
@@ -471,6 +445,27 @@ private fun NativeBrowserRoute(
     }
 }
 
+
+private fun browserActions(
+    state: BrowserState,
+    context: android.content.Context,
+    clipboard: androidx.compose.ui.platform.ClipboardManager,
+    reload: () -> Unit,
+) = buildList<Pair<String, () -> Unit>> {
+    if (BrowserUrlPolicy.isAllowed(state.url)) {
+        add(context.getString(R.string.ios_agentchat_mobile_agentchat_menu_copylink) to { clipboard.setText(AnnotatedString(state.url)) })
+        add("Open in Browser" to {
+            try {
+                val target = Intent(Intent.ACTION_VIEW, Uri.parse(state.url)).addCategory(Intent.CATEGORY_BROWSABLE)
+                context.startActivity(target)
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, "No browser is available.", Toast.LENGTH_SHORT).show()
+            }
+        })
+    }
+    if (state.error?.retryable != false) add((if (state.progress in 1..99) "Stop" else "Reload") to reload)
+    if (state.error == null) add("Find…" to { state.panel = "find" })
+}
 
 @Composable
 private fun BrowserPreviewConsent(

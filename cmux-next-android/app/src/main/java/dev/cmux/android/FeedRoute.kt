@@ -177,7 +177,13 @@ private fun Timeline(
     var openStacks by remember {
         mutableStateOf(if (demo && start == "feed-stack") setOf("f-run-4") else emptySet<String>())
     }
-    val list = rememberLazyListState()
+    // The iOS permission capture scrolls the All timeline to the pending
+    // command. Keep the earlier events, the badge and upward navigation intact.
+    val focusPermission = demo && start == "feed-permission"
+    var positionCommand by rememberSaveable(start) { mutableStateOf(focusPermission) }
+    val list = rememberLazyListState(
+        initialFirstVisibleItemIndex = if (focusPermission) posts.indexOfFirst { it.id == "f-permission" } + 1 else 0,
+    )
     val atTop by remember { derivedStateOf { !list.canScrollBackward } }
     var unseen by remember { mutableStateOf(emptySet<String>()) }
     var previous by remember { mutableStateOf<List<FeedPost>?>(null) }
@@ -240,6 +246,14 @@ private fun Timeline(
         shell.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
             if (model.submit(post, submission)) {
                 marks.mark(setOf(post.id))
+                if (focusPermission && post.id == "f-permission") {
+                    // A resolved permission folds into the preceding pricing
+                    // event. Keep the result visible in this review scene.
+                    openStacks = openStacks + post.id
+                    val rows = feedStacks(model.posts, filter, marks.done, marks.muted, emptySet())
+                    val head = rows.indexOfFirst { group -> group.older.any { it.id == post.id } }
+                    if (head >= 0) list.requestScrollToItem(head + 3)
+                }
                 if (replying == post.id) {
                     focus.clearFocus()
                     replying = null
@@ -281,7 +295,7 @@ private fun Timeline(
                 if (replying == id) focus.clearFocus()
                 replying = if (replying == id) null else id
             }
-            FeedAction.ALLOW, FeedAction.ALWAYS_ALLOW, FeedAction.DENY, FeedAction.DECLINE ->
+            FeedAction.ALLOW, FeedAction.ALWAYS_ALLOW, FeedAction.DENY, FeedAction.ALWAYS_DENY, FeedAction.DECLINE ->
                 submit(post, FeedSubmission.Decision(action))
         }
     }
@@ -296,6 +310,13 @@ private fun Timeline(
                 answer = { submit(post, FeedSubmission.Answers(it)) },
                 reply = { submit(post, FeedSubmission.Reply(it)) },
                 initiallyExpanded = demo && start == "feed-show-more" && post.id == "f-long",
+                permissionAnchor = if (positionCommand && post.id == "f-permission") { offset ->
+                    val index = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "event:${post.id}" }?.index
+                    if (index != null && positionCommand) {
+                        positionCommand = false
+                        list.requestScrollToItem(index, offset)
+                    }
+                } else null,
             )
         }
     }
@@ -316,12 +337,12 @@ private fun Timeline(
                 LazyColumn(Modifier.fillMaxSize().testTag("feed.list"), state = list) {
                     item(key = "header") {
                         Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(16.dp, 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             FeedFilter.entries.forEach { kind ->
-                                Box(Modifier.heightIn(min = 44.dp).selectable(
+                                Box(Modifier.testTag("feed.chip.${kind.name}").heightIn(min = 44.dp).selectable(
                                     selected = filter == kind, role = Role.Tab, onClick = { filter = kind },
                                 ), contentAlignment = Alignment.Center) {
                                     Row(
@@ -333,8 +354,11 @@ private fun Timeline(
                                         Text(kind.title, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                                         if (kind == FeedFilter.NEEDS_YOU && count > 0) {
                                             Spacer(Modifier.width(10.dp))
-                                            Badge(containerColor = palette.primary, contentColor = palette.onPrimary) {
-                                                Text(count.toString(), fontWeight = FontWeight.Bold)
+                                            Box(Modifier.background(palette.onBackground, CircleShape)
+                                                .sizeIn(minWidth = 18.dp, minHeight = 18.dp).padding(6.dp, 1.dp),
+                                                contentAlignment = Alignment.Center) {
+                                                Text(count.toString(), fontWeight = FontWeight.Bold, color = palette.background,
+                                                    fontSize = 12.sp, lineHeight = 16.sp)
                                             }
                                         }
                                     }
@@ -352,21 +376,25 @@ private fun Timeline(
                     }
                     if (stacks.isEmpty()) {
                         item {
-                            Column(Modifier.fillMaxWidth().padding(top = 130.dp, start = 24.dp, end = 24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(top = 160.dp, start = 24.dp, end = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(if (model.connecting) 10.dp else 6.dp)) {
                                 if (model.connecting) {
                                     CmuxSpinner(Modifier.size(24.dp), strokeWidth = 2.dp, role = "connecting")
-                                    Text("Connecting to your Mac…", color = muted)
+                                    Text("Connecting to your Mac…", color = muted, fontSize = 15.sp)
                                 } else {
-                                    val all = filter == FeedFilter.ALL && marks.muted.isEmpty()
-                                    Icon(if (all) Icons.Outlined.Forum else Icons.Outlined.FilterList, null, Modifier.size(30.dp))
-                                    Text(if (all) "No events" else "No matching events", fontWeight = FontWeight.SemiBold)
+                                    val all = filter == FeedFilter.ALL
+                                    Icon(if (all) Icons.Outlined.Forum else Icons.Outlined.FilterList, null,
+                                        Modifier.padding(bottom = 10.dp).size(28.dp))
+                                    Text(if (all) "No events" else "No matching events", fontWeight = FontWeight.SemiBold,
+                                        fontSize = 17.sp, lineHeight = 22.sp)
                                     Text(if (all) "Agent updates, questions and finished tasks show up here." else "Try another filter.",
-                                        color = muted, textAlign = TextAlign.Center)
-                                    if (!all) Button(onClick = {
-                                        filter = FeedFilter.ALL
-                                        marks.muted.toList().forEach { marks.toggleMute(it) }
-                                    }) { Text("Show all") }
+                                        Modifier.widthIn(max = 300.dp), color = muted, textAlign = TextAlign.Center,
+                                        fontSize = 15.sp, lineHeight = 20.sp)
+                                    if (!all) Button(onClick = { filter = FeedFilter.ALL },
+                                        modifier = Modifier.padding(top = 14.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.onBackground,
+                                            contentColor = palette.background)) { Text("Show all") }
                                 }
                             }
                         }

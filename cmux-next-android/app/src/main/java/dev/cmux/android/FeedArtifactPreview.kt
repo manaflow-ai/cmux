@@ -349,7 +349,9 @@ private fun PreviewBar(
                             error = "Can’t open the file picker."
                         }
                     })
-                    DropdownMenuItem({ Text(if (link != null) "Copy Link" else "Copy Path") }, {
+                    DropdownMenuItem({
+                        Text(if (link != null) stringResource(R.string.ios_agentchat_mobile_agentchat_menu_copylink) else "Copy Path")
+                    }, {
                         more = false
                         clipboard.setText(AnnotatedString(file.reference))
                     })

@@ -71,6 +71,10 @@ internal fun OnboardingButton(
         colors = ButtonDefaults.buttonColors(
             containerColor = if (primary) colors.onBackground else Color.Transparent,
             contentColor = if (primary) colors.background else colors.onBackground,
+            disabledContainerColor = if (primary) colors.onBackground.copy(alpha = if (busy) 1f else .4f)
+                else Color.Transparent,
+            disabledContentColor = if (primary) colors.background.copy(alpha = if (busy) 1f else .4f)
+                else colors.onBackground.copy(alpha = .4f),
         ),
     ) {
         if (busy) CmuxSpinner(Modifier.size(20.dp), strokeWidth = 2.dp, role = "button")
@@ -111,19 +115,22 @@ private fun ProviderRow(provider: String, primary: Boolean, busy: String?, choos
 }
 
 @Composable
-internal fun OnboardingWelcome(start: String, tryDemo: () -> Unit, verified: () -> Unit) {
+internal fun OnboardingWelcome(
+    start: String, tryDemo: () -> Unit, verified: () -> Unit, mockEmailDone: (() -> Unit)?,
+) {
     val colors = MaterialTheme.colorScheme
     val identity = LocalIdentity.current
     val demo = LocalDemo.current
     val activity = LocalContext.current as? Activity
     val scope = rememberCoroutineScope()
-    var email by rememberSaveable { mutableStateOf(start.startsWith("email") || start == "signin") }
+    // Only remember the page. Closing and reopening a preview always starts at the address.
+    var email by rememberSaveable(start) { mutableStateOf(EmailEntry.page(start, demo && mockEmailDone != null)) }
     var busy by remember { mutableStateOf(if (demo && start == "welcome-loading") "google" else null) }
     var error by remember { mutableStateOf(
         if (demo && start == "welcome-error") "Couldn’t start sign-in. Try again." else null
     ) }
     var appeared by rememberSaveable { mutableStateOf(false) }
-    val intro = remember { Animatable(if (appeared || email || !ValueAnimator.areAnimatorsEnabled()) 2.425f else 0f) }
+    val intro = remember { Animatable(if (appeared || email != null || !ValueAnimator.areAnimatorsEnabled()) 2.425f else 0f) }
     LaunchedEffect(Unit) {
         appeared = true
         if (intro.value < 2.425f) intro.animateTo(2.425f, tween(2425, easing = LinearEasing))
@@ -139,7 +146,7 @@ internal fun OnboardingWelcome(start: String, tryDemo: () -> Unit, verified: () 
         if (busy != null) return
         error = null
         when {
-            name == "email" -> email = true
+            name == "email" -> email = EmailEntry.Page.ADDRESS
             demo -> error = "Sign-in is unavailable in the demo. Reopen cmux to use your account."
             activity == null -> error = "Open cmux to sign in."
             else -> {
@@ -207,7 +214,7 @@ internal fun OnboardingWelcome(start: String, tryDemo: () -> Unit, verified: () 
             scaleY = scaleX
         })
     }
-    if (email) OnboardingEmail(start, { email = false }, verified)
+    email?.let { OnboardingEmail(it, { email = null }, verified, mockEmailDone) }
 }
 
 /** The cursor and the launch artwork share the same timing and measured geometry as WelcomeGlide.swift. */

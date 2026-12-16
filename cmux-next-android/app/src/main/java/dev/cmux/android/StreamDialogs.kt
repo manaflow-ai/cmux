@@ -186,7 +186,7 @@ internal fun StreamDialog(event: JSONObject, send: (JSONObject) -> Unit) {
                 }, confirmButton = {
                     if (multiple) TextButton({ result("indices") }) { Text("Done") }
                 }, dismissButton = {
-                    TextButton(::back) { Text(if (path.isEmpty()) "Cancel" else "Back") }
+                    TextButton(::back) { Text(if (path.isEmpty()) stringResource(R.string.ios_settings_mobile_signout_confirm_cancel) else "Back") }
                 })
             }
         }

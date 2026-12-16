@@ -50,6 +50,10 @@ class CaptureIsolationTests(unittest.TestCase):
             reply = "package:/fake/base.apk"
         elif cmd == ["run-as", "dev.cmux.android", "id"]:
             reply = "uid=fixture"
+        elif cmd[:3] == ["cmd", "uimode", "night"]:
+            if len(cmd) == 4:
+                self.device["night"] = cmd[3]
+            reply = "Night mode: " + self.device.get("night", "no")
         elif cmd[0] == "wm":
             key = cmd[1]
             if len(cmd) == 2:
@@ -118,6 +122,24 @@ class CaptureIsolationTests(unittest.TestCase):
             encoded = command[command.index("steps") + 1]
             self.assertRegex(encoded, "^[A-Za-z0-9+/]+=*$")
             self.assertEqual(json.loads(base64.b64decode(encoded)), steps)
+
+    def test_appearance_is_restored_even_when_the_capture_fails(self):
+        emulator = Emulator(SERIAL, ADB)
+        for original in ("yes", "no", "auto"):
+            self.device["night"] = original
+            with self.assertRaises(KeyboardInterrupt):
+                with emulator.appearance("dark"):
+                    self.assertEqual(self.device["night"], "yes")
+                    raise KeyboardInterrupt()
+            self.assertEqual(self.device["night"], original)
+
+    def test_unrestorable_night_mode_remains_untouched(self):
+        emulator = Emulator(SERIAL, ADB)
+        self.device["night"] = "custom"
+        with self.assertRaisesRegex(RuntimeError, "restore"):
+            with emulator.appearance("light"):
+                self.fail("unexpected capture")
+        self.assertEqual(self.device["night"], "custom")
 
     def test_failed_capture_restores_original_overrides_and_absent_settings(self):
         before = self.device.copy()

@@ -33,7 +33,13 @@ internal val LocalWorkspaceQuickActions = staticCompositionLocalOf<WorkspaceQuic
 /** Expose this page's commands only while it is mounted. Capture fresh closures
  * without registering replacement actions on every frame of a live transcript. */
 @Composable
-internal fun WorkspacePageActions(vararg actions: Pair<String, () -> Unit>) {
+internal fun WorkspacePageActions(vararg actions: Pair<String, () -> Unit>) =
+    WorkspacePageActionList(actions.asList())
+
+/** Dynamic pages can drop all actions while still mounted. Use a single list
+ * parameter so Compose keeps the same slots when the number of actions changes. */
+@Composable
+internal fun WorkspacePageActionList(actions: List<Pair<String, () -> Unit>>) {
     val store = LocalWorkspaceQuickActions.current ?: return
     val id = LocalWorkspaceTab.current?.id ?: return
     val latest by rememberUpdatedState(actions)

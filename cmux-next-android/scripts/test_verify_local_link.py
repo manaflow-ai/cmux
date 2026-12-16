@@ -1,5 +1,6 @@
 """Exercise the isolated Android/Rust test driver without contacting adb."""
 import argparse
+import json
 import runpy
 import subprocess
 import unittest
@@ -64,6 +65,66 @@ class LocalLinkTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "verification failed"):
             DRIVER["exercise"](self.args, "test", "fixture", 7654)
         self.assertEqual(self.commands[-1], ["reverse", "--remove", "tcp:7728"])
+
+
+
+
+class PairingControlTests(unittest.TestCase):
+    phone = "fixture-uuid"
+    request = {"type": "pair_request", "phone_device_id": phone,
+               "identity_key": "04" + "ab" * 64, "approval_key": "04" + "cd" * 64}
+
+    def exchange(self, frames, request=None, before=False, success=True, reconnect=False):
+        self.sent = []
+        event = ("host", json.dumps(self.request if request is None else request))
+        def lines():
+            for stage in frames:
+                if before and stage == "held":
+                    yield event
+                yield "android", "INSTRUMENTATION_STATUS: pairStage=" + stage
+                if not before and stage == "held":
+                    yield event
+            if success:
+                yield "android", "OK (1 test)"
+            yield "android", "INSTRUMENTATION_CODE: -1"
+        DRIVER["pairing_steps"](lines(), self.sent.append, self.phone, reconnect=reconnect)
+
+    def test_prompt_and_approval_bind_the_exact_same_phone_and_keys(self):
+        for before in (False, True):
+            self.exchange(["connect", "held", "asked", "paired", "closed"], before=before)
+            ask, approve = self.sent
+            self.assertEqual("pair_asking", ask["type"])
+            self.assertEqual("devices", approve["type"])
+            self.assertEqual(ask["requests"], approve["devices"])
+            self.assertEqual(approve["devices"], [{"id": self.phone, "kind": "phone",
+                             "identity_key": self.request["identity_key"],
+                             "approval_key": self.request["approval_key"]}])
+
+    def test_other_phone_malformed_key_and_machine_are_never_trusted(self):
+        for change in ({"phone_device_id": "unexpected"}, {"identity_key": "04"},
+                       {"approval_key": None}, {"kind": "mac"}):
+            with self.assertRaisesRegex(RuntimeError, "Unexpected pairing"):
+                self.exchange(["connect", "held"], request=self.request | change)
+            self.assertEqual([], self.sent)
+
+    def test_no_approval_if_android_did_not_receive_the_prompt(self):
+        with self.assertRaisesRegex(RuntimeError, "Unexpected Android"):
+            self.exchange(["connect", "held", "paired", "closed"])
+        self.assertEqual(["pair_asking"], [x["type"] for x in self.sent])
+
+    def test_reconnect_needs_all_three_challenges_and_cleanup_but_only_one_approval(self):
+        stages = ["connect", "held", "asked", "paired", "closed",
+                  "reconnect-connect", "reconnect-paired", "reconnect-closed",
+                  "wrong-connect", "wrong-refused", "wrong-closed", "removed"]
+        self.exchange(stages, reconnect=True)
+        self.assertEqual(["pair_asking", "devices"], [event["type"] for event in self.sent])
+        for missing in range(5, len(stages)):
+            with self.assertRaises(RuntimeError):
+                self.exchange(stages[:missing] + stages[missing + 1:], reconnect=True)
+
+    def test_junit_failure_after_close_is_not_a_pass(self):
+        with self.assertRaisesRegex(RuntimeError, "did not pass"):
+            self.exchange(["connect", "held", "asked", "paired", "closed"], success=False)
 
 
 if __name__ == "__main__":

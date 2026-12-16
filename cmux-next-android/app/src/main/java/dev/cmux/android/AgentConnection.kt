@@ -1,122 +1,42 @@
 package dev.cmux.android
 
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
 import java.net.URLConnection
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
 
 internal class AgentRefusal : IOException("The Mac refused the request.")
-
 internal class AgentAdoptRefused : IOException()
 
-/** JSON-RPC on the already authenticated link. No independent websocket or login. */
-internal class AgentRpc(
-    private val readFrame: suspend () -> ByteArray?,
-    private val sendFrame: suspend (ByteArray) -> Unit,
-) {
-    constructor(channel: MacChannel) : this(channel::recv, channel::send)
-    private var requestId = 0
-
-    var personInstance: String? = null
-        private set
-
-    var capabilities: Set<String> = emptySet()
-        private set
-
-    suspend fun initialize() {
-        val response = request(
-            "initialize",
-            JSONObject().put("protocolVersion", 1)
-                .put("clientInfo", JSONObject().put("name", "cmux-android").put("version", "1"))
-                .put("clientCapabilities", JSONObject()),
-        )
-        val metadata = response.optJSONObject("_meta")?.optJSONObject("acpmux")
-        personInstance = metadata?.text("personInstance")
-        val advertised = metadata?.optJSONArray("capabilities") ?: JSONArray()
-        capabilities = (0 until advertised.length()).mapNotNull { advertised.opt(it) as? String }.toSet()
+/** A logical caller. Only transcript and list followers allocate a notification queue. */
+internal class AgentRpc(private val hub: AgentHub) : AutoCloseable {
+    private var view: AgentNotificationView? = null
+    val personInstance get() = hub.personInstance
+    val capabilities get() = hub.capabilities
+    suspend fun initialize() = hub.initialize()
+    suspend fun notify(method: String, params: JSONObject) = hub.notify(method, params)
+    suspend fun request(method: String, params: JSONObject): JSONObject {
+        if (method == "_acpmux/watch" && view == null) view = hub.view()
+        return hub.request(method, params)
     }
 
-    suspend fun notify(method: String, params: JSONObject) {
-        sendFrame(
-            JSONObject().put("jsonrpc", "2.0").put("method", method)
-                .put("params", params).toString().toByteArray(),
-        )
+    suspend fun read(): JSONObject = hub.read(view ?: hub.view().also { view = it })
+
+    suspend fun openSession(sessionId: String) {
+        check(view == null)
+        view = hub.view().also { it.filterSession(sessionId) }
+        hub.openSession(sessionId)
     }
 
-    suspend fun request(
-        method: String,
-        params: JSONObject,
-        beforeReply: (JSONObject) -> Unit = {},
-    ): JSONObject {
-        val timeout = when (method) {
-            "session/prompt" -> 24L * 60 * 60 * 1000
-            "session/new" -> 90_000L
-            "session/fork", "acp.session.fork" -> 60_000L
-            else -> 30_000L
-        }
-        val id = ++requestId
-        return withTimeoutOrNull(timeout) {
-            val packetBytes = JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method)
-                .put("params", params).toString().toByteArray()
-            try {
-                sendFrame(packetBytes)
-            } finally {
-                if (method == "_acpmux/secret_submit") {
-                    packetBytes.fill(0)
-                    params.remove("value")
-                }
-            }
-            var answer: JSONObject? = null
-            while (answer == null) {
-                val packet = if (method == "_acpmux/attachment") read(agentPhotoPacketLimit) else read()
-                if (packet.optInt("id", -1) == id && !packet.has("method")) {
-                    if (packet.has("error") || !packet.has("result")) {
-                        // Error bodies can contain arbitrary Mac output. Do not log or display one.
-                        if (method == "session/new" && packet.optJSONObject("error")?.optJSONObject("data")
-                                ?.text("reason") == "remote.adopt_refused") throw AgentAdoptRefused()
-                        throw AgentRefusal()
-                    }
-                    answer = packet.optJSONObject("result") ?: JSONObject()
-                } else if (packet.has("method")) {
-                    beforeReply(packet)
-                }
-            }
-            answer
-        } ?: throw IOException("The Mac didn't respond.")
-    }
-
-    // No compression was advertised. Messages larger than one frame arrive in full-sized
-    // chunks, possibly split inside a UTF-8 character. Decode only a complete JSON value.
-    suspend fun read(): JSONObject = read(64 * 1024 * 1024)
-
-    private suspend fun read(maxBytes: Int): JSONObject {
-        val bytes = ByteArrayOutputStream()
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val frame = readFrame() ?: throw IOException("Agent connection closed.")
-            if (frame.isEmpty() || frame.size > maxBytes - bytes.size()) {
-                throw IOException("Invalid agent message size.")
-            }
-            bytes.write(frame)
-            if (frame.lastOrNull { it > 32 } == '}'.code.toByte()) {
-                try {
-                    return JSONObject(bytes.toString("UTF-8"))
-                } catch (_: JSONException) {
-                    // A full frame may end inside a nested object.
-                }
-            }
-            if (frame.size < 16 * 1024) throw IOException("Incomplete agent message.")
-        }
-    }
+    suspend fun closeSession(sessionId: String) = hub.closeSession(sessionId)
+    override fun close() { view?.close() }
 }
 
 internal suspend fun <T> LiveSession.withAgent(
@@ -124,17 +44,13 @@ internal suspend fun <T> LiveSession.withAgent(
     block: suspend (AgentRpc) -> T,
 ): T = withContext(Dispatchers.IO) {
     val pinned = target?.takeIf(String::isNotBlank) ?: throw IOException("Choose a Mac.")
-    val channel = channel("acpmux", JSONObject(), "chat", pinned)
+    val hub = agentHub(pinned)
+    val rpc = AgentRpc(hub)
     try {
-        val rpc = AgentRpc(channel)
         rpc.initialize()
         block(rpc)
     } finally {
-        withContext(NonCancellable) {
-            withTimeoutOrNull(2_000) {
-                try { channel.close() } catch (_: Exception) { /* Already disconnected. */ }
-            }
-        }
+        withContext(NonCancellable) { rpc.close() }
     }
 }
 
@@ -189,40 +105,44 @@ internal suspend fun LiveSession.agentTranscript(
     require(sessionId.isNotBlank())
     controls.start(sessionId)
     withAgent(macId) { rpc ->
-        val held = mutableListOf<JSONObject>()
-        val params = agentPageRequest(sessionId, elevation = AgentElevation.capability in rpc.capabilities)
-        val result = rpc.request("_acpmux/attach", params) { early ->
-            if (held.size >= 256) throw IOException("Too many events during attach.")
-            held.add(early)
-        }
-        val page = AgentPage.read(result, sessionId)
-        val history = AgentHistory(sessionId, page,
-            canMarkSeen = rpc.capabilities.isEmpty() || "read-through-v1" in rpc.capabilities)
-        val detail = result.optJSONObject("session")
-        if (detail != null) history.attached(detail)
-        page.events.forEach(controls::accept)
-        controls.attached(result)
-        fun accept(notification: JSONObject): Boolean {
-            val params = notification.optJSONObject("params") ?: return false
-            return when (notification.optString("method")) {
-                "_acpmux/event" -> history.append(params).also { if (it) controls.accept(params) }
-                "_acpmux/lagged" -> {
-                    if (params.optLong("dropped") > 0 || params.text("reason") != "list_changed") {
-                        throw IOException("Chat needs to reconnect.")
+        rpc.openSession(sessionId)
+        try {
+            val elevation = AgentElevation.capability in rpc.capabilities
+            val result = rpc.request("_acpmux/attach", agentPageRequest(sessionId, elevation = elevation))
+            val page = AgentPage.read(result, sessionId)
+            val history = AgentHistory(sessionId, page,
+                canMarkSeen = rpc.capabilities.isEmpty() || "read-through-v1" in rpc.capabilities)
+            val detail = result.optJSONObject("session")
+            if (detail != null) history.attached(detail)
+            page.events.forEach(controls::accept)
+            controls.attached(result)
+            withContext(Dispatchers.Main.immediate) { receive(history, detail) }
+            while (true) {
+                val message = rpc.read()
+                val params = message.optJSONObject("params") ?: continue
+                when (message.optString("method")) {
+                    "_acpmux/event" -> withContext(Dispatchers.Main.immediate) {
+                        if (history.append(params)) {
+                            controls.accept(params)
+                            receive(history, null)
+                        }
                     }
-                    false
+                    "_acpmux/lagged" -> {
+                        if (params.optLong("dropped") == 0L && params.text("reason") == "list_changed") continue
+                        refillAgentHistory(sessionId, history.cursor, elevation,
+                            request = rpc::request,
+                            accept = { events ->
+                                withContext(Dispatchers.Main.immediate) {
+                                    for (event in events) if (history.append(event)) controls.accept(event)
+                                    receive(history, null)
+                                }
+                            },
+                        )
+                    }
                 }
-                else -> false
             }
-        }
-        held.forEach { accept(it) }
-        // Ownership passes to the UI after replay. Live updates and prepends then run serially.
-        withContext(Dispatchers.Main.immediate) { receive(history, detail) }
-        while (true) {
-            val message = rpc.read()
-            withContext(Dispatchers.Main.immediate) {
-                if (accept(message)) receive(history, null)
-            }
+        } finally {
+            withContext(NonCancellable) { runCatching { rpc.closeSession(sessionId) } }
         }
     }
 }
@@ -235,5 +155,42 @@ internal suspend fun LiveSession.agentSettings(sessionId: String, macId: String,
     if (config.effort.isNotBlank()) picks[config.effortOptionId] = config.effort
     for ((key, value) in picks) {
         agentRequest("session/set_config_option", base().put("configId", key).put("value", value), macId)
+    }
+}
+
+/** Catch up the moved stream before consuming any newer notification. Forward pages
+ * omit beforeSeq, which would ask for the tail and skip the beginning of a gap. */
+internal suspend fun refillAgentHistory(
+    sessionId: String,
+    after: Long,
+    elevation: Boolean,
+    request: suspend (String, JSONObject) -> JSONObject,
+    accept: suspend (List<JSONObject>) -> Unit,
+) {
+    var cursor = after.coerceAtLeast(0)
+    var attach = true
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val params = agentPageRequest(sessionId, elevation = elevation)
+        params.put("afterSeq", cursor)
+        params.remove("joinChunks")
+        if (!attach) params.remove("eventStream")
+        val reply = request(if (attach) "_acpmux/attach" else "_acpmux/events", params)
+        attach = false
+        val events = reply.optJSONArray("events") ?: throw IOException("Missing chat history.")
+        val page = buildList {
+            for (i in 0 until events.length()) {
+                val event = events.optJSONObject(i) ?: throw IOException("Invalid chat history.")
+                val next = event.optLong("seq", -1)
+                if (event.optString("sessionId", sessionId) != sessionId || next <= cursor) {
+                    throw IOException("History did not advance.")
+                }
+                cursor = next
+                add(event)
+            }
+        }
+        if (page.isNotEmpty()) accept(page)
+        if (!reply.optBoolean("hasMore")) return
+        if (page.isEmpty()) throw IOException("History did not advance.")
     }
 }

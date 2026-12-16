@@ -97,20 +97,27 @@ internal class TerminalSession(
         val events = Channel<TerminalEvent.Bytes>(512)
         val waiting = AtomicLong()
         val reader = launch {
-            daemon.listen { line ->
-                when (val event = stream.get().read(line)) {
-                    TerminalEvent.Ended -> throw TerminalEnded()
-                    TerminalEvent.Resync -> throw IOException("Terminal needs a new replay")
-                    is TerminalEvent.Sizing -> updateSizing(event.data)
-                    is TerminalEvent.Bytes -> {
-                        // A slow renderer must not wedge the reader behind a pending RPC reply.
-                        if ((waiting.addAndGet(event.data.size.toLong()) > 4L * 1024 * 1024 && event.reset == null) ||
-                            events.trySend(event).isFailure) {
-                            throw IOException("Terminal buffer full")
+            try {
+                daemon.listen { line ->
+                    when (val event = stream.get().read(line)) {
+                        TerminalEvent.Ended -> throw TerminalEnded()
+                        TerminalEvent.Resync -> throw IOException("Terminal needs a new replay")
+                        is TerminalEvent.Sizing -> updateSizing(event.data)
+                        is TerminalEvent.Bytes -> {
+                            // A slow renderer must not wedge the reader behind a pending RPC reply.
+                            if ((waiting.addAndGet(event.data.size.toLong()) > 4L * 1024 * 1024 && event.reset == null) ||
+                                events.trySend(event).isFailure) {
+                                throw IOException("Terminal buffer full")
+                            }
                         }
+                        null -> Unit
                     }
-                    null -> Unit
                 }
+            } catch (failure: LiveError) {
+                // A lost lean frame may define styles or a cursor used by every
+                // frame that follows it. Treat unreadable input as a failed frame.
+                if (stream.get().drawingHybrid && failure.code == "invalid_reply") throw TerminalHybridLost()
+                throw failure
             }
         }
         var claimed = false

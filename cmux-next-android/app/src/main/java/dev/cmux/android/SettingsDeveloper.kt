@@ -518,7 +518,7 @@ private fun InternalOptions() {
     }
     val footer = if (current != initial) "Changed. Close and reopen cmux to apply."
         else "How the Workspaces list shows where you are among all your workspaces."
-    SettingsGroup("Workspaces Scroll Indicator", footer) {
+    SettingsGroup(stringResource(R.string.ios_settings_mobile_internal_workspacesindicator_header), footer) {
         listOf(
             Triple("app", "Drawn by cmux", "cmux draws the indicator at your place in the whole list."),
             Triple("length", "System, on the Full-Length List", "The system's own indicator, on a list as long as all its workspaces."),

@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
@@ -169,9 +170,9 @@ internal fun SettingsInfo(page: String, go: (String) -> Unit) {
                     clipboard.setText(AnnotatedString(report))
                     copied = true
                 }
-                SettingsItem("Share diagnostics") {
+                SettingsItem(stringResource(R.string.ios_settings_mobile_diagnostics_share)) {
                     val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report)
-                    context.startActivity(Intent.createChooser(intent, "Share diagnostics"))
+                    context.startActivity(Intent.createChooser(intent, context.getString(R.string.ios_settings_mobile_diagnostics_share)))
                 }
             }
             if (!demo) TelemetryControls()
@@ -182,7 +183,7 @@ internal fun SettingsInfo(page: String, go: (String) -> Unit) {
                 SettingsWebLink("Kotlin", "https://github.com/JetBrains/kotlin", "Apache 2.0")
                 SettingsWebLink("Material Icons", "https://github.com/google/material-design-icons", "Apache 2.0")
             }
-            SettingsGroup("Connection") {
+            SettingsGroup(stringResource(R.string.ios_settings_mobile_settings_connection)) {
                 SettingsWebLink("UniFFI", "https://github.com/mozilla/uniffi-rs", "MPL 2.0")
                 SettingsWebLink("Tokio", "https://github.com/tokio-rs/tokio", "MIT")
                 SettingsWebLink("Serde", "https://github.com/serde-rs/serde", "MIT or Apache 2.0")
