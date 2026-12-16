@@ -13,9 +13,9 @@ final class ComposePanelClosedAccessibilityUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
+                                "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
         app.launch()
-        app.passFirstRunSetup()
         XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
         let terminal = app.descendants(matching: .any)["workspaces.newTerminal"]
         let attachment = XCTAttachment(screenshot: app.screenshot())
