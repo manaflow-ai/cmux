@@ -695,7 +695,7 @@ def base_tree_findings(root: Path, base_sha: str, judge) -> set[str]:
         base = Path(directory)
         try:
             registry_sources(base)
-        except OSError:
+        except ProcessLookupError:
             return set()
         return set(judge(base))
 
