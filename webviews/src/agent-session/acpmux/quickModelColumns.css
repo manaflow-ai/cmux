@@ -852,7 +852,6 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: start;
-  cursor: pointer;
 }
 .acpmux-cols-credits:is(:hover, :focus-visible) { text-decoration: underline; }
 .acpmux-cols-check {
