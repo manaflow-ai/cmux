@@ -118,7 +118,7 @@ jobs:
           name: bench-baselines
           path: ${{ runner.temp }}/baselines
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 2 # retention-class: rerun
 
   record:
     needs: measure
