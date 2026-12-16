@@ -18,7 +18,8 @@ public nonisolated struct DesignSettingsHeld: SuiteTrait, TestTrait, TestScoping
 
     @concurrent public func provideScope(for test: Test, testCase: Test.Case?,
                                          performing function: @concurrent @Sendable () async throws -> Void) async throws {
-        try await SwitchSlot.designSettings.held(capture: { Snapshot.take() }, restore: { $0.restore() }) { before in
+        let before = await MainActor.run { Snapshot.take() }
+        try await SwitchSlot.designSettings.held(restore: { before.restore() }) {
             do { try await function() } catch {
                 throw error
             }
@@ -29,8 +30,7 @@ public nonisolated struct DesignSettingsHeld: SuiteTrait, TestTrait, TestScoping
         }
     }
 
-    /// The settings a test changes, kept to put back. A test that loads a cmux.json or sets a density takes one
-    /// first and restores it in its `defer`, so it leaves the settings as it found them, whatever ran before it.
+    /// The settings a test changes, kept to put back (a test's own `defer` uses it too).
     public struct Snapshot: Sendable {
         let densityTokens: DensityTokens
         let chromeStyle: ChromeStyle
