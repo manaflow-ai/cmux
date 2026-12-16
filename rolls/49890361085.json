@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49890361085",
+  "recorded_at": "2026-12-16T20:06:22Z",
+  "reason": "cmux-tui c94209fd1d5b changes the image's cmux-tui (pinned cd3a0e6ca77d)",
+  "dry_run": false,
+  "cmux_tui": "c94209fd1d5ba08443570dbe053a6218ef96b68b",
+  "fixes": [
+    {
+      "sha": "56e28ed5408851ad1a77c10ee154b189e193c37f",
+      "mergedAt": "2026-12-16T19:31:47Z",
+      "subject": "test(chat-markdown): differential proptest + cargo-fuzz for the #84256 inline rewrite (#84497)"
+    },
+    {
+      "sha": "d7e007a44f7fa86ac512d665a02d6356456f867b",
+      "mergedAt": "2026-12-16T11:31:32-08:00",
+      "subject": "feat(identity): reuse remote key for vault devices (#85816)"
+    },
+    {
+      "sha": "0e76df9a8a24aa106436b4c97d753ca15b140110",
+      "mergedAt": "2026-12-16T19:26:02Z",
+      "subject": "acpmux placement honors the fleet pause: first step of one move broker (#73923)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T20:06:22Z",
+    "snapshot_id": "sh-9d65e96c948e45e093ad7e0b4dcd8100",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49890361085): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2efe3b250431715e6018520bbddf8ad8e6234b57",
+    "image": "cloud-native-auto-c94209fd-49890361085-1",
+    "revision": "ci-49890361085-1",
+    "at": "2026-12-16T20:06:22Z"
+  },
+  "rolled_back": false
+}
