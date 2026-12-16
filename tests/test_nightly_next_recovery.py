@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -830,9 +831,11 @@ class RecheckTests(unittest.TestCase):
 
 
 def run_continue_step(notary: str) -> subprocess.CompletedProcess[str]:
-    """Run the real continuation step against one candidate, with gh, the
-    manifest check, the feed check and notarize-nightly-dmg.sh stubbed. The
-    stub notarizer reports Apple's verdict and exits as `notary` says."""
+    """Run the real continuation step against one candidate that
+    find-nightly-next-recovery staged under recovery/498/, with the manifest
+    check, the feed check and notarize-nightly-dmg.sh stubbed. The stub
+    notarizer reports Apple's verdict and exits as `notary` says. No gh stub:
+    the signer job makes no GitHub call (RFD 0217)."""
     script = step(workflow()["jobs"]["recover-nightly-next-notarization"], "Continue the newest accepted pending notarization")["run"]
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
@@ -843,8 +846,10 @@ def run_continue_step(notary: str) -> subprocess.CompletedProcess[str]:
         ci = work / "scripts/ci"
         bin_dir.mkdir()
         ci.mkdir(parents=True)
+        (work / "recovery/498").mkdir(parents=True)
+        shutil.copy(app_tar, work / "recovery/498/cmux-nightly-notarization-recovery-app.tar.gz")
         stubs = {
-            bin_dir / "gh": f'dir="${{@: -1}}"; mkdir -p "$dir"; cp {str(app_tar)!r} "$dir/cmux-nightly-notarization-recovery-app.tar.gz"\n',
+            bin_dir / "gh": "echo 'the signer job made a gh call' >&2; exit 97\n",
             ci / "find-nightly-next-recovery.py": (
                 "printf '%s\\n' BUILD=49801 BUILD_SHA=c TIP_SHA=d BEHIND=1 BEHIND_HOURS=2 SUBMISSION_ID=fixture-id "
                 "STATE_NAME=state 'APP_NAME=\"cmux-nightly-notarization-recovery-app/cmux NEXT.app\"' "
@@ -852,7 +857,6 @@ def run_continue_step(notary: str) -> subprocess.CompletedProcess[str]:
             ),
             ci / "nightly_version.py": "exit 0\n",
             ci / "nightly_next_canary_mode.py": "exit 0\n",
-            ci / "nightly-next-recovery-lineage.sh": "echo ok\n",
             ci / "notarize-nightly-dmg.sh": (
                 'case "$FIXTURE_NOTARY" in\n'
                 '  accepted-then-failed) echo notary_status=Accepted >> "$GITHUB_OUTPUT"; exit 1 ;;\n'
