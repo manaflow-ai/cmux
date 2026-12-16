@@ -549,6 +549,12 @@
       "served_by": "Kept in the maintainers' notes.",
       "note": "Kept in the maintainers' notes."
     },
+    "mac-nightly-only": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
     "glaeda-trusted-next-signing": {
       "fallback": "another runner pool",
       "after_minutes": 25,
