@@ -330,6 +330,42 @@ class AgentPreflightDifferentialTests(unittest.TestCase):
         self.assertEqual(res3["status"], "fail", res3)
 
 
+    def test_no_godfiles_makes_no_fetch_when_the_base_blobs_are_local(self) -> None:
+        # agent-preflight's pr-head is a blobless clone whose promisor remote fetches +refs/heads/*. The
+        # workflow's `git diff -U0 MERGE_BASE HEAD` already brought every changed file's base blob, so
+        # the godfile check's base side lacked nothing, yet it ran `git fetch --stdin REMOTE` with an
+        # empty stdin, which falls back to the remote's refspecs: every branch, past the 12 s bound
+        # (cmux#85044 touching durable_agents.rs, 4441 lines on base, run 49701921609).
+        big = "".join(f"// line {i}\n" for i in range(1105)) + "fn main() {}\n"
+        repo, base_sha, _ = _make_repo({"cmux-tui/src/big_probe.rs": big}, {"cmux-tui/src/big_probe.rs": big.replace("line 0", "line zero")})
+        self.addCleanup(shutil.rmtree, repo, True)
+        _git(repo, "config", "core.repositoryformatversion", "1")
+        _git(repo, "config", "extensions.partialclone", "origin")
+        _git(repo, "remote", "add", "origin", str(repo / "no-such-remote.git"))
+        _git(repo, "config", "remote.origin.promisor", "true")
+        _git(repo, "config", "remote.origin.partialclonefilter", "blob:none")
+        stub_dir = Path(tempfile.mkdtemp(prefix="agent-preflight-git-stub-"))
+        self.addCleanup(shutil.rmtree, stub_dir, True)
+        log = stub_dir / "fetches.log"
+        real_git = shutil.which("git")
+        assert real_git
+        stub = stub_dir / "git"
+        stub.write_text(
+            "#!/bin/sh\n"
+            f'for a in "$@"; do [ "$a" = fetch ] && echo "$*" >> "{log}" && break; done\n'
+            f'exec "{real_git}" "$@"\n',
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        old_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = f"{stub_dir}{os.pathsep}{old_path}"
+        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+        res = ap.check_no_godfiles(repo, ROOT, base_sha, ["cmux-tui/src/big_probe.rs"])
+        self.assertEqual(res["status"], "pass", res)
+        fetches = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        self.assertEqual(fetches, [], "the godfile check fetched inside its 12 s bound with no blob missing")
+
+
 class AgentPreflightRateLimitTests(unittest.TestCase):
     def test_rate_limit_waits_for_the_reset_and_other_errors_do_not(self) -> None:
         exhausted = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1100"}
