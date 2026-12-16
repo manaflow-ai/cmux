@@ -418,7 +418,7 @@ impl Cli {
             email.contains('@').then(|| email.to_owned())
         };
         match agent {
-            Agent::Antigravity => antigravity_token_paths(self, &store)
+            Agent::Antigravity => antigravity_token_paths(&store)
                 .into_iter()
                 .find_map(|path| read(path, "id_token_email")),
             Agent::Gemini => read(store.join("google_accounts.json"), "active"),

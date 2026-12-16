@@ -423,6 +423,7 @@ def streamed(argv: list[str], stdin: str | None, timeout, check: bool) -> subpro
 
 
 MISSING_REMOTE_SCRIPT = 86
+MISSING_REMOTE_SENTINEL = "__CMUX_LOOP_MISSING_SCRIPT__"
 _SCRIPT_DIGEST_CACHE: tuple[Path, int, int, str] | None = None
 
 
@@ -438,7 +439,7 @@ def script_digest() -> str:
 
 
 def _install_remote_script(host: str, target: str, check: bool):
-    install = (f"mkdir -p ~/.cache/cmux-loop && if [ ! -f {target} ]; then cat > {target}.$$.tmp && "
+    install = (f"mkdir -p ~/.cache/cmux-loop && if [ ! -s {target} ]; then cat > {target}.$$.tmp && "
                f"mv -f {target}.$$.tmp {target}; else cat >/dev/null; fi")
     with SCRIPT.open("rb") as fh:
         try:
@@ -469,7 +470,10 @@ def remote(host: str, op: list[str], stdin: str | None = None, check=True, strea
                      if k in ("LOOP_CARGO_PROFILE", "LOOP_PRIORITY", "LOOP_CAS", "LOOP_BACKGROUND", "LOOP_CAS_ROOT"))
     run_cmd = (f"PATH=$HOME/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:$PATH {knobs} exec python3 {target} remote "
                + " ".join(map(shlex.quote, op)))
-    fast_cmd = f"if [ ! -f {target} ]; then exit {MISSING_REMOTE_SCRIPT}; fi; {run_cmd}"
+    # Emit a stdout sentinel before exit 86 and test -s (non-empty): hosts whose SSH shell
+    # zeroes exit codes (e.g. hosts whose SSH shell swallows non-zero exit codes) return rc=0 on `exit 86`, which skipped upload and
+    # surfaced as `unreachable (exit 0)`; -s also self-heals 0-byte truncated uploads.
+    fast_cmd = f"if [ ! -s {target} ]; then printf '%s\\n' {MISSING_REMOTE_SENTINEL}; exit {MISSING_REMOTE_SCRIPT}; fi; {run_cmd}"
 
     def invoke(cmd: str, raise_on_err: bool):
         argv = ["ssh", *SSH_OPTS, host, cmd]
@@ -484,7 +488,7 @@ def remote(host: str, op: list[str], stdin: str | None = None, check=True, strea
             return subprocess.CompletedProcess(["ssh", host], UNREACHABLE, "", f"ssh {host}: no answer in {timeout} s")
 
     res = invoke(fast_cmd, False)
-    if res.returncode == MISSING_REMOTE_SCRIPT:
+    if res.returncode == MISSING_REMOTE_SCRIPT or (res.stdout or "").strip() == MISSING_REMOTE_SENTINEL:
         err = _install_remote_script(host, target, check)
         if err is not None:
             return err

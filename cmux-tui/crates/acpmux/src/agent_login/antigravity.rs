@@ -4,20 +4,13 @@
 use super::{Agent, Cli, LoginError, end, lock_table, reason};
 use std::path::{Path, PathBuf};
 
-/// Every file an Antigravity sign-in can live in: the ACP token, and the `agy` CLI's token
-/// both in the store (`GEMINI_HOME` moved) and under the home's `.gemini`. Status reads them
-/// all and sign-out removes them all, so a sign-out leaves no token [`super::signed_in_at`] still
-/// reads (the lifecycle journey's moved-store step).
-pub(super) fn antigravity_token_paths(cli: &Cli, store: &Path) -> Vec<PathBuf> {
-    let mut paths = vec![
+/// Both token formats belong to the directory passed to agy. For the native login this
+/// is already ~/.gemini. An isolated store must never fall back to that login.
+pub(super) fn antigravity_token_paths(store: &Path) -> [PathBuf; 2] {
+    [
         store.join("antigravity-acp/acp_token.json"),
         store.join("antigravity-cli/antigravity-oauth-token"),
-    ];
-    let home_token = cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token");
-    if !paths.contains(&home_token) {
-        paths.push(home_token);
-    }
-    paths
+    ]
 }
 
 /// Disconnects Gemini CLI's Google OAuth login (`oauth_creds.json`), leaving any `GEMINI_API_KEY`
@@ -44,14 +37,7 @@ pub(super) fn sign_out_in(cli: &Cli, home: Option<&Path>) -> Result<(), LoginErr
     if let Some(id) = running {
         end(&id);
     }
-    let paths = match home {
-        Some(_) => vec![
-            store.join("antigravity-acp/acp_token.json"),
-            store.join("antigravity-cli/antigravity-oauth-token"),
-        ],
-        None => antigravity_token_paths(cli, &store),
-    };
-    for path in paths {
+    for path in antigravity_token_paths(&store) {
         if let Err(e) = crate::home_fs::remove_file(path)
             && e.kind() != std::io::ErrorKind::NotFound
         {
