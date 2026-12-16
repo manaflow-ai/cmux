@@ -113,15 +113,33 @@ platforms and unexecuted cases separately from passes.
 
 ## Pre-registration and held-out tasks
 
-Tasks are split into `dev` (10, used while building cmux CU) and `heldout`
-(4, not used to tune tools, descriptions or prompts). Before a comparison run:
+Tasks are split into `dev` (used while building cmux CU) and `heldout`
+(not used to tune tools, descriptions or prompts). Use `cueval list` for the
+current inventory. Before a comparison run:
 
-1. `cueval prereg` writes a file with a hash of the task set, both arm
-   configurations, the system prompt, the agent, the model, the trial count and
-   the primary metric. Commit it.
-2. `cueval run --prereg FILE` refuses to start if anything hashed has changed.
-   Held-out tasks run only under a pre-registration.
-3. Report every pre-registered metric, including the ones that went the wrong way.
+1. `cueval prereg` fingerprints the task set, arm configurations and order,
+   system prompt, agent and model names, trial count and limits, seed, OS,
+   retry/backoff and prewarm settings, harness and fixture source, baseline
+   resolver, and the engine's default-policy source when present. It records
+   the hypothesis and primary metric. Commit the registration before starting.
+2. `cueval run --prereg FILE` refuses to start if anything fingerprinted has
+   changed. Held-out tasks run only under a pre-registration. Older
+   registrations cannot be reused for new runs after the digest format changes;
+   retain them with their original evidence.
+3. Keep `logs/<run>/comparison.json` with the results: it records the exact
+   expected task/trial/arm keys and whether execution completed. The HTML
+   report suppresses arm differences for pooled, incomplete, duplicate,
+   inconsistent, legacy or unregistered runs; select a single run with
+   `cueval report --runs RUN_ID`. Report every pre-registered metric, including
+   the ones that went the wrong way.
+
+A matching registration is necessary but does not prove that installed
+binaries, resolved model versions or machine conditions are identical.
+Record exact engine/baseline build identities, agent version, resolved model,
+OS build, display settings, fixture versions, and resource allocation alongside
+each comparison. Avoid running unrelated work on the dedicated test machine.
+Treat model aliases, missing identity data, or environmental drift as limits
+on the conclusions. Keep exploratory and held-out comparisons separate.
 
 Held-out tasks are in the repository, so they are held out from tuning, not
 secret. When one has been used for tuning, move it to `dev` and write a new

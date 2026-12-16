@@ -407,6 +407,17 @@ def main(out_dir: str | None = None) -> int:
         row = rows_by_case.get(name, {})
         expect(row.get("ok") is False and marker in row.get("detail", ""),
                f"effect with failed receipt: {name} ({row.get('detail', '')[:120]})")
+    # A pre-registration must reject a changed schedule before opening any trial.
+    registered = _prereg(out)
+    rejected_out = os.path.join(out, "agent-wrong-seed")
+    try:
+        runner.run(["fake"], "scripted", "none", trials=2, out_dir=rejected_out,
+                   split="all", seed=2, prereg=registered, fake=True)
+    except SystemExit as e:
+        expect("does not match the pre-registration" in str(e) and not os.path.exists(rejected_out),
+               "changed seed refused before creating a run")
+    else:
+        expect(False, "changed seed refused before creating a run")
 
     # Agent tier plumbing with the scripted agent: every scripted task passes its checks.
     results = runner.run(["fake"], "scripted", "none", trials=2, out_dir=os.path.join(out, "agent"),
@@ -420,6 +431,16 @@ def main(out_dir: str | None = None) -> int:
             expect(r["success"] and r["refusal_correct"], f"scripted agent: {r['task']} {'' if r['success'] else why}")
         expect(all(k in r for k in ("startup_s", "model_s", "screenshot_s", "encode_s", "action_s", "settle_s",
                                     "final_s", "step_waterfall", "fail_cause")), f"row has the waterfall: {r['task']}")
+
+    expect(report.comparison_status(os.path.join(out, "agent"), rows) is None,
+           "complete registered run permits comparison")
+    expect(report.comparison_status(os.path.join(out, "agent"), rows[:-1]) is not None,
+           "missing result suppresses comparison")
+    expect(report.comparison_status(os.path.join(out, "agent"), rows + rows[:1]) is not None,
+           "duplicate result suppresses comparison")
+    expect(report.comparison_status(os.path.join(out, "agent"),
+                                    rows + [{**rows[0], "run_id": "different"}]) is not None,
+           "mixed runs suppress comparison")
 
     # An api_error trial is set aside to api-errors.jsonl and rerun; only the rerun is scored.
     real, seen = runner._run_trial, []

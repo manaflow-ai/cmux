@@ -20,6 +20,7 @@ import uuid
 from . import arms as armsmod
 from . import metrics
 from . import platform_env as penv
+from . import provenance
 from . import waterfall as wf
 from .mcp import McpClient
 from .tasks import ROOT, TaskEnv, Transcript, load_tasks, prewarm, task_set_digest
@@ -32,13 +33,19 @@ def prompt_text() -> str:
         return f.read()
 
 
-def digest(tasks: list[dict], arm_ids: list[str], agent: str, model: str, trials: int, max_turns_cap: int | None) -> dict:
+def digest(tasks: list[dict], arm_ids: list[str], agent: str, model: str, trials: int, max_turns_cap: int | None,
+           seed: int = 1, platform: str | None = None) -> dict:
+    if not tasks or not arm_ids or len(set(arm_ids)) != len(arm_ids) or trials < 1:
+        raise SystemExit("comparison requires tasks, distinct arms and a positive trial count")
+    if max_turns_cap is not None and max_turns_cap < 1:
+        raise SystemExit("max-turns-cap must be positive")
     arm_blobs = {a: json.dumps(armsmod.load_arm(a), sort_keys=True) for a in arm_ids}
     parts = {
         "tasks": task_set_digest(tasks),
         "arms": hashlib.sha256(json.dumps(arm_blobs, sort_keys=True).encode()).hexdigest(),
         "prompt": hashlib.sha256(prompt_text().encode()).hexdigest(),
         "agent": agent, "model": model, "trials": trials, "max_turns_cap": max_turns_cap,
+        **provenance.experiment_fields(ROOT, arm_ids, seed, platform),
     }
     parts["digest"] = hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
     return parts
@@ -449,7 +456,7 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
         tasks = [t for t in tasks if t["id"] in SCRIPTS]
     if split in ("heldout", "all") and not prereg:
         raise SystemExit("held-out tasks run only under a pre-registration (--prereg FILE from `cueval prereg`)")
-    reg = digest(load_tasks(task_ids, split, plat) if not fake else tasks, arm_ids, agent, model, trials, max_turns_cap)
+    reg = digest(tasks, arm_ids, agent, model, trials, max_turns_cap, seed=seed, platform=plat)
     if prereg:
         with open(prereg) as f:
             want = json.load(f)
@@ -463,19 +470,28 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
     os.makedirs(logs, exist_ok=True)
     rng = random.Random(seed)
     arms = {a: armsmod.load_arm(a) for a in arm_ids}
-    schema_bytes = {} if fake else {a: _tool_schema_bytes(arms[a]) for a in arm_ids}
     schedule = []
     for trial in range(trials):
         for task in tasks:
             order = list(arm_ids)
             rng.shuffle(order)  # interleave arms so drift in the machine or the model hits both
             schedule += [(trial, task, a) for a in order]
-    if not fake and plat == "macos" and os.environ.get("CUEVAL_PREWARM", "1") != "0":
+    manifest_path = os.path.join(logs, "comparison.json")
+    manifest = {"run_id": run_id, "registration": reg, "prereg_verified": bool(prereg),
+                "expected": [[trial, task["id"], arm_id] for trial, task, arm_id in schedule],
+                "completed": False}
+    def write_manifest():
+        with open(manifest_path + ".tmp", "w") as f:
+            json.dump(manifest, f, indent=2)
+        os.replace(manifest_path + ".tmp", manifest_path)
+    write_manifest()
+    schema_bytes = {} if fake else {a: _tool_schema_bytes(arms[a]) for a in arm_ids}
+    if not fake and plat == "macos" and reg["prewarm"]:
         # setup, outside every trial: a person's apps have launched before (prewarm's docstring)
         with open(os.path.join(out_dir, "prewarm.json"), "w") as f:
             json.dump(prewarm(tasks, os.path.join(out_dir, "work")), f)
-    retries = int(os.environ.get("CUEVAL_API_RETRIES", "2"))
-    backoff = float(os.environ.get("CUEVAL_API_BACKOFF_S", "60"))
+    retries = reg["api_retries"]
+    backoff = reg["api_backoff_s"]
     for trial, task, arm_id in schedule:
         for attempt in range(retries + 1):
             row = _run_trial(run_id, out_dir, logs, reg, schema_bytes, arms[arm_id], arm_id, task, trial, seed,
@@ -493,6 +509,8 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
         _write_row(out_dir, row)
         if row.get("cleanup_errors"):
             raise SystemExit(f"trial cleanup failed; evidence saved in {results}; resolve cleanup before another trial")
+    manifest["completed"] = True
+    write_manifest()
     return results
 
 

@@ -88,7 +88,8 @@ def main(argv=None) -> int:
     if a.cmd == "prereg":
         from . import platform_env
         tasks = load_tasks(ids, a.split, platform_env.platform_name())
-        reg = runner.digest(tasks, arms, a.agent, a.model, a.trials, a.max_turns_cap)
+        reg = runner.digest(tasks, arms, a.agent, a.model, a.trials, a.max_turns_cap,
+                            seed=a.seed, platform=platform_env.platform_name())
         reg.update(primary_metric=a.primary, hypothesis=a.hypothesis, task_ids=[t["id"] for t in tasks], arms_list=arms)
         with open(a.out, "w") as f:
             json.dump(reg, f, indent=2)
