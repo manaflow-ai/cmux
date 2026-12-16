@@ -3691,6 +3691,7 @@ jobs:
           python3 tests/test_nightly_trusted_routing.py
           python3 tests/test_nightly_next_signer_admission.py
           python3 tests/test_nightly_build_state.py
+          python3 tests/test_nightly_state_machine.py
           python3 tests/test_ensure_setup_node.py
 
       - name: Validate no nightly job can be routed to Blacksmith
