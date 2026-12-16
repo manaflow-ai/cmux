@@ -130,7 +130,15 @@ struct InlineTaskComposer: View {
         .onChange(of: focused) { _, now in
             // A picker takes the keyboard: the composer stays open under it, and refocuses after.
             if picking { return }
-            if expanded != now { expanded = now }
+            guard expanded != now else { return }
+            // The morph starts on the next main-loop turn, after the field's become/resign and the
+            // keyboard's input-view reload (about 100 ms on an iPhone 16) have run: started in the
+            // same update, the spring's first frames waited on that work (Animation Hitches trace,
+            // 2026-12-15: 20 hitches opening and closing, worst 150 ms).
+            Task { @MainActor in
+                await Task.yield()
+                if focused == now, !picking, expanded != now { expanded = now }
+            }
         }
         .onChange(of: picking) { _, now in
             if !now, expanded { focused = true }
@@ -730,8 +738,10 @@ struct InlineTaskComposer: View {
         }
         theme.haptics.impactLight()
         failure = nil
-        focused = false
-        expanded = false
+        // The keyboard goes first; `onChange(of: focused)` collapses the card on the next turn, so
+        // the resign's input-view work never lands in the morph's first frame. Unfocused already
+        // (a picker had the keyboard), it collapses now.
+        if focused { focused = false } else { expanded = false }
         flashStarted(where_.map { "Started on \($0)" } ?? "Task started")
     }
 
