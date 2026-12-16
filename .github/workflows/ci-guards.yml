@@ -1555,6 +1555,10 @@ jobs:
         if: ${{ matrix.group == 'release-tooling' }}
         run: python3 -IB tests/test_prepare_candidate_plan.py
 
+      - name: Validate read-only Release and RC pre-flight manifest verifier
+        if: ${{ matrix.group == 'release-tooling' }}
+        run: python3 -IB tests/test_release_preflight_manifest.py
+
       - name: Validate nightly prune Python compatibility
         if: ${{ matrix.group == 'release-tooling' }}
         run: |
