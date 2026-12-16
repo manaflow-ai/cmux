@@ -804,7 +804,7 @@ class Workflow(unittest.TestCase):
                     if picked_for == str(attempt) and owned:
                         self.assertEqual(label, owned)
                     else:
-                        self.assertEqual(label, "mac-nightly-only")
+                        self.assertEqual(label, "glaeda-nightly-only-m4pro")
 
     def test_the_ghostty_helper_takes_the_owned_pick_or_our_nightly_pool_never_the_dedicated_builder(self) -> None:
         # Starved on Blacksmith macos-26 behind the bare label (run 40500413442). The dedicated
@@ -917,7 +917,7 @@ class Workflow(unittest.TestCase):
                     # A re-run of failed jobs that kept the previous attempt's pick takes our nightly-only
                     # pool (never the warm builder label), so a refused owned label is never taken again, and never Blacksmith.
                     stale = {**context, "github.run_attempt": attempt + 1}
-                    self.assertEqual(evaluate(parse_nightly_expression(source), stale), "mac-nightly-only")
+                    self.assertEqual(evaluate(parse_nightly_expression(source), stale), "glaeda-nightly-only-m4pro")
 
     def test_an_owned_pick_outside_the_workflow_run_watch_leaves_a_marker(self) -> None:
         for pick in GUARDED.values():

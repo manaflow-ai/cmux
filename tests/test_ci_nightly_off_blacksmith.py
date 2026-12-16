@@ -67,7 +67,7 @@ def without_rc_dry(runs_on: str) -> str:
     return RC_DRY_CLAUSE.sub("${{ ", runs_on, count=1)
 
 
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
 # The same route where a one-job nightly-next run (cmux#77941) takes the one-job secret Linux VM instead of the
 # reserved label on its first attempt: both owned labels no pull request job can name. Exactly one of the two.
 NIGHTLY_PINNED_ONE_JOB_RUNS_ON = NIGHTLY_PINNED_CREDENTIALED_RUNS_ON.replace(
@@ -136,8 +136,8 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         # The resolver holds the CI pool tokens as GH_TOKEN_SPARES and the recovery finder reads the routing App
         # key, so off its first attempt each takes the nightly-only minis. Never hosted Ubuntu or Blacksmith,
         # except a fork's hosted Ubuntu.
-        for name, want in (("resolve-nightly-cmux-tui-client", "mac-nightly-only"),
-                           ("find-nightly-next-recovery", "mac-nightly-only")):
+        for name, want in (("resolve-nightly-cmux-tui-client", "glaeda-nightly-only-m4pro"),
+                           ("find-nightly-next-recovery", "glaeda-nightly-only-m4pro")):
             expression = parse_expression(runs_on_text(jobs[name], name).removeprefix("${{").removesuffix("}}"))
             for attempt in (1, 2, 3):
                 context = {"github.repository_owner": "manaflow-ai", "github.run_attempt": attempt,
@@ -158,7 +158,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         for name in NIGHTLY_PINNED_JOBS:
             expression = parse_expression(runs_on_text(jobs[name], name).removeprefix("${{").removesuffix("}}"))
             # A job holding the CI pool tokens retries on the nightly-only minis, never the shared cmux-linux pool.
-            retry_pool = "mac-nightly-only" if name in NIGHTLY_PINNED_CREDENTIALED_JOBS else "cmux-need-secret-nightly"
+            retry_pool = "glaeda-nightly-only-m4pro" if name in NIGHTLY_PINNED_CREDENTIALED_JOBS else "cmux-need-secret-nightly"
             for event, attempt, retry, expected in (
                 ("push", 1, "", "cmux-need-xl"),
                 ("schedule", 1, "", "cmux-need-xl"),
@@ -247,7 +247,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         self.assertNotIn("needs.pick-nightly-build-runner.outputs.blacksmith", runs_on)
         self.assertNotIn("vars.MACOS_RUNNER_26", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
-        self.assertTrue(runs_on.endswith("|| vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}"), runs_on)
+        self.assertTrue(runs_on.endswith("|| vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"), runs_on)
 
     def test_secret_bearing_nightlies_use_the_trusted_owned_pool(self) -> None:
         text = nightly_expand((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))
@@ -316,7 +316,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         """
         import yaml
         jobs = yaml.safe_load(nightly_expand((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")))["jobs"]
-        owned = {"mac-nightly-only"}
+        owned = {"glaeda-nightly-only-m4pro"}
         # The one nightly mini's light runners while vars.CI_NIGHTLY_MINI is set (tests/test_nightly_one_mini.py).
         one_mini = {"glaeda-nightly-mini"}
         for name in LIGHT_NIGHTLY_JOBS:
@@ -331,7 +331,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 else:
                     # rc-dry/** first (#80049), then the fork's fallback, then the nightly-only minis.
                     self.assertRegex(runs_on, RC_DRY_CLAUSE)
-                    expected_tail = "|| vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}"
+                    expected_tail = "|| vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
                     self.assertTrue(runs_on.endswith(expected_tail), runs_on)
                 self.assertNotIn("blacksmith", runs_on)
                 self.assertNotIn("RUNNER_POOLS", runs_on)

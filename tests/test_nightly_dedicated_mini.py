@@ -52,7 +52,7 @@ def selected(job, values):
 
 class DedicatedMini(unittest.TestCase):
     def test_reservation_variable_rejects_unknown_or_hosted_labels(self):
-        for value in ("", "mac-nightly-only", LABEL):
+        for value in ("", LABEL):
             self.assertEqual(policy.drifted_runner_variables({"CI_NIGHTLY_ONLY_RUNNER": value}), [])
         for value in ("glaeda-unregistered", "macos-26", "ubuntu-24.04", "blacksmith-16vcpu-ubuntu-2404"):
             self.assertTrue(policy.drifted_runner_variables({"CI_NIGHTLY_ONLY_RUNNER": value}))
@@ -66,14 +66,15 @@ class DedicatedMini(unittest.TestCase):
         decide = DOC["jobs"]["decide"]
         # Every track decides on the nightly-only Mac pool: on cmux-need-xl NEXT's decide waited up to 597 s
         # (2026-12-11 16:51Z) behind the tree builds (tests/test_nightly_light_jobs_not_xl.py).
+        next_runner = LABEL
         del decide
         pools = '{"linux_16": "blacksmith-16vcpu-ubuntu-2404", "linux_32": "blacksmith-32vcpu-ubuntu-2404"}'
         for attempt in (1, 2):
-            for reservation, expected in (("", "mac-nightly-only"), ("mac-nightly-only", "mac-nightly-only"), (LABEL, LABEL)):
+            for reservation in ("", LABEL):
                 values = context(**{"github.run_attempt": attempt, "vars.RUNNER_POOLS": pools, VARIABLE: reservation})
                 with self.subTest(attempt=attempt, reservation=reservation):
-                    self.assertEqual(selected("decide", values), expected)
-                    self.assertEqual(selected("decide", {**values, "github.ref": "refs/heads/main"}), expected)
+                    self.assertEqual(selected("decide", values), next_runner)
+                    self.assertEqual(selected("decide", {**values, "github.ref": "refs/heads/main"}), LABEL)
                     self.assertEqual(selected("decide", {**values, "github.repository": "other/cmux",
                                                           "github.repository_owner": "other"}), "ubuntu-24.04")
 
