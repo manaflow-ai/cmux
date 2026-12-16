@@ -161,3 +161,14 @@ fn half_capture_is_off_by_default_and_halves_when_asked() {
     // Never below the smallest even picture.
     assert_eq!(fit_scaled(2, 2, None, true), (2, 2));
 }
+
+#[test]
+fn an_unanswered_capture_with_the_grant_names_a_wedged_replayd() {
+    // 2026-12-16: a Mac whose replayd hung in CoreMediaIO for 2 h with Screen Recording granted, and
+    // every host leg captured 0 frames under a hint to check the grant.
+    let granted = unanswered(Some(true));
+    assert!(granted.contains("replayd"), "{granted}");
+    assert!(!granted.contains("is Screen Recording allowed"), "{granted}");
+    assert!(unanswered(Some(false)).contains("not granted"));
+    assert!(unanswered(None).contains("Screen Recording"));
+}
