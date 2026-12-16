@@ -32,6 +32,10 @@ were never in PRE. From then on every pass kept every run ("job nightly-handoff-
 started") and cancelled none, so stale runs held the builder lease up to 10 min and queued a signer 10 to 49 min
 behind builds newer runs had already made (runs 49151035906, 49145974147, 49197255703, 49201368648).
 Detector: test_nightly_next_supersede_queued.RealDec14Jobs.
+Dec 16 2026 the same happened again with pack-nightly-dmg-kit, a job that packs the DMG kit on a control Mac and holds
+no signer and no build tree: four runs in a row (49699117993, 49700951202, 49702289267, 49703518477) were kept on
+"job pack-nightly-dmg-kit already started" and each waited 18 to 27 min for the one builder. Detector:
+test_nightly_next_supersede_queued.RealDec14Jobs.test_a_packed_dmg_kit_holds_nothing.
 NIGHTLY_NEXT_SUPERSEDE_QUEUED=off does nothing; =dry logs the decisions and cancels nothing.
 """
 from __future__ import annotations
@@ -50,7 +54,7 @@ PRE = (
     "nightly App Store shelf", "macos-matrix-due", "macos-matrix-nightly dmg wait", "admit-nightly-next-source",
     "pick-nightly-next-signer", "supersede-queued-nightly-next", "early-nightly-webviews", "check-nightly-webviews",
     "check-nightly-app-store-shelf", "report-nightly-shelf-red", "nightly-handoff-gate", "pick-nightly-build-runner",
-    "nightly-next checks before the signer", "nightly-next-one-presign", "fixit-handoff",
+    "nightly-next checks before the signer", "nightly-next-one-presign", "fixit-handoff", "pack-nightly-dmg-kit",
 )
 BUILD = "nightly-next-build"
 # The step of BUILD that takes the one-job lease (nightly_build_state.py take_lease); before its end the job holds no tree.

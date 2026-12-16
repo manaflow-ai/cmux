@@ -811,12 +811,22 @@ class EvaluateTests(unittest.TestCase):
             "a stale census": (env() | {"CI_RUNNER_STATE": census(fleet(), NOW - dt.timedelta(hours=1))}, Api([], {})),
             "a malformed listing": (env(), lambda path: {"nope": 1}),
             "no token and no reader": (env(), None),
-            "too many open runs": (env(), Api([loop_run(i) for i in range(1, 9)], {})),
+            "too many open runs": (env(), Api([loop_run(i) for i in range(1, pick_mod.MAX_RUNS + 3)], {})),
         }
         for name, (environment, api) in cases.items():
             with self.subTest(name):
                 host, pin, why = pick_mod.evaluate(environment, api, now=NOW)
                 self.assertEqual((host, pin), (SIGNER_A, LABEL_ONLY), why)
+
+    def test_eight_open_loop_runs_still_pick_idle_signer(self):
+        """Run 49694894161 had 8 open nightly-next loop runs (off-signer builds + post-feed tail jobs);
+        the picker must inspect them and pin an idle signer instead of falling back to LABEL_ONLY."""
+        runs = [loop_run(i) for i in range(1, 9)]
+        jobs = {i: [] for i in range(1, 9)}
+        jobs[1] = [one("in_progress", f"{SIGNER_A}-{POOL}")]
+        (host, pin, why), _ = pick_mod.evaluate_all(env(), Api(runs, jobs), now=NOW)
+        self.assertEqual(host, SIGNER_B, why)
+        self.assertEqual(pin, pick_mod.pin_for(f"{SIGNER_B}-{POOL}"), why)
 
     def test_the_spare_token_reads_first_and_a_403_moves_to_github_token(self):
         import io

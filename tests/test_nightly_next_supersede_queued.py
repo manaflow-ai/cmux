@@ -153,6 +153,17 @@ class RealDec14Jobs(unittest.TestCase):
         done, _ = self.go([run(1, status="in_progress")], {1: DEC14_PRE})
         self.assertEqual(done, [1])
 
+    def test_a_packed_dmg_kit_holds_nothing(self):
+        # Run 49702289267 (2026-12-16 02:31Z) at the 02:42Z pass of run 49703518477: its kit was packed and its build
+        # waited for the one builder until 02:59Z. The pass kept it with "job pack-nightly-dmg-kit already started".
+        waiting = DEC14_PRE[:-1] + [job("pack-nightly-dmg-kit"), job(sq.BUILD, "queued"), job("nightly-next-one", "queued")]
+        done, log = self.go([run(1, status="in_progress")], {1: waiting})
+        self.assertEqual(done, [1], log)
+        building = DEC14_PRE[:-1] + [job("pack-nightly-dmg-kit"), build(at=2), job("nightly-next-one", "queued")]
+        done, log = self.go([run(1, status="in_progress")], {1: building})
+        self.assertEqual(done, [])
+        self.assertIn("job nightly-next-build already started", log)
+
     def test_a_build_before_the_tree_step_holds_nothing(self):
         done, _ = self.go([run(1, status="in_progress")], {1: DEC14_PRE + [build(at=0)]})
         self.assertEqual(done, [1])

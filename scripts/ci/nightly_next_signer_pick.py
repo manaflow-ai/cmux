@@ -214,7 +214,11 @@ TRUSTED_MAIN_RUNNER = re.compile(r"-trusted-main(?:-[0-9]+)?$")
 TRUSTED_MAIN_DRAIN = "a trusted-main job: a main seed or build, past the hook's 600 s drain bound"
 RUNNER_PIN = re.compile(r"^glaeda-runner-[a-z0-9._-]+$")
 READ_TIMEOUT = 10.0
-MAX_RUNS = 6
+# Off-signer builds plus post-feed tail jobs (build-live-code-variant, signer-shadow-compare)
+# routinely keep 7-12 nightly-next loop runs open at once; run 49694894161 had 8 open runs,
+# tripped the old cap of 6, fell back to the unpinned signer label, and waited 275 s in Set up
+# runner on a busy signer (vs 18 s on run 49700951202 when the pick succeeded).
+MAX_RUNS = 16
 # The newest finished loop runs read for each host's last nightly-next-one outcome (one jobs listing each).
 RECENT_DONE = 2
 # Corrupt-workspace quarantine (CORRUPT_WORKSPACE_QUARANTINE_SECONDS = 60 min) can be pushed off a 2-run
