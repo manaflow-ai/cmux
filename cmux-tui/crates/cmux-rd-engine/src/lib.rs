@@ -3,6 +3,7 @@
 //! requests, datagrams, input. Owns frame gate, congestion control, FEC packetizer, NACKs, loss,
 //! keyframes, exactly-once input. No I/O, threads, capture or codec; times in monotonic µs.
 
+mod fps;
 mod outage;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -97,6 +98,11 @@ pub struct EngineConfig {
     /// `None`: full stream.
     pub resolution_ladder: Option<LadderConfig>,
 }
+
+/// The lowest target of a page stream: the floor of the phone's media lane
+/// (`cmux-mobile-link` `SenderConfig`), which is the slowest path a page is
+/// streamed over.
+pub const PAGE_MIN_BPS: u64 = 250_000;
 
 impl Default for EngineConfig {
     fn default() -> Self {
@@ -1396,10 +1402,4 @@ impl MediaEngine {
     }
 }
 
-/// Frames to cover the RTT plus one encoding (frame-space BDP), capped by the
-/// viewer's reassembly queue with headroom for loss and reordering.
-pub fn frames_in_flight_for(rtt_us: u64, max_fps: u32) -> u32 {
-    let interval_us = 1_000_000 / u64::from(max_fps.max(1));
-    let covering = rtt_us.div_ceil(interval_us.max(1));
-    covering.saturating_add(1).min(u64::from(MAX_FRAMES_IN_FLIGHT)) as u32
-}
+pub use fps::frames_in_flight_for;

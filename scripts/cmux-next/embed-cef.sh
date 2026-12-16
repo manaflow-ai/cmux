@@ -404,7 +404,9 @@ for i in "${!kinds[@]}"; do
 </dict>
 </plist>
 PLIST
+  chmod 0644 "$tmp_plist"
   if ! cmp -s "$tmp_plist" "$plist"; then mv "$tmp_plist" "$plist"; else rm -f "$tmp_plist"; fi
+  chmod 0644 "$plist"
 done
 # Helpers left over from another product name (a renamed tag).
 for existing in "$frameworks"/*" Helper"*.app; do
@@ -447,7 +449,9 @@ if [[ "${CONFIGURATION:-}" == "Debug" ]]; then
 </dict>
 </plist>
 PLIST
+  chmod 0644 "$tmp_plist"
   if ! cmp -s "$tmp_plist" "$host_app/Contents/Info.plist"; then mv "$tmp_plist" "$host_app/Contents/Info.plist"; else rm -f "$tmp_plist"; fi
+  chmod 0644 "$host_app/Contents/Info.plist"
 else
   rm -rf "$host_app"
 fi

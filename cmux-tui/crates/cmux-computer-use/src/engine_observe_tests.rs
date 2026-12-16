@@ -255,6 +255,50 @@ fn json_format_keeps_the_tree_whole_for_scripts() {
 }
 
 #[test]
+fn json_observation_supplies_action_ids_without_a_text_look() {
+    let (_d, e) = rig();
+    let raw = e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1", "format": "json"}));
+    assert!(!raw.is_error, "{}", raw.body);
+    assert!(raw.body.get("tree").is_none());
+    let save = raw.body["root"]["children"][1]["id"].clone();
+    assert_eq!(save, json!("3"));
+    let out =
+        e.call(&ctx(), "click", &json!({"window_id": "1", "element_id": save, "observe": false}));
+    assert!(!out.is_error, "{}", out.body);
+}
+
+#[test]
+fn json_looks_preserve_each_sessions_previous_text_snapshot() {
+    for count in [1, 2, 4, 8, 16, 32] {
+        let (d, e) = rig();
+        let sessions: Vec<_> =
+            (0..count).map(|i| CallContext { session: format!("json-{i}"), ..ctx() }).collect();
+        for c in &sessions {
+            let first = e.call(c, "get_ui_tree", &json!({"window_id": "1"}));
+            assert!(tree_text(&first).starts_with("[1] window"), "{}", first.body);
+        }
+        set_tree(&d, form(2, true, false, "Ada"));
+        for c in &sessions {
+            let raw = e.call(
+                c,
+                "get_ui_tree",
+                &json!({"window_id": "1", "format": "json", "full": true}),
+            );
+            assert!(!raw.is_error, "{}", raw.body);
+            assert!(raw.body.get("tree").is_none());
+            assert_eq!(raw.body["root"]["children"][0]["value"], json!("Ada"));
+        }
+        for c in &sessions {
+            let changed = e.call(c, "get_ui_tree", &json!({"window_id": "1"}));
+            assert_eq!(
+                tree_text(&changed),
+                "Changes in window 1 since your last look (+0 ~2 -0):\n~ [2] text field \"Name\" = \"Ada\" actions: confirm (was: empty)\n~ [3] button \"Save\" disabled (was: enabled)"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_retried_call_forgets_the_look_so_the_next_is_whole() {
     let (_d, e) = rig();
     let c = CallContext { call_id: Some("same".into()), ..ctx() };

@@ -60,9 +60,9 @@ export type QuickMenu = {
   widthLook?: "fit" | "stable" | "snug" | "wide";
   /// Auth for the selected session/route only, as acpmux last verified it.
   auth?: { verdict: SessionAuth; onLogin?(): void; onRefresh?(): void };
-  /// A picked model's harness being set up (harnessSetup.ts): a strip over the lists says what it is
-  /// doing (`busy`: a spinner), with the last installer line under it and its actions (Sign In,
-  /// Try Again, Cancel). It shows whatever tab or search the menu shows.
+  /// A harness being set up (harnessSetup.ts) with no tab to show it under (a menu with no rail): a
+  /// strip over the lists says what it is doing (`busy`: a spinner), with the last installer line
+  /// under it and its actions (Sign In, Try Again, Cancel). With a rail, each tab's `setup` shows.
   setup?: QuickSetup;
   /// Fast mode: the menu's last checkbox row, its one place. Absent where the running model has
   /// none; the model button owns it for every harness.
@@ -72,7 +72,7 @@ export type QuickMenu = {
   families?: QuickFamilies;
   /// The chat's agent CLI has an update (hq#2569 #12): a quiet footer under the list starts it, apart
   /// from the model choices and their held height.
-  update?: { text: string; run(): void };
+  update?: { text: string; run(): void; skip?(): void };
   /// Every agent CLI on this Mac with an update, the chat's own first (harnessUpdateList.ts): drawn
   /// in `update`'s place as Harness updates available.
   updates?: HarnessUpdates;
@@ -201,9 +201,21 @@ export type QuickFamily = {
   cloudReason?: string;
   /// Runs a signed-out harness's login (its Log In row).
   logIn?(): void;
+  /// The terminal login command resolved from the full catalog (including ACP Registry agents).
+  loginCommand?: string;
   logInLabel?: string;
-  /// Sets up a harness this machine does not have (its Install… row).
+  /// The row runs in place and keeps the menu open (Refresh models: its result shows in the same tab).
+  logInKeepsOpen?: true;
+  /// Its models have not come (check pending or never answered): showing its tab runs `logIn`
+  /// (Refresh models) once per opening, so the check runs as a person's ask, not in the queue.
+  checksOnShow?: true;
+  /// Sets up a harness this machine does not have (its Install… row); it runs in place, so the
+  /// menu stays open and shows its progress (`setup`).
   setUp?(): void;
+  /// This harness's own setup (harnessSetup.ts): its strip shows only under this tab.
+  setup?: QuickSetup;
+  /// Its Install… row installs in place (harnessSetup.ts), not on the Harnesses page.
+  setUpInPlace?: boolean;
   setUpLabel?: string;
   /// True when the harness is not installed on this machine (hidden from "Other accounts" when
   /// another installed route already serves the tab).
@@ -355,26 +367,40 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
     !route.note &&
     !route.unavailable &&
     [...route.models, ...route.more].some((model) => !model.disabled);
-  // A tab that lists nothing says "<tab name> not installed" over its shown route's Install…, so that
-  // route is the one the tab names: the Antigravity tab installed Gemini CLI, its first route (Leo
-  // 2026-11-30: "it says gemini cli instead of antigravity cli").
+  const isLegacyGemini = (route: QuickFamily) => route.id === "gemini";
+  // A tab that lists nothing says "<tab name> not installed" or "Signed out" over its shown route's
+  // Install…/Log In, so that route must be the one the tab represents: in the Antigravity tab both
+  // `gemini` and `antigravity` display the name "Antigravity", so matching by `route.name === tab.name`
+  // falsely selected legacy `gemini` whenever Antigravity was signed out, checking, or uninstalled.
   const runningRoute = tab.routes.find((route) => route.id === running);
-  const named =
-    !runningRoute || runningRoute.notInstalled
-      ? tab.routes.find((route) => !route.launch && route.name === tab.name)
+  const installedAntigravity =
+    tab.key === GEMINI_TAB
+      ? tab.routes.find((route) => !route.launch && !isLegacyGemini(route) && !route.notInstalled)
       : undefined;
+  const named =
+    tab.key === GEMINI_TAB
+      ? !runningRoute || runningRoute.notInstalled
+        ? (installedAntigravity ?? tab.routes.find((route) => !route.launch && !isLegacyGemini(route)))
+        : isLegacyGemini(runningRoute) && (runningRoute.note || runningRoute.unavailable)
+          ? installedAntigravity
+          : undefined
+      : !runningRoute || runningRoute.notInstalled
+        ? tab.routes.find((route) => !route.launch && route.name === tab.name)
+        : undefined;
   // In the Gemini/Antigravity tab, Antigravity is the preferred route over legacy Gemini CLI
   // (`gemini`). Even before Gemini CLI's background probe finishes failing (while its bundled
   // catalog models are still listed), a working Antigravity route takes precedence unless the
-  // current chat is already running on Gemini CLI.
+  // current chat is already running on a working Gemini CLI.
   const hasWorkingAntigravity =
-    tab.key === GEMINI_TAB && tab.routes.some((route) => route.id !== "gemini" && listsModels(route));
-  const preferredRoutes = hasWorkingAntigravity ? tab.routes.filter((route) => route.id !== "gemini") : tab.routes;
+    tab.key === GEMINI_TAB && tab.routes.some((route) => !isLegacyGemini(route) && listsModels(route));
+  const preferredRoutes = hasWorkingAntigravity ? tab.routes.filter((route) => !isLegacyGemini(route)) : tab.routes;
   // Coming back to a family opens on the route last picked in it (after a turn on OpenCode, the
   // Claude Code route the person ran before, not the tab's first), while that route still lists models.
   const recent = lastHarnessOf(preferredRoutes.filter(listsModels).map((route) => route.id));
   return (
-    tab.routes.find((route) => route.id === running && !route.unavailable && !route.notInstalled) ??
+    tab.routes.find(
+      (route) => route.id === running && !route.unavailable && !route.notInstalled && !(isLegacyGemini(route) && route.note),
+    ) ??
     (recent !== undefined ? preferredRoutes.find((route) => route.id === recent) : undefined) ??
     preferredRoutes.find(listsModels) ??
     tab.routes.find(listsModels) ??
@@ -432,7 +458,8 @@ export type QuickFamilies = {
   onPick(model: QuickModel): boolean | void;
   /// Add harness…, the last item in the harness strip.
   onAddHarness?(): void;
-  onLaunch?(id: string): void;
+  /// False when the harness refused the launch (signed out, needs setup): the menu stays open.
+  onLaunch?(id: string): boolean | void;
   /// A started chat's pick of another harness's model (or launch route, `id` absent), held as its
   /// next message's target (forkHold.ts): its row is the checked one and its tab opens first, and
   /// the columns' settings show its `effort` and `fast`.

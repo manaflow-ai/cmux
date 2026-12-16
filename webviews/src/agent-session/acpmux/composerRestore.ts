@@ -56,6 +56,38 @@ export function restoreComposerPrompts(
   heldBack.current = [...(heldBack.current ?? []), entry];
 }
 
+/// Queue removal can finish after another chat has taken the same composer.
+/// Keep returns with the originating chat in this pane until its own editor is mounted.
+export class QueueReturns {
+  private waiting = new Map<string, HeldBackPrompt[]>();
+  private chat: string | undefined;
+  private deliver: ((items: readonly HeldBackPrompt[]) => void) | undefined;
+
+  get pending(): boolean {
+    return this.waiting.size > 0;
+  }
+
+  detach(): void {
+    this.chat = undefined;
+    this.deliver = undefined;
+  }
+
+  show(chat: string, deliver: (items: readonly HeldBackPrompt[]) => void): void {
+    this.chat = chat;
+    this.deliver = deliver;
+    const items = this.waiting.get(chat);
+    if (!items) return;
+    this.waiting.delete(chat);
+    deliver(items);
+  }
+
+  put(chat: string, items: readonly HeldBackPrompt[]): void {
+    if (!items.length) return;
+    if (this.chat === chat && this.deliver) this.deliver(items);
+    else this.waiting.set(chat, [...(this.waiting.get(chat) ?? []), ...items]);
+  }
+}
+
 /// Quote in Reply while the composer is away (a Sandboxed receipt, a handoff review): the quote
 /// waits, in the order picked, and goes in after the draft when the composer comes back.
 export function quoteIntoComposer(

@@ -63,7 +63,7 @@ struct ScreensPage: View {
                     Section {
                         let tabs = source.tabs(on: screen)
                         if tabs.isEmpty {
-                            Text("No tabs the iPhone shows").foregroundStyle(theme.colors.label2.color)
+                            Text("No tabs the \(CmuxMobileDevice.name) shows").foregroundStyle(theme.colors.label2.color)
                         }
                         ForEach(tabs) { tab in row(tab) }
                     } header: {
@@ -71,7 +71,7 @@ struct ScreensPage: View {
                     }
                 }
                 Section {} footer: {
-                    Text("New tabs from this iPhone open on the current screen.")
+                    Text("New tabs from this \(CmuxMobileDevice.name) open on the current screen.")
                 }
             }
             .listStyle(.insetGrouped)
@@ -139,7 +139,7 @@ struct ScreensPage: View {
             Label {
                 Text(tab.title).foregroundStyle(theme.colors.label.color).lineLimit(1)
             } icon: {
-                Image(systemName: tab.systemImage).foregroundStyle(theme.colors.label2.color)
+                Image(symbol: tab.systemImage).foregroundStyle(theme.colors.label2.color)
             }
         }
         .accessibilityIdentifier("screens.tab.\(tab.id)")
