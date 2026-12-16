@@ -16,7 +16,8 @@ import XCTest
 /// 360 ms after it was asked for, in the reader's next fling. At 25 ms every replay landed
 /// between two flings, on a page at rest, and none of the paths this test is for ran.
 ///
-/// Prints one `OLDER_ROWS_BENCH` line of JSON. What fails the test: a frame in which the rows
+/// Prints one `OLDER_ROWS_BENCH` line of JSON. What fails the test: older rows asked for only
+/// once the reader stood at the oldest one held (a fling stopped there and waited), a frame in which the rows
 /// were being rebuilt with nothing over them, a reader who lost their place, a page mostly of
 /// background where the terminal has rows, the first row resting below the top bar, and a frame
 /// placed where its rows do not belong.
@@ -109,6 +110,15 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertEqual(rebuilt["bareFrames"] as? Int, 0, "frames with the rows being rebuilt and nothing over them: \(rebuilt)")
         XCTAssertEqual(timeline.filter { $0.contains("place DROPPED") }.count, 0, "a reader lost their place: \(timeline.filter { $0.contains("DROPPED") })")
         XCTAssertEqual(timeline.filter { $0.contains("gate expired") }.count, 0, "a replay was not in by its deadline")
+        // The rows are asked for before the reader is at the oldest one held: after the first fetch
+        // (the phone held one screen then), never from the top of the page's rows, where a fling
+        // had stopped against the end of them and waited (`off` is the offset the fetch was asked at).
+        let asks = timeline.filter { $0.contains("older rows asked") }.dropFirst().compactMap { note -> Double? in
+            guard let from = note.range(of: "(off=")?.upperBound else { return nil }
+            return Double(note[from...].prefix { $0.isNumber || $0 == "-" || $0 == "." })
+        }
+        XCTAssertFalse(asks.isEmpty, "no fetch after the first: \(timeline)")
+        XCTAssertGreaterThan(asks.min() ?? 0, 1500, "older rows were asked for with the reader at the oldest row held (offsets \(asks)): the page stopped there until they came")
         let phases = scroll["phases"] as? [String: [String: Any]] ?? [:]
         for (key, stats) in phases {
             XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
