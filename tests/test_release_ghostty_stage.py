@@ -49,6 +49,36 @@ class ReleaseGhosttyStage(unittest.TestCase):
                 self.assertIn(value, args)
         self.assertEqual(stage.DEST.read_bytes(), stage.SOURCE.read_bytes())
 
+    def test_key_tracks_the_checked_out_recipe_and_actual_compiler(self):
+        versions = {
+            ("git", "rev-parse", "HEAD"): os.environ["GITHUB_SHA"],
+            ("git", "rev-parse", "HEAD:ghostty"): "c" * 40,
+            ("git", "-C", "ghostty", "rev-parse", "HEAD"): "c" * 40,
+            ("git", "-C", "ghostty", "status", "--porcelain"): "",
+            (str(Path("zig").resolve()), "version"): "0.16.0",
+            ("bash", "scripts/ghostty-zig-version.sh"): "0.16.0",
+            ("xcrun", "--sdk", "macosx", "--show-sdk-version"): "27.2",
+            ("xcrun", "--sdk", "macosx", "--show-sdk-build-version"): "27C",
+            ("xcodebuild", "-version"): "Xcode 27.2\nBuild version 27B52",
+            ("uname", "-m"): "arm64",
+            ("sw_vers", "-buildVersion"): "26D",
+        }
+        Path("zig").write_bytes(b"zig compiler")
+        with patch.dict(os.environ, CMUX_ZIG=str(Path("zig").resolve()), ZIG_REQUIRED="0.16.0"), \
+                patch.object(stage, "command", side_effect=lambda *args: versions[args]):
+            old = Path.cwd()
+            os.chdir(ROOT)
+            try:
+                original = stage.inputs()
+                (old / "zig").write_bytes(b"another compiler of the same version")
+                self.assertNotEqual(original["zig_sha256"], stage.inputs()["zig_sha256"])
+                self.assertIn("scripts/build-ghostty-cli-helper.sh", original["recipe"])
+                versions["git", "-C", "ghostty", "status", "--porcelain"] = " M build.zig"
+                with self.assertRaises(ValueError):
+                    stage.inputs()
+            finally:
+                os.chdir(old)
+
     def test_mismatches_never_install(self):
         with patch.object(stage, "check_slices"), patch.object(stage, "command"):
             for field in self.inputs:
@@ -81,9 +111,8 @@ class ReleaseGhosttyStage(unittest.TestCase):
             Path(name).write_text("#!/bin/sh\n" + body + "\n")
             Path(name).chmod(0o755)
         for hit in ("true", "false", ""):
-            result = subprocess.check_output(["bash", "-c", build["run"]], text=True,
-                                             env={**os.environ, "PATH": f"{Path.cwd()}:{os.environ['PATH']}",
-                                                  "VERIFIED_HELPER": hit})
+            result = subprocess.check_output(["bash", "-c", build["run"].replace("${{ steps.rc-verify.outputs.hit }}", hit)], text=True,
+                                             env={**os.environ, "PATH": f"{Path.cwd()}:{os.environ['PATH']}"})
             self.assertEqual(result.splitlines(), ([] if hit == "true" else ["build"]) + ["arm64", "x86_64"])
 
 

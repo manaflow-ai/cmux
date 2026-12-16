@@ -6,6 +6,10 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      reuse_rc_helper:
+        description: "Use an attested universal helper from this RC branch on an exact build-input match"
+        type: boolean
+        default: false
       prepare_tag:
         description: "Optional intended public tag (vX.Y.Z) for a signed, unpublished handoff"
         type: string
@@ -132,11 +136,39 @@ jobs:
           key: zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}
           restore-keys: zig-packages-
 
+      - name: Key the RC helper by release inputs
+        id: rc-key
+        if: inputs.reuse_rc_helper && github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/')
+        continue-on-error: true
+        timeout-minutes: 1
+        run: python3 -I scripts/cmux-next/release_ghostty_stage.py key
+
+      - name: Restore the exact RC helper
+        id: rc-restore
+        if: steps.rc-key.outputs.key != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: rc-ghostty-stage
+          key: ${{ steps.rc-key.outputs.key }}
+
+      - name: Verify the RC helper inputs, attestation and slices
+        id: rc-verify
+        if: steps.rc-restore.outcome == 'success' && steps.rc-restore.outputs.cache-hit == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/cmux-next/release_ghostty_stage.py restore
+
       - name: Build universal Ghostty CLI helper
         run: |
           set -euo pipefail
           mkdir -p ghostty-cli-helper
-          ./scripts/build-ghostty-cli-helper.sh --universal --output ghostty-cli-helper/ghostty
+          if [[ '${{ steps.rc-verify.outputs.hit }}' != true ]]; then
+            ./scripts/build-ghostty-cli-helper.sh --universal --output ghostty-cli-helper/ghostty
+          fi
           # One arch per -verify_arch call: the cv2 VM images ship llvm-lipo, even as /usr/bin/lipo, and it
           # reads a second arch as a second input ("-verify_arch requires exactly one input file", runs
           # 48169577968 and 48193442812). Apple lipo takes the same one-arch form.

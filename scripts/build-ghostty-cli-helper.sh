@@ -372,6 +372,7 @@ prefetch_ghostty_packages() {
   echo "warning: Ghostty Zig package prefetch failed; the build fetches what it lacks" >&2
 }
 
+USED_CACHED_SLICE=false
 build_helper() {
   local prefix="$1"
   local target="${2:-}"
@@ -401,6 +402,7 @@ build_helper() {
     cache_dir="$CACHE_ROOT/$cache_key"
     if ghostty_cache_install_if_valid \
       "$cache_dir/ghostty" "$cache_dir/manifest" "$cache_metadata" "$prefix"; then
+      USED_CACHED_SLICE=true
       return 0
     fi
   fi
@@ -483,3 +485,10 @@ else
 fi
 
 chmod +x "$OUTPUT_PATH"
+
+# A local cache manifest is not provenance for a stable release. Only the exact
+# fresh universal build may be attested by the RC job before its strip step.
+if [[ "$UNIVERSAL" == true && "$USED_CACHED_SLICE" == false && "$OUTPUT_PATH" == nightly-helper/ghostty &&
+      "${GITHUB_JOB:-}" == build-nightly-ghostty-cli-helper && -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "fresh_universal=true" >> "$GITHUB_OUTPUT"
+fi
