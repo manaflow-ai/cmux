@@ -172,12 +172,8 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onOpenChatInTerminal: ((String) -> Void)? // `chats.openInTerminal`: a row's right-click menu
     @ObservationIgnored public var onWatchChat: ((String) -> Void)? // `chats.watch`: View Only from a row's right-click menu
     @ObservationIgnored public var onChatsPage: ((AgentPaneChatsQuery) async -> AgentPaneChatsPage?)? // `chats.page` (cx-n0i9)
-    /// The chat's own right-click menu on empty space: detached items the App renders from its placements.
-    @ObservationIgnored public var chatMenuItems: (@MainActor () -> [NSMenuItem])?
-    /// The chat's move rows (Move to Cloud, Bring Back Local) as its menu would draw them, the ones the App hides for
-    /// this chat left out: `pane.tabState`'s `moves` (``offeredMoves()``). The pointer menu no longer lists them
-    /// (#76346), and the chat's place picker still offers them. Nil: read ``chatMenuItems``.
-    @ObservationIgnored public var chatMoveItems: (@MainActor () -> [NSMenuItem])?
+    /// The chat's own right-click menu on empty space: detached items the App renders from its placements; `chatMoveItems`: its move rows the App does not hide (Move to Cloud, Bring Back Local), which #76346 left out of it and the place picker offers (`pane.tabState` `moves`, ``offeredMoves()``; nil: read `chatMenuItems`).
+    @ObservationIgnored public var chatMenuItems: (@MainActor () -> [NSMenuItem])?; @ObservationIgnored public var chatMoveItems: (@MainActor () -> [NSMenuItem])?
     /// The right-click rows of another chat the transcript names (a link, a name, a sender: a
     /// `session` part), after Open on Right and Go to Chat: that chat's sidebar row menu, detached
     /// items the App renders from the catalog's placements. Leo, 2026-11-05: "right clicking on a
