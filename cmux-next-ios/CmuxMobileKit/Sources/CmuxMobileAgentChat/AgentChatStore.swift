@@ -71,7 +71,9 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
         /// rate-limited model, else "Model API unavailable, retrying…". No count or error on it.
         public var label: String {
             let isBusy = busy ?? (status == 429 || status == 529)
-            return isBusy ? "Waiting for capacity" : "Model API unavailable, retrying\u{2026}"
+            return isBusy
+                ? String(localized: "mobile.agentChat.retry.waitingForCapacity", defaultValue: "Waiting for capacity", bundle: .module)
+                : String(localized: "mobile.agentChat.retry.apiUnavailable", defaultValue: "Model API unavailable, retrying\u{2026}", bundle: .module)
         }
     }
 
@@ -356,7 +358,8 @@ public final class AgentChatStore {
     /// down for more than `seconds` (`AcpmuxSessionSource`'s held prompts): what happened and what
     /// to do, never that the Mac "didn't answer" (`NoRawTimeoutCopyTests`).
     public static func unreachableNotSentReason(macName: String, seconds: Int) -> String {
-        "Not sent: \(macName) was unreachable for more than \(seconds) seconds. Send again when it's back."
+        String(localized: "mobile.agentChat.notSent.unreachable",
+               defaultValue: "Not sent: \(macName) was unreachable for more than \(seconds) seconds. Send again when it's back.", bundle: .module)
     }
     /// The allow option on its way (nil otherwise).
     public private(set) var approvingOptionID: String?

@@ -34,7 +34,7 @@ struct PermissionCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: "hand.raised.fill").foregroundStyle(Color.cmuxMobileWarning)
-                    Text(record.request.heading ?? "\(agentName) wants to \(action)").font(.headline)
+                    Text(record.request.heading ?? heading).font(.headline)
                 }
                 if record.request.heading != nil {
                     Text(record.request.toolCall.title).font(.subheadline)
@@ -61,14 +61,18 @@ struct PermissionCard: View {
         }
     }
 
-    private var action: String {
-        if record.request.plan != nil { return "start on this plan" }
-        return switch record.request.toolCall.kind {
-        case .execute: "run a command"
-        case .edit, .fileChange: "edit files"
-        case .fetch: "fetch a URL"
-        case .delete: "delete files"
-        default: "use a tool"
+    /// "Claude wants to run a command": one catalog sentence per action (an English verb phrase
+    /// spliced into "wants to" read English on a German phone).
+    private var heading: String { Self.heading(agentName, plan: record.request.plan != nil, kind: record.request.toolCall.kind) }
+
+    static func heading(_ agent: String, plan: Bool, kind: ACPToolCall.Kind?) -> String {
+        if plan { return String(localized: "mobile.agentChat.permission.plan", defaultValue: "\(agent) wants to start on this plan", bundle: .module) }
+        return switch kind {
+        case .execute: String(localized: "mobile.agentChat.permission.execute", defaultValue: "\(agent) wants to run a command", bundle: .module)
+        case .edit, .fileChange: String(localized: "mobile.agentChat.permission.edit", defaultValue: "\(agent) wants to edit files", bundle: .module)
+        case .fetch: String(localized: "mobile.agentChat.permission.fetch", defaultValue: "\(agent) wants to fetch a URL", bundle: .module)
+        case .delete: String(localized: "mobile.agentChat.permission.delete", defaultValue: "\(agent) wants to delete files", bundle: .module)
+        default: String(localized: "mobile.agentChat.permission.tool", defaultValue: "\(agent) wants to use a tool", bundle: .module)
         }
     }
 
@@ -76,11 +80,11 @@ struct PermissionCard: View {
         switch resolution {
         case .chose(let option):
             switch option.kind {
-            case .allowOnce: "Allowed once"
-            case .allowAlways: "Always allowed"
-            case .rejectOnce, .rejectAlways: "Denied"
+            case .allowOnce: String(localized: "Allowed once", bundle: .module)
+            case .allowAlways: String(localized: "Always allowed", bundle: .module)
+            case .rejectOnce, .rejectAlways: String(localized: "Denied", bundle: .module)
             }
-        case .cancelled: "Cancelled"
+        case .cancelled: String(localized: "Cancelled", bundle: .module)
         }
     }
 }
@@ -442,7 +446,7 @@ struct FailureCard: View {
             Text(title).font(.headline)
             Text(message).font(.subheadline).foregroundStyle(.secondary)
             if let detail {
-                DisclosureGroup("Details") {
+                DisclosureGroup(String(localized: "Details", bundle: .module)) {
                     // Range-selectable (CMUX-33): `.textSelection` grabbed the whole detail.
                     SelectableTextView(detail, textStyle: .caption1, monospaced: true, scrolls: false, textColor: .secondaryLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)

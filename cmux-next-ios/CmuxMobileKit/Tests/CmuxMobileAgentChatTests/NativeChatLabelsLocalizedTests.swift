@@ -58,4 +58,24 @@ import Testing
         #expect(de("mobile.agentChat.ax.viewedFile") == "%@, angesehen")
         #expect(PromptMenuText.retry == "Retry")
     }
+
+    /// A failed turn's sentence ("Claude is rate limited…"), the retry line ("Waiting for capacity"),
+    /// a returned prompt's reason and the permission card's "Claude wants to run a command" were
+    /// English Strings: a German phone showed them in English under a German "Agent gestoppt".
+    @Test func failureRetryAndPermissionWordsComeFromTheCatalog() throws {
+        #expect(TurnFailureCopy(message: "API Error: 429 rate_limit_error", harness: "claude", harnessName: "Claude").sentence
+            == "Claude is rate limited or out of capacity. Try again in a moment, or switch model.")
+        #expect(PermissionCard.heading("Claude", plan: false, kind: .execute) == "Claude wants to run a command")
+        #expect(PermissionCard.heading("Codex", plan: true, kind: nil) == "Codex wants to start on this plan")
+        #expect(AgentChatStore.unreachableNotSentReason(macName: "Studio", seconds: 10)
+            == "Not sent: Studio was unreachable for more than 10 seconds. Send again when it's back.")
+        let path = try #require(ChatSpokenCounts.catalogBundle.path(forResource: "de", ofType: "lproj"))
+        let german = try #require(Bundle(path: path))
+        func de(_ key: String) -> String { german.localizedString(forKey: key, value: "-", table: nil) }
+        #expect(String(format: de("mobile.agentChat.failure.rateLimited"), "Claude")
+            == "Claude ist ausgelastet oder hat sein Limit erreicht. Versuche es gleich noch einmal oder wechsle das Modell.")
+        #expect(String(format: de("mobile.agentChat.permission.execute"), "Claude") == "Claude möchte einen Befehl ausführen")
+        #expect(de("mobile.agentChat.retry.waitingForCapacity") == "Warte auf Kapazität")
+        #expect(de("Retry with another model") == "Mit anderem Modell wiederholen")
+    }
 }
