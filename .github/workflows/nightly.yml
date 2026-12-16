@@ -5912,7 +5912,6 @@ jobs:
       - &claim-publication-mac
         name: Claim the signing slot
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
-      # Why: docs/ci/nightly-workflow-notes.md#note-56
       - name: Download published variant
         id: variant-download
         continue-on-error: true
@@ -6265,7 +6264,6 @@ jobs:
           MINT: ${{ steps.pick-spare-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
       - name: Mint a live runner read token for the pick (pick-live-runners-token)
-        # Why: docs/ci/nightly-workflow-notes.md#note-56
         id: pick-live-runners-token
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
         continue-on-error: true
@@ -7359,7 +7357,6 @@ jobs:
       - *x27
       - *x28
       - *x29
-      # Why: docs/ci/nightly-workflow-notes.md#note-56
       - name: Restore the published web bundles (cmux-next)
         id: app-web-r2
         if: *shared-if-2
@@ -8060,7 +8057,6 @@ jobs:
           path: ${{ runner.temp }}/nightly-scripts
       - *admit-signer-scripts
       - *nightly-step-dup-8
-      # Why: docs/ci/nightly-workflow-notes.md#note-56
       - name: Download the grafted variant
         id: grafted-download
         continue-on-error: true
@@ -8839,7 +8835,6 @@ jobs:
     if: always() && needs.runner-preflight.result != 'failure' && (needs.decide.outputs.should_publish == 'true' || needs.published-build.outputs.cross_run == 'true' || inputs.nightly_next_post_publish != '' && needs.published-build.result == 'failure') && needs.decide.outputs.notary_test != 'true' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.publish-nightly.outputs.feed_check == 'failure' || needs.publish-nightly.outputs.tag_status == 'stale' || needs.publish-nightly.outputs.refusal_reason != '' || needs.nightly-next-one.outputs.feed_check == 'failure' || needs.nightly-next-one.outputs.tag_status == 'stale' || needs.nightly-next-one.outputs.refusal_reason != '' || (needs.published-build.result == 'success' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_source != 'recovered' && (needs.sign-release-notes.result != 'success' || needs.publish-release-notes.result != 'success')))
     runs-on: *shared-runs-on-1
     timeout-minutes: 55
-    # Why: docs/ci/nightly-workflow-notes.md#note-56
     environment:
       name: ci-routing-agent
       deployment: false
