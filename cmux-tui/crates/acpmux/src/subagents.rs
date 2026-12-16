@@ -5,8 +5,9 @@
 //! `subagent_state_update`, and the child's updates under its own session
 //! id), Codex's legacy `spawnAgent` collaboration calls, Codex's legacy
 //! subagent activity items, OpenCode's `task` tool calls
-//! (`subagents_opencode.rs`), and Antigravity's `invoke_subagent` / `run_workflow` tool calls
-//! (`subagents_antigravity.rs`, `subagents_antigravity_workflow.rs`). The hub forwards every update under its own
+//! (`subagents_opencode.rs`), Antigravity's `invoke_subagent` / `run_workflow` tool calls
+//! (`subagents_antigravity.rs`, `subagents_antigravity_workflow.rs`), and Gemini CLI's subagent
+//! delegation tool calls (`subagents_gemini.rs`). The hub forwards every update under its own
 //! session id, so the child's id would be lost; this module writes one model
 //! into each update's `_meta.acpmux` instead:
 //!
@@ -143,6 +144,10 @@ pub struct SubagentTree {
     chat: Option<String>,
     #[serde(default)]
     antigravity: antigravity::State,
+    /// Tool call ids started by Gemini CLI's subagent tools (`subagents_gemini.rs`), so follow-up
+    /// `tool_call_update` frames that omit `name` or `rawInput` still update the subagent.
+    #[serde(default)]
+    gemini_calls: HashSet<String>,
 }
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -783,6 +788,7 @@ impl SubagentTree {
             Some("tool_call" | "tool_call_update") => match self
                 .antigravity_subagent(update, owner)
                 .or_else(|| self.antigravity_workflow(update, owner))
+                .or_else(|| self.gemini_subagent(update, owner))
                 .or_else(|| self.opencode_task(update, owner))
             {
                 Some(events) => events,
@@ -1101,6 +1107,8 @@ impl SubagentTree {
         self.root_threads.insert(id.to_owned());
         self.previews.remove(id);
         self.parents.remove(id);
+        self.antigravity_calls.remove(id);
+        self.gemini_calls.remove(id);
         let root_children = self.pending.remove(id).unwrap_or_default();
         for child in root_children {
             self.forget_pending(&child);
@@ -1198,3 +1206,5 @@ mod codex_tests;
 pub mod expiry;
 #[path = "subagents_opencode.rs"]
 mod opencode;
+#[path = "subagents_gemini.rs"]
+mod gemini;

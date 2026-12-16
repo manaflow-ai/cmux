@@ -336,3 +336,116 @@ fn invoke_subagent_with_conversation_id_survives_parent_turn_end() {
     tree.end_foreground();
     assert_eq!(tree.running_now(false), vec![(CALL, Some("Workspace Explorer"))]);
 }
+
+/// A follow-up `tool_call_update` that omits `name` still settles a failed `invoke_subagent`
+/// call instead of leaving it stuck running.
+#[test]
+fn a_failed_followup_update_without_name_still_ends_the_subagent() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    annotate(&mut tree, call("in_progress"));
+    let ended = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": CALL,
+            "status": "failed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "spawn failed"}}]
+        }),
+    );
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    assert_eq!(ended[0]["state"], "failed");
+    assert_eq!(ended[0]["task"], "Workspace Explorer");
+    assert_eq!(ended[0]["error"], "spawn failed");
+    assert!(tree.running_now(true).is_empty());
+}
+
+/// `invoke_subagent`'s output carries the child's `conversationId`: recording it as `agentId`
+/// lets `send_message` attribute its recipient by role name and `manage_subagents` cancel it.
+#[test]
+fn antigravity_conversation_id_links_send_message_and_manage_subagents_kill() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    annotate(&mut tree, call("in_progress"));
+
+    let conv = "sub-conv-1234";
+    let started = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": CALL,
+            "status": "completed",
+            "rawOutput": {"conversationId": conv}
+        }),
+    );
+    assert_eq!(started.len(), 1, "{started:?}");
+    assert_eq!(started[0]["state"], "running");
+    assert_eq!(started[0]["agentId"], conv);
+
+    // `send_message` targeting that conversationId gets `_meta.acpmux.recipient`.
+    let mut msg = json!({
+        "sessionId": CHAT,
+        "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_send_1",
+            "name": "send_message",
+            "status": "completed",
+            "rawInput": {"Recipient": conv, "Message": "Focus on Cargo.toml"}
+        }
+    });
+    tree.annotate(&mut msg);
+    assert_eq!(msg.pointer("/_meta/acpmux/recipient"), Some(&json!("Workspace Explorer")));
+
+    // `manage_subagents` kill cancels the targeted running subagent even across split updates.
+    let kill_start = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_kill_1",
+            "name": "manage_subagents",
+            "status": "in_progress",
+            "rawInput": {"Action": "kill", "ConversationIds": [conv]}
+        }),
+    );
+    assert!(kill_start.is_empty());
+    let killed = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_kill_1",
+            "status": "completed"
+        }),
+    );
+    assert_eq!(killed.len(), 1, "{killed:?}");
+    assert_eq!(killed[0]["id"], CALL);
+    assert_eq!(killed[0]["state"], "cancelled");
+    assert_eq!(killed[0]["task"], "Workspace Explorer");
+    assert!(tree.running_now(true).is_empty());
+}
+
+#[test]
+fn antigravity_manage_subagents_kill_all_cancels_every_running_subagent() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    annotate(&mut tree, call("in_progress"));
+    let mut second = call("in_progress");
+    second["toolCallId"] = json!("call_second");
+    second["rawInput"] =
+        json!({"Prompt": "Check tests", "Role": "Test Runner", "TypeName": "research"});
+    annotate(&mut tree, second);
+    assert_eq!(tree.running_now(true).len(), 2);
+
+    let killed = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_kill_all",
+            "name": "manage_subagents",
+            "status": "completed",
+            "rawInput": {"Action": "kill_all"}
+        }),
+    );
+    assert_eq!(killed.len(), 2, "{killed:?}");
+    assert!(killed.iter().all(|e| e["state"] == "cancelled"), "{killed:?}");
+    assert!(tree.running_now(true).is_empty());
+}
