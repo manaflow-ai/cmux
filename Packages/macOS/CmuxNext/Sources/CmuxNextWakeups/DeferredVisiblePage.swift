@@ -11,7 +11,9 @@ public enum DeferredVisiblePage {
         remove: @escaping @MainActor (Key) -> Void,
         show: @escaping @MainActor () -> Void
     ) -> Bool {
-        guard isVisible() else { return false }
+        // The initial call must only claim a page while its workspace is still parked. The
+        // callback intentionally checks visibility separately, so unparked is the show condition.
+        guard isVisible(), isParked() else { return false }
         guard insert(key) else { return true }
         func showAfterVisibleFrame() {
             guard isVisible() else { remove(key); return }
