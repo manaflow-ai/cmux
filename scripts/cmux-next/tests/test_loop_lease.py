@@ -516,7 +516,7 @@ class ProbeTimeoutIsNotUnset(unittest.TestCase):
 
 class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
     """hosted#5527, 2026-12-16: the lease call's ssh exited 255 and the client said "no free slot" while the host had
-    taken aws-m4pro-7:a:a87e8687 and was building for it. The host's own lease record now decides."""
+    taken the lease and was building for it. The host's own lease record now decides."""
 
     def setUp(self):
         self.saved = {k: getattr(loop, k) for k in ("all_slots", "remote", "remote_json")}

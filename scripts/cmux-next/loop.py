@@ -1196,7 +1196,7 @@ def cmd_lease(args) -> int:
         res = remote(host, op + ["--json"], check=False, stream=True, timeout=7200)
         if res.returncode == UNREACHABLE and not res.stdout:
             # The ssh died, not necessarily the lease: the host may have taken it and be building for it
-            # (2026-12-16, hosted#5527: exit 255 read "no free slot" while aws-m4pro-7:a:a87e8687 built on the host).
+            # (2026-12-16, hosted#5527: exit 255 read "no free slot" while the host had taken the lease and built for it).
             # The host's own lease record decides; only a host that answers without this lease means not taken.
             row = host_lease_record(host, slot, lease_id)
             if row:
