@@ -308,8 +308,8 @@ PY
   grep -Fx "url=https://files.cmux.com/cmux-tui/$release_commit/manifest-universal.json" "$stamp"
   grep -Fx "adopted_from=$publisher" "$stamp"
   ! grep -q '/manifest.json$' "$EVENTS" || exit 1
-  TEST_TREE="$release_commit" release_install manifest.json arm64 && exit 1
   release_install manifest.json arm64 && exit 1
+  grep -Fq "No matching attested producer digest" "$TEST_DIR/release.log"
   printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s"}}\n' \
     "$publisher" "$ARM_SHA" > "$SERVE/producer.json"
   TEST_TREE="$release_commit" release_install manifest.json arm64 && exit 1
@@ -324,6 +324,19 @@ PY
   sed "s/$ARM_SHA/$(printf '0%.0s' {1..64})/" "$SERVE/producer.json" > "$SERVE/bad.json"
   mv "$SERVE/bad.json" "$SERVE/producer.json"
   release_install manifest.json arm64 && exit 1
+  # The universal binary runs its ARM half on an Apple Silicon runner.
+  # Give the Intel half a different --version and its own correctly pinned
+  # digest. A native-only version probe would incorrectly accept the bundle.
+  cp "$SERVE/cmux-tui-x86_64-apple-darwin" "$TEST_DIR/original-intel"
+  sed 's/\$TEST_PUBLISHER/1111111111111111111111111111111111111111/' "$TEST_DIR/original-intel" > "$SERVE/cmux-tui-x86_64-apple-darwin"
+  intel_digest="$(slice_sha "$SERVE/cmux-tui-x86_64-apple-darwin")"
+  printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s","cmux-tui-x86_64-apple-darwin":"%s"}}\n' \
+    "$release_commit" "$ARM_SHA" "$intel_digest" > "$SERVE/manifest.json"
+  sed 's/"binaries"/"adoptedFrom":{"commit":"'"$publisher"'","treeKey":"'"$tree"'"},"binaries"/' \
+    "$SERVE/manifest.json" > "$SERVE/manifest-universal.json"
+  release_install manifest-universal.json universal && exit 1
+  grep -Fq "cmux-tui-x86_64-apple-darwin reports 1111111111111111111111111111111111111111" "$TEST_DIR/release.log"
+  mv "$TEST_DIR/original-intel" "$SERVE/cmux-tui-x86_64-apple-darwin"
   mv "$TEST_DIR/primary.json" "$SERVE/manifest.json"
   rm -f "$SERVE/manifest-universal.json" "$SERVE/producer.json" "$FAKEBIN/python3"
 )
