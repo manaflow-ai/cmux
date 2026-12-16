@@ -259,11 +259,20 @@ public struct ConnectMacSteps: View {
         return Text("Sign in to cmux on your Mac with this account.", bundle: .module)
     }
 
+    /// The largest text size a step's number draws at: its circle grows with the text only on iPad.
+    public static func numberTypeLimit(largeMarkers: Bool) -> DynamicTypeSize {
+        largeMarkers ? .accessibility5 : .large
+    }
+
     private func step(_ number: Int, _ text: Text) -> some View {
         let diameter = largeMarkers ? scaledMarker : 22
         return HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("\(number)", bundle: .module)
                 .font(.footnote.weight(.semibold).monospacedDigit())
+                // The iPhone's circle stays 22 pt, so its number stays at the size that fits it: at AX3
+                // the footnote grew past the circle and the "1" spilled out of it. The step's own text
+                // still grows, and VoiceOver reads the steps in order.
+                .dynamicTypeSize(...Self.numberTypeLimit(largeMarkers: largeMarkers))
                 .foregroundStyle(theme.colors.label)
                 .frame(width: diameter, height: diameter)
                 .background(theme.colors.fill.color, in: .circle)
