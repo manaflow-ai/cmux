@@ -7,7 +7,7 @@ import { focusRoute } from "../../../ui/focusRoute";
 import { defaultAccountLabel, resolveAccountLabel, useAccountLabels } from "../../shared/accountLabels";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { userMessage } from "../../shared/userMessage";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { Icon } from "../icons";
 import { SETTINGS_SENTENCES, type ModelConnection, type ModelsState } from "../ops";
 import {
@@ -96,8 +96,9 @@ export function ModelConnectionDialog({
   const store = useStore();
   // acpmux's harness health says whether Claude Code is below the floor cmux runs (`updateNeeded`):
   // the dialog asks for an update from that record only, never from a sign-in reply.
-  const claudeUpdateNeeded =
-    useSettingsState().harnesses?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
+  const claudeUpdateNeeded = useSettingsSelector(
+    (state) => state.harnesses?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false,
+  );
   const accountLabels = useAccountLabels();
   const accountSignIn = useSettingsSignIn(() => {
     void store.refreshModels();
@@ -689,7 +690,7 @@ function LocalSignInForm({
   // agy isn't on this Mac yet: Connect installs it first (Leo, 2026-11-30: "cmux needs to be able to install
   // agy for you in its either model picker or settings Model or both"). The host runs Google's installer,
   // then agy's sign-in, in one terminal tab.
-  const harnesses = useSettingsState().harnesses;
+  const harnesses = useSettingsSelector((state) => state.harnesses);
   const installsFirst =
     isGoogleSignIn(signIn) &&
     !!harnesses &&
@@ -707,19 +708,13 @@ function LocalSignInForm({
   });
   const googleInPlace =
     isGoogleSignIn(signIn) &&
-    !target &&
     accountSignIn.inPlace &&
     !!harnesses?.harnesses.some((row) => row.id === MAC_GOOGLE_SIGN_IN_HARNESS && !row.problem);
   const start = async () => {
     if (busy || starting.current) return;
     if (googleInPlace) {
       setFailure(null);
-      accountSignIn.begin("antigravity", null, () => {
-        void store.runHarnesses({ action: "signIn", id: MAC_GOOGLE_SIGN_IN_HARNESS }).then((reply) => {
-          if (!reply.ok) setFailure(userMessage(reply.error, SETTINGS_SENTENCES));
-          else onClose();
-        });
-      });
+      accountSignIn.begin("antigravity", target ?? null, () => setFailure(userMessage(null, SETTINGS_SENTENCES)));
       return;
     }
     starting.current = true;
@@ -727,7 +722,7 @@ function LocalSignInForm({
     setWaiting(true);
     setFailure(null);
     try {
-      if (isGoogleSignIn(signIn)) {
+      if (isGoogleSignIn(signIn) && !target) {
         // agy's own Google sign-in in a terminal tab (acpmux `harness login`), never `reauth`: the
         // Accounts list knows no "antigravity", so that answered "Something went wrong" every time.
         const reply = await store.runHarnesses({ action: "signIn", id: MAC_GOOGLE_SIGN_IN_HARNESS });

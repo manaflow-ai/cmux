@@ -1,22 +1,33 @@
-// Harness updates available (harnessUpdateList.ts): the model menus' update footer, every outdated
-// agent CLI on one row each (its mark, its name, Update), Update all in the heading once there are
-// two, and the reason under them. The reference (Leo 2026-11-12) listed Codex and OpenCode; it is
-// the same list for Claude Code and every other harness. David Beyer (Nov 20 call) found it messy:
-// the versions and Skip This Version show only while Option is held (useOptionHeld.ts), and a
-// failed row says so in its name's place, so no row carries more than its name and one action.
-// Lawrence (Nov 21): Update all is what most people do, so it is the footer's default button, in the
-// accent; a row's Update is a quiet secondary unless it is the only row. The reason ("New models
-// often need the latest version.") is the heading's tooltip, not a line of its own.
-// a1315 (Lawrence: "drastically simplify all parts of the UI"): one outdated agent is one row, no
-// heading; with more, each row's Update shows on the row's hover or focus (data-reveal) beside Update
-// all; a failed row is one red line, its mark's space left empty, its Try Again on hover.
-import type { ComponentProps, KeyboardEvent, Ref } from "react";
+// Harness updates available (harnessUpdateList.ts): the model menus' update footer. One outdated
+// agent renders a single row with its primary Update button and dismiss X. Two or more collapse
+// into one 36 px Compact Strip matching the account footer above (stacked marks, count + chevron,
+// flush-right primary Update all); clicking the strip or holding Option expands the per-agent
+// rows inline with quiet Update and X actions (Lucas 2026-12-15, Lab Studio compact-strip).
+import { type ComponentProps, type KeyboardEvent, type Ref, useState } from "react";
+import { Button } from "../../ui/Button";
 import { AgentMark } from "../shared/AgentMark";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { useT } from "./i18n";
 import { useOptionHeld } from "./useOptionHeld";
 import type { HarnessUpdateRow, HarnessUpdates } from "./harnessUpdateList";
 import "./harnessUpdates.css";
+
+const ChevronRightIcon = () => (
+  <svg
+    className="acpmux-harness-updates-chev"
+    viewBox="0 0 12 12"
+    width="12"
+    height="12"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.35"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M4.5 2.5 8 6 4.5 9.5" />
+  </svg>
+);
 
 export function HarnessUpdateButton({
   row,
@@ -39,7 +50,7 @@ export function HarnessUpdateButton({
       aria-label={showAgent ? `${t("harness.update")} ${row.agent}` : undefined}
       onClick={() => {
         row.update();
-        if (row.skip) onOwnUpdate?.();
+        if (row.own) onOwnUpdate?.();
       }}
     >
       {row.phase === "updating" ? (
@@ -53,6 +64,33 @@ export function HarnessUpdateButton({
         t("harness.update")
       )}
     </button>
+  );
+}
+
+export function HarnessUpdateDismissButton({
+  harness,
+  disabled = false,
+  onDismiss,
+}: {
+  harness?: string;
+  disabled?: boolean;
+  onDismiss: () => void;
+}) {
+  const t = useT();
+  return (
+    <Button
+      bare
+      type="button"
+      className="acpmux-harness-update-dismiss"
+      data-harness-update-dismiss={harness ?? ""}
+      aria-label={t("harness.skipVersion")}
+      disabled={disabled}
+      onClick={onDismiss}
+    >
+      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+        <path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+      </svg>
+    </Button>
   );
 }
 
@@ -74,65 +112,117 @@ export function HarnessUpdatesSection({
   const title = t("harness.updatesAvailable");
   const all = updates.rows.length > 1;
   const detailed = useOptionHeld();
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
+  const failedCount = updates.rows.filter((row) => row.phase === "failed").length;
+  const hasActivePhase = updates.rows.some((row) => row.phase === "updating" || row.phase === "failed");
+  const expanded = all ? (detailed ? true : (userExpanded ?? hasActivePhase)) : true;
+  const summary =
+    failedCount > 0
+      ? t("harness.updatesFailedCount", { n: failedCount })
+      : t("harness.updatesCount", { n: updates.rows.length });
+
   return (
-    <section className="acpmux-harness-updates" aria-label={title} data-harness-updates={updates.rows.length}>
+    <section
+      className="acpmux-harness-updates"
+      aria-label={title}
+      data-harness-updates={updates.rows.length}
+      data-expanded={expanded ? "" : undefined}
+    >
       {all && (
         <div className="acpmux-harness-updates-head">
           {/* tooltip-allow: Lawrence 2026-11-21 put the reason in the heading's tooltip, not a line of its own. */}
-          <span className="acpmux-harness-updates-title" title={t("harness.updatesHint")}>
-            {title}
-          </span>
-          <button
-            ref={firstAction}
-            onKeyDown={onFirstKeyDown}
+          <Button
+            bare
             type="button"
-            className="acpmux-harness-updates-all"
-            data-default=""
-            disabled={updates.rows.every((row) => row.phase === "updating")}
+            className="acpmux-harness-updates-toggle"
+            aria-expanded={expanded}
+            title={t("harness.updatesHint")}
+            onKeyDown={onFirstKeyDown}
             onClick={() => {
-              updates.updateAll();
-              if (updates.rows.some((row) => row.skip)) onOwnUpdate?.();
+              if (detailed) return;
+              setUserExpanded(!expanded);
             }}
           >
-            {t("harness.updateAll")}
-          </button>
+            <span className="acpmux-harness-updates-marks" aria-hidden="true">
+              {updates.rows.slice(0, 3).map((row) => (
+                <AgentMark key={row.harness} agent={row.harness} size={14} />
+              ))}
+            </span>
+            <span className="acpmux-harness-updates-title" data-failed={failedCount > 0 ? "" : undefined}>
+              {summary}
+            </span>
+            <ChevronRightIcon />
+          </Button>
+          <span className="acpmux-harness-updates-bar-actions">
+            <button
+              ref={firstAction}
+              onKeyDown={onFirstKeyDown}
+              type="button"
+              className="acpmux-harness-updates-all"
+              data-default=""
+              disabled={updates.rows.every((row) => row.phase === "updating")}
+              onClick={() => {
+                if (userExpanded === false) setUserExpanded(null);
+                updates.updateAll();
+                if (updates.rows.some((row) => row.own)) onOwnUpdate?.();
+              }}
+            >
+              {t("harness.updateAll")}
+            </button>
+          </span>
         </div>
       )}
-      <ul className="acpmux-harness-updates-list">
-        {updates.rows.map((row, index) => (
-          <li
-            key={row.harness}
-            className="acpmux-harness-update"
-            data-harness-update={row.harness}
-            data-phase={row.phase}
-          >
-            {/* A failed row is its red line alone: the mark's space stays, empty, so names stay aligned. */}
-            <AgentMark agent={row.phase === "failed" ? "" : row.harness} size={16} reserve />
-            {/* The versions go under the name, so holding Option never cuts the name short. */}
-            <span className="acpmux-harness-update-label">
-              <span className="acpmux-harness-update-name">
-                {row.phase === "failed" ? t("harness.updateFailedShort", { agent: row.agent }) : row.agent}
-              </span>
-              {detailed && row.phase !== "failed" && (
-                <span className="acpmux-harness-update-versions">
-                  {t("harness.versionChange", { version: row.version, latest: row.latest })}
+      {expanded && (
+        <ul className="acpmux-harness-updates-list" data-drawer={all ? "" : undefined}>
+          {updates.rows.map((row, index) => (
+            <li
+              key={row.harness}
+              className="acpmux-harness-update"
+              data-harness-update={row.harness}
+              data-phase={row.phase}
+            >
+              {/* A failed row is its red line alone: the mark's space stays, empty, so names stay aligned. */}
+              <AgentMark agent={row.phase === "failed" ? "" : row.harness} size={16} reserve />
+              {/* The versions go under the name, so holding Option never cuts the name short. */}
+              <span className="acpmux-harness-update-label">
+                <span className="acpmux-harness-update-name">
+                  {row.phase === "failed" ? t("harness.updateFailedShort", { agent: row.agent }) : row.agent}
                 </span>
-              )}
-            </span>
-            {detailed && row.skip && (
-              <button type="button" className="acpmux-harness-update-skip" onClick={row.skip}>
-                {t("harness.skipVersion")}
-              </button>
-            )}
-            <HarnessUpdateButton
-              {...(!all && index === 0 ? { ref: firstAction, onKeyDown: onFirstKeyDown } : {})}
-              {...(!all ? { "data-default": "" } : row.phase === "updating" ? {} : { "data-reveal": "" })}
-              row={row}
-              onOwnUpdate={onOwnUpdate}
-            />
-          </li>
-        ))}
-      </ul>
+                {detailed && row.phase !== "failed" && (
+                  <span className="acpmux-harness-update-versions">
+                    {t("harness.versionChange", { version: row.version, latest: row.latest })}
+                  </span>
+                )}
+              </span>
+              <span className="acpmux-harness-update-actions">
+                <HarnessUpdateButton
+                  {...(!all && index === 0 ? { ref: firstAction, onKeyDown: onFirstKeyDown } : {})}
+                  {...(!all ? { "data-default": "" } : {})}
+                  row={row}
+                  onOwnUpdate={onOwnUpdate}
+                />
+                {detailed && row.skip && (
+                  <button
+                    type="button"
+                    className="acpmux-harness-update-skip"
+                    disabled={row.phase === "updating"}
+                    onClick={row.skip}
+                  >
+                    {t("harness.skipVersion")}
+                  </button>
+                )}
+                {!detailed && row.skip && (
+                  <HarnessUpdateDismissButton
+                    harness={row.harness}
+                    disabled={row.phase === "updating"}
+                    onDismiss={row.skip}
+                  />
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

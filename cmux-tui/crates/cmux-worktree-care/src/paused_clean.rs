@@ -198,6 +198,15 @@ fn build_output_candidates(root: &Path, walk: &mut Walk) -> (Vec<String>, u64) {
     (found, other_bytes)
 }
 
+/// A cache removes its direct children by age alone. Keep that rule away
+/// from both the checkout and any directory that owns the checkout.
+pub(super) fn separate_cache(root: &Path, cache: &Path) -> bool {
+    let (Ok(root), Ok(cache)) = (root.canonicalize(), cache.canonicalize()) else {
+        return false;
+    };
+    !cache.starts_with(&root) && !root.starts_with(&cache)
+}
+
 /// The plan for the checkout at `root` and `options.cache_roots`. Blocking; reads only.
 pub fn plan(root: &Path, options: &Options) -> Plan {
     let started = Instant::now();
@@ -248,6 +257,9 @@ pub fn plan(root: &Path, options: &Options) -> Plan {
         let Ok(rd) = std::fs::read_dir(cache) else { continue };
         let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
         entries.sort();
+        if !separate_cache(root, cache) {
+            continue;
+        }
         for entry in entries {
             if std::fs::symlink_metadata(&entry).map_or(true, |m| m.file_type().is_symlink()) {
                 continue;
