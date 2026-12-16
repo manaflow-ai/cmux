@@ -175,8 +175,9 @@ enum MacTurnFold {
         let total = Int((ms / 1000).rounded(.down))
         // The phone's locale's narrow units: "1h 39m 25s" in English, as the Mac writes it; built
         // by hand it read "Gearbeitet: 1m" in German and a Latin "1m" beside "١ د ٠ ث" in Arabic.
-        return Duration.seconds(max(0, total)).formatted(
-            .units(allowed: [.hours, .minutes, .seconds], width: .narrow, zeroValueUnits: total > 0 ? .hide : .show(length: 1)))
+        // Under a second is "0s" (its seconds alone: showing zero units would print "0h 0m 0s").
+        guard total > 0 else { return Duration.seconds(0).formatted(.units(allowed: [.seconds], width: .narrow, zeroValueUnits: .show(length: 1))) }
+        return Duration.seconds(total).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow))
     }
 
     /// The turn's time, from its prompt to its result (`turnClock`); nil when either is unknown.
