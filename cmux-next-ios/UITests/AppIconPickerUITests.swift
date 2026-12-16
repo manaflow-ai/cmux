@@ -65,9 +65,7 @@ final class AppIconPickerUITests: XCTestCase {
                 app.activate()
                 pause(1)
                 pick(app, name)
-                XCUIDevice.shared.press(.home)
-                pause(2)
-                shot(nil, "\(look.lowercased())-home-\(name)")
+                homeShot("\(look.lowercased())-home-\(name)")
             }
         }
         setHomeScreenLook("Default")
@@ -125,9 +123,7 @@ final class AppIconPickerUITests: XCTestCase {
             XCTAssertTrue(tile(app, name).isSelected, "\(appearance): \(name) is not chosen")
             shot(app, "\(appearance)-picked-\(name)")
             // The Home Screen with the icon iOS now shows.
-            XCUIDevice.shared.press(.home)
-            pause(2)
-            shot(nil, "\(appearance)-home-\(name)")
+            homeShot("\(appearance)-home-\(name)")
             app.activate()
             pause(1)
         }
@@ -164,6 +160,27 @@ final class AppIconPickerUITests: XCTestCase {
         app.launch()
         app.passFirstRunSetup()
         return app
+    }
+
+    /// The Home Screen page that holds cmux, whole and the icon alone (`<name>-icon`). SpringBoard
+    /// redraws a changed icon late, so the shot waits for it.
+    @MainActor private func homeShot(_ name: String) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        pause(1)
+        let icon = springboard.icons["cmux"]
+        for _ in 0..<4 where !(icon.exists && icon.isHittable) {
+            springboard.swipeLeft()
+            pause(1)
+        }
+        pause(3)
+        shot(nil, name)
+        if icon.exists && icon.isHittable {
+            let attachment = XCTAttachment(screenshot: icon.screenshot())
+            attachment.name = "appicon-\(name)-icon"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 
     /// The app's screen, or the whole screen (Home Screen, alerts) when `app` is nil.
