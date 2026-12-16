@@ -35,6 +35,8 @@ struct InlineTaskComposer: View {
     @Binding var expanded: Bool
 
     @FocusState private var focused: Bool
+    /// Settings > Composer > New tasks start (`SettingsStore.newTaskLaunch`).
+    @AppStorage(SettingsStore.newTaskLaunchKey) private var launchPreference = TaskLaunch.chat.rawValue
     @State private var phase: InlineComposerAgents = .idle
     @State private var sending = false
     /// Why the last start didn't go, under the draft; cleared by an edit.
@@ -314,6 +316,7 @@ struct InlineTaskComposer: View {
         HStack(spacing: 2) {
             attachMenu
             agentMenu
+            effortMenu
             Spacer(minLength: 0)
             sendButton
         }
@@ -503,6 +506,56 @@ struct InlineTaskComposer: View {
         .accessibilityIdentifier("workspaces.inlineComposer.agent")
     }
 
+    /// The effort the task runs at, right of the model (Aziz, 2026-12-15: "just have effort and make
+    /// it next to the model, nothing else"): its level in a quieter ink than the model, no capsule
+    /// and no arrow, as the model chip; a tap lists the model's levels. A model with no levels
+    /// (Haiku) has none, and the row closes up.
+    @ViewBuilder private var effortMenu: some View {
+        if let harness = shownHarness {
+            let efforts = harness.efforts(model: shownModelID)
+            if !efforts.isEmpty, let current = shownEffort {
+                let defaultLevel = harness.defaultEffort(model: shownModelID)
+                let title = efforts.first { $0.id == current }?.name ?? AgentSettingChoice.name(for: current)
+                Menu {
+                    Picker("Effort", selection: Binding(get: { current }, set: { setEffort($0, harness) })) {
+                        ForEach(efforts) { level in
+                            // The model's own level says so.
+                            Text(level.id == defaultLevel ? "\(level.name) (Default)" : level.name).tag(level.id)
+                        }
+                    }
+                } label: {
+                    Text(title)
+                        .lineLimit(1)
+                        .font(theme.type.chip)
+                        .foregroundStyle(theme.colors.label3)
+                        .padding(.horizontal, 4)
+                        .frame(minHeight: Self.target)
+                        .contentShape(.rect)
+                }
+                .menuOrder(.fixed)
+                .disabled(sending)
+                .accessibilityLabel("Effort, \(title)")
+                .accessibilityIdentifier("workspaces.inlineComposer.effort")
+            }
+        }
+    }
+
+    /// The effort the task runs at: the one picked, else the person's last for the model, else the
+    /// model's default (``WorkspaceCreator/settled(_:harness:catalog:)``, what Send starts).
+    private var shownEffort: String? {
+        guard let catalog, let harness = shownHarness else { return nil }
+        let pick = draft.picks.first.flatMap { $0.harness == harness.id ? $0 : nil } ?? TaskAgentPick(harness: harness.id)
+        return creator.settled(pick, harness: harness, catalog: catalog).effort
+    }
+
+    private func setEffort(_ level: String, _ harness: AgentHarnessChoice) {
+        var pick = draft.picks.first.flatMap { $0.harness == harness.id ? $0 : nil }
+            ?? TaskAgentPick(harness: harness.id, name: harness.name, family: harness.family)
+        pick.model = pick.model ?? shownModelID
+        pick.effort = level
+        creator.taskDraft.picks = [pick]
+    }
+
     /// One agent in the model menu: a submenu of its models, the agent's name over the model it
     /// runs now; an agent that lists no models is one row.
     @ViewBuilder private func harnessMenuItem(_ harness: AgentHarnessChoice) -> some View {
@@ -652,9 +705,10 @@ struct InlineTaskComposer: View {
             return
         }
         var task = creator.taskDraft
-        // The bar starts an agent chat, always (Aziz, 2026-12-12: "for launching GUI agent sessions,
-        // not terminal sessions"), whatever New Task's last launch was.
-        task.launch = .chat
+        // The bar starts an agent chat (Aziz, 2026-12-12: "for launching GUI agent sessions, not
+        // terminal sessions"), or a terminal when Settings > Composer > New tasks start says so
+        // (Aziz, 2026-12-15), whatever New Task's last launch was.
+        task.launch = TaskLaunch(rawValue: launchPreference) ?? .chat
         if task.picks.isEmpty, let harness = Self.defaultHarness(catalog) {
             task.picks = [TaskAgentPick(harness: harness.id, name: harness.name, family: harness.family)]
         }

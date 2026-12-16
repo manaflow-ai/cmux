@@ -66,6 +66,19 @@ import Testing
         #expect(creator.taskBlocker(TaskDraft(prompt: "go", directory: "~")) == nil)
     }
 
+    /// Settings > Composer > New tasks start: an agent chat by default, kept across launches under
+    /// the key the Workspaces composer reads.
+    @Test func newTasksStartAnAgentChatUnlessSettingsSayTerminal() throws {
+        let suite = "newTaskLaunch.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        #expect(settings.newTaskLaunch == .chat)
+        settings.newTaskLaunch = .terminal
+        #expect(defaults.string(forKey: SettingsStore.newTaskLaunchKey) == "terminal")
+        #expect(SettingsStore(defaults: defaults).newTaskLaunch == .terminal)
+    }
+
     /// Browse Folders… from the composer's folder chip: a folder the Mac has no workspace in is
     /// the task's folder; another Mac drops it (a folder is one Mac's), back to that Mac's default.
     @Test func aBrowsedFolderIsTheTasksUntilAnotherMacIsChosen() {

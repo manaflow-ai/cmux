@@ -251,6 +251,60 @@ final class InlineTaskComposerUITests: XCTestCase {
         }
     }
 
+    /// The effort sits right of the model, its level alone ("High"); a tap lists the model's levels
+    /// and the pick shows at once. Codex's model has its own levels.
+    @MainActor
+    func testEffortSitsBesideTheModelAndChangesTheLevel() {
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            let app = launch()
+            XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30))
+            tapCapsule(app)
+            let model = app.buttons.matching(identifier: "workspaces.inlineComposer.agent").firstMatch
+            let effort = app.buttons.matching(identifier: "workspaces.inlineComposer.effort").firstMatch
+            XCTAssertTrue(effort.waitForExistence(timeout: 10), "the effort chip\n\(app.debugDescription)")
+            XCTAssertTrue(waitFor(effort, label: "Effort, High"), "Opus 5.5's default level: \(effort.label)")
+            XCTAssertGreaterThan(effort.frame.minX, model.frame.maxX - 1, "right of the model, not over it")
+            settle()
+            shoot(app, "\(mode)-22-effort-chip")
+            effort.tap()
+            let max = app.buttons["Max"].firstMatch
+            XCTAssertTrue(max.waitForExistence(timeout: 5), "the model's levels\n\(app.debugDescription)")
+            settle()
+            shoot(app, "\(mode)-23-effort-menu")
+            max.tap()
+            XCTAssertTrue(waitFor(effort, label: "Effort, Max"), "the picked level: \(effort.label)")
+            XCTAssertTrue(waitFor(model, label: "Model, Opus 5.5"), "the model stays: \(model.label)")
+            settle()
+            shoot(app, "\(mode)-24-effort-picked")
+            app.terminate()
+        }
+    }
+
+    /// Settings > Composer offers what the Workspaces composer starts: Agent chat by default.
+    @MainActor
+    func testSettingsComposerOffersTheNewTaskLaunch() {
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            XCUIDevice.shared.orientation = .portrait
+            let app = XCUIApplication()
+            app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+            app.launchArguments += ["-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", "composer",
+                                    "-cmux-mobile-no-restore", "-cmuxMobile.settings.newTaskLaunch", "chat"]
+            app.launch()
+            app.passFirstRunSetup()
+            let row = app.descendants(matching: .any).matching(identifier: "settings.composer.newTaskLaunch").firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 20), "New tasks start\n\(app.debugDescription)")
+            XCTAssertTrue(app.staticTexts["Agent chat"].firstMatch.exists || row.label.contains("Agent chat") || (row.value as? String) == "Agent chat",
+                          "Agent chat by default: \(row.label) \(String(describing: row.value))")
+            settle()
+            shoot(app, "\(mode)-25-settings-new-task-launch")
+            app.terminate()
+        }
+    }
+
     /// The folder chip lists the Mac's recent folders and Browse Folders…, which opens the Mac's
     /// folders with one button, Use This Folder: the folder on screen becomes the task's, and the
     /// composer is still open with the draft when the browser closes.

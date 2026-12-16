@@ -235,6 +235,11 @@ public final class SettingsStore {
     /// Read by the agent composer: Steer sends a message typed while the
     /// agent works as acpmux `steer`, Queue sends it after the turn.
     public var followUp: FollowUpBehavior { didSet { save(followUp.rawValue, "followUp") } }
+    /// What the Workspaces list's composer starts: an agent chat (the default; Aziz, 2026-12-15:
+    /// "the composer should be for GUI specifically") or the agent's CLI in a terminal. Read by
+    /// `InlineTaskComposer` through the same key (`newTaskLaunchKey`).
+    public var newTaskLaunch: TaskLaunch { didSet { save(newTaskLaunch.rawValue, "newTaskLaunch") } }
+    public static let newTaskLaunchKey = "cmuxMobile.settings.newTaskLaunch"
     /// Read by code cards, edit previews and the diff viewer.
     public var wrapCode: Bool { didSet { save(wrapCode, "wrapCode") } }
     /// Read by the terminal key bar.
@@ -298,6 +303,7 @@ public final class SettingsStore {
         terminalFontSize = defaults.object(forKey: "cmuxMobile.settings.terminalFontSize") as? Int ?? Self.defaultTerminalFontSize
         dismissKeyboardAfterSend = bool("dismissKeyboardAfterSend", true)
         followUp = string("followUp").flatMap(FollowUpBehavior.init(rawValue:)) ?? .queue
+        newTaskLaunch = string("newTaskLaunch").flatMap(TaskLaunch.init(rawValue:)) ?? .chat
         wrapCode = bool("wrapCode", false)
         keyClicks = bool("keyClicks", true)
         // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string
