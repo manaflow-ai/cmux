@@ -311,6 +311,22 @@ def missing_assets(existing, wanted):
     return wanted.keys() - existing.keys()
 
 
+def retain_homebrew_receipt(env, receipt):
+    # Only this step's positive output authorizes upload, even if a stale
+    # destination cannot be removed or the runner cannot record the output.
+    target = Path(env["HOMEBREW_RECEIPT"])
+    try:
+        target.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            staged = Path(tmp) / target.name
+            staged.write_text(json.dumps(receipt))
+            staged.replace(target)
+        with open(env["GITHUB_OUTPUT"], "a") as output:
+            print("homebrew_ready=true", file=output)
+    except OSError as exc:
+        print(f"::warning::Release published but Homebrew receipt unavailable: {exc}", file=sys.stderr)
+
+
 def run(env, c, client, write, read=get):
     dispatch(env, c)
     started, start = time.time(), time.monotonic()
@@ -370,7 +386,7 @@ def run(env, c, client, write, read=get):
         if env.get("HOMEBREW_RECEIPT"):
             receipt = dict(mode="publish", run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
                            id=rid, tag=c["tag"], source=c["source"], assets=assets)
-            Path(env["HOMEBREW_RECEIPT"]).write_text(json.dumps(receipt))
+            retain_homebrew_receipt(env, receipt)
         return times
 
 

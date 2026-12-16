@@ -167,10 +167,14 @@ class Handoff(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             receipt = Path(tmp) / "homebrew.json"
-            self.env.update(HOMEBREW_RECEIPT=str(receipt), GITHUB_RUN_ID="91", GITHUB_RUN_ATTEMPT="2")
+            output = Path(tmp) / "output"
+            self.env.update(HOMEBREW_RECEIPT=str(receipt), GITHUB_OUTPUT=str(output),
+                            GITHUB_RUN_ID="91", GITHUB_RUN_ATTEMPT="2")
             self.promote(False)
             self.assertFalse(receipt.exists())
+            self.assertFalse(output.exists())
             self.promote()
+            self.assertEqual(output.read_text(), "homebrew_ready=true\n")
             self.assertTrue(receipt.exists(), "successful publication left no Homebrew handoff")
 
             import homebrew_publication as gate
@@ -424,7 +428,8 @@ class Handoff(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         receipt = Path(folder.name) / "homebrew.json"
-        self.env.update(HOMEBREW_RECEIPT=str(receipt), GITHUB_RUN_ID="91", GITHUB_RUN_ATTEMPT="1")
+        self.env.update(HOMEBREW_RECEIPT=str(receipt), GITHUB_OUTPUT=str(receipt.with_name("output")),
+                        GITHUB_RUN_ID="91", GITHUB_RUN_ATTEMPT="1")
         self.lanes(["arm64", "x86_64", "universal"])
         dmg = p.DMGS["x86_64"]
         original = self.files.pop(dmg)
@@ -497,7 +502,8 @@ class Handoff(unittest.TestCase):
         self.assertEqual(mint_step["with"]["permission-contents"], "write")
         self.assertEqual(mint_step["with"]["permission-actions"], "read")
         upload = job["steps"][-1]
-        self.assertEqual(upload["if"], "inputs.mode == 'publish'")
+        self.assertEqual(job["steps"][-2]["id"], "publication")
+        self.assertEqual(upload["if"], "inputs.mode == 'publish' && steps.publication.outputs.homebrew_ready == 'true'")
         self.assertEqual(upload["with"]["path"], job["steps"][-2]["env"]["HOMEBREW_RECEIPT"])
         self.assertEqual(job["steps"][-2]["env"]["GH_APP_TOKEN"], "${{ steps.publish-app-token.outputs.token }}")
         self.assertEqual(job["steps"][-2]["env"]["GH_TOKEN"], "${{ github.token }}")
