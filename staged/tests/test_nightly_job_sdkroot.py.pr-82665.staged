@@ -154,7 +154,7 @@ class Host:
         return env
 
 
-LEAVING_THE_SIGNER = {"sign-live-code-variant"}
+LEAVING_THE_SIGNER = {"sign-live-code-variant", "build-sign-notarize-nightly", "generate-nightly-deltas", "nightly-next-pkg", "recover-nightly-next-notarization"}
 
 
 class NightlyJobSdkroot(unittest.TestCase):
@@ -179,9 +179,9 @@ class NightlyJobSdkroot(unittest.TestCase):
         # may leave the set; one that still selects an Xcode is still walked above.
         self.assertEqual(sorted(set(compiling_jobs()) - LEAVING_THE_SIGNER), sorted([
             "refresh-compilation-cache", "refresh-test-compilation-cache", "build-nightly-ghostty-cli-helper",
-            "build-nightly-app", "build-sign-notarize-nightly", "verify-signed-nightly",
-            "verify-final-dmg-nightly", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
-            "visual-gate-nightly", "build-nightly-deltas", "generate-nightly-deltas", "nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild", "nightly-next-deltas", "nightly-next-deltas-prebuild", "nightly-next-pkg",
+            "build-nightly-app", "verify-signed-nightly",
+            "verify-final-dmg-nightly", "verify-recovered-nightly-next",
+            "visual-gate-nightly", "build-nightly-deltas", "nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild", "nightly-next-deltas-prebuild",
             "build-live-code-variant", "prepare-live-code-variant", "nightly-next-build",
         ]))
 
