@@ -12,6 +12,7 @@ GATEWAY_CLIENTS is the thin-client set. Every one uses the packed controller slo
 from __future__ import annotations
 
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -89,8 +90,6 @@ GATEWAY_CLIENTS = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
     "cmux-next.yml#release-compile-fleet",
-    # Submits the stable perf budgets measurement to an M4 Pro and waits (#73290 moved it here from mac-gui).
-    "stable-next.yml#perf-budgets-fleet",
 })
 
 # Control-plane jobs run repository-local checks or redispatch queued gates on a
@@ -521,6 +520,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         # The shared reporter still displays its speed row. Skipped is distinct from a measured pass.
         self.assertIn("perf-budgets=skipped", jobs["report"]["steps"][-1]["env"]["RESULTS"])
         lanes = {job_id: job for job_id, job in jobs.items() if (job.get("env") or {}).get("LANE")}
+        self.assertCountEqual(lanes, [f"slack-{gate}" for gate in gates])
         for job_id, job in lanes.items():
             lane = job["env"]["LANE"]
             with self.subTest(job=job_id):
