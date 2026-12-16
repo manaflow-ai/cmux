@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49708835634",
+  "recorded_at": "2026-12-16T03:33:05Z",
+  "reason": "cmux-tui d26162267944 changes the image's cmux-tui (pinned 48c01079b134)",
+  "dry_run": false,
+  "cmux_tui": "d261622679441c01c775cf0283568b24ad56c5c7",
+  "fixes": [
+    {
+      "sha": "d261622679441c01c775cf0283568b24ad56c5c7",
+      "mergedAt": "2026-12-16T03:00:39Z",
+      "subject": "acpmux: only the probe ends a capacity outage; host slots bound background resends (#84979)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T03:33:05Z",
+    "snapshot_id": "sh-985b33ac50044b7e9c02d5bb8ac99bee",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49708835634): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8eb19d9fa5bc4acf590f7d67afe73a1a6f0fd73c",
+    "image": "cloud-native-auto-d2616226-49708835634-1",
+    "revision": "ci-49708835634-1",
+    "at": "2026-12-16T03:33:05Z"
+  },
+  "rolled_back": false
+}
