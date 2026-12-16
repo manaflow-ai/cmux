@@ -95,6 +95,7 @@ fn reconcile_antigravity_subagents_keeps_child_live_across_parent_turn_end_and_s
     .unwrap();
     meta.family = Some("antigravity".to_owned());
     let session = hub.make_session(meta);
+    hub.save_meta(&session);
 
     // Spawn child via `invoke_subagent` with `conversationId`.
     let mut spawn_start = json!({
