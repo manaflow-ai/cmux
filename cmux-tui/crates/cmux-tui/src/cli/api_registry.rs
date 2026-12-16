@@ -12,7 +12,7 @@ const USAGE: &str = "usage: cmux api list|llms [--json]\n       cmux api describ
 
 /// Handles `cmux api ...` before the resource command parser sees the words.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (global, words) = super::parse_globals(args).ok()?;
+    let (global, words) = super::super::parse_globals(args).ok()?;
     let [scope, rest @ ..] = words.as_slice() else { return None };
     if scope != "api" {
         return None;
@@ -21,7 +21,9 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         print!("{USAGE}");
         return Some(0);
     }
-    let (verb, tail) = rest.split_first().expect("checked above");
+    let Some((verb, tail)) = rest.split_first() else {
+        return Some(2);
+    };
     let request = match verb.as_str() {
         "list" if tail.is_empty() => WorkspaceRequest::ApiList {},
         "llms" if tail.is_empty() => WorkspaceRequest::ApiLlms {},
