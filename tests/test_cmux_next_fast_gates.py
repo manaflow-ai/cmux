@@ -2306,6 +2306,10 @@ FAKE_BUN = textwrap.dedent("""\
     if [ "$2" = check:bundle-matrix ] && [ -n "$BUNDLE_LOG" ]; then
         printf '%s\\n' "$*" >> "$BUNDLE_LOG"
     fi
+    if [ -f "slow/$2" ]; then  # past WEBVIEWS_CHECK_TIMEOUT_SECONDS: every run, or the first with SLOW_ONCE set
+        if [ -z "$SLOW_ONCE" ]; then sleep 30
+        elif [ ! -e "$SLOW_ONCE/$2" ]; then mkdir -p "$SLOW_ONCE"; : > "$SLOW_ONCE/$2"; sleep 30; fi
+    fi
     f="findings/$2"
     [ -s "$f" ] || { echo "$2: ok"; exit 0; }
     echo "$2: found"; cat "$f"; exit 1
@@ -2657,9 +2661,9 @@ class WebviewsChecksGate(unittest.TestCase):
             files[f"webviews/findings/{check}"] = by_check.get(check, "")
         return commit(self.repo, files, message)
 
-    def gate(self, base: str) -> subprocess.CompletedProcess:
+    def gate(self, base: str, **extra: str) -> subprocess.CompletedProcess:
         env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "CMUX_HEAVY_POOL_DIR": str(self.tmp / "pool"),
-               "BUNDLE_LOG": str(self.tmp / "bundle.log")}
+               "BUNDLE_LOG": str(self.tmp / "bundle.log"), **extra}
         return subprocess.run([sys.executable, str(WEBVIEWS_CHECKS), "--base", base, "--repo", str(self.repo)],
                               capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
 
@@ -2687,6 +2691,24 @@ class WebviewsChecksGate(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("title=webviews typecheck (infra)::", result.stdout)
         self.assertIn("not a finding of this change", result.stdout)
+        self.assertNotIn("adds, over the base", result.stdout)
+
+    def test_a_check_stopped_at_its_timeout_on_the_merge_runs_again_alone_and_is_not_a_finding(self):
+        # cmux#85492's land gates, 2026-12-16: check:stable-ref-reads, then check:ui-review, ran past 300 s side by
+        # side on the merge while the base ran each alone and passed; the timeout line was charged as "adds".
+        base = self.findings({}, "base, green")
+        commit(self.repo, {"webviews/slow/check:ui-review": "slow once\n"}, "the merge, slow once")
+        result = self.gate(base, WEBVIEWS_CHECK_TIMEOUT_SECONDS="2", SLOW_ONCE=str(self.tmp / "slow-once"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("check:ui-review timed out in", result.stdout)
+        self.assertNotIn("adds, over the base", result.stdout)
+
+    def test_a_check_stopped_at_its_timeout_twice_is_an_infra_red_not_a_finding(self):
+        base = self.findings({}, "base, green")
+        commit(self.repo, {"webviews/slow/check:ui-review": "slow every time\n"}, "the merge, always slow")
+        result = self.gate(base, WEBVIEWS_CHECK_TIMEOUT_SECONDS="2")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("title=webviews check:ui-review (infra)::", result.stdout)
         self.assertNotIn("adds, over the base", result.stdout)
 
     def test_a_check_the_pull_request_breaks_fails(self):

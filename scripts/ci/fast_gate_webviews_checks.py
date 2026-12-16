@@ -344,16 +344,31 @@ def run_check(webviews: Path, check: str, fixit: bool = False) -> tuple[int, str
         return run_check_now(webviews, check, fixit)
 
 
+def timed_out(check: str, code: int, output: str) -> bool:
+    """Whether run_bounded() stopped CHECK at its timeout (exit 124 and its own line), not the check's own red."""
+    return code == 124 and f"webviews {check} timed out after " in (output or "")
+
+
 def crash_retried(webviews: Path, check: str, code: int, output: str, fixit: bool = False) -> tuple[int, str, bool]:
-    """A red that is a killed tool (web_lint_prepush.tool_crashed()) runs once more, after the side-by-side checks
-    are done; (exit, output, still killed)."""
+    """A red that is a killed tool (web_lint_prepush.tool_crashed()) or a check run_bounded() stopped at its timeout
+    runs once more, after the side-by-side checks are done; (exit, output, still killed).
+
+    A timeout is the runner's load, not a finding: cmux#85492's land gates (2026-12-16, jobs 22b3f9fc, b286b98b,
+    eb3d2d85) ran check:stable-ref-reads and then check:ui-review six side by side under nice, past 300 s, while the
+    base ran each alone and passed; the timeout line was charged as "adds, over the base" to a pull request that
+    changes no webviews file. Its second run has the cores the others held; stopped again, it is an infra red."""
     lint = lint_module()
-    if code == 0 or not lint.tool_crashed(output):
+
+    def stopped(code: int, output: str) -> bool:
+        return code != 0 and (lint.tool_crashed(output) or timed_out(check, code, output))
+
+    if not stopped(code, output):
         return code, output, False
-    print(f"::warning title=webviews {check} (crashed)::{check} was killed in {webviews.parent}; it runs again",
+    how = "timed out" if timed_out(check, code, output) else "was killed"
+    print(f"::warning title=webviews {check} (crashed)::{check} {how} in {webviews.parent}; it runs again",
           flush=True)
     code, output = run_check(webviews, check, fixit)
-    return code, output, code != 0 and lint.tool_crashed(output)
+    return code, output, stopped(code, output)
 
 
 def run_check_now(webviews: Path, check: str, fixit: bool = False) -> tuple[int, str]:
