@@ -469,10 +469,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         sample.contentHeight = scrollView.contentSize.height
         let displacement = surface.frame.minY - CGFloat(presentedTop - originRow) * cell.height
         sample.displaced = abs(displacement) > 0.5
-        sample.spareRows = max(0, (surfaceRows - Int(ceil(view.bounds.height / cell.height))) / 2)
+        sample.spareRows = frameSpareRows
         // Down to the document's end, by fewer rows than a frame holds beyond the page: rows parsed and not drawn yet.
         sample.displacedToEnd = displacement > 0.5 && displacement <= CGFloat(sample.spareRows) * cell.height
             && surface.frame.maxY >= scrollView.contentSize.height - 0.5
+        // UIKit's rubber band at the newest rows of a page that follows: the frame is at its rows and shows them
+        // down to its last, and the document ends fewer rows below it than a frame holds beyond the page.
+        sample.bandAtEnd = scroll.isFollowing && scrollView.isDecelerating && !scrollView.isTracking && !sample.displaced
+            && surface.frame.minY <= legibleTop + 0.5 && surface.frame.maxY < legibleBottom
+            && scrollView.contentSize.height - surface.frame.maxY <= CGFloat(sample.spareRows) * cell.height
         // The screen's own account of the frame, for the probe's logs (not on a frame-times-only run).
         if readRows {
             sample.note = String(format: "sb=%d/%d req=%d maxY=%.0f reach=%.1f inset=%.1f stack=%.1f glide=%@ await=%@ presents=%d place=%@",
@@ -3833,6 +3838,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// the page has been placed since.
     private var pageOutranFrame = false
 
+    /// The rows a frame holds beyond the page, on each side.
+    private var frameSpareRows: Int {
+        cell.height > 0 ? max(0, (surfaceRows - Int(ceil(view.bounds.height / cell.height))) / 2) : 0
+    }
+
     /// Where the frame on screen stands (content y): where its rows belong. Except while a
     /// finger or a deceleration has moved the page past them: the scroll indicator dragged moves
     /// it a hundred rows or more per display frame, the frame for a viewport comes a display
@@ -3850,7 +3860,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let legibleTop = offset + scrollView.contentInset.top
         let legibleBottom = offset + min(scrollView.bounds.height, bottomStack.frame.minY)
         let frame = top..<(top + surface.frame.height)
-        let rows = 0..<max(0, scrollView.contentSize.height)
+        var rows = 0..<max(0, scrollView.contentSize.height)
+        // Not over rows no frame has drawn: at the newest rows of a page that follows, UIKit's
+        // rubber band has the page past the last row drawn, and rows parsed since (fewer than a
+        // frame holds beyond the page) are in the document a display frame before their frame.
+        // The frame moved down over them took every row on screen down by them for that frame.
+        if scroll.isFollowing, frame.upperBound > max(0, legibleTop), frame.upperBound < rows.upperBound,
+           rows.upperBound - frame.upperBound <= CGFloat(frameSpareRows) * cell.height {
+            rows = 0..<frame.upperBound
+        }
         // By the measure the page is judged blank by (`legibleRowsBlank`): a row's height of background where a person reads.
         guard legibleBottom > legibleTop,
               TerminalBlankWatch.showsBlank(frame: frame, document: rows, legible: legibleTop..<legibleBottom, cellHeight: cell.height) else {

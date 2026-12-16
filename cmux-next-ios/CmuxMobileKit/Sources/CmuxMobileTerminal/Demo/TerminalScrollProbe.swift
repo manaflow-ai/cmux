@@ -81,6 +81,10 @@ public final class TerminalScrollProbe {
         /// under a finger at the newest rows, the page shows the rows drawn so far above the
         /// composer while the ones just parsed are drawn (what a following page waits for).
         public var displacedToEnd = false
+        /// UIKit's rubber band has a page that follows past the last row drawn, and rows parsed
+        /// since are in the document a display frame before they are drawn: the gap under the
+        /// last row is the band's, as it was the frame before the document had those rows.
+        public var bandAtEnd = false
 
         public init(phase: Phase, skip: Bool, offsetY: CGFloat, bottomY: CGFloat, cellHeight: CGFloat, presentedTop: Int,
                     surfaceMinY: CGFloat, legibleTop: CGFloat, legibleBottom: CGFloat, immutableBelow: Int, blank: Bool,
@@ -130,6 +134,8 @@ public final class TerminalScrollProbe {
         var pageRowsPerFrameMax = 0.0
         /// Frames whose frame stood off its rows' place.
         var displaced = 0
+        /// Frames of UIKit's rubber band at the newest rows with rows parsed and not drawn under it.
+        var bandAtEnd = 0
         /// CPU time of the whole process and of the main thread over the bucket's frames.
         var processCPU = 0.0
         var mainCPU = 0.0
@@ -478,7 +484,8 @@ public final class TerminalScrollProbe {
         if recentMoves.count > Self.recentFrames { recentMoves.removeFirst(recentMoves.count - Self.recentFrames) }
         let strayed = sample.displaced && !sample.displacedToEnd && (recentMoves.max() ?? 0) <= Double(sample.spareRows)
         if sample.displaced { bucket.displaced += 1 }
-        if sample.blank || strayed {
+        if sample.blank, sample.bandAtEnd { bucket.bandAtEnd += 1 }
+        if (sample.blank && !sample.bandAtEnd) || strayed {
             bucket.blank += 1
             if blankLog.count < 24 {
                 // Rows of background above the frame (+) or below it (-) inside the band a person reads.
@@ -642,6 +649,7 @@ public final class TerminalScrollProbe {
                 "topGapMaxPt": round1(bucket.topGapMaxPt),
                 "pageRowsPerFrameMax": round1(bucket.pageRowsPerFrameMax),
                 "displacedFrames": bucket.displaced,
+                "bandAtEndFrames": bucket.bandAtEnd,
                 "processCPUmsPerS": bucket.seconds > 0 ? round1(bucket.processCPU * 1000 / bucket.seconds) : 0,
                 "mainCPUmsPerS": bucket.seconds > 0 ? round1(bucket.mainCPU * 1000 / bucket.seconds) : 0,
             ]
