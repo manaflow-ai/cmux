@@ -158,7 +158,11 @@ pub(super) async fn acquire_daemon_lock(
                     wait_for_lock_release(path.to_owned()).await;
                     continue;
                 }
-                if gives_up_at.is_some_and(|at| tokio::time::Instant::now() >= at) {
+                #[cfg(unix)]
+                let holds_socket = listener_handover::holds_received_unix();
+                #[cfg(not(unix))]
+                let holds_socket = false;
+                if gives_up(gives_up_at, tokio::time::Instant::now(), holds_socket) {
                     tracing::warn!("{error}; no hand-over in time: this take-over start gives up");
                     return Err(error);
                 }
@@ -205,6 +209,21 @@ pub(super) async fn acquire_daemon_lock(
             Err(error) => return Err(error),
         }
     }
+}
+
+/// Whether a take-over start waiting for the lock gives up now (`gives_up_at`: its bound, `None`
+/// for a unit's start, which never does). Never while it holds the main socket's listener the
+/// stopping holder handed it (`holds_socket`): that holder no longer accepts on it, so a start
+/// that gave up and exited took the socket's only listen queue with it, and once the holder
+/// ended nothing answered `acpmux.sock` (connects refused, chat create failed) until something
+/// started another daemon (cmux#85724). Such a start waits for the holder to exit, however long
+/// its stop takes on a loaded host; a hung one is still a wedge its own stall watch ends.
+fn gives_up(
+    gives_up_at: Option<tokio::time::Instant>,
+    now: tokio::time::Instant,
+    holds_socket: bool,
+) -> bool {
+    !holds_socket && gives_up_at.is_some_and(|at| now >= at)
 }
 
 /// Replaces the hung holder `pid` as the home's one standing waiter (`hung_holder::stand`): when
@@ -320,3 +339,23 @@ async fn take_over_holder(
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "take_over_launchd_job_tests.rs"]
 mod launchd_job_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod gives_up_tests {
+    use super::gives_up;
+    use std::time::Duration;
+
+    /// cmux#85724: a take-over start that holds the handed main-socket listener never gives up on
+    /// the wall clock; one that holds nothing still does at its bound, and a unit's never.
+    #[test]
+    fn a_start_holding_the_handed_socket_never_gives_up() {
+        let now = tokio::time::Instant::now();
+        let past = Some(now - Duration::from_secs(1));
+        let ahead = Some(now + Duration::from_secs(60));
+        assert!(gives_up(past, now, false), "past its bound with nothing handed: gives up");
+        assert!(!gives_up(ahead, now, false), "within its bound: waits");
+        assert!(!gives_up(None, now, false), "a unit's start never gives up");
+        assert!(!gives_up(past, now, true), "holding the handed socket: waits on");
+        assert!(!gives_up(past, now + Duration::from_secs(3600), true));
+    }
+}
