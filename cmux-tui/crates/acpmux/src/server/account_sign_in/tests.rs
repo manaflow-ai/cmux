@@ -632,7 +632,15 @@ printf '%s|%s|%s\n' "$HOME" "$GEMINI_HOME" "$*" >> "$TEST_LOG"
 case " $* " in
   *" --login "*)
     printf '%s\n' 'Open https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=s1'
-    read code
+    read code || exit 1
+    test "$3" = "--gemini-dir" && test "$4" = "$GEMINI_HOME" || exit 2
+    store="$4"
+    if [ "$code" = second ]; then
+        test -L "$HOME/.gemini" || exit 5
+        store="$HOME/.gemini"
+    fi
+    mkdir -p "$store/antigravity-cli" || exit 3
+    printf '{"id_token_email":"%s@example.com"}' "$code" > "$store/antigravity-cli/antigravity-oauth-token" || exit 4
     exit 0
     ;;
   *)
@@ -655,18 +663,23 @@ esac
     std::fs::create_dir_all(&first).unwrap();
     std::fs::create_dir_all(&second).unwrap();
 
+    // A profile can supply the store without a separate account-home argument.
+    let mut profile = cli.clone();
+    profile.env.insert("GEMINI_HOME".into(), first.display().to_string());
     let started_first = login::start_in_flow(
         &machine,
-        &cli,
+        &profile,
         Agent::Antigravity,
-        Some(&first),
+        None,
         None,
         login::Flow::Default,
     )
     .await
     .expect("first account sign-in started");
     assert!(started_first.needs_code);
-    assert!(cancel(&started_first.login_id));
+    let done = login::finish(&started_first.login_id, Some("first"), None).await.unwrap();
+    assert!(done.signed_in);
+    assert_eq!(done.store, first);
 
     let started_second = login::start_in_flow(
         &machine,
@@ -679,22 +692,17 @@ esac
     .await
     .expect("second account sign-in started");
     assert!(started_second.needs_code);
-    assert!(cancel(&started_second.login_id));
+    let done = login::finish(&started_second.login_id, Some("second"), None).await.unwrap();
+    assert!(done.signed_in);
+    assert_eq!(done.store, second);
 
     let lines = std::fs::read_to_string(&log).unwrap();
     assert!(lines.contains(&format!("{}|{}|", root.display(), first.display())), "{lines}");
-    assert!(lines.contains(&format!("{}|{}|", root.display(), second.display())), "{lines}");
+    let private = login::antigravity_home::private_home_of(&second);
+    assert!(lines.contains(&format!("{}|{}|", private.display(), second.display())), "{lines}");
 
     for store in [&first, &second] {
         assert!(lines.contains(&format!("--gemini-dir {}", store.display())), "{lines}");
-    }
-    for (home, email) in [(&first, "first@example.com"), (&second, "second@example.com")] {
-        std::fs::create_dir_all(home.join("antigravity-acp")).unwrap();
-        std::fs::write(
-            home.join("antigravity-acp/acp_token.json"),
-            format!(r#"{{"email":"{email}"}}"#),
-        )
-        .unwrap();
     }
     for (id, home, name) in
         [("antigravity-2", &first, "Antigravity 2"), ("antigravity-3", &second, "Antigravity 3")]
@@ -718,8 +726,8 @@ esac
     login::sign_out_in(&cli, Agent::Antigravity, Some(&first))
         .await
         .expect("first account signs out");
-    assert!(!first.join("antigravity-acp/acp_token.json").exists());
-    assert!(second.join("antigravity-acp/acp_token.json").exists());
+    assert!(!first.join("antigravity-cli/antigravity-oauth-token").exists());
+    assert!(second.join("antigravity-cli/antigravity-oauth-token").exists());
     let remaining =
         super::super::accounts::list(Some(&routes_dir), &state_dir, &routes::Bindings::default());
     let first_row = remaining.iter().find(|a| a["id"] == "antigravity-2").unwrap();

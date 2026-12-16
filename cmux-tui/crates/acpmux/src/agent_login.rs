@@ -418,7 +418,7 @@ impl Cli {
             email.contains('@').then(|| email.to_owned())
         };
         match agent {
-            Agent::Antigravity => antigravity_token_paths(self, &store)
+            Agent::Antigravity => antigravity_token_paths(&store)
                 .into_iter()
                 .find_map(|path| read(path, "id_token_email")),
             Agent::Gemini => read(store.join("google_accounts.json"), "active"),
@@ -1329,9 +1329,11 @@ pub async fn start_in_flow(
         Agent::OpenCode => &[],
     };
     let mut cmd = cli.command(args, &folder.0);
-    if agent == Agent::Antigravity && home.is_some() {
+    if agent == Agent::Antigravity && cli.var("GEMINI_HOME").is_some() {
         // agy itself ignores GEMINI_HOME. Use the same explicit directory at chat launch.
         cmd.arg("--gemini-dir").arg(&store);
+    }
+    if agent == Agent::Antigravity && home.is_some() {
         // agy keeps a Google sign-in in the person's keychain whatever `--gemini-dir` says: an
         // added account signs in from a private home, so its token lands in its own store
         // (antigravity_home.rs) and the default login's is never replaced.
@@ -1718,14 +1720,7 @@ pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result
             end(&id);
         }
         // Disconnect only OAuth. The machine-wide logout also clears a shared Gemini key.
-        let paths = match home {
-            Some(_) => vec![
-                store.join("antigravity-acp/acp_token.json"),
-                store.join("antigravity-cli/antigravity-oauth-token"),
-            ],
-            None => antigravity_token_paths(cli, &store),
-        };
-        for path in paths {
+        for path in antigravity_token_paths(&store) {
             if let Err(e) = crate::home_fs::remove_file(path)
                 && e.kind() != std::io::ErrorKind::NotFound
             {
