@@ -87,4 +87,48 @@ struct ChiefTitlebarHistoryTests {
             #expect(window.root.toolbarBand.historyButton(.back).isEnabled, "Back is disabled back on the Chief")
         }
     }
+
+    /// Leo: "Back didn't work" after clicking workspaces and the Chief in the sidebar. In the app the trail
+    /// logged every one of those clicks as `settle skipped: no location (target content, pane …)` and the daemon listed no
+    /// location step: a click's first settle can come before the window can name the focused pane's tab, and the settle
+    /// once it can carries the same focus (workspace, target, pane), which the trail's settle filter then dropped as
+    /// already seen. A step was never recorded. Here the observer gets that pair: a settle whose pane has no selected tab
+    /// yet, then the same settle once the tab is known; the second must reach the trail.
+    @Test func aSettleBeforeThePaneNamesItsTabDoesNotHideTheSettleOnceItDoes() async throws {
+        try await PasswordManagerRouteTests.withApp { services, connection in
+            let keyWindow = services.keyWindowSource
+            defer { services.keyWindowSource = keyWindow }
+            let (window, _) = try await HomeSplitKeysTests.showHome(services, connection)
+            services.keyWindowSource = { [weak window] in window?.window }
+            window.focus.send(.windowKey(true))
+            try await PasswordManagerRouteTests.until({ window.focus.state.windowKey }, report: { "the window's focus never took the key" })
+
+            let a = try await MoveToNewWindowTests.newWorkspace(services)
+            let b = try await MoveToNewWindowTests.newWorkspace(services)
+            try await Self.click(a, in: window, services)
+            try await Self.click(b, in: window, services)
+            let paneModel = try #require(b.screens.first?.panes.first, "b has no pane")
+            let paneKey = try #require(window.focus.state.pane, "no focused pane")
+            // A second tab, so a settle can name a tab other than the trail's current one.
+            let page = try await MoveToNewWindowTests.browserTab(in: paneModel, services, connection)
+            try await PasswordManagerRouteTests.until({ window.focus.state.topology.pane(paneKey)?.tab(page.id) != nil },
+                                                      report: { "the focus topology never listed \(page.id)" })
+            try await Task.sleep(for: .milliseconds(600))
+            let current = try #require(services.locationTrail.trail.current?.location.key.tab, "the trail has no current step")
+            let other = try #require(window.focus.state.topology.pane(paneKey)?.tabs.map(\.id).first { $0 != current }, "no other tab")
+            let observer = try #require(window.focus.settledObserver, "the window has no settle observer")
+
+            var settle = window.focus.state
+            settle.target = .findBar // a settle the observer has not seen yet
+            let index = try #require(settle.topology.panes.firstIndex { $0.id == paneKey })
+            settle.topology.panes[index].selected = nil
+            observer(settle)
+            #expect(services.locationTrail.trail.current?.location.key.tab == current, "a settle with no tab moved the trail")
+
+            settle.topology.panes[index].selected = other
+            observer(settle)
+            try await PasswordManagerRouteTests.until({ services.locationTrail.trail.current?.location.key.tab == other }, within: .seconds(3),
+                                                      report: { "the settle naming \(other) never reached the trail: \(Self.steps(services))" })
+        }
+    }
 }
