@@ -40,8 +40,9 @@ import Testing
             SidebarSection(kind: .machine(machine), nodes: [.workspace(SidebarWorkspace(id: loose, title: "scratch")),
                                                             .group(plain), .group(shut), .group(blue)]),
         ], activeWorkspaceID: members[1])
-        model.groupHeaderDetails = GroupHeaderDetails(background: background)
-        let sidebar = SidebarView(model: model, design: DesignSettings())
+        let design = DesignSettings()
+        design.sidebarSections.groupHeaderBackground = background
+        let sidebar = SidebarView(model: model, design: design)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 260, height: 600), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -93,6 +94,7 @@ import Testing
             let (sidebar, window) = Self.sidebar(background: background)
             defer { window.close() }
             let list = sidebar.list
+            try #require(list.model.groupHeaderDetails.background == background)
             let reloads = list.reloads
             let outset = background.drawsCard ? SidebarStyle.groupRailReach : 0
             let openBlock = try Self.lineView(sidebar, Self.open)
@@ -108,6 +110,7 @@ import Testing
                     let stored = try #require(list.groupLineViews.lines.first { $0.group == id })
                     #expect(stored.frame == view.frame)
                     if id == Self.colored && !background.drawsCard {
+                        #expect(view.frame.minX == SidebarGroupLine.railX(header))
                         #expect(view.frame.width == SidebarStyle.groupBarWidth)
                         continue
                     }
@@ -131,7 +134,7 @@ import Testing
     }
 
     /// A nested group drawn as its one workspace has no header to look up. Narrowing the list also caps its indent.
-    @Test(arguments: [SidebarGroupBackgroundStyle.auto, .card, .tree])
+    @Test(arguments: SidebarGroupBackgroundStyle.allCases)
     func resizingNestedGroupsMatchesAFreshLayout(_ background: SidebarGroupBackgroundStyle) throws {
         try Self.withLook(.glass) {
             let parent = SidebarGroup(id: Self.open, name: "Parent", custom: GroupTint.noneWire,
@@ -143,6 +146,7 @@ import Testing
             let (sidebar, window) = Self.sidebar(background: background)
             defer { window.close() }
             let list = sidebar.list
+            try #require(list.model.groupHeaderDetails.background == background)
             let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
             list.model.sections = [SidebarSection(kind: .machine(machine), nodes: [.group(parent), .group(child)])]
             list.reload(animated: false, fromModel: true)
@@ -159,6 +163,41 @@ import Testing
                     if let rail = line.rail { #expect(frames.contains(rail)) }
                 }
             }
+        }
+    }
+
+    /// Exercise the interval between the start of a fold or drag and its completion without relying on a spring timer.
+    @Test func resizingDuringFoldKeepsTheClipAndAlignsTheFadingBlock() throws {
+        try Self.withLook(.glass) {
+            let (sidebar, window) = Self.sidebar()
+            defer { window.close() }
+            let list = sidebar.list
+            let block = try Self.lineView(sidebar, Self.open)
+            let layer = try #require(block.layer)
+            let clip = CALayer()
+            clip.name = SidebarListView.foldClipName
+            clip.frame = CGRect(x: -block.frame.minX, y: 4, width: list.bounds.width, height: 37)
+            layer.mask = clip
+            list.setFrameSize(NSSize(width: 360, height: list.frame.height))
+            #expect(layer.mask === clip)
+            #expect(clip.frame.width == list.bounds.width)
+            #expect(clip.frame.minY == 4)
+            #expect(clip.frame.height == 37)
+
+            let current = list.groupLineViews.lines
+            let motion = list.groupLineViews.update(current.filter { $0.group != Self.open }, from: current,
+                                                    in: list, above: list.decorations, animated: true)
+            defer { motion.leaving.forEach { $0.removeFromSuperview() } }
+            try #require(motion.leaving.contains { $0 === block })
+            let before = block.frame
+            list.setFrameSize(NSSize(width: 224, height: list.frame.height))
+            let header = try #require(list.rowViews[.group(Self.open)]).frame
+            #expect(block.superview === list)
+            #expect(block.frame.maxX == header.maxX)
+            #expect(block.frame.minY == before.minY)
+            #expect(block.frame.height == before.height)
+            #expect(layer.mask === clip)
+            #expect(clip.frame.width == list.bounds.width)
         }
     }
 

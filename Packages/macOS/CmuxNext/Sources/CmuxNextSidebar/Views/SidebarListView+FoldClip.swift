@@ -42,6 +42,18 @@ extension SidebarListViewComponents {
 }
 
 extension NSView {
+    /// A fold animates the mask vertically. When the list changes width, keep its horizontal span in list coordinates
+    /// so a wider row or group isn't clipped to the old edge for the rest of the opening spring.
+    func setSidebarFrame(_ target: CGRect, in list: SidebarListView) {
+        frame = target
+        guard let mask = layer?.mask, mask.name == SidebarListView.foldClipName else { return }
+        let span = convertToLayer(convert(list.bounds, from: list))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mask.frame = CGRect(x: span.minX, y: mask.frame.minY, width: span.width, height: mask.frame.height)
+        CATransaction.commit()
+    }
+
     /// Takes off a fold's mask (`clipFold`): the row's (or line's) fold ended, or it leaves the list.
     func clearFoldClip() {
         guard let layer, layer.mask?.name == SidebarListView.foldClipName else { return }

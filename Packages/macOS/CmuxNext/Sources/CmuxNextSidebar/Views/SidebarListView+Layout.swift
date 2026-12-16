@@ -619,7 +619,7 @@ extension SidebarListViewComponents {
                 let target = frame(for: row)
                 listWork.laidOut()
                 view.targetSize = target.size
-                view.frame = target
+                view.setSidebarFrame(target, in: self)
             }
             groupLineViews.resize(in: self)
         }

@@ -25,8 +25,8 @@ final class SidebarGroupLineViews {
     init(ceiling: NSView) { self.ceiling = ceiling }
     /// The lines the last `update` showed (a group's fold moves them without a pass over every row).
     private(set) var lines: [SidebarGroupLine] = []
-    /// Lines of closed or gone groups while they shrink and fade out.
-    private var leavingViews: [NSView] = []
+    /// Keep the anchor of a fading line until its spring ends, even if a new line replaces it.
+    private var leavingViews: [(view: GroupLineView, line: SidebarGroupLine)] = []
 
     /// Each shown line (not one fading out) by group: its frame and opacity.
     var shown: [GroupID: (frame: CGRect, alpha: CGFloat)] {
@@ -37,7 +37,7 @@ final class SidebarGroupLineViews {
     /// headers. With motion the caller runs the fades and springs in the rows' transaction (`RowMotion.animate`),
     /// so the end of the move and display sleep reach the lines too.
     func update(_ new: [SidebarGroupLine], from start: [SidebarGroupLine], in list: NSView, above decorations: NSView, animated: Bool) -> LineMotion {
-        lines = new
+        leavingViews.removeAll { $0.view.superview == nil }
         var moves: [(GroupLineView, CGRect)] = []
         var leaving: [(GroupLineView, CGRect)] = []
         for part in Part.allCases {
@@ -65,13 +65,15 @@ final class SidebarGroupLineViews {
                 show(line, on: view)
                 moves.append((view, line.frame))
             }
-            for (group, view) in gone {
-                views[part]?[group] = nil
+            guard !gone.isEmpty else { continue }
+            for line in lines {
+                guard let old = part.of(line), let view = gone.removeValue(forKey: line.group) else { continue }
+                views[part]?[line.group] = nil
+                leavingViews.append((view, old))
                 leaving.append((view, Self.top(of: view.frame)))
             }
         }
-        leavingViews.removeAll { $0.superview == nil }
-        leavingViews += leaving.map(\.0)
+        lines = new
         if animated {
             // The frames go to the caller's render-server springs (`springs`), every line's, an unmoved one's too
             // (with movement off that one's earlier spring comes off). The fades: a row move runs them with its rows'
@@ -123,28 +125,28 @@ final class SidebarGroupLineViews {
     func shift(by dy: CGFloat) {
         for view in allViews { view.frame.origin.y += dy }
         // A line still fading out would stay at the old offset: it goes now.
-        leavingViews.forEach { $0.removeFromSuperview() }
+        leavingViews.forEach { $0.view.removeFromSuperview() }
         leavingViews.removeAll()
     }
 
     /// Takes the rows' springs (`SidebarDragSpring.move(_:in:)`) off every line, the leaving ones too: the
     /// display went to sleep mid-move, so each line shows its frame now.
     func stopSprings() {
-        SidebarDragSpring.stop(allViews + leavingViews.compactMap { $0 as? GroupLineView })
+        SidebarDragSpring.stop(allViews + leavingViews.map(\.view))
     }
 
     /// Resize the cached targets and their views together. Looking up one row per line keeps a live resize
     /// independent of the number of members, even when a group's header has scrolled out of view.
     func resize(in list: SidebarListView) {
         for index in lines.indices {
-            let line = lines[index]
-            guard let row = list.displayed.row(for: line.soleMember ?? .group(line.group)) else { continue }
-            lines[index].resize(to: list.frame(for: row))
+            guard lines[index].resize(in: list) else { continue }
             for part in Part.allCases {
-                guard let target = part.of(lines[index])?.frame, let view = views[part]?[line.group] else { continue }
-                let frame = CGRect(x: target.minX, y: view.frame.minY, width: target.width, height: view.frame.height)
-                if frame != view.frame { view.frame = frame }
+                guard let target = part.of(lines[index]) else { continue }
+                views[part]?[target.group]?.resizeLine(to: target.frame, in: list)
             }
+        }
+        for (view, var line) in leavingViews where view.superview === list {
+            if line.resize(in: list) { view.resizeLine(to: line.frame, in: list) }
         }
     }
 
@@ -166,8 +168,7 @@ final class SidebarGroupLineViews {
         view.strength = SidebarGroupLine.opacity(level: line.level)
     }
 
-    /// Rails sit above the rows, under the stuck header's veil (cx-q5jw). Blocks and cards go below the rows'
-    /// fills, and tree guides among the rows.
+    /// Rails sit below the stuck veil, blocks behind the rows and tree guides among them (cx-q5jw).
     private func place(_ view: GroupLineView, _ line: SidebarGroupLine, in list: NSView, _ decorations: NSView) {
         if line.drawsOverRows, let ceiling, ceiling.superview === list {
             list.addSubview(view, positioned: .below, relativeTo: ceiling)
@@ -182,9 +183,7 @@ final class SidebarGroupLineViews {
     }
 }
 
-/// One members' line, the sidebar's left bar: Chrome's (Leo 2026-10-19), a 2 pt bar in its header bar's exact color,
-/// the katana's tip at the top (Leo 2026-11-08) and a round cap at the bottom (Lawrence msg 19775, `SidebarGroupLineShape`).
-/// The layer's corner clip draws the cap, so the line keeps its shape in every frame of the rows' spring.
+/// The layer clips the 2 pt rail's round bottom cap so it holds its shape throughout the spring (`SidebarGroupLineShape`).
 final class GroupLineView: NSView {
     /// The view's bounds spring can keep presenting the old rail height after its model height reaches zero.
     /// Keep the shape taller than any sidebar line so the view, not the shape, clips the shrinking rail.

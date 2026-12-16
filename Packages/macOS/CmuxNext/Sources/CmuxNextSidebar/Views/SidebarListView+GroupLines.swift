@@ -24,7 +24,7 @@ struct SidebarGroupLine: Equatable {
     /// over the rows (`SidebarGroupLineViews.place`), while the block goes under them. Nil for any other line.
     var blockRailLine: SidebarGroupLine? {
         guard isBlock, let rail else { return nil }
-        return SidebarGroupLine(group: group, frame: rail, color: color, background: background, level: level)
+        return SidebarGroupLine(group: group, frame: rail, color: color, background: background, level: level, soleMember: soleMember)
     }
 
     /// The line draws above the rows: a rail, in its lane beside them (`SidebarStyle.groupRailOffset`). A block or card
@@ -285,7 +285,9 @@ extension SidebarGroupLine {
 extension SidebarGroupLine {
     /// The horizontal edges follow the header, including when a narrow list caps a nested group's indent.
     /// A drag or fold owns the vertical extent, which can still be moving.
-    mutating func resize(to head: CGRect) {
+    mutating func resize(in list: SidebarListView) -> Bool {
+        guard let row = list.displayed.row(for: soleMember ?? .group(group)) else { return false }
+        let head = list.frame(for: row)
         if isBlock {
             let outset = background.drawsCard ? SidebarStyle.groupRailReach : 0
             frame.origin.x = head.minX - outset
@@ -296,6 +298,7 @@ extension SidebarGroupLine {
         } else {
             frame.origin.x = Self.railX(head)
         }
+        return true
     }
 
     private static func guideX(_ head: CGRect, width: CGFloat) -> CGFloat {
@@ -307,6 +310,20 @@ extension SidebarGroupLine {
     /// at the sidebar's edge.
     static func railX(_ head: CGRect, _ layout: SidebarGroupLineLayout = SidebarStyle.groupLineLayout) -> CGFloat {
         max(0, head.minX + SidebarStyle.groupRailOffset(layout))
+    }
+}
+
+extension GroupLineView {
+    func resizeLine(to target: CGRect, in list: SidebarListView) {
+        let next = CGRect(x: target.minX, y: frame.minY, width: target.width, height: frame.height)
+        guard next != frame else { return }
+        let resized = next.width != frame.width
+        setSidebarFrame(next, in: list)
+        // Both paths are built in layout(). Coalesce redraws with the window's next layout pass.
+        if resized && isBlock {
+            needsLayout = true
+            rim.needsLayout = true
+        }
     }
 }
 
