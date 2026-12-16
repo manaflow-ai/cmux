@@ -8,7 +8,7 @@ import Testing
 #if os(iOS)
 import UIKit
 
-/// The Workspaces tab in the `wide` layout (iPhone Duo's inner display): the list stays beside the
+/// The Workspaces tab in the `wide` layout (iPad or iPhone Duo's inner display): the list stays beside the
 /// open workspace, so the tab bar (Home with Chief, Settings) and the Teams drawer's edge pan stay
 /// too. In the `phone` layout an open workspace is pushed over the list and hides both, as before.
 @MainActor @Suite(.serialized) struct WorkspacesSplitTests {

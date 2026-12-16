@@ -60,6 +60,22 @@ on:
         required: false
         default: ''
         type: string
+      resume_run:
+        description: Interrupted Stable run ID to resume. Requires resume_attempt, build, source_sha and dmg_sha256.
+        type: string
+        default: ''
+      resume_attempt:
+        description: Exact attempt of resume_run (must still be the latest attempt)
+        type: string
+        default: ''
+      source_sha:
+        description: Full source commit of the selected build for resume
+        type: string
+        default: ''
+      dmg_sha256:
+        description: SHA-256 of the signed Stable DMG for resume
+        type: string
+        default: ''
       force:
         description: Run even when tonight's stable build is already published
         required: false
@@ -187,20 +203,52 @@ jobs:
       actions: read
       contents: read
     outputs:
-      build: ${{ steps.pick.outputs.build }}
-      short_version: ${{ steps.pick.outputs.short_version }}
+      build: ${{ steps.resume.outputs.build || steps.pick.outputs.build }}
+      short_version: ${{ steps.resume.outputs.short_version || steps.pick.outputs.short_version }}
       url: ${{ steps.pick.outputs.url }}
       length: ${{ steps.pick.outputs.length }}
       minimum_system_version: ${{ steps.pick.outputs.minimum_system_version }}
-      commit: ${{ steps.commit.outputs.commit }}
-      go: ${{ steps.go.outputs.go }}
+      commit: ${{ steps.resume.outputs.commit || steps.commit.outputs.commit }}
+      go: ${{ steps.resume.outputs.verified || steps.go.outputs.go }}
+      restored: ${{ steps.resume.outputs.verified }}
+      dmg_name: ${{ steps.resume.outputs.dmg_name }}
+      sha256: ${{ steps.resume.outputs.sha256 }}
+      tested_26: ${{ steps.resume.outputs.tested_26 }}
+      tested_27: ${{ steps.resume.outputs.tested_27 }}
+      archive: ${{ steps.retain.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 1
 
+      # Explicit pins select immutable prior work. Never fall through to today's feed on a bad pin.
+      - name: Verify the prior Stable signature, source and smoke results
+        id: resume
+        if: inputs.resume_run != '' || inputs.resume_attempt != '' || inputs.source_sha != '' || inputs.dmg_sha256 != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_SDK_FLOOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
+          RESUME_RUN: ${{ inputs.resume_run }}
+          RESUME_ATTEMPT: ${{ inputs.resume_attempt }}
+          BUILD: ${{ inputs.build }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          DMG_SHA256: ${{ inputs.dmg_sha256 }}
+        run: python3 -I .github/scripts/stable_resume.py
+
+      - name: Retain the verified candidate for this run
+        id: retain
+        if: steps.resume.outputs.verified == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: stable-restored-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/${{ steps.resume.outputs.folder }}/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3  # retention-class: report
+
       - name: Read the cmux NEXT and stable feeds
+        if: steps.resume.outcome == 'skipped'
         run: |
           set -euo pipefail
           curl -fsS --retry 3 -A cmux-stable-next/1 -o "$RUNNER_TEMP/next.xml" "$NEXT_FEED_BASE/appcast-arm64.xml"
@@ -220,6 +268,7 @@ jobs:
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Pick the candidate build
+        if: steps.resume.outcome == 'skipped'
         id: pick
         env:
           BUILD: ${{ inputs.build }}
@@ -236,6 +285,7 @@ jobs:
       # (notes/<build>.json "head"). stable-next-identity.sh checks it against the bundle's own
       # CMUXCommit, so a gate never vouches for another commit than the one shipped.
       - name: Resolve the commit the build was compiled from
+        if: steps.resume.outcome == 'skipped'
         id: commit
         env:
           BUILD: ${{ steps.pick.outputs.build }}
@@ -268,6 +318,7 @@ jobs:
           echo "build $BUILD was compiled from $sha"
 
       - name: Decide
+        if: steps.resume.outcome == 'skipped'
         id: go
         env:
           SKIP: ${{ steps.pick.outputs.skip }}
@@ -393,7 +444,7 @@ jobs:
 
   sign:
     needs: plan
-    if: needs.plan.outputs.go == 'true'
+    if: needs.plan.outputs.go == 'true' && needs.plan.outputs.restored != 'true'
     # Publish runs sign with the release-next secrets; a dry run signs ad hoc with none.
     # A publish takes the ephemeral macOS pool, never an owned Mac: it holds no whole-mini claim (keychain guard rule 7b).
     environment: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'release-next' || '' }}
@@ -578,7 +629,11 @@ jobs:
   # owned M4 Pro mini; smoke-26 below is the same check on Blacksmith macOS 26.
   smoke-27:
     needs: [plan, sign]
-    if: needs.plan.outputs.go == 'true' && needs.sign.result == 'success'
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.go == 'true' &&
+      (needs.sign.result == 'success' ||
+      (needs.plan.outputs.restored == 'true' && needs.plan.outputs.archive != '' &&
+      needs.sign.result == 'skipped' && needs.plan.outputs.tested_27 == ''))
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 30
     permissions:
@@ -615,8 +670,15 @@ jobs:
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.plan.outputs.restored != 'true'
         with:
           name: stable-next-signed
+          path: .stable-next-smoke/stable-signed
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.plan.outputs.restored == 'true'
+        with:
+          artifact-ids: ${{ needs.plan.outputs.archive }}
+          merge-multiple: true
           path: .stable-next-smoke/stable-signed
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.stable-next-smoke/.github/actions/ci-infra-lay
@@ -626,8 +688,8 @@ jobs:
         id: smoke
         working-directory: .stable-next-smoke
         env:
-          DMG: stable-signed/${{ needs.sign.outputs.dmg_name }}
-          EXPECT_SHA256: ${{ needs.sign.outputs.dmg_sha256 }}
+          DMG: stable-signed/${{ needs.plan.outputs.dmg_name || needs.sign.outputs.dmg_name }}
+          EXPECT_SHA256: ${{ needs.plan.outputs.sha256 || needs.sign.outputs.dmg_sha256 }}
           SIGNED: ${{ github.ref == 'refs/heads/nightly-next' && inputs.mode == 'publish' && 'true' || 'false' }}
         run: bash scripts/ci/stable-next-smoke.sh
       - name: Upload the evidence
@@ -641,7 +703,11 @@ jobs:
 
   smoke-26:
     needs: [plan, sign]
-    if: needs.plan.outputs.go == 'true' && needs.sign.result == 'success'
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.go == 'true' &&
+      (needs.sign.result == 'success' ||
+      (needs.plan.outputs.restored == 'true' && needs.plan.outputs.archive != '' &&
+      needs.sign.result == 'skipped' && needs.plan.outputs.tested_26 == ''))
     # Never vars.CI_SIDE_LANE_RUNNER: the side lane is the glaeda Xcode 27.2 pool on macOS 27, and
     # the first step below refuses anything but macOS 26 (run 48235870162 landed on 27.2.1).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
@@ -676,8 +742,15 @@ jobs:
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.plan.outputs.restored != 'true'
         with:
           name: stable-next-signed
+          path: .stable-next-smoke/stable-signed
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.plan.outputs.restored == 'true'
+        with:
+          artifact-ids: ${{ needs.plan.outputs.archive }}
+          merge-multiple: true
           path: .stable-next-smoke/stable-signed
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.stable-next-smoke/.github/actions/ci-infra-lay
@@ -687,8 +760,8 @@ jobs:
         id: smoke
         working-directory: .stable-next-smoke
         env:
-          DMG: stable-signed/${{ needs.sign.outputs.dmg_name }}
-          EXPECT_SHA256: ${{ needs.sign.outputs.dmg_sha256 }}
+          DMG: stable-signed/${{ needs.plan.outputs.dmg_name || needs.sign.outputs.dmg_name }}
+          EXPECT_SHA256: ${{ needs.plan.outputs.sha256 || needs.sign.outputs.dmg_sha256 }}
           SIGNED: ${{ github.ref == 'refs/heads/nightly-next' && inputs.mode == 'publish' && 'true' || 'false' }}
         run: bash scripts/ci/stable-next-smoke.sh
       - name: Upload the evidence
@@ -705,7 +778,17 @@ jobs:
     concurrency:
       group: stable-next-publish-${{ github.ref_name }}
       cancel-in-progress: false
-    if: needs.plan.outputs.go == 'true' && !cancelled() && needs.crash-class.result == 'success' && needs.sign.result == 'success' && needs.smoke-27.result == 'success' && needs.smoke-26.result == 'success'
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.go == 'true' &&
+      needs.crash-class.result == 'success' &&
+      ((needs.plan.outputs.restored != 'true' && needs.sign.result == 'success' &&
+      needs.smoke-27.result == 'success' && needs.smoke-26.result == 'success') ||
+      (needs.plan.outputs.restored == 'true' && needs.plan.outputs.archive != '' &&
+      needs.sign.result == 'skipped' &&
+      ((needs.plan.outputs.tested_27 != '' && needs.smoke-27.result == 'skipped') ||
+      (needs.plan.outputs.tested_27 == '' && needs.smoke-27.result == 'success')) &&
+      ((needs.plan.outputs.tested_26 != '' && needs.smoke-26.result == 'skipped') ||
+      (needs.plan.outputs.tested_26 == '' && needs.smoke-26.result == 'success'))))
     environment: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'release-next' || '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 20
@@ -713,8 +796,8 @@ jobs:
       contents: read
     env:
       BUILD: ${{ needs.plan.outputs.build }}
-      DMG_NAME: ${{ needs.sign.outputs.dmg_name }}
-      DMG_SHA256: ${{ needs.sign.outputs.dmg_sha256 }}
+      DMG_NAME: ${{ needs.plan.outputs.dmg_name || needs.sign.outputs.dmg_name }}
+      DMG_SHA256: ${{ needs.plan.outputs.sha256 || needs.sign.outputs.dmg_sha256 }}
       # The new item's cmux:sourceCommit: every commit reader (install-static.sh, hot-verify, bisect) reads it.
       SOURCE_COMMIT: ${{ needs.plan.outputs.commit }}
       PUBLISH: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'true' || 'false' }}
@@ -726,13 +809,20 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.plan.outputs.restored != 'true'
         with:
           name: stable-next-signed
           path: stable-signed
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.plan.outputs.restored == 'true'
+        with:
+          artifact-ids: ${{ needs.plan.outputs.archive }}
+          merge-multiple: true
+          path: stable-signed
       - name: Publish only the DMG both smokes tested
         env:
-          TESTED_27: ${{ needs.smoke-27.outputs.tested }}
-          TESTED_26: ${{ needs.smoke-26.outputs.tested }}
+          TESTED_27: ${{ needs.plan.outputs.tested_27 || needs.smoke-27.outputs.tested }}
+          TESTED_26: ${{ needs.plan.outputs.tested_26 || needs.smoke-26.outputs.tested }}
         run: |
           set -euo pipefail
           actual="$(shasum -a 256 "stable-signed/$DMG_NAME" | awk '{print $1}')"
@@ -776,6 +866,18 @@ jobs:
           curl -fsS --retry 5 --retry-all-errors -A cmux-stable-next/1 -o "$RUNNER_TEMP/pulled.json" "$NEXT_VERDICTS_BASE/pulled.json"
           python3 -I scripts/ci/stable_next.py soak --build "$BUILD" --pulled "$RUNNER_TEMP/pulled.json" \
             --verdicts "$NEXT_VERDICTS_BASE/verdicts"
+      - name: Refuse a restored build rolled back from Stable
+        if: needs.plan.outputs.restored == 'true'
+        run: |
+          set -euo pipefail
+          # The Stable rollback ledger does not exist until the first rollback.
+          ledger="$RUNNER_TEMP/stable-pulled.json"
+          status="$(curl -sS --retry 3 --max-time 30 -A cmux-stable-next/1 -w '%{http_code}' -o "$ledger" "$STABLE_FEED_BASE/pulled.json")"
+          case "$status" in
+            200) test -s "$ledger" && python3 -I scripts/ci/stable_next.py soak --build "$BUILD" --pulled "$ledger" ;;
+            404) echo "No Stable rollback ledger yet" ;;
+            *) echo "Cannot read Stable rollback ledger (HTTP $status)" >&2; exit 1 ;;
+          esac
       - name: Dry run - compose the feed the publish would write
         if: env.PUBLISH != 'true'
         run: |
@@ -808,7 +910,17 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-        run: bash scripts/ci/stable-next-publish.sh
+        run: |
+          set -euo pipefail
+          # A cached or checkout fallback may predate immutable retries and the final health check.
+          if [ "${{ needs.plan.outputs.restored }}" = true ]; then
+            python3 -I scripts/ci/stable_next.py stable-signature --help >/dev/null
+            grep -Fq -- '--publish-build' scripts/ci/stable-next-publish.sh || {
+              echo "Stable recovery requires a publisher that rechecks health at the feed write" >&2
+              exit 1
+            }
+          fi
+          bash scripts/ci/stable-next-publish.sh
       - name: Summary
         if: env.PUBLISH == 'true'
         run: |
