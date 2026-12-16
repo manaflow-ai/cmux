@@ -124,7 +124,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 17] = [
+    pub const ALL: [Kind; 18] = [
         Kind::Machine,
         Kind::Assignments,
         Kind::Get,
