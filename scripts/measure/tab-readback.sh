@@ -67,6 +67,7 @@ hdiutil detach "$mnt" >/dev/null; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux tab readback" >&2 || exit 3
 app="$("$side" path "$name")"
 # --skip-onboarding: a fresh profile's first run opens Make cmux Yours over the main window.
+eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
 "$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3
 mkdir -p "$out/video"
 python3 scripts/measure/launch_reveal_record.py record "$out/video" 1500 >"$out/rec.log" 2>&1 &
@@ -77,7 +78,7 @@ for _ in $(seq 1 700); do
   sleep 0.1
 done
 grep -q '^READY' "$out/rec.log" || { echo "TRB FAIL rig: recorder did not start: $(head -c 300 "$out/rec.log")"; exit 3; }
-echo "TRB recording $(sed -n 's/^READY //p' "$out/rec.log")"
+( trap '' PIPE; echo "TRB recording $(sed -n 's/^READY //p' "$out/rec.log")" ) || true
 python3 scripts/measure/tab-readback.py --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \
   --control-socket "$("$side" socket "$name")" --dmg "$dmg" --out "$out" 2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}

@@ -160,6 +160,87 @@ import Testing
         #expect(scope?.teamID == Self.team.id)
     }
 
+    /// A first launch with only a staged refresh token (no cached user) whose
+    /// restore failed transiently used to stay signed out until a restart:
+    /// the loop needed a signed-in session. It now retries the restore.
+    @Test func transientFirstLaunchRestoreWithoutCachedUserSignsInWithoutRestart() async {
+        let watchdog = failAfterDeadline(.seconds(60)) { "a signed-out restore with a stored session never retried" }
+        defer { watchdog.cancel() }
+        let clock = ManualTestClock()
+        let client = FakeAuthClient(refresh: "refresh", user: Self.user)
+        await client.setTeams([Self.team])
+        await client.setThrowOnCurrentUser(URLError(.networkConnectionLost))
+        let coordinator = makeCoordinator(client: client, clock: clock, cachedSession: false)
+
+        coordinator.start()
+        await coordinator.awaitBootstrapped()
+        #expect(coordinator.isAuthenticated == false)
+        #expect(coordinator.isRestoringSession == false)
+        #expect(coordinator.hasPendingTeamScopeRecovery)
+
+        await client.setThrowOnCurrentUser(nil)
+        await clock.waitUntilSleeper(dueWithin: Self.backoffWindow)
+        clock.advance(by: AuthCoordinator.teamScopeRecoveryDelay(afterAttempt: 0))
+
+        let scope = await awaitTeamScope(coordinator)
+        #expect(scope?.teamID == Self.team.id)
+        #expect(coordinator.isAuthenticated)
+    }
+
+    @Test func firstLaunchRestoreTimeoutWithoutCachedUserRetries() async {
+        let watchdog = failAfterDeadline(.seconds(60)) { "a timed-out signed-out restore never retried" }
+        defer { watchdog.cancel() }
+        let clock = ManualTestClock()
+        let client = FakeAuthClient(refresh: "refresh", user: Self.user)
+        await client.setTeams([Self.team])
+        await client.setThrowOnCurrentUser(AuthError.timedOut)
+        let coordinator = makeCoordinator(client: client, clock: clock, cachedSession: false)
+
+        coordinator.start()
+        await coordinator.awaitBootstrapped()
+        #expect(coordinator.isAuthenticated == false)
+        #expect(coordinator.hasPendingTeamScopeRecovery)
+
+        // The first retry also fails; the loop schedules the next one.
+        await clock.waitUntilSleeper(dueWithin: Self.backoffWindow)
+        clock.advance(by: AuthCoordinator.teamScopeRecoveryDelay(afterAttempt: 0))
+        await clock.waitUntilSleeper(dueWithin: Self.backoffWindow)
+        #expect(coordinator.isAuthenticated == false)
+        await client.setThrowOnCurrentUser(nil)
+        clock.advance(by: AuthCoordinator.teamScopeRecoveryDelay(afterAttempt: 1))
+
+        let scope = await awaitTeamScope(coordinator)
+        #expect(scope?.teamID == Self.team.id)
+    }
+
+    @Test func signedOutLaunchWithNoStoredSessionSchedulesNoRetry() async {
+        let clock = ManualTestClock()
+        let client = FakeAuthClient(user: Self.user)
+        let coordinator = makeCoordinator(client: client, clock: clock, cachedSession: false)
+
+        coordinator.start()
+        await coordinator.awaitBootstrapped()
+        #expect(coordinator.isAuthenticated == false)
+        #expect(coordinator.hasPendingTeamScopeRecovery == false)
+        await coordinator.recoverTeamScopeIfNeeded()
+        #expect(coordinator.hasPendingTeamScopeRecovery == false)
+    }
+
+    @Test func signOutStopsSignedOutRestoreRecovery() async {
+        let clock = ManualTestClock()
+        let client = FakeAuthClient(refresh: "refresh", user: Self.user)
+        await client.setThrowOnCurrentUser(URLError(.networkConnectionLost))
+        let coordinator = makeCoordinator(client: client, clock: clock, cachedSession: false)
+
+        coordinator.start()
+        await coordinator.awaitBootstrapped()
+        #expect(coordinator.hasPendingTeamScopeRecovery)
+
+        coordinator.clearAuthState(reason: "test")
+        #expect(coordinator.hasPendingTeamScopeRecovery == false)
+        #expect(coordinator.needsSessionRestoreRecovery == false)
+    }
+
     @Test func signInWithFailedTeamFetchRecoversTeamScope() async throws {
         let watchdog = failAfterDeadline(.seconds(60)) { "team-scope recovery never scheduled a retry" }
         defer { watchdog.cancel() }

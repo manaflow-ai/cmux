@@ -190,9 +190,10 @@ fn honored_sources(value: &Value) -> Option<Value> {
     }
 }
 
-const STATUS_KEYS: [&str; 9] = [
+const STATUS_KEYS: [&str; 10] = [
     "style",
     "animation",
+    "pulse",
     "iconSet",
     "size",
     "thickness",
@@ -212,6 +213,7 @@ fn status_indicator(root: &Value) -> (Value, Vec<Value>) {
     if let Some(r) = reader.as_mut() {
         r.choice("style", &["arc", "native", "dot", "braille", "none"]);
         r.choice("animation", &["animated", "static"]);
+        r.choice("pulse", &["smooth", "stepped"]);
         // The Debug-only sets are the Debug switch's, not the setting's.
         let sets = [
             "current",
@@ -257,7 +259,7 @@ fn status_indicator(root: &Value) -> (Value, Vec<Value>) {
             }
         }
     }
-    let (mut out, diags) = finish(reader, direct, &STATUS_KEYS[..8], "appearance.statusIndicator");
+    let (mut out, diags) = finish(reader, direct, &STATUS_KEYS[..9], "appearance.statusIndicator");
     if let Some(all) =
         honored_sources(&reader::default_of("appearance.statusIndicator.honorStatusStyle"))
     {

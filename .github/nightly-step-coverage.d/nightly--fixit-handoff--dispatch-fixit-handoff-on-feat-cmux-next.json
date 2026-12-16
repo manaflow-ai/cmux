@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "fixit-handoff",
+  "step": "Dispatch fixit-handoff on feat-cmux-next",
+  "nightly_only": "dispatches fixit-handoff.yml on feat-cmux-next with the run's token for a nightly webview type error with no machine fix (#49884; tests/test_ci_fixit_handoff.py)"
+}

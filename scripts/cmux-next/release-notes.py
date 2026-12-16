@@ -151,6 +151,48 @@ AREAS = (
 )
 
 
+# Private names (the denylist lives outside this public repo: the release job fetches the
+# private-names checker and passes it as --private-names FILE or CMUX_RELEASE_PRIVATE_NAMES).
+# Every commit subject, author and PR description the notes read goes through private_text(),
+# so no subcommand (build, appcast, prs) can publish a listed name. Without the file the notes
+# are unfiltered and a warning says so.
+PRIVATE_NAMES = None
+
+
+def load_private_names(path):
+    """The checker module at `path` (its redact(), else found_in_text()), or None with a warning."""
+    global PRIVATE_NAMES
+    if not path:
+        print("warning: no --private-names file (or CMUX_RELEASE_PRIVATE_NAMES): release notes are not "
+              "filtered for private names", file=sys.stderr)
+        return None
+    import importlib.util
+    try:
+        spec = importlib.util.spec_from_file_location("release_private_names", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except (OSError, SyntaxError, ImportError) as error:
+        print(f"warning: private names file {path} did not load ({error}): release notes are not "
+              "filtered for private names", file=sys.stderr)
+        return None
+    if not callable(getattr(module, "redact", None)) and not callable(getattr(module, "found_in_text", None)):
+        print(f"warning: private names file {path} has no redact() or found_in_text(): release notes "
+              "are not filtered for private names", file=sys.stderr)
+        return None
+    PRIVATE_NAMES = module
+    return module
+
+
+def private_text(text):
+    """`text` with each private name redacted; None when the checker can only detect (drop it)."""
+    names = PRIVATE_NAMES
+    if names is None or not text:
+        return text
+    if callable(getattr(names, "redact", None)):
+        return names.redact(text)
+    return None if names.found_in_text(text) else text
+
+
 def change_area(paths):
     """The area most of a commit's files are in (AREAS), "Tooling" when every file is CI or tooling,
     else None (no files, or none in an area)."""
@@ -955,7 +997,7 @@ def change_item(subject, author, paths=(), descriptions=None, merged_at=None, re
     description = ""
     match = PR_SUFFIX.match(subject)
     if match and descriptions is not None:
-        description = descriptions.get(int(match["pr"]), "")
+        description = private_text(descriptions.get(int(match["pr"]), "")) or ""
     item = {"title": subject.strip(), "author": author.strip() or None,
             "internal": internal_change(subject, paths, description) or None, "area": change_area(paths)}
     if match and match["title"].strip():
@@ -1097,7 +1139,8 @@ def write_community_summary(digest, args):
 
 def commits_with_authors(since, head, limit=MAX_CHANGES):
     """(subject, author) of each non-merge commit in the span, newest first, at most `limit` (None: all)."""
-    return [(subject, author) for subject, author, _ in span_commits(since, head, limit)]
+    commits, _ = span_metadata(since, head)
+    return [(subject, author) for _, subject, author in commits if subject.strip()][:limit]
 
 
 def span_commits(since, head, limit=MAX_CHANGES):
@@ -1107,9 +1150,8 @@ def span_commits(since, head, limit=MAX_CHANGES):
     return [(subject, author, paths) for subject, author, paths, _ in span_details(since, head, limit)]
 
 
-def span_details(since, head, limit=MAX_CHANGES):
-    """span_commits with each commit's committer time (ISO 8601 UTC, "...Z"): when its PR merged,
-    since feat-cmux-next lands squash commits."""
+def span_metadata(since, head):
+    """Shared commit metadata and redaction, without reading file diffs."""
     span = rev_range(since, head)
     commits, dates = [], {}
     for record in git("log", "--no-merges", "-z", "--format=%H%x1f%ct%x1f%an%x1f%s", span).split("\0"):
@@ -1117,21 +1159,48 @@ def span_details(since, head, limit=MAX_CHANGES):
         stamp, _, rest = rest.partition("\x1f")
         author, _, subject = rest.partition("\x1f")
         if sha:
-            commits.append((sha, subject, author))
+            # A detect-only checker's None leaves the commit out (the subject.strip() filter below).
+            commits.append((sha, private_text(subject) or "", private_text(author) or ""))
             dates[sha] = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(stamp)))
                           if stamp.isdigit() else None)
+    return commits, dates
+
+
+def span_paths(since, head, commits, limit):
+    """Read file changes only through the last visible commit whose paths are needed."""
+    bound = []
+    if limit is not None:
+        visible = [sha for sha, subject, _ in commits if subject.strip()][:limit]
+        if not visible:
+            return {}
+        # Count raw commits, including ones dropped by the private-name checker.
+        count = next(i for i, (sha, _, _) in enumerate(commits, 1) if sha == visible[-1])
+        commits = commits[:count]
+        bound = [f"--max-count={count}"]
+    if not commits:
+        return {}
     paths, current = {sha: [] for sha, _, _ in commits}, None
     # "-z --name-only": each commit's marked hash, then "\n" and its files, every field ended by NUL.
     # The marker (\x01) keeps a file named like a hash from passing for a commit.
     # --no-renames: a moved file counts at both ends, so a move into tests/ is not tooling alone.
-    for field in git("log", "--no-merges", "--no-renames", "-z", "--name-only", "--format=%x01%H%x01", span).split("\0"):
+    for field in git("log", "--no-merges", "--no-renames", "-z", "--name-only", "--format=%x01%H%x01",
+                     *bound, rev_range(since, head)).split("\0"):
         name = field[1:] if field.startswith("\n") else field
         marked = name[1:-1] if len(name) == 42 and name[0] == name[-1] == "\x01" else None
         if marked in paths:
             current = marked
         elif name and current:
             paths[current].append(name)
-    return [(subject, author, paths[sha], dates[sha]) for sha, subject, author in commits if subject.strip()][:limit]
+    return paths
+
+
+def span_details(since, head, limit=MAX_CHANGES):
+    """span_commits with each commit's committer time (ISO 8601 UTC, "...Z"): when its PR merged,
+    since feat-cmux-next lands squash commits."""
+    commits, dates = span_metadata(since, head)
+    paths = span_paths(since, head, commits, limit)
+    visible = [(sha, subject, author) for sha, subject, author in commits if subject.strip()][:limit]
+    return [(subject, author, paths[sha], dates[sha]) for sha, subject, author in visible]
 
 
 def pr_lines(items, repo, limit=PR_LIMIT):
@@ -1331,11 +1400,17 @@ def appcast(args):
     """Writes the build's short changelog into its item in every published appcast."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ci"))
     from nightly_release_notes import update_appcasts
-    lines = summarize_changes(commit_subjects(args.since, args.head))
+    # Both outputs use the same immutable span. Only the bounded summary
+    # needs file paths; the PR list still covers every visible commit.
+    commits, _ = span_metadata(args.since, args.head)
+    paths = span_paths(args.since, args.head, commits, MAX_CHANGES)
+    commits = [(sha, subject, author) for sha, subject, author in commits if subject.strip()]
+    lines = summarize_changes([subject for sha, subject, _ in commits[:MAX_CHANGES]
+                               if not tooling_only(paths[sha])])
     text = summary_text(lines) or "Maintenance and internal improvements."
     # The PR list rides in the item, beside its sourceCommit: the span is the feed's own (the previous item's source).
     numbers = list(dict.fromkeys(item["pr"] for item in (change_item(subject, author)
-                   for subject, author in commits_with_authors(args.since, args.head, limit=None)) if "pr" in item))
+                   for _, subject, author in commits) if "pr" in item))
     since = args.since if re.fullmatch(r"[0-9a-f]{40}", args.since or "") else None
     update_appcasts(Path(args.appcasts), args.build, text, tuple(args.feeds), since=since, pull_requests=numbers)
     print(text)
@@ -1430,16 +1505,88 @@ def fetch_verified_notes(build, bases, public_key):
     return None
 
 
+def _strict_b64decode(text):
+    if not isinstance(text, str) or not text or len(text) % 4 != 0:
+        raise ValueError("not canonical base64")
+    raw = base64.b64decode(text.encode("ascii"), validate=True)
+    if base64.b64encode(raw).decode("ascii") != text:
+        raise ValueError("non-canonical base64")
+    return raw
+
+
+def _keys_file_for_content_key(tmp, public_key, pq_public_key=None, pq_required=False):
+    raw = _strict_b64decode(public_key.strip())
+    if len(raw) != 32:
+        raise ValueError("content public key must be 32 raw bytes")
+    key_id = hashlib.sha256(raw).hexdigest()[:16]
+    entry = {"id": key_id, "ed25519": base64.b64encode(raw).decode("ascii")}
+    if pq_public_key:
+        pq_raw = _strict_b64decode(pq_public_key.strip())
+        if len(pq_raw) != 2592:
+            raise ValueError("ML-DSA-87 public key must be 2592 raw bytes")
+        pq_id = hashlib.sha256(pq_raw).hexdigest()[:16]
+        entry["ml_dsa_87"] = {"id": pq_id, "key": base64.b64encode(pq_raw).decode("ascii"),
+                              "required": bool(pq_required)}
+    keys_path = os.path.join(tmp, "content-keys.json")
+    with open(keys_path, "w", encoding="utf-8") as handle:
+        json.dump({"keys": [entry]}, handle)
+    return keys_path
+
+
+def sign_envelope(args):
+    """Sign a JSON payload as a hybrid cmux-signed-envelope using web-ota-pointer.py."""
+    ptr = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web-ota-pointer.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        keys_path = _keys_file_for_content_key(tmp, args.public_key, args.pq_public_key, args.pq_required)
+        cmd = [sys.executable, ptr, "sign", "--payload", args.payload, "--key", args.key,
+               "--keys", keys_path, "--out", args.out]
+        if args.pq_key:
+            cmd += ["--pq-key", args.pq_key]
+        env = dict(os.environ)
+        if not env.get("CMUX_PQ_SIGNING_KEY") and env.get("CONTENT_SIGNING_PQ_PEM"):
+            env["CMUX_PQ_SIGNING_KEY"] = env["CONTENT_SIGNING_PQ_PEM"]
+        subprocess.run(cmd, env=env, check=True)
+    print(args.out)
+
+
+def verify_envelope(args):
+    """Verify a hybrid cmux-signed-envelope against the content-signing key."""
+    ptr = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web-ota-pointer.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        keys_path = _keys_file_for_content_key(tmp, args.public_key, args.pq_public_key, args.pq_required)
+        cmd = [sys.executable, ptr, "verify", "--pointer", args.file, "--keys", keys_path]
+        if args.purpose:
+            cmd += ["--purpose", args.purpose]
+        if args.allow_expired:
+            cmd.append("--allow-expired")
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            print("BAD SIGNATURE", file=sys.stderr)
+            return 1
+    print("verified")
+    return 0
+
+
 def verified(path, public_key):
-    """Whether path + ".sig" is a valid Ed25519 signature of path by public_key (raw, base64)."""
-    der = bytes.fromhex("302a300506032b6570032100") + base64.b64decode(public_key)
+    """Whether path + ".sig" is a valid canonical Ed25519 signature of path by public_key (raw, base64)."""
+    try:
+        key_raw = _strict_b64decode(public_key.strip())
+        if len(key_raw) != 32:
+            return False
+        with open(path + ".sig", encoding="utf-8") as f:
+            sig_raw = _strict_b64decode(f.read().strip())
+        if len(sig_raw) != 64:
+            return False
+    except (OSError, ValueError):
+        return False
+    der = bytes.fromhex("302a300506032b6570032100") + key_raw
     with tempfile.TemporaryDirectory() as tmp:
         key_der, key_pem, sig = (os.path.join(tmp, n) for n in ("pub.der", "pub.pem", "sig.bin"))
         with open(key_der, "wb") as f:
             f.write(der)
         subprocess.run(["openssl", "pkey", "-pubin", "-inform", "DER", "-in", key_der, "-out", key_pem], check=True, capture_output=True)
-        with open(path + ".sig") as f, open(sig, "wb") as out:
-            out.write(base64.b64decode(f.read().strip()))
+        with open(sig, "wb") as out:
+            out.write(sig_raw)
         return subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", key_pem, "-rawin", "-in", path,
                                "-sigfile", sig], capture_output=True).returncode == 0
 
@@ -1538,14 +1685,36 @@ def main():
     s = sub.add_parser("sign")
     s.add_argument("--key", required=True)
     s.add_argument("files", nargs="+")
+    se = sub.add_parser("sign-envelope")
+    se.add_argument("--key", required=True)
+    se.add_argument("--public-key", required=True)
+    se.add_argument("--pq-key")
+    se.add_argument("--pq-public-key")
+    se.add_argument("--pq-required", action="store_true")
+    se.add_argument("--payload", required=True)
+    se.add_argument("--out", required=True)
     v = sub.add_parser("verify")
     v.add_argument("--public-key", required=True)
     v.add_argument("file")
+    ve = sub.add_parser("verify-envelope")
+    ve.add_argument("--public-key", required=True)
+    ve.add_argument("--pq-public-key")
+    ve.add_argument("--pq-required", action="store_true")
+    ve.add_argument("--purpose")
+    ve.add_argument("--allow-expired", action="store_true")
+    ve.add_argument("file")
     c = sub.add_parser("check")
     c.add_argument("--notes", required=True)
+    for command in (b, a, p):
+        command.add_argument("--private-names", default=os.environ.get("CMUX_RELEASE_PRIVATE_NAMES", ""),
+                             help="the private-names checker (redact() or found_in_text()): subjects, authors "
+                                  "and PR descriptions are redacted; default $CMUX_RELEASE_PRIVATE_NAMES")
     args = parser.parse_args()
+    if args.cmd in ("build", "appcast", "prs"):
+        load_private_names(args.private_names)
     return {"build": build, "appcast": appcast, "prs": prs, "index": index, "since": since, "backfill": backfill,
-            "sign": sign, "verify": verify, "check": check, "pr-index": pr_index}[args.cmd](args) or 0
+            "sign": sign, "sign-envelope": sign_envelope, "verify": verify, "verify-envelope": verify_envelope,
+            "check": check, "pr-index": pr_index}[args.cmd](args) or 0
 
 
 if __name__ == "__main__":

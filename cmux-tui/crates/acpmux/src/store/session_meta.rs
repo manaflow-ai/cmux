@@ -108,6 +108,12 @@ pub struct SessionMeta {
     /// servers, and it keeps the review policy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restricted: bool,
+    /// Opened in the app as one of the person's chats (`_meta.acpmux.openedForPerson`,
+    /// `hub/host_level.rs`): `cmux agents chat new`, which Chief runs, makes the chat New
+    /// Agent Chat makes, so it starts as the person's does (a warm spare, prompt suggestions, the
+    /// interactive class) while its creator stays the agent that asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opened_for_person: bool,
     #[serde(default)]
     pub agent_session_id: Option<String>,
     /// Claude Code can replace its native session id when a chat is forked. Keep ids this
@@ -189,6 +195,13 @@ pub struct SessionMeta {
     /// folder's trust only by this (`hub/trust_wait.rs`), so a harness that claims a mode gets none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode_set_by_cmux: Option<String>,
+    /// The mode the chat was in when its agent's last start refused to go back to it (an agent
+    /// that came up without it, such as an Antigravity whose account had not loaded and offered
+    /// no Auto: cmux#74355). The agent's own report (`modes`) then reads its start mode, but the
+    /// chat keeps this one: every later start and prompt puts the agent in it again
+    /// (`hub/held_mode.rs`), until one does or a mode is set on the chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_held: Option<HeldMode>,
     #[serde(default)]
     pub config_options: Option<SharedValue>,
     #[serde(default)]
@@ -227,6 +240,12 @@ pub struct SessionMeta {
     /// phase says whether it paid the agent boot (goal `cloud-instant-start`). Never stored.
     #[serde(skip)]
     pub start_pool: Option<&'static str>,
+    /// For an `unshaped` start, the pool rules it failed, comma-joined (`lifecycle.rs` `failed`):
+    /// `not_person`, `session_env`, `route`, ...; for a `cold` one, which way its claim missed
+    /// (`pool_claim` `missed`: `no_entry`, `key_changed,machine`, `secrets_changed`, ...).
+    /// The answer carries it (`startPoolWhy`). Never stored.
+    #[serde(skip)]
+    pub start_pool_why: Option<String>,
     #[serde(default)]
     pub last_prompt: Option<String>,
     #[serde(default)]
@@ -245,7 +264,7 @@ pub struct SessionMeta {
     /// Claude Code's newest /context breakdown (`claude_stdio::context_breakdown`),
     /// sent after each turn; none from any other harness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_breakdown: Option<Value>,
+    pub context_breakdown: Option<SharedValue>,
     /// Cmux-owned additions captured when this chat was created. Older chats have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmux_context: Option<Vec<crate::context_inventory::ContextPart>>,
@@ -264,6 +283,11 @@ pub struct SessionMeta {
     /// recorded before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmux_rules_seq: Option<u64>,
+    /// The agent session whose `session/new` carried cmux's rules
+    /// (`context_inventory::SESSION_SYSTEM_PROMPT`): its agent keeps them, so they go once.
+    /// Another agent session of this chat (one taken from a terminal) has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cmux_rules_session: Option<String>,
     /// The account's plan usage limits (`claude_stdio::usage_limits`), newest per window, from
     /// Claude Code's `rate_limit_event`; none from any other harness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -370,6 +394,10 @@ pub struct SessionMeta {
     /// before the restart, and the wake's log says how long it slept.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub hibernated_ms: u64,
+    /// Its last gaps between one turn's end and the next one's start, ms, oldest first
+    /// (`hub/residency.rs` `Rhythm`): kept so `adaptive-v1` knows its rhythm after a restart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub idle_gaps_ms: Vec<u64>,
     /// Who closed the chat last, why, and whether its work was done (`close_why.rs`): kept on
     /// every close, so a closed row (`close`) says what closed it after its log is compacted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -501,12 +529,9 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_cost_usd: Option<f64>,
     /// The last turn's context and end, and the chat's cache rebuild total so far
-    /// (`hub/cache_rebuild.rs`). A fork starts its own.
-    #[serde(
-        default,
-        skip_serializing_if = "crate::hub::cache_rebuild::CacheRebuildState::is_empty"
-    )]
-    pub cache_rebuild: crate::hub::cache_rebuild::CacheRebuildState,
+    /// (`cache_rebuild.rs`). A fork starts its own.
+    #[serde(default, skip_serializing_if = "crate::cache_rebuild::CacheRebuildState::is_empty")]
+    pub cache_rebuild: crate::cache_rebuild::CacheRebuildState,
     /// The pull requests this session's `gh pr create` calls printed (`hub/pull_requests.rs`),
     /// once each, oldest first. A fork starts with none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -584,10 +609,6 @@ pub struct SessionMeta {
     /// chat list shows of it without opening the archive. Cleared when the log comes back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cold: Option<ColdPreview>,
-    /// The chat's Auto mode (`auto_session/record.rs`): whether it is on, whether this machine
-    /// held the chat last, and changes kept aside. Never copied to a fork.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_session: Option<crate::auto_session::record::AutoRecord>,
     /// The subagent of chat `parent_id` this fork holds the conversation of, not the chat's own
     /// (`hub/fork_subagent.rs`). The info view's `forkOf`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -690,6 +711,15 @@ pub struct CreatedBy {
     /// The acpmux session whose agent created it; only for `agent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// For a `script`: the program that ran the create, as this machine's kernel shows the unix
+    /// socket peer's process chain (`hub/created_by.rs`, named as `sender_program.rs` names a
+    /// send's): `backup.py`, `rotate.py`. Provenance only, never proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// For a `script`: the service-manager job that started it, a launchd label
+    /// (`com.example.backup`) or a systemd unit (`backup.service`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
@@ -948,12 +978,15 @@ impl SessionMeta {
         let (var, default, dir) = match self.family.as_deref() {
             Some("claude") => ("CLAUDE_CONFIG_DIR", ".claude", dir.as_path()),
             Some("codex") => ("CODEX_HOME", ".codex", dir.as_path()),
-            Some("opencode") => match dir.parent() {
-                Some(data) if dir.file_name().is_some_and(|name| name == "opencode") => {
-                    ("XDG_DATA_HOME", ".local/share", data)
+            Some("antigravity") if dir.file_name().is_none_or(|n| n != "antigravity-cli") => {
+                ("GEMINI_HOME", ".gemini", dir.as_path())
+            }
+            Some("opencode") if dir.file_name().is_some_and(|n| n == "opencode") => {
+                match dir.parent() {
+                    Some(data) => ("XDG_DATA_HOME", ".local/share", data),
+                    None => return,
                 }
-                _ => return,
-            },
+            }
             _ => return,
         };
         let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());

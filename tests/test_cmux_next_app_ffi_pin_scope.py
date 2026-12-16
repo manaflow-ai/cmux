@@ -291,6 +291,133 @@ class EveryReaderAgrees(unittest.TestCase):
 # run, not read: tests/test_cmux_next_checks_workflow.py AppFfiPinStepJudgesWithTheBaseCopy.
 
 
+class NewTabPolicyPin(unittest.TestCase):
+    POLICY = "cmux-tui/crates/cmux-agent-pane-policy/policy.json"
+    METHOD = "_acpmux/route/default.set"
+
+    def setUp(self):
+        self.fixture = PullRequestScope()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.tearDown)
+        self.root = self.fixture.root
+        self.checker = ROOT / "scripts/cmux-next/check_app_ffi_ops.py"
+
+    def policy(self, admits, params=("scope", "routeId")):
+        self.fixture.write(self.POLICY, json.dumps({
+            "requests": [self.METHOD] if admits else [],
+            "known_params": {self.METHOD: {"params": list(params)}} if admits else {},
+        }))
+
+    def check_build(self, *args):
+        return subprocess.run([sys.executable, "-I", str(self.checker), "--repo", str(self.root), *args],
+                              env=self.fixture.env, capture_output=True, text=True)
+
+    def test_release_refuses_old_pane_policy_but_normal_pr_check_does_not(self):
+        self.policy(False)
+        old = self.fixture.commit("old native policy")
+        self.fixture.pin(old)
+        self.policy(True)
+        self.assertEqual(self.check_build().returncode, 0)
+        red = self.check_build("--check-modified")
+        self.assertEqual(red.returncode, 1, red.stdout + red.stderr)
+        self.assertIn("New Tab Claude/Codex account switch", red.stderr)
+
+    def test_new_policy_is_accepted_after_the_checkout_repins(self):
+        self.policy(True)
+        self.fixture.pin(self.fixture.commit("allow the family account switch"))
+        green = self.check_build("--check-modified")
+        self.assertEqual(green.returncode, 0, green.stdout + green.stderr)
+
+    def test_a_pin_that_strips_route_id_cannot_pass(self):
+        self.policy(True, ("scope",))
+        self.fixture.pin(self.fixture.commit("native pane strips routeId"))
+        self.policy(True)
+        red = self.check_build("--check-modified")
+        self.assertEqual(red.returncode, 1, red.stdout + red.stderr)
+        self.assertIn("with scope and routeId", red.stderr)
+
+    def test_old_release_that_intentionally_refuses_still_passes(self):
+        self.policy(False)
+        self.fixture.pin(self.fixture.commit("old app intentionally refuses"))
+        green = self.check_build("--check-modified")
+        self.assertEqual(green.returncode, 0, green.stdout + green.stderr)
+
+
+
+
+class FastAppFfiOpsScanEquivalence(unittest.TestCase):
+    """Incremental pin diff, batched git reads, and lazy detail parsing stay exact."""
+
+    def setUp(self):
+        self.fixture = PullRequestScope()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.tearDown)
+
+    def _write_ops_fixture(self, rust_body: str, swift_body: str):
+        self.fixture.write(
+            "cmux-tui/crates/cmux-app-ffi/src/lib.rs",
+            rust_body,
+        )
+        self.fixture.write(
+            "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Caller.swift",
+            swift_body,
+        )
+
+    def test_incremental_pin_scan_detects_missing_and_stale_ops(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("check_app_ffi_ops", ROOT / "scripts/cmux-next/check_app_ffi_ops.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        self._write_ops_fixture(
+            'pub fn dispatch(op: &[u8]) { match op { b"alpha_op" => { 1 } _ => 0 }; }\n',
+            'let _ = "alpha_op"\n',
+        )
+        pin_sha = self.fixture.commit("pin base")
+        self.fixture.pin(pin_sha)
+        self.fixture.commit("record pin")
+
+        # 1. Clean: identical to pin
+        rc, findings, meta = mod.check_repo(self.fixture.root, ROOT, check_modified=True)
+        self.assertEqual(rc, 0, findings)
+        self.assertEqual(meta["head_ops"], 1)
+        self.assertEqual(meta["pin_ops"], 1)
+        self.assertEqual(meta["swift_called"], 1)
+
+        # 2. Dirty working tree adds a new op called by Swift -> missing-in-pin detected
+        self._write_ops_fixture(
+            'pub fn dispatch(op: &[u8]) { match op { b"alpha_op" => { 1 } b"beta_op" => { 2 } _ => 0 }; }\n',
+            'let _ = "alpha_op"\nlet _ = "beta_op"\n',
+        )
+        rc, findings, meta = mod.check_repo(self.fixture.root, ROOT, check_modified=False)
+        self.assertEqual(rc, 1)
+        self.assertEqual(meta["head_ops"], 2)
+        self.assertEqual(meta["pin_ops"], 1)
+        self.assertEqual(meta["missing_in_pin"], 1)
+        self.assertTrue(any("beta_op" in f for f in findings), findings)
+
+        # 3. Modifying alpha_op's arm -> stale-in-pin detected with --check-modified
+        self._write_ops_fixture(
+            'pub fn dispatch(op: &[u8]) { match op { b"alpha_op" => { 42 } _ => 0 }; }\n',
+            'let _ = "alpha_op"\n',
+        )
+        rc, findings, meta = mod.check_repo(self.fixture.root, ROOT, check_modified=True)
+        self.assertEqual(rc, 1)
+        self.assertEqual(meta["stale_modified"], 1)
+        self.assertTrue(any("stale-in-pin op 'alpha_op'" in f for f in findings), findings)
+
+        # 4. Tree.read_many matches Tree.read for both working tree and git commit
+        wt_tree = mod.Tree(self.fixture.root, None)
+        git_tree = mod.Tree(self.fixture.root, pin_sha)
+        try:
+            paths = ["cmux-tui/crates/cmux-app-ffi/src/lib.rs", "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Caller.swift"]
+            self.assertEqual(wt_tree.read_many(paths), {k: wt_tree.read(k) for k in paths})
+            self.assertEqual(git_tree.read_many(paths), {k: git_tree.read(k) for k in paths})
+        finally:
+            wt_tree.close()
+            git_tree.close()
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -303,3 +430,15 @@ class RealManifest(unittest.TestCase):
         package = ROOT / "Packages/macOS/CmuxNext"
         _, checksum = app_ffi_pin.read((package / "app-ffi-pin.json").read_text())
         app_ffi_pin.check_manifest((package / "Package.swift").read_text(), checksum)
+
+    def test_the_target_list_end_with_a_build_tool_plugin_appended_is_accepted(self):
+        package = ROOT / "Packages/macOS/CmuxNext"
+        _, checksum = app_ffi_pin.read((package / "app-ffi-pin.json").read_text())
+        text = (package / "Package.swift").read_text()
+        plugin = '] + [appFFI, .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin")]'
+        self.assertIn(plugin, text)
+        app_ffi_pin.check_manifest(text, checksum)
+        # a plugin line that names the loader in any other shape is still refused
+        bad = text.replace(plugin, '] + [appFFI, .plugin(name: "X", capability: .buildTool(), path: "a b")]')
+        with self.assertRaises(app_ffi_pin.NotCanonical):
+            app_ffi_pin.check_manifest(bad, checksum)

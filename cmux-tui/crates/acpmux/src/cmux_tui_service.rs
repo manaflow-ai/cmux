@@ -19,6 +19,15 @@
 //!   the remote daemon, under the same consent: ssh rides the carrier as a ProxyCommand
 //!   (leo-workspace `tools/carrier-pipe`) and sshd still checks every login.
 //!
+//! - Held here: a plain pipe to a port (no `resume`, no early bytes, what `carrier-pipe`, scp and
+//!   `ssh -R` send) is held by this daemon (RFD 0127 cut 4): it dials M's
+//!   [`CircuitService::CmuxTuiResume`], whose far end M's pipe host keeps past M's acpmux
+//!   restarting (`hub_carrier_pipe_host.rs`), and when M's daemon swaps to a new build the
+//!   circuit is dialed again and the pipe resumes where it stopped. The client sees one
+//!   connection that never broke. An M from before held pipes refuses them `service.unknown`,
+//!   and the pipe is a plain one, as before. `resume: false` asks for a plain pipe;
+//!   `resume: true` is a client that holds the pipe itself (`acpmux machine pipe`).
+//!
 //! What grants what: the carrier's Noise handshake proves the dialer is one of this person's
 //! live machines (the platform's `peers`), nothing more. Running commands still takes a device
 //! the remote daemon enrolled (`cmux remote enroll`): the daemon listens on loopback without
@@ -28,6 +37,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
+use cmux_remote::resume_hold::{Held, RESUME_GRACE, hold};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
@@ -56,14 +66,14 @@ impl CmuxTuiGate for ConfiguredGate {
             (config.remote_daemon.clone(), config.remote_pipe.ssh)
         };
         let consent =
-            tokio::task::spawn_blocking(|| crate::cli::cloud_join::consent_status_for(&json!({})))
+            tokio::task::spawn_blocking(|| crate::cloud_join::consent_status_for(&json!({})))
                 .await
                 .unwrap_or_else(|_| json!({"consentRequired": true}));
         let admitted = admit_with(configured.as_deref(), ssh, &consent, port);
-        if admitted.as_ref().is_err_and(|r| r.reason == crate::cli::cloud_join::CONSENT_REQUIRED) {
+        if admitted.as_ref().is_err_and(|r| r.reason == crate::machine_record::CONSENT_REQUIRED) {
             // The app's consent settings show that something asked (`lastRefusal`).
             let _ = tokio::task::spawn_blocking(|| {
-                crate::cli::cloud_join::record_consent_refusal("control")
+                crate::machine_record::record_consent_refusal("control")
             })
             .await;
         }
@@ -130,7 +140,7 @@ fn consented(consent: &Value) -> Result<(), ServiceRefusal> {
     let granted = consent.pointer("/consent/control").and_then(Value::as_str) == Some("granted");
     if required && !granted {
         return Err(ServiceRefusal::new(
-            crate::cli::cloud_join::CONSENT_REQUIRED,
+            crate::machine_record::CONSENT_REQUIRED,
             "this machine's owner has not granted control from elsewhere",
         ));
     }
@@ -210,6 +220,88 @@ fn is_broker_pipe(params: &Value) -> bool {
         == Some(crate::hub_carrier::LANE_GH_BROKER_SERVICE)
 }
 
+/// The service a `remote.pipe` to `port` dials, and whether this daemon holds the pipe across
+/// the far daemon's restarts ([`carry_held`]). A client that holds the pipe itself
+/// (`resume: true`) gets what it named; `resume: false` gets a plain pipe. Any other pipe to a
+/// port is held here, unless it brought early bytes (a client that speaks first, whose bytes
+/// would have to go out before the hold's handshake).
+///
+/// A broker pipe is held here too (unless `resume: false`), its early bytes (the call's first
+/// line) carried in the hold behind its handshake: a call in flight on the broker host lives
+/// through that host's acpmux updating to a new build, where it was cut on every one (a carrier
+/// owner restarted about 96 times a day, each cutting every Mac's calls). Its first line still
+/// picks the circuit, bulk or cheap, as a plain broker stream's does.
+fn pipe_service(params: &Value, port: u16, early: &[u8]) -> (CircuitService, bool) {
+    if is_broker_pipe(params) {
+        if params.get("resume").and_then(Value::as_bool) == Some(false) {
+            return (CircuitService::LaneGhBroker, false);
+        }
+        let line = early.split(|b| *b == b'\n').next().unwrap_or_default();
+        let bulk = !early.is_empty()
+            && crate::hub_carrier::broker::classify(line).cost
+                == crate::hub_carrier::broker::Cost::Bulk;
+        return (CircuitService::LaneGhBrokerResume { bulk }, true);
+    }
+    match params.get("resume").and_then(Value::as_bool) {
+        Some(true) => (CircuitService::CmuxTuiResume { port }, false),
+        Some(false) => (CircuitService::CmuxTui { port }, false),
+        None if early.is_empty() => (CircuitService::CmuxTuiResume { port }, true),
+        None => (CircuitService::CmuxTui { port }, false),
+    }
+}
+
+/// The plain service a held `service` falls back to on a far acpmux that does not hold pipes.
+fn plain_of(service: CircuitService) -> CircuitService {
+    match service {
+        CircuitService::CmuxTuiResume { port } => CircuitService::CmuxTui { port },
+        CircuitService::LaneGhBrokerResume { .. } => CircuitService::LaneGhBroker,
+        other => other,
+    }
+}
+
+/// The far reasons for which a pipe this daemon wanted to hold is opened plain instead: a far
+/// acpmux from before held pipes, or one that serves them only on a kept circuit it does not
+/// keep, refuses `service.unknown`; one that cannot name the dialer's key cannot own its pipe.
+fn opens_plain_instead(error: &str) -> bool {
+    let refusal = crate::machine_routes::refusal_of(error);
+    matches!(
+        refusal.get("reason").and_then(Value::as_str),
+        Some("service.unknown" | "service.unknown_machine")
+    )
+}
+
+/// Carry `local` (a plain `remote.pipe` client) over held pipes to the far machine: `first`,
+/// already past the far service's answer, then each one `redial` opens after a break, within
+/// `grace` of it. The far end (its pipe host) keeps the far connection open across a break, so
+/// the far daemon's restart costs the client a pause, never its connection, and no byte is lost
+/// or doubled (`cmux_remote::resume_hold`).
+pub(crate) async fn carry_held<L, T, D, Fut>(
+    local: L,
+    first: T,
+    mut redial: D,
+    grace: std::time::Duration,
+) -> Held
+where
+    L: AsyncRead + AsyncWrite + Send,
+    T: AsyncRead + AsyncWrite + Send + Unpin,
+    D: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let mut first = Some(first);
+    let connect = || {
+        let ready = first.take();
+        let next = if ready.is_none() { Some(redial()) } else { None };
+        async move {
+            match (ready, next) {
+                (Some(ready), _) => Ok(ready),
+                (None, Some(next)) => next.await,
+                (None, None) => Err("no pipe to resume on".to_owned()),
+            }
+        }
+    };
+    hold(local, connect, grace).await
+}
+
 /// The `daemonId` of the one machine the hub's address book lists as `name` (its host, any
 /// case), among `machines` (`(daemonId, host)`). None when no machine or more than one has it.
 fn book_key(machines: &[(String, String)], name: &str) -> Option<String> {
@@ -244,6 +336,9 @@ fn is_key(text: &str) -> bool {
 /// service's reply comes one relay round trip after the dial instead of two. An acpmux from
 /// before `early` ignores the field and carries those bytes after its reply, as any others, so
 /// a client may send it to any daemon.
+///
+/// A plain pipe to a port is held here across the far daemon's restarts ([`pipe_service`],
+/// [`carry_held`]).
 pub(crate) async fn serve_pipe<R, W>(
     hub: Arc<Hub>,
     id: Value,
@@ -251,8 +346,8 @@ pub(crate) async fn serve_pipe<R, W>(
     mut reader: R,
     mut writer: W,
 ) where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
+    R: AsyncRead + Unpin + Send,
+    W: AsyncWrite + Unpin + Send,
 {
     let dialed = async {
         let early = read_early(&mut reader, &params).await?;
@@ -265,27 +360,45 @@ pub(crate) async fn serve_pipe<R, W>(
             )
             .with_data(json!({"reason": "carrier.off"}))
         })?;
+        // `fresh: true` (the broker forward after repeated unanswered pings): the kept circuit to the
+        // machine is cut so this dial opens a new one, not another stream on a dead one.
+        if params.get("fresh").and_then(Value::as_bool) == Some(true)
+            && carrier.cut_kept(&daemon).await
+        {
+            tracing::info!("remote.pipe: cut the kept circuit to {daemon} on the caller's word it is dead");
+        }
         // The far machine's refusal keeps its own reason (`consent_required`, ...): the CLI
         // ends on one no redial cures and redials the rest (`machine.unreachable`).
         // `service: "lane-gh-broker"`: the far machine's lane-gh broker (RFD 0127 cut 2).
         // `resume`: the far acpmux holds the pipe across this one's end (RFD 0127 cut 4,
-        // `hub_carrier_resume.rs`); the client resumes it on its next pipe.
-        let service = if is_broker_pipe(&params) {
-            CircuitService::LaneGhBroker
-        } else if params.get("resume").and_then(Value::as_bool) == Some(true) {
-            CircuitService::CmuxTuiResume { port }
-        } else {
-            CircuitService::CmuxTui { port }
-        };
-        carrier.dial_service_early(&daemon, service, &early).await.map_err(|e| {
+        // `hub_carrier_resume.rs`); the client resumes it on its next pipe. A plain pipe is
+        // held the same way by this daemon ([`carry_held`]).
+        let refused = |e: String| {
             let refusal = crate::machine_routes::refusal_of(&e);
             let message =
                 refusal.get("error").and_then(serde_json::Value::as_str).unwrap_or(&e).to_owned();
             RpcError::new(-32000, message).with_data(json!({"reason": refusal.get("reason")}))
-        })
+        };
+        let (service, held) = pipe_service(&params, port, &early);
+        // A held pipe's early bytes go behind the hold's handshake, never in the open.
+        let open_early: &[u8] = if held { &[] } else { &early };
+        let dialed = carrier.dial_service_early(&daemon, service, open_early).await;
+        let (circuit, report, held) = match dialed {
+            Ok((circuit, report)) => (circuit, report, held),
+            Err(e) if held && opens_plain_instead(&e) => {
+                tracing::debug!(port, "remote.pipe: the far machine holds no pipes: {e}");
+                let plain = plain_of(service);
+                let (circuit, report) =
+                    carrier.dial_service_early(&daemon, plain, &early).await.map_err(refused)?;
+                (circuit, report, false)
+            }
+            Err(e) => return Err(refused(e)),
+        };
+        let early = if held { early } else { Vec::new() };
+        Ok((circuit, report, held.then(|| (carrier.clone(), daemon, service)), early))
     }
     .await;
-    let (mut circuit, report) = match dialed {
+    let (mut circuit, report, held, early) = match dialed {
         Ok(circuit) => circuit,
         Err(error) => {
             let _ = writer.write_all(Message::err(id, error).to_line().as_bytes()).await;
@@ -300,8 +413,27 @@ pub(crate) async fn serve_pipe<R, W>(
     if writer.write_all(reply.to_line().as_bytes()).await.is_err() {
         return;
     }
-    let mut local = tokio::io::join(reader, writer);
-    let _ = tokio::io::copy_bidirectional(&mut local, &mut circuit).await;
+    let Some((carrier, daemon, service)) = held else {
+        let mut local = tokio::io::join(reader, writer);
+        let _ = tokio::io::copy_bidirectional(&mut local, &mut circuit).await;
+        return;
+    };
+    // A held broker call's first line, read before the dial, is the pipe's first bytes.
+    let local = tokio::io::join(
+        tokio::io::AsyncReadExt::chain(std::io::Cursor::new(early), reader),
+        writer,
+    );
+    let port = match service {
+        CircuitService::CmuxTuiResume { port } => port,
+        _ => 0,
+    };
+    let redial = || {
+        let (carrier, daemon) = (carrier.clone(), daemon.clone());
+        async move { carrier.dial_service(&daemon, service).await }
+    };
+    if let Held::Failed(why) = carry_held(local, circuit, redial, RESUME_GRACE).await {
+        tracing::info!(port, "remote.pipe: a held pipe ended: {why}");
+    }
 }
 
 /// How long a pipe's declared early bytes may take to arrive after its request line.
@@ -332,6 +464,6 @@ async fn read_early<R: AsyncRead + Unpin>(
     Ok(early)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "cmux_tui_service_tests.rs"]
 mod tests;

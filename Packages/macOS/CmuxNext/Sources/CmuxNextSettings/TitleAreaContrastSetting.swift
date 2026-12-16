@@ -12,15 +12,9 @@ import CoreGraphics
 public nonisolated struct TitleAreaContrastSetting: Sendable {
     public init() {}
 
+    /// Rust's `chrome_placement.parse` (cmux-config `app_ops/chrome_theme.rs`) reads it.
     static func parse(_ root: JSONValue, diagnostics: inout [SettingsDiagnostic]) -> Double {
-        guard let value = root.value(at: configPath) else { return fallback }
-        let path = configPath.joined(separator: "."), expected = "expected a number from \(range.lowerBound) to \(range.upperBound)"
-        guard let number = value.doubleValue, number.isFinite else {
-            diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: path, message: expected))
-            return fallback
-        }
-        if !range.contains(number) { diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: path, message: expected + "; clamped")) }
-        return min(max(number, range.lowerBound), range.upperBound)
+        chromePlacementRead(root, configPath, &diagnostics)?.doubleValue ?? fallback
     }
 
     /// The contrast `snapshot` asks for.
@@ -44,15 +38,9 @@ extension SettingsApplier {
 public nonisolated struct TitleAreaToneSetting: Sendable {
     public init() {}
 
+    /// Rust's `chrome_placement.parse` (cmux-config `app_ops/chrome_theme.rs`) reads it.
     static func parse(_ root: JSONValue, diagnostics: inout [SettingsDiagnostic]) -> TitleAreaTone {
-        guard let value = root.value(at: configPath) else { return fallback }
-        guard let text = value.stringValue, let tone = TitleAreaTone(rawValue: text) else {
-            let choices = TitleAreaTone.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
-            diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: configPath.joined(separator: "."),
-                                                  message: "expected one of \(choices)"))
-            return fallback
-        }
-        return tone
+        chromePlacementRead(root, configPath, &diagnostics)?.stringValue.flatMap(TitleAreaTone.init(rawValue:)) ?? fallback
     }
 
     /// The tone `snapshot` asks for.

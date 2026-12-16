@@ -10,6 +10,7 @@ import { expect, test } from "bun:test";
 import type { ViteDevServer } from "vite";
 import {
   dynamicImportFailed,
+  mountFailure,
   NAVIGATION_ATTEMPT_MS,
   outdatedOptimizeDep,
   stalled,
@@ -165,6 +166,29 @@ test("Vite's Outdated Optimize Dep loads again, and fails at the deadline with i
   await expect(
     warmGalleryFrame("http://127.0.0.1:1", "agent-pane.chat-width", { browser: never.browser, timeoutMs: 50 }),
   ).rejects.toThrow(/Outdated Optimize Dep.*at the 50 ms deadline/s);
+});
+
+// Chrome names only the root module of a failed dynamic import (here mountModel.tsx), not the nested
+// request that failed under it: base-check runs on 2026-12-13 failed every gallery stage that way
+// and the log never said which module or status. The failure names the requests that failed.
+test("a failed dynamic import names the requests that failed under it", () => {
+  const failed = [
+    "500 Internal Server Error http://127.0.0.1:35565/gallery/src/agent-session/acpmux/model.ts: Transform failed",
+    "net::ERR_EMPTY_RESPONSE http://127.0.0.1:35565/gallery/node_modules/.vite/deps/react.js",
+  ];
+  const named = mountFailure(STALE_IMPORT, failed);
+  expect(named).toContain(STALE_IMPORT);
+  expect(named).toContain("500 Internal Server Error http://127.0.0.1:35565/gallery/src/agent-session/acpmux/model.ts");
+  expect(named).toContain("net::ERR_EMPTY_RESPONSE");
+  // At most 8 named, the rest counted.
+  const many = Array.from({ length: 11 }, (_, i) => `404 Not Found http://127.0.0.1:1/m${i}.ts`);
+  const capped = mountFailure(STALE_IMPORT, many);
+  expect(capped).toContain("/m7.ts");
+  expect(capped).not.toContain("/m8.ts");
+  expect(capped).toContain("3 more");
+  // Nothing failed, or another mount error: the message as it was.
+  expect(mountFailure(STALE_IMPORT, [])).toBe(STALE_IMPORT);
+  expect(mountFailure("TypeError: x is undefined", failed)).toBe("TypeError: x is undefined");
 });
 
 test("the matchers name only the optimizer's own evidence and stuck gotos", () => {

@@ -4,20 +4,18 @@
 //! daemon is started with (`<current exe> <prefix…> daemon run`).
 
 use crate::cli::command::{Cli, Command, aliases, flatten};
-use crate::cli::errors;
+use crate::cli::command_daemon::DaemonRunArgs;
+#[cfg(test)]
+use crate::cli::one_shot::ONE_SHOT_WORKERS;
+use crate::cli::one_shot::{one_shot_kind, workers_for};
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
+use crate::errors;
 use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches, Subcommand};
 use std::ffi::OsString;
 
 static ORIGINAL_ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-static PROGRAM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// The command the caller used, for follow-up commands printed by the CLI.
-pub(crate) fn program() -> &'static str {
-    PROGRAM.get().map_or("acpmux", String::as_str)
-}
 
 /// The engine arguments, with the executable or cmux scope removed.
 pub(crate) fn original_args() -> Option<&'static [String]> {
@@ -59,6 +57,28 @@ pub unsafe fn process_main() -> Result<()> {
         // SAFETY: as above, before any thread exists.
         unsafe { std::env::remove_var(key) };
     }
+    // A HOME that is another account's folder (a privileged updater's restart can leave
+    // HOME=/var/root) becomes this account's own, before anything reads it.
+    #[cfg(unix)]
+    if let Some(home) = crate::daemon::foreign_home_replacement() {
+        eprintln!(
+            "acpmux: HOME {:?} is another account's; using {}",
+            std::env::var_os("HOME"),
+            home.display()
+        );
+        // SAFETY: as above, before any thread exists.
+        unsafe { std::env::set_var("HOME", &home) };
+    }
+    // A user process handed root's HOME (a root launcher's `sudo -u` without -H) takes its own
+    // account's home, so it and everything it starts read the user's files (account_home.rs).
+    // SAFETY: as above, before any thread exists.
+    unsafe { crate::daemon::pin_account_home() };
+    // gh runs through the gh-quota shim in everything this process starts (`gh_shim_path.rs`).
+    #[cfg(unix)]
+    // SAFETY: as above, before any thread exists.
+    unsafe {
+        crate::gh_shim_path::put_first()
+    };
     crate::heap_profile::start();
     // glibc builds: sixteen malloc arenas, not eight per core (malloc_arenas.rs).
     // SAFETY: as above, before any thread exists.
@@ -68,6 +88,32 @@ pub unsafe fn process_main() -> Result<()> {
         cmux_tui_platform::malloc_space::forget();
     }
     main(std::env::args_os().skip(1).collect(), Invocation::default())
+}
+
+/// Runs this process again (`execv`, same pid, same argv and descriptors) without the keys
+/// [`crate::config::daemon_start_scrub`] names, when `args` is `daemon run` and the env holds
+/// any. The env goes in the new image's exec, so nothing mutates this process's own env while
+/// another thread may read it. An exec that fails is logged on stderr and the daemon runs on:
+/// its children still drop the keys (`agent/command.rs`, `mcp_gateway::server_env`).
+#[cfg(unix)]
+fn daemon_run_without_turn_scope(args: &[OsString]) {
+    use std::os::unix::process::CommandExt as _;
+    let drop = crate::config::daemon_start_scrub(args, std::env::vars_os().map(|(k, _)| k));
+    if drop.is_empty() {
+        return;
+    }
+    let mut argv = std::env::args_os();
+    let (Some(argv0), Ok(exe)) = (argv.next(), std::env::current_exe()) else { return };
+    let mut command = std::process::Command::new(exe);
+    command.arg0(argv0).args(argv);
+    for key in &drop {
+        command.env_remove(key);
+    }
+    let error = command.exec();
+    eprintln!(
+        "acpmux daemon: could not start again without {}: {error}",
+        drop.iter().map(|k| k.to_string_lossy()).collect::<Vec<_>>().join(", ")
+    );
 }
 
 /// Run the acpmux command line. `args` excludes the program name.
@@ -82,6 +128,11 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
         libc::sigemptyset(&mut empty);
         libc::pthread_sigmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut());
     }
+    // A daemon never serves with a Chief turn's tool scope in its env (`config::CHIEF_TOOL_SCOPE_ENV`):
+    // a `daemon run` a launcher started with one runs itself again without it, before any thread
+    // or child of its own exists.
+    #[cfg(unix)]
+    daemon_run_without_turn_scope(&args);
     crate::daemon::set_daemon_prefix(invocation.daemon_prefix.clone());
     // An agent host serves one harness for its controller; it has no CLI.
     // Its tier (`qos.rs`) is set before any thread starts.
@@ -90,11 +141,22 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
         crate::qos::enter(crate::qos::Role::AgentHost);
         return crate::agent_host::host::main();
     }
+    #[cfg(target_os = "macos")]
+    if let Some(run) = crate::warm_shell::subcommand(&args) {
+        return run;
+    }
     // A background task's runner (`bg_run.rs`): one task, no CLI.
     if args.first().is_some_and(|a| a == crate::bg_run::RUN_ARG) {
         crate::oom_rank::raise_agent();
         crate::qos::enter(crate::qos::Role::BackgroundTaskRunner);
         return crate::bg_run::main();
+    }
+    // Every background task of this build, on one thread (`bg_supervisor.rs`): no CLI.
+    #[cfg(unix)]
+    if args.first().is_some_and(|a| a == crate::bg_supervisor::SUPERVISE_ARG) {
+        crate::oom_rank::raise_agent();
+        crate::qos::enter(crate::qos::Role::BackgroundTaskRunner);
+        return crate::bg_supervisor::main(&args);
     }
     // A listener keeper across a service-manager restart (`daemon/listener_keeper.rs`).
     #[cfg(unix)]
@@ -105,14 +167,31 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if args.first().is_some_and(|a| a == crate::god_fixture::SEED_CHAT_ARG) {
         return crate::god_fixture::seed_chat_main(args.get(1..).unwrap_or_default());
     }
-    // A shared MCP server's relay for a harness (`mcp_pool.rs`): no runtime, stdout is MCP's.
+    // A shared MCP server's relay for a harness, or the pool alone for a bench (`mcp_pool.rs`).
     #[cfg(unix)]
-    if args.first().is_some_and(|a| a == crate::mcp_pool::SHIM_ARG) {
-        return crate::mcp_pool::shim_main(args.get(1..).unwrap_or_default());
+    if let Some(run) = crate::mcp_pool::subcommand(&args) {
+        return run;
+    }
+    // A Codex chat's relay to its shared app-server, and that server's keeper (`codex_pool.rs`).
+    if let Some(run) = crate::codex_pool::subcommand(&args) {
+        return run;
+    }
+    // `acpmux collate stats|install` (`collate.rs`): no daemon, no runtime. A collate shim's own
+    // call comes in as `run-vm --shim collate-PROGRAM` (below), whose exit the shell reads.
+    if args.first().is_some_and(|a| a == crate::collate::SUBCOMMAND) {
+        let rest: Vec<String> =
+            args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        return crate::collate::cli_main(&rest);
     }
     // Claude Code's PreToolUse hook for background shells (`bg_hook.rs`).
     if args.first().is_some_and(|a| a == crate::bg_hook::HOOK_ARG) {
         return crate::bg_hook::main(args.get(1).map(std::path::PathBuf::from));
+    }
+    // The census of subagent stops misread as the person's (`stop_note.rs`).
+    if args.first().is_some_and(|a| a == crate::stop_note::CENSUS_ARG) {
+        let rest: Vec<String> =
+            args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        return crate::stop_note::census_main(&rest);
     }
     // A parked wait (`parked_wait.rs`): one `sleep` handed to the platform, no CLI.
     if args.first().is_some_and(|a| a == crate::parked_wait::ARG) {
@@ -171,11 +250,60 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if let Some(home) = invocation.home.clone() {
         crate::config::set_home_override(home);
     }
+    // A collate shim's call goes straight to the shim, before the CLI's grammar and runtime:
+    // through them a call took 54 ms at the median on a fleet worker (`git --version`: 3 ms), and
+    // under ten agents' load 150 ms, more than the search it budgets.
+    if let Some(code) = collate_shim_call(&args) {
+        exit_as_command(code);
+    }
+    // `--version` / `-V` needs neither clap's 100+ subcommand grammar tree nor a Tokio runtime.
+    if is_bare_version_call(&args) {
+        println!("{} {}", invocation.display_name, crate::hub::version_line());
+        return Ok(());
+    }
     let daemon = crate::daemon_priority::is_daemon_run(&args);
     let word_rule = runtime_workers(&args);
     let parsed = parse(args, invocation);
+    // A one-shot call is scheduled as the daemon is, not as the agent that called it
+    // (`daemon_priority.rs`): before the runtime starts, so its threads start there too.
+    if parsed.cli.command.as_ref().and_then(one_shot_kind).is_some() {
+        crate::daemon_priority::cli_join_daemon();
+    }
     runtime_with(daemon, workers_for(word_rule, parsed.cli.command.as_ref()))?
         .block_on(async_main(parsed))
+}
+
+/// True when the caller asked only for the root version (`acpmux --version` or `-V`),
+/// which can print directly without constructing clap's full subcommand grammar.
+fn is_bare_version_call(args: &[OsString]) -> bool {
+    matches!(args, [flag] if flag == "--version" || flag == "-V")
+}
+
+/// True when `argv` asks for help (`-h` / `--help` before `--`, or `help` as the command word),
+/// so `parse` attaches help examples in a single grammar build instead of building `Cli::command()` twice.
+fn wants_help(argv: &[OsString], at: usize) -> bool {
+    argv.iter().skip(1).take_while(|a| *a != "--").any(|a| *a == "-h" || *a == "--help")
+        || argv.get(at).is_some_and(|a| a == "help")
+}
+
+/// Ends this process with the exit of the command it ran for an agent's shell.
+fn exit_as_command(code: i32) -> ! {
+    // crash-allow: the agent's shell reads the command's own exit code, as if it ran here
+    std::process::exit(code)
+}
+
+/// `run-vm --shim collate-PROGRAM -- ARGS` (what a collate shim runs, `collate.rs`): the exit of
+/// [`crate::collate::shim_main`]. `None` for anything else, or a word that is not UTF-8 (the
+/// CLI's own parse then answers it, as before).
+fn collate_shim_call(args: &[OsString]) -> Option<i32> {
+    let [run_vm, shim, program, dashes, rest @ ..] = args else { return None };
+    if run_vm != "run-vm" || shim != "--shim" || dashes != "--" {
+        return None;
+    }
+    let program = program.to_str()?.strip_prefix(crate::collate::SHIM_PREFIX)?;
+    let rest: Vec<String> =
+        rest.iter().map(|a| a.to_str().map(str::to_owned)).collect::<Option<_>>()?;
+    Some(crate::collate::shim_main(program, &rest))
 }
 
 /// The stdio MCP servers acpmux gives each agent session (`agent_tools.rs`).
@@ -207,6 +335,9 @@ const TOOLS_MCP_WORKERS: usize = 1;
 /// that takes no bytes must not keep a stopped daemon from exiting.
 // timeout: a hang breaker on a local log write at exit, not a wait for a slow path; lines not written in time are dropped
 const LOG_FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+/// The final flush's least wait: the lines are in memory, so this is one write, not a disk sync.
+// timeout: a log writer stuck on a full or hung disk; the process exits regardless.
+const LOG_FLUSH_FLOOR: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The worker count `args` (without the program name) runs with: None is
 /// tokio's default, one per core.
@@ -242,6 +373,13 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
     if daemon {
         crate::daemon_priority::raise();
         builder.on_thread_start(crate::daemon_priority::thread_start);
+        // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
+        // which carry the same name, and a park is the stall watch's beat (`daemon/runtime_stall.rs`).
+        builder.on_thread_park(crate::daemon::runtime_stall::parked);
+        builder.on_thread_unpark(|| {
+            crate::daemon::runtime_stall::unparked();
+            crate::gauges::runtime_unparked();
+        });
     }
     if let Some(workers) = workers {
         builder.worker_threads(workers);
@@ -249,40 +387,34 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
     builder.enable_all().build()
 }
 
-/// Worker threads of a one-shot client call (`one_shot`): the call's future runs on the
-/// main thread (`block_on`), and the client's reader task needs one worker. Still a multi-thread
-/// runtime, so `block_in_place` works.
-const ONE_SHOT_WORKERS: usize = 1;
-
-/// Whether `command` is a one-shot call to the daemon: one connect, one hello, a few requests,
-/// then exit. Each tokio worker is a thread the kernel must schedule twice more, once to park and
-/// once to exit (exit_group waits for every thread), and on a loaded host each waits behind the
-/// busy ones: a worker per core cost `acpmux ls` most of its 812 ms p99 at 10 busy loops per core
-/// (cmux#51033's duress bench), while the call itself needs one.
-fn one_shot(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Ls(_)
-            | Command::Send { .. }
-            | Command::Register { .. }
-            | Command::Status { .. }
-            | Command::Info { .. }
-            | Command::Last { .. }
-            | Command::Pending
-    )
-}
-
-/// The worker count a parsed command runs with: the word rule (`runtime_workers`) first, then one
-/// worker for a one-shot call, else None (tokio's default, one per core).
-fn workers_for(word_rule: Option<usize>, command: Option<&Command>) -> Option<usize> {
-    word_rule.or_else(|| command.filter(|c| one_shot(c)).map(|_| ONE_SHOT_WORKERS))
-}
-
 /// A command line read before any runtime exists: `--version`, `--help` and a refused command
 /// end here with no thread started, and the runtime is sized for the command it will run.
 struct Parsed {
     cli: Cli,
     json_out: bool,
+}
+
+/// The group words a session list is typed under (`sessions ls`): none of them has an `ls`.
+pub(super) const LIST_GROUPS: &[&str] = &["session", "sessions", "s", "agent", "agents"];
+
+/// `GROUP ls|list …` (a [`LIST_GROUPS`] word) is `ls …`, and a bare `sessions` is `ls`; true when
+/// rewritten. Only the group word goes, so the filters and flags after it stay `ls`'s.
+pub(super) fn list_group_is_ls(argv: &mut Vec<OsString>, at: usize) -> bool {
+    let word = |i: usize| argv.get(i).and_then(|a| a.to_str());
+    let Some(group) = word(at).filter(|w| LIST_GROUPS.contains(w)) else { return false };
+    let next = word(at + 1);
+    if matches!(next, Some("ls" | "list")) {
+        argv.remove(at);
+        return true;
+    }
+    if group == "sessions"
+        && (next.is_none() || next.is_some_and(|w| w.starts_with('-')))
+        && let Some(slot) = argv.get_mut(at)
+    {
+        *slot = "ls".into();
+        return true;
+    }
+    false
 }
 
 fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
@@ -310,6 +442,15 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         *word = "session".into();
         argv.insert(at + 1, "stop".into());
     }
+    // `acpmux wait pr N` and `wait run ID` wait on GitHub CI (`ci wait`), not on a session.
+    let after_wait: Vec<&str> =
+        argv.iter().skip(at + 1).take(2).filter_map(|a| a.to_str()).collect();
+    if argv.get(at).is_some_and(|a| a == "wait") && crate::cli::ci_wait::wait_alias(&after_wait) {
+        argv.insert(at, "ci".into());
+    }
+    // `acpmux sessions ls`, `session list`, `agent ls`, `agents ls` list sessions (`ls`), as
+    // `cmux agent ls` and `cmux chats ls` do (ask-cbd4994acf); `agent ls` ran `ls agent`.
+    list_group_is_ls(&mut argv, at);
     let run_alias = argv.get(at).map(|a| a == "run" || a == "exec").unwrap_or(false);
     let exec_alias = argv.get(at).map(|a| a == "exec").unwrap_or(false);
     // `events`, `log`, `logs`: a guess at `session tail`, run and named so the next call uses it.
@@ -319,7 +460,7 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         .filter(|a| aliases::TAIL.contains(a))
         .map(str::to_owned);
     // clap keeps command names as `&'static str`; one per process.
-    let name = PROGRAM.get_or_init(|| invocation.display_name.clone()).as_str();
+    let name = crate::program_name::set(&invocation.display_name);
     let build_grammar = |front_door| {
         crate::cli::help_examples::attach(Cli::command(), front_door).name(name).bin_name(name)
     };
@@ -327,8 +468,14 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
     // examples onto every command (`help_examples::attach`) was most of what an `acpmux ls`,
     // `send` or `register` spent before its first syscall, and on a host at load 10x its cores
     // each millisecond of CPU waits its turn (the duress bench's cpu leg: `start` 750 ms of a
-    // 1,099 ms `ls` p99). Help, a refusal or a recovery reparses with the examples attached.
-    let mut grammar = Cli::command().name(name).bin_name(name);
+    // 1,099 ms `ls` p99). When the caller explicitly asked for help, attach examples once up
+    // front instead of building the grammar twice; refusals/recoveries still reparse with them.
+    let help_requested = wants_help(&argv, at);
+    let mut grammar = if help_requested {
+        build_grammar(name == "cmux agent")
+    } else {
+        Cli::command().name(name).bin_name(name)
+    };
     let json_out = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
     let matches = match grammar.try_get_matches_from_mut(argv.clone()) {
         Ok(matches) => matches,
@@ -337,10 +484,16 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         // A flag another command takes says which, and what this one does instead; a root word
         // a command group takes names that command; under --json any other is the envelope.
         Err(e) => {
+            // A cmux word (`acpmux identify`, `acpmux pane current …`) is that cmux command.
+            crate::cli::cmux_forward::forward_cmux_word(&e, &argv, at, name);
             // Only help and errors need front-door spellings. Normal calls use the
             // unchanged engine grammar, including its canonical variant names.
-            grammar = build_grammar(name == "cmux agent");
-            let e = grammar.try_get_matches_from_mut(argv.clone()).err().unwrap_or(e);
+            let e = if help_requested {
+                e
+            } else {
+                grammar = build_grammar(name == "cmux agent");
+                grammar.try_get_matches_from_mut(argv.clone()).err().unwrap_or(e)
+            };
             let refusal = crate::cli::unknown_flag::explain(&e, &grammar, &argv, at, name)
                 .or_else(|| crate::cli::unknown_command::explain(&e, &grammar, &argv, at, name));
             if let Some(refusal) = refusal {
@@ -398,10 +551,17 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
 async fn async_main(parsed: Parsed) -> Result<()> {
     let Parsed { cli, json_out } = parsed;
     let command = cli.command;
+    // A one-shot call never waits unbounded on a daemon that does not answer (`client_deadline.rs`).
+    if let Some(kind) = command.as_ref().and_then(one_shot_kind) {
+        crate::client_deadline::arm(kind);
+    }
     match command {
         Some(Command::Gh { args }) => crate::cli::gh_shim::run(args).await,
         Some(Command::PrWait(args)) => crate::cli::pr_wait::run(args, json_out).await,
         Some(Command::GhRead(args)) => crate::cli::gh_read::run(args, json_out).await,
+        Some(Command::GhWrite(args)) => crate::cli::gh_write::run(args, json_out).await,
+        Some(Command::GhContent(args)) => crate::cli::gh_content::run(args),
+        Some(Command::GhMerged(args)) => crate::cli::gh_merged::run(args).await,
         Some(Command::Ci(ci)) => crate::cli::ci_wait::run(ci, json_out).await,
         Some(Command::RunAsk { file }) => crate::run_ask::run_cli(file).await,
         // Before anything that reads or writes the home: this runs as root.
@@ -409,7 +569,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         Some(Command::DaemonEnroll { person_key_fd }) => {
             let status = crate::daemon::provision::enroll_running(person_key_fd).await?;
             if json_out {
-                crate::cli::output::print_json(&status);
+                crate::output::print_json(&status);
             } else {
                 println!(
                     "enrolled: personKey {} personInstance {}",
@@ -428,20 +588,23 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             crate::tui_entry::run(client, None).await
         }
         Some(Command::DaemonRun {
-            listen,
-            token,
-            insecure_network_listen,
-            memory,
-            log,
-            ready_fd,
-            person_key_fd,
-            allow_dev_origin,
-            dev,
-            take_over,
-            handoff_lock_fd,
-            handoff_unix_fd,
-            handoff_ws_fd,
-            handoff_count,
+            args:
+                DaemonRunArgs {
+                    listen,
+                    token,
+                    insecure_network_listen,
+                    memory,
+                    log,
+                    ready_fd,
+                    person_key_fd,
+                    allow_dev_origin,
+                    dev,
+                    take_over,
+                    handoff_lock_fd,
+                    handoff_unix_fd,
+                    handoff_ws_fd,
+                    handoff_count,
+                },
         }) => {
             // Any of them: this start is a restart's exec in place (`daemon/handoff.rs`).
             let handoff = (handoff_lock_fd.is_some()
@@ -470,7 +633,25 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             match crate::log_sink::Sink::start(out) {
                 Ok(sink) => {
                     sink.install();
-                    init_logs(logs.with_writer(sink).finish());
+                    // A line that repeats past its call site's budget is held back and counted
+                    // before it is formatted (`log_repeats.rs`).
+                    match crate::log_repeats::Policy::from_env() {
+                        Some(policy) => {
+                            use tracing_subscriber::layer::SubscriberExt as _;
+                            let summaries = sink.clone();
+                            let repeats = crate::log_repeats::Repeats::new(
+                                policy,
+                                std::sync::Arc::new(move |line| summaries.write_line(line)),
+                            );
+                            repeats.install();
+                            init_logs(
+                                logs.with_writer(sink)
+                                    .finish()
+                                    .with(crate::log_repeats::RepeatLayer(repeats)),
+                            );
+                        }
+                        None => init_logs(logs.with_writer(sink).finish()),
+                    }
                 }
                 Err(e) => {
                     init_logs(logs.finish());
@@ -508,8 +689,16 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 &exit_tasks,
             )
             .await;
-            // The lines logged so far reach the log before the process ends.
-            crate::log_sink::flush(crate::daemon::shutdown_time_left().unwrap_or(LOG_FLUSH_BUDGET));
+            // The lines logged so far reach the log before the process ends, and the counts of
+            // the repeats held back since their last summary.
+            crate::log_repeats::say_pending();
+            // At least a short wait past the deadline: a stop that ran over lost its own
+            // "shutdown took" and "stopped" lines, the ones that say where its time went.
+            crate::log_sink::flush(
+                crate::daemon::shutdown_time_left()
+                    .unwrap_or(LOG_FLUSH_BUDGET)
+                    .max(LOG_FLUSH_FLOOR),
+            );
             if let Err(error) = result {
                 // A systemd start can race the daemon that is handing over
                 // this home. Keep its lock refusal a distinct, prevented
@@ -518,14 +707,14 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 // A supervised owner (`--take-over`) exits 1 instead: the unit restarts it
                 // (`Restart=always`) until the home is its own, never leaving the unit failed.
                 if !take_over && error.to_string().starts_with("another acpmux daemon holds ") {
-                    let error: anyhow::Error = crate::cli::errors::AppError::new(
-                        crate::cli::errors::Code::Runtime,
+                    let error: anyhow::Error = crate::errors::AppError::new(
+                        crate::errors::Code::Runtime,
                         "daemon_lock_held",
                         error.to_string(),
                     )
                     .with_exit(75)
                     .into();
-                    crate::cli::errors::exit_with(&error, false);
+                    crate::errors::exit_with(&error, false);
                 }
                 return Err(error);
             }
@@ -605,6 +794,14 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(e) => errors::exit_with(&e, json_out),
             }
         }
+        // This Mac's read grants, read and narrowed in place; no daemon.
+        Some(Command::Mac(cmd)) => {
+            let json_out = cli.json;
+            match crate::cli::mac_read_grants::run(cmd, json_out) {
+                Ok(()) => Ok(()),
+                Err(e) => errors::exit_with(&e, json_out),
+            }
+        }
         Some(Command::ForkRun(cmd)) => {
             let json_out = cli.json;
             match crate::cli::fork_run::run(cmd, json_out).await {
@@ -621,7 +818,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         }
         Some(Command::Resolve { query }) => {
             let json_out = cli.json;
-            match crate::cli::resolve::run(query, json_out).await {
+            match crate::resolve::run(query, json_out).await {
                 Ok(()) => Ok(()),
                 Err(e) => errors::exit_with(&e, json_out),
             }
@@ -629,6 +826,13 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         Some(Command::Channel(command)) => {
             let json_out = cli.json;
             match crate::cli::channel::run(command, json_out).await {
+                Ok(()) => Ok(()),
+                Err(e) => errors::exit_with(&e, json_out),
+            }
+        }
+        Some(Command::Who(args)) => {
+            let json_out = cli.json;
+            match crate::cli::who::run(args, json_out).await {
                 Ok(()) => Ok(()),
                 Err(e) => errors::exit_with(&e, json_out),
             }
@@ -668,6 +872,10 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(e) => errors::exit_with(&e, json_out),
             }
         }
+        Some(Command::Hooks(cmd)) => match crate::cli::hooks::run(cmd, cli.json).await {
+            0 => Ok(()),
+            code => errors::exit_code(code),
+        },
         Some(Command::Forum(cmd)) => {
             let json_out = cli.json;
             match crate::cli::forum::run(cmd, json_out).await {
@@ -740,6 +948,13 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             let code = match cmd {
                 Command::RunVm { shim, command } => {
                     let ran = match shim {
+                        // A collate shim (`collate.rs`): shared reads and the scan budget.
+                        Some(program) if program.starts_with(crate::collate::SHIM_PREFIX) => {
+                            let program = program
+                                .strip_prefix(crate::collate::SHIM_PREFIX)
+                                .unwrap_or_default();
+                            Ok(crate::collate::shim_main(program, &command))
+                        }
                         Some(program) => {
                             crate::placement::exec_router::shim_main(&program, &command).await
                         }
@@ -757,9 +972,13 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Command::SpecServe { command } => crate::spec_exec::main(&command),
                 _ => 1,
             };
-            // crash-allow: the agent's shell reads the command's own exit code, as if it ran here
-            std::process::exit(code)
+            exit_as_command(code)
         }
+        // No daemon: two reads of the person's plan and machines.
+        Some(Command::VmUsage) => match crate::placement::tier_gate::usage_main().await {
+            Ok(()) => Ok(()),
+            Err(e) => errors::exit_with(&e, cli.json),
+        },
         Some(Command::Exec(crate::cli::command::ExecCmd::Trace { last })) => {
             match crate::placement::exec_router::trace_main(last, cli.json) {
                 Ok(()) => Ok(()),
@@ -789,6 +1008,10 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(e) => errors::exit_with(&e, cli.json),
             }
         }
+        Some(Command::ForkMerge(args)) => match crate::cli::fork_merge::run(&args) {
+            Ok(()) => Ok(()),
+            Err(e) => errors::exit_with(&e, cli.json),
+        },
         Some(Command::SubForkJob) => match crate::placement::sub_fork_run::job_main().await {
             Ok(()) => Ok(()),
             Err(e) => errors::exit_with(&e, cli.json),
@@ -809,6 +1032,35 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                     errors::Code::Runtime,
                     "machine_auth_not_ok",
                     "this machine's agents do not reach models through the Cloud service",
+                )
+                .with_exit(1);
+                errors::exit_with(&anyhow::Error::new(app), cli.json)
+            }
+        }
+        Some(Command::MachineLogout { provider }) => {
+            let agents = match crate::cli::machine_logout::agents(provider.as_deref()) {
+                Ok(agents) => agents,
+                Err(message) => {
+                    let app = errors::AppError::new(errors::Code::Usage, "usage.invalid", message)
+                        .with_exit(2);
+                    errors::exit_with(&anyhow::Error::new(app), cli.json)
+                }
+            };
+            let report = crate::cli::machine_logout::report(&agents).await;
+            if cli.json {
+                println!("{report}");
+            } else {
+                for line in crate::cli::machine_logout::lines(&report) {
+                    println!("{line}");
+                }
+            }
+            if report["ok"] == true {
+                Ok(())
+            } else {
+                let app = errors::AppError::new(
+                    errors::Code::Runtime,
+                    "machine_logout_not_ok",
+                    "a provider login is still on this machine",
                 )
                 .with_exit(1);
                 errors::exit_with(&anyhow::Error::new(app), cli.json)
@@ -859,168 +1111,6 @@ where
     logs.with(crate::perf_trace::from_env()).init();
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn os(args: &[&str]) -> Vec<OsString> {
-        args.iter().map(OsString::from).collect()
-    }
-
-    #[test]
-    fn the_agent_router_recognizes_every_engine_command_and_alias() {
-        // Build the full grammar on the CLI stack. Run the router on the normal test thread.
-        let words = std::thread::Builder::new()
-            .stack_size(WORKER_STACK_BYTES)
-            .spawn(|| {
-                Cli::command()
-                    .get_subcommands()
-                    .flat_map(|cmd| {
-                        std::iter::once(cmd.get_name())
-                            .chain(cmd.get_all_aliases())
-                            .map(str::to_owned)
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap()
-            .join()
-            .unwrap();
-        for word in &words {
-            assert!(is_command(word), "{word}");
-        }
-        for &alias in aliases::GROUPS.iter().flat_map(|group| group.iter()) {
-            assert!(words.iter().any(|word| word == alias), "unregistered alias {alias}");
-        }
-        for word in ["stop", "--skill", "--guide"] {
-            assert!(is_command(word), "{word}");
-        }
-        for word in ["", "unknown-command", "open-terminal-as-chat"] {
-            assert!(!is_command(word), "{word}");
-        }
-    }
-
-    #[test]
-    fn an_agent_s_guess_at_a_session_s_events_runs_session_tail() {
-        use clap::Parser as _;
-        // The words an agent tried for interim-coord's events (Leo's screenshot, 2026-11-21):
-        // `events NAME --tail 25` and `log NAME`, both "unrecognized subcommand" before.
-        let parse = |args: &[&str]| {
-            let argv: Vec<OsString> =
-                std::iter::once("acpmux").chain(args.iter().copied()).map(Into::into).collect();
-            std::thread::Builder::new()
-                .stack_size(WORKER_STACK_BYTES)
-                .spawn(move || {
-                    let cli = Cli::try_parse_from(argv).unwrap_or_else(|e| panic!("{e}"));
-                    match cli.command.map(flatten) {
-                        Some(Command::Tail { session, last, follow, .. }) => {
-                            (session, last, follow)
-                        }
-                        _ => panic!("not tail"),
-                    }
-                })
-                .unwrap()
-                .join()
-                .unwrap()
-        };
-        assert_eq!(
-            parse(&["events", "interim-coord", "--tail", "25"]),
-            ("interim-coord".into(), 25, false)
-        );
-        assert_eq!(parse(&["log", "coord"]), ("coord".into(), 50, false));
-        assert_eq!(parse(&["logs", "coord", "-n", "5", "-f"]), ("coord".into(), 5, true));
-        assert_eq!(parse(&["session", "tail", "coord", "--tail", "7"]), ("coord".into(), 7, false));
-        for word in ["events", "log", "logs"] {
-            assert!(is_command(word), "{word}");
-        }
-    }
-
-    #[test]
-    fn a_stdio_mcp_server_runs_on_a_small_runtime() {
-        for name in [
-            "acpmux-mcp",
-            "subsession-mcp",
-            "forum-mcp",
-            "offer-mcp",
-            "secret-mcp",
-            "computer-use-mcp",
-            "repo-mcp",
-            "hosted-mcp",
-            "github-mcp",
-        ] {
-            assert_eq!(runtime_workers(&os(&[name])), Some(MCP_WORKERS), "{name}");
-            assert_eq!(runtime_workers(&os(&["--json", name])), Some(MCP_WORKERS), "{name}");
-        }
-        let bridge = os(&["bridge", "mcp", "--as", "codex-desktop"]);
-        assert_eq!(runtime_workers(&bridge), Some(MCP_WORKERS));
-        // acpmux's own servers in one process per chat: one worker.
-        assert_eq!(runtime_workers(&os(&["tools-mcp"])), Some(TOOLS_MCP_WORKERS));
-        assert_eq!(runtime(&os(&["tools-mcp"])).unwrap().metrics().num_workers(), 1);
-    }
-
-    #[test]
-    fn every_other_command_keeps_the_default_runtime() {
-        for args in [
-            &["ls"][..],
-            &["daemon", "run"],
-            &["send", "forum-mcp"],
-            &[],
-            &["--json"],
-            &["bridge", "inbox"],
-        ] {
-            assert_eq!(runtime_workers(&os(args)), None, "{args:?}");
-        }
-    }
-
-    /// The worker count each command line runs with, read as `main` reads it: the word rule, then
-    /// the parsed command (on the CLI's stack, as the grammar needs).
-    fn workers_of(args: &[&str]) -> Option<usize> {
-        let args = os(args);
-        std::thread::Builder::new()
-            .stack_size(WORKER_STACK_BYTES)
-            .spawn(move || {
-                use clap::Parser as _;
-                let mut argv = vec![OsString::from("acpmux")];
-                argv.extend(args.iter().cloned());
-                let cli = Cli::try_parse_from(argv).unwrap();
-                workers_for(runtime_workers(&args), cli.command.map(flatten).as_ref())
-            })
-            .unwrap()
-            .join()
-            .unwrap()
-    }
-
-    #[test]
-    fn a_one_shot_call_runs_on_one_worker_not_one_per_core() {
-        for args in [
-            &["ls"][..],
-            &["--json", "ls"],
-            &["send", "--no-wait", "worker", "hello"],
-            &["send", "worker", "hello"],
-            &["register", "duress-reg-1"],
-            &["status"],
-            &["info", "worker"],
-            &["last", "worker"],
-            &["pending"],
-        ] {
-            assert_eq!(workers_of(args), Some(ONE_SHOT_WORKERS), "{args:?}");
-        }
-        assert_eq!(runtime_with(false, Some(ONE_SHOT_WORKERS)).unwrap().metrics().num_workers(), 1);
-        // The daemon, the terminal UI and every other command keep tokio's default.
-        for args in [&["daemon", "run"][..], &[], &["--json"], &["attach", "worker"]] {
-            assert_eq!(workers_of(args), None, "{args:?}");
-        }
-        // The word rule still wins: a stdio MCP server keeps its two.
-        assert_eq!(workers_of(&["forum-mcp"]), Some(MCP_WORKERS));
-    }
-
-    #[test]
-    fn the_small_runtime_has_its_workers_and_not_one_per_core() {
-        let small = runtime(&os(&["forum-mcp"])).unwrap();
-        assert_eq!(small.metrics().num_workers(), MCP_WORKERS);
-        // Every other command keeps tokio's default: one worker per core.
-        let default = runtime(&os(&["ls"])).unwrap();
-        if std::thread::available_parallelism().unwrap().get() > MCP_WORKERS {
-            assert!(default.metrics().num_workers() > MCP_WORKERS);
-        }
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "entry_tests.rs"]
+mod tests;

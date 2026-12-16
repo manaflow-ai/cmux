@@ -34,6 +34,8 @@ pub fn request_for(ask: &TokenAsk) -> GithubActionParams {
         title: None,
         body: None,
         permissions: Some(ask.permissions.clone()),
+        private: None,
+        leak_words: None,
         deadline_ms: None,
     }
 }
@@ -116,6 +118,6 @@ pub fn refusal(e: &RpcError) -> Refused {
     refused(code, crate::github_broker::redact_github_tokens(&e.message))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "github_lane_mint_tests.rs"]
 mod tests;

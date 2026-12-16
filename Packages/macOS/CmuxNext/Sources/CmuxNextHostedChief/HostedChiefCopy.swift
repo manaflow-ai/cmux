@@ -80,14 +80,10 @@ final class HostedChiefCopy {
     /// where Chief brains run and 404 where they do not (cmux-next-ios lookUp).
     nonisolated static let probeAgent = "agent_00000000000000000000000000"
 
-    /// Whether this service runs Cloud Chief brains (nil: unknown, the probe failed).
+    /// Whether this service runs Cloud Chief brains (nil: unknown, the probe failed): `hosted_copy_brains`.
     static func brainsAvailable(_ http: HTTP) async -> Bool? {
-        guard let reply = try? await http.send("GET", "v1/chiefs/\(probeAgent)/brain") else { return nil }
-        switch reply.status {
-        case 403: return true
-        case 404: return false
-        default: return nil
-        }
+        let status = try? await http.send("GET", "v1/chiefs/\(probeAgent)/brain").status
+        return (try? ChiefHomeRules().call("hosted_copy_brains", object: ["status": status ?? NSNull()]))?["available"] as? Bool
     }
 
     /// The brain's `enabled` setting.
@@ -134,77 +130,59 @@ final class HostedChiefCopy {
     func copyMemory(main: [String], tree: [String], mayContinue: Bool, started: () -> Void, maxBytes: Int = 900_000) async throws -> MemoryOutcome {
         let path = "v1/chiefs/\(chief)/memory"
         let query = [URLQueryItem(name: "conversation", value: conversation)]
-        let main = Self.sorted(main, by: ["i"])
-        let tree = Self.sorted(tree, by: ["l", "i"])
+        let rules = ChiefHomeRules()
         var brainOnRetries = 0
         var orderRetries = 0
-        // At most 5 attempts: the first, 2 after brain_on, 2 after out_of_order.
-        attempt: for _ in 0..<5 {
+        // cmux-home-rules `hosted_copy_memory_status` bounds the attempts: the first, 2 after brain_on, 2 after out_of_order.
+        var attempts = 5
+        var attempt = 0
+        attempt: while attempt < attempts {
+            attempt += 1
             let status = try await http.send("GET", path, query: query)
-            guard status.status == 200, let value = status.json["value"] as? [String: Any], let state = value["state"] as? String else {
-                let code = HTTP.errorCode(status.json) ?? "http_\(status.status)"
-                if code == "brain_impl" { return .skipped(code) }
-                throw HostedChiefError.owner(code: code, message: "memory status")
+            let value = status.json["value"] as? [String: Any]
+            let read = try rules.call("hosted_copy_memory_status", object: [
+                "status": status.status, "state": value?["state"] ?? NSNull(),
+                "code": HTTP.errorCode(status.json) ?? NSNull(), "mayContinue": mayContinue,
+            ])
+            attempts = (read["attempts"] as? Int) ?? attempts
+            switch read["action"] as? String {
+            case "skip": return .skipped(read["reason"] as? String ?? "")
+            case "copy": break
+            default: throw HostedChiefError.owner(code: read["code"] as? String ?? "http_\(status.status)", message: "memory status")
             }
-            if state == "done" || state == "live" { return .skipped(state) }
-            if state == "importing", !mayContinue { return .skipped("importing_elsewhere") }
-            var count = (value["count"] as? NSNumber)?.intValue ?? 0
+            var count = (value?["count"] as? NSNumber)?.intValue ?? 0
             started()
             // Tree lines go after every main line (each covers stored messages); a resumed copy sends them again (upserts).
-            var queue: [(main: Bool, line: String, size: Int)] = main.dropFirst(min(count, main.count)).map { (main: true, line: $0, size: Self.encodedSize($0)) }
-                + tree.map { (main: false, line: $0, size: Self.encodedSize($0)) }
-            let room = maxBytes - 256
-            var sent = false
-            while !sent || !queue.isEmpty {
-                sent = true
-                var batchMain: [String] = []
-                var batchTree: [String] = []
-                var bytes = 0
-                while let next = queue.first, (batchMain.isEmpty && batchTree.isEmpty) || bytes + next.size <= room {
-                    queue.removeFirst()
-                    bytes += next.size
-                    if next.main { batchMain.append(next.line) } else { batchTree.append(next.line) }
-                }
-                let body: [String: Any] = ["after": count, "main": batchMain, "tree": batchTree, "done": queue.isEmpty]
+            let planned = try rules.call("hosted_copy_memory_batches", object: ["main": main, "tree": tree, "count": count, "maxBytes": maxBytes])
+            for batch in planned["batches"] as? [[String: Any]] ?? [] {
+                let batchMain = batch["main"] as? [String] ?? []
+                let body: [String: Any] = ["after": count, "main": batchMain, "tree": batch["tree"] as? [String] ?? [], "done": batch["done"] as? Bool ?? true]
                 let reply = try await http.send("PUT", path, query: query, body: body)
                 if reply.status == 200 {
                     count = ((reply.json["value"] as? [String: Any])?["count"] as? NSNumber)?.intValue ?? count + batchMain.count
                     continue
                 }
-                let code = HTTP.errorCode(reply.json) ?? "http_\(reply.status)"
-                switch code {
-                case "memory_not_empty", "memory_import_done", "brain_impl": return .skipped(code)
-                case "brain_on" where brainOnRetries < 2:
+                let refusal = try rules.call("hosted_copy_memory_refusal", object: [
+                    "status": reply.status, "code": HTTP.errorCode(reply.json) ?? NSNull(),
+                    "brainOnRetries": brainOnRetries, "orderRetries": orderRetries,
+                ])
+                switch refusal["action"] as? String {
+                case "skip": return .skipped(refusal["reason"] as? String ?? "")
+                case "brainOff":
                     // A brain that is on would answer while the memory is half copied: off, copy, on (the caller).
                     brainOnRetries += 1
                     try await setBrain(enabled: false)
                     continue attempt
-                case "out_of_order" where orderRetries < 2:
+                case "restart":
                     // Another copy got further: start again from the brain's count.
                     orderRetries += 1
                     continue attempt
-                default: throw HostedChiefError.owner(code: code, message: "memory copy")
+                default: throw HostedChiefError.owner(code: refusal["code"] as? String ?? "http_\(reply.status)", message: "memory copy")
                 }
             }
             return .copied(count)
         }
         throw HostedChiefError.owner(code: "memory_retries", message: "memory copy")
-    }
-
-    /// One line's size in the request body: its JSON string form plus a comma.
-    nonisolated static func encodedSize(_ line: String) -> Int {
-        ((try? JSONSerialization.data(withJSONObject: [line], options: [.withoutEscapingSlashes]).count) ?? line.utf8.count * 6) - 1
-    }
-
-    /// Lines ordered by the integer fields `keys` of their JSON objects (a line
-    /// without them keeps its place after the others), stable.
-    nonisolated static func sorted(_ lines: [String], by keys: [String]) -> [String] {
-        let keyed = lines.enumerated().map { offset, line -> (key: [Int], offset: Int, line: String) in
-            let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
-            let key = keys.map { (object?[$0] as? NSNumber)?.intValue ?? Int.max }
-            return (key, offset, line)
-        }
-        return keyed.sorted { $0.key == $1.key ? $0.offset < $1.offset : $0.key.lexicographicallyPrecedes($1.key) }.map(\.line)
     }
 
     // MARK: History
@@ -224,26 +202,28 @@ final class HostedChiefCopy {
         func begin() async throws -> [String: Any] {
             starts += 1
             return try await op("conversation.import", key: "hosted-chief-import-\(run)-start-\(starts)",
-                                params: ["id": conversation, "fill": true, "source": source, "messages": Self.batches(messages)[0]])
+                                params: ["id": conversation, "fill": true, "source": source, "messages": try firstBatch(messages)])
         }
         var reply: [String: Any]
         do {
             reply = try await begin()
-        } catch let HostedChiefError.owner(code, _) where Self.skipCodes.contains(code) {
+        } catch let HostedChiefError.owner(code, message) {
             // The main conversation has its own messages, or the owner refuses the copy: nothing to resume.
             // Any other error (rate limit, server failure) throws: the next run tries again.
+            guard try refusal(code, first: true, starts: starts) == "skip" else { throw HostedChiefError.owner(code: code, message: message) }
             return .skipped(code)
         }
         if reply["state"] as? String == "active" { return .skipped("already_imported") }
         var last = (reply["last_seq"] as? NSNumber)?.uint64Value ?? 0
         let total = UInt64(messages.count)
         while last < total {
-            let batch = Self.batches(Array(messages[Int(last)...]))[0]
+            let batch = try firstBatch(Array(messages[Int(last)...]))
             do {
                 reply = try await op("conversation.import", key: "hosted-chief-import-\(run)-\(last)",
                                      params: ["id": conversation, "after_seq": last, "messages": batch])
             } catch let HostedChiefError.owner(code, _) {
-                if code == "import_out_of_order", starts < 3 {
+                let action = try refusal(code, first: false, starts: starts)
+                if action == "begin" {
                     // Another run moved it: read where it stands (the first call replays its last_seq).
                     reply = try await begin()
                     if reply["state"] as? String == "active" { return .skipped("already_imported") }
@@ -252,7 +232,7 @@ final class HostedChiefCopy {
                 }
                 // Only a refusal of the content commits a partial copy; a transient error throws and
                 // the next run resumes from the conversation's last_seq (the first call replays it).
-                guard Self.partialCodes.contains(code) else { throw HostedChiefError.owner(code: code, message: "history import") }
+                guard action == "commit" else { throw HostedChiefError.owner(code: code, message: "history import") }
                 return try await commit(last, refused: code)
             }
             let moved = (reply["last_seq"] as? NSNumber)?.uint64Value ?? last + UInt64(batch.count)
@@ -262,10 +242,18 @@ final class HostedChiefCopy {
         return try await commit(last, refused: nil)
     }
 
-    /// First-call codes that end the history step for good (conversation.import).
-    nonisolated static let skipCodes: Set<String> = ["conversation_exists", "forbidden"]
-    /// Codes in the middle of an import that commit what is in.
-    nonisolated static let partialCodes: Set<String> = ["invalid_import", "import_stalled"]
+    /// cmux-home-rules `hosted_copy_history_refusal`: `skip` (first call), `begin`, `commit` or `fail`.
+    private func refusal(_ code: String, first: Bool, starts: Int) throws -> String {
+        let reply = try ChiefHomeRules().call("hosted_copy_history_refusal", object: ["code": code, "first": first, "starts": starts])
+        return reply["action"] as? String ?? "fail"
+    }
+
+    /// The first import batch of `messages` (`hosted_copy_batches`: at most 200 messages and about 700 KB).
+    private func firstBatch(_ messages: [[String: Any]]) throws -> [[String: Any]] {
+        let reply = try ChiefHomeRules().call("hosted_copy_batches", object: ["messages": messages])
+        let count = (reply["counts"] as? [Int])?.first ?? messages.count
+        return Array(messages.prefix(count))
+    }
 
     private func commit(_ last: UInt64, refused: String?) async throws -> HistoryOutcome {
         _ = try await op("conversation.import.commit", key: "hosted-chief-import-commit-\(run)-\(last)", params: ["id": conversation, "last_seq": last])
@@ -277,21 +265,5 @@ final class HostedChiefCopy {
         // The ops envelope: a refusal carries `_tag` and `code`, a success its `value`.
         if reply["_tag"] != nil, let code = reply["code"] as? String { throw HostedChiefError.owner(code: code, message: reply["message"] as? String ?? code) }
         return reply["value"] as? [String: Any] ?? [:]
-    }
-
-    /// Import batches: at most 200 messages and about 700 KB each (the owner allows 500 and 1 MiB).
-    nonisolated static func batches(_ messages: [[String: Any]]) -> [[[String: Any]]] {
-        var out: [[[String: Any]]] = [[]]
-        var bytes = 0
-        for message in messages {
-            let size = (try? JSONSerialization.data(withJSONObject: message).count) ?? 0
-            if !out[out.count - 1].isEmpty, out[out.count - 1].count >= 200 || bytes + size > 700_000 {
-                out.append([])
-                bytes = 0
-            }
-            out[out.count - 1].append(message)
-            bytes += size
-        }
-        return out
     }
 }

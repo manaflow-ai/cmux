@@ -96,7 +96,7 @@ fn session_with_an_agent_at_rest() -> (Arc<Mux>, String) {
 
 /// The `journal_followers` section of `server-stats`.
 fn follower_stats(mux: &Arc<Mux>) -> Value {
-    let client = mux.control_clients.register(ClientTransport::Unix, test_writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, test_writer());
     let include = Some(vec!["journal_followers".to_string()]);
     let stats = handle_command(
         mux,
@@ -111,7 +111,7 @@ fn follower_stats(mux: &Arc<Mux>) -> Value {
 /// Opens a live journal stream with `filter` on a new local client.
 fn follow_live(mux: &Arc<Mux>, stream: &str, filter: Value) {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let request = subscribe_with(stream, true, filter);
@@ -132,7 +132,7 @@ fn a_live_journal_follower_of_agent_rows_gets_a_row_for_each_report() {
     assert_eq!(rows_of_three_tool_reports(&mux, terminal), 0, "setup: nobody follows, no row");
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
 
@@ -250,7 +250,7 @@ fn the_follower_grace_runs_from_the_daemon_start() {
 #[test]
 fn server_stats_lists_the_journal_followers_and_what_keeps_the_rows() {
     let (mux, _terminal) = session_with_an_agent_at_rest();
-    let client = mux.control_clients.register(ClientTransport::Unix, test_writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, test_writer());
     let plain = handle_command(
         &mux,
         client,

@@ -460,17 +460,42 @@ class PullRequestShardsTest(unittest.TestCase):
                     out.write("// changed\n")
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "change")
+        # A copy that caches its out-of-tree reads by id(selector) hands a new Selector a freed one's reads when the
+        # id is reused (cmux-infra#8980 keeps them on the selector): start each pick without them.
+        getattr(ps, "_READS", {}).clear()
         found, _ = ps.touched(wa.Selector(self.root), wa.changed(self.root, "HEAD^1", "HEAD"))
         return None if found is None else sorted(found)
 
     def test_a_source_touches_the_tests_that_import_it_not_the_always_set(self) -> None:
         self.assertEqual(self.touched("webviews/src/leaf.ts"), ["webviews/test/leaf.test.ts"])
-        self.assertEqual(self.touched("webviews/src/hub.ts"), [])  # only through leaf.ts and other.ts
+        # hub.ts is imported only by leaf.ts and other.ts: one hop reaches no test, two hops (webviews_pr_shards.HOPS,
+        # 2 since cmux-infra#8988) reach the tests importing those two.
+        import webviews_pr_shards as ps  # noqa: PLC0415
+        two = ["webviews/test/leaf.test.ts", "webviews/test/other.test.ts"]
+        self.assertEqual(self.touched("webviews/src/hub.ts"), two if getattr(ps, "HOPS", 1) >= 2 else [])
         self.assertEqual(self.touched("webviews/test/other.test.ts"), ["webviews/test/other.test.ts"])
 
-    def test_a_change_outside_webviews_touches_no_test(self) -> None:
+    def test_a_change_outside_webviews_touches_only_the_tests_of_what_names_it(self) -> None:
         self.assertEqual(self.touched("unrelated/tool.py"), [])
-        self.assertEqual(self.touched("schemas/settings/settings-schema.json"), [])
+        # src/strings.ts quotes the schema's path; strings.test.ts imports it (one hop from the namer).
+        self.assertEqual(self.touched("schemas/settings/settings-schema.json"), ["webviews/test/strings.test.ts"])
+
+    def test_a_path_outside_webviews_a_webviews_file_names_touches_its_namers(self) -> None:
+        # #64614: heldMessage.test.tsx read a Swift source by path; the PR deleted it, no web test ran, base went red.
+        (self.root / "Packages/App").mkdir(parents=True, exist_ok=True)
+        (self.root / "Packages/App/Rules.swift").write_text("let a = 1\n")
+        (self.root / "Packages/App/Other.swift").write_text("let b = 1\n")
+        (self.root / "webviews/test/reads-swift.test.ts").write_text(
+            'const src = readFileSync(join(root, "Packages/App/Rules.swift"), "utf8");\n')
+        (self.root / "webviews/src/rulesTable.ts").write_text(
+            'export const table = new URL("../../Packages/App/Rules.swift", import.meta.url);\n')
+        (self.root / "webviews/test/rules-table.test.ts").write_text('import { table } from "../src/rulesTable";\n')
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "reads")
+        want = ["webviews/test/reads-swift.test.ts", "webviews/test/rules-table.test.ts"]
+        self.assertEqual(self.touched("Packages/App/Rules.swift"), want)
+        self.assertEqual(self.touched("Packages/App/Other.swift"), [])
+        self.assertEqual(self.touched("Packages/App/Rules.swift", delete=True), want)
 
     def test_a_test_helper_or_webviews_script_touches_its_importers(self) -> None:
         import webviews_pr_shards as ps  # noqa: PLC0415
@@ -880,7 +905,10 @@ class CiWebWorkflowTest(unittest.TestCase):
             self.skipTest("PyYAML is not installed")
         jobs = yaml.safe_load((ROOT / ".github/workflows/ci-web.yml").read_text())["jobs"]
         run = next(s for s in jobs["web-subarea-scope"]["steps"] if s.get("id") == "react-shards")["run"]
-        gate = next(line.strip() for line in run.splitlines() if line.strip().startswith("if [ \"$GITHUB_EVENT_NAME\" = pull_request ]"))
+        # The pick gate, not the --files-out gate above it (both open with the event test).
+        gate = next(line.strip() for line in run.splitlines()
+                    if line.strip().startswith("if [ \"$GITHUB_EVENT_NAME\" = pull_request ]")
+                    and "CI_WEBVIEWS_FULL_TO_BATCH" in line)
         script = gate + " echo pick; else echo all; fi"
 
         def picks(event: str, full_ci: str, base: str, to_batch: str = "1") -> bool:
@@ -924,6 +952,26 @@ class CiWebWorkflowTest(unittest.TestCase):
             self.assertTrue(narrows(gate, "true", "fast"))
             self.assertFalse(narrows(gate, "true", "full"))
             self.assertFalse(narrows(gate, "true", ""))
+
+    def test_ci_web_passes_affected_files_via_file_not_inline_env(self) -> None:
+        """A wide webviews closure (>128 KiB, e.g. 3,665 affected files) exceeds Linux MAX_ARG_STRLEN when
+        exported inline in CMUX_WEB_TEST_FILES and makes later commands (`mkdir -p`) fail with E2BIG (exit 126).
+        ci-web.yml and its runner scripts must pass file lists through CMUX_WEB_TEST_FILES_FROM."""
+        try:
+            import yaml  # noqa: PLC0415
+        except ImportError:
+            self.skipTest("PyYAML is not installed")
+        ci_web = (ROOT / ".github/workflows/ci-web.yml").read_text()
+        jobs = yaml.safe_load(ci_web)["jobs"]
+        test_run = next(s for s in jobs["react-apps-check-shard"]["steps"] if s.get("id") == "webview-tests")["run"]
+        self.assertIn("export CMUX_WEB_TEST_FILES_FROM=", test_run)
+        self.assertNotIn("export CMUX_WEB_TEST_FILES\n", test_run)
+        self.assertNotIn('CMUX_WEB_TEST_FILES="$(cat ', ci_web)
+        for rel in ("scripts/ci/webviews-tests-new-reds.sh", "scripts/ci/react-apps-check-fleet.sh",
+                    "scripts/ci/web-bisect-probe.sh"):
+            text = (ROOT / rel).read_text()
+            self.assertNotIn('CMUX_WEB_TEST_FILES="$(cat ', text, msg=rel)
+            self.assertIn("CMUX_WEB_TEST_FILES_FROM=", text, msg=rel)
 
 if __name__ == "__main__":
     unittest.main()

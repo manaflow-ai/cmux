@@ -8,7 +8,7 @@
 import { useMemo, useState, type CSSProperties } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { useSettingsState, useStore } from "../context";
+import { shallowEqual, useSettingsSelector, useStore } from "../context";
 import { rowsByKey } from "../schema";
 import {
   CUSTOM_DENSITIES_KEY,
@@ -67,16 +67,20 @@ export function DensityPreview({ density, rows = 1 }: { density: Density; rows?:
       <div className="density-strip">
         <span className="density-tab" data-on="">
           <span className="density-icon" />
-          zsh
+          <span className="density-text">zsh</span>
         </span>
-        <span className="density-tab">README.md</span>
+        <span className="density-tab">
+          <span className="density-text">README.md</span>
+        </span>
       </div>
       <div className="density-list">
-        <div className="density-item density-group">{names[0]}</div>
+        <div className="density-item density-group">
+          <span className="density-text">{names[0]}</span>
+        </div>
         {names.slice(1, 1 + rows).map((name, index) => (
           <div key={name} className="density-item" data-selected={index === 0 ? "" : undefined}>
             <span className="density-icon" />
-            {name}
+            <span className="density-text">{name}</span>
           </div>
         ))}
       </div>
@@ -123,10 +127,18 @@ function Slider({
 
 export function DensityCard({ focus = null }: { focus?: string | null }) {
   const store = useStore();
-  const { rows, readable } = useSettingsState();
-  const customs = useMemo(() => customDensities(rows.get(CUSTOM_DENSITIES_KEY)?.value), [rows]);
-  const customID = rows.get(CUSTOM_DENSITY_KEY)?.value;
-  const builtIn = (rows.get(DENSITY_KEY)?.value ?? DEFAULT_DENSITY) as string;
+  const { readable, customDensitiesValue, customID, densityValue, textSize } = useSettingsSelector(
+    (state) => ({
+      readable: state.readable,
+      customDensitiesValue: state.rows.get(CUSTOM_DENSITIES_KEY)?.value,
+      customID: state.rows.get(CUSTOM_DENSITY_KEY)?.value,
+      densityValue: state.rows.get(DENSITY_KEY)?.value,
+      textSize: state.rows.get(TEXT_SIZE_KEY)?.value,
+    }),
+    shallowEqual,
+  );
+  const customs = useMemo(() => customDensities(customDensitiesValue), [customDensitiesValue]);
+  const builtIn = (densityValue ?? DEFAULT_DENSITY) as string;
   const current = (
     typeof customID === "string" && customs.some((item) => item.id === customID) ? customID : builtIn
   ) as string;
@@ -137,7 +149,6 @@ export function DensityCard({ focus = null }: { focus?: string | null }) {
   const [notice, setNotice] = useState<string | null>(null);
   const editing = draft ?? customs.find((item) => item.id === current) ?? null;
   // Text Size wins over each density's own text size in the app, so the tiles draw it too.
-  const textSize = rows.get(TEXT_SIZE_KEY)?.value;
   const shown = (density: Density): Density =>
     typeof textSize === "number" ? { ...density, fontSize: textSize } : density;
   const textSizeRow = rowsByKey.get(TEXT_SIZE_KEY);

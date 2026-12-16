@@ -6,12 +6,15 @@ samples), and the `gh-call` lines of every job that finished in 22:15-22:30Z nam
 those 294 runs, 307 set BASH_ENV to ${GITHUB_WORKSPACE}/scripts/ci/api_call_log/env.sh, but 149 checked out a sparse
 tree without that file and 46 checked out nothing, so bash read no file and their calls went unnamed (only 112 jobs,
 22%, could log). Every workflow now sets BASH_ENV to one command substitution, which bash expands when each step's
-shell starts: the checkout's env.sh when it is there; else the same files at a fixed commit, fetched once a job from
-raw.githubusercontent.com (no API call, no token); else a file that unsets BASH_ENV, so a step that appends to
+shell starts: the checkout's env.sh when it is there; else the same files, fetched once a job from raw.githubusercontent.com at cmux's
+ci-infra/stable branch (RFD 0284: the published cmux-infra tree, which a cmux commit no longer carries; the job's own
+commit, GITHUB_SHA, is the older form, accepted until every workflow carries the branch; no API call, no token); else
+a file that unsets BASH_ENV, so a step that appends to
 "$BASH_ENV" (scripts/install-rust-ci.sh) skips it, as it does when env.sh switches off.
 
 This test runs each distinct BASH_ENV value the workflows set, in bash -e steps, with a fake curl that serves the
-checkout's files.
+checkout's files. GitHub replaces `${{ vars.API_CALL_LOG }}` before the runner sees the value; `step` does the same.
+Every workflow must set it (ask-2289d6af54: ci.yml, cmux-next.yml and a review check logged no calls on 2026-11-28).
 
 Run: python3 tests/test_ci_api_call_log_bootstrap.py
 """
@@ -33,23 +36,68 @@ ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / "scripts" / "ci" / "api_call_log"
 WORKFLOWS = ROOT / ".github" / "workflows"
 
+# Workflows whose shape a security guard pins, so they keep the form it allows: nightly-sign.yml's env may hold no
+# `${{ }}` expression and fetch only at a pinned commit (tests/test_nightly_sign_shadow_workflow.py), and
+OWN_FORM = {"nightly-sign.yml"}
+
+
+# language-boundaries.yml fails its own check unless Leo approves it (leo-approved-port; scripts/ci/one_linux_label.py
+# LEO_GATED), so its BASH_ENV moves in a PR of its own; the rest move together.
+LEO_GATED = {"language-boundaries.yml"}
+
+# Where a job with no copy fetches the log: cmux's ci-infra/stable branch (RFD 0284), or, until every workflow carries
+# that, the job's own commit (the GITHUB_SHA step() sets).
+FETCH_REFS = ("refs/heads/ci-infra/stable", "0123456789abcdef0123456789abcdef01234567")
+
+# The files a job with no copy fetches, before fetch_hook.cjs joined them.
+FILES = ["env.sh", "gh", "sitecustomize.py", "isolated.py"]
+
+
+def bootstrap_inventory(root: Path) -> tuple[dict[str, list[str]], list[str]]:
+    """Read each workflow once; retain only the distinct values and missing-log findings."""
+    values: dict[str, list[str]] = {}
+    missing = []
+    for path in sorted(root.glob("*.y*ml")):
+        if path.name in OWN_FORM or path.name in LEO_GATED:
+            continue
+        doc = yaml.safe_load(path.read_text())
+        value = ((doc or {}).get("env") or {}).get("BASH_ENV") if isinstance(doc, dict) else None
+        # Preserve the original behavior: .yml values are driven, while both extensions
+        # are checked for missing bootstrap declarations.
+        if path.suffix == ".yml" and value:
+            values.setdefault(str(value), []).append(path.name)
+        if not value and pull_request_target(doc):
+            continue
+        if not value or "scripts/ci/api_call_log/env.sh" not in str(value):
+            missing.append(path.name)
+    return values, missing
+
 
 def bash_env_values() -> dict[str, list[str]]:
     """Each distinct top-level BASH_ENV value of the workflows, with the files that set it."""
-    out: dict[str, list[str]] = {}
-    for path in sorted(WORKFLOWS.glob("*.yml")):
-        doc = yaml.safe_load(path.read_text())
-        value = ((doc or {}).get("env") or {}).get("BASH_ENV") if isinstance(doc, dict) else None
-        if value:
-            out.setdefault(str(value), []).append(path.name)
-    return out
+    return bootstrap_inventory(WORKFLOWS)[0]
+
+
+def expand(value: str, api_call_log: str = "") -> str:
+    """The value as the runner gets it: GitHub has already replaced the repository variable's expression."""
+    return value.replace("${{ vars.API_CALL_LOG }}", api_call_log)
 
 
 def gh_calls(text: str) -> list[list[str]]:
     return [line.split("gh-call\t", 1)[1].split("\t") for line in text.splitlines() if "gh-call\t" in line]
 
 
+
+
+def pull_request_target(doc: object) -> bool:
+    on = (doc.get(True, doc.get("on")) if isinstance(doc, dict) else None) or {}
+    return "pull_request_target" in ([on] if isinstance(on, str) else list(on))
+
 class Bootstrap(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.inventory_values, cls.inventory_missing = bootstrap_inventory(WORKFLOWS)
+
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="api-call-log-boot-"))
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
@@ -59,12 +107,6 @@ class Bootstrap(unittest.TestCase):
         self.temp.mkdir()
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        # env.sh logs only through 2026-11-22 (it switches off at 2026-11-23 00:00 UTC): a date pinned inside that
-        # window, so these tests check the hook rather than today's clock. The switch-off tests write their own.
-        self.write_exe("date", f"""#!/bin/sh
-            [ "$*" = "-u +%Y%m%d%H" ] && {{ echo 2026112213; exit 0; }}
-            exec {shutil.which("date")} "$@"
-            """)
         self.curl_log = self.root / "curl.log"
         self.write_exe("gh", """#!/bin/sh
             case "$*" in
@@ -88,22 +130,22 @@ class Bootstrap(unittest.TestCase):
             esac
             cp "{LOG}/${{url##*/}}" "$out"
             """)
-        values = bash_env_values()
-        self.assertTrue(values, "no workflow sets BASH_ENV")
-        self.values = values
+        self.assertTrue(self.inventory_values, "no workflow sets BASH_ENV")
+        self.values = {value: list(paths) for value, paths in self.inventory_values.items()}
 
     def write_exe(self, name: str, text: str) -> None:
         path = self.bin / name
         path.write_text(textwrap.dedent(text))
         path.chmod(0o755)
 
-    def step(self, value: str, script: str, *, bash: str = "bash", extra_env: dict[str, str] | None = None
-             ) -> subprocess.CompletedProcess:
+    def step(self, value: str, script: str, *, bash: str = "bash", extra_env: dict[str, str] | None = None,
+             api_call_log: str = "") -> subprocess.CompletedProcess:
         """One `run:` step as the runner starts it: bash -e with the workflow's BASH_ENV, before any expansion."""
         env = {k: v for k, v in os.environ.items() if not k.startswith(("API_CALL_LOG", "GITHUB_", "GH_", "PYTHON"))}
         env.update(PATH=f"{self.bin}:{os.environ['PATH']}", RUNNER_TEMP=str(self.temp),
-                   RUNNER_OS="macOS" if sys.platform == "darwin" else "Linux", BASH_ENV=value,
+                   RUNNER_OS="macOS" if sys.platform == "darwin" else "Linux", BASH_ENV=expand(value, api_call_log),
                    GITHUB_WORKSPACE=str(self.workspace), GITHUB_WORKFLOW="wf", GITHUB_JOB="job",
+                   GITHUB_SHA="0123456789abcdef0123456789abcdef01234567",
                    GH_TOKEN="test-token-not-real")
         env.update(extra_env or {})
         return subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", script], cwd=self.workspace,
@@ -135,8 +177,16 @@ class Bootstrap(unittest.TestCase):
             self.assertEqual((first.returncode, second.returncode), (0, 0), first.stderr + second.stderr)
             named = [c for c in self.lines(first, second) if "gh-bucket" not in c[-1]]
             self.assertEqual(len(named), 2, first.stderr + second.stderr)
-            self.assertEqual(len(self.fetches()), 4, self.fetches())
-            self.assertTrue(all("/manaflow-ai/cmux/" in url for url in self.fetches()))
+            # Each file the value lists, once: the four bash, Python and gh files, and fetch_hook.cjs (Node and Bun
+            # calls) once the workflows carry it.
+            listed = value.split("for x in ", 1)[1].split(";", 1)[0].split()
+            self.assertIn(listed, [FILES, FILES + ["fetch_hook.cjs"]])
+            self.assertEqual([url.rsplit("/", 1)[1] for url in self.fetches()], listed, self.fetches())
+            if "fetch_hook.cjs" in listed:
+                opts = self.step(value, 'printf "%s\\n" "$NODE_OPTIONS"')
+                self.assertIn("fetch_hook.cjs", opts.stdout, opts.stderr)
+            self.assertTrue(all(any(f"/manaflow-ai/cmux/{ref}/scripts/ci/api_call_log/" in url for ref in FETCH_REFS)
+                                for url in self.fetches()), self.fetches())
         self.each_value(check)
 
     def test_a_full_checkout_uses_its_own_copy_and_fetches_nothing(self) -> None:
@@ -160,18 +210,24 @@ class Bootstrap(unittest.TestCase):
             self.assertEqual(len(self.fetches()), 1, self.fetches())
         self.each_value(check)
 
-    def test_after_the_log_switches_off_nothing_is_fetched_or_named(self) -> None:
-        real_date = shutil.which("date")
-        self.write_exe("date", f"""#!/bin/sh
-            [ "$*" = "-u +%Y%m%d%H" ] && {{ echo 2026112300; exit 0; }}
-            exec {real_date} "$@"
-            """)
+    def test_the_repository_variable_off_loads_nothing_and_fetches_nothing(self) -> None:
         def check(value: str) -> None:
-            done = self.step(value, '[ -z "${BASH_ENV:-}" ] && echo "no BASH_ENV"; gh api repos/o/r/pulls/1')
-            self.assertEqual(done.stdout.splitlines(), ["no BASH_ENV", "ok"], done.stderr)
-            self.assertEqual(self.fetches(), [])
-            self.assertEqual(self.lines(done), [])
+            for full in (False, True):
+                self.reset()
+                if full:
+                    shutil.copytree(LOG, self.workspace / "scripts" / "ci" / "api_call_log")
+                done = self.step(value, '[ -z "${BASH_ENV:-}" ] && echo "no BASH_ENV"; gh api repos/o/r/pulls/1',
+                                 api_call_log="off")
+                self.assertEqual(done.stdout.splitlines(), ["no BASH_ENV", "ok"], done.stderr)
+                self.assertEqual(self.fetches(), [])
+                self.assertEqual(self.lines(done), [])
         self.each_value(check)
+
+    def test_every_workflow_loads_the_log(self) -> None:
+        missing = self.inventory_missing
+        self.assertEqual(missing, [], "these workflows' jobs never load the API call log: set the top-level "
+                         "BASH_ENV the others set (copy the value from ci.yml)")
+        self.assertEqual(len(self.values), 1, "one BASH_ENV value, so a fix to it reaches every workflow")
 
     def test_macos_system_bash_reads_it_without_a_word(self) -> None:
         # The Mac minis' /bin/bash is 3.2, which cannot parse a `case` inside $( ).
@@ -183,6 +239,33 @@ class Bootstrap(unittest.TestCase):
             self.assertNotIn("syntax error", done.stderr)
             self.assertEqual(len([c for c in self.lines(done) if "pulls" in c[-1]]), 1, done.stderr)
         self.each_value(check)
+
+
+class InventoryTests(unittest.TestCase):
+    def test_each_workflow_is_parsed_once_and_exemptions_still_apply(self):
+        from unittest.mock import patch
+
+        value = "scripts/ci/api_call_log/env.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workflows = {
+                "a.yml": f"env: {{BASH_ENV: {value}}}\n",
+                "b.yml": f"env: {{BASH_ENV: {value}}}\n",
+                "c.yaml": "env: {BASH_ENV: different}\n",
+                "target.yml": "on: pull_request_target\n",
+                "missing.yml": "on: push\n",
+                "nightly-sign.yml": "not: [valid",
+                "language-boundaries.yml": "not: [valid",
+            }
+            for name, body in workflows.items():
+                (root / name).write_text(body)
+            with patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
+                values, missing = bootstrap_inventory(root)
+            self.assertEqual(parse.call_count, 5)
+            self.assertEqual(values, {value: ["a.yml", "b.yml"]})
+            self.assertEqual(missing, ["c.yaml", "missing.yml"])
+            (root / "missing.yml").write_text(f"env: {{BASH_ENV: {value}}}\n")
+            self.assertEqual(bootstrap_inventory(root), ({value: ["a.yml", "b.yml", "missing.yml"]}, ["c.yaml"]))
 
 
 if __name__ == "__main__":

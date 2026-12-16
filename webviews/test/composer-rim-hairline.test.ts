@@ -57,8 +57,21 @@ await requireBrowserLane("composer-rim-hairline.test.ts", async () => {
     return page;
   }
 
+  /** Waits out the card's eased box-shadow (#51652 eases it), so a read sees the settled look, not a mid-fade one. */
+  async function settle(page: Page): Promise<void> {
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((animation) => animation instanceof CSSTransition)
+          .map((animation) => animation.finished.catch(() => undefined)),
+      ),
+    );
+  }
+
   /** The inset entries of an element's computed box-shadow: spread in CSS px and the color's alpha. */
-  function insets(page: Page, id: string): Promise<Inset[]> {
+  async function insets(page: Page, id: string): Promise<Inset[]> {
+    await settle(page);
     return page.evaluate((id) => {
       const shadow = getComputedStyle(document.getElementById(id)!).boxShadow;
       const entries: string[] = [];
@@ -193,9 +206,11 @@ await requireBrowserLane("composer-rim-hairline.test.ts", async () => {
       }, mode);
       const ring = (id: string) => insets(page, id).then((all) => all.filter(({ spread }) => spread > 0));
       const shadow = (id: string, pseudo?: string) =>
-        page.evaluate(
-          ([id, pseudo]) => getComputedStyle(document.getElementById(id!)!, pseudo).boxShadow,
-          [id, pseudo],
+        settle(page).then(() =>
+          page.evaluate(
+            ([id, pseudo]) => getComputedStyle(document.getElementById(id!)!, pseudo).boxShadow,
+            [id, pseudo],
+          ),
         );
       expect((await ring("composer")).length, "a card on its own keeps its ring").toBe(1);
       expect(await ring("queue-composer"), "queue-composer draws no ring of its own").toEqual([]);
@@ -214,13 +229,15 @@ await requireBrowserLane("composer-rim-hairline.test.ts", async () => {
     const page = await open(2);
     await page.evaluate(() => document.documentElement.setAttribute("data-cmux-see-through", ""));
     // The top light: the material's soft band inside the edge (composer-one-edge.test.ts).
-    const topRim = async () =>
-      page.evaluate(() => {
-        const shadow = getComputedStyle(document.getElementById("composer")!).boxShadow;
-        const band = shadow.split(/,(?![^()]*\))/).find((layer) => layer.includes("1px 1.5px 1px -1px inset"));
-        const alpha = band?.match(/\/\s*([\d.]+)\)/)?.[1];
-        return band === undefined ? 0 : alpha === undefined ? 1 : Number(alpha);
-      });
+    const topRim = () =>
+      settle(page).then(() =>
+        page.evaluate(() => {
+          const shadow = getComputedStyle(document.getElementById("composer")!).boxShadow;
+          const band = shadow.split(/,(?![^()]*\))/).find((layer) => layer.includes("1px 1.5px 1px -1px inset"));
+          const alpha = band?.match(/\/\s*([\d.]+)\)/)?.[1];
+          return band === undefined ? 0 : alpha === undefined ? 1 : Number(alpha);
+        }),
+      );
     const rest = await insets(page, "composer");
     const restTop = await topRim();
     expect(restTop, "the glass card draws its top-lit rim").toBeGreaterThan(0);

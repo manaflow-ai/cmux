@@ -1,21 +1,9 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextOnboarding
 import Foundation
 import UniformTypeIdentifiers
-
-/// The native steps of the guided CSV import. The live presenter shows cmux
-/// dialogs and the open panel; tests answer with a script.
-@MainActor
-protocol PasswordCSVGuidePresenting {
-    /// The source picker; nil when the person cancels.
-    func chooseSource() async -> PasswordCSVSource?
-    /// The export steps of `source`.
-    func showSteps(_ source: PasswordCSVSource) async -> PasswordCSVStepAnswer
-    /// Opens the app that exports `source` (Passwords, or Safari before macOS 15).
-    func openApp(_ source: PasswordCSVSource)
-    /// The open panel; nil when the person cancels.
-    func chooseFile(_ source: PasswordCSVSource) async -> URL?
-}
 
 /// The live steps: cmux dialogs in the key window, then the open panel.
 @MainActor
@@ -57,7 +45,7 @@ struct LivePasswordCSVGuidePresenter: PasswordCSVGuidePresenting {
         guard source == .apple else { return }
         let app = ["com.apple.Passwords", "com.apple.Safari"].lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
         guard let app else { return }
-        NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+        NSWorkspace.shared.openApplicationInBackground(at: app)
     }
 
     func chooseFile(_ source: PasswordCSVSource) async -> URL? {

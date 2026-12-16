@@ -81,6 +81,14 @@ pub fn folder_to_replace(store: &dyn Store, id: &str) -> Result<Option<PathBuf>>
     Ok(None)
 }
 
+/// Which of the inner store's backward reads a [`ForkView`] read takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Back {
+    Plain,
+    Indexed,
+    Checked,
+}
+
 /// The store the hub reads and writes through: `inner`, with every fork that names a
 /// [`HistoryRef`] shown with its chat's history ([module docs](self)).
 pub struct ForkView {
@@ -117,7 +125,7 @@ thread_local! {
 
 /// A hold of [`ForkView`]'s `dropping`, or none when this thread holds it already.
 enum Held<'a> {
-    Shared(#[allow(dead_code)] std::sync::RwLockReadGuard<'a, ()>),
+    Shared(#[allow(dead_code)] crate::worker_lock::ReadHold<'a, ()>),
     Exclusive(#[allow(dead_code)] std::sync::RwLockWriteGuard<'a, ()>),
     Nested,
 }
@@ -173,91 +181,6 @@ impl ForkView {
         Self { inner, refs: Default::default(), dropping: Default::default() }
     }
 
-    /// Held by every read of a fork's history for its whole run: a write of that history and the
-    /// delete or compaction of its chat wait for it, so a read never takes a reference and then
-    /// reads a chat already gone (review of #37020: an export wrote a fork with no history).
-    fn shared(&self) -> Held<'_> {
-        if HELD.with(|h| h.replace(true)) {
-            return Held::Nested;
-        }
-        Held::Shared(self.dropping.read().unwrap_or_else(|e| e.into_inner()))
-    }
-
-    /// `f` under `dropping` ([`Self::exclusive`]), run again while a fork it must write is still
-    /// being made ([`ForkUnsaved`]: reserved, its meta not saved yet). That fork saves in moments,
-    /// under this same lock, so the lock is let go between tries, for at most
-    /// [`FORK_SAVE_WAIT`]. A caller already under the lock (nested) gets one try: waiting there
-    /// would hold off the very save it waits for.
-    fn exclusive_awaiting_forks<T>(&self, mut f: impl FnMut() -> Result<T>) -> Result<T> {
-        use cmux_tui_util::retry::{Attempt, Patience};
-        Patience::new("a fork of this chat to be saved", FORK_SAVE_WAIT)
-            .quiet()
-            .spaced(std::time::Duration::from_millis(10), std::time::Duration::from_millis(200))
-            .run(|| {
-                let held = self.exclusive();
-                let nested = matches!(held, Held::Nested);
-                f().map_err(|e| {
-                    if !nested && e.is::<ForkUnsaved>() {
-                        Attempt::Retry(e)
-                    } else {
-                        Attempt::Fail(e)
-                    }
-                })
-            })
-    }
-
-    /// [`Self::reserve_reference`]'s wait for a move or delete of the chat (`fenced`) to end.
-    fn exclusive_unfenced(&self, chat: &str) -> Result<Held<'_>> {
-        use cmux_tui_util::retry::{Attempt, Patience};
-        Patience::new("a move or delete of the chat to end", FORK_SAVE_WAIT)
-            .quiet()
-            .spaced(std::time::Duration::from_millis(10), std::time::Duration::from_millis(200))
-            .run(|| {
-                let held = self.exclusive();
-                let nested = matches!(held, Held::Nested);
-                let fenced =
-                    self.refs.read().unwrap_or_else(|e| e.into_inner()).fenced.contains_key(chat);
-                match (fenced, nested) {
-                    (false, _) => Ok(held),
-                    (true, false) => Err(Attempt::Retry(())),
-                    (true, true) => Err(Attempt::Fail(())),
-                }
-            })
-            .map_err(|()| {
-                anyhow::anyhow!("the chat is being moved or deleted, so it cannot be forked now")
-            })
-    }
-
-    fn exclusive(&self) -> Held<'_> {
-        if HELD.with(|h| h.replace(true)) {
-            return Held::Nested;
-        }
-        #[cfg(test)]
-        if self.dropping.write_would_wait() {
-            super::log_sync::note(&NOTE_DROPPING_WAIT, "waits");
-        }
-        Held::Exclusive(self.dropping.write().unwrap_or_else(|e| e.into_inner()))
-    }
-
-    /// [`Self::exclusive`] if `dropping` is free now, else None: never waits. A writer that
-    /// waits behind a long read holds every read after it (macOS queues new readers behind a
-    /// waiting writer, `worker_lock.rs`), and every chat's log read goes through here: an
-    /// export's history pack held a read for minutes on a Mac at load 105, a cold archive's
-    /// commit queued behind it, and for 5 min every delivery, `events` page and inbox read
-    /// queued behind that commit (2026-11-27).
-    fn try_exclusive(&self) -> Option<Held<'_>> {
-        if HELD.with(|h| h.replace(true)) {
-            return Some(Held::Nested);
-        }
-        match self.dropping.try_write() {
-            Some(guard) => Some(Held::Exclusive(guard)),
-            None => {
-                HELD.with(|h| h.set(false));
-                None
-            }
-        }
-    }
-
     /// The history `id` references, if any. A meta that cannot be read is an error, never taken
     /// for one that names none: a read of a fork of a fork would then show only that chat's own
     /// records, and a copy made from it (an export, a write of the history) would keep that for
@@ -307,118 +230,6 @@ impl ForkView {
             }
         }
         self.exclusive_awaiting_forks(|| self.materialize_locked(id))
-    }
-
-    /// [`ForkView::materialize`] under `dropping`.
-    fn materialize_locked(&self, id: &str) -> Result<()> {
-        // Read under the lock: a write that ran first left none.
-        let Some(reference) = self.reference(id)? else { return Ok(()) };
-        // A fork reserved and not saved yet has no meta to hold the history's end, and no folder
-        // made with it: the history would go nowhere, or into a folder its meta's save then
-        // takes as already there. Its first save comes under `dropping` too, so the chat waits
-        // for that save (review of #37020).
-        let Some(mut meta) = self.inner.load(id)? else {
-            return Err(ForkUnsaved.into());
-        };
-        let Some(mut writer) = self.inner.history_writer(id)? else {
-            anyhow::bail!("this store cannot hold a fork's history");
-        };
-        let mut failed = None;
-        // Strict, through every chat the reference passes: a line that does not read stops the
-        // write, and the reference stays (review of #37020: a lenient read wrote what it could).
-        self.scan_strict(&reference.session, 0, &mut |rec| {
-            if rec.seq > reference.through_seq {
-                return false;
-            }
-            if is_history(&rec.kind)
-                && let Err(e) = writer.write(&rec)
-            {
-                failed = Some(e);
-                return false;
-            }
-            true
-        })?;
-        if let Some(e) = failed {
-            return Err(e);
-        }
-        // From the commit on, the fork's history is its own segment `000000`, each record written
-        // again: a line may read differently than the chat's line did. Its count (its own plus
-        // its chat's, `log_stamp`) goes past what it was before the write: no read under `dropping`
-        // sees it in between, and after the drop it reads its own count alone.
-        let shown = self.log_stamp(&reference.session)?;
-        self.inner.bump_log_stamp(id, shown.saturating_add(1))?;
-        writer.commit()?;
-        // The meta first: if its save fails, the reference stands on disk and here, and the next
-        // write replaces segment `000000` whole (review of #37020: a failed save left the
-        // reference on disk and none here, so the written history was never read).
-        meta.history_from = None;
-        meta.history_kept_through = Some(reference.through_seq);
-        self.inner.save(&meta)?;
-        // Durable before the chat may go: a journal store's save only queues its record, and a
-        // crash before it is written would bring back the reference to a deleted chat, whose
-        // fork then shows none of the history written here (review of #37020 at 82dd442, F1).
-        self.inner.flush_session(id)?;
-        let mut refs = self.refs.write().unwrap_or_else(|e| e.into_inner());
-        refs.dropped.insert(id.to_owned(), reference.through_seq);
-        refs.by_fork.remove(id);
-        Ok(())
-    }
-
-    /// The forks that reference `id`'s history.
-    fn forks_of(&self, id: &str) -> Result<Vec<String>> {
-        if !self.refs.read().unwrap_or_else(|e| e.into_inner()).listed {
-            self.list()?;
-        }
-        // A chat the list left out (its meta did not read) may be a fork of this one: read it
-        // again, and refuse while it still does not read (review of #37020: the delete went on
-        // without it, and it lost its history).
-        for other in self.inner.unlisted() {
-            match self.inner.load(&other) {
-                Ok(Some(meta)) => self.note(&meta),
-                Ok(None) => {}
-                Err(e) => {
-                    return Err(e.context(format!(
-                        "chat {other}'s metadata does not read, and it may be a fork of {id}"
-                    )));
-                }
-            }
-        }
-        let refs = self.refs.read().unwrap_or_else(|e| e.into_inner());
-        Ok(refs.by_fork.iter().filter(|(_, r)| r.session == id).map(|(f, _)| f.clone()).collect())
-    }
-}
-
-impl ForkView {
-    /// `save` through `write`: a save that names no reference must not undo a materialize the
-    /// hub's copy of the meta has not heard of, so once dropped, a reference never comes back.
-    fn save_with(
-        &self,
-        meta: &SessionMeta,
-        write: impl Fn(&SessionMeta) -> Result<()>,
-    ) -> Result<()> {
-        if meta.history_from.is_none() {
-            write(meta)?;
-            self.note(meta);
-            return Ok(());
-        }
-        let _dropping = self.exclusive();
-        let mut meta = meta.clone();
-        let dropped =
-            self.refs.read().unwrap_or_else(|e| e.into_inner()).dropped.get(&meta.id).copied();
-        if let Some(through) = dropped {
-            meta.history_from = None;
-            meta.history_kept_through = Some(through);
-        } else if let Some(stored) = self.inner.load(&meta.id)?
-            && stored.history_from.is_none()
-            && stored.history_kept_through.is_some()
-        {
-            // Written in by another process (an earlier daemon): its meta on disk says so.
-            meta.history_from = None;
-            meta.history_kept_through = stored.history_kept_through;
-        }
-        write(&meta)?;
-        self.note(&meta);
-        Ok(())
     }
 }
 
@@ -609,6 +420,23 @@ impl Store for ForkView {
         }
         self.inner.scan(id, after.max(r.through_seq), visit)
     }
+    fn events_preview(&self, id: &str, after: u64, limit: usize) -> Result<Vec<EventRecord>> {
+        self.events_preview_fork(id, after, limit)
+    }
+    fn scan_preview(
+        &self,
+        id: &str,
+        after: u64,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.scan_preview_fork(id, after, visit)
+    }
+    fn read_blob(&self, id: &str, blake3_hex: &str) -> Result<String> {
+        self.read_blob_fork(id, blake3_hex)
+    }
+    fn hydrate_record(&self, id: &str, record: &mut EventRecord) -> Result<usize> {
+        self.hydrate_record_fork(id, record)
+    }
     fn scan_raw(&self, id: &str, after: u64, visit: &mut dyn FnMut(&[u8]) -> bool) -> Result<()> {
         // A fork's own log is read as its lines; one read from its source is read as `scan`
         // reads it, each record serialized.
@@ -671,6 +499,37 @@ impl Store for ForkView {
         }
         self.inner.scan_strict(id, after.max(r.through_seq), visit)
     }
+    fn turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Vec<TurnOffset>> {
+        self.turn_offsets_before_fork(id, before, max_turns)
+    }
+    fn warm_turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        self.warm_turn_offsets_before_fork(id, before, max_turns)
+    }
+    fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
+        self.turn_offset_at_or_before_fork(id, seq)
+    }
+    fn scan_from_offset(
+        &self,
+        id: &str,
+        segment: u32,
+        offset: u64,
+        after: u64,
+        before: u64,
+        may_match: Option<&dyn Fn(&[u8]) -> bool>,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.scan_from_offset_fork(id, segment, offset, after, before, may_match, visit)
+    }
     fn scan_back(
         &self,
         id: &str,
@@ -679,7 +538,7 @@ impl Store for ForkView {
         skip: &dyn Fn(&[u8], &[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        self.back(id, after, before, skip, None, visit, false)
+        self.back(id, after, before, skip, None, visit, Back::Plain)
     }
     fn scan_back_matching(
         &self,
@@ -690,7 +549,7 @@ impl Store for ForkView {
         may_match: &dyn Fn(&[u8], &[u8], &[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        self.back(id, after, before, skip, Some(may_match), visit, false)
+        self.back(id, after, before, skip, Some(may_match), visit, Back::Plain)
     }
     fn scan_back_indexed(
         &self,
@@ -700,7 +559,31 @@ impl Store for ForkView {
         skip: &dyn Fn(&[u8], &[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        self.back(id, after, before, skip, None, visit, true)
+        self.back(id, after, before, skip, None, visit, Back::Indexed)
+    }
+    /// Forwarded, so a load's checked read reaches the inner store, which keeps the copies it
+    /// makes (`Store::scan_back_checked`): the trait's default read the view's indexed one.
+    fn scan_back_checked(
+        &self,
+        id: &str,
+        after: u64,
+        before: u64,
+        skip: &dyn Fn(&[u8], &[u8]) -> bool,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.back(id, after, before, skip, None, visit, Back::Checked)
+    }
+    fn scan_back_read(
+        &self,
+        checked: bool,
+        id: &str,
+        after: u64,
+        before: u64,
+        skip: &dyn Fn(&[u8], &[u8]) -> bool,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        let read = if checked { Back::Checked } else { Back::Indexed };
+        self.back(id, after, before, skip, None, visit, read)
     }
     /// A fork's view joins two logs: it keeps no restore point, and its load reads it whole.
     fn restore_point(&self, id: &str) -> Option<Vec<u8>> {
@@ -759,6 +642,18 @@ impl Store for ForkView {
             return self.inner.scan_heads_from(id, from, hint, visit);
         }
         self.scan_heads(id, &mut |head| head.seq < from || visit(head, None))
+    }
+    fn scan_adoption_heads(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        let _held = self.shared();
+        if self.reference(id)?.is_none() {
+            return self.inner.scan_adoption_heads(id, raw_from, visit);
+        }
+        self.scan_heads(id, &mut |head| visit(head, None))
     }
     fn tail_after(&self, id: &str, after: u64) -> Result<(u64, u64)> {
         let _held = self.shared();
@@ -963,6 +858,9 @@ impl Store for ForkView {
     fn durability(&self) -> Option<Durability> {
         self.inner.durability()
     }
+    fn appended_lsn(&self) -> Option<u64> {
+        self.inner.appended_lsn()
+    }
     fn stop_reason(&self) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
         self.inner.stop_reason()
     }
@@ -1034,7 +932,7 @@ impl Store for ForkView {
     }
     /// A cold segment keeps every byte and reads back in place (`store/cold_segments.rs`): a fork
     /// that shows the chat's records keeps its reference and reads them through the archive.
-    /// Segment `000000`, a fork's own history, never goes cold.
+    /// Segment `000000`, a fork's history, goes cold too (`agents.chats.coldSegmentsHistory`).
     fn stage_cold_segments(
         &self,
         id: &str,
@@ -1158,7 +1056,7 @@ impl ForkView {
     /// The inner store's `scan_back` (`indexed`: its `scan_back_indexed`).
     fn inner_back(
         &self,
-        indexed: bool,
+        read: Back,
         id: &str,
         after: u64,
         before: u64,
@@ -1167,7 +1065,12 @@ impl ForkView {
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
         match may_match {
-            _ if indexed => self.inner.scan_back_indexed(id, after, before, skip, visit),
+            _ if read == Back::Checked => {
+                self.inner.scan_back_checked(id, after, before, skip, visit)
+            }
+            _ if read == Back::Indexed => {
+                self.inner.scan_back_indexed(id, after, before, skip, visit)
+            }
             Some(may_match) => {
                 self.inner.scan_back_matching(id, after, before, skip, may_match, visit)
             }
@@ -1175,7 +1078,8 @@ impl ForkView {
         }
     }
 
-    /// `scan_back` (`indexed`: `scan_back_indexed`; `may_match`: `scan_back_matching`): the fork's
+    /// `scan_back` (`read`: `scan_back_indexed` or `scan_back_checked`; `may_match`:
+    /// `scan_back_matching`): the fork's
     /// own records, then its chat's history before the fork point.
     #[allow(clippy::too_many_arguments)]
     fn back(
@@ -1186,17 +1090,17 @@ impl ForkView {
         skip: &dyn Fn(&[u8], &[u8]) -> bool,
         may_match: Option<&dyn Fn(&[u8], &[u8], &[u8]) -> bool>,
         visit: &mut dyn FnMut(EventRecord) -> bool,
-        indexed: bool,
+        read: Back,
     ) -> Result<()> {
         let _held = self.shared();
 
         let Some(r) = self.reference(id)? else {
-            return self.inner_back(indexed, id, after, before, skip, may_match, visit);
+            return self.inner_back(read, id, after, before, skip, may_match, visit);
         };
         let mut going = true;
         if before > r.through_seq + 1 {
             self.inner_back(
-                indexed,
+                read,
                 id,
                 after.max(r.through_seq),
                 before,
@@ -1221,35 +1125,14 @@ impl ForkView {
             &skip_other,
             may_match,
             &mut |rec| !is_history(&rec.kind) || visit(rec),
-            indexed,
+            read,
         )
     }
 }
 
-impl ForkView {
-    /// Visits the history `r` shows past `after`, oldest first; false when `visit` stopped.
-    fn prefix(
-        &self,
-        r: &HistoryRef,
-        after: u64,
-        visit: &mut dyn FnMut(EventRecord) -> bool,
-    ) -> Result<bool> {
-        let mut going = true;
-        if after < r.through_seq {
-            self.scan(&r.session, after, &mut |rec| {
-                if rec.seq > r.through_seq {
-                    return false;
-                }
-                if is_history(&rec.kind) {
-                    going = visit(rec);
-                }
-                going
-            })?;
-        }
-        Ok(going)
-    }
-}
+#[path = "fork_view_prefix.rs"]
+mod prefix;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "fork_view_tests.rs"]
 mod tests;

@@ -17,6 +17,9 @@
          location = "group:CmuxAgentCursor">
       </FileRef>
       <FileRef
+         location = "group:CmuxAgentCursorKit">
+      </FileRef>
+      <FileRef
          location = "group:CmuxAgentQuestion">
       </FileRef>
       <FileRef
@@ -62,10 +65,16 @@
          location = "group:CmuxInstallAuthCore">
       </FileRef>
       <FileRef
+         location = "group:CmuxLiveCode">
+      </FileRef>
+      <FileRef
          location = "group:CmuxMessagesLab">
       </FileRef>
       <FileRef
          location = "group:CMUXMobileCore">
+      </FileRef>
+      <FileRef
+         location = "group:CmuxMobileFFI">
       </FileRef>
       <FileRef
          location = "group:CmuxPagePushBound">
@@ -78,6 +87,12 @@
       </FileRef>
       <FileRef
          location = "group:CmuxSpinner">
+      </FileRef>
+      <FileRef
+         location = "group:CmuxSurfaceLatency">
+      </FileRef>
+      <FileRef
+         location = "group:CmuxTelemetryUplink">
       </FileRef>
       <FileRef
          location = "group:CmuxTerminalSizing">
@@ -133,6 +148,9 @@
       </FileRef>
       <FileRef
          location = "group:CmuxMobileTunnel">
+      </FileRef>
+      <FileRef
+         location = "group:CmuxPushRegistration">
       </FileRef>
       <FileRef
          location = "group:CmuxTabsKit">

@@ -1,5 +1,5 @@
 // One material per surface (design/glass-system.md, "One material per surface"). Leo, 2026-11-21: "our
-// shitty multi layer glass + web view. we need to properly do that once and for all.", and on the
+// poor multi layer glass + web view. we need to properly do that once and for all.", and on the
 // prompt rail's hover preview drawn as an opaque box: "shietttt this web thing got disconnected from its
 // glass... where is our proper glass redesign?". Every floating web surface draws exactly one material:
 // the App's host glass (data-host-glass, ui/glass/hostGlass.ts) with the page's own fill, blur, rim and
@@ -68,10 +68,7 @@ export const PENDING: Record<string, string> = {
     "drawn in the slash list's place and material (SlashMenu, above); they move to host glass together: page glass",
 };
 /** Files that render a floating class but no live surface. */
-const EXEMPT: Record<string, string> = {
-  "agent-session/acpmux/ManagedBannerDesigns.tsx":
-    "design mocks the gallery alone renders (ManagedBannerDesigns.gallery.tsx)",
-};
+const EXEMPT: Record<string, string> = {};
 
 /** Stylesheets of design mocks that only galleries render: no live surface draws their rules, so their blurs take no
  * allowlist slot. Each stays one: a non-gallery file that loads it fails the check, and so does an entry for a file

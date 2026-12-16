@@ -21,7 +21,11 @@ await requireBrowserLane("composer-chevron-after-label.test.ts", async () => {
   const LOG = process.env.CMUX_CHEVRON_LOG === "1";
   const SCENES: { entry: string; variant: string }[] = [
     { entry: "agent-pane.composer-context", variant: "closed" },
-    { entry: "agent-pane.composer", variant: "idle" },
+    // The new chat's strip in its composer, the chips Leo named, beside the Auto mode chip. The chat
+    // composer at rest (composer#idle) has no label-then-chevron control: its model chip draws no
+    // chevron and its mode chip is the shield alone, so it measured nothing and never passed.
+    { entry: "agent-pane.composer-strip", variant: "project" },
+    { entry: "agent-pane.composer-strip", variant: "no-project" },
   ];
   const WIDTHS = [760, 420];
   /** The chevron glyphs a label-then-chevron control draws (ComposerPickers ChevronIcon's path). */

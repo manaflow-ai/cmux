@@ -99,6 +99,19 @@ max}` over the last 60 round trips and 120 frames. It is read-only: it never
 connects, disconnects or sends input, and carries no credential or screen
 content.
 
+`app hangs [--limit <n>]` works with every build: it reads the app's
+`app.hangs`, the main-thread watchdog's stall counts since launch:
+`installed`, `threshold_ms` (50: every stall at or over it is recorded),
+`count`, `over_100ms`, `over_250ms`, `max_ms`, `total_ms`, the main thread's
+busy share since launch (`since_start_ms`, `main_thread_cpu_ms`,
+`main_thread_busy_share`; diff two reads for a window), and `records`, the
+newest stalls (default 20) with `duration_ms`, `cpu_ms`, `verdict` (`blocked`:
+our code, `starved`: the Mac, `waiting`: an idle wait), the scheduled task the stack sample caught
+(`task_owner`, `task_class`) and `frames`, the top 8 frames as symbol names
+(a frame with no name: its image file name and offset, for the dSYM). It is
+read-only and clears nothing, and carries no page, title, path or other text a
+person typed or opened.
+
 `app mac-screen-replay --path <movie> [--tab <tab>] [--frames <1-120>]
 [--loops <1-1000>] [--timeout <1-600>]` works with every build: the app's
 `mac_screen.replay` plays the movie (an MP4 the Screen Sharing toolbar's Record
@@ -158,9 +171,10 @@ made is `unavailable`.
 `app chat perf --page-source` (no `--tab`, no `--seconds`) works with every
 build and answers at once: `agent.chat.perf {"page_source": true}` returns
 `{page_source: {spare_adopted, spare_empty, spare_unready, spare_refused,
-kept, cold, cold_why, refused_why}}`, how each chat page made since launch got
+kept, cold, cold_why, refused_why, empty_why, unready_why}}`, how each chat page made since launch got
 its page (the warm spare, a Reopen Closed chat's kept page, or a cold build,
-with why as `{reason: count}`), and `pages: {chat, new_tab, frozen,
+with why as `{reason: count}`; `empty_why` and `unready_why` say why the pool
+had no page parked, or none connected, for an open that asked), and `pages: {chat, new_tab, frozen,
 released}`: the chat and New Tab pages built now, how many chat pages are
 asleep, and how many were let go while hidden since launch. It reads no tab and runs nothing in a page, so
 an unloaded or asleep chat changes nothing, and it never resets the counts.
@@ -304,9 +318,14 @@ own pane even while the person looks at another workspace, and
 `cmux tab create terminal` from a terminal with no `--workspace`, `--screen` or
 `--pane` opens in the caller's pane. `caller` fails without a caller; `current`
 is then the session's active object, as it is outside cmux and with
-`--socket`, `--session` or `--machine`. `focused` is the app's focused
-workspace, screen and pane, and the daemon's active ones without an app that
-owns the daemon. An id selector needs no ancestors. Nested forms name the chain
+a route to another session or machine. An explicit `--socket` or `--session`
+resolving to the caller's own socket preserves caller resolution. `focused` is
+the app's focused workspace, screen and pane, and the daemon's active ones
+when app focus is unavailable. A known agent chat that the app cannot place
+is refused; an unresolved MCP caller is also refused. Prefer `caller` for
+caller-only mutations or an explicit id for a specific target. See the
+[public CLI selector specification](../cmux-tui/spec/cli.md#selectors) for
+nested selectors, browser targets, and the separate `cmux agents` rules. An id selector needs no ancestors. Nested forms name the chain
 explicitly: `cmux workspace api screen current pane current split --down`.
 
 A selector id, or an id given to `--workspace`, `--screen`, `--pane`, `--tab`,

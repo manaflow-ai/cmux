@@ -41,7 +41,6 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentPageStaysInWindowTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/BackgroundAccessoryPolicyTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/BrowserEngineStateRestoreTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ClearBrowsingDataTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudBringBackTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudMoveTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CmdNSlowDaemonKeepsWorkspaceTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CmdTSpamKeepsNewTabsTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
@@ -216,7 +215,6 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NewTabRapidPairTests.swift	sleep-
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TerminalLaunchFrameKeeperTests.swift	sleep-then-assert	debt from #32384 (landed while this step was red on the base); replace the fixed sleep with event-driven readiness
 Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/ChiefOwnerEnvironmentLazyTests.swift	sleep-then-assert	debt from #33231 (landed while this step was red on the base); replace the fixed sleep with event-driven readiness
 Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/TerminalAttachVisibilityWireTests.swift	sleep-then-assert	debt from #32518 (landed while this step was red on the base); replace the fixed sleep with event-driven readiness
-tests/test_ci_fast_checks_runner.py	assert-on-duration	debt from #33652 (landed while this step was red on the base); assert the overlap by events, not elapsed time
 tests/test_scroll_measurement_metrics.py	assert-on-duration	debt from #33471 (landed while this step was red on the base); a fixture metric, not a wall-clock bound, but the rule cannot tell
 webviews/test/inbox-sender-mark.test.tsx	sleep-then-assert	debt from #32892 (landed while this step was red on the base); await the render, not a zero-delay timer
 webviews/test/sent-video-tile.test.tsx	sleep-then-assert	debt from #32697 (landed while this step was red on the base); await the render, not a zero-delay timer
@@ -370,7 +368,6 @@ tests/test_ci_step_table.py	assert-on-duration	the bound is the behavior under t
 tests/test_generated_files_guard.py	assert-on-duration	the bound is the behavior under test: two checks with their own 1 s try and 2 s retry must share one budget, 6 s serial against a 4.5 s bound
 webviews/test/history-page-pending.test.tsx	sleep-then-assert	setTimeout(0) inside act() is one macrotask turn that lets the pushed history reply render, not a wait for time to pass
 scripts/cmux-next/tests/lib/git-fixture.sh	exit-trap-reraise-order	debt: the fixture composes its own EXIT trap with the caller's saved one; check the re-raise order against the rule
-scripts/cmux-next/tests/test_bundle_size_pr.py	git-temp-repo-maintenance	debt: a throwaway temp repo of a few commits; move it onto tests/git_fixture_env
 scripts/cmux-next/tests/test_ffi_caller_ratchet.py	git-write-without-fixture	debt: a throwaway temp repo that sets maintenance.auto and gc.auto off itself; move it onto tests/git_fixture_env
 scripts/cmux-next/tests/test_ffi_caller_ratchet.py	git-fixture-env-dropped	debt: it drops GIT_* so a hook's GIT_DIR cannot point git at the outer repo; move it onto tests/git_fixture_env
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/UpdateReadyCardLayoutTests.swift	assert-on-duration	a constant check, not a timing: the card's notesOpenDelay must stay at least 400 ms so a pass over the card opens no popup
@@ -386,8 +383,6 @@ cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/AcpmuxHeldBeforePairingTes
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/UndoLayoutClosesPanesTests.swift	sleep-then-assert	the 500 ms pause is a window for a wrong undo that must not land after Cancel (#45320); nothing signals an undo that does not happen, and a slower runner only lengthens the window, which correct code still passes
 Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserPageScrollKeysTests.swift	sleep-then-assert	the 50 ms pause is a window for a release that must not run while the key is held (710ac7bc); nothing signals a release that does not happen, and a slower runner only lengthens the window, which correct code still passes
 Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/CEFInitializeAfterFirstFrameTests.swift	sleep-then-assert	the 50 ms pause is a window for a framework map that must not happen before the first frame (#45163); nothing signals a map that does not run, and a slower runner only lengthens the window, which correct code still passes
-cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ConversationHeaderQuietTests.swift	sleep-then-assert	debt (14baeb85): real sleeps against QuietStatusGate's 10 s threshold and the line's 0.25 s fade; inject the gate's clock and advance it
-cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/MacConversationQuietReconnectTests.swift	sleep-then-assert	debt (14baeb85): a 120 ms real pause before the quiet-reconnect assert; wait on the status change instead
 Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPanePaintParkedTests.swift	sleep-then-assert	debt (3b6a91b4): a 50 ms pause for the parked layout; await a layout signal instead
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentLaneProjectNameTests.swift	assert-on-duration	debt (35e4757e): 500 rows under 500 ms is a perf bound in a unit test; count disk lookups instead
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudCreateRetryKeyTests.swift	assert-on-duration	time is the test's injected virtual clock (timed(flow, time)); nothing waits on the wall clock

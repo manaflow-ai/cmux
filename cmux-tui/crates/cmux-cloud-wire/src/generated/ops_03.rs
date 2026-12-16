@@ -5,6 +5,120 @@
 use super::*;
 
 wire_op! {
+    /// Create a machine (status provisioning; a cloud.machine.upsert follows when it is bound). The plan is checked before any provider call: cloud.plan.required, cloud.quota.exceeded {limit, used, resource, free_up} (at the machines cap, free_up names the oldest machine a person can delete to make room: {machine, name, reason: test|failed_create|never_used|requested}, or null), cloud.size.locked. A same-key retry never makes a second machine; cloud.machine.not_found {machine} when the machine it made or claimed is gone before it answers (deleted in between): retry with a new key. origin {kind?, label, url?, run?, workflow?, lane?} says who started it and ttl_seconds (300 to 604800) when the platform deletes it (expires_at on the machine). After mutation.indeterminate, retry with the same idempotency key. From an install: approval.pending {request, expires_at} (retryable) until the person answers the feed request with their own session; then the same key answers the op's result (replayed: true), approval.denied or approval.expired (ask again with a new key); approval.too_many_pending (retryable) past 5 pending requests per install or 20 per team. Agent principals are refused; the client asks a person first.
+    CloudMachineCreateOp {
+        name: "cloud.machine.create",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:CloudDO",
+        risk: "money",
+        principals: [Session, Install],
+        params: CloudMachineCreateParams,
+        result: CloudMachineCreateResult,
+        error: CloudMachineCreateError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CloudMachineCreateParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub size: CloudMachineSize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_snapshot: Option<SnapshotId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<CloudMachineOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_seconds: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CloudMachineCreateResult {
+    pub machine: CloudMachine,
+}
+
+wire_errors! {
+    /// The error codes cloud.machine.create declares.
+    CloudMachineCreateError {
+        ApprovalDenied = "approval.denied",
+        ApprovalExpired = "approval.expired",
+        ApprovalPending = "approval.pending",
+        ApprovalTooManyPending = "approval.too_many_pending",
+        AuthForbidden = "auth.forbidden",
+        AuthSsoRequired = "auth.sso_required",
+        AuthUnauthenticated = "auth.unauthenticated",
+        ClientTooOld = "client.too_old",
+        CloudMachineNotFound = "cloud.machine.not_found",
+        CloudMemberBudgetReached = "cloud.member_budget.reached",
+        CloudNoSnapshotConfigured = "cloud.no_snapshot_configured",
+        CloudPlanRequired = "cloud.plan.required",
+        CloudProviderUnavailable = "cloud.provider.unavailable",
+        CloudQuotaExceeded = "cloud.quota.exceeded",
+        CloudQuotaVmLimit = "cloud.quota.vm_limit",
+        CloudRateLimited = "cloud.rate_limited",
+        CloudSizeLocked = "cloud.size.locked",
+        CloudSnapshotNotFound = "cloud.snapshot.not_found",
+        CloudSpendCapReached = "cloud.spend_cap.reached",
+        IdempotencyConflict = "idempotency.conflict",
+        MutationIndeterminate = "mutation.indeterminate",
+        OwnerTimedOut = "owner.timed_out",
+        OwnerUnreachable = "owner.unreachable",
+        RevisionConflict = "revision.conflict",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// Delete a machine and its disk. A provider 404 is success, and the tombstone answers {deleted: true} for 30 days, also to a new key. After mutation.indeterminate, retry with the same idempotency key. From an install: approval.pending {request, expires_at} (retryable) until the person answers the feed request with their own session; then the same key answers the op's result (replayed: true), approval.denied or approval.expired (ask again with a new key); approval.too_many_pending (retryable) past 5 pending requests per install or 20 per team. Agent principals are refused; the client asks a person first.
+    CloudMachineDeleteOp {
+        name: "cloud.machine.delete",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:CloudDO",
+        risk: "destructive",
+        principals: [Session, Install],
+        params: CloudMachineDeleteParams,
+        result: CloudMachineDeleteResult,
+        error: CloudMachineDeleteError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CloudMachineDeleteParams {
+    pub machine: MachineId,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CloudMachineDeleteResult {
+    pub deleted: BoolLit<true>,
+}
+
+wire_errors! {
+    /// The error codes cloud.machine.delete declares.
+    CloudMachineDeleteError {
+        ApprovalDenied = "approval.denied",
+        ApprovalExpired = "approval.expired",
+        ApprovalPending = "approval.pending",
+        ApprovalTooManyPending = "approval.too_many_pending",
+        AuthForbidden = "auth.forbidden",
+        AuthSsoRequired = "auth.sso_required",
+        AuthUnauthenticated = "auth.unauthenticated",
+        ClientTooOld = "client.too_old",
+        CloudMachineNotFound = "cloud.machine.not_found",
+        CloudProviderUnavailable = "cloud.provider.unavailable",
+        CloudRateLimited = "cloud.rate_limited",
+        IdempotencyConflict = "idempotency.conflict",
+        MutationIndeterminate = "mutation.indeterminate",
+        OwnerTimedOut = "owner.timed_out",
+        OwnerUnreachable = "owner.unreachable",
+        RevisionConflict = "revision.conflict",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
     /// One Cloud machine.
     CloudMachineGetOp {
         name: "cloud.machine.get",
@@ -32,6 +146,7 @@ wire_errors! {
         AuthUnauthenticated = "auth.unauthenticated",
         ClientTooOld = "client.too_old",
         CloudMachineNotFound = "cloud.machine.not_found",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         SelectorNotFound = "selector.not_found",
         ValidationInvalid = "validation.invalid",
@@ -73,6 +188,7 @@ wire_errors! {
         ClientTooOld = "client.too_old",
         CloudMachineNotFound = "cloud.machine.not_found",
         IdempotencyConflict = "idempotency.conflict",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
@@ -114,6 +230,7 @@ wire_errors! {
         ClientTooOld = "client.too_old",
         CloudMachineNotFound = "cloud.machine.not_found",
         IdempotencyConflict = "idempotency.conflict",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
@@ -188,6 +305,7 @@ wire_errors! {
         CloudMachineNotFound = "cloud.machine.not_found",
         CloudMachinePaused = "cloud.machine.paused",
         CloudRateLimited = "cloud.rate_limited",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         ValidationInvalid = "validation.invalid",
     }
@@ -230,6 +348,7 @@ wire_errors! {
         AuthSsoRequired = "auth.sso_required",
         AuthUnauthenticated = "auth.unauthenticated",
         ClientTooOld = "client.too_old",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         SelectorNotFound = "selector.not_found",
         ValidationInvalid = "validation.invalid",
@@ -274,6 +393,7 @@ wire_errors! {
         CloudRateLimited = "cloud.rate_limited",
         IdempotencyConflict = "idempotency.conflict",
         MutationIndeterminate = "mutation.indeterminate",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
@@ -315,6 +435,7 @@ wire_errors! {
         ClientTooOld = "client.too_old",
         CloudMachineNotFound = "cloud.machine.not_found",
         IdempotencyConflict = "idempotency.conflict",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
@@ -368,6 +489,7 @@ wire_errors! {
         CloudSizeLocked = "cloud.size.locked",
         IdempotencyConflict = "idempotency.conflict",
         MutationIndeterminate = "mutation.indeterminate",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
@@ -418,6 +540,7 @@ wire_errors! {
         CloudSpendCapReached = "cloud.spend_cap.reached",
         IdempotencyConflict = "idempotency.conflict",
         MutationIndeterminate = "mutation.indeterminate",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
@@ -462,6 +585,7 @@ wire_errors! {
         CloudUpgradeFailed = "cloud.upgrade.failed",
         IdempotencyConflict = "idempotency.conflict",
         MutationIndeterminate = "mutation.indeterminate",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
@@ -507,6 +631,7 @@ wire_errors! {
         ClientTooOld = "client.too_old",
         CloudMigrationUnavailable = "cloud.migration.unavailable",
         IdempotencyConflict = "idempotency.conflict",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
@@ -554,6 +679,7 @@ wire_errors! {
         AuthSsoRequired = "auth.sso_required",
         AuthUnauthenticated = "auth.unauthenticated",
         ClientTooOld = "client.too_old",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         SelectorNotFound = "selector.not_found",
         ValidationInvalid = "validation.invalid",
@@ -585,6 +711,7 @@ wire_errors! {
         AuthSsoRequired = "auth.sso_required",
         AuthUnauthenticated = "auth.unauthenticated",
         ClientTooOld = "client.too_old",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         SelectorNotFound = "selector.not_found",
         ValidationInvalid = "validation.invalid",
@@ -627,6 +754,7 @@ wire_errors! {
         AuthUnauthenticated = "auth.unauthenticated",
         ClientTooOld = "client.too_old",
         IdempotencyConflict = "idempotency.conflict",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
@@ -672,6 +800,7 @@ wire_errors! {
         CloudProviderUnavailable = "cloud.provider.unavailable",
         IdempotencyConflict = "idempotency.conflict",
         MutationIndeterminate = "mutation.indeterminate",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
@@ -724,6 +853,7 @@ wire_errors! {
         CloudRateLimited = "cloud.rate_limited",
         IdempotencyConflict = "idempotency.conflict",
         MutationIndeterminate = "mutation.indeterminate",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
@@ -753,144 +883,4 @@ pub struct CloudSnapshotDeleteParams {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CloudSnapshotDeleteResult {
     pub deleted: BoolLit<true>,
-}
-
-wire_errors! {
-    /// The error codes cloud.snapshot.delete declares.
-    CloudSnapshotDeleteError {
-        ApprovalDenied = "approval.denied",
-        ApprovalExpired = "approval.expired",
-        ApprovalPending = "approval.pending",
-        ApprovalTooManyPending = "approval.too_many_pending",
-        AuthForbidden = "auth.forbidden",
-        AuthSsoRequired = "auth.sso_required",
-        AuthUnauthenticated = "auth.unauthenticated",
-        ClientTooOld = "client.too_old",
-        CloudMachineBusy = "cloud.machine.busy",
-        CloudProviderUnavailable = "cloud.provider.unavailable",
-        CloudRateLimited = "cloud.rate_limited",
-        CloudSnapshotNotFound = "cloud.snapshot.not_found",
-        IdempotencyConflict = "idempotency.conflict",
-        MutationIndeterminate = "mutation.indeterminate",
-        OwnerUnreachable = "owner.unreachable",
-        RevisionConflict = "revision.conflict",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Snapshots of one machine, or of the team.
-    CloudSnapshotListOp {
-        name: "cloud.snapshot.list",
-        class: Read,
-        idempotency: Forbidden,
-        owner: "cloud:CloudDO",
-        risk: "read",
-        principals: [Session, Install],
-        params: CloudSnapshotListParams,
-        result: CloudSnapshotListResult,
-        error: CloudSnapshotListError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct CloudSnapshotListParams {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<MachineId>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct CloudSnapshotListResult {
-    pub snapshots: Vec<CloudSnapshot>,
-}
-
-wire_errors! {
-    /// The error codes cloud.snapshot.list declares.
-    CloudSnapshotListError {
-        AuthForbidden = "auth.forbidden",
-        AuthSsoRequired = "auth.sso_required",
-        AuthUnauthenticated = "auth.unauthenticated",
-        ClientTooOld = "client.too_old",
-        CloudMachineNotFound = "cloud.machine.not_found",
-        OwnerUnreachable = "owner.unreachable",
-        SelectorNotFound = "selector.not_found",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Create a new machine booted from a ready snapshot (plan checks as create; a fresh bind like any create). A money op: a signed-in person only; limited per team. After mutation.indeterminate, retry with the same idempotency key. From an install: approval.pending {request, expires_at} (retryable) until the person answers the feed request with their own session; then the same key answers the op's result (replayed: true), approval.denied or approval.expired (ask again with a new key); approval.too_many_pending (retryable) past 5 pending requests per install or 20 per team. Agent principals are refused; the client asks a person first.
-    CloudSnapshotRestoreOp {
-        name: "cloud.snapshot.restore",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:CloudDO",
-        risk: "money",
-        principals: [Session, Install],
-        params: CloudSnapshotRestoreParams,
-        result: CloudSnapshotRestoreResult,
-        error: CloudSnapshotRestoreError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct CloudSnapshotRestoreParams {
-    pub snapshot: SnapshotId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct CloudSnapshotRestoreResult {
-    pub machine: CloudMachine,
-}
-
-wire_errors! {
-    /// The error codes cloud.snapshot.restore declares.
-    CloudSnapshotRestoreError {
-        ApprovalDenied = "approval.denied",
-        ApprovalExpired = "approval.expired",
-        ApprovalPending = "approval.pending",
-        ApprovalTooManyPending = "approval.too_many_pending",
-        AuthForbidden = "auth.forbidden",
-        AuthSsoRequired = "auth.sso_required",
-        AuthUnauthenticated = "auth.unauthenticated",
-        ClientTooOld = "client.too_old",
-        CloudMemberBudgetReached = "cloud.member_budget.reached",
-        CloudNoSnapshotConfigured = "cloud.no_snapshot_configured",
-        CloudPlanRequired = "cloud.plan.required",
-        CloudProviderUnavailable = "cloud.provider.unavailable",
-        CloudQuotaExceeded = "cloud.quota.exceeded",
-        CloudQuotaVmLimit = "cloud.quota.vm_limit",
-        CloudRateLimited = "cloud.rate_limited",
-        CloudSizeLocked = "cloud.size.locked",
-        CloudSnapshotNotFound = "cloud.snapshot.not_found",
-        CloudSpendCapReached = "cloud.spend_cap.reached",
-        IdempotencyConflict = "idempotency.conflict",
-        MutationIndeterminate = "mutation.indeterminate",
-        OwnerUnreachable = "owner.unreachable",
-        RevisionConflict = "revision.conflict",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Request an expiring burst through the team's Cloud provider. Each slot reports whether its create was accepted. Agent principals are refused; the client asks a person first.
-    CloudSurgeCreateOp {
-        name: "cloud.surge.create",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:CloudDO",
-        risk: "money",
-        principals: [Session],
-        params: CloudSurgeCreateParams,
-        result: CloudSurgeReceipt,
-        error: CloudSurgeCreateError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct CloudSurgeCreateParams {
-    pub count: i64,
-    pub ttl_seconds: i64,
 }

@@ -137,9 +137,9 @@ class ClassifyTests(unittest.TestCase):
                 self.assertEqual(self.tier(path), "high")
 
     def test_everything_that_enforces_risk_evidence_is_the_gate(self):
-        # gh-merge-green and next-autoland are what refuse a red `risk evidence`; a normal pull
+        # gh-merge-green is what refuses a red `risk evidence`; a normal pull
         # request could otherwise drop that refusal with no person looking.
-        for path in ("scripts/gh-merge-green", "scripts/ci/next_batch.py", ".github/workflows/risk-tier-tests.yml",
+        for path in ("scripts/gh-merge-green", ".github/workflows/risk-tier-tests.yml",
                      "scripts/ci/risk_tier.py", ".github/workflows/risk-tier.yml", ".github/CODEOWNERS"):
             with self.subTest(path=path):
                 self.assertEqual(risk.classify_path(path), ("high", "the risk gate itself"))
@@ -193,9 +193,6 @@ class ClassifyTests(unittest.TestCase):
                      "services/iroh-relay-minter/Cargo.lock", "web/services/auth/package-lock.json"):
             with self.subTest(path=path):
                 self.assertEqual(self.tier(path), "normal")
-
-    def test_the_batch_lander_workflow_is_the_gate(self):
-        self.assertEqual(risk.classify_path(".github/workflows/cmux-next-batch.yml"), ("high", "the risk gate itself"))
 
     def test_a_top_level_migration_is_high(self):
         self.assertEqual(risk.classify_path("migrations/0002_sessions.sql")[0], "high")
@@ -262,7 +259,7 @@ class ClassifyTests(unittest.TestCase):
         for path in (
             ".github/workflows/nightly-speed.yml", ".github/workflows/billing-nightly.yml",
             ".github/workflows/webviews-sampled-nightly.yml", "scripts/measure/nightly-fresh-launch.sh",
-            ".github/workflows/docs-deploy-reusable.yml", "scripts/repo-archive/publish.sh",
+            "scripts/repo-archive/publish.sh",
             NEXT + "CmuxNextUpdater/GitHubStar/GitHubStarPrompt.swift", NEXT + "CmuxNextUpdater/UpdaterStrings.swift",
             "cmux-next-ios/AppStoreReview/screenshots/en-US/iphone/06-sign-in.png",
             ".github/workflows/auth-refresh-tests.yml", ".github/workflows/vercel-auth-health.yml",
@@ -921,6 +918,101 @@ class MergeBaseTests(unittest.TestCase):
                 self.assertEqual(compared, [f"repos/o/r/compare/{base}...{HEAD}"])
         finally:
             risk.gh_json = saved
+
+
+class GitEntriesTests(unittest.TestCase):
+    """The changed files come from the base history's clone, not `pulls/N/files`: that read was the REST call whose
+    budget refusals were risk evidence's false reds (7 of 22 cmux false reds in the 4 h to 2026-11-29 08Z)."""
+
+    def git(self, repo, *args):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@t")
+        return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, text=True,
+                              env=env).stdout.strip()
+
+    def fixture(self, repo):
+        self.git(repo, "init", "-q")
+        Path(repo, "keep.txt").write_text("one\ntwo\nthree\n")
+        Path(repo, "gone.txt").write_text("bye\n")
+        Path(repo, "old name.txt").write_text("".join(f"line {n}\n" for n in range(20)))
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "fork")
+        fork = self.git(repo, "rev-parse", "HEAD")
+        Path(repo, "keep.txt").write_text("one\n2\nthree\n")
+        Path(repo, "gone.txt").unlink()
+        Path(repo, "new.txt").write_text("hi\n")
+        self.git(repo, "mv", "old name.txt", "new name.txt")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "head")
+        return fork, self.git(repo, "rev-parse", "HEAD")
+
+    def test_git_lists_the_files_api_entries(self):
+        with tempfile.TemporaryDirectory() as repo:
+            fork, head = self.fixture(repo)
+            got = {e["filename"]: e for e in risk.git_entries(repo, fork, head)}
+        self.assertEqual(set(got), {"keep.txt", "gone.txt", "new.txt", "new name.txt"})
+        self.assertEqual(got["keep.txt"]["status"], "modified")
+        self.assertEqual(got["keep.txt"]["patch"], "@@ -1,3 +1,3 @@\n one\n-two\n+2\n three")
+        self.assertEqual(got["gone.txt"]["status"], "removed")
+        self.assertEqual(got["gone.txt"]["patch"], "@@ -1 +0,0 @@\n-bye")
+        self.assertEqual(got["new.txt"]["status"], "added")
+        self.assertEqual(got["new name.txt"]["status"], "renamed")
+        self.assertEqual(got["new name.txt"]["previous_filename"], "old name.txt")
+        self.assertEqual(got["new name.txt"]["patch"], "")
+        self.assertEqual(risk.deleted_ranges(got["keep.txt"]["patch"]), [(2, 2)])
+
+    def test_git_that_cannot_answer_whole_is_none(self):
+        with tempfile.TemporaryDirectory() as repo:
+            fork, _head = self.fixture(repo)
+            self.assertIsNone(risk.git_entries(repo, fork, HEAD))
+            self.assertIsNone(risk.git_entries(None, fork, fork))
+            self.assertIsNone(risk.git_entries(repo, "main", fork))
+
+    def test_a_modified_rename_in_a_blobless_clone_stays_a_rename(self):
+        # Review F1 on cmux#67674: with the blobs missing, -M could not pair an inexact rename (a delete and an
+        # add), the patch diff after the fetch did, the split did not line up and pr mode read the files API.
+        with tempfile.TemporaryDirectory() as origin, tempfile.TemporaryDirectory() as parent:
+            self.git(origin, "init", "-q")
+            Path(origin, "a.txt").write_text("".join(f"line {n}\n" for n in range(40)))
+            self.git(origin, "add", "-A")
+            self.git(origin, "commit", "-q", "-m", "fork")
+            fork = self.git(origin, "rev-parse", "HEAD")
+            self.git(origin, "mv", "a.txt", "b.txt")
+            Path(origin, "b.txt").write_text("".join(f"line {n}\n" for n in range(40)) + "one more\n")
+            self.git(origin, "add", "-A")
+            self.git(origin, "commit", "-q", "-m", "head")
+            head = self.git(origin, "rev-parse", "HEAD")
+            self.git(origin, "config", "uploadpack.allowFilter", "true")
+            self.git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+            clone = str(Path(parent, "clone"))
+            self.git(parent, "clone", "-q", "--filter=blob:none", "--no-checkout", f"file://{origin}", clone)
+            blob = self.git(clone, "rev-parse", f"{head}:b.txt")
+            lacks = subprocess.run(["git", "-C", clone, "cat-file", "-e", blob], capture_output=True,
+                                   env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
+            self.assertNotEqual(lacks.returncode, 0)  # the clone starts without the head's blob
+            got = risk.git_entries(clone, fork, head)
+        self.assertIsNotNone(got)
+        self.assertEqual([(e["filename"], e["status"], e.get("previous_filename")) for e in got],
+                         [("b.txt", "renamed", "a.txt")])
+        self.assertIn("+one more", got[0]["patch"])
+
+    def test_pr_mode_with_the_clone_makes_no_files_call(self):
+        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as tmp:
+            fork, head = self.fixture(repo)
+            listed = []
+            saved = risk.gh_json, risk.gh_items
+            risk.gh_json = lambda *args: {"head": {"sha": head}, "base": {"sha": fork}, "body": "", "labels": [],
+                                          "user": {"login": "a"}}
+            risk.gh_items = lambda endpoint: listed.append(endpoint) or []
+            try:
+                out = Path(tmp) / "out"
+                with contextlib.redirect_stdout(io.StringIO()):
+                    risk.main(["pr", "--repo", "o/r", "--number", "7", "--github-output", str(out),
+                               "--repo-dir", repo])
+            finally:
+                risk.gh_json, risk.gh_items = saved
+            self.assertEqual([e for e in listed if "/files" in e], [])
+            self.assertIn("tier=", out.read_text())
 
 
 class RenderTests(unittest.TestCase):

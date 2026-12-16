@@ -1,0 +1,590 @@
+#!/usr/bin/env python3
+"""loop.py's leases and web rung: the lease file's lifecycle, who may push to a leased slot, keep-warm freeing a lapsed
+lease (and leaving a live one alone), and webviews-only changes taking the web-live rung.
+
+    python3 -m unittest scripts/cmux-next/tests/test_loop_lease.py
+"""
+import argparse
+import importlib.util
+import io
+import json
+import os
+import signal
+import tempfile
+import time
+import types
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+SCRIPT = Path(__file__).resolve().parent.parent / "loop.py"
+spec = importlib.util.spec_from_file_location("cmux_loop_lease", SCRIPT)
+loop = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(loop)
+
+
+class Classify(unittest.TestCase):
+    def test_webviews_src_only_is_web_live(self):
+        rows = [("M", "webviews/src/pages/settings/main.tsx"), ("A", "webviews/src/pages/settings/new.tsx")]
+        self.assertEqual(loop.classify(rows), "web-live")
+
+    def test_web_package_change_rebuilds(self):
+        self.assertEqual(loop.classify([("M", "webviews/src/a.tsx"), ("M", "webviews/package.json")]), "rebuild")
+
+    def test_web_and_swift_take_both_live_rungs(self):
+        rows = [("M", "webviews/src/a.tsx"), ("M", "Packages/macOS/CmuxNext/Sources/CmuxNextHome/Home.swift")]
+        self.assertEqual(loop.classify(rows), "swift-web-live")
+
+    def test_docs_beside_web_stay_web_live(self):
+        self.assertEqual(loop.classify([("M", "webviews/src/a.tsx"), ("M", "docs/x.md")]), "web-live")
+
+    def test_existing_rungs_unchanged(self):
+        self.assertEqual(loop.classify([("M", "Packages/macOS/CmuxNext/Sources/CmuxNextHome/Home.swift")]), "swift-live")
+        self.assertEqual(loop.classify([("M", "cmux-tui/crates/x/src/lib.rs")]), "rust-swap")
+        self.assertEqual(loop.classify([("M", "docs/a.md")]), "none")
+
+
+class SideEnv(unittest.TestCase):
+    def test_one_export_line_sets_every_variable(self):
+        printed = ("export CMUX_NEXT_CONFIG_FILE=/a/b\\ c/cmux-next.json CMUX_WEB_OVERLAY_DIR=/a/b\\ c/web-overlay\n"
+                   "unset ACPMUX_HOME\nexport CMUX_TAG=warm-a\n")
+        orig = loop.side
+        loop.side = lambda p, *a, **k: argparse.Namespace(stdout=printed, returncode=0)
+        os.environ["ACPMUX_HOME"] = "/x"
+        try:
+            env = loop.side_env({}, {"slot": "a"}, "env")
+        finally:
+            loop.side = orig
+            os.environ.pop("ACPMUX_HOME", None)
+        self.assertEqual(env["CMUX_NEXT_CONFIG_FILE"], "/a/b c/cmux-next.json")
+        self.assertEqual(env["CMUX_WEB_OVERLAY_DIR"], "/a/b c/web-overlay")
+        self.assertEqual(env["CMUX_TAG"], "warm-a")
+        self.assertNotIn("ACPMUX_HOME", env)
+
+
+class LeaseIds(unittest.TestCase):
+    def test_split(self):
+        self.assertEqual(loop.split_lease("cmux35:a:1f2e3d4c"), ("cmux35", "a", "1f2e3d4c"))
+        self.assertEqual(loop.split_lease("mac.tail:b:00ff"), ("mac.tail", "b", "00ff"))
+        with self.assertRaises(SystemExit):
+            loop.split_lease("nope")
+
+    def test_host_and_slot_flags(self):
+        self.assertEqual(loop.resolve_slot(argparse.Namespace(host="cmux35", slot="b")), ("cmux35", "b"))
+        self.assertEqual(loop.resolve_slot(argparse.Namespace(host=None, slot="cmux35/a")), ("cmux35", "a"))
+        self.assertEqual(loop.resolve_slot(argparse.Namespace(host="cmux35", slot=None)), ("cmux35", "a"))
+
+    def test_who_may_push(self):
+        lease = {"id": "h:a:1", "holder": "lane-x"}
+        self.assertTrue(loop.lease_allows(None, None, None))
+        self.assertTrue(loop.lease_allows(lease, "h:a:1", None))
+        self.assertTrue(loop.lease_allows(lease, None, "lane-x"))
+        self.assertFalse(loop.lease_allows(lease, "h:a:2", "lane-y"))
+        self.assertFalse(loop.lease_allows(lease, None, None))
+
+    def test_free_for_a_new_lease(self):
+        now = time.time()
+        self.assertTrue(loop.lease_free({"slot": "a", "ready": True, "lease": None}, now))
+        self.assertTrue(loop.lease_free({"slot": "a", "ready": True, "lease": {"expires_at": now - 1}}, now))
+        self.assertFalse(loop.lease_free({"slot": "a", "ready": True, "lease": {"expires_at": now + 60}}, now))
+        self.assertFalse(loop.lease_free({"slot": "a", "ready": False, "lease": None}, now))
+        # A slot that lacks what a lease needs is never handed out, though it is set up and unleased.
+        self.assertFalse(loop.lease_free({"slot": "a", "ready": True, "lease": None, "state": "unhealthy",
+                                          "unhealthy": ["no side-instance.sh"]}, now))
+
+
+class BuildTools(unittest.TestCase):
+    def runner(self, py="3.13", xcode_rc=0):
+        def run(argv, **kw):
+            if argv[0] == "xcodebuild":
+                return types.SimpleNamespace(returncode=xcode_rc, stdout="", stderr="xcode-select: error")
+            return types.SimpleNamespace(returncode=0, stdout=py + "\n", stderr="")
+        return run
+
+    def test_python_under_3_10_is_unmet(self):
+        got = loop.build_tools_unmet(which=lambda n: "/usr/bin/python3", run=self.runner("3.9"), system="Linux")
+        self.assertEqual(len(got), 1)
+        self.assertIn("python3 is 3.9", got[0])
+
+    def test_a_good_python_and_xcode_are_met(self):
+        self.assertEqual(loop.build_tools_unmet(which=lambda n: "/p", run=self.runner("3.10"), system="Darwin"), [])
+
+    def test_no_python_or_a_broken_xcode_is_unmet(self):
+        self.assertIn("no python3", loop.build_tools_unmet(which=lambda n: None, run=self.runner(), system="Linux")[0])
+        got = loop.build_tools_unmet(which=lambda n: "/p", run=self.runner(xcode_rc=1), system="Darwin")
+        self.assertIn("xcodebuild -version exits 1", got[0])
+
+    def test_a_slot_with_old_python_reads_unmet(self):
+        with tempfile.TemporaryDirectory() as raw, mock.patch.dict(os.environ, {"HOME": raw}), \
+                mock.patch.object(loop, "build_tools_unmet", return_value=["python3 is 3.9"]), \
+                mock.patch.object(loop, "capture_refusal", return_value=None):
+            p = loop.slot_paths("a")
+            (p["checkout"] / "scripts/cmux-next").mkdir(parents=True)
+            (p["checkout"] / "scripts/cmux-next/side-instance.sh").write_text("")
+            self.assertEqual(loop.slot_unmet(p, {"ready": True}), ["python3 is 3.9"])
+
+
+class StandaloneCopy(unittest.TestCase):
+    """loop.py runs as one file on a slot Mac (~/.cache/cmux-loop/loop-HASH.py) and in warm-slot's state folder: the
+    lease died on FileNotFoundError ~/.cache/measure/unattended_capture.py when it read the gate beside a checkout."""
+
+    ENVS = ({}, {"CI": "true"}, {"CI": "false"}, {"CMUX_CI_JOB_ID": "j"}, {"GITHUB_ACTIONS": "true"},
+            {"CI": "1", "CMUX_CAPTURE_ATTENDED": "1"}, {"CI": "0"})
+
+    def test_inline_rule_matches_the_gate(self):
+        gate_path = SCRIPT.parents[1] / "measure/unattended_capture.py"
+        spec = importlib.util.spec_from_file_location("unattended_capture_ref", gate_path)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        with tempfile.TemporaryDirectory() as raw:
+            plist = Path(raw) / "managed.plist"
+            import plistlib
+            for bypass in (None, True, False):
+                if bypass is None:
+                    managed = Path(raw) / "missing.plist"
+                else:
+                    plist.write_bytes(plistlib.dumps({gate.BYPASS_KEY: bypass}))
+                    managed = plist
+                for env in self.ENVS:
+                    self.assertEqual(loop.capture_refusal_inline(env, managed), gate.capture_refusal(env, managed),
+                                     (env, bypass))
+        self.assertEqual(loop._CAPTURE_BYPASS_KEY, gate.BYPASS_KEY)
+        self.assertEqual(loop._CAPTURE_MANAGED, gate.MANAGED)
+
+    def test_a_lone_copy_answers_and_reads_its_slot_healthy(self):
+        import shutil
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            lone = home / ".cache/cmux-loop/loop-0123456789abcdef.py"
+            lone.parent.mkdir(parents=True)
+            shutil.copy2(SCRIPT, lone)
+            probe = ("import importlib.util, json, sys\n"
+                     "spec = importlib.util.spec_from_file_location('lone', sys.argv[1])\n"
+                     "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+                     "p = m.slot_paths('a')\n"
+                     "(p['checkout'] / 'scripts/cmux-next').mkdir(parents=True)\n"
+                     "(p['checkout'] / 'scripts/cmux-next/side-instance.sh').write_text('')\n"
+                     "print(json.dumps({'gate': str(m.capture_gate_path()), 'refusal': m.capture_refusal(),"
+                     " 'unmet': m.slot_unmet(p, {'ready': True})}))\n")
+            env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "CI": "true"}
+            done = subprocess.run([sys.executable, "-I", "-c", probe, str(lone)], env=env, capture_output=True,
+                                  text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            out = json.loads(done.stdout.strip().splitlines()[-1])
+            self.assertEqual(out["gate"], "None")
+            self.assertEqual(out["unmet"], [])
+            self.assertIn("unattended Mac", out["refusal"] or "")
+
+    # ioreg exists only on a Mac; status reads the console user through it, so the probe is stubbed to run anywhere.
+    @mock.patch.object(loop, "on_console_user", lambda: "")
+    def test_missing_prerequisites_read_unhealthy_and_lease_refuses(self):
+        with tempfile.TemporaryDirectory() as raw:
+            old_home = os.environ.get("HOME")
+            os.environ["HOME"] = raw
+            saved = loop.capture_refusal
+            try:
+                p = loop.slot_paths("a")
+                p["cache"].mkdir(parents=True)
+                loop.save_state(p, {"slot": "a", "ready": True})
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    loop.remote_status(argparse.Namespace(fast=True, json=True))
+                row = json.loads(buf.getvalue())["slots"][0]
+                self.assertEqual(row["state"], "unhealthy")
+                self.assertIn("side-instance.sh", row["unhealthy"][0])
+                self.assertFalse(loop.lease_free(dict(row, host="h"), time.time()))
+
+                (p["checkout"] / "scripts/cmux-next").mkdir(parents=True)
+                (p["checkout"] / "scripts/cmux-next/side-instance.sh").write_text("")
+
+                def broken():
+                    raise FileNotFoundError("unattended_capture.py")
+                loop.capture_refusal = broken
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:1", holder="x", branch="b", pr=None,
+                                                                sha=None, release=False, ttl=60))
+                out = json.loads(buf.getvalue())
+                self.assertEqual(code, loop.EXIT_NONE_FREE)
+                self.assertIn("capture gate does not load", out["error"])
+                self.assertIn("next", out)
+                self.assertIsNone(loop.read_lease(p), "a refused lease takes nothing")
+                # A gate that breaks mid-lease skips the capture instead of raising.
+                self.assertTrue(loop.shot(p, "a", str(Path(raw) / "x.png"))["skipped"])
+
+                # Any crash after the lease was written gives the slot back instead of leaving it leased.
+                loop.capture_refusal = saved
+                saved_fetch, saved_preempt = loop.fetch_target, loop.preempt_keep_warm
+                loop.preempt_keep_warm = lambda p: None
+
+                def crash(p, args):
+                    raise FileNotFoundError("~/.cache/measure/unattended_capture.py")
+                loop.fetch_target = crash
+                try:
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:2", holder="x", branch="b",
+                                                                    pr=None, sha=None, release=False, ttl=60))
+                finally:
+                    loop.fetch_target, loop.preempt_keep_warm = saved_fetch, saved_preempt
+                self.assertEqual(code, 1)
+                self.assertIn("given back", json.loads(buf.getvalue().strip().splitlines()[-1])["error"])
+                self.assertIsNone(loop.read_lease(p), "a crashed lease leaves no lease behind")
+            finally:
+                loop.capture_refusal = saved
+                if old_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = old_home
+
+
+class LeaseFileAndKeepWarm(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.old_home = os.environ.get("HOME")
+        os.environ["HOME"] = str(self.home)
+        self.p = loop.slot_paths("a")
+        self.p["cache"].mkdir(parents=True)
+        loop.save_state(self.p, {"slot": "a", "ready": True, "built_sha": "x", "last": {"ts": time.time()}})
+        self.saved = {k: getattr(loop, k) for k in ("trim_disk", "refresh_slot", "web_off", "side",
+                                                     "host_capacity", "windowserver_check", "always_on")}
+        self.refreshed = []
+        loop.trim_disk = lambda slots: {"low": False}
+        loop.refresh_slot = lambda p, state, exact_tip, owner: self.refreshed.append(owner) or {"slot": state["slot"]}
+        loop.web_off = lambda p, state: None
+        loop.host_capacity = lambda: {"cpu": {"startable": True, "load": [0.0], "cores": 4}}
+        loop.windowserver_check = lambda: {"ok": True}
+        loop.always_on = lambda: False
+        # The slot's checkout is not here: stopping its side instance would run a script that is not.
+        loop.side = lambda p, *args, **kw: types.SimpleNamespace(returncode=0, stdout="not running", stderr="")
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(loop, k, v)
+        if self.old_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = self.old_home
+        self.tmp.cleanup()
+
+    def keep_warm(self) -> dict:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            loop.remote_keep_warm(argparse.Namespace(idle_after=600, idle_release=loop.IDLE_RELEASE_S, json=True))
+        return json.loads(buf.getvalue().strip().splitlines()[-1])
+
+    def test_lease_lifecycle(self):
+        lease = {"id": "h:a:1", "holder": "x", "expires_at": time.time() + 60}
+        loop.write_lease(self.p, lease)
+        self.assertEqual(loop.live_lease(self.p)["id"], "h:a:1")
+        lease["expires_at"] = time.time() - 1
+        loop.write_lease(self.p, lease)
+        self.assertIsNone(loop.live_lease(self.p))
+        self.assertEqual(loop.read_lease(self.p)["id"], "h:a:1", "a lapsed lease stays until keep-warm frees it")
+        loop.write_lease(self.p, None)
+        self.assertIsNone(loop.read_lease(self.p))
+
+    def test_keep_warm_leaves_a_live_lease_alone(self):
+        loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() + 600})
+        out = self.keep_warm()
+        self.assertEqual(self.refreshed, [])
+        self.assertIn("leased", out["slots"][0]["skipped"])
+        self.assertIsNotNone(loop.read_lease(self.p))
+
+    def test_keep_warm_frees_a_lapsed_lease_and_resets_at_once(self):
+        # The slot was pushed to a minute ago (not idle), but a lapsed lease resets it anyway.
+        loop.write_lease(self.p, {"id": "h:a:1", "holder": "dead", "expires_at": time.time() - 5})
+        out = self.keep_warm()
+        self.assertIsNone(loop.read_lease(self.p))
+        self.assertEqual(self.refreshed, [loop.KEEP_WARM_OWNER])
+        self.assertEqual(out["slots"][0]["expired"], "h:a:1")
+
+    def test_push_to_a_leased_slot_needs_the_lease(self):
+        loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() + 600})
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = loop.remote_apply(argparse.Namespace(slot="a", sha="y", fetch=None, want_sha=None, branch="b",
+                                                        rebuild=False, background=False, json=True, lease="h:a:2",
+                                                        holder="other"))
+        self.assertEqual(code, loop.EXIT_LEASED)
+        self.assertIn("leased", json.loads(buf.getvalue())["error"])
+
+    def busy_wait_for(self, owner, holder, busy_owner):
+        """The wait_s remote_apply asks of the slot's lock when `busy_owner` holds it."""
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": holder, "expires_at": time.time() + 600})
+        held = loop.load_state(self.p)
+        held.update(busy=True, owner=busy_owner, busy_pid=1, busy_since=time.time())
+        loop.save_state(self.p, held)
+        seen = []
+
+        class Stop(Exception):
+            pass
+
+        class FakeBusy:
+            def __init__(self, p, state, owner, wait_s=0, slot=None):
+                seen.append(wait_s)
+                raise Stop()
+
+        saved = {k: getattr(loop, k) for k in ("Busy", "preempt_keep_warm", "host_idle")}
+        try:
+            loop.Busy, loop.preempt_keep_warm, loop.host_idle = FakeBusy, (lambda p: None), (lambda state: True)
+            with redirect_stdout(io.StringIO()):
+                try:
+                    loop.remote_apply(argparse.Namespace(slot="a", sha="y", fetch=None, want_sha=None, branch="b",
+                                                         rebuild=False, background=False, json=True, lease="h:a:2",
+                                                         holder=holder, owner=owner))
+                except Stop:
+                    pass
+        finally:
+            for k, v in saved.items():
+                setattr(loop, k, v)
+        return seen[0] if seen else None
+
+    def test_a_lease_waits_for_its_own_holders_earlier_setup(self):
+        """2026-12-16: a new lease by the same holder was refused "slot busy (lease NAME's setup)" while that
+        holder's earlier lease's setup still ran."""
+        self.assertEqual(self.busy_wait_for("lease x", "x", "lease x"), loop.HOLDER_WAIT_S)
+
+    def test_a_lease_still_refuses_behind_another_holders_setup(self):
+        self.assertEqual(self.busy_wait_for("lease x", "x", "lease other"), 0)
+
+    def test_low_disk_lease_refusal_gives_back_the_claim(self):
+        saved = {k: getattr(loop, k) for k in ("slot_unmet", "fetch_target", "preempt_keep_warm", "remote_apply")}
+        try:
+            loop.slot_unmet = lambda p, state: []
+            loop.fetch_target = lambda p, args: ("sha", "branch")
+            loop.preempt_keep_warm = lambda p: None
+
+            def refused(args):
+                print(json.dumps({"ok": False, "disk_refused": True,
+                                  "error": "disk admission refused for lease: 1.0 GiB free"}))
+                return 1
+
+            loop.remote_apply = refused
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:disk", holder="x", branch="b",
+                                                            pr=None, sha=None, release=False, ttl=60))
+            out = json.loads(buf.getvalue().strip().splitlines()[-1])
+        finally:
+            for k, v in saved.items():
+                setattr(loop, k, v)
+        self.assertEqual(code, 1)
+        self.assertTrue(out["apply"]["disk_refused"])
+        self.assertIsNone(out["lease"])
+        self.assertIsNone(loop.read_lease(self.p))
+
+    def test_a_build_longer_than_the_ttl_keeps_its_own_lease(self):
+        """2026-12-16: a 1320 s build under a 1200 s TTL: keep-warm lapsed the claim mid-build and the lease failed
+        "initial lease lost or expired; lease again" on a build that succeeded. The claim now beats while it builds."""
+        saved = {k: getattr(loop, k) for k in ("slot_unmet", "fetch_target", "preempt_keep_warm", "remote_apply")}
+        ticks = []
+        try:
+            loop.slot_unmet = lambda p, state: []
+            loop.fetch_target = lambda p, args: ("sha", "branch")
+            loop.preempt_keep_warm = lambda p: None
+
+            def slow(args):
+                for _ in range(3):  # three TTLs long, with keep-warm ticking in between
+                    time.sleep(0.4)
+                    self.keep_warm()
+                    ticks.append(loop.read_lease(self.p))
+                print(json.dumps({"ok": False, "disk_refused": True, "error": "stop after the build"}))
+                return 1
+
+            loop.remote_apply = slow
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:long", holder="x", branch="b",
+                                                            pr=None, sha=None, release=False, ttl=0.4))
+            out = json.loads(buf.getvalue().strip().splitlines()[-1])
+        finally:
+            for k, v in saved.items():
+                setattr(loop, k, v)
+        self.assertNotIn("lost or expired", out.get("error") or "")
+        self.assertEqual(out["apply"]["error"], "stop after the build")  # it got past the build with its claim
+        self.assertTrue(all(t and t["id"] == "h:a:long" for t in ticks), ticks)  # keep-warm never lapsed it
+        self.assertEqual(code, 1)
+
+    def lease_with_app(self, app, rung, changed):
+        """A lease whose apply says ok at `rung` while the running app's CMUXCommit is `app`."""
+        names = ("slot_unmet", "fetch_target", "preempt_keep_warm", "remote_apply", "health", "shot", "app_commit",
+                 "changed_files")
+        saved = {k: getattr(loop, k) for k in names}
+        try:
+            loop.slot_unmet = lambda p, state: []
+            loop.fetch_target = lambda p, args: ("6446f6fa", "branch")
+            loop.preempt_keep_warm = lambda p: None
+            loop.remote_apply = lambda args: print(json.dumps({"ok": True, "rung": rung})) or 0
+            loop.health = lambda p, slot: {"ok": True}
+            loop.shot = lambda p, slot, png: {"ok": True}
+            loop.app_commit = lambda p, slot: app
+            loop.changed_files = lambda p, old, new: changed
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:sha", holder="x", branch="b",
+                                                            pr=None, sha=None, release=False, ttl=60))
+            return code, json.loads(buf.getvalue().strip().splitlines()[-1])
+        finally:
+            for k, v in saved.items():
+                setattr(loop, k, v)
+
+    def test_applied_means_the_running_app_is_the_asked_sha(self):
+        """2026-12-16: a lease at 6446f6fa reported applied, rung none, while the app's --version said 5a62d4d4."""
+        code, out = self.lease_with_app("5a62d4d4", "none", [("M", "Packages/x/Sources/CmuxNextA/A.swift")])
+        self.assertEqual(code, 1)
+        self.assertFalse(out["ok"])
+        self.assertIn("the app runs 5a62d4d4, not the asked 6446f6fa", out["error"])
+
+    def test_rung_none_is_applied_when_only_unbuilt_files_differ_from_the_app(self):
+        code, out = self.lease_with_app("5a62d4d4", "none", [("M", "docs/notes.md")])
+        self.assertEqual((code, out["ok"]), (0, True), out)
+
+    def test_a_live_patch_on_an_older_build_is_applied(self):
+        code, out = self.lease_with_app("5a62d4d4", "swift-live", [("M", "Packages/x/Sources/CmuxNextA/A.swift")])
+        self.assertEqual((code, out["ok"]), (0, True), out)
+
+    def test_the_initial_beat_renews_only_its_own_live_claim_and_stops_at_hand_over(self):
+        now = time.time()
+        mine = {"id": "h:a:1", "holder": "x", "taken_at": now, "expires_at": now + 0.3}
+        loop.write_lease(self.p, dict(mine))
+        stop = loop.threading.Event()
+        beat = loop.threading.Thread(target=loop.keep_initial_lease, args=(self.p, dict(mine), 0.3, stop), daemon=True)
+        beat.start()
+        time.sleep(1.0)
+        self.assertGreater(loop.read_lease(self.p)["expires_at"], time.time())  # three TTLs on, still held
+        stop.set()
+        beat.join(2)
+        self.assertFalse(beat.is_alive())
+        time.sleep(0.5)
+        self.assertLess(loop.read_lease(self.p)["expires_at"], time.time())  # no beat after hand-over
+        other = {"id": "h:a:2", "holder": "y", "taken_at": now, "expires_at": time.time() + 0.3}
+        loop.write_lease(self.p, dict(other))
+        stop = loop.threading.Event()
+        beat = loop.threading.Thread(target=loop.keep_initial_lease, args=(self.p, dict(mine), 5, stop), daemon=True)
+        beat.start()
+        time.sleep(0.6)
+        stop.set()
+        self.assertEqual(loop.read_lease(self.p)["expires_at"], other["expires_at"])  # someone else's: untouched
+
+
+class ProbeTimeoutIsNotUnset(unittest.TestCase):
+    """2026-12-16: three set-up slots were refused "no slot a set up" because their busy host's 30 s status probe
+    timed out; the host's own lease record now decides, and the refusal says the host was unread."""
+
+    def setUp(self):
+        self.saved = {k: getattr(loop, k) for k in ("all_slots", "remote")}
+        self.calls = []
+        loop.all_slots = lambda hosts: [{"host": h, "slot": None, "error": "ssh busy: no answer in 30 s"} for h in hosts]
+
+        def remote(host, op, **kw):
+            self.calls.append((host, op))
+            return loop.subprocess.CompletedProcess(["ssh", host], loop.EXIT_NONE_FREE,
+                                                    json.dumps({"ok": False, "error": "leased to x"}) + "\n", "")
+        loop.remote = remote
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(loop, k, v)
+
+    def lease(self, **kw):
+        args = argparse.Namespace(**{"host": "busy", "slot": "a", "pr": None, "branch": "b", "sha": None,
+                                     "holder": "x", "ttl": 60, "release": False, "idle_release": None,
+                                     "json": True, **kw})
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = loop.cmd_lease(args)
+        return code, json.loads(buf.getvalue().strip().splitlines()[-1])
+
+    def test_a_named_slot_on_an_unread_host_is_asked_on_the_host(self):
+        code, out = self.lease()
+        self.assertEqual([(h, op[:3]) for h, op in self.calls], [("busy", ["lease", "--slot", "a"])])
+        self.assertEqual((code, out["error"]), (loop.EXIT_NONE_FREE, "leased to x"))  # the host's own answer
+
+    def test_an_unread_host_is_never_called_not_set_up(self):
+        code, out = self.lease(slot=None)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(code, loop.EXIT_NONE_FREE)
+        self.assertNotIn("set up", out["error"])
+        self.assertIn("did not answer the status probe", out["error"])
+        self.assertIn("did not answer", loop.no_free_error(loop.all_slots(["busy"]), "a", time.time()))
+
+
+class UnreachableHost(unittest.TestCase):
+    """One slot Mac ssh cannot reach is reported and skipped; it no longer takes `status` down for the whole pool."""
+
+    def setUp(self):
+        self.real_run = loop.subprocess.run
+
+    def tearDown(self):
+        loop.subprocess.run = self.real_run
+
+    def fake(self, down):
+        def run(argv, *a, **kw):
+            host = argv[argv.index("ssh") + 1 + len(loop.SSH_OPTS)] if "ssh" in argv else ""
+            if host in down:
+                if kw.get("text"):
+                    return loop.subprocess.CompletedProcess(argv, 255, "", "ssh: connect to host: Operation timed out")
+                return loop.subprocess.CompletedProcess(argv, 255, b"", b"ssh: connect to host: Operation timed out")
+            if kw.get("text"):
+                return loop.subprocess.CompletedProcess(argv, 0, json.dumps({"slots": [{"slot": "a", "ready": True}],
+                                                                             "load": [1.0],
+                                                                             "capacity": {"cpu": {"load_ratio": 0.125}},
+                                                                             "disk": {"free_gb": 80.0, "low": False}}), "")
+            return loop.subprocess.CompletedProcess(argv, 0, b"", b"")
+        loop.subprocess.run = run
+
+    def test_status_keeps_the_reachable_host(self):
+        self.fake({"down"})
+        slots = loop.all_slots(["down", "up"])
+        self.assertEqual([(s["host"], s.get("slot")) for s in slots], [("down", None), ("up", "a")])
+        self.assertIn("timed out", slots[0]["error"])
+        self.assertEqual(slots[1]["capacity"]["cpu"]["load_ratio"], 0.125)
+        self.assertEqual(slots[1]["disk"]["free_gb"], 80.0)
+
+    def test_check_still_raises(self):
+        self.fake({"down"})
+        with self.assertRaises(loop.subprocess.CalledProcessError):
+            loop.remote("down", ["status"], check=True)
+
+
+class RemotePrebuildPreemption(unittest.TestCase):
+    def test_only_the_matching_background_process_yields(self):
+        invocation = "python3 /Users/cmux/.cache/cmux-loop/loop-0123456789abcdef.py remote prebuild --slot b --pr 80436"
+        cases = (
+            ("prebuild pr/80436", invocation, 234, True),
+            ("lease active", invocation, 234, False),
+            ("prebuild pr/111", invocation, 234, False),
+            ("prebuild pr/80436", invocation, 499, False),
+            ("prebuild pr/80436", f"echo {invocation}", 234, False),
+            ("prebuild pr/80436", invocation.replace("remote prebuild", "remote push"), 234, False),
+        )
+        for owner, command, actual_pgid, should_stop in cases:
+            with self.subTest(owner=owner, command=command, pgid=actual_pgid), tempfile.TemporaryDirectory() as tmp:
+                state = {"busy": True, "owner": owner, "busy_pid": 123, "busy_pgid": 234}
+                fake_os = argparse.Namespace(getpgid=lambda p: 77 if p == 0 else actual_pgid,
+                                             kill=mock.Mock(), killpg=mock.Mock())
+                with (
+                    mock.patch.object(loop, "load_state", return_value=state),
+                    mock.patch.object(loop, "run", return_value=argparse.Namespace(stdout=command)),
+                    mock.patch.object(loop, "descendants", return_value=[345, 123]),
+                    mock.patch.object(loop, "os", fake_os),
+                ):
+                    result = loop.preempt_keep_warm({"lock": Path(tmp) / "slot.lock"}, wait_s=1)
+                if should_stop:
+                    self.assertEqual(result, "stopped keep-warm build 123")
+                    self.assertEqual(fake_os.kill.call_args_list,
+                                     [mock.call(345, signal.SIGTERM), mock.call(123, signal.SIGTERM)])
+                    fake_os.killpg.assert_called_once_with(234, signal.SIGTERM)
+                else:
+                    self.assertIsNone(result)
+                    fake_os.kill.assert_not_called()
+                    fake_os.killpg.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

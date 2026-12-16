@@ -1,5 +1,6 @@
 //! OpenRouter OAuth exchanges the loopback callback for a normal provider key.
-//! The code, verifier and returned key stay in the daemon.
+//! The client that starts approval owns the verifier and its loopback listener.
+#![cfg_attr(not(test), allow(dead_code))]
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -126,6 +127,20 @@ async fn exchange_key(
     Ok(key)
 }
 
+/// Start a fresh approval in the terminal, never reading an existing connection.
+/// The app-only subscription RPCs are not available to a CLI. Dropping this future
+/// closes the listener, including when the user interrupts the terminal.
+pub async fn openrouter_login(show: impl FnOnce(&str)) -> Result<Zeroizing<String>, &'static str> {
+    let oauth = super::oauth::OAuth::new(super::oauth::Endpoints::default());
+    let client = oauth.http()?;
+    let origin = &oauth.endpoints.openrouter;
+    let callback = Callback::start(origin).await?;
+    show(callback.url.as_str());
+    tokio::time::timeout(LOGIN_TIMEOUT, callback.exchange(client, origin))
+        .await
+        .map_err(|_| "expired_token")?
+}
+
 impl Service {
     /// Returns only the authorization URL. The storage closure runs after approval commits.
     pub async fn begin_openrouter(
@@ -189,5 +204,5 @@ impl Service {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;

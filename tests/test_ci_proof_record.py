@@ -20,6 +20,10 @@ import proof_record as pr  # noqa: E402
 
 HEAD = "a" * 40
 OTHER = "b" * 40
+# A registry that was read (one personal Mac, not the fleet workers these tests name). CI lays cmux-infra's
+# ios_verify.py at ci-stable, whose workers_from fails closed when no registry was read (a CI runner has none), so a
+# test that names a worker reads this set instead of the host's.
+REGISTRY_READ = {"personal-a"}
 RECORD = {
     "kind": "cmux-proof-record", "version": 1, "suite": "ios-flows", "repo": "manaflow-ai/cmux", "pr": 7,
     "head_sha": HEAD, "base_ref": "feat-cmux-next", "base_sha": OTHER,
@@ -367,11 +371,14 @@ class Plan(unittest.TestCase):
         _, pins, _ = run([(0, "ok")], leased={"w1"})
         self.assertEqual(pins, ["w2"])
         # Any other failure is the PR's result, not a reason to move.
-        out, pins, _ = run([(1, "test failed: K1")])
+        out, pins, _ = run([(1, "step 0123456789abcdef running\ntest failed: K1")])
         self.assertEqual((pins, out["result"]), (["w1"], "fail"))
+        # A step the controller never took (no step id) did not run: `error`, still no move (cmux#65607).
+        out, pins, _ = run([(1, "controller HTTP 503")])
+        self.assertEqual((pins, out["result"]), (["w1"], "error"))
         # --pin-strict never falls back off its worker.
         out, pins, _ = run([(1, refusal)], strict=True, leased={"w1"})
-        self.assertEqual((pins, out["result"]), (["w1"], "fail"))
+        self.assertEqual((pins, out["result"]), (["w1"], "error"))
 
     def test_leased_hosts_reads_the_active_leases(self):
         done = mock.Mock(returncode=0, stdout=json.dumps(
@@ -445,6 +452,7 @@ class Plan(unittest.TestCase):
                                      ["--workers", "cmux22"], "cmux22")):
             with self.subTest(env=env, args=args), \
                     mock.patch.dict(ios_verify.os.environ, env, clear=True), \
+                    mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", REGISTRY_READ), \
                     mock.patch.object(ios_verify, "workers_from", wraps=ios_verify.workers_from) as workers, \
                     mock.patch.object(ios_verify, "pr_view", side_effect=RuntimeError("stop before GitHub")):
                 with self.assertRaisesRegex(RuntimeError, "stop before GitHub"):
@@ -482,9 +490,20 @@ class Plan(unittest.TestCase):
                             self.assertEqual(pairs[0]["worker"], workers[0] if workers else None)
 
     def test_never_on_leos_gui_macs(self):
-        for bad in ("cosmic-gray", "air-blue.local"):
-            with self.assertRaises(SystemExit):
-                ios_verify.workers_from(f"cmux23,{bad}")
+        # The refused names come from the fleet registry's owner "leo" entries (fleet_config.personal_hosts), so
+        # the test reads a registry of its own: a CI runner has none, and the guard must not depend on the host.
+        import fleet_config
+        with tempfile.TemporaryDirectory() as d:
+            registry = pathlib.Path(d) / "registry.json"
+            registry.write_text(json.dumps({"machines": {"personal-a": {"owner": "leo"}, "personal-b": {"owner": "leo"},
+                                                         "fleet-c": {"owner": "fleet"}}}))
+            personal = set(fleet_config.personal_hosts({"FLEET_REGISTRY": str(registry), "HOME": d}))
+        self.assertEqual(personal, {"personal-a", "personal-b"})
+        with mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", personal):
+            for bad in ("personal-a", "personal-b.local"):
+                with self.assertRaises(SystemExit):
+                    ios_verify.workers_from(f"fleet-c,{bad}")
+            self.assertEqual(ios_verify.workers_from("fleet-c"), ["fleet-c"])
 
     def test_swift_is_named_as_delegated(self):
         got = ios_verify.delegated(self.selection(swift=[{"package": "P", "filter": "F"}]))
@@ -492,7 +511,7 @@ class Plan(unittest.TestCase):
         self.assertIn("pr pipeline / mac", got[0]["note"])
 
     def test_manifest_pairing_flows_ask_for_pair_e2e(self):
-        flows = json.loads((ROOT / "cmux-next-ios/FlowSuite/flows.json").read_text())["flows"]
+        flows = ios_verify.select_flows.load_manifest()["flows"]
         self.assertTrue(any(f.get("pair_e2e") for f in flows))
 
     def test_visual_summary(self):
@@ -543,6 +562,7 @@ class Plan(unittest.TestCase):
         merged_loop = {f: b"merged" for f in ios_verify.TOOL}
         with mock.patch.object(ios_verify, "pr_view", return_value=view), \
                 mock.patch.object(ios_verify, "merge_base_first", return_value=(HEAD, True)), \
+                mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", REGISTRY_READ), \
                 mock.patch.object(ios_verify, "TOOL_LOADED", merged_loop), \
                 mock.patch.dict(ios_verify.os.environ, {}, clear=False), \
                 mock.patch.object(ios_verify.os, "execve", side_effect=Exec) as execve:
@@ -556,6 +576,7 @@ class Plan(unittest.TestCase):
         # The merged loop takes the merged head as given: it neither merges again nor re-executes again.
         with mock.patch.object(ios_verify, "pr_view", return_value=view), \
                 mock.patch.object(ios_verify, "merge_base_first") as merge, \
+                mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", REGISTRY_READ), \
                 mock.patch.dict(ios_verify.os.environ, {ios_verify.REEXEC_HEAD: HEAD}), \
                 mock.patch.object(ios_verify, "git", side_effect=Exec) as git:
             with self.assertRaises(Exec):
@@ -571,14 +592,14 @@ class Plan(unittest.TestCase):
         body = pr.render(rec)
         merges = {1: "m1", 2: "m2"}
         saved = (ios_verify.nightly_sha, ios_verify.search_prs, ios_verify.gh_json, ios_verify.in_nightly,
-                 ios_verify.fetch)
+                 ios_verify.fetch_read)
         try:
             ios_verify.nightly_sha = lambda: "n" * 40
             ios_verify.search_prs = lambda repo, q: [{"number": 1}, {"number": 2}]
             ios_verify.gh_json = lambda *a: ({"merge_commit_sha": merges[int(a[1].rsplit("/", 1)[1])]}
                                              if "/pulls/" in a[1] else [comment(body, login="x")])
             ios_verify.in_nightly = lambda sha, n: sha == "m2"
-            ios_verify.fetch = lambda step, into: [pathlib.Path("a.png")]
+            ios_verify.fetch_read = lambda step, into, timeout=None: ([pathlib.Path("a.png")], None)
             meta, shots = ios_verify.baseline("o/r", "feat-cmux-next", pathlib.Path("/nonexistent"))
             self.assertEqual((meta["pr"], meta["source"]), (2, "nightly"))
             ios_verify.in_nightly = lambda sha, n: False
@@ -586,7 +607,7 @@ class Plan(unittest.TestCase):
             self.assertEqual((meta["pr"], meta["source"]), (1, "merged"))
         finally:
             (ios_verify.nightly_sha, ios_verify.search_prs, ios_verify.gh_json, ios_verify.in_nightly,
-             ios_verify.fetch) = saved
+             ios_verify.fetch_read) = saved
 
 
 class VisualDiff(unittest.TestCase):
@@ -657,7 +678,7 @@ class VisualDiff(unittest.TestCase):
             views = [{"headRefOid": HEAD, "body": "outdated"},
                      {"headRefOid": HEAD, "body": old}]
             calls = []
-            def run(*args):
+            def run(*args, **kw):
                 calls.append(args)
                 if args[2] == "comment":
                     return self.URL + "\n"
@@ -787,7 +808,7 @@ class SimStepRoutingTest(unittest.TestCase):
     def test_run_step_asks_for_the_xcode_label(self):
         seen = {}
 
-        def fake_stream(cmd, tag):
+        def fake_stream(cmd, tag, env=None):
             seen["cmd"] = cmd
             return 0, "step: abcdef123456"
 

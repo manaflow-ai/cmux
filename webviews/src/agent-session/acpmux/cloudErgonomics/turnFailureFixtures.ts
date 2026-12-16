@@ -1,3 +1,4 @@
+// l10n-allow-file: test fixtures quoting the daemon's English failure text.
 // The failed-turn fixtures and coverage notes for the Cloud ergonomics measurement (states.tsx), kept out of
 // the .tsx so a save there Fast Refreshes instead of reloading the page.
 import type { FailureKind, FailureRoute } from "../failureCopy";
@@ -60,6 +61,7 @@ export const TURN_FAILURES: readonly TurnFailureFixture[] = [
   { id: "invalid-key", kind: "invalid-key", error: "invalid x-api-key" },
   { id: "subscription-login", kind: "subscription-login", error: "Not logged in · Please run /login" },
   { id: "auth", kind: "auth", error: "401 Unauthorized: stream disconnected" },
+  { id: "needs-mac", kind: "needs-mac", error: "Claude needs the Mac to sign in: open cmux" },
   {
     id: "auth-team-machine",
     kind: "subscription-login",
@@ -128,6 +130,8 @@ export const KINDS: { [kind in FailureKind]: true } = {
   "subscription-login": true,
   "proxy-auth": true,
   auth: true,
+  "needs-mac": true,
+  "login-ended": true,
   "disk-full": true,
   "context-full": true,
   "codex-config": true,
@@ -136,8 +140,9 @@ export const KINDS: { [kind in FailureKind]: true } = {
   "spawn-failed": true,
   other: true,
 };
-/// Kinds a Cloud chat cannot fail with: a proxy (`claude-sr`, `claude-cr`) is never a Cloud machine's route.
-export const NOT_ON_CLOUD: ReadonlySet<FailureKind> = new Set(["proxy-auth"]);
+/// Kinds a Cloud chat cannot fail with: a proxy (`claude-sr`, `claude-cr`) is never a Cloud machine's route,
+/// and a Cloud machine's acpmux runs in no macOS login that can end.
+export const NOT_ON_CLOUD: ReadonlySet<FailureKind> = new Set(["proxy-auth", "login-ended"]);
 
 export function turnFailureRoute(fixture: Pick<TurnFailureFixture, "teamMachine">): FailureRoute {
   return fixture.teamMachine ? { ...CLOUD_ROUTE, teamMachine: true } : CLOUD_ROUTE;

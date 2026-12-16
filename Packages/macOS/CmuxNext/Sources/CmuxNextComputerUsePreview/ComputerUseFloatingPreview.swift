@@ -2,6 +2,7 @@ public import AppKit
 import CmuxNextCompat
 public import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextIcons
 public import CmuxNextSettings
 import ImageIO
 import QuartzCore
@@ -10,11 +11,11 @@ import os
 private let logger = Logger(subsystem: "com.cmuxterm.next", category: "computer-use-floating-preview")
 
 /// Computer Use's live preview in a floating panel over every app (`computerUse.floatingPreview`,
-/// off by default; prototype). User 2026-11-22: "WHERE IS THE FUCKING PREVIEW OF THE FUCKING RUNNING
-/// SITUATION AND THE ABILITY TO DRAG IT AROUND AND FUCKING HIDE IT"; 2026-10-29: "But why can't I click
+/// off by default; prototype). User 2026-11-22: "Where is the preview of the running
+/// situation and the ability to drag it around and hide it"; 2026-10-29: "But why can't I click
 /// and drag? And why can't I full screen this picture?".
 ///
-/// The panel never takes focus ("you're foregrounding shit"): it is a non-activating
+/// The panel never takes focus ("you're foregrounding stuff"): it is a non-activating
 /// ``ComputerUseFloatingPreviewPanel`` that can never become key or main, and it is only ever
 /// ordered in with `orderFrontRegardless` (never `makeKeyAndOrderFront`, never `NSApp.activate`).
 /// It is dragged by its background anywhere on screen, resized from its edges, grown or shrunk
@@ -276,7 +277,8 @@ final class ComputerUseFloatingPreviewView: NSView {
         pointerLayer.bounds = CGRect(x: 0, y: 0, width: 12, height: 12)
         pointerLayer.cornerRadius = 6 // radius-allow: the agent pointer is a 12 pt round dot, not a button
         pointerLayer.backgroundColor = NSColor.systemBlue.cgColor
-        pointerLayer.borderColor = NSColor.white.cgColor
+        // The dot's halo is the theme's window color, so it reads against any screenshot and follows the theme (rule R6).
+        pointerLayer.borderColor = Palette.windowBackground.cgColor
         pointerLayer.borderWidth = 2
         pointerLayer.isHidden = true
         frameLayer.addSublayer(pointerLayer)
@@ -374,7 +376,7 @@ final class ComputerUseFloatingPreviewView: NSView {
 final class ComputerUseFloatingPreviewButton: NSButton {
     init(symbol: String) {
         super.init(frame: .zero)
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        image = NSImage.icon(symbol: symbol, size: Metrics.smallIconSize)
         imagePosition = .imageOnly
         isBordered = false
         bezelStyle = .circular

@@ -6,6 +6,7 @@ import CmuxNextSettings
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-07, on a shot of the window's top-right corner: "we are not concentric with macos
@@ -17,16 +18,12 @@ import Testing
 /// the card's radius is the window's less the inset, and the inset is the same on both sides of the
 /// corner. The 8 pt main pane 6 pt inside the 16 pt window (concentric: 10 pt) left a gap that widened
 /// toward the corner, and its top sat 4 pt down against 6 pt at the side.
-@MainActor @Suite(.serialized, .closesItsWindows) struct WindowConcentricCornerTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct WindowConcentricCornerTests {
     private func load(radius: Double? = nil) {
-        var layout: [String: JSONValue] = [:]
-        if let radius { layout["paneCornerRadius"] = .number(radius) }
-        // The curved main pane (the `card` style): the card a window corner holds.
-        let snapshot = CmuxConfigSnapshot.parse(.object(["appearance": .object(["chromeStyle": .string(ChromeStyle.card.rawValue)]),
-                                                         "layout": .object(layout)]),
-                                                validDensities: SettingsApplier.validDensities, validMetrics: SettingsApplier.validMetrics)
-        _ = SettingsApplier(registry: ActionRegistry.standard()).apply(snapshot)
-        DesignSettings.shared.density = .compact
+        let design = DesignSettings.shared
+        design.densityTokens = .compact
+        design.chromeStyle = .shell
+        design.setPaneChrome(PaneChromeOverrides(cornerRadius: radius.map { CGFloat($0) }))
     }
 
     /// AppKit's titled-window corner per macOS major: 16 pt from macOS 26, 10 pt before.
@@ -70,14 +67,21 @@ import Testing
     /// at most the window's radius; `layout.paneCornerRadius` still sets it.
     @Test(arguments: [10.0, 16.0, 26.0])
     func theMainPaneRoundsFromItsTabs(window: Double) {
-        defer { load() }
+        let design = DesignSettings.shared
+        let beforeDensity = design.densityTokens
+        let beforeStyle = design.chromeStyle
+        let beforePaneChrome = design.paneChrome
+        defer {
+            design.densityTokens = beforeDensity
+            design.chromeStyle = beforeStyle
+            design.setPaneChrome(beforePaneChrome)
+        }
         load()
         let gutter = Metrics.mainPaneGutter
         #expect(gutter > 0, "the default card has a gutter")
-        // Lawrence 2026-11-11, "same roundness as chrome": the card rounds from Chrome's tab radius
-        // plus the pill's inset, so the tabs stay concentric with it, at most the window's radius.
+        // Shell cards are concentric with the macOS window's drawn corner.
         #expect(Metrics.mainPaneCornerRadius(windowCornerRadius: CGFloat(window))
-                == min(Metrics.chromeRowCornerRadius(height: Metrics.tabHeight) + Metrics.tabStripCardInset, CGFloat(window)),
+                == TabLayoutStyle.current.cardCornerRadius(windowCornerRadius: CGFloat(window)),
                 "a \(window) pt window, \(gutter) pt gutter")
         load(radius: 12)
         #expect(Metrics.mainPaneCornerRadius(windowCornerRadius: CGFloat(window)) == min(12, CGFloat(window)), "the setting wins")
@@ -86,22 +90,36 @@ import Testing
     /// The tabs nest in that card: its radius less their inset, so the first pill, the card and the
     /// window share one center.
     @Test func theTabsNestInTheWindowConcentricCard() {
-        defer { load() }
+        let design = DesignSettings.shared
+        let beforeDensity = design.densityTokens
+        let beforeStyle = design.chromeStyle
+        let beforePaneChrome = design.paneChrome
+        defer {
+            design.densityTokens = beforeDensity
+            design.chromeStyle = beforeStyle
+            design.setPaneChrome(beforePaneChrome)
+        }
         load()
-        let card = Metrics.chromeRowConcentricCardRadius(windowCornerRadius: Metrics.standardWindowCornerRadius)
+        let card = TabLayoutStyle.current.cardCornerRadius(windowCornerRadius: Metrics.standardWindowCornerRadius)
         #expect(Metrics.tabStripCardRadius == card)
-        #expect(Metrics.tabCornerRadius == Metrics.chromeRowCornerRadius(height: Metrics.tabHeight), "Chrome's tab radius")
-        #expect(Metrics.tabCornerRadius == min(max(0, card - Metrics.tabStripCardInset), Metrics.tabHeight / 2))
+        #expect(Metrics.tabCornerRadius == card, "Shell tabs share the card's corner radius")
     }
 
     /// The default top row starts its strip under the window's rim (user 2026-11-19: "top padding is not equal to left
     /// padding for the tab"): the card's top is the rim, not the side gutter, so the one strip padding inside the strip is
     /// the whole gap above the tabs, as it is beside the first and under them, and the controls center on the pills' line.
     @Test func theTopRowStripStartsUnderTheWindowsRim() throws {
-        defer { load() }
+        let design = DesignSettings.shared
+        let beforeDensity = design.densityTokens
+        let beforeStyle = design.chromeStyle
+        let beforePaneChrome = design.paneChrome
+        defer {
+            design.densityTokens = beforeDensity
+            design.chromeStyle = beforeStyle
+            design.setPaneChrome(beforePaneChrome)
+        }
         load()
         #expect(TopRowLineLook.tunable.defaultValue == .concentric)
-        let design = DesignSettings.shared
         let before = (design.tabBarPosition, design.titlebar)
         design.tabBarPosition = .top
         design.titlebar = .minimal

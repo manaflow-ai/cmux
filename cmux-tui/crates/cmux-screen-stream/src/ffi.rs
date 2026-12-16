@@ -11,14 +11,14 @@
 //! it under its own lock). None unwinds across the boundary. A reply buffer belongs to the
 //! caller, who frees it with `cmux_screen_stream_bytes_free`.
 
-use crate::cursor::CursorShapeDelivery;
-use crate::demand::ViewerDemand;
 use crate::ops::{OpError, call};
 use crate::paste::{Assembler, ChunkAnswer, take_chunk};
 use crate::quality::{self, Rect};
 use crate::session;
 use crate::source::SourceMonitor;
 use crate::wire::{ScreenInput, SourceState};
+use cmux_rd_screen::cursor_shape::{CursorShape, CursorShapeDelivery};
+use cmux_rd_screen::demand::ViewerDemand;
 use serde_json::{Map, Value, json};
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -207,7 +207,7 @@ pub extern "C" fn cmux_screen_stream_reconnect_deadline() -> f64 {
 /// A new viewer demand (full size). Free it with `cmux_screen_stream_demand_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_screen_stream_demand_new() -> *mut CmuxScreenStreamDemand {
-    Box::into_raw(Box::new(CmuxScreenStreamDemand { inner: ViewerDemand::new() }))
+    Box::into_raw(Box::new(CmuxScreenStreamDemand { inner: ViewerDemand::default() }))
 }
 
 /// Frees a demand; null does nothing.
@@ -254,7 +254,7 @@ pub unsafe extern "C" fn cmux_screen_stream_demand_cap(
         return CMUX_SCREEN_STREAM_NONE;
     }
     // SAFETY: a live handle.
-    none_or(unsafe { &(*demand).inner }.cap())
+    none_or(unsafe { &(*demand).inner }.cap)
 }
 
 /// A new image assembler. Free it with `cmux_screen_stream_assembler_free`.
@@ -351,7 +351,7 @@ pub unsafe extern "C" fn cmux_screen_stream_assembler_image(
 /// A new cursor shape delivery. Free it with `cmux_screen_stream_cursor_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_screen_stream_cursor_new() -> *mut CmuxScreenStreamCursor {
-    Box::into_raw(Box::new(CmuxScreenStreamCursor { inner: CursorShapeDelivery::new() }))
+    Box::into_raw(Box::new(CmuxScreenStreamCursor { inner: CursorShapeDelivery::default() }))
 }
 
 /// Frees a cursor shape delivery; null does nothing.
@@ -394,16 +394,19 @@ pub unsafe extern "C" fn cmux_screen_stream_cursor_prepare(
         let read = if shape.is_empty() {
             None
         } else {
-            match serde_json::from_slice::<Value>(shape) {
-                Ok(value) => match value.get("id").and_then(Value::as_str) {
-                    Some(id) => Some((id.to_owned(), value)),
-                    None => return CMUX_SCREEN_STREAM_ERR_INVALID,
-                },
-                Err(_) => return CMUX_SCREEN_STREAM_ERR_INVALID,
+            // Every field of `ScreenCursorShape` is required: a shape missing its `png` (or
+            // any other) is refused, as the Swift decoder refuses it.
+            match serde_json::from_slice::<Value>(shape)
+                .ok()
+                .filter(Value::is_object)
+                .and_then(|value| serde_json::from_value::<CursorShape>(value).ok())
+            {
+                Some(shape) => Some(shape),
+                None => return CMUX_SCREEN_STREAM_ERR_INVALID,
             }
         };
         let display = Rect { x: display.x, y: display.y, w: display.w, h: display.h };
-        let text = cursor.prepare(read.as_ref().map(|(id, value)| (id.as_str(), value)), display);
+        let text = cursor.prepare(read.as_ref(), display);
         let bytes = text.map(|t| t.as_bytes().to_vec()).unwrap_or_default();
         // SAFETY: `out` checked non-null and writable.
         unsafe { *out = CmuxScreenStreamBytes::from_vec(bytes) };

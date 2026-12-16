@@ -98,8 +98,20 @@ class CacheSeedMatchesRestores(unittest.TestCase):
         on = self.seed.get("on") or self.seed.get(True)
         self.assertEqual(on["push"]["branches"], ["feat-cmux-next"])
         self.assertNotIn("pull_request", on)
-        self.assertFalse(self.seed["concurrency"]["cancel-in-progress"])
         jobs = self.seed["jobs"]
+        # No run-wide group: one per ref let a newer push replace a pending seed of another key (13% of keys
+        # reached R2, #68079). Each build job holds one group per FFI key and is never cancelled.
+        self.assertNotIn("concurrency", self.seed)
+        self.assertNotIn("concurrency", jobs["key"])
+        for job in ("fleet", "mac", "r2"):
+            group = jobs[job]["concurrency"]
+            self.assertIn("${{ needs.key.outputs.key }}", group["group"], job)
+            self.assertIn(f"-{job}-", group["group"], job)
+            self.assertFalse(group["cancel-in-progress"], job)
+        recheck = jobs["fleet"]["steps"][0]
+        self.assertEqual(recheck.get("id"), "recheck")
+        self.assertTrue(recheck["with"]["lookup-only"])
+        self.assertIn("steps.recheck.outputs.cache-hit == 'true'", jobs["fleet"]["outputs"]["saved"])
         lookup = next(s for s in jobs["key"]["steps"] if s.get("id") == "lookup")
         self.assertTrue(lookup["with"]["lookup-only"])
         for job in ("fleet", "mac"):
@@ -120,7 +132,7 @@ FLEET = "cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}"
 def r2_restores():
     """(workflow, job, key template, namespace, public URL) for every R2 restore of the xcframework."""
     for wf in sorted(WORKFLOWS.glob("*.yml")):
-        if wf == SEED or XCF not in wf.read_text():
+        if XCF not in wf.read_text():
             continue
         jobs = load(wf).get("jobs") or {}
         for job, body in jobs.items():
@@ -151,7 +163,8 @@ class R2CopyMatchesRestores(unittest.TestCase):
         self.assertIn("next-cache-writer", r2["environment"])
         self.assertEqual(self.seed["env"]["CI_CACHE_R2_NAMESPACE"], "any")
         self.assertEqual(self.seed["env"]["CI_CACHE_R2_PUBLIC_URL"], R2_URL)
-        restore, save = r2["steps"][1], r2["steps"][2]
+        own = [s for s in r2["steps"] if s.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"]  # RFD 0284's lay step is not one of this job's own
+        restore, save = own[1], own[2]
         self.assertEqual(template(jobs, "r2", restore["with"]["key"]), FLEET)
         self.assertTrue(restore["with"]["enableCrossOsArchive"])
         self.assertIn("r2-cache.sh save", save["run"])
@@ -164,7 +177,7 @@ class R2CopyMatchesRestores(unittest.TestCase):
     def test_every_hosted_reader_restores_the_r2_copy(self):
         found = {(wf, job) for wf, job, *_ in self.restores}
         self.assertEqual(found, {("pr-pipeline.yml", "ios-fast"), ("cmux-next-ios-kit.yml", "kit-tests"),
-                                 ("swift-linux-packages.yml", "mac-fallback"), ("ios-fast-verdict-seed.yml", "seed")},
+                                 ("swift-linux-packages.yml", "mac-fallback"), ("ios-link-ffi-cache-seed.yml", "seed")},
                          found)
         for wf, job, step, key, ns, url, backend in self.restores:
             with self.subTest(workflow=wf, job=job):

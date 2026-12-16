@@ -37,6 +37,7 @@ import mmap
 import select
 import os
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -77,7 +78,8 @@ PREWARM_ARMS = ("prewarm-bins-moved", "prewarm-helpers-moved", "prewarm-pages-mo
 ADHOC_ARMS = ("adhoc-copy",)
 # --arms=update: the update path's launch only, none of the base arms (the nightly dogfood measured its fresh install):
 #   prewarm-update-moved  what a staged update does before the person's next launch, as prewarm-chromium-moved
-#                   (StagedUpdatePrewarm: main, the bundled binaries, the helpers, Chromium for real), then renamed into
+#                   (StagedUpdatePrewarm: main, the bundled binaries, the helpers, Chromium for real, then main once
+#                   more after Chromium's code-sign clone link is gone), then renamed into
 #                   place and launched in a new home. cmuxterm-hq next-dogfood reads it as app_update_launch_ms
 #                   (nightly_dogfood.update_launch_reading).
 UPDATE_ARMS = ("prewarm-update-moved",)
@@ -89,6 +91,17 @@ CHROMIUM_PREWARM = ("prewarm-chromium-moved", "prewarm-update-moved")
 # 2026-11-28 launched at load 7-60, partly from the prewarm's own Chromium start, so the idle row never filled.
 SETTLE_LOAD = 5.0
 SETTLE_MAX_S = 90.0
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def settle_load(limit: float = SETTLE_LOAD, max_s: float = SETTLE_MAX_S) -> dict:
@@ -285,7 +298,7 @@ def wait_for_page(smoke, process: subprocess.Popen, marks_fd: int, marks_path: P
             left = end - time.monotonic()
             if left <= 0:
                 return
-            ready, _, _ = select.select([marks_fd], [], [], min(left, 1.0))
+            ready, _, _ = (_readable([marks_fd], min(left, 1.0)), [], [])
             if not ready:
                 continue
             try:
@@ -360,7 +373,7 @@ def prewarm_until_main(smoke, root: Path, app: Path, executable: str, home_root:
         seen, buf = None, b""
         try:
             while time.monotonic() - started < 60 and process.poll() is None:
-                ready, _, _ = select.select([marks_read], [], [], 0.25)
+                ready, _, _ = (_readable([marks_read], 0.25), [], [])
                 if ready:
                     chunk = os.read(marks_read, 1 << 16)
                     if not chunk:
@@ -570,6 +583,15 @@ def first_exec_log(since: float, until: float) -> dict:
     return {"count": len(lines), "by_process": counts, "lines": lines[:400]}
 
 
+def link_count(path: Path) -> int:
+    """PATH's hard-link count; 0 when it cannot be read (no file there: the exec after it records its own error, as
+    every other pre-warm step does, instead of the round dying on the stat)."""
+    try:
+        return path.stat().st_nlink
+    except OSError:
+        return 0
+
+
 def extra_arm(smoke, mount_app: Path, bundle_id: str, executable: str, seconds: float, arm: str,
               log_premain: bool = False) -> dict:
     """One EXTRA_ARMS, PREWARM_ARMS, ADHOC_ARMS or PREMAIN_ARMS launch, on its own new copy and a new home."""
@@ -602,6 +624,24 @@ def extra_arm(smoke, mount_app: Path, bundle_id: str, executable: str, seconds: 
                     except (OSError, subprocess.SubprocessError) as error:
                         before["chromium_exit"] = f"error: {error}"
                     before["chromium_s"] = round(time.monotonic() - started, 3)
+                if arm == "prewarm-update-moved":
+                    # The updater's last run: Chromium's code-sign clone hard-links the executable and its cleanup
+                    # helper unlinks it about 1 s after quit; the next exec of that file waits ~1.4 s before dyld.
+                    # The updater waits for the link to go (at most 10 s) and execs the app once more with
+                    # --cmux-prewarm-launch, so that wait is paid here. prewarm-chromium-moved stays without it.
+                    main = app / "Contents" / "MacOS" / executable
+                    started = time.monotonic()
+                    while link_count(main) > 1 and time.monotonic() - started < 10:
+                        time.sleep(0.05)
+                    before["clone_link_gone"] = link_count(main) <= 1
+                    before["clone_link_wait_s"] = round(time.monotonic() - started, 3)
+                    started = time.monotonic()
+                    try:
+                        before["last_exit"] = subprocess.run([str(main), "--cmux-prewarm-launch"],
+                                                             capture_output=True, timeout=30).returncode
+                    except (OSError, subprocess.SubprocessError) as error:
+                        before["last_exit"] = f"error: {error}"
+                    before["last_s"] = round(time.monotonic() - started, 3)
             elif arm == "read-all":
                 before = read_all(app)
             elif arm == "verify-each":
@@ -707,6 +747,17 @@ def round_once(smoke, mount_app: Path, bundle_id: str, executable: str, seconds:
     return rows
 
 
+
+def exit_on_signals() -> None:
+    """SIGTERM, SIGHUP and SIGINT end the run through its finally blocks: each round stops the app it launched and
+    deletes its /tmp/cmux-nfl-* root. A caller's timeout or a closed ssh sends SIGTERM or SIGHUP, which by default
+    end Python at once; the launched app (its parent is then launchd) kept running for days on a fleet mini and
+    held its memory (2026-12-09..12-13: three NIGHTLY copies and 38 processes)."""
+    def leave(signum: int, _frame) -> None:
+        raise SystemExit(128 + signum)
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(signum, leave)
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dmg", required=True)
@@ -718,6 +769,7 @@ def main(argv: list[str] | None = None) -> int:
                              "the PREWARM_ARMS; update: the UPDATE_ARMS only, no base arm; premain: the PREMAIN_ARMS and a log "
                              "stream of every launch")
     args = parser.parse_args(argv)
+    exit_on_signals()
     more = {"extra": EXTRA_ARMS, "prewarm": PREWARM_ARMS, "adhoc": ADHOC_ARMS, "update": UPDATE_ARMS,
             "premain": PREMAIN_ARMS}.get(args.arms, ())
     os.umask(0o022)

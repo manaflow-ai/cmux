@@ -80,6 +80,23 @@ const LINE_MAX: u64 = 4 * 1024 * 1024;
 /// [`Store::on_rehydrate`]'s hook.
 pub type RehydrateHook = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
+/// Tests: run under chat `id`'s cold lock as it is rehydrated, on whichever thread does it, by
+/// [`rehydrate_pause`]: a test stands in a large archive's decode with it.
+// test-hook-allow: keyed by chat id, and each test sets only its own uuid-named chat's pause
+#[cfg(test)]
+pub(crate) static REHYDRATE_PAUSES: std::sync::Mutex<
+    std::collections::BTreeMap<String, std::sync::Arc<dyn Fn() + Send + Sync>>,
+> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(test)]
+fn rehydrate_pause(id: &str) {
+    let pause =
+        REHYDRATE_PAUSES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id).cloned();
+    if let Some(pause) = pause {
+        pause();
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     /// Tests: a commit on this thread stops right after the archive is in place and synced, before
@@ -328,8 +345,12 @@ impl LocalStore {
             let mut reader =
                 BufReader::with_capacity(256 * 1024, zstd::stream::read::Decoder::new(file)?);
             let mut line = Vec::new();
+            let session_dir = self.dir(id);
+            let mut cache = blob_offload::BlobReadCache::default();
             while reader.read_until(b'\n', &mut line)? > 0 {
-                if let Ok(record) = parse_record(&line) {
+                if let blob_offload::ParsedLine::Ok(record) =
+                    blob_offload::parse_record_hydrated(&session_dir, &line, Some(&mut cache))
+                {
                     visit(record);
                 }
                 line.clear();
@@ -346,8 +367,10 @@ impl LocalStore {
             while reader.read_until(b'\n', &mut line)? > 0 {
                 hash.update(&line);
                 copied += line.len() as u64;
+                let session_dir = self.dir(id);
                 if super::text_index::wanted(&line)
-                    && let Ok(record) = parse_record(&line)
+                    && let blob_offload::ParsedLine::Ok(record) =
+                        blob_offload::parse_record_hydrated(&session_dir, &line, None)
                 {
                     visit(record);
                 }
@@ -736,7 +759,7 @@ impl LocalStore {
     pub(super) fn commit_cold(&self, id: &str, staged: StagedCold) -> Result<bool> {
         let dir = self.dir(id);
         {
-            let mut writers = self.writers.lock_or_recover();
+            let mut writers = self.lock_writers();
             let _cold = self.cold.lock(id);
             // Closed first: a write in flight to it finishes, and none lands until `events/` is
             // renamed (a write runs under its segment's lock: `store/segment_writer.rs`).
@@ -775,6 +798,8 @@ impl LocalStore {
         let _ = crate::home_fs::remove_dir_all(dir.join(COLD_SEGMENTS_DROP_DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::kind_index::DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::text_index::DIR));
+        let _ = crate::home_fs::remove_dir_all(dir.join(super::turn_index::DIR));
+        self.turn_index.forget(id);
         Ok(true)
     }
 
@@ -795,19 +820,30 @@ impl LocalStore {
         {
             return Ok(false);
         }
+        // Seconds for a large archive (decode, hash, directory syncs), reached from any read on
+        // any task. On the daemon's runtime the worker hands its other tasks to another thread
+        // first, so every caller is covered here: a 146 MB log held a worker 2 s, and with the
+        // surge read's lock beside it stopped the whole runtime for 6 s (RFD 0124 R2).
+        crate::qos::off_worker(|| self.thaw(id, &archive, &stub))
+    }
+
+    /// [`Self::rehydrate`] of a chat that had an archive or a cloud stub when it looked.
+    fn thaw(&self, id: &str, archive: &Path, stub: &Path) -> Result<bool> {
         #[cfg(test)]
         super::log_sync::note(&NOTE_BEFORE_COLD_LOCK, "rehydrate");
         let cold = self.cold.lock(id);
+        #[cfg(test)]
+        rehydrate_pause(id);
         // From here on, read in the held home (`home_fs`), where the rehydrate writes and
         // removes: the archive it decodes and removes is the held home's (#41462 review F1).
-        let offloaded = crate::home_fs::try_exists_nofollow(&stub)?;
-        if !crate::home_fs::try_exists_nofollow(&archive)? && !offloaded {
+        let offloaded = crate::home_fs::try_exists_nofollow(stub)?;
+        if !crate::home_fs::try_exists_nofollow(archive)? && !offloaded {
             return Ok(false);
         }
         let _sealed = self.unsealed(id)?;
         let mut packed = None;
         if offloaded
-            && !crate::home_fs::try_exists_nofollow(&archive)?
+            && !crate::home_fs::try_exists_nofollow(archive)?
             && !self.held_has_segment(id)?
         {
             // Under the cold lock, so two reads fetch once and an offload cannot remove the
@@ -833,8 +869,7 @@ impl LocalStore {
         let header = if let Some(cloud) = &packed {
             self.thaw_packed(id, cloud, &thaw)?
         } else {
-            decode(&archive, &mut |entry| Ok(Some(open_private_append(&thaw.join(&entry.name))?)))?
-                .0
+            decode(archive, &mut |entry| Ok(Some(open_private_append(&thaw.join(&entry.name))?)))?.0
         };
         sync_directory(&thaw)?;
         let events = dir.join("events");
@@ -851,10 +886,10 @@ impl LocalStore {
         if packed.is_some() {
             self.remove_packed_cache(id);
         } else {
-            crate::home_fs::remove_file(&archive)?;
+            crate::home_fs::remove_file(archive)?;
         }
         if offloaded {
-            crate::home_fs::remove_file(&stub)?;
+            crate::home_fs::remove_file(stub)?;
             // The log is back and searched from its segments again.
             let _ = crate::home_fs::remove_file(dir.join(SEARCH_COPY));
         }
@@ -873,6 +908,6 @@ impl LocalStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "cold_tests.rs"]
 mod tests;

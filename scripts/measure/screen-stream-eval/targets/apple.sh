@@ -16,7 +16,7 @@ now_ms() {
 # when nettop cannot read it.
 received_bytes() {
   # macOS has no timeout(1): perl alarm bounds a stalled nettop at 5 s, as gui-viewer.sh does.
-  perl -e 'alarm 5; exec @ARGV' nettop -P -L 1 -n -x -J bytes_in -p "$1" 2>/dev/null \
+  perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 5 nettop -P -L 1 -n -x -J bytes_in -p "$1" 2>/dev/null \
     | awk -F, '$3 ~ /^[0-9]+$/ { last = $3 } END { if (last != "") print last }' || true
 }
 
@@ -110,7 +110,7 @@ start_watchdog() {
     # The verb was killed outright (its EXIT trap never ran): pid $2 and viewer.pid may now
     # belong to something else, so act on nothing.
     [[ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d " ")" == "$2" ]] || exit 0
-    echo "apple-$3: view passed its $1 s deadline; quit the viewer this run launched; next: check the viewer Mac for a hung Screen Sharing.app or osascript, then rerun" >&2
+    /bin/echo "apple-$3: view passed its $1 s deadline; quit the viewer this run launched; next: check the viewer Mac for a hung Screen Sharing.app or osascript, then rerun" >&2 || true
     : >"$EVAL_STATE/view-timed-out"
     stop_viewer
     for p in $(descendants "$2"); do
@@ -240,36 +240,14 @@ connect() {
   [[ "$mode" == high ]] && quality_item="Full Quality"
   # `set frontmost` and AXRaise take focus (the View menu acts only on the frontmost app). This
   # runs only on a dedicated fleet Mac: person_guard.py refuses apple* targets on a person's Mac.
-  osascript - "$quality_item" "$viewer_pid" <<'OSA' || return 1
-on run argv
-  tell application "System Events"
-    set selected_pid to (item 2 of argv) as integer
-    tell (first application process whose unix id is selected_pid)
-      repeat 50 times
-        try
-          if (count of windows) is not 1 then error "ambiguous Screen Sharing windows"
-          set selected_window to window 1
-          set frontmost to true
-          perform action "AXRaise" of selected_window
-          if (value of attribute "AXMain" of selected_window) is not true then error "selected window is not main"
-          click menu bar item "View" of menu bar 1
-          set item_name to item 1 of argv
-          click menu item item_name of menu 1 of menu bar item "View" of menu bar 1
-          delay 0.1
-          click menu bar item "View" of menu bar 1
-          set mark to value of attribute "AXMenuItemMarkChar" of menu item item_name of menu 1 of menu bar item "View" of menu bar 1
-          if (mark is "✓" or mark is "checkmark") and (count of windows) is 1 and (value of attribute "AXMain" of selected_window) is true then
-            key code 53
-            return
-          end if
-        end try
-        delay 0.1
-      end repeat
-    end tell
-  end tell
-  error "Screen Sharing quality menu is unavailable or the requested item is not selected"
-end run
-OSA
+  local osa_err rc=0
+  osa_err=$(osascript "$(dirname "${BASH_SOURCE[0]}")/apple-quality.applescript" "$quality_item" "$viewer_pid" 2>&1 >/dev/null) || rc=$?
+  if (( rc != 0 )); then
+    # osascript's own message (e.g. "...: execution error: ... (-1719)") is the last line, so the
+    # eval's "window N failed:" reason names it.
+    echo "apple-$mode: quality menu ($quality_item) failed, osascript exit $rc: $(printf '%s' "$osa_err" | tr '\n' ' ' | cut -c1-400)" >&2
+    return 1
+  fi
   # Recheck the native window identity after the app-wide menu action.
   [[ "$("$EVAL_BIN/screen-eval-window-id" "Screen Sharing" "$viewer_pid" "$window_id")" == "$window_id" ]] || return 1
   python3 -I - "$EVAL_STATE/apple-connection.json" "$host" "$mode" "$quality_item" "$window_id" "$viewer_pid" <<'PY'

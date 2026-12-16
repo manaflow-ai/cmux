@@ -599,6 +599,7 @@ wire_enum! {
         GithubRequireOrgAdmin = "github.requireOrgAdmin",
         GithubRepoAllowList = "github.repoAllowList",
         GithubAllowWorkflows = "github.allowWorkflows",
+        GithubAllowPersonalLoginProxy = "github.allowPersonalLoginProxy",
         IntegrationsAllowedProviders = "integrations.allowedProviders",
         McpServer = "mcp.server",
         McpRemoteTransport = "mcp.remoteTransport",
@@ -647,10 +648,22 @@ wire_enum! {
 /// ES256 (P-256) public key of an install.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PublicJwk {
-    pub kty: LitEc,
-    pub crv: LitP256,
+    pub kty: PublicJwkKty,
+    pub crv: PublicJwkCrv,
     pub x: String,
     pub y: String,
+}
+
+wire_enum! {
+    PublicJwkKty {
+        Ec = "EC",
+    }
+}
+
+wire_enum! {
+    PublicJwkCrv {
+        P256 = "P-256",
+    }
 }
 
 /// One device's APNs registration.
@@ -883,22 +896,5 @@ wire_enum! {
         Draft = "draft",
         Active = "active",
         Disabled = "disabled",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SsoConnectionOidc {
-    pub issuer: String,
-    pub client_id: String,
-    pub scopes: Vec<String>,
-    pub authorization_endpoint: Option<String>,
-    pub token_endpoint: Option<String>,
-    pub jwks_uri: Option<String>,
-}
-
-wire_enum! {
-    SsoConnectionJitDefaultRole {
-        Member = "member",
-        Admin = "admin",
     }
 }

@@ -2,7 +2,7 @@
 // A new chat started from New Tab draws no layout jump from the composer at rest to the first turn.
 // Leo, 2026-11-17: "i also ran into this error jsut now when starting a chat! i wonder how this
 // regressed and how we can prevent this (and what happened?)" and "the layout shift when starting a
-// new chat is prob caused by that deprecated-ass screen maybe?".
+// new chat is prob caused by that deprecated screen maybe?".
 //
 // The real agent pane (the dev entry) in Chromium, with a stand-in host and a stand-in acpmux daemon
 // whose `session/new` answers late (a loaded Mac). Every painted frame from Return until the chat

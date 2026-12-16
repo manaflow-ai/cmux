@@ -24,7 +24,7 @@ run() { python3 -I "$CHECK" "$tmp"; }
 expect_fail() {
   local name="$1" rule="$2"
   if out="$(run)"; then echo "check-surface-materials.test: $name passed, expected [$rule]"; echo "$out"; exit 1; fi
-  grep -q "\[$rule\]" <<<"$out" || { echo "check-surface-materials.test: $name did not name [$rule]"; echo "$out"; exit 1; }
+  grep -q "\[$rule\]" < <(printf '%s\n' "$out") || { echo "check-surface-materials.test: $name did not name [$rule]"; echo "$out"; exit 1; }
 }
 expect_pass() {
   local name="$1"
@@ -144,3 +144,21 @@ printf '<div className={cx("https://x//y", "ui-popup ui-glass")} />\n' > "$web/U
 expect_fail slashes-in-a-string-are-not-a-comment web-floating
 
 echo "check-surface-materials.test: ok"
+
+# Pre-filter edge cases: every native glass token and single-token web files behave identically.
+reset; manifest '' ''
+printf '        let overlay = OverlaySurfaceView()\n' > "$src/Overlay.swift"
+expect_fail overlay-unlisted native-unlisted
+
+reset; manifest '' ''
+printf '        let find = FindPillView()\n' > "$src/Find.swift"
+expect_fail find-unlisted native-unlisted
+
+reset; manifest '' ''
+printf '        view.glassEffect(.regular)\n' > "$src/Effect.swift"
+expect_fail effect-unlisted native-unlisted
+
+reset; manifest '' ''
+printf '<div className="ui-popup only" />\n' > "$web/PopupOnly.tsx"
+printf '<div className="ui-glass only" />\n' > "$web/GlassOnly.tsx"
+expect_pass single-token-web

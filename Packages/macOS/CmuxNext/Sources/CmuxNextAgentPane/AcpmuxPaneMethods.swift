@@ -200,20 +200,6 @@ nonisolated enum AcpmuxPaneMethods {
         return object
     }
 
-    /// What a session/set_mode or session/set_config_option asks for: set_mode is the `mode`
-    /// option. `value` is nil when it is not a string (the daemon then gives no `asks`).
-    static func requestedSetting(_ object: [String: Any]?) -> (sessionId: String?, configId: String, value: String?)? {
-        guard let object, let params = object["params"] as? [String: Any] else { return nil }
-        switch object["method"] as? String {
-        case "session/set_mode":
-            return (params["sessionId"] as? String, "mode", params["modeId"] as? String)
-        case "session/set_config_option":
-            return (params["sessionId"] as? String, params["configId"] as? String ?? "", params["value"] as? String)
-        default:
-            return nil
-        }
-    }
-
     /// A frame's method and raw JSON-RPC id, for a refusal.
     static func identity(_ text: String) -> (method: String?, id: String?) {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return (nil, nil) }

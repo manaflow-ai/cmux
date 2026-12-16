@@ -18,7 +18,7 @@ final class SidebarRegionView: NSView {
         /// Content height of each shown app section (none: draws nothing).
         var appHeights: [LayoutSectionID: CGFloat] = [:]
         /// The label font's size (`SidebarStyle.titleFont`): label widths are measured with it.
-        var fontSize: CGFloat = 0
+        var fontSize: CGFloat = 0; var busyUnreadMark: SidebarBusyUnreadMark = .blueDot
     }
 
     let region: SidebarRegion
@@ -53,11 +53,9 @@ final class SidebarRegionView: NSView {
     /// A press the list's drag ended early (a cancel): it drags nothing more until its release.
     var docSpentPress: LayoutItemID?
     var contextMenuProvider: ((SidebarContextTarget) -> NSMenu?)?
-    /// The App's Pin/Unpin Workspace (`SidebarModel.workspacePin`) for a band region; a list block reads its list's.
-    var workspacePin: (() -> (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)?)?
-    private var pinHook: (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)? {
-        docList?.model.workspacePin ?? workspacePin?()
-    }
+    /// The App's Pin/Unpin Workspace (`SidebarModel.workspacePin`, `workspaceSetPinned`) for a band region; a list block reads its list's.
+    var workspacePin: (() -> (isPinned: (WorkspaceID) -> Bool?, toggle: (WorkspaceID) -> Void)?)?
+    var workspaceSetPinned: (() -> ((WorkspaceID, Bool) -> Void)?)?
     /// The App's Close Workspace for a band region's workspace rows (`SidebarIntent.close`); a list block sends its list's.
     var onCloseWorkspace: ((WorkspaceID) -> Void)?
     private func closeWorkspace(_ id: WorkspaceID) {
@@ -77,6 +75,8 @@ final class SidebarRegionView: NSView {
     /// The view of an app section (`SectionContent.app`), from the sidebar's provider.
     var appView: ((LayoutSection) -> NSView?)?
     private(set) var appViews: [LayoutSectionID: NSView] = [:]
+    /// App rows in the last applied layout, including rows whose provider had no view.
+    private var appRowIDs = Set<LayoutSectionID>()
     /// The band's alpha at rest while minimal mode hides it: faded, unless it
     /// holds All chats, whose rows stay and whose header alone fades with the
     /// hover (cx-xub5; only the footer row then hides).
@@ -165,7 +165,8 @@ final class SidebarRegionView: NSView {
         // (`relayout` keeps it so), so the same inputs need no new layout.
         if content == self.content && width == self.width {
             // The same layout, but an app section's provider may hand a new view (its mount was made again).
-            if appViewsReplaced(content) { apply(displayed(content)) }
+            let shown = displayed(content)
+            if appViewsReplaced(shown) { apply(shown) }
             return
         }
         SidebarPerfCounters.add(.bandUpdates)
@@ -173,7 +174,7 @@ final class SidebarRegionView: NSView {
         let result = Self.layout(shown, width: width, meter: listWork)
         guard content != self.content || result != layoutResult else {
             self.width = width
-            if appViewsReplaced(content) { apply(shown) }
+            if appViewsReplaced(shown) { apply(shown) }
             return
         }
         self.content = content
@@ -249,13 +250,13 @@ final class SidebarRegionView: NSView {
         })
     }
 
-    /// Whether the provider now hands a different view for a shown app section than the band draws:
-    /// the section's old mount ended (its app left the list, or it failed and was mounted again).
+    /// Whether a laid-out app row's provider changed, including absent-to-present recovery.
+    /// Rows omitted from the layout (collapsed or zero height) need no provider refresh.
     private func appViewsReplaced(_ content: Content) -> Bool {
         guard let appView else { return false }
         return content.sections.contains { section in
-            guard section.content == .app, let drawn = appViews[section.id] else { return false }
-            return appView(section) !== drawn
+            guard section.content == .app, appRowIDs.contains(section.id) else { return false }
+            return appView(section) !== appViews[section.id]
         }
     }
 
@@ -271,9 +272,15 @@ final class SidebarRegionView: NSView {
                                  labelWidths: labelWidths(content, width: width, meter: meter), appHeights: content.appHeights)
     }
 
-    private func place(_ view: NSView, _ frame: CGRect, new: Bool = false) {
+    /// `new`: the view enters the region in this change (`SidebarRegionEnterMotion`): at its slot at once, fading in
+    /// when the change animates; only views already shown move. `fades` false: an entering view shows at once (a drag's gap).
+    private func place(_ view: NSView, _ frame: CGRect, new: Bool = false, fades: Bool = true) {
         if springsFrames, !new { return SidebarDragSpring.move(view, to: frame) }
-        if animatesFrames, !new { view.animator().frame = frame } else if springsFrames { Motion.withoutAnimation { view.frame = frame } } else { view.frame = frame }
+        if new {
+            SidebarRegionEnterMotion.enter(view, at: frame, animated: animatesFrames && fades)
+            return
+        }
+        if animatesFrames { view.animator().frame = frame } else { view.frame = frame }
     }
 
     private func apply(_ content: Content) {
@@ -284,6 +291,7 @@ final class SidebarRegionView: NSView {
         let realize = itemWindow?()
         let keep = realize.map { $0.isNull ? $0 : $0.insetBy(dx: 0, dy: -SidebarStyle.pruneMargin) }
         var liveItems = Set<LayoutItemID>(), liveHeaders = Set<LayoutSectionID>(), liveApps = Set<LayoutSectionID>()
+        appRowIDs.removeAll(keepingCapacity: true)
         for row in layoutResult.rows {
             switch row.kind {
             case let .header(id):
@@ -296,9 +304,13 @@ final class SidebarRegionView: NSView {
                 view.setAccessibilityIdentifier("cmux.sidebar.region.\(id.rawValue)")
                 place(view, row.frame, new: new)
             case let .app(id):
+                appRowIDs.insert(id)
                 // The provider's view now, not the first one drawn: a section mounted again gets a new
                 // view, and the old one is the dead mount's (its error, a "removed" app).
-                guard let section = sections[id], let view = appView?(section) ?? appViews[id] else { continue }
+                // A provider with no view now (its app was uninstalled or never existed here) draws nothing:
+                // never the dead mount's view kept from before, whose card says "no such app" (Leo 2026-12-07:
+                // "no such app ... what the hell!?"). Only a region with no provider keeps what it drew.
+                guard let section = sections[id], let view = appView.map({ $0(section) }) ?? appViews[id] else { continue }
                 if let drawn = appViews[id], drawn !== view { drawn.removeFromSuperview() }
                 liveApps.insert(id)
                 let new = view.superview !== self
@@ -444,8 +456,8 @@ final class SidebarRegionView: NSView {
         listWork.laidOut()
         view.setAccessibilityIdentifier("cmux.sidebar.item.\(id.rawValue)")
         view.activatesOnPress = item.ref.activatesOnPress
-        view.isMovable = item.isMovable(in: section.id) // Home's and a pinned workspace's press never drags
-        place(view, row.frame, new: new)
+        view.isMovable = item.isMovable // Home's press never drags (`LayoutItem.isMovable`)
+        place(view, row.frame, new: new, fades: id != SidebarListBlocks.gapID)
         if id == SidebarListBlocks.gapID { view.alphaValue = 0 } // a drag's gap: the slot the others make way for
         edit(view, id)
         return true
@@ -529,9 +541,10 @@ final class SidebarRegionView: NSView {
             guard let workspace = view?.info.workspace, let pin = self?.pinHook else { return nil }
             return pin.isPinned(workspace)
         }
+        // Its pin (`SidebarPinToggle`) and hover Unpin only unpin (Leo 2026-11-29: "you cant unpin right now").
         view.onUnpin = { [weak self, weak view] in
             guard let workspace = view?.info.workspace else { return }
-            self?.pinHook?.toggle(workspace)
+            self?.unpin(workspace)
         }
         return view
     }

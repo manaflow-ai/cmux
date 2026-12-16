@@ -235,19 +235,22 @@ impl Ring {
         }
         let mut buf = vec![0u8; max.min(64 << 10)];
         let n = read_pipe(pipe, &mut buf)?;
-        self.append(&buf[..n], at)
+        let Some(slice) = buf.get(..n) else {
+            return Err(std::io::Error::other("pipe read exceeded buffer length"));
+        };
+        self.append(slice, at)
     }
 
     fn append(&self, buf: &[u8], at: u64) -> std::io::Result<usize> {
         let n = buf.len();
         let mut done = 0;
-        while done < n {
+        while let Some(rem) = buf.get(done..n).filter(|s| !s.is_empty()) {
             // SAFETY: the filled part of `buf`.
             let w = unsafe {
                 libc::pwrite(
                     self.fd.as_raw_fd(),
-                    buf[done..n].as_ptr().cast(),
-                    n - done,
+                    rem.as_ptr().cast(),
+                    rem.len(),
                     (at + done as u64) as libc::off_t,
                 )
             };
@@ -451,8 +454,8 @@ fn write_sync_frame<T: Serialize>(
     // The connection's description is nonblocking (tokio owns it): a full socket is retried.
     let mut done = 0;
     let mut tries = 0;
-    while done < buf.len() {
-        match stream.write(&buf[done..]) {
+    while let Some(rem) = buf.get(done..).filter(|s| !s.is_empty()) {
+        match stream.write(rem) {
             Ok(n) => done += n,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && tries < 200 => {
                 tries += 1;
@@ -495,8 +498,7 @@ impl Custody {
         if let Some(fd) = &self.pidfd {
             return !pidfd_exited(fd);
         }
-        // SAFETY: signal 0 only checks existence.
-        let exists = unsafe { libc::kill(pid as i32, 0) } == 0;
+        let exists = cmux_process::pid::running(pid);
         exists && (self.harness_start.is_none() || start_time(pid) == self.harness_start)
     }
 }
@@ -609,38 +611,6 @@ pub(crate) fn inherited(
     Ok((stdin, stdout, stderr, Ring::from_fd(ring), pidfd))
 }
 
-#[cfg(test)]
-mod ring_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn a_replacement_reader_recovers_a_partial_frame_with_a_key_prefix() {
-        use tokio::io::AsyncReadExt as _;
-
-        let dir = tempfile::tempdir().unwrap();
-        let ring = std::sync::Arc::new(Ring::create(dir.path()).unwrap());
-        let mut fds = [-1; 2];
-        // SAFETY: pipe fills both owned descriptors on success.
-        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-        let reader = unsafe { OwnedFd::from_raw_fd(fds[0]) };
-        let mut writer = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fds[1]) });
-        let mut original =
-            RingPipe::new(dup(reader.as_raw_fd()).unwrap(), ring.clone(), 0).unwrap();
-        let prefix = b"{\"text\":\"fixture-";
-        writer.write_all(prefix).unwrap();
-        let mut partial = [0; 1];
-        // The pipe was consumed before the first byte was returned. The replacement must be
-        // able to replay the unpublished suffix as well as the byte the old reader returned.
-        original.read_exact(&mut partial).await.unwrap();
-        assert_eq!(partial, [prefix[0]]);
-        assert_eq!(ring.end().unwrap(), prefix.len() as u64);
-        drop(original);
-
-        writer.write_all(b"ordinary\"}\n").unwrap();
-        drop(writer);
-        let mut replacement = RingPipe::new(reader, ring, 0).unwrap();
-        let mut replay = Vec::new();
-        replacement.read_to_end(&mut replay).await.unwrap();
-        assert_eq!(replay.as_slice(), b"{\"text\":\"fixture-ordinary\"}\n");
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "custody_ring_tests.rs"]
+mod ring_tests;

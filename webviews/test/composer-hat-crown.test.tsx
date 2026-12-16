@@ -187,6 +187,12 @@ describe("Leading Pair composer crown", () => {
       const cmdBadge = host.querySelector('[data-badge-kind="commands"] .acpmux-crown__sub-badge');
       expect(agentBadge?.textContent).toBe("9+");
       expect(cmdBadge?.textContent).toBe("2");
+      // The header keeps the semantic sentence on the opaque crown (Leo, 2026-11-27: "i want this / new
+      // semantic text, but just bring back the opaque hat"), not one lead item's name.
+      const title = host.querySelector(".acpmux-crown__bar .acpmux-crown__name");
+      expect(title?.hasAttribute("data-line")).toBe(true);
+      expect(title?.textContent).toMatch(/12 subagents working/);
+      expect(title?.textContent).toMatch(/2 background commands running/);
       // Command badge is a plain span inside the header button, not a separate clickable button.
       const cmdBadgeWrap = host.querySelector<HTMLElement>('[data-badge-kind="commands"]')!;
       expect(cmdBadgeWrap.tagName).toBe("SPAN");
@@ -394,5 +400,126 @@ describe("Leading Pair composer crown", () => {
     } finally {
       await act(async () => root.unmount());
     }
+  });
+  test("the summary bar never draws the done check while the chat's own turn still runs (cmux#85070)", async () => {
+    // The person's bar read "1 subagent finished, 5 subagents stopped" with the done check while the
+    // main agent was still working: every subagent had ended, so the bar read the whole run as over.
+    const ended = [
+      makeAgent("done", "Review the diff", { state: "completed", endedAt: now - 5_000 }),
+      ...Array.from({ length: 5 }, (_, idx) =>
+        makeAgent(`cut${idx}`, `Audit part ${idx}`, {
+          state: idx % 2 === 0 ? "disconnected" : "cancelled",
+          endedAt: now - 4_000 + idx,
+        }),
+      ),
+    ];
+    const host = dom.window.document.getElementById("root")!;
+    const root = createRoot(host);
+    const render = (working: boolean) =>
+      act(async () =>
+        root.render(
+          createElement(SubagentTray, {
+            items: trayItems(ended, [], [], working),
+            finished: finishedTrayItems(ended, []),
+            working,
+            waiting: new Set<string>(),
+            onOpen: () => {},
+          }),
+        ),
+      );
+    scope.cmuxExperiments = {};
+    resetTrayOpenMemory();
+    try {
+      await render(true);
+      const bar = () => host.querySelector<HTMLElement>(".acpmux-crown__bar")!;
+      expect(bar().querySelector(".acpmux-crown__name")?.textContent).toBe("1 subagent finished, 5 subagents stopped");
+      // The turn runs: the bar says so, never done.
+      expect(bar().querySelector("[data-done-check]")).toBeNull();
+      expect(bar().hasAttribute("data-done")).toBe(false);
+      expect(bar().getAttribute("data-status")).toBe("running");
+
+      // The turn ended: the bar marks itself done without drawing a redundant single top-level checkmark beside the tools divider.
+      await render(false);
+      expect(bar().querySelector("[data-done-check]")).toBeNull();
+      expect(bar().hasAttribute("data-done")).toBe(true);
+      expect(bar().getAttribute("data-status")).toBe("done");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  test("all-done multi-item hat omits the single top-level checkmark while keeping per-row checkmarks", async () => {
+    const doneAgents = [
+      makeAgent("a1", "Check tests", { state: "completed", startedAt: now - 54_000, endedAt: now }),
+      makeAgent("a2", "Audit layout", { state: "completed", startedAt: now - 292_000, endedAt: now }),
+      makeAgent("a3", "Verify icons", { state: "completed", startedAt: now - 37_000, endedAt: now }),
+    ];
+    const host = dom.window.document.getElementById("root")!;
+    const root = createRoot(host);
+    scope.cmuxExperiments = {};
+    resetTrayOpenMemory();
+    try {
+      await act(async () =>
+        root.render(
+          createElement(SubagentTray, {
+            items: trayItems(doneAgents, [], [], false),
+            finished: finishedTrayItems(doneAgents, []),
+            working: false,
+            waiting: new Set<string>(),
+            onOpen: () => {},
+          }),
+        ),
+      );
+      const bar = host.querySelector<HTMLElement>(".acpmux-crown__bar")!;
+      expect(bar.getAttribute("data-status")).toBe("done");
+      expect(bar.querySelector("[data-done-check]")).toBeNull();
+      // Expand the hat and verify each finished row still shows its own checkmark.
+      await act(async () => bar.querySelector<HTMLButtonElement>(".acpmux-crown__head-btn")!.click());
+      const rows = [...host.querySelectorAll<HTMLElement>(".acpmux-crown__row")];
+      expect(rows.length).toBe(3);
+      for (const row of rows) expect(row.querySelector("[data-done-check]")).not.toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  test("crown bar trailing controls and divider align with the composer action column tokens", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const css = fs.readFileSync(
+      path.resolve(import.meta.dir, "../src/agent-session/acpmux/subagents/crownHat.css"),
+      "utf8",
+    );
+    const rule = (selector: string): string => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+      if (!match) throw new Error(`missing CSS rule for ${selector}`);
+      return match[1]!;
+    };
+    // Header bar, tools group, and open rows share --acpmux-tray-gap (= --acpmux-composer-action-gap).
+    expect(rule(".acpmux-crown__bar")).toContain("gap: var(--acpmux-tray-gap)");
+    expect(rule(".acpmux-crown__tools")).toContain("gap: var(--acpmux-tray-gap)");
+    expect(rule(".acpmux-crown__row")).toContain("gap: var(--acpmux-tray-gap)");
+    // State slot, utility tools, chevron, and row nav arrow share --acpmux-tray-control (= --acpmux-composer-control)
+    // so the rightmost crown icons center directly over Stop and the mic below at every density.
+    expect(rule(".acpmux-crown__state-slot")).toContain("width: var(--acpmux-tray-control)");
+    expect(rule(".acpmux-running-tray[data-crown] .acpmux-crown__tool")).toContain("width: var(--acpmux-tray-control)");
+    expect(
+      rule(
+        ".acpmux-running-tray[data-crown] .acpmux-running-tray__tuck,\n.acpmux-running-tray[data-crown] .acpmux-running-tray__open",
+      ),
+    ).toContain("width: var(--acpmux-tray-control)");
+    expect(rule(".acpmux-crown__chev")).toContain("width: var(--acpmux-tray-control)");
+    expect(rule(".acpmux-crown__nav-arrow")).toContain("width: var(--acpmux-tray-control)");
+    // Symmetric divider margin with equal bar/tools gaps puts the hairline dead-center between status and Hide.
+    expect(rule(".acpmux-crown__vdiv")).toContain("margin-inline: 0");
+  });
+
+  test("chat composer footer does not render the machine chip", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const composer = fs.readFileSync(path.resolve(import.meta.dir, "../src/agent-session/acpmux/Composer.tsx"), "utf8");
+    expect(composer).not.toContain("MachineChip");
+    expect(composer).not.toContain("acpmux-machine-chip-slot");
   });
 });

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Per-PR memory check, no Mac: does this head grow what a hibernated item costs in acpmux + cmux-tui?
 #
-# Leo, 2026-11-22 (ask-5b56389121): "i also want us to keep pursuing the ability to have infinite f***ing tabs and
+# Leo, 2026-11-22 (ask-5b56389121): "i also want us to keep pursuing the ability to have infinite tabs and
 # workspaces and s*** without getting starved of cpu/ram". The Mac bench (infinite-tabs.sh) needs the exclusive
 # class (it launches the app) and waits about 17 h at p90; this runs on any Linux runner in about 20 minutes.
 #
@@ -29,10 +29,10 @@ root="$(git rev-parse --show-toplevel)"
 cd "$root"
 if [ -z "$base" ]; then
   if [ -n "${GITHUB_BASE_SHA:-}" ]; then
-    git cat-file -e "$GITHUB_BASE_SHA^{commit}" 2>/dev/null || git fetch -q origin "$GITHUB_BASE_SHA" || true
+    git cat-file -e "$GITHUB_BASE_SHA^{commit}" 2>/dev/null || git fetch --no-recurse-submodules -q origin "$GITHUB_BASE_SHA" || true
     base="$(git merge-base "$GITHUB_BASE_SHA" HEAD 2>/dev/null || echo "$GITHUB_BASE_SHA")"
   else
-    git fetch -q origin feat-cmux-next 2>/dev/null || true
+    git fetch --no-recurse-submodules -q origin feat-cmux-next 2>/dev/null || true
     base="$(git merge-base origin/feat-cmux-next HEAD 2>/dev/null || true)"
   fi
 fi

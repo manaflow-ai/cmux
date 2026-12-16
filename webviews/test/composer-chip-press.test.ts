@@ -17,12 +17,15 @@
 // - Every chip takes a press over a box at least 24 px tall, the small folder chip included.
 // - A menu row takes a press anywhere on it, its check gutter and trailing edge included.
 //
-// Real Chromium and WebKit (the app's engine) with real pointer events, on the gallery stage at
-// 760 and 300 px. CI fails the file when it cannot launch them (requireBrowserLane). Locally:
+// Real WebKit (the app's engine) with real pointer events, on the gallery stage at 760 and 300 px.
+// WebKit alone: every check is the box, cursor, tone and focus ring the app's own engine draws, and
+// the focus ring after typing is WebKit's own behaviour; a Chromium run repeated the same reads
+// in an engine the app never draws with. CI fails the file when it cannot launch WebKit
+// (requireBrowserLane). Locally:
 // CMUX_BROWSER_TESTS=1 bun test test/composer-chip-press.test.ts
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
-import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
+import { webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { focusByKey } from "./support/focusByKey";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
@@ -30,10 +33,7 @@ import { requireBrowserLane } from "./support/requireBrowserLane";
 await requireBrowserLane("composer-chip-press.test.ts", async () => {
   setDefaultTimeout(240_000);
   const engines: [string, BrowserType][] = [];
-  for (const engine of [
-    ["chromium", chromium],
-    ["webkit", webkit],
-  ] as [string, BrowserType][]) {
+  for (const engine of [["webkit", webkit]] as [string, BrowserType][]) {
     try {
       await (await engine[1].launch({ headless: true })).close();
       engines.push(engine);
@@ -62,7 +62,7 @@ await requireBrowserLane("composer-chip-press.test.ts", async () => {
     await vite.listen();
     for (const [name, engine] of engines) browsers.set(name, await engine.launch({ headless: true }));
     // The first load can run Vite's dependency optimizer and reload mid-compile.
-    const browser = browsers.get("chromium") ?? browsers.get("webkit");
+    const browser = browsers.get("webkit");
     await warmGalleryFrame(vite, "agent-pane.composer", { browser, params: { variant: "picker-toggle" } });
     await warmGalleryFrame(vite, ["agent-pane.new-tab", "agent-pane.composer-pickers"], { browser });
   });
@@ -230,8 +230,8 @@ await requireBrowserLane("composer-chip-press.test.ts", async () => {
                 transform: "none",
                 opacity: "1",
               });
-            // Chromium leaves :active when focus moves into the model picker's search on the press;
-            // the open chip keeps its wash. WebKit, the app's engine, holds it. A press that keeps the
+            // WebKit, the app's engine, holds :active while focus moves into the model picker's search
+            // on the press (Chromium leaves it; the open chip keeps its wash there). A press that keeps the
             // hover tone (the quiet chips) has no separate pressed tone to compare.
             if (held.background === hover.background) continue;
             expect({ name, pressed: pressed.background }).toEqual({ name, pressed: held.background });
@@ -416,7 +416,9 @@ await requireBrowserLane("composer-chip-press.test.ts", async () => {
       expect(hover.background, "hover draws the pill").not.toBe(idle[0]!.background);
 
       await model.click();
-      await page.locator(".acpmux-quick-menu").first().waitFor();
+      // Every composer opens the one shared model picker (#55848): the columns by default, the
+      // compact menu under Model Picker Style Menu (#58140). Either is the chip's open state.
+      await page.locator(".acpmux-quick-menu, .acpmux-cols").first().waitFor();
       const openModel = await state("Model");
       expect(openModel.background, "open keeps the pill's hover step").not.toBe(idle[0]!.background);
       expect(openModel.boxShadow, "open draws no edge ring (Leo 2026-10-18)").toBe("none");

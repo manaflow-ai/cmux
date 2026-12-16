@@ -6,8 +6,13 @@
 //!
 //! A second task, every `session_store::TICK`, measures what each loaded chat keeps in acpmux's
 //! own store (its event log and background output) against its store budget: a chat over it
-//! has its sealed log segments compressed, losslessly (`cold_segments_of`), and is told in its
-//! chat once, and again each time it doubles.
+//! has its sealed log segments compressed, losslessly (`cold_segments_of`). It is never told:
+//! the size is a quiet status (`session_store::session_json`), never a notice in the chat.
+//!
+//! What reaches the agent: only notices that ask it to act (a budget passed, a writer stopped,
+//! one that could not be). Housekeeping that asks nothing (the store compressed, a stopped group
+//! resumed by itself) never enters the model's input: a resume is a muted transcript line
+//! (`host_notice`), the store pass says nothing.
 
 use super::*;
 use crate::session_disk::{self, Action, Sample};
@@ -135,6 +140,7 @@ impl Hub {
     }
 
     /// Carries out one watcher `action` for `sample`'s scope and tells its chat.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     async fn session_budget_act(self: &Arc<Self>, sample: &Sample, action: Action) {
         let budget = session_disk::shared().lock().unwrap_or_else(|e| e.into_inner()).budget;
         let gib = |b: u64| format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64);
@@ -183,15 +189,40 @@ impl Hub {
                 #[cfg(unix)]
                 let _ = session_disk::signal_group(g, libc::SIGCONT);
                 tracing::info!(scope = %sample.scope, pgid = g, "resumed a stopped disk runaway");
-                (format!("Resumed process group {g}"), "The host's disk has room again.".to_owned())
+                // Housekeeping: it asks the agent nothing, so it is a muted transcript line for
+                // the person, never the model's input.
+                if let Some(id) = sample.session.as_deref() {
+                    self.housekeeping_line(
+                        id,
+                        &format!("Resumed process group {g}: the disk has room again"),
+                    );
+                }
+                return;
             }
         };
         tracing::warn!(scope = %sample.scope, "{title}");
         let Some(id) = sample.session.as_deref() else { return };
         // The disk low (a writer stopped, or one that could not be) wakes the chat: it must free
-        // space now. A budget passed with room left, or a group resumed, waits for its next turn.
+        // space now. A budget passed with room left waits for its next turn.
         let wake = matches!(action, Action::WarnUnstoppable | Action::Stop(_));
         self.session_budget_notice(id, &title, &body, wake).await;
+    }
+
+    /// A muted line in chat `session_id`'s transcript (a `host_notice` record, `source: "acpmux"`)
+    /// that its agent never reads: for housekeeping that asks nothing of it.
+    fn housekeeping_line(&self, session_id: &str, text: &str) {
+        let session =
+            self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(session_id).cloned();
+        let Some(session) = session else { return };
+        if session.status() == SessionStatus::Closed {
+            return;
+        }
+        self.append(
+            &session,
+            "mux",
+            crate::server::methods::host_notice::KIND,
+            json!({"text": text, "source": "acpmux"}),
+        );
     }
 
     /// A tool's notice in chat `session_id`: into a running turn at its next tool step, else a
@@ -251,7 +282,7 @@ impl Hub {
             let mut watch = session_store::shared().lock().unwrap_or_else(|e| e.into_inner());
             (watch.budget, watch.compress) = (budget, compress);
         }
-        if budget == 0 || !cfg!(target_os = "linux") {
+        if budget == 0 || !session_store::SUPPORTED {
             return;
         }
         // Weak: the pass never keeps a stopped hub alive; the hub's scope ends it.
@@ -263,15 +294,10 @@ impl Hub {
                 if hub.stopping.load(Ordering::SeqCst) || hub.shutting_down() {
                     return;
                 }
+                // Housekeeping only: the pass compresses and records each chat's size for its
+                // Session Info; nothing goes to the chat.
                 let worker = hub.clone();
-                let actions = tokio::task::spawn_blocking(move || worker.session_store_pass())
-                    .await
-                    .unwrap_or_default();
-                for (id, action) in actions {
-                    if let session_store::Action::Warn { bytes } = action {
-                        hub.session_store_warn(&id, bytes).await;
-                    }
-                }
+                let _ = tokio::task::spawn_blocking(move || worker.session_store_pass()).await;
             }
         });
     }
@@ -349,31 +375,6 @@ impl Hub {
         }
         saved
     }
-
-    /// Tells chat `id` it passed its store budget at `bytes`.
-    async fn session_store_warn(self: &Arc<Self>, id: &str, bytes: u64) {
-        let (budget, compress) = {
-            let watch = session_store::shared().lock().unwrap_or_else(|e| e.into_inner());
-            (watch.budget, watch.compress)
-        };
-        let mib = |b: u64| format!("{:.0} MiB", b as f64 / (1u64 << 20) as f64);
-        let title = format!("Chat store budget passed: {} of {}", mib(bytes), mib(budget));
-        let kept = if compress {
-            "Its older log segments are being compressed (lossless: every line stays readable, \
-             nothing is deleted)."
-        } else {
-            "Compression is off (ACPMUX_SESSION_STORE_COMPRESS=0), so nothing was changed."
-        };
-        let body = format!(
-            "This chat's event log and background task output in acpmux's store hold {}. {kept} \
-             Large tool outputs and long-running commands grow it most; start a new chat for new \
-             work. Rollback: ACPMUX_SESSION_STORE_MB=0.",
-            mib(bytes)
-        );
-        tracing::warn!(session = %id, bytes, budget, "{title}");
-        // Nothing to do now: the compression runs by itself.
-        self.session_budget_notice(id, &title, &body, false).await;
-    }
 }
 
 /// The store budget and whether it compresses, from the daemon config and env.
@@ -401,7 +402,7 @@ pub(crate) fn status() -> Value {
     let store = session_store::shared()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .json(cfg!(target_os = "linux"));
+        .json(session_store::SUPPORTED);
     crate::session_budget::status(
         &budget,
         &task,
@@ -412,23 +413,6 @@ pub(crate) fn status() -> Value {
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{HELD_MAX, hold, take_held};
-
-    /// A held notice rides the next prompt once, and a chat holds at most `HELD_MAX`, newest kept.
-    #[test]
-    fn a_held_notice_rides_the_next_prompt_once() {
-        let id = "s-budget-held-test";
-        assert_eq!(take_held(id), None);
-        for n in 0..HELD_MAX + 2 {
-            hold(id, format!("notice {n}"));
-        }
-        let text = take_held(id).expect("held");
-        assert!(!text.contains("notice 0") && !text.contains("notice 1"), "{text}");
-        assert!(
-            text.starts_with("notice 2") && text.ends_with(&format!("notice {}", HELD_MAX + 1))
-        );
-        assert_eq!(take_held(id), None, "taken once");
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "session_budget_watch_tests.rs"]
+mod tests;

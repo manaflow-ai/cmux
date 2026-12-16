@@ -15,9 +15,39 @@
 use crate::store::SessionMeta;
 use serde_json::Value;
 
-/// A session's `modes` as clients get them: [`permission_modes`] of its modes and config options.
+/// A session's `modes` as clients get them: [`permission_modes`] of its modes and config options,
+/// with any synthetic full-access stand-in row (`start_mode::augment_standin_modes`) included so
+/// restored or persisted sessions expose the same menu as freshly started ones.
 pub(crate) fn of_session(meta: &SessionMeta) -> Option<Value> {
-    permission_modes(meta.modes.as_ref(), meta.config_options.as_deref())
+    let mut modes = permission_modes(meta.modes.as_ref(), meta.config_options.as_deref())?;
+    let family = crate::web_modes::family_of(meta);
+    super::start_mode::augment_standin_modes(&family, &mut modes);
+    Some(modes)
+}
+
+/// Probed `modes` augmented with any synthetic full-access stand-in row for `family`.
+pub(crate) fn of_probed(
+    family: &str,
+    modes: Option<&Value>,
+    config_options: Option<&Value>,
+) -> Option<Value> {
+    let mut modes = permission_modes(modes, config_options)?;
+    super::start_mode::augment_standin_modes(family, &mut modes);
+    Some(modes)
+}
+
+/// The `(id, name)` rows in a `SessionModeState` JSON value.
+pub(crate) fn offered_from(modes: &Value) -> Vec<(String, Option<String>)> {
+    modes
+        .get("availableModes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let id = m.get("id").and_then(Value::as_str)?;
+            Some((id.to_owned(), m.get("name").and_then(Value::as_str).map(str::to_owned)))
+        })
+        .collect()
 }
 
 /// `modes` (an ACP `SessionModeState`), unless its modes only copy one of `config_options` that
@@ -27,7 +57,9 @@ pub(crate) fn permission_modes(
     modes: Option<&Value>,
     config_options: Option<&Value>,
 ) -> Option<Value> {
-    let modes = modes.filter(|m| !m.is_null())?;
+    let Some(modes) = modes.filter(|m| !m.is_null()) else {
+        return config_modes(config_options);
+    };
     let ids: Vec<&str> = modes
         .get("availableModes")
         .and_then(Value::as_array)
@@ -40,6 +72,30 @@ pub(crate) fn permission_modes(
             !is_mode_option(option) && same_values(&choice_values(option.get("options")), &ids)
         });
     (!copied).then(|| modes.clone())
+}
+
+pub(super) fn start_id(modes: Option<&Value>, options: Option<&Value>) -> Option<String> {
+    permission_modes(modes, options)?.get("currentModeId")?.as_str().map(str::to_owned)
+}
+
+/// Newer ACP agents (OpenCode 1.19) may send only the mode select.
+/// Only the literal mode id goes through the guarded config write path.
+/// Never infer a default or expose an unrelated select as permissions.
+pub(crate) fn config_modes(options: Option<&Value>) -> Option<Value> {
+    let option = options?.as_array()?.iter().find(|o| {
+        o["id"] == "mode"
+            && o["type"] == "select"
+            && (o["category"].is_null() || o["category"] == "mode")
+    })?;
+    let current = option["currentValue"].as_str().filter(|id| !id.is_empty())?;
+    let rows: Vec<_> = crate::model_catalog::choices(option)
+        .into_iter()
+        .filter(|(id, _)| !id.is_empty())
+        .map(|(id, name)| serde_json::json!({"id":id,"name":name}))
+        .collect();
+    rows.iter()
+        .any(|row| row["id"] == current)
+        .then(|| serde_json::json!({"currentModeId":current,"availableModes":rows}))
 }
 
 fn is_mode_option(option: &Value) -> bool {
@@ -66,6 +122,10 @@ fn same_values(values: &[&str], ids: &[&str]) -> bool {
     !values.is_empty() && values == ids.iter().copied().collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "permission_modes_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "permission_modes_standin_tests.rs"]
+mod standin_tests;

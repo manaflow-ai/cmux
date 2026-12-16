@@ -7,9 +7,12 @@
 //! Three parts:
 //! - Progress: the holder writes `daemon.beat` (its pid, its phase, the wall time) when it takes the
 //!   lock, when its socket is bound and at each start step ([`Phase::Starting`], [`step`]), then
-//!   every [`BEAT_EVERY`] from its own accept loop ([`Phase::Serving`]) while that loop is polled and accepts without failing. A
-//!   wedged runtime, an accept loop that never started, or one stuck on a failing `accept` (EMFILE)
-//!   stops the beat; a busy daemon does not.
+//!   from its own accept loop ([`Phase::Serving`]) as it accepts, at most every [`BEAT_EVERY`]
+//!   ([`AcceptBeat`]). A waiter's own dial is an accept, so a loop that is polled beats while a
+//!   waiter looks; a wedged runtime, an accept loop that never started, or one stuck on a failing
+//!   `accept` (EMFILE) writes none; a busy daemon still does. An idle daemon with no dial sets no
+//!   timer for it (it beat on a 2 s timer until 2026-11-28: with the home watch's wake for each
+//!   write, about 1.5 of an idle daemon's wakeups a second).
 //! - Replace: the one standing waiter ([`stand`]) replaces the holder only when both its own probes
 //!   of the socket have failed and the holder's beat is stale, for longer than the phase's bound
 //!   ([`stalled`]): [`SERVING_STALL`] once it served, [`STARTING_STALL`] before. A slow holder that
@@ -26,7 +29,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -35,6 +38,7 @@ use serde_json::{Value, json};
 /// ([`BEAT_EVERY`]) fired, so the runtime polls it, and it accepted or did not fail. A busy daemon
 /// still beats (handling runs on other tasks); at load 60 a runnable tokio worker waits tens to
 /// hundreds of milliseconds for a core, not seconds, so 15 s with no beat and no answer is a hang.
+/// Past one runnable thread per core it stretches with the load ([`Bounds::for_load`]).
 // timeout: hazard is a holder whose accept loop stopped; fallback is the SIGTERM-then-SIGKILL replace.
 pub(crate) const SERVING_STALL: Duration = Duration::from_secs(15);
 
@@ -45,7 +49,8 @@ pub(crate) const SERVING_STALL: Duration = Duration::from_secs(15);
 // timeout: hazard is a start hung between its bind and its accept loop; fallback is the replace.
 pub(crate) const STARTING_STALL: Duration = Duration::from_secs(120);
 
-/// How often a serving daemon's accept loop writes its beat (a rename of a few bytes, unsynced).
+/// How often at most a serving daemon's accept loop writes its beat, as it accepts ([`AcceptBeat`]:
+/// one write of a few bytes in place, unsynced).
 pub(crate) const BEAT_EVERY: Duration = Duration::from_secs(2);
 
 /// One probe of the holder's socket: connect, hello and `_acpmux/status`. A connect into a queue
@@ -102,8 +107,26 @@ impl Bounds {
     pub(crate) const DEFAULT: Bounds =
         Bounds { serving: SERVING_STALL, starting: STARTING_STALL, probe: PROBE_BOUND };
 
-    /// [`Bounds::DEFAULT`]; debug builds read `ACPMUX_TEST_STALL_MS` (both stall bounds, the probe a
-    /// quarter of it) so a test sees a replace within seconds.
+    /// The bounds on a host whose CPUs are `cpu_busy_pct` busy: [`Bounds::DEFAULT`]
+    /// stretched by [`cpu_stretch`]. A starved daemon is not a hung one: a 15-core Mac, 2026-12-02
+    /// to 12-06, at load 110-330 on 15 cores, logged 62 runtime stalls of its own (p50 18 s,
+    /// max 45 s, 44 of them at or over the 15 s serving bound), each a window in which any CLI's
+    /// connect judged it hung and replaced it; each replace re-adopts every agent host and
+    /// replays the journal, more load on the host that starved it. The probe keeps its bound:
+    /// it bounds one dial, not the judgment.
+    pub(crate) fn for_cpu(cpu_busy_pct: Option<f64>) -> Bounds {
+        let stretch = cpu_stretch(cpu_busy_pct);
+        let Bounds { serving, starting, probe } = Bounds::DEFAULT;
+        Bounds {
+            serving: serving.mul_f64(stretch),
+            starting: starting.mul_f64(stretch).min(MAX_STARTING_STALL),
+            probe,
+        }
+    }
+
+    /// The bounds for this host now ([`Bounds::for_cpu`] at its CPU); debug builds read
+    /// `ACPMUX_TEST_STALL_MS` (both stall bounds, the probe a quarter of it) so a test sees a
+    /// replace within seconds.
     pub(crate) fn current() -> Bounds {
         #[cfg(debug_assertions)]
         if let Some(ms) =
@@ -116,8 +139,34 @@ impl Bounds {
                 probe: (stall / 4).max(Duration::from_millis(50)),
             };
         }
-        Bounds::DEFAULT
+        Bounds::for_cpu(crate::gauges::host_cpu_busy_pct())
     }
+}
+
+/// How far a stall bound stretches on a busy host: 1 up to the overload line, then to
+/// [`MAX_STRETCH`] at 100% CPU busy (`gauges::cpu_stretch`); an unread CPU does not stretch it.
+pub(crate) fn cpu_stretch(cpu_busy_pct: Option<f64>) -> f64 {
+    crate::gauges::cpu_stretch(cpu_busy_pct, MAX_STRETCH)
+}
+
+/// The most a stall bound stretches: 15 s serving becomes 2 min, still well under the 29-minute
+/// silent holder this module exists for.
+pub(crate) const MAX_STRETCH: f64 = 8.0;
+
+/// The longest the starting bound stretches to: a start silent for 8 min is replaced at any load.
+// timeout: hazard is a start hung between its bind and its accept loop on a loaded host; fallback is the replace.
+pub(crate) const MAX_STARTING_STALL: Duration = Duration::from_secs(8 * 60);
+
+/// [`cpu_stretch`] on this host now: the meter's cached CPU, no process spawned.
+pub(crate) fn current_stretch() -> f64 {
+    cpu_stretch(crate::gauges::host_cpu_busy_pct())
+}
+
+/// `base` stretched by [`cpu_stretch`] at `cpu_busy_pct`: a bound on work a busy host only
+/// slows (a `ps`, a config read), never one that ends a hung holder.
+#[cfg(test)]
+pub(crate) fn stretched(base: Duration, cpu_busy_pct: Option<f64>) -> Duration {
+    base.mul_f64(cpu_stretch(cpu_busy_pct))
 }
 
 /// Where the holder is, as its beat says.
@@ -151,9 +200,12 @@ pub(crate) fn arm(home: &Path) {
 }
 
 /// One startup step between the lock and the accept loop is done: a starting beat and a log line,
-/// so a holder is never silent while it starts.
-pub(crate) fn step(name: &str) {
+/// so a holder is never silent while it starts. Also a startup mark (`gauges.rs`): a restart that
+/// spent 1 s between "socket ready" and "requests ready" said nothing of which step held it
+/// (lab daemon-x0.02-idle, 2026-11-29).
+pub(crate) fn step(name: &'static str) {
     beat(Phase::Starting);
+    crate::gauges::global().mark(name);
     tracing::debug!("daemon start: {name} done");
 }
 
@@ -165,16 +217,95 @@ pub(crate) fn beat(phase: Phase) {
     if std::env::var_os("ACPMUX_TEST_NO_BEAT").is_some() {
         return;
     }
-    let line = json!({"pid": std::process::id(), "phase": phase.name(), "atMs": now_ms()});
-    if let Err(e) = crate::config::write_atomic_unsynced(path, line.to_string().as_bytes()) {
+    if let Err(e) = write_beat(path, phase) {
         tracing::debug!("daemon beat: {e}");
     }
+}
+
+/// The accept loop's beat: [`Phase::Serving`] when the loop starts, then at an accept at most
+/// every [`BEAT_EVERY`] (a waiter dials each probe; a busy daemon's accepts write no more).
+pub(crate) struct AcceptBeat {
+    last: Instant,
+}
+
+impl AcceptBeat {
+    /// The loop starts serving: its first beat.
+    pub(crate) fn start() -> Self {
+        beat(Phase::Serving);
+        Self { last: Instant::now() }
+    }
+
+    /// The loop accepted a connection.
+    pub(crate) fn accepted(&mut self) {
+        if self.due(Instant::now()) {
+            beat(Phase::Serving);
+        }
+    }
+
+    /// Whether an accept at `now` writes a beat (and counts it as written).
+    pub(crate) fn due(&mut self, now: Instant) -> bool {
+        let due = now.saturating_duration_since(self.last) >= BEAT_EVERY;
+        if due {
+            self.last = now;
+        }
+        due
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at(last: Instant) -> Self {
+        Self { last }
+    }
+}
+
+/// The width every beat is padded to, so each write covers the whole of the one before.
+const BEAT_WIDTH: usize = 127;
+
+/// Writes one beat to `path`, in place: one fixed-width write over the file's bytes, no
+/// temporary file and no rename. A rename changes the home folder's entries, and the home watch
+/// (`agent_host/record_watch.rs`) wakes on each change of that folder: an idle daemon woke for
+/// its own beat about once a second (cmux20-bench, 2026-11-28). A reader sees a whole beat
+/// ([`beat_of`] reads until two reads agree).
+pub(crate) fn write_beat(path: &Path, phase: Phase) -> anyhow::Result<()> {
+    let line = json!({"pid": std::process::id(), "phase": phase.name(), "atMs": now_ms()});
+    let line = format!("{:<BEAT_WIDTH$}\n", line.to_string());
+    #[cfg(unix)]
+    {
+        use anyhow::Context as _;
+        use std::os::unix::fs::FileExt as _;
+        crate::config::refuse_lost_home(path)?;
+        // Owner-only from creation, through the folder this daemon holds (`home_fs`).
+        let file = crate::home_fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+            .with_context(|| format!("open {}", path.display()))?;
+        file.write_all_at(line.as_bytes(), 0)
+            .with_context(|| format!("write {}", path.display()))?;
+        // A longer beat of an older build (a renamed file of its own width) ends where this one does.
+        if file.metadata().map(|m| m.len() != line.len() as u64).unwrap_or(false) {
+            file.set_len(line.len() as u64)?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    crate::config::write_atomic_unsynced(path, line.as_bytes())
 }
 
 /// The beat in `home` when `pid` wrote it, with its age: a beat of another pid is a previous
 /// daemon's, no beat of this one. A beat from the future (a clock set back) is fresh.
 pub(crate) fn beat_of(home: &Path, pid: u32) -> Option<(Phase, Duration)> {
-    let text = std::fs::read_to_string(beat_path(home)).ok()?;
+    // The beat is rewritten in place ([`write_beat`]): a read across a write is not taken.
+    let path = beat_path(home);
+    let mut text = std::fs::read_to_string(&path).ok()?;
+    for _ in 0..3 {
+        let again = std::fs::read_to_string(&path).ok()?;
+        if again == text {
+            break;
+        }
+        text = again;
+    }
     let v: Value = serde_json::from_str(text.trim()).ok()?;
     if v.get("pid").and_then(Value::as_u64) != Some(u64::from(pid)) {
         return None;
@@ -434,6 +565,6 @@ pub(crate) fn says_waiter_stands(ready: &str) -> bool {
         == Some(true)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hung_holder_tests.rs"]
 mod tests;

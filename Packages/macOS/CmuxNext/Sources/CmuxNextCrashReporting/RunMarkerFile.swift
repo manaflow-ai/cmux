@@ -21,6 +21,11 @@ public import Foundation
 /// - `written(_:timeout:)` lets the quit path await one write with a
 ///   deadline (no sleep: a continuation resumed by the write, or by a
 ///   one-shot `DemandTimer`).
+/// - `close()` never waits: its unlinks run on the writer queue after any
+///   write in progress. It once took a lock that write held, and a write
+///   stuck in the kernel (an APFS clone of a large folder by another
+///   process held the volume for 40 s) held the main thread in
+///   `applicationWillTerminate` as long (cmux#85350).
 public nonisolated final class RunMarkerFile: Sendable {
     /// Writes the bytes to the file (tests pass a fake).
     public typealias Writer = @Sendable (Data, URL) throws -> Void
@@ -34,10 +39,6 @@ public nonisolated final class RunMarkerFile: Sendable {
     private let queue = DispatchQueue(label: "com.cmuxterm.app.next.run-marker", qos: .utility)
     private let writer: Writer
     private let state = Mutex(State())
-    /// Held for one disk write and for close's unlinks, never while bytes are made: close waits for at most one
-    /// in-flight write, never for an encode (which reads the kernel), and no write lands after the unlinks.
-    // concurrency-allow: held only for one write of about 100 bytes (no fsync) or two unlinks, at exit.
-    private let fileLock = Mutex(())
 
     private struct Waiter {
         var id: UInt64
@@ -107,20 +108,23 @@ public nonisolated final class RunMarkerFile: Sendable {
         }
     }
 
-    /// Removes `run.json` and `run.signal` after any write in progress, and
-    /// writes nothing more (a normal quit). Called at exit: it waits for at
-    /// most one in-flight write of about 100 bytes without fsync.
-    public func close() {
+    /// Writes nothing more and removes `run.json`, `run.signal` and `alsoRemoving` (a normal quit);
+    /// returns at once. The unlinks run on the writer queue, after any write in progress (the queue
+    /// is serial and a drain that starts after this writes nothing), so no write lands after them
+    /// and the caller never waits on the disk. A process that ends before they run leaves the
+    /// marker as last written: after `AppRunMarker.markQuitting` it says a quit had begun, which the
+    /// next launch reads as a requested quit.
+    public func close(alsoRemoving extra: [URL] = []) {
         let waiters = state.withLock { state in
             state.closed = true
             defer { state.waiters = [] }
             return state.waiters
         }
         for waiter in waiters { waiter.continuation.resume(returning: true) }
-        // At exit only: waits for at most one in-flight write (no fsync), never for bytes being made.
-        fileLock.withLock { _ in
-            unlink(url.path)
-            unlink(signalURL.path)
+        let paths = [url.path, signalURL.path] + extra.map(\.path)
+        queue.async {
+            // concurrency-allow: the writer's own background queue, never the caller's thread.
+            for path in paths { unlink(path) }
         }
     }
 
@@ -151,19 +155,18 @@ public nonisolated final class RunMarkerFile: Sendable {
             return true
         }
         guard !unchanged else { return resumeFinished() }
-        fileLock.withLock { _ in
-            // Closed while the bytes were made: the file is gone on purpose; write nothing.
-            guard !state.withLock({ $0.closed }) else { return }
-            do {
-                try writer(data, url)
-                state.withLock { state in
-                    state.written = data
-                    state.writes += 1
-                    complete(&state, ticket: ticket)
-                }
-            } catch {
-                // The next submit tries again; a waiter gets its deadline.
+        // Closed while the bytes were made: the file is gone on purpose; write nothing. A close after this
+        // check queues its unlinks behind this write, on this queue.
+        guard !state.withLock({ $0.closed }) else { return resumeFinished() }
+        do {
+            try writer(data, url)
+            state.withLock { state in
+                state.written = data
+                state.writes += 1
+                complete(&state, ticket: ticket)
             }
+        } catch {
+            // The next submit tries again; a waiter gets its deadline.
         }
         resumeFinished()
     }

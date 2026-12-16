@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bearer } from "../support/endpoints.ts";
 import { makeHarness } from "../support/harness.ts";
+import { AGENT_WORK_GRACE_MS } from "../../src/agents/reaper.ts";
 
 type Harness = Awaited<ReturnType<typeof makeHarness>>;
 
@@ -420,8 +421,13 @@ describe("the reaper", () => {
     const session = await (await h.request(`/v1/vms/${a.id}/client-session`, bearer(doomed.key), { method: "POST", body: {} })).json<{ token: string }>();
 
     h.expireKey(doomed.id);
+    // `a` still holds a client session: kept inside the grace, `b` goes at once.
+    expect(await h.reap()).toMatchObject({ agentKeys: 1, vmsDeleted: 1, vmsHeld: 1, identitiesRevoked: 0 });
+    expect(h.isDeleted(a.id)).toBe(false);
+    expect(h.isDeleted(b.id)).toBe(true);
+    h.ageKey(doomed.id, AGENT_WORK_GRACE_MS);
     const report = await h.reap();
-    expect(report).toMatchObject({ agentKeys: 1, vmsDeleted: 2, identitiesRevoked: 1 });
+    expect(report).toMatchObject({ agentKeys: 1, vmsDeleted: 1, vmsHeld: 0, identitiesRevoked: 1 });
 
     expect(h.isDeleted(a.id)).toBe(true);
     expect(h.isDeleted(b.id)).toBe(true);
@@ -442,6 +448,40 @@ describe("the reaper", () => {
     expect((await h.request(`/v1/agent-keys/${agent.id}`, bearer(issuer), { method: "DELETE" })).status).toBe(204);
     expect(h.isDeleted(vm.id)).toBe(false);
     expect(await h.reap()).toMatchObject({ agentKeys: 1, vmsDeleted: 1 });
+    expect(h.isDeleted(vm.id)).toBe(true);
+  });
+
+  it("never deletes a VM a client still drives on a revoke, until the grace runs out", async () => {
+    const issuer = await h.addKey(TENANT_A, ["vm:read", "vm:write", "vm:exec"]);
+    const agent = await issue(issuer);
+    const busy = await created(agent.key);
+    const idle = await created(agent.key);
+    const session = await (await h.request(`/v1/vms/${busy.id}/client-session`, bearer(agent.key), { method: "POST", body: {} })).json<{ token: string }>();
+    expect((await h.request(`/v1/agent-keys/${agent.id}`, bearer(issuer), { method: "DELETE" })).status).toBe(204);
+    // Before: the revoke deleted both at once, the session's work with them. Now only the idle one goes.
+    expect(h.isDeleted(idle.id)).toBe(true);
+    expect(h.isDeleted(busy.id)).toBe(false);
+    expect(h.upstream.tokenValid(session.token)).toBe(true);
+    expect(await h.reap()).toMatchObject({ agentKeys: 1, vmsDeleted: 0, vmsHeld: 1 });
+    h.ageKey(agent.id, AGENT_WORK_GRACE_MS - 60_000);
+    expect(await h.reap()).toMatchObject({ vmsDeleted: 0, vmsHeld: 1 });
+    expect(h.isDeleted(busy.id)).toBe(false);
+    h.ageKey(agent.id, 60_000);
+    expect(await h.reap()).toMatchObject({ agentKeys: 1, vmsDeleted: 1, vmsHeld: 0, identitiesRevoked: 1 });
+    expect(h.isDeleted(busy.id)).toBe(true);
+    expect(h.upstream.tokenValid(session.token)).toBe(false);
+    expect(await h.reap()).toMatchObject({ agentKeys: 0 });
+  });
+
+  it("frees a held VM as soon as its client session is revoked", async () => {
+    const issuer = await h.addKey(TENANT_A, ["vm:read", "vm:write", "vm:exec"]);
+    const agent = await issue(issuer);
+    const vm = await created(agent.key);
+    const session = await (await h.request(`/v1/vms/${vm.id}/client-session`, bearer(agent.key), { method: "POST", body: {} })).json<{ id: string }>();
+    h.expireKey(agent.id);
+    expect(await h.reap()).toMatchObject({ vmsDeleted: 0, vmsHeld: 1 });
+    expect((await h.request(`/v1/vms/${vm.id}/client-sessions/${session.id}`, bearer(issuer), { method: "DELETE" })).status).toBe(204);
+    expect(await h.reap()).toMatchObject({ vmsDeleted: 1, vmsHeld: 0 });
     expect(h.isDeleted(vm.id)).toBe(true);
   });
 

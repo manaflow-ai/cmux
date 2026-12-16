@@ -64,6 +64,9 @@ extern "C" {
 #define CMUX_RD_INPUT_BUTTON 3u
 #define CMUX_RD_INPUT_SCROLL 4u
 #define CMUX_RD_INPUT_TEXT 5u
+/* A scroll with AppKit's gesture and momentum phases (phase, momentum). Send only when
+   welcome lists "input.scroll_phase". */
+#define CMUX_RD_INPUT_SCROLL_PHASED 6u
 /* A service-defined event (0x80): text and text_len carry its opaque bytes,
    1 to CMUX_RD_INPUT_MAX_SERVICE. Send only when welcome lists "input.service". */
 #define CMUX_RD_INPUT_SERVICE 128u
@@ -122,6 +125,9 @@ typedef struct CmuxRdInputEvent {
     uint8_t down;            /* key and button: 1 pressed, 0 released (other values refused) */
     uint8_t precise;         /* scroll: 1 pixel-precise deltas, 0 lines (other values refused) */
     uint8_t service_flags;   /* service: CMUX_RD_INPUT_MUST_DELIVER or 0 (other bits refused) */
+    uint8_t phase;           /* phased scroll: NSEvent.Phase raw bits of the gesture (began 1, stationary 2,
+                                changed 4, ended 8, cancelled 16, mayBegin 32; other bits refused) */
+    uint8_t momentum;        /* phased scroll: NSEvent.Phase raw bits of the momentum, as phase */
 } CmuxRdInputEvent;
 
 uint32_t cmux_rd_ffi_abi_version(void);
@@ -519,6 +525,7 @@ typedef struct CmuxRdLineReader CmuxRdLineReader;
 #define CMUX_RD_LINE_ERROR 2048u
 /* Typed pre-media carrier failure permits WebRTC on the same approved session. */
 static const uint32_t CMUX_RD_LINE_FALLBACK_WEBRTC = 4096u;
+static const uint32_t CMUX_RD_LINE_WINDOWS = 8192u;
 
 typedef struct CmuxRdLine {
     uint32_t fields;               /* CMUX_RD_LINE_* bits */
@@ -536,6 +543,9 @@ typedef struct CmuxRdLine {
     const uint32_t *displays;      /* display_count pairs: width, height, ... (pixels) */
     size_t display_count;
     uint64_t current;              /* index in displays of the display shown first */
+    const uint8_t *windows;        /* the windows a viewer may show alone: "ID WxH TITLE" lines, '\n' between,
+                                      the title percent-encoded */
+    size_t windows_len;
 } CmuxRdLine;
 
 /* NULL only when allocation fails. */
@@ -580,6 +590,29 @@ void cmux_rd_view_free(CmuxRdView *view);
    CMUX_RD_ERR_INVALID when json is not a request. */
 int32_t cmux_rd_view_call(CmuxRdView *view, const uint8_t *json, size_t json_len,
                           const uint8_t **result, size_t *result_len);
+
+/* ---- Clipboard images and files (cap "clipboard.media", added to ABI 9) ---- */
+/* Kinds: 0 UTF-8 text, 1 PNG bytes, 2 files in a container of, per file, a
+   big-endian u16 name length, the UTF-8 name (one path component), a
+   big-endian u64 data length and the data. An image, or files together, is
+   at most 16 MiB (cmux-rd-proto MAX_CLIPBOARD_MEDIA). No new #define: the
+   header stays additive for the app's pinned FFI. */
+/* Cap "clipboard.media" (images and files, same control-only rule).
+   Turns media on when welcome lists "clipboard.media"; call once right after
+   cmux_rd_clipboard_new (it starts a fresh sync). CMUX_RD_OK. */
+int32_t cmux_rd_clipboard_set_media(CmuxRdClipboard *clipboard, bool media);
+/* The viewer's clipboard holds an item of kind (0 text, 1 PNG, 2 files): 1
+   queued, 0 the host has it, CMUX_RD_ERR_TOO_LARGE over its bound (counted),
+   CMUX_RD_ERR_INVALID for malformed bytes, an unknown kind, or media while off. */
+int32_t cmux_rd_clipboard_offer_item(CmuxRdClipboard *clipboard, uint32_t kind,
+                                     const uint8_t *bytes, size_t len);
+/* Like on_control, for any item: 1 when one completed, with *kind and
+   *bytes/*bytes_len set (valid until the next call on this handle); 0 for a
+   part or another message; CMUX_RD_ERR_TOO_LARGE or CMUX_RD_ERR_INVALID for a
+   refused part. on_control (text only) takes a completed image or files as
+   received and returns 0. */
+int32_t cmux_rd_clipboard_on_control_item(CmuxRdClipboard *clipboard, const uint8_t *json, size_t len,
+                                          uint32_t *kind, const uint8_t **bytes, size_t *bytes_len);
 
 #ifdef __cplusplus
 }

@@ -802,6 +802,24 @@ class ReadTypeTests(unittest.TestCase):
         self.assertIn("public struct RowHeightRecord", files["Layout/RowHeightRecord.generated.swift"])
         self.assertIn("[RowHeightRecord]", files["Layout/SetRowHeightsRequest.generated.swift"])
 
+    def test_an_event_payload_becomes_a_struct_without_its_name_literal(self) -> None:
+        document = layout_document()
+        document["events"]["pane-zoomed"] = {
+            "since": 9, "capability": None, "streams": ["subscribe"], "emission": "emitted",
+            "payload": {"kind": "object", "fields": {
+                "event": _field({"kind": "literal", "value": "pane-zoomed"}),
+                "pane": _field(ID),
+                "transaction": _field({"kind": "scalar", "name": "string"}, required=False, nullable=True),
+            }, "additional_properties": False},
+        }
+        files = rendered(document, read_bindings({"ZoomDelta": {
+            "event": "pane-zoomed", "fields": {"transaction": {"name": "clientTransactionID"}}}}))
+        source = files["Layout/ZoomDelta.generated.swift"]
+        self.assertIn("/// `pane-zoomed`.\npublic struct ZoomDelta:", source)
+        self.assertIn("public init(pane: PaneID, clientTransactionID: String? = nil)", source)
+        self.assertIn('case clientTransactionID = "transaction"', source)
+        self.assertNotIn("case event", source)
+
     def test_output_passes_the_hygiene_rules(self) -> None:
         bindings = read_bindings({"ZoomState": {"type": "ZoomPaneResult", "fields": {"zoomed": {"default": "false"}}}})
         self.assertEqual(rendered(bindings=bindings), rendered(bindings=bindings))
@@ -903,6 +921,11 @@ class ReadTypeBindingErrorTests(unittest.TestCase):
     def test_type_and_result_are_exclusive(self) -> None:
         self.assert_refused("exactly one of type", {"Z": {"type": "ZoomPaneResult", "result": "zoom-pane"}})
         self.assert_refused("exactly one of type", {"Z": {}})
+
+    def test_an_event_needs_an_object_payload_with_its_name_literal(self) -> None:
+        self.assert_refused("no event nope", {"Z": {"event": "nope"}})
+        self.assert_refused("has no `event` name literal", {"Z": {"event": "workspace-created"}})
+        self.assert_refused("exactly one of type", {"Z": {"event": "workspace-created", "type": "ZoomPaneResult"}})
 
     def test_an_unknown_type_or_command_is_refused(self) -> None:
         self.assert_refused("no object type Nope", {"Z": {"type": "Nope"}})
@@ -1314,6 +1337,73 @@ class RepositoryBindingsTests(unittest.TestCase):
                          repo_root=REPO),
             [],
         )
+
+def one_of_document() -> dict[str, Any]:
+    """Two commands that name a pane by exactly one of `pane` or `pane_key`."""
+    document = layout_document()
+    for name, extra in (("pin-pane", {"pinned": _field({"kind": "scalar", "name": "boolean"})}), ("peek-pane", {})):
+        document["commands"][name] = {
+            "authority": "control", "since": 9, "capability": None, "stream": None, "constraints": [],
+            "request": {
+                "kind": "object", "additional_properties": False,
+                "constraints": ["Exactly one of pane or pane_key is present."],
+                "fields": {
+                    "pane": _field(ID, required=False, nullable=True),
+                    "pane_key": _field({"kind": "scalar", "name": "string"}, required=False, nullable=True),
+                    **extra,
+                },
+            },
+            "result": {"kind": "ref", "name": "EmptyResult"},
+        }
+    return document
+
+
+def one_of_bindings(**peek: Any) -> dict[str, Any]:
+    bindings = layout_bindings()
+    cases = {"pane": {}, "pane_key": {"case": "key", "type": "PaneKey"}}
+    bindings["families"]["Layout"]["requests"]["pin-pane"] = {
+        "name": "PinPaneRequest", "order": ["target", "pinned"], "one_of": {"cases": cases},
+        "initializer": {"labels": {"target": "_"}},
+    }
+    bindings["families"]["Layout"]["requests"]["peek-pane"] = {
+        "name": "PeekPaneRequest", "one_of": {"same_as": "pin-pane", "cases": copy.deepcopy(cases)}, **peek,
+    }
+    return bindings
+
+
+class OneOfTests(unittest.TestCase):
+    """`one_of`: the schema's exactly-one-of optional fields become one required enum, sent as the field it names."""
+
+    def test_the_enum_is_one_required_parameter_encoded_by_a_switch(self) -> None:
+        source = rendered(one_of_document(), one_of_bindings())["Layout/PinPaneRequest.generated.swift"]
+        self.assertIn("public enum Target: Sendable, Hashable {\n        case pane(PaneID)\n        case key(PaneKey)\n    }", source)
+        self.assertIn("public init(_ target: Target, pinned: Bool) {", source)
+        self.assertIn('case paneKey = "pane_key"', source)
+        self.assertIn("case .key(let value): try container.encode(value, forKey: .paneKey)", source)
+        self.assertNotIn("public var pane:", source)
+
+    def test_same_as_reuses_the_other_requests_enum(self) -> None:
+        source = rendered(one_of_document(), one_of_bindings())["Layout/PeekPaneRequest.generated.swift"]
+        self.assertIn("public typealias Target = PinPaneRequest.Target", source)
+        self.assertNotIn("public enum Target", source)
+        bindings = one_of_bindings()
+        bindings["families"]["Layout"]["requests"]["peek-pane"]["one_of"]["cases"]["pane_key"]["type"] = "String"
+        with self.assertRaisesRegex(BindingError, "cases differ"):
+            rendered(one_of_document(), bindings)
+
+    def test_one_of_is_refused_where_the_schema_does_not_say_exactly_one(self) -> None:
+        document = one_of_document()
+        document["commands"]["pin-pane"]["request"]["constraints"] = []
+        with self.assertRaisesRegex(BindingError, "does not say"):
+            rendered(document, one_of_bindings())
+        required = one_of_document()
+        required["commands"]["pin-pane"]["request"]["fields"]["pane"] = _field(ID)
+        with self.assertRaisesRegex(BindingError, "requires it"):
+            rendered(required, one_of_bindings())
+        bindings = one_of_bindings(fields={"pane": {"type": "PaneID"}})
+        with self.assertRaisesRegex(BindingError, "one_of owns this field"):
+            rendered(one_of_document(), bindings)
+
 
 if __name__ == "__main__":
     unittest.main()

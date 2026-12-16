@@ -44,6 +44,33 @@ if [ -z "${CMUX_DOGFOOD_STACK_EMAIL:-}" ] || [ -z "${CMUX_DOGFOOD_STACK_PASSWORD
   exit 1
 fi
 phase="${JOURNEY_PHASE:-}"
+# The cmux-platform commit this journey ran against: its machines are created and claimed by the platform behind
+# cloud-api. cmux-platform#3529 (cmux#75518, cmux#75520) deleted every platform-side journey, so this verdict is the
+# only one left on a platform commit; NOW's cloud_deploy_gate reads it from LIVE_TITLE ("Cloud journey live commit",
+# `target=T commit=<sha|unknown>`), the same annotation journey-live.yml wrote. Read before and after the run;
+# `unknown` when they differ (a platform deploy landed mid-run) or health did not answer.
+platform_health() {
+  case "$TARGET" in
+    staging) echo https://cmux-platform-staging.debussy.workers.dev/v1/health ;;
+    prod) echo https://cmux-platform-production.debussy.workers.dev/v1/health ;;
+  esac
+}
+platform_commit() {
+  local url; url="$(platform_health)"
+  [ -n "$url" ] || return 0
+  curl -s -m 10 -o /dev/null -D - "$url" 2>/dev/null | tr -d '\r' \
+    | awk -F': *' 'tolower($1) == "x-cmux-commit" && $2 ~ /^[0-9a-f]+$/ && length($2) == 40 { print $2; exit }' || true
+}
+platform_before=""
+if [ "$phase" != baseline ]; then platform_before="$(platform_commit)"; fi
+platform_live() {
+  [ "$phase" = baseline ] && return 0
+  [ -n "$(platform_health)" ] || return 0
+  local after; after="$(platform_commit)"
+  local commit=unknown
+  if [ -n "$platform_before" ] && [ "$platform_before" = "$after" ]; then commit="$after"; fi
+  echo "::notice title=Cloud journey live commit::target=$TARGET commit=$commit"
+}
 status=0
 regressed=0
 # Set when a failed run's final attempt has a red that is not capacity (cloud-journey.ts --capacity-only): a run the
@@ -144,7 +171,12 @@ run() { # label, extra args...
   # The credentialed staging job supplies a Linux cmux-tui so the link path is exercised.
   # Keep the existing sync skip for app-less jobs, and let the caller select the model used
   # by the guest chat (the staging smoke uses the local model stub, never a real credential).
-  if [ -n "${CMUX_PATH:-}" ]; then args+=(--cmux "$CMUX_PATH"); else args+=(--skip sync); fi
+  # JOURNEY_SKIP (comma list, cloud-journey.ts --skip): cells the caller leaves out. One --skip: the journey reads the
+  # first, so the sync skip joins it. A deploy gate can pass keys: the clean-room walk is report-only there (no verdict
+  # reads it) yet takes minutes of each journey; the scheduled journeys still walk it.
+  local skip="${JOURNEY_SKIP:-}"
+  if [ -n "${CMUX_PATH:-}" ]; then args+=(--cmux "$CMUX_PATH"); else skip="sync${skip:+,$skip}"; fi
+  if [ -n "$skip" ]; then args+=(--skip "$skip"); fi
   if [ -n "${JOURNEY_MODEL:-}" ]; then args+=(--model "$JOURNEY_MODEL"); fi
   # cmux-autocloud (RFD 0139) chats over the carrier after the journey's own dial; needs --cmux.
   if [ -n "${AUTOCLOUD_TUI_PATH:-}" ] && [ -n "${CMUX_PATH:-}" ]; then args+=(--autocloud-tui "$AUTOCLOUD_TUI_PATH"); fi
@@ -181,19 +213,47 @@ run() { # label, extra args...
     # Only exit 3 is a proven green-to-red step. Exit 4 is a capacity-only red (no machine available, or rate
     # limited: cloud-journey.ts capacityOnly), the platform's load and never the deploy's; any other nonzero exit
     # is the compare itself failing. Neither rolls the deploy back.
+    # No baseline, no rollback: "regressed" means a step green on the baseline is red now, and with no baseline
+    # nothing was seen green. The verdict is then red (never proven), not regressed. The channel's baseline job
+    # cancels in progress per ref, so under steady pushes it almost never finishes: run 46207725851 (26579025,
+    # 2026-11-29) had none, its reply step went red on "No cmux inference gateway is online for this team" (the
+    # test team's setup, red on any build), and the settle moved the Cloud machine channel back 25 commits for
+    # 8 min (01:28-01:36Z), past the 60 min merge-to-channel bound.
     local rc=0
-    bun "$here/cloud-journey.ts" --compare "$out/baseline-$label/journey.json" "$dir/journey.json" > "$dir/compare.txt" 2>&1 || rc=$?
+    if [ ! -s "$out/baseline-$label/journey.json" ]; then
+      rc=5
+      echo "no baseline journey for $label: a red here is red, not regressed (no rollback)" > "$dir/compare.txt"
+    else
+      bun "$here/cloud-journey.ts" --compare "$out/baseline-$label/journey.json" "$dir/journey.json" > "$dir/compare.txt" 2>&1 || rc=$?
+    fi
     cat "$dir/compare.txt" >> "$summary"
     if [ "$rc" = 3 ]; then regressed=1
+    elif [ "$rc" = 5 ]; then echo "::warning title=Cloud journey::$label has no baseline journey; a red is not a regression, not rolling back"
     elif [ "$rc" = 4 ]; then echo "::warning title=Cloud journey::capacity-only red (no machine available or rate limited); not rolling back"
     elif [ "$rc" != 0 ]; then echo "::warning title=Cloud journey::compare failed (exit $rc); not rolling back"; fi
   fi
 }
+# Production in the cmux-next-cloud-journey environment (cmux-vm.yml journey-production): the production probe account's
+# sweep (cloud-test-sweep.ts, the same run cloud-prod-test-sweep.yml dispatches: machines paused or idle past 6 h)
+# before the first run, the way the HQ app-chat probe sweeps before its first row. Run 48857611300 (2026-12-11) went
+# red on both attempts at the capacity preflight, quota_machines held 80/80 with 0 leaving soon: Cloud chat leases
+# left on the account, which only that manual workflow deletes. A sweep that fails is a warning, never the journey's
+# red; it is bounded so a hung sweep cannot eat the journey's time.
+if [ "$TARGET" = prod ] && [ "${CMUX_SWEEP_ENVIRONMENT:-}" = cmux-next-cloud-journey ]; then
+  sweep_bound=()
+  if command -v timeout >/dev/null 2>&1; then sweep_bound=(timeout --signal=TERM --kill-after=15 "${JOURNEY_SWEEP_TIMEOUT_S:-180}"); fi
+  if ${sweep_bound[@]+"${sweep_bound[@]}"} bun "$here/cloud-test-sweep.ts" --backend prod --production-probe-account --min-age-hours 6 --out "$out/sweep"; then
+    { printf '### probe account sweep (before the journey)\n\n'; cat "$out/sweep/summary.md" 2>/dev/null || echo "(no summary written)"; echo; } >> "$summary"
+  else
+    echo "::warning title=Cloud journey sweep::the production probe account's sweep failed (exit $?); the journey runs anyway, and its capacity preflight says what is held"
+  fi
+fi
 run test-team
 if [ -n "${PRODUCT_TEAM:-}" ]; then
   run product-team --team "$PRODUCT_TEAM"
 fi
 if [ "$phase" = baseline ]; then exit 0; fi
+platform_live
 if [ "$regressed" = 1 ]; then verdict regressed; exit 3; fi
 if [ "$status" = 0 ]; then verdict pass; elif [ "$own_red" = 0 ]; then verdict not-run; else verdict red; fi
 exit "$status"

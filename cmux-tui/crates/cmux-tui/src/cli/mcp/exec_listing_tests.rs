@@ -1,7 +1,7 @@
 use super::*;
 
-fn names(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-    pairs.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect()
+fn names(pairs: &[(&str, &str)]) -> Vec<(String, String, Option<String>)> {
+    pairs.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned(), Some("k".to_owned()))).collect()
 }
 
 /// A stored answer reads back whole under its key; another chat's servers, client or mode is
@@ -19,6 +19,9 @@ fn an_answer_reads_back_under_its_own_key() {
     assert_ne!(key, self::key(&names(&[]), false, false));
     assert_ne!(key, self::key(&chat, true, false));
     assert_ne!(key, self::key(&chat, false, true));
+    // Another build of the same server lists other tools: another key.
+    let rebuilt = vec![("cmux-secrets".to_owned(), "secrets".to_owned(), Some("k2".to_owned()))];
+    assert_ne!(key, self::key(&rebuilt, false, false));
     assert!(key.starts_with("exec-"));
 }
 

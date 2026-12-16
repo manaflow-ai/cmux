@@ -13,7 +13,7 @@ for arg in "$@"; do
     --baseline-ref=*) baseline="${arg#--baseline-ref=}" ;;
     --fixed-ref=*) fixed="${arg#--fixed-ref=}" ;;
     --out=*) out="${arg#--out=}" ;;
-    --scenarios=*|--rounds=*|--idle-s=*|--tabs=*|--samples=*) probe_args+=("$arg") ;;
+    --scenarios=*|--rounds=*|--idle-s=*|--tabs=*|--samples=*|--vdisplay=*) probe_args+=("$arg") ;;
     *) echo "windowserver-cost-pair: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
@@ -34,8 +34,10 @@ for arm in baseline fixed; do
   [[ "$arm" != fixed ]] || sha="$fixed"
   mkdir -p "$out/$arm"
   build_status=0
-  app="$(measure_app_at_commit "$sha" "ws887-$arm" "$scratch/$arm-tree" \
-    --config bench --no-global-cli-links --build-only --keep-app "$scratch/$arm.app" \
+  # Keep the DEV name for BenchApp and a single bundle ID component for the browser socket.
+  tag="ws887$arm"
+  app="$(measure_app_at_commit "$sha" "$tag" "$scratch/$arm-tree" \
+    --config bench --no-global-cli-links --build-only --keep-app "$scratch/cmux DEV $tag.app" \
     2> "$out/$arm/build.log")" || build_status=$?
   python3 - "$out/$arm/build-receipt.json" "$sha" "$app" "$build_status" <<'PY'
 import json, pathlib, sys
@@ -50,8 +52,12 @@ PY
     continue
   fi
   echo "WINDOWSERVER-PAIR-BUILT $arm $sha $app"
+  # Keep the controller's silent-step watchdog informed while retaining a per-arm
+  # log.  The probe runs several GUI scenarios and can spend minutes between its
+  # own rows; hiding all of its output behind a redirect made a healthy probe look
+  # hung and caused the paired step to be stopped before it could write a report.
   if ! scripts/measure/windowserver-cost.sh --app="$app" --app-source-sha="$sha" --out="$out/$arm" \
-      ${probe_args[@]+"${probe_args[@]}"} > "$out/$arm/probe.log" 2>&1; then
+      ${probe_args[@]+"${probe_args[@]}"} 2>&1 | tee "$out/$arm/probe.log"; then
     echo "WINDOWSERVER-PAIR-FAIL $arm probe transport; see $out/$arm/probe.log" >&2
     status=1
   fi

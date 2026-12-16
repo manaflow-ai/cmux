@@ -1,26 +1,80 @@
 use super::*;
 
+fn meta(name: &str, harness: &str, title: Option<&str>, source: Option<&str>) -> SessionMeta {
+    serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "019a0000-0000-7000-8000-000000000001", "name": name,
+        "harness": harness, "family": harness, "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 2,
+        "title": title, "titleSource": source,
+    }))
+    .unwrap()
+}
+
 #[test]
-fn a_fork_opens_under_its_parents_title_with_one_fork_mark() {
-    // #50024: forks opened untitled (`title: null`) until their first prompt.
+fn a_fork_keeps_the_name_its_chat_showed() {
+    // Lucas, 2026-11-28: a model change that forks the chat in its tab showed `antigravity-4-fork`, and
+    // other forks "<title> (fork)". A fork shows the chat's own name.
+    let kept = |m: &SessionMeta| fork_title(m);
+    let title = "GitHub Screen Layout";
+    // An opaque or generated name: the chat showed its title.
+    for (name, harness) in [
+        ("antigravity-4", "claude"),
+        ("claude-3", "claude"),
+        ("codex-fork", "codex"),
+        ("optchat-sub-home", "claude"),
+    ] {
+        assert_eq!(
+            kept(&meta(name, harness, Some(title), Some(GENERATED))),
+            (Some(title.to_owned()), Some(KEPT.to_owned())),
+            "{name}"
+        );
+    }
+    // A readable name a person or launcher gave: the chat showed that name.
     assert_eq!(
-        inherited_title(Some("Remember Codeword PELICAN-41")),
-        (Some("Remember Codeword PELICAN-41 (fork)".to_owned()), Some(INHERITED.to_owned()))
+        kept(&meta("session-info-drag-handles", "claude", Some(title), Some(GENERATED)))
+            .0
+            .as_deref(),
+        Some("session-info-drag-handles")
     );
-    // A fork of a fork is not "(fork) (fork)".
+    // A given handle wins over both.
+    let mut given = meta("claude-3", "claude", Some(title), Some(GENERATED));
+    given.handle = Some("Mango".to_owned());
+    assert_eq!(kept(&given).0.as_deref(), Some("Mango"));
+    // A fork of a fork keeps the same name, and an older build's "(fork)" title stays as it showed.
     assert_eq!(
-        inherited_title(Some("Remember Codeword PELICAN-41 (fork)")).0.as_deref(),
-        Some("Remember Codeword PELICAN-41 (fork)")
+        kept(&meta("claude-3-fork", "claude", Some(title), Some(KEPT))).0.as_deref(),
+        Some(title)
     );
-    // An untitled parent, or one only a probe titled, gives the fork nothing to inherit.
+    let old = format!("{title}{FORK_MARK}");
+    assert_eq!(kept(&meta("claude-3-fork", "claude", Some(&old), Some(INHERITED))).0, Some(old));
+    // A chat that shows no name of its own gives the fork none: its first prompt titles it.
     for none in [None, Some(""), Some("  "), Some("Reply with only: OK")] {
-        assert_eq!(inherited_title(none), (None, None), "{none:?}");
+        assert_eq!(kept(&meta("claude-3", "claude", none, Some(PROMPT))), (None, None), "{none:?}");
     }
 }
 
 #[test]
-fn a_forks_first_prompt_refines_its_inherited_title_and_never_replaces_it_alone() {
-    let (mut title, mut source) = inherited_title(Some("Remember Codeword PELICAN-41"));
+fn a_kept_title_survives_the_forks_first_prompt_and_its_harness() {
+    let (mut title, mut source) = (Some("GitHub Screen Layout".to_owned()), Some(KEPT.to_owned()));
+    let mut prompt = None;
+    fallback_title_fields(
+        &mut title,
+        &mut source,
+        &mut prompt,
+        "Switch to the other model and go on.",
+    );
+    assert_eq!(title.as_deref(), Some("GitHub Screen Layout"));
+    assert_eq!(source.as_deref(), Some(KEPT));
+    assert_eq!(prompt, None, "no title request is queued");
+    assert!(!takes_harness_title(Some(KEPT)));
+    // A rename by hand still replaces it.
+    assert!(renamed_source(&mut source));
+    assert_eq!(source.as_deref(), Some(NAMED));
+}
+
+#[test]
+fn an_older_forks_first_prompt_refines_its_inherited_title_and_never_replaces_it_alone() {
+    let (mut title, mut source) =
+        (Some("Remember Codeword PELICAN-41 (fork)".to_owned()), Some(INHERITED.to_owned()));
     let mut prompt = None;
     // A probe changes nothing.
     fallback_title_fields(&mut title, &mut source, &mut prompt, "Reply with only: OK");
@@ -53,14 +107,14 @@ fn a_forks_refined_title_keeps_the_mark_when_it_only_repeats_the_parent() {
 #[test]
 fn a_forks_title_is_not_its_harnesss_until_it_settles() {
     // #50098: a harness title from the fork's first prompt (acpmux's banner) does not win.
-    for held in [INHERITED, FORK_PROMPT, FORK_ASKED] {
+    for held in [KEPT, INHERITED, FORK_PROMPT, FORK_ASKED] {
         assert!(!takes_harness_title(Some(held)), "{held}");
     }
     for open in [None, Some(PROMPT), Some(ASKED), Some(GENERATED), Some(NAMED), Some(HARNESS)] {
         assert!(takes_harness_title(open), "{open:?}");
     }
     // A rename of a fork is final.
-    for unsettled in [INHERITED, FORK_PROMPT, FORK_ASKED] {
+    for unsettled in [KEPT, INHERITED, FORK_PROMPT, FORK_ASKED] {
         let mut source = Some(unsettled.to_owned());
         assert!(renamed_source(&mut source));
         assert_eq!(source.as_deref(), Some(NAMED));
@@ -95,11 +149,59 @@ fn a_rename_after_an_empty_title_request_stops_title_requests() {
 #[test]
 fn a_retried_title_reads_the_latest_prompt() {
     assert!(
-        request("Reply with only: OK", "", true).contains("first message:\nReply with only: OK")
+        request("Reply with only: OK", "", true)
+            .contains("first message:\n<message>\nReply with only: OK\n</message>")
     );
     assert!(
         request("Fix the sidebar spinner", "", false)
-            .contains("latest message:\nFix the sidebar spinner")
+            .contains("latest message:\n<message>\nFix the sidebar spinner\n</message>")
+    );
+}
+
+#[test]
+fn the_request_tells_the_model_not_to_do_the_chats_task() {
+    // 2026-12-10: the title model started a PR review instead of naming the chat.
+    let req = request("review this PR and tell me the issues", "", true);
+    assert!(req.contains("do not answer it or do its task, only name it"), "{req}");
+    assert!(req.contains("<message>\nreview this PR and tell me the issues\n</message>"), "{req}");
+    let fork = fork_request("PR Review (fork)", "now fix them");
+    assert!(fork.contains("<message>\nnow fix them\n</message>"), "{fork}");
+}
+
+#[test]
+fn markup_or_code_in_the_answer_is_no_title() {
+    // 2026-12-10: a chat was titled "<invoke:Bash>", the first line of a tool call the
+    // model wrote as text. No title keeps the chat's first-prompt title.
+    for answer in [
+        "<invoke:Bash>\n<parameter name=\"command\">gh pr view 72491</parameter>",
+        "<function_calls>\n<invoke name=\"Bash\">",
+        "`<invoke:Bash>`",
+        "\n```bash\ngh pr view 72491\n```",
+    ] {
+        assert_eq!(clean(answer), None, "{answer:?}");
+    }
+}
+
+#[test]
+fn a_title_label_is_not_part_of_the_title() {
+    // 2026-12-10: a chat was titled "Chat title: Chat name shows broken".
+    for answer in [
+        "Title: Chat name shows broken",
+        "Chat title: Chat name shows broken",
+        "**Suggested title:** Chat name shows broken",
+        "\"Chat name shows broken.\"",
+    ] {
+        assert_eq!(clean(answer).as_deref(), Some("Chat name shows broken"), "{answer:?}");
+    }
+    // A colon in the title itself stays.
+    assert_eq!(
+        clean("Settings: Cloud billing fix").as_deref(),
+        Some("Settings: Cloud billing fix")
+    );
+    assert_eq!(clean("Fix the chat title: labels").as_deref(), Some("Fix the chat title: labels"));
+    assert_eq!(
+        clean("Window title: wrong after rename").as_deref(),
+        Some("Window title: wrong after rename")
     );
 }
 
@@ -256,4 +358,28 @@ fn an_untagged_heading_or_a_mere_mention_still_titles() {
         "fix [session-restrictions] parsing"
     );
     assert_eq!(prompt_gist("## Ship it [wip]\n\nnow").line, "## Ship it [wip]");
+}
+
+#[test]
+fn a_plain_fork_shows_a_name_no_open_chat_shows() {
+    let t = |s: &str| Some(s.to_owned());
+    let taken = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(distinct_fork_title(t("Dictator"), &taken(&["Dictator"])), t("Dictator (fork)"));
+    assert_eq!(
+        distinct_fork_title(t("Dictator"), &taken(&["Dictator", "Dictator (fork)"])),
+        t("Dictator (fork 2)")
+    );
+    // A fork of a fork is not "(fork) (fork)".
+    assert_eq!(
+        distinct_fork_title(t("Dictator (fork)"), &taken(&["Dictator", "Dictator (fork)"])),
+        t("Dictator (fork 2)")
+    );
+    assert_eq!(
+        distinct_fork_title(
+            t("Dictator (fork 2)"),
+            &taken(&["Dictator (fork)", "Dictator (fork 2)"])
+        ),
+        t("Dictator (fork 3)")
+    );
+    assert_eq!(distinct_fork_title(None, &[]), None);
 }

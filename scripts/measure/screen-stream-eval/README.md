@@ -23,8 +23,9 @@ these are path diagnostics, not a matched wire-bandwidth comparison with another
 
 `.github/workflows/screen-stream-eval.yml` runs it every day at the feat-cmux-next tip, started by
 main's `screen-stream-eval-dispatch.yml` (scheduled workflows run only from the default branch), with
-the targets `rd,webrtc,iphone-sim` (`iphone-sim` last: it builds the app, and a target that fails or
-is cut short leaves the earlier ones' results in `results.json`). It uploads `results.json`, `summary.md`, and `probe.json` (schema `cmux.screen-share-fast/1`) that the
+the targets `rd,webrtc`, and a second daily run with `targets=iphone-sim` (a run naming `iphone-sim`
+with other targets runs it last: it builds the app, and a target that fails or is cut short leaves the
+earlier ones' results in `results.json`). It uploads `results.json`, `summary.md`, and `probe.json` (schema `cmux.screen-share-fast/1`) that the
 screen-share-fast goal reads. The summary shows each number's change against the last daily
 run (the last successful one that dispatcher started).
 
@@ -90,7 +91,7 @@ form on the host Mac. The verbs are:
 | `build` | builds its host and viewer into `EVAL_BIN` |
 | `caps` (optional) | prints `window-only` for a target with no input path to time (`cu-png`, `rd-window`): the harness then skips its latency stage and judges it on its window rows alone. `latency-only` (`iphone-sim`) is the reverse: the latency stage, and no window or OCR repeats. A target without the verb runs both stages. `owes-ocr`, `owes-skips` and `owes-budget-bpp` lines name the numbers every run of it owes (`rd`: OCR error and encoder skips, plus budget bits per pixel with the ladder on, `rd-ladder`; `apple-*`: OCR error). A requested target that did not bring one (its scene did not start, its OCR calibration did not hold, a repeat lacks the number) makes the run exit 6, and its last line names the target and the field (`eval.py owed`); results.json is still written |
 | `host-start`, `host-stop` | starts its host on this Mac's main display at its defaults, and returns once the host is ready; stops it |
-| `latency-view INPUT SAMPLES RAW`, `latency-report INPUT RAW OUT` | INPUT `key` or `pointer`: SAMPLES inputs on the marker through its viewer; OUT gets `{"g2g_ms": {"n", "p50", "p95", ...}, "lost", "split": {"input_to_capture_ms", "encode_ms", "transport_ms", "decode_ms", "method"}}` (transport: what is left between encode and decode, by each target's own method; not comparable across targets). rd's split also has `input_to_capture_parts`: `{"render_ms", "sck_ms", "to_arrived_ms", "pickup_ms", "gate_ms", "arrived_to_release_ms", "encode_ms", "sck_all_frames_ms", "draw_ms", "commit_to_vsync_ms"}`, each `{"n", "p50", "p95"}`, from the host's per-frame timing log, plus `frame_before_commit` (a count) and `refresh_hz`. `draw_ms` and `commit_to_vsync_ms` come from the marker's `commit COUNTER T_US` lines (it logs them with `--verbose`). `sck_ms`, `sck_all_frames_ms` and `commit_to_vsync_ms` are signed: ScreenCaptureKit's display time is the vsync the frame is shown at, usually after the callback |
+| `latency-view INPUT SAMPLES RAW`, `latency-report INPUT RAW OUT` | INPUT `key` or `pointer`: SAMPLES inputs on the marker through its viewer; OUT gets `{"g2g_ms": {"n", "p50", "p95", ...}, "lost", "split": {"input_to_capture_ms", "encode_ms", "transport_ms", "decode_ms", "method"}}` (transport: what is left between encode and decode, by each target's own method; not comparable across targets). rd's split also has `input_to_capture_parts`: `{"render_ms", "sck_ms", "to_arrived_ms", "pickup_ms", "gate_ms", "arrived_to_release_ms", "encode_ms", "sck_all_frames_ms", "draw_ms", "commit_to_vsync_ms"}`, each `{"n", "p50", "p95"}`, from the host's per-frame timing log, plus `frame_before_commit` (a count), `refresh_hz` and `mode_hz` (the marker's `refresh-hz MAX mode-hz MODE` line; the gate's Screen row reads "render @ MODE Hz"). `draw_ms` and `commit_to_vsync_ms` come from the marker's `commit COUNTER T_US` lines (it logs them with `--verbose`). `sck_ms`, `sck_all_frames_ms` and `commit_to_vsync_ms` are signed: ScreenCaptureKit's display time is the vsync the frame is shown at, usually after the callback |
 | `window-view SECONDS FRAME GO RAW`, `window-report RAW OUT` | a viewer that sends nothing for SECONDS. It creates GO once its first frame shows, which starts the scene's timeline (the scene then holds its last screen until the harness stops it). FRAME gets the last decoded frame (PNG or PPM), and OUT gets `{"series": [{"unix_ms", "bytes", "frames", "decode_ms", "encode_ms"}], "extra"}`, one row a second, each row stamped at the end of its second |
 
 Today's targets:
@@ -191,7 +192,7 @@ Today's targets:
   connections ([Apple's macOS 26 guide](https://support.apple.com/en-us/guide/mac-help/mh14066/26/mac/26)).
   Select Standard during connection setup on the dedicated viewer. Apple
   targets require a second Mac and explicit `targets=`; the daily loopback
-  targets remain `rd,webrtc,iphone-sim`.
+  targets remain `rd,webrtc` and `iphone-sim`.
   Each view launches its own Screen Sharing.app instance (`open -g -n`, never
   activated), binds its pid and window, quits only that pid when the view ends
   (success, failure or signal), and a watchdog ends a view that hangs; a
@@ -585,10 +586,19 @@ since the grant is keyed to that exact binary) and runs the whole eval again ins
 `open`. Every child of the app, the hosts included, then has its grants.
 
 The one manual step per mini: grant Screen Recording and Accessibility to
-CmuxScreenEvalLauncher in System Settings > Privacy & Security. The first run lists it there
-(`launcher --request`). Until then the run writes `run.blocked`, naming the app, and exits 3.
+CmuxScreenEvalLauncher in System Settings > Privacy & Security. A run a person watches lists it there
+(`launcher --request`, which asks macOS for both). A run nobody watches (a fleet step or CI job, by
+`unattended_capture.py`'s rule; `CMUX_CAPTURE_ATTENDED=1` says a person is there) only reads the grants
+(`launcher --status`): an ask on a screen nobody answers stays up for days. Until the grant is made the run
+writes `run.blocked`, naming the app (`UNVERIFIED: ... not asked` when nobody watches), and exits 3. A gate
+that cannot be read (no `unattended_capture.py`, no `python3`) counts as nobody watching: only the gate's own
+answer asks.
 macOS 15 and later may ask again, after some weeks, to keep allowing screen capture. A run blocked
-again on a mini that ran before is that prompt waiting at its console.
+again on a mini that ran before is that prompt waiting at its console. That confirmation ("... is requesting to
+bypass the system private window picker") is not a grant ask, and `--status` does not stop it: the launcher's own
+capture raises it on a Mac without the MDM `forceBypassScreenCaptureAlert` restriction, and an unattended run
+there can leave it up. The eval still measures there, since capturing is its job; only that MDM key, or a person
+answering it at the console, keeps it away.
 
 On a dedicated fleet Mac the step can skip that console visit: `seed-grants=1`, inside a fleet console
 step only (`CMUX_CI_CONSOLE_SESSION=1` with `CMUX_CI_STEP_KEY`, after `person_guard.py` has refused a
@@ -602,3 +612,9 @@ the path check only guards against a wrong path, since that user can edit its ow
 That matches the boundary a measure mini already has: a dedicated console user with no personal
 data or secrets on screen, running only reviewed feat-cmux-next measurement steps, which run their
 own checkout's code. Do not install the launcher on a Mac where that is not true.
+
+**Another measure step under the same grants.** `granted-step=NAME granted-args=FILE` runs
+`scripts/measure/NAME.sh --granted FILE` in place of the targets, after the same grant check and, where the
+step's processes hold no grants, inside the launcher. It is for a measure step whose own tool captures
+windows and posts keys; NAME comes from the list in `screen-stream-eval.sh` (today
+`claude-code-key-latency`), never a path, and the trust line above is unchanged.

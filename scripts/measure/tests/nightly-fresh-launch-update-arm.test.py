@@ -80,6 +80,10 @@ class UpdateArm(unittest.TestCase):
         row = self.run_round("update")[0]
         self.assertEqual(row["before"]["main_start_at"], 0.3)
         self.assertEqual(row["before"]["chromium_exit"], 0)
+        # The last exec after the clone link is gone (#66760): the copy has no main executable here, so the wait reads
+        # no link and the step still runs and reports, instead of FileNotFoundError ending the round.
+        self.assertTrue(row["before"]["clone_link_gone"])
+        self.assertEqual(row["before"]["last_exit"], 0)
         self.assertEqual(row["rendered_at"], 3.0)
         self.assertIsNone(row["exit"])
 

@@ -61,6 +61,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/vms/{vmId}/idle-timeout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set an existing VM's idle timeout
+         * @description Set an existing VM's idle timeout. Requires the vm:write scope. Sets the provider idle timeout of a VM that already exists, under the same rules as a create's idleTimeoutSeconds (dev/test tenants 1 to 300; -1 is never). Never starts, wakes or pauses the VM: a running VM keeps running until it has had no network traffic for that long. Retrying is safe; 503 can mean the change applied but was not confirmed. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.
+         */
+        post: operations["vms.setVmIdleTimeout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/vms/{vmId}/resize": {
         parameters: {
             query?: never;
@@ -685,6 +705,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/imports/classic-vm-snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List classic VM imports, newest first, rolled-back ones included
+         * @description List classic VM imports, newest first, rolled-back ones included. Requires the import:classic scope. Service keys with the import:classic scope only (sessions and API keys never hold it); X-Cmux-Team-Id names the tenant, and the key's teams and labels apply. For dry runs and status. Never contacts the provider.
+         */
+        get: operations["classicImports.listClassicVmSnapshotImports"];
+        put?: never;
+        /**
+         * Import a classic VM as a snapshot
+         * @description Import a classic VM as a snapshot. Requires the import:classic scope. Service keys with the import:classic scope only (sessions and API keys never hold it); X-Cmux-Team-Id names the tenant, and the key's teams and labels apply. Snapshots the classic VM's provider VM and registers the snapshot under tenant_id, labelled classic.vm_id and classic.migration_id (plus the key's labels). Idempotent: the same (tenant_id, classic_vm_id, migration_id) answers the existing import with state ready and never snapshots twice; an Idempotency-Key reused with a different request is 409. 404 with code import.upstream_vm_not_found: this service's provider account has no such VM (a classic VM in a different provider account shows up this way). The classic VM itself is never changed.
+         */
+        post: operations["classicImports.importClassicVmSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/imports/classic-vm-snapshots/{snapshotId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Roll back a classic VM import
+         * @description Roll back a classic VM import. Requires the import:classic scope. Service keys with the import:classic scope only (sessions and API keys never hold it); X-Cmux-Team-Id names the tenant, and the key's teams and labels apply. Deletes the provider snapshot and marks the snapshot deleted, only when it carries classic.migration_id (a snapshot not made by an import is 409 and is never deleted here). Deleting an already rolled-back import succeeds. VMs already created from it keep running.
+         */
+        delete: operations["classicImports.rollbackClassicVmSnapshotImport"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/vms/{vmId}/terminal": {
         parameters: {
             query?: never;
@@ -804,7 +868,7 @@ export interface paths {
         put?: never;
         /**
          * Issue an agent key
-         * @description Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes.
+         * @description Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes; a VM a client still holds a live client session for is kept up to 24 hours longer, then deleted.
          */
         post: operations["agents.createAgentKey"];
         delete?: never;
@@ -825,7 +889,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke an agent key and delete its VMs
-         * @description Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.
+         * @description Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). A VM a client still holds a live client session for is kept up to 24 hours, then deleted; revoke that session to free it sooner. Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.
          */
         delete: operations["agents.revokeAgentKey"];
         options?: never;
@@ -1530,13 +1594,27 @@ export interface components {
             creationKey?: components["schemas"]["VmCreationKey"];
             /** @description a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
             pendingSnapshotId?: string;
+            /** @description Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried. */
+            retryAfterMs?: components["schemas"]["NonNegativeInt"];
+            /** @description With retryAfterMs: how many creates are ahead of this one in that queue. */
+            queueAhead?: components["schemas"]["NonNegativeInt"];
             /** @enum {string} */
             _tag: "ServiceUnavailable";
         };
         /** @description Server-issued recovery handle; use as Idempotency-Key. Not an authentication credential. */
         VmCreationKey: string;
+        /**
+         * int
+         * @description an integer
+         */
+        NonNegativeInt: number;
         NotFound: {
             message: string;
+            /**
+             * @description import.upstream_vm_not_found: the provider account this service uses has no such VM (a classic VM in a different provider account shows up this way).
+             * @enum {string}
+             */
+            code?: "import.upstream_vm_not_found";
             creationKey?: components["schemas"]["VmCreationKey"];
             /** @description a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
             pendingSnapshotId?: string;
@@ -1565,6 +1643,26 @@ export interface components {
             state: "paused" | "stopped";
             /** @enum {boolean} */
             retired: true;
+        };
+        SetIdleTimeoutRequest: {
+            /**
+             * between(-1, 604800)
+             * @description Seconds without network activity before the VM pauses itself (memory kept; start or resume continues it). Only network traffic to or from the VM counts as activity: CPU work and disk I/O alone do not keep it awake. A long job without traffic needs -1 or a larger value. -1 never pauses for idleness. Dev/test tenants: 1 to 300, default 300. Other tenants: default -1 (the cmux app pauses product machines itself).
+             */
+            idleTimeoutSeconds: components["schemas"]["Int"];
+        };
+        VmIdleTimeout: {
+            /** @description a string matching the pattern ^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
+            id: string;
+            idleTimeoutSeconds: components["schemas"]["Int"];
+        };
+        BadRequest: {
+            message: string;
+            creationKey?: components["schemas"]["VmCreationKey"];
+            /** @description a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
+            pendingSnapshotId?: string;
+            /** @enum {string} */
+            _tag: "BadRequest";
         };
         /** @description Grow an existing VM to at least the requested resources. Omitted axes stay unchanged; already larger axes are kept. Disk growth requires a running VM. */
         ResizeVmRequest: {
@@ -1606,6 +1704,8 @@ export interface components {
             maxRunSeconds: number | null;
             /** @description Deletes the VM once it has gone this long without running; each start resets the clock. Null: never. */
             autoDeleteSeconds: number | null;
+            /** @description Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never. */
+            ttlSeconds: number | null;
             createdAt: string;
             updatedAt: string;
             /**
@@ -1621,14 +1721,6 @@ export interface components {
             vcpus: number;
             memoryMib: number;
             diskMib: number;
-        };
-        BadRequest: {
-            message: string;
-            creationKey?: components["schemas"]["VmCreationKey"];
-            /** @description a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
-            pendingSnapshotId?: string;
-            /** @enum {string} */
-            _tag: "BadRequest";
         };
         Conflict: {
             message: string;
@@ -1699,7 +1791,12 @@ export interface components {
              * @description Delete the VM once it has gone this many seconds without running; each start resets the clock, and a running VM is never deleted for this. 0 deletes it as soon as it stops. -1 or omitted: never.
              */
             autoDeleteSeconds?: components["schemas"]["Int"];
-            labels?: components["schemas"]["Labels"];
+            /**
+             * between(-1, 31536000)
+             * @description Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.
+             */
+            ttlSeconds?: components["schemas"]["Int"];
+            labels?: components["schemas"]["WritableLabels"];
             /** @description Create the VM on this mesh's private network, so it is on the network from its first boot. Needs the mesh:write scope and a mesh of the caller's team (404 otherwise). The VM is reachable only after PUT /v1/meshes/{meshId}/vms/{vmId}, which applies the mesh's access rules; that call is still required, and is faster for a VM created this way. Omit to create the VM on no network. */
             meshId?: string;
         };
@@ -1776,6 +1873,9 @@ export interface components {
              */
             diskMib?: components["schemas"]["Int"];
         };
+        WritableLabels: {
+            [key: string]: string;
+        };
         CreatedVm: {
             /** @description a string matching the pattern ^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
             id: string;
@@ -1794,6 +1894,8 @@ export interface components {
             maxRunSeconds: number | null;
             /** @description Deletes the VM once it has gone this long without running; each start resets the clock. Null: never. */
             autoDeleteSeconds: number | null;
+            /** @description Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never. */
+            ttlSeconds: number | null;
             createdAt: string;
             updatedAt: string;
             /**
@@ -1859,9 +1961,12 @@ export interface components {
              * @description Delete the VM once it has gone this many seconds without running; each start resets the clock, and a running VM is never deleted for this. 0 deletes it as soon as it stops. -1 or omitted: never.
              */
             autoDeleteSeconds?: components["schemas"]["Int"];
-            labels?: {
-                [key: string]: string;
-            };
+            /**
+             * between(-1, 31536000)
+             * @description Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.
+             */
+            ttlSeconds?: components["schemas"]["Int"];
+            labels?: components["schemas"]["Labels"];
         };
         /** @description The fork's snapshot was taken but the VM allocation could not be confirmed. The snapshot stays in the caller's tenant. Inspect or retry with the original Idempotency-Key or returned creationKey; an unknown allocation may already exist. */
         ForkIncomplete: {
@@ -2095,7 +2200,7 @@ export interface components {
              * @description a string at most 100 character(s) long
              */
             displayName?: string;
-            labels?: components["schemas"]["SnapshotLabels"];
+            labels?: components["schemas"]["WritableSnapshotLabels"];
             /**
              * between(60, 31536000)
              * @description a number between 60 and 31536000
@@ -2106,6 +2211,9 @@ export interface components {
              * @description a number between 60 and 31536000
              */
             autoDeleteSeconds?: components["schemas"]["Int"];
+        };
+        WritableSnapshotLabels: {
+            [key: string]: string;
         };
         /** @description A VM's memory and disk, captured. A VM booted from a snapshot resumes from the captured memory. On the cmux VM image, cmux-host sees the new instance id on the first boot of a restore or fork and, before any role starts, reseeds the kernel RNG, writes a new machine id and SSH host key (the inherited RSA, ECDSA and DSA host keys are removed), makes new per-machine install and WireGuard keys, and drops remote session state; the one-time bind token is spent and removed. The hostname and the clock are not changed. On any other image none of this runs: assume every VM booted from one snapshot starts with identical RNG state, machine id, host keys and hostname, and reseed, regenerate and resync them in the guest when that matters. */
         Snapshot: {
@@ -2127,6 +2235,49 @@ export interface components {
             message: string;
             /** @enum {string} */
             _tag: "InvalidRequest";
+        };
+        ClassicVmImportRequest: {
+            /**
+             * maxLength(128)
+             * @description The NEXT VM API tenant to import into. Must equal X-Cmux-Team-Id.
+             */
+            tenant_id: string;
+            /**
+             * maxLength(128)
+             * @description The Stack user id that owns the copy; it becomes the snapshot's creator (user:<id>).
+             */
+            created_by: string;
+            /** @description The classic VM's id (cloud_vms.id). Stored as label classic.vm_id. */
+            classic_vm_id: string;
+            /** @description The classic VM's provider VM id (cloud_vms.provider_vm_id). */
+            upstream_vm_id: string;
+            /** @description The migration run. Stored as label classic.migration_id. */
+            migration_id: string;
+        };
+        /** @description A classic VM copied into a NEXT tenant as a snapshot. */
+        ClassicVmImport: {
+            /** @description a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
+            id: string;
+            /** @description The provider snapshot id, for the migration ledger. Returned to the importing service only. */
+            upstream_snapshot_id: string;
+            /**
+             * @description created: this request took and registered the snapshot. ready: an earlier import answered (nothing was snapshotted). deleted: rolled back.
+             * @enum {string}
+             */
+            state: "created" | "ready" | "deleted";
+            /**
+             * maxLength(128)
+             * @description a string matching the pattern ^[A-Za-z0-9_-]+$
+             */
+            tenant_id: string;
+            classic_vm_id: string;
+            migration_id: string;
+            /** @description The creator reference, user:<Stack user id>. */
+            created_by: string;
+            created_at: string;
+        };
+        ClassicVmImportList: {
+            items: components["schemas"]["ClassicVmImport"][];
         };
         /**
          * @description a string to be decoded into a boolean
@@ -2166,7 +2317,7 @@ export interface components {
              * maxItems(32)
              * @description an array of at most 32 item(s)
              */
-            scopes: ("vm:read" | "vm:write" | "vm:network" | "vm:exec" | "vm:files" | "vm:terminal" | "snapshot:*" | "snapshot:read" | "snapshot:write" | "domain:*" | "deploy:*" | "git:*" | "mesh:read" | "mesh:write" | "mesh:join" | "acl:read" | "acl:write" | "admin")[];
+            scopes: ("vm:read" | "vm:write" | "vm:network" | "vm:exec" | "vm:files" | "vm:terminal" | "snapshot:*" | "snapshot:read" | "snapshot:write" | "domain:*" | "deploy:*" | "git:*" | "mesh:read" | "mesh:write" | "mesh:join" | "acl:read" | "acl:write" | "admin" | "import:classic")[];
             /**
              * maxItems(100)
              * @description an array of at most 100 item(s)
@@ -2210,7 +2361,7 @@ export interface components {
              * maxItems(3)
              * @description an array of at most 3 item(s)
              */
-            scopes?: ("vm:read" | "vm:write" | "vm:network" | "vm:exec" | "vm:files" | "vm:terminal" | "snapshot:*" | "snapshot:read" | "snapshot:write" | "domain:*" | "deploy:*" | "git:*" | "mesh:read" | "mesh:write" | "mesh:join" | "acl:read" | "acl:write" | "admin")[];
+            scopes?: ("vm:read" | "vm:write" | "vm:network" | "vm:exec" | "vm:files" | "vm:terminal" | "snapshot:*" | "snapshot:read" | "snapshot:write" | "domain:*" | "deploy:*" | "git:*" | "mesh:read" | "mesh:write" | "mesh:join" | "acl:read" | "acl:write" | "admin" | "import:classic")[];
             /**
              * between(60, 86400)
              * @description a number between 60 and 86400
@@ -2860,6 +3011,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HttpApiDecodeError"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Forbidden"];
+                };
+            };
+            /** @description NotFound */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description QuotaExceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaExceeded"];
+                };
+            };
+            /** @description ServiceUnavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "vms.setVmIdleTimeout": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description a string at most 128 character(s) long */
+                "x-cmux-team-id"?: string;
+            };
+            path: {
+                vmId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetIdleTimeoutRequest"];
+            };
+        };
+        responses: {
+            /** @description VmIdleTimeout */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VmIdleTimeout"];
+                };
+            };
+            /** @description The request did not match the expected schema */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpApiDecodeError"] | components["schemas"]["BadRequest"];
                 };
             };
             /** @description Unauthorized */
@@ -5953,6 +6187,261 @@ export interface operations {
         };
     };
     "snapshots.deleteSnapshot": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description a string at most 128 character(s) long */
+                "x-cmux-team-id"?: string;
+            };
+            path: {
+                snapshotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request did not match the expected schema */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpApiDecodeError"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Forbidden"];
+                };
+            };
+            /** @description NotFound */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conflict"];
+                };
+            };
+            /** @description QuotaExceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaExceeded"];
+                };
+            };
+            /** @description ServiceUnavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "classicImports.listClassicVmSnapshotImports": {
+        parameters: {
+            query: {
+                /** @description a string matching the pattern ^[A-Za-z0-9_-]+$ */
+                tenant_id: string;
+                /** @description a string matching the pattern ^[A-Za-z0-9._:/@-]{1,63}$ */
+                classic_vm_id?: string;
+                /** @description a string matching the pattern ^[A-Za-z0-9._:/@-]{1,63}$ */
+                migration_id?: string;
+                /** @description a string to be decoded into a number */
+                limit?: string;
+            };
+            header?: {
+                /** @description a string at most 128 character(s) long */
+                "x-cmux-team-id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ClassicVmImportList */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassicVmImportList"];
+                };
+            };
+            /** @description The request did not match the expected schema */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpApiDecodeError"] | components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Forbidden"];
+                };
+            };
+            /** @description QuotaExceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaExceeded"];
+                };
+            };
+            /** @description ServiceUnavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "classicImports.importClassicVmSnapshot": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description a string at most 128 character(s) long */
+                "x-cmux-team-id"?: string;
+                /** @description a string at most 255 character(s) long */
+                "idempotency-key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClassicVmImportRequest"];
+            };
+        };
+        responses: {
+            /** @description A classic VM copied into a NEXT tenant as a snapshot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassicVmImport"];
+                };
+            };
+            /** @description The request did not match the expected schema */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpApiDecodeError"] | components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Forbidden"];
+                };
+            };
+            /** @description NotFound */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conflict"];
+                };
+            };
+            /** @description QuotaExceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaExceeded"];
+                };
+            };
+            /** @description ServiceUnavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "classicImports.rollbackClassicVmSnapshotImport": {
         parameters: {
             query?: never;
             header?: {

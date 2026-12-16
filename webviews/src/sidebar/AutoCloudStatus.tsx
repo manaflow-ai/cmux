@@ -13,6 +13,7 @@ import { Popover as UiPopover } from "../ui/Popover";
 import { Switch } from "../ui/Switch";
 import { Toggle, ToggleGroup } from "../ui/Toggle";
 import { Tooltip } from "../ui/Tooltip";
+import { useLasting } from "../ui/lasting";
 import "./AutoCloudStatus.css";
 import fixtures from "./autocloudStatus.fixtures.json";
 import { AUTO_CLOUD_MATRIX_DESIGNS, AUTO_CLOUD_MATRIX_STATES } from "./autocloudStatusMatrix";
@@ -164,6 +165,10 @@ function Popover({
   onClose: () => void;
 }) {
   const s = f.status;
+  // Keep the gallery's offline copy behind the shared quiet-connection bound. The state remains
+  // visible for the design reference, while the marker records the same transition the shipped
+  // sidebar will use when this fixture becomes live data.
+  const offlineLasting = useLasting(s.sync.state === "offline");
   const text = label(f);
   const cloudLine =
     s.cloud === "off"
@@ -204,7 +209,9 @@ function Popover({
           <dt>Cloud</dt>
           <dd>{cloudLine}</dd>
           <dt>Sync</dt>
-          <dd data-tone={f.expect.tone}>{syncLine}</dd>
+          <dd data-tone={f.expect.tone} data-connection-lasting={offlineLasting || undefined}>
+            {syncLine}
+          </dd>
         </dl>
       )}
       {enabled && (

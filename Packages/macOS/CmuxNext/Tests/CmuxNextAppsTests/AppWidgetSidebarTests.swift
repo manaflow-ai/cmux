@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDaemon
+import CmuxNextTestSupport
 import CmuxNextWakeups
 import CmuxNextWakeupsTestSupport
 @testable import CmuxNextApps
@@ -9,7 +10,7 @@ import Testing
 /// per row, medium the full width), each tile mounts `cmux.widget/1` with `{place, size, instance}`,
 /// edits go out as the person's `apps.widgets.layout.edit`, the layout is read again on
 /// `apps-widgets-changed`, and a widget whose render throws keeps its last scene, marked stale.
-@MainActor @Suite(.serialized) struct AppWidgetSidebarTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct AppWidgetSidebarTests {
     final class Transport: AppsTransport {
         var availability: AppsAvailability = .available(epoch: 1)
         var onEvent: ((AppsTransportEvent) -> Void)?
@@ -226,7 +227,7 @@ import Testing
         tile.removeFromSuperview()
     }
 
-    /// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up". A widget whose render fails
+    /// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet". A widget whose render fails
     /// and retries said "Retrying" at once; now the line waits the shared bound and a quick recovery never draws it.
     @Test func theRetryingLineWaitsTheSharedBoundAndARecoveryInsideItSaysNothing() async throws {
         let (transport, client, area) = await Self.started(layout: [Self.tile("w1", "small")])

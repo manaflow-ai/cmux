@@ -4,7 +4,7 @@ import Testing
 /// Install When Idle, the `idle` choice of `updates.automatic` (Leo 2026-11-19: "like update when idle"), and
 /// `updates.installWhenIdleMinutes`: an opt-in that installs a downloaded update once cmux has been idle 15
 /// minutes. Only the person sets them. The minutes live in cmux-next.json only (Leo 2026-11-22: "maybe too
-/// many settings and bullshit that can be consolidated").
+/// many settings and nonsense that can be consolidated").
 struct UpdatesInstallWhenIdleSettingTests {
     private static func parse(_ updates: [String: JSONValue]) -> CmuxConfigSnapshot {
         CmuxConfigSnapshot.parse(.object(["updates": .object(updates)]), validDensities: [], validMetrics: [])

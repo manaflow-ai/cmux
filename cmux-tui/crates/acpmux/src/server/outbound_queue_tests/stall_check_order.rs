@@ -77,7 +77,16 @@ async fn records_ahead_of_the_answer(in_order: Option<bool>) -> usize {
     if let Some(flag) = in_order {
         params["inOrder"] = json!(flag);
     }
+    let queued = conn.out.gauge().lines;
     tx.send(Message::request(1, method::MUX_EVENTS, params).to_line()).await.unwrap();
+    // Read only once the answer is queued. Reading at once raced the handler: the page drained
+    // all 400 records (a few ms) before the answer was made, whatever lane it took, so the test
+    // could not tell the lanes apart (red since #56019 on a fast Linux runner).
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while conn.out.gauge().lines <= queued {
+        assert!(tokio::time::Instant::now() < deadline, "the events read was never answered");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
 
     let mut ahead = 0;
     loop {
@@ -105,7 +114,7 @@ async fn a_stall_check_asked_in_order_is_answered_after_the_records_queued_befor
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_events_read_not_asked_in_order_still_goes_ahead_of_bulk() {
-    // The tool-call speedup of #55680 stays: the answer passes most of what was queued.
+    // The tool-call speedup of #55680 stays: once made, the answer passes most of what was queued.
     let ahead = records_ahead_of_the_answer(None).await;
     assert!(ahead < QUEUED, "an events read waited behind all {QUEUED} queued records");
     let ahead = records_ahead_of_the_answer(Some(false)).await;

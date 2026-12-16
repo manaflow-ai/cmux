@@ -9,9 +9,13 @@
 //!   choices. One being moved, or one that moved away already, never moves.
 //! - A folder in a git checkout on a branch becomes a fresh worktree of the same branch on the
 //!   target (`Folder::Worktree`), its subfolder kept. The branch is pushed first, so the target
-//!   checks out what this machine has. A detached HEAD is refused; so are uncommitted changes, unless `--carry-changes` (they go with the chat,
-//!   `session_move_carry.rs`) or `--leave-dirty` (they then stay on this machine and the move's
-//!   record says so). `leave_dirty` below is either: the folder may be dirty.
+//!   checks out what this machine has. A detached HEAD (including a snapshot checkout a previous
+//!   move created from a shared default branch) moves as a detached snapshot (`snapshot: true`
+//!   when an owner/name `origin` exists, or `Folder::Bundle` without one), so round-trip moves
+//!   back and forth never require creating throwaway branches. Uncommitted changes are refused
+//!   unless `--carry-changes` (they go with the chat, `session_move_carry.rs`) or `--leave-dirty`
+//!   (they then stay on this machine and the move's record says so). `leave_dirty` below is
+//!   either: the folder may be dirty.
 //! - A checkout with no `origin`, or one whose `origin` is not an owner/name remote (a local
 //!   path, a `file://` URL, a nested group the target cannot clone by name), has nowhere to push
 //!   a branch the target can fetch (and a move never adds a remote to it): its branches and tags go as a `git bundle` and become a fresh repository at the same path
@@ -184,15 +188,15 @@ pub(crate) fn plan_folder(
         let subdir = under(cwd, &c.top).ok_or_else(|| {
             format!("{} is not inside its checkout {}", cwd.display(), c.top.display())
         })?;
-        let Some(branch) = c.branch.as_deref() else {
-            return Err(format!(
-                "{} is on a detached HEAD: check out a branch first",
-                c.top.display()
-            ));
+        let branch = match c.branch.as_deref() {
+            Some(branch) => {
+                if !plain_branch(branch) {
+                    return Err(format!("branch {branch:?} is not a plain branch name"));
+                }
+                Some(branch)
+            }
+            None => None,
         };
-        if !plain_branch(branch) {
-            return Err(format!("branch {branch:?} is not a plain branch name"));
-        }
         // An origin that is not an owner/name remote goes as no origin does: as a bundle.
         let repo = c.origin.as_deref().and_then(repo_slug);
         if c.dirty && !leave_dirty {
@@ -207,17 +211,25 @@ pub(crate) fn plan_folder(
         }
         let (Some(repo), Some(url)) = (repo, c.origin.as_deref()) else {
             // No owner/name origin: nowhere to push, so the repository itself goes
-            // (`Folder::Bundle`).
+            // (`Folder::Bundle`). An empty branch name means detached HEAD.
             let top = same_under_home(&c.top, home, target_home)?;
-            return Ok(Folder::Bundle { top, branch: branch.to_owned(), subdir, dirty: c.dirty });
+            return Ok(Folder::Bundle {
+                top,
+                branch: branch.unwrap_or_default().to_owned(),
+                subdir,
+                dirty: c.dirty,
+            });
         };
+        // Detached HEAD (e.g. moving back from a prior shared-branch snapshot) moves as a
+        // detached snapshot ref under `refs/acpmux/moves/`, never pushing a branch ref.
+        let snapshot = branch.is_none_or(|b| shared_branch(b, c.default_branch.as_deref()));
         return Ok(Folder::Worktree {
             repo,
             url: url.to_owned(),
-            branch: branch.to_owned(),
+            branch: branch.unwrap_or_default().to_owned(),
             subdir,
             dirty: c.dirty,
-            snapshot: shared_branch(branch, c.default_branch.as_deref()),
+            snapshot,
         });
     }
     Ok(Folder::Plain { cwd: same_under_home(cwd, home, target_home)? })
@@ -257,6 +269,6 @@ fn same_under_home(path: &Path, home: &Path, target_home: &str) -> Result<String
     Ok(cwd)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "session_move_plan_tests.rs"]
 mod tests;

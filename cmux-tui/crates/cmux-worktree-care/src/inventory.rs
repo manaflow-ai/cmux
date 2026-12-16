@@ -3,8 +3,9 @@
 //! an optional lock, so a scan never rewrites an index and never makes a
 //! worktree look used.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -209,10 +210,49 @@ fn linked_git_dir(folder: &Path) -> Option<PathBuf> {
     Some(if named.is_absolute() { named } else { folder.join(named) })
 }
 
+/// The common git folder of a checkout whose `.git` is a folder or a linked worktree's `.git`
+/// file, read from the files git itself reads (`.git`, a `gitdir:` line, the git folder's
+/// `commondir`): no process. `None` when the layout is anything else (a bare repository, a
+/// `.git` that is neither), which [`common_dir`] hands to git. A fork of the daemon takes every
+/// allocator lock in it, so one run of git per candidate folder of a scan stalled every thread
+/// that allocated meanwhile.
+pub(crate) fn common_dir_from_files(folder: &Path) -> Option<PathBuf> {
+    use std::io::Read as _;
+    let dot_git = folder.join(".git");
+    let meta = std::fs::symlink_metadata(&dot_git).ok()?;
+    let git_dir = if meta.is_dir() {
+        dot_git
+    } else if meta.is_file() {
+        linked_git_dir(folder)?
+    } else {
+        return None;
+    };
+    let git_dir = std::fs::canonicalize(git_dir).ok()?;
+    // A linked worktree's git folder names the common one (relative to itself); the main one has
+    // no such file.
+    let mut text = String::new();
+    match std::fs::File::open(git_dir.join("commondir")) {
+        Ok(file) => {
+            file.take(4096).read_to_string(&mut text).ok()?;
+            let named = PathBuf::from(text.lines().next()?.trim());
+            let common = if named.is_absolute() { named } else { git_dir.join(named) };
+            std::fs::canonicalize(common).ok()
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // The common folder holds the object store; anything else is not one to guess at.
+            git_dir.join("objects").is_dir().then_some(git_dir)
+        }
+        Err(_) => None,
+    }
+}
+
 /// The common git folder of the repository `folder` is in.
-fn common_dir(folder: &Path) -> Option<PathBuf> {
+pub(crate) fn common_dir(folder: &Path) -> Option<PathBuf> {
     if !folder.is_dir() {
         return None;
+    }
+    if let Some(common) = common_dir_from_files(folder) {
+        return Some(common);
     }
     let out =
         git::try_line(folder, &[], &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
@@ -243,50 +283,616 @@ pub fn scan_guarded(
     finished: Arc<FinishedMemo>,
     guarded: &Guarded,
 ) -> Result<Repo, String> {
-    let main_root = cmux_git::main_root(common_dir).map(Path::to_path_buf);
-    let anchor = main_root.clone().unwrap_or_else(|| common_dir.to_path_buf());
-    let overrides = cmux_git::filter_overrides(&anchor).map_err(|f| f.reason())?;
-    let listing = git::read(&anchor, &overrides, &["worktree", "list", "--porcelain", "-z"])?;
-    // More bases than the default branch: `git config --add worktreeCare.base origin/<b>`.
-    let mut bases = bases.to_vec();
-    if let Ok(out) = git::read(&anchor, &overrides, &["config", "--get-all", "worktreeCare.base"]) {
-        bases.extend(String::from_utf8_lossy(&out).lines().map(str::to_string));
-    }
-    let mut worktrees = Vec::new();
-    for (index, entry) in parse_worktree_list(&listing).into_iter().enumerate() {
-        // The first entry is the main worktree (or the bare repository),
-        // whatever its git folder is named.
-        if index == 0
-            || main_root.as_deref().is_some_and(|main| same_path(main, &entry.path))
-            || entry.bare
-            || same_path(common_dir, &entry.path)
-            || guarded(&entry.path)
-        {
-            continue;
-        }
-        worktrees.push(worktree(entry, common_dir, &overrides, &bases, &finished, true));
-    }
+    let prep = prepare_repo(common_dir, bases, guarded, &[])?;
+    let worktrees = scan_entries(
+        prep.entries,
+        &prep.common_dir,
+        &prep.overrides,
+        &prep.bases,
+        &finished,
+        &prep.cache,
+        true,
+    );
     Ok(Repo {
-        common_dir: common_dir.to_path_buf(),
-        main_root,
+        common_dir: prep.common_dir,
+        main_root: prep.main_root,
         worktrees,
-        overrides,
-        bases,
+        overrides: prep.overrides,
+        bases: prep.bases,
         finished,
     })
 }
 
-/// One worktree of `repo` read again now, for a decision about to act.
-pub fn rescan(repo: &Repo, path: &Path) -> Result<Worktree, String> {
-    let anchor = repo.main_root.clone().unwrap_or_else(|| repo.common_dir.clone());
-    let listing = git::read(&anchor, &repo.overrides, &["worktree", "list", "--porcelain", "-z"])?;
-    let entry = parse_worktree_list(&listing)
+/// [`scan_guarded`] for only the linked worktrees `paths` names, all of
+/// `common_dir`: each read from its own files ([`entry_of`]), the rest of
+/// the repository's worktrees neither listed nor read, so cleaning up one
+/// folder costs the same with 10 linked worktrees or 1,300. Paths whose
+/// files say anything unusual come from one listing; a path that is no
+/// linked worktree is left out.
+pub fn scan_paths(
+    common_dir: &Path,
+    bases: &[String],
+    finished: Arc<FinishedMemo>,
+    guarded: &Guarded,
+    paths: &[PathBuf],
+) -> Result<Repo, String> {
+    let prep = prepare_repo(common_dir, bases, guarded, paths)?;
+    let worktrees = scan_entries(
+        prep.entries,
+        &prep.common_dir,
+        &prep.overrides,
+        &prep.bases,
+        &finished,
+        &prep.cache,
+        true,
+    );
+    Ok(Repo {
+        common_dir: prep.common_dir,
+        main_root: prep.main_root,
+        worktrees,
+        overrides: prep.overrides,
+        bases: prep.bases,
+        finished,
+    })
+}
+
+/// Outcome of scanning one repository in a multi-repository pass.
+pub(crate) enum RepoScanOutcome {
+    Ready(Repo),
+    Error(String),
+    TimedOut,
+}
+
+struct PreparedRepo {
+    common_dir: PathBuf,
+    main_root: Option<PathBuf>,
+    overrides: Vec<Override>,
+    bases: Vec<String>,
+    entries: Vec<ListEntry>,
+    cache: RepoScanCache,
+}
+
+fn prepare_repo(
+    common_dir: &Path,
+    bases: &[String],
+    guarded: &Guarded,
+    paths: &[PathBuf],
+) -> Result<PreparedRepo, String> {
+    let main_root = cmux_git::main_root(common_dir).map(Path::to_path_buf);
+    let anchor = main_root.clone().unwrap_or_else(|| common_dir.to_path_buf());
+    let overrides = cmux_git::filter_overrides(&anchor).map_err(|f| f.reason())?;
+    let mut all_bases = bases.to_vec();
+    if let Ok(out) = git::read(&anchor, &overrides, &["config", "--get-all", "worktreeCare.base"]) {
+        all_bases.extend(String::from_utf8_lossy(&out).lines().map(str::to_string));
+    }
+    let mut entries = Vec::new();
+    if paths.is_empty() {
+        let listing = git::read(&anchor, &overrides, &["worktree", "list", "--porcelain", "-z"])?;
+        for (index, entry) in parse_worktree_list(&listing).into_iter().enumerate() {
+            if index == 0
+                || main_root.as_deref().is_some_and(|main| same_path(main, &entry.path))
+                || entry.bare
+                || same_path(common_dir, &entry.path)
+                || guarded(&entry.path)
+            {
+                continue;
+            }
+            entries.push(entry);
+        }
+    } else {
+        let mut unusual = Vec::new();
+        for path in paths.iter().filter(|path| !guarded(path)) {
+            match entry_of(common_dir, &overrides, path) {
+                Some(entry) => entries.push(entry),
+                None => unusual.push(path),
+            }
+        }
+        if !unusual.is_empty() {
+            let listing =
+                git::read(&anchor, &overrides, &["worktree", "list", "--porcelain", "-z"])?;
+            entries.extend(parse_worktree_list(&listing).into_iter().skip(1).filter(|entry| {
+                !entry.bare
+                    && !main_root.as_deref().is_some_and(|main| same_path(main, &entry.path))
+                    && !guarded(&entry.path)
+                    && unusual.iter().any(|path| same_path(path, &entry.path))
+            }));
+        }
+    }
+    Ok(PreparedRepo {
+        common_dir: common_dir.to_path_buf(),
+        main_root,
+        overrides,
+        bases: all_bases,
+        entries,
+        cache: RepoScanCache::default(),
+    })
+}
+
+/// Scans multiple repositories in one pass using a bounded git worker pool
+/// across both repositories and their linked worktrees, preserving
+/// deterministic output order, `walk_memo` reuse on the calling thread, and
+/// `deadline`.
+pub(crate) fn scan_repos(
+    repositories: &[(PathBuf, Vec<PathBuf>)],
+    finished: &Arc<FinishedMemo>,
+    guarded: &Guarded,
+    deadline: Instant,
+) -> Vec<RepoScanOutcome> {
+    if repositories.is_empty() {
+        return Vec::new();
+    }
+    let workers = git_worker_count(repositories.len());
+    type PreparedSlot = Mutex<Option<Result<PreparedRepo, Option<String>>>>;
+    let prepared: Vec<PreparedSlot> = (0..repositories.len()).map(|_| Mutex::new(None)).collect();
+    if workers <= 1 {
+        for ((common, paths), slot) in repositories.iter().zip(&prepared) {
+            let res = if Instant::now() >= deadline {
+                Err(None)
+            } else {
+                prepare_repo(common, &[], guarded, paths).map_err(Some)
+            };
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+        }
+    } else {
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let idx = next.fetch_add(1, Ordering::Relaxed);
+                        let (Some((common, paths)), Some(slot)) =
+                            (repositories.get(idx), prepared.get(idx))
+                        else {
+                            break;
+                        };
+                        let res = if Instant::now() >= deadline {
+                            Err(None)
+                        } else {
+                            prepare_repo(common, &[], guarded, paths).map_err(Some)
+                        };
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+                    }
+                });
+            }
+        });
+    }
+
+    let mut repos_state: Vec<Result<PreparedRepo, Option<String>>> = prepared
         .into_iter()
-        .skip(1)
-        .find(|entry| same_path(&entry.path, path))
-        .ok_or_else(|| format!("{} is no longer a worktree", path.display()))?;
+        .map(|slot| slot.into_inner().unwrap_or_else(|e| e.into_inner()).unwrap_or(Err(None)))
+        .collect();
+
+    // Classify every worktree against `walk_memo` on the calling thread (thread-local).
+    let now = now_ms();
+    let use_memo = crate::walk_memo::is_open();
+    let mut plans: Vec<Vec<WorktreePlan>> = Vec::with_capacity(repos_state.len());
+    let mut pending: Vec<(usize, usize)> = Vec::new();
+    for (r_idx, state) in repos_state.iter().enumerate() {
+        let Ok(prep) = state else {
+            plans.push(Vec::new());
+            continue;
+        };
+        let mut repo_plans = Vec::with_capacity(prep.entries.len());
+        for (w_idx, entry) in prep.entries.iter().enumerate() {
+            let plan = classify_entry(entry, &prep.common_dir, use_memo, now);
+            if matches!(plan, WorktreePlan::MemoHit(_) | WorktreePlan::ReadFresh) {
+                pending.push((r_idx, w_idx));
+            }
+            repo_plans.push(plan);
+        }
+        plans.push(repo_plans);
+    }
+
+    // Run all git inspection tasks across repos in one bounded worker pool.
+    type TaskFactsSlot = Mutex<Option<Option<Result<Facts, String>>>>;
+    let task_results: Vec<TaskFactsSlot> = (0..pending.len()).map(|_| Mutex::new(None)).collect();
+    let git_workers = git_worker_count(pending.len());
+    let run_one = |task_idx: usize| {
+        let Some(slot) = task_results.get(task_idx) else { return };
+        if Instant::now() >= deadline {
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
+            return;
+        }
+        let Some(&(r_idx, w_idx)) = pending.get(task_idx) else { return };
+        let Some(Ok(prep)) = repos_state.get(r_idx) else { return };
+        let Some(entry) = prep.entries.get(w_idx) else { return };
+        let Some(plan) = plans.get(r_idx).and_then(|repo_plans| repo_plans.get(w_idx)) else {
+            return;
+        };
+        let res = match plan {
+            WorktreePlan::MemoHit(cached) => {
+                let mut facts = Facts { owner: owner(&cached.git_dir), ..cached.as_ref().clone() };
+                remote_facts(
+                    entry,
+                    &prep.common_dir,
+                    &prep.overrides,
+                    &prep.bases,
+                    finished,
+                    &prep.cache,
+                    &mut facts,
+                )
+                .map(|()| facts)
+            }
+            WorktreePlan::ReadFresh => {
+                facts(entry, &prep.common_dir, &prep.overrides, &prep.bases, finished, &prep.cache)
+            }
+            WorktreePlan::Gone => Err("its folder is gone".to_string()),
+        };
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Some(res));
+    };
+
+    if git_workers <= 1 {
+        for i in 0..pending.len() {
+            run_one(i);
+        }
+    } else {
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..git_workers {
+                scope.spawn(|| {
+                    loop {
+                        let idx = next.fetch_add(1, Ordering::Relaxed);
+                        if idx >= pending.len() {
+                            break;
+                        }
+                        run_one(idx);
+                    }
+                });
+            }
+        });
+    }
+
+    // Map task outputs back to (r_idx, w_idx) and update `walk_memo` on the calling thread.
+    let mut by_slot: HashMap<(usize, usize), Option<Result<Facts, String>>> =
+        HashMap::with_capacity(pending.len());
+    for (key, slot) in pending.into_iter().zip(&task_results) {
+        let val = slot.lock().unwrap_or_else(|e| e.into_inner()).take().flatten();
+        by_slot.insert(key, val);
+    }
+
+    let mut outcomes = Vec::with_capacity(repos_state.len());
+    // `plans` has one row per repository and one plan per entry (built from the same lists above).
+    for (r_idx, (state, repo_plans)) in repos_state.drain(..).zip(&plans).enumerate() {
+        let prep = match state {
+            Ok(prep) => prep,
+            Err(Some(err)) => {
+                outcomes.push(RepoScanOutcome::Error(err));
+                continue;
+            }
+            Err(None) => {
+                outcomes.push(RepoScanOutcome::TimedOut);
+                continue;
+            }
+        };
+        let mut timed_out = false;
+        let mut worktrees = Vec::with_capacity(prep.entries.len());
+        for (w_idx, (entry, plan)) in prep.entries.into_iter().zip(repo_plans).enumerate() {
+            let facts_res = match plan {
+                WorktreePlan::Gone => Err("its folder is gone".to_string()),
+                WorktreePlan::MemoHit(_) | WorktreePlan::ReadFresh => {
+                    match by_slot.remove(&(r_idx, w_idx)).flatten() {
+                        Some(res) => {
+                            if matches!(plan, WorktreePlan::ReadFresh)
+                                && use_memo
+                                && let Ok(read) = &res
+                            {
+                                let sig = signature(&entry, &prep.common_dir, &read.git_dir);
+                                crate::walk_memo::keep_facts(&entry.path, now, sig, read);
+                            }
+                            res
+                        }
+                        None => {
+                            timed_out = true;
+                            break;
+                        }
+                    }
+                }
+            };
+            worktrees.push(Worktree {
+                path: entry.path,
+                branch: entry.branch,
+                head: entry.head,
+                locked: entry.locked,
+                prunable: entry.prunable,
+                facts: facts_res,
+            });
+        }
+        if timed_out {
+            outcomes.push(RepoScanOutcome::TimedOut);
+        } else {
+            outcomes.push(RepoScanOutcome::Ready(Repo {
+                common_dir: prep.common_dir,
+                main_root: prep.main_root,
+                worktrees,
+                overrides: prep.overrides,
+                bases: prep.bases,
+                finished: Arc::clone(finished),
+            }));
+        }
+    }
+    outcomes
+}
+
+/// One worktree of `repo` read again now, for a decision about to act.
+///
+/// Its entry comes from its own files ([`entry_of`]), so the cost is the
+/// same with 10 linked worktrees or 1,300: listing them all (`git worktree
+/// list`) for each one acted on made a pass quadratic in their count, and
+/// a pass acts on each worktree it reclaims twice (the act, the archive's
+/// check). The listing is the fallback when its files say anything unusual.
+pub fn rescan(repo: &Repo, path: &Path) -> Result<Worktree, String> {
+    let entry = match entry_of(&repo.common_dir, &repo.overrides, path) {
+        Some(entry) => entry,
+        None => {
+            let anchor = repo.main_root.clone().unwrap_or_else(|| repo.common_dir.clone());
+            let listing =
+                git::read(&anchor, &repo.overrides, &["worktree", "list", "--porcelain", "-z"])?;
+            parse_worktree_list(&listing)
+                .into_iter()
+                .skip(1)
+                .find(|entry| same_path(&entry.path, path))
+                .ok_or_else(|| format!("{} is no longer a worktree", path.display()))?
+        }
+    };
     // Afresh: what a pass acts on is never what a memo remembers.
-    Ok(worktree(entry, &repo.common_dir, &repo.overrides, &repo.bases, &repo.finished, false))
+    let cache = RepoScanCache::default();
+    Ok(worktree(
+        entry,
+        &repo.common_dir,
+        &repo.overrides,
+        &repo.bases,
+        &repo.finished,
+        &cache,
+        false,
+    ))
+}
+
+/// A linked worktree's listing entry as `git worktree list` gives it, read
+/// from the worktree's own files: its `.git` file, the folder that names
+/// under `<common>/worktrees/`, that folder's pointer back, its HEAD and its
+/// lock. One git run (the commit a branch names), whatever the count of
+/// worktrees. `None` when anything differs from an ordinary, present linked
+/// worktree of `common_dir` (gone, moved, another repository's, a HEAD that
+/// is no branch and no commit, a branch with no commit yet): the caller
+/// lists them all and reads git's own answer.
+fn entry_of(common_dir: &Path, overrides: &[Override], path: &Path) -> Option<ListEntry> {
+    let admin = std::fs::canonicalize(linked_git_dir(path)?).ok()?;
+    let worktrees = std::fs::canonicalize(common_dir).ok()?.join("worktrees");
+    if admin.parent()? != worktrees {
+        return None;
+    }
+    let read = |name: &str| -> Option<String> {
+        use std::io::Read as _;
+        let mut text = String::new();
+        std::fs::File::open(admin.join(name)).ok()?.take(4096).read_to_string(&mut text).ok()?;
+        Some(text.trim_end_matches(['\n', '\r']).to_string())
+    };
+    // The listing names the folder its pointer back names, `.git` taken off.
+    let back = PathBuf::from(read("gitdir")?);
+    let back = if back.is_absolute() { back } else { admin.join(back) };
+    if back.file_name()? != ".git" || !same_path(&back, &path.join(".git")) {
+        return None;
+    }
+    let listed = back.parent()?.to_path_buf();
+    let head = read("HEAD")?;
+    let mut entry =
+        ListEntry { path: listed, locked: admin.join("locked").exists(), ..ListEntry::default() };
+    if let Some(branch) = head.strip_prefix("ref: refs/heads/") {
+        let commit = git::try_line(path, overrides, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+        if !is_object_id(&commit) {
+            return None;
+        }
+        entry.branch = Some(branch.to_string());
+        entry.head = Some(commit);
+    } else if is_object_id(&head) {
+        entry.head = Some(head);
+    } else {
+        return None;
+    }
+    Some(entry)
+}
+
+/// Per-repository memo shared across all worktrees during a single scan pass,
+/// eliminating redundant repo-wide git calls (`for-each-ref refs/remotes/`,
+/// `for-each-ref refs/replace/`, base-ref resolution, and duplicate `rev-list`
+/// walks for worktrees sharing the same HEAD commit).
+#[derive(Default)]
+struct RepoScanCache {
+    has_remotes: Mutex<Option<Result<bool, String>>>,
+    rewritten_history: Mutex<Option<bool>>,
+    base_commits: Mutex<HashMap<String, Option<String>>>,
+    unpushed_by_head: Mutex<HashMap<String, Result<u32, String>>>,
+}
+
+impl RepoScanCache {
+    fn has_remotes(&self, root: &Path, overrides: &[Override]) -> Result<bool, String> {
+        if let Some(cached) = self.has_remotes.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return cached;
+        }
+        let res = git::read(root, overrides, &["for-each-ref", "--count=1", "refs/remotes/"])
+            .map(|out| !out.is_empty());
+        *self.has_remotes.lock().unwrap_or_else(|e| e.into_inner()) = Some(res.clone());
+        res
+    }
+
+    fn rewritten_history(&self, root: &Path, objects: &Path, overrides: &[Override]) -> bool {
+        if let Some(cached) = *self.rewritten_history.lock().unwrap_or_else(|e| e.into_inner()) {
+            return cached;
+        }
+        let val = rewritten_history(root, objects, overrides);
+        *self.rewritten_history.lock().unwrap_or_else(|e| e.into_inner()) = Some(val);
+        val
+    }
+
+    fn base_commit(&self, root: &Path, overrides: &[Override], base: &str) -> Option<String> {
+        if let Some(cached) =
+            self.base_commits.lock().unwrap_or_else(|e| e.into_inner()).get(base).cloned()
+        {
+            return cached;
+        }
+        let commit = git::try_line(
+            root,
+            overrides,
+            &["rev-parse", "--verify", "--quiet", &format!("{base}^{{commit}}")],
+        );
+        self.base_commits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(base.to_string(), commit.clone());
+        commit
+    }
+
+    fn unpushed_for_head(
+        &self,
+        root: &Path,
+        overrides: &[Override],
+        head: &str,
+    ) -> Result<u32, String> {
+        if let Some(cached) =
+            self.unpushed_by_head.lock().unwrap_or_else(|e| e.into_inner()).get(head).cloned()
+        {
+            return cached;
+        }
+        let res = git::line(root, overrides, &["rev-list", "--count", head, "--not", "--remotes"])
+            .map(|count| count.parse().unwrap_or(u32::MAX));
+        self.unpushed_by_head
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(head.to_string(), res.clone());
+        res
+    }
+}
+
+const MAX_GIT_WORKERS: usize = 6;
+
+fn git_worker_count(tasks: usize) -> usize {
+    if tasks <= 1 {
+        return 1;
+    }
+    let cpus = std::thread::available_parallelism().map_or(4, |n| n.get());
+    tasks.min(cpus.clamp(1, MAX_GIT_WORKERS))
+}
+
+enum WorktreePlan {
+    Gone,
+    MemoHit(Box<Facts>),
+    ReadFresh,
+}
+
+fn classify_entry(entry: &ListEntry, common_dir: &Path, use_memo: bool, now: u64) -> WorktreePlan {
+    if entry.prunable || !entry.path.is_dir() {
+        return WorktreePlan::Gone;
+    }
+    if use_memo
+        && let Some(cached) =
+            crate::walk_memo::facts(&entry.path, now, |f| signature(entry, common_dir, &f.git_dir))
+    {
+        return WorktreePlan::MemoHit(Box::new(cached));
+    }
+    WorktreePlan::ReadFresh
+}
+
+fn scan_entries(
+    entries: Vec<ListEntry>,
+    common_dir: &Path,
+    overrides: &[Override],
+    bases: &[String],
+    finished_memo: &FinishedMemo,
+    cache: &RepoScanCache,
+    memo: bool,
+) -> Vec<Worktree> {
+    if entries.len() <= 1 {
+        return entries
+            .into_iter()
+            .map(|entry| worktree(entry, common_dir, overrides, bases, finished_memo, cache, memo))
+            .collect();
+    }
+    let now = now_ms();
+    let use_memo = memo && crate::walk_memo::is_open();
+    let plans: Vec<WorktreePlan> =
+        entries.iter().map(|e| classify_entry(e, common_dir, use_memo, now)).collect();
+    let pending: Vec<usize> = plans
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            matches!(p, WorktreePlan::MemoHit(_) | WorktreePlan::ReadFresh).then_some(i)
+        })
+        .collect();
+
+    let results: Vec<Mutex<Option<Result<Facts, String>>>> =
+        (0..entries.len()).map(|_| Mutex::new(None)).collect();
+    let workers = git_worker_count(pending.len());
+    let run_idx = |entry_idx: usize| {
+        let (Some(entry), Some(plan), Some(slot)) =
+            (entries.get(entry_idx), plans.get(entry_idx), results.get(entry_idx))
+        else {
+            return;
+        };
+        let res = match plan {
+            WorktreePlan::MemoHit(cached) => {
+                let mut facts = Facts { owner: owner(&cached.git_dir), ..cached.as_ref().clone() };
+                remote_facts(entry, common_dir, overrides, bases, finished_memo, cache, &mut facts)
+                    .map(|()| facts)
+            }
+            WorktreePlan::ReadFresh => {
+                facts(entry, common_dir, overrides, bases, finished_memo, cache)
+            }
+            WorktreePlan::Gone => Err("its folder is gone".to_string()),
+        };
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+    };
+
+    if workers <= 1 {
+        for &idx in &pending {
+            run_idx(idx);
+        }
+    } else {
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let p = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&idx) = pending.get(p) else { break };
+                        run_idx(idx);
+                    }
+                });
+            }
+        });
+    }
+
+    // `plans` and `results` have one row per entry (built from `entries` above).
+    entries
+        .into_iter()
+        .zip(plans.iter().zip(results))
+        .map(|(entry, (plan, slot))| {
+            let facts_res = match plan {
+                WorktreePlan::Gone => Err("its folder is gone".to_string()),
+                WorktreePlan::MemoHit(_) | WorktreePlan::ReadFresh => {
+                    let res = slot
+                        .into_inner()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .unwrap_or_else(|| Err("scan worker produced no result".to_string()));
+                    if matches!(plan, WorktreePlan::ReadFresh)
+                        && use_memo
+                        && let Ok(read) = &res
+                    {
+                        let sig = signature(&entry, common_dir, &read.git_dir);
+                        crate::walk_memo::keep_facts(&entry.path, now, sig, read);
+                    }
+                    res
+                }
+            };
+            Worktree {
+                path: entry.path,
+                branch: entry.branch,
+                head: entry.head,
+                locked: entry.locked,
+                prunable: entry.prunable,
+                facts: facts_res,
+            }
+        })
+        .collect()
 }
 
 fn worktree(
@@ -295,6 +901,7 @@ fn worktree(
     overrides: &[Override],
     bases: &[String],
     finished_memo: &FinishedMemo,
+    cache: &RepoScanCache,
     memo: bool,
 ) -> Worktree {
     let facts = if entry.prunable || !entry.path.is_dir() {
@@ -307,11 +914,11 @@ fn worktree(
             // Whether its owner still runs, and what a fetch moved, are asked every time.
             Some(facts) => {
                 let mut facts = Facts { owner: owner(&facts.git_dir), ..facts };
-                remote_facts(&entry, common_dir, overrides, bases, finished_memo, &mut facts)
+                remote_facts(&entry, common_dir, overrides, bases, finished_memo, cache, &mut facts)
                     .map(|()| facts)
             }
             None => {
-                let facts = facts(&entry, common_dir, overrides, bases, finished_memo);
+                let facts = facts(&entry, common_dir, overrides, bases, finished_memo, cache);
                 if let Ok(read) = &facts {
                     let sig = signature(&entry, common_dir, &read.git_dir);
                     crate::walk_memo::keep_facts(&entry.path, now, sig, read);
@@ -320,7 +927,7 @@ fn worktree(
             }
         }
     } else {
-        facts(&entry, common_dir, overrides, bases, finished_memo)
+        facts(&entry, common_dir, overrides, bases, finished_memo, cache)
     };
     Worktree {
         path: entry.path,
@@ -378,7 +985,7 @@ fn change_time_ns(path: &Path) -> u64 {
     }
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     a == b
         || match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
             (Ok(a), Ok(b)) => a == b,
@@ -427,18 +1034,28 @@ pub(crate) fn parse_worktree_list(bytes: &[u8]) -> Vec<ListEntry> {
     entries
 }
 
+fn has_valid_head(entry: &ListEntry) -> bool {
+    entry.head.as_deref().is_some_and(|h| !h.bytes().all(|b| b == b'0'))
+}
+
 fn facts(
     entry: &ListEntry,
     common_dir: &Path,
     overrides: &[Override],
     bases: &[String],
     finished_memo: &FinishedMemo,
+    cache: &RepoScanCache,
 ) -> Result<Facts, String> {
     let root = &entry.path;
-    let git_dir = PathBuf::from(git::line(root, overrides, &["rev-parse", "--absolute-git-dir"])?);
+    let git_dir = match linked_git_dir(root).and_then(|p| std::fs::canonicalize(p).ok()) {
+        Some(dir) => dir,
+        None => PathBuf::from(git::line(root, overrides, &["rev-parse", "--absolute-git-dir"])?),
+    };
     let mut facts = Facts { git_dir: git_dir.clone(), ..Facts::default() };
     facts.operation = operation(&git_dir);
-    if git::try_line(root, overrides, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_none() {
+    if !has_valid_head(entry)
+        && git::try_line(root, overrides, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_none()
+    {
         // No commit to restore it on.
         facts.unarchivable = Some("it has no commit yet".to_string());
     }
@@ -466,7 +1083,7 @@ fn facts(
             }
             Some(b'u') => changed_paths.push(nth_field(&text, 10)),
             Some(b'?') => {
-                let path = text[2..].to_string();
+                let path = text.get(2..).unwrap_or_default().to_string();
                 if path.ends_with('/') {
                     // `-uall` lists files; a folder is a nested repository,
                     // which `git add` would keep as a bare gitlink.
@@ -495,7 +1112,7 @@ fn facts(
         }
     }
 
-    remote_facts(entry, common_dir, overrides, bases, finished_memo, &mut facts)?;
+    remote_facts(entry, common_dir, overrides, bases, finished_memo, cache, &mut facts)?;
 
     facts.sparse = sparse(root, overrides, &git_dir);
     facts.submodules = match populated_submodules(root, overrides) {
@@ -544,19 +1161,24 @@ fn remote_facts(
     overrides: &[Override],
     bases: &[String],
     finished_memo: &FinishedMemo,
+    cache: &RepoScanCache,
     facts: &mut Facts,
 ) -> Result<(), String> {
     let root = &entry.path;
-    let remotes = git::read(root, overrides, &["for-each-ref", "--count=1", "refs/remotes/"])?;
-    facts.has_remotes = !remotes.is_empty();
+    facts.has_remotes = cache.has_remotes(root, overrides)?;
     facts.unpushed = 0;
     facts.finished = Default::default();
-    if let Some(head) = &entry.head {
-        let count =
-            git::line(root, overrides, &["rev-list", "--count", "HEAD", "--not", "--remotes"])?;
-        facts.unpushed = count.parse().unwrap_or(u32::MAX);
-        facts.finished =
-            finished(root, head, &common_dir.join("objects"), overrides, bases, finished_memo);
+    if let Some(head) = entry.head.as_deref().filter(|_| has_valid_head(entry)) {
+        facts.unpushed = cache.unpushed_for_head(root, overrides, head)?;
+        facts.finished = finished(
+            root,
+            head,
+            &common_dir.join("objects"),
+            overrides,
+            bases,
+            finished_memo,
+            cache,
+        );
     }
     Ok(())
 }
@@ -566,11 +1188,15 @@ fn remote_facts(
 /// beside it.
 pub fn is_build_output_at(root: &Path, path: &str) -> bool {
     let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
-    (0..parts.len()).any(|index| {
-        let Some((_, markers)) = BUILD_OUTPUT.iter().find(|(name, _)| *name == parts[index]) else {
+    parts.iter().enumerate().any(|(index, part)| {
+        let Some((_, markers)) = BUILD_OUTPUT.iter().find(|(name, _)| name == part) else {
             return false;
         };
-        let parent = parts[..index].iter().fold(root.to_path_buf(), |dir, part| dir.join(part));
+        let parent = parts
+            .get(..index)
+            .unwrap_or_default()
+            .iter()
+            .fold(root.to_path_buf(), |dir, part| dir.join(part));
         markers.is_empty() || markers.iter().any(|marker| parent.join(marker).exists())
     })
 }
@@ -723,6 +1349,7 @@ fn finished(
     overrides: &[Override],
     configured: &[String],
     memo_store: &FinishedMemo,
+    cache: &RepoScanCache,
 ) -> Option<String> {
     let repository = Repository::open(root).ok()?;
     let mut bases: Vec<String> = Vec::new();
@@ -737,14 +1364,10 @@ fn finished(
             if base.starts_with("refs/") { base.clone() } else { format!("refs/remotes/{base}") };
         bases.push(reference);
     }
-    let memo = !rewritten_history(root, objects, overrides);
+    let memo = !cache.rewritten_history(root, objects, overrides);
     let mut seen = HashSet::new();
     for base in bases.into_iter().filter(|b| seen.insert(b.clone())) {
-        let Some(base_commit) = git::try_line(
-            root,
-            overrides,
-            &["rev-parse", "--verify", "--quiet", &format!("{base}^{{commit}}")],
-        ) else {
+        let Some(base_commit) = cache.base_commit(root, overrides, &base) else {
             continue;
         };
         let answer = match memo.then(|| memo_store.remembered(root, head, &base_commit)).flatten() {

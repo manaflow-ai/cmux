@@ -457,6 +457,25 @@ type Received = { seq: number; record: any; via: "live" | "page"; at: number };
  * gap). A live push of a seq it already holds is dropped and counted, as the app drops it (`acp tail -f` does too);
  * live pushes that arrive while it pages are held until the page is in.
  */
+/**
+ * The guest start answer's notes beside its numbers, for the phase line: `session_new_warm true`
+ * from `timings_ms.session_new_warm`, and `agent_home ok false, code agent_home.timeout, ms 5003`
+ * from `agent_home` (cmux-tui-core agent_session_home_pull.rs `Pulled::note`).
+ */
+export function startNotes(data: any): string[] {
+  const out: string[] = [];
+  const warm = data?.timings_ms?.session_new_warm;
+  if (typeof warm === "boolean") out.push(`session_new_warm ${warm}`);
+  const cold = data?.timings_ms?.session_new_cold;
+  if (typeof cold === "string") out.push(`session_new_cold ${cold}`);
+  const home = data?.agent_home;
+  if (home && typeof home === "object") {
+    const parts = ["ok", "code", "exit", "ms", "queued_ms", "mint_ms"].filter((k) => home[k] !== undefined).map((k) => `${k} ${home[k]}`);
+    if (parts.length) out.push(`agent_home ${parts.join(", ")}`);
+  }
+  return out;
+}
+
 export class ChatClient {
   received: Received[] = [];
   /** Indexes into `received` where a re-attach's page began. */
@@ -499,8 +518,22 @@ export class ChatClient {
     }
   }
   /** `phases` as one detail clause: `dial 1602, identify 40, ... ms`, or "" before any. */
+  /**
+   * The guest's own split of `start`, as its `agent-session-start` answer gave it (`timings_ms`,
+   * cmux-tui-core agent_session_start.rs StartTimings::wire): its numeric steps, in the answer's order.
+   */
+  startSplit: Array<[string, number]> = [];
+  /**
+   * What the guest's answer says beside those numbers: `session_new_warm` (acpmux served the
+   * start from a warm agent) and `agent_home` (how the person's agent home pull ended: ok, code,
+   * the machine agent's own ms), each only when the answer carried it.
+   */
+  startNotes: string[] = [];
   phaseLine(): string {
-    return this.phases.length ? `phases: ${this.phases.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms` : "";
+    if (!this.phases.length) return "";
+    const notes = this.startNotes.length ? ` (${this.startNotes.join("; ")})` : "";
+    const split = this.startSplit.length ? `; guest start: ${this.startSplit.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms${notes}` : "";
+    return `phases: ${this.phases.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms${split}`;
   }
   readonly dial: DialLike;
   private ready: Promise<void>;
@@ -559,7 +592,13 @@ export class ChatClient {
   async start(harness: string): Promise<any> {
     if (this.surface === null) throw new Error("start before openTab");
     const credentials = this.ctx.credentials ? { credentials: this.ctx.credentials } : {};
-    return this.phase("start", () => this.dial.request({ cmd: "agent-session-start", surface: this.surface, harness, vm_kind: "owner", ...credentials }, 120_000));
+    const reply = await this.phase("start", () => this.dial.request({ cmd: "agent-session-start", surface: this.surface, harness, vm_kind: "owner", ...credentials }, 120_000));
+    const timings = reply?.data?.timings_ms;
+    if (timings && typeof timings === "object") {
+      this.startSplit = Object.entries(timings).filter((e): e is [string, number] => typeof e[1] === "number");
+    }
+    this.startNotes = startNotes(reply?.data);
+    return reply;
   }
 
   /**
@@ -815,7 +854,7 @@ export class SeqTerminal {
     while (!this.stopped) {
       try {
         const r = answerOf(await this.dial.request({ protocol: "cmux.protocol/2", type: "request", operation: "terminal.output_read", params: { ...here, terminal: this.terminal, after: String(this.offset), recovery: this.recovery, max_bytes: 1_048_576 } }, 10_000));
-        const read: TerminalRead = { after: this.offset, start: Number(r.start_offset), next: Number(r.next_offset), complete: r.complete === true, snapshot: r.snapshot === true, text: String(r.text ?? "") };
+        const read: TerminalRead = { after: this.offset, start: Number(r.start_offset), next: Number(r.next_offset), ...(r.end_offset !== undefined ? { end: Number(r.end_offset) } : {}), complete: r.complete === true, ...(r.gap === true ? { gap: true } : {}), snapshot: r.snapshot === true, text: String(r.text ?? "") };
         this.reads.push(read);
         this.offset = read.next;
         this.recovery = typeof r.recovery === "string" ? r.recovery : "";
@@ -1155,6 +1194,53 @@ export function restartTimelineCommand(sinceMs: number): string {
 }
 
 /**
+ * Each chat's own life on the machine, from the whole daemon.log (not only from the kill): the lines that say a chat was
+ * put to sleep ("hibernated"), woken, started on a delivered credential or with none, or had its credential held again
+ * at adoption, and the restart's session counts. The daemon logs credential names only, never a value. Filtered to
+ * those lines and to `sessions`, so the restart timeline's budget is not spent on them.
+ */
+export const SESSION_LIFE_PATTERN =
+  "hibernated|woke|wake failed|launches on the owner's credential|no delivered credential|held again|credentials\\.managed_route|another family|loaded [0-9]+ (sessions|the chat logs)";
+
+export function sessionLifeCommand(sessions: string[]): string {
+  const ids = sessions.filter((s) => /^[0-9A-Za-z-]+$/.test(s));
+  const only = ids.length ? `grep -E 'session=(${ids.join("|")})|loaded [0-9]+ '` : "cat";
+  return `echo "@@now $(date +%s%3N)"; tail -n 20000 "$HOME"/.acpmux/daemon.log "$HOME"/.cmux/acpmux/daemon.log 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' | grep -E "${SESSION_LIFE_PATTERN}" | ${only} | tail -n 60 | cut -c1-260`;
+}
+
+/** Whether `session` was asleep at `killAtMs` (epoch ms, this runner's clock): its last sleep or wake line before it. */
+export type AtKill = "asleep" | "awake" | "unknown";
+
+/**
+ * `sessionLifeCommand`'s answer as each session's lines (`+ms text` from the kill) and its state at the kill: asleep
+ * when its newest "hibernated" line before the kill is newer than its newest "woke" or start line, awake when a start
+ * or wake is newer, unknown when neither shows.
+ */
+export function sessionLife(stdout: string, sessions: string[], killAtMs: number, readAtMs = Number.NaN): Map<string, { atKill: AtKill; lines: string[] }> {
+  const now = Number(/@@now (\d+)/.exec(stdout)?.[1]);
+  const skew = Number.isFinite(now) && Number.isFinite(readAtMs) ? now - readAtMs : 0;
+  const zero = killAtMs + skew;
+  const out = new Map<string, { atKill: AtKill; lines: string[] }>();
+  for (const id of sessions) out.set(id, { atKill: "unknown", lines: [] });
+  const last = new Map<string, { at: number; asleep: boolean }>();
+  for (const raw of stdout.split("\n")) {
+    const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(.*)$/.exec(raw.replace(/\x1b\[[0-9;]*m/g, "").trim());
+    if (!m) continue;
+    const at = Math.round(Date.parse(m[1]) - zero);
+    const text = m[2].replace(/\s+/g, " ");
+    for (const id of sessions) {
+      if (!id || !text.includes(`session=${id}`)) continue;
+      const row = out.get(id)!;
+      row.lines.push(`${at >= 0 ? "+" : ""}${at} ms ${text.slice(0, 160)}`);
+      const asleep = /hibernated/.test(text) ? true : /woke|launches on the owner's credential|no delivered credential|managed_route|another family/.test(text) ? false : null;
+      if (asleep !== null && at < 0) last.set(id, { at, asleep });
+    }
+  }
+  for (const [id, l] of last) out.get(id)!.atKill = l.asleep ? "asleep" : "awake";
+  return out;
+}
+
+/**
  * The new daemon's startup phases (`gauges.startup` in its status: each phase's start from the daemon's birth, and how
  * long it took), each as a timeline line at the time it started: which phase held "startup complete" back.
  */
@@ -1199,6 +1285,22 @@ async function machineAtStall(ctx: ChaosContext): Promise<string> {
   return r.stdout.trim().split("\n").join(" | ").slice(0, 8000) || "nothing read";
 }
 
+/** Read the guest's terminal copy without deleting it when the control-plane read is transiently unavailable. */
+export async function readMachineSha256(exec: ChaosExec, guest: string, file: string, budgetMs = 30_000, pauseMs = 1_000): Promise<{ hash: string | null; detail: string; tries: number }> {
+  let tries = 0;
+  let detail = "";
+  for (const until = Date.now() + budgetMs; ;) {
+    tries++;
+    const r = await exec(`${guest}sha256sum ${shq(file)} 2>&1`, 30_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+    const hash = /^([0-9a-f]{64})\s/.exec(r.stdout)?.[1];
+    if (hash) return { hash, detail: "", tries };
+    detail = (r.stdout + r.stderr).trim().slice(-200);
+    if (Date.now() + pauseMs >= until) break;
+    await sleep(pauseMs);
+  }
+  return { hash: null, detail, tries };
+}
+
 async function terminalVerdict(ctx: ChaosContext, term: SeqTerminal | null, startError: string): Promise<LossVerdict> {
   if (!term) return { ok: false, text: `terminal: not started: ${startError}` };
   const count = async () => {
@@ -1208,10 +1310,11 @@ async function terminalVerdict(ctx: ChaosContext, term: SeqTerminal | null, star
   let machineLines = 0;
   for (const until = Date.now() + 90_000; Date.now() < until && machineLines < term.n; await sleep(2_000)) machineLines = await count();
   await term.finish(() => term.lines(), 30_000);
-  // Every line is read: the terminal may end now.
-  const r = await ctx.exec(`sha256sum ${shq(term.file)} 2>&1; ${SeqTerminal.releaseCommand(term.file)}; rm -f ${shq(term.file)} ${shq(`${term.file}.done`)}`, 30_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
-  const machineSha256 = /^([0-9a-f]{64})\s/.exec(r.stdout)?.[1];
-  if (!machineSha256) return { ok: false, text: `terminal: the machine copy could not be read: ${r.stdout.slice(-200)}` };
+  // Read the copy before releasing and deleting it. A transient exec refusal must not erase the evidence before a retry.
+  const machine = await readMachineSha256(ctx.exec, ctx.guest, term.file);
+  await ctx.exec(`${ctx.guest}${SeqTerminal.releaseCommand(term.file)}; rm -f ${shq(term.file)} ${shq(`${term.file}.done`)}`, 30_000).catch(() => undefined);
+  if (!machine.hash) return { ok: false, text: `terminal: the machine copy could not be read${machine.detail ? `: ${machine.detail}` : ""}` };
+  const machineSha256 = machine.hash;
   const v = judgeTerminal({ n: term.n, reads: term.reads, machineSha256, sha256: (t) => createHash("sha256").update(t).digest("hex") });
   return term.error && !v.ok ? { ok: false, text: `${v.text} (last read error: ${term.error})` } : v;
 }
@@ -1374,6 +1477,13 @@ export async function runChaos(ctx: ChaosContext): Promise<ChaosResult[]> {
         const tries = felt.reattachLog.filter((r) => r.at >= injectedAt).map((r) => ({ at: r.at - injectedAt, text: r.text.replace(/ \(try of \d+ ms\)$/, "") }));
         ctx.log?.(`chaos: ${f.name}: the felt chat's re-attach from the kill: ${tries.length ? refusalTrail(tries) : "none"}; tries: ${felt.reattachLog.filter((r) => r.at >= injectedAt).map((r) => `+${r.at - injectedAt} ${/try of (\d+) ms/.exec(r.text)?.[1] ?? "?"} ms`).join(", ")}`);
         ctx.log?.(`chaos: ${f.name}: the machine's acpmux journal from the kill: ${restartTimeline(tl.stdout, injectedAt, Date.now()) || `nothing read (${tl.stdout.trim().slice(-200)})`}`);
+        // Each chat's sleeps, wakes, starts and held credential names over the whole run: was the felt chat asleep
+        // (its sent login then in no running agent to read back) when the daemon was killed?
+        const ids = [chat.session, felt.session];
+        const lifeOut = await ctx.exec(`${ctx.guest}${sessionLifeCommand(ids)}`, 45_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+        const life = sessionLife(lifeOut.stdout, ids, injectedAt, Date.now());
+        for (const [id, row] of life) ctx.log?.(`chaos: ${f.name}: ${id === felt.session ? "felt" : "counting"} chat ${id} at the kill: ${row.atKill}; its lines: ${row.lines.slice(-12).join(" | ") || "none"}`);
+        if (!ok) result.detail += `; the felt chat was ${life.get(felt.session)?.atKill ?? "unknown"} at the kill, the counting chat ${life.get(chat.session)?.atKill ?? "unknown"}`;
       }
       ctx.log?.(`chaos: ${f.name}: ${result.detail}`);
       out.push(result);
@@ -1594,7 +1704,7 @@ export function judgeLoss(input: { n: number; journal: SeqEvent[]; client: SeqEv
 }
 
 /** One `terminal.output_read` answer: the offset asked for and what came back. */
-export type TerminalRead = { after: number; start: number; next: number; complete: boolean; snapshot?: boolean; text: string };
+export type TerminalRead = { after: number; start: number; next: number; end?: number; complete: boolean; gap?: boolean; snapshot?: boolean; text: string };
 
 /**
  * The terminal's text as the client holds it after `reads` (each asked from the last one's `next_offset`), and what was
@@ -1603,7 +1713,11 @@ export type TerminalRead = { after: number; start: number; next: number; complet
  * projection from offset 0 to the stream's end (terminal.output_read's documented contract, tested in cmux-tui's
  * terminal_host_recovery.rs): `start_offset` 0, below `after`, `complete`, `next_offset` at or past `after`. That one
  * replaces what the client held, as a client of the contract does; it is never appended. Any other start is a skip
- * (later) or a repeat (earlier), and an incomplete window is output past retention.
+ * (later) or a repeat (earlier): a cursor older than what the store keeps starts at the oldest kept byte, so output past
+ * retention is a skip. `complete: false` alone is not a loss: the server answers it whenever output arrived after the
+ * window was cut (`end_offset` past `next_offset`, terminal_exit_wait.rs), which a live terminal does often and more so
+ * as reads catch up after a carrier drop; the next read asks from `next_offset`, and contiguity is checked there. It is a
+ * loss only with `gap` (a reconnect gap: bytes before the window are missing), or on the last read (output never read).
  */
 export function assembleTerminal(reads: TerminalRead[]): { text: string; problems: string[]; snapshots: number } {
   const problems: string[] = [];
@@ -1613,7 +1727,8 @@ export function assembleTerminal(reads: TerminalRead[]): { text: string; problem
     const r = reads[i];
     const want = i === 0 ? 0 : reads[i - 1].next;
     if (r.after !== want) problems.push(`read ${i} asked from ${r.after}, not the last read's end ${want}`);
-    if (!r.complete) problems.push(`read ${i} from ${r.after} was not complete (output past retention)`);
+    if (r.gap === true) problems.push(`read ${i} from ${r.after} followed a reconnect gap (output before it is missing)`);
+    else if (!r.complete && i === reads.length - 1) problems.push(`read ${i} from ${r.after} was the last and not complete: output to ${r.end ?? `past ${r.next}`} was never read`);
     if (r.snapshot === true) {
       if (!r.complete || r.start !== 0 || r.next < 0) problems.push(`read ${i} returned an invalid snapshot projection`);
       else { snapshots += 1; text = r.text; }
@@ -1635,9 +1750,9 @@ export function assembleTerminal(reads: TerminalRead[]): { text: string; problem
  * Whether the client lost terminal output: the reads it made over the carrier (in order, each from the last one's
  * `next_offset`) against the copy the machine's own `tee` kept of the same `seq 1 n`.
  *
- * - every read is contiguous with the one before and complete, or is the ended terminal's snapshot (assembleTerminal):
- *   no byte skipped, none read twice, no retention cut (the terminal output paths have no ReplayGap marker; a skip
- *   shows as a later start or an incomplete window);
+ * - every read is contiguous with the one before, or is the ended terminal's snapshot (assembleTerminal): no byte
+ *   skipped, none read twice, no retention cut (a skip shows as a later start), no reconnect gap, and the last window
+ *   complete;
  * - the numbers the client holds are 1..n, each once, in order, and their sha256 is the machine copy's.
  */
 export function judgeTerminal(input: { n: number; reads: TerminalRead[]; machineSha256: string; sha256: (text: string) => string }): LossVerdict {
@@ -1680,4 +1795,128 @@ export function chaosProbeRow(probe: string, results: ChaosResult[], run?: strin
     faults: results,
     ...(run ? { run } : {}),
   };
+}
+
+/**
+ * Leo, 2026-11-29: "what's our time until useful work can exist without your computer being up?" Two answers, each
+ * from the machine's own journal: sign-in to the first tool call the agent ran on the VM (firstToolCallCommand), and,
+ * with the Mac cut mid-turn and the turn left to finish on the VM, reconnect to the client holding all of it
+ * (macComesBack).
+ */
+/** The guest command that prints the chat's first tool call's journal time (`@@first_tool MS`, none: `@@first_tool -`) and the guest clock (`@@guest_now MS`). */
+export function firstToolCallCommand(session: string): string {
+  const py = [
+    "import json, sys",
+    "at = '-'",
+    "for line in sys.stdin:",
+    "    try: e = json.loads(line)",
+    "    except ValueError: continue",
+    "    if isinstance(e, dict) and e.get('kind') == 'tool_call' and isinstance(e.get('at'), (int, float)):",
+    "        at = str(int(e['at'])); break",
+    "print('@@first_tool ' + at)",
+  ].join("\n");
+  return `t=$(mktemp) && { "$c" acp tail ${shq(session)} --since 0 > "$t" 2>/dev/null; rc=$?; python3 -I -c ${shq(py)} < "$t"; rm -f "$t"; ` +
+    `echo "@@guest_now $(date +%s%3N)"; echo "@@exit $rc"; }`;
+}
+
+/**
+ * The first tool call's time on this host's clock from firstToolCallCommand's output and the exec's local send and
+ * answer times: the guest clock read sits between them, so its offset is known to half the round trip (`skew_ms`).
+ * null fields with `why` when the answer holds no tool call or no clock.
+ */
+export function firstToolCallAt(stdout: string, sentAt: number, answeredAt: number): { at: number | null; skew_ms: number; why: string } {
+  const skew = Math.max(0, Math.round((answeredAt - sentAt) / 2));
+  if (!/@@exit 0\b/.test(stdout)) return { at: null, skew_ms: skew, why: `the journal could not be read: ${stdout.trim().slice(-160)}` };
+  const first = /@@first_tool (\S+)/.exec(stdout)?.[1];
+  const now = Number(/@@guest_now (\d+)/.exec(stdout)?.[1]);
+  if (!first || first === "-") return { at: null, skew_ms: skew, why: "the chat's journal holds no tool call" };
+  if (!Number.isFinite(now) || now <= 0) return { at: null, skew_ms: skew, why: "the guest clock could not be read" };
+  const offset = now - (sentAt + answeredAt) / 2;
+  return { at: Math.round(Number(first) - offset), skew_ms: skew, why: "" };
+}
+
+/** Sign-in (epoch ms, this host) to the first tool call `session` ran on the machine, read over `exec`. */
+export async function signInToFirstToolCall(exec: ChaosExec, guest: string, session: string, signedInAt: number): Promise<{ ms: number | null; detail: string }> {
+  const sentAt = Date.now();
+  const r = await exec(`${guest}${firstToolCallCommand(session)}`, 60_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+  const got = firstToolCallAt(r.stdout, sentAt, Date.now());
+  if (got.at === null) return { ms: null, detail: got.why };
+  const ms = got.at - signedInAt;
+  return { ms, detail: `the first tool call ran on the VM ${ms} ms after sign-in (session ${session}, guest clock to ±${got.skew_ms} ms)` };
+}
+
+/** The newest seq of the chat's journal on the machine (journalCommand), or the reason it could not be read. */
+async function journalHead(ctx: ChaosContext, session: string, baseline: number): Promise<number | string> {
+  const r = await ctx.exec(`${ctx.guest}${journalCommand(session, baseline)}`, 120_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+  if (!/@@exit 0/.test(r.stdout)) return `the machine's journal could not be read: ${(r.stdout + r.stderr).slice(-200)}`;
+  return lastSeq(r.stdout, baseline);
+}
+
+/** The highest `seq` of journalCommand's lines, or `floor` with none. */
+export function lastSeq(stdout: string, floor = 0): number {
+  let seq = floor;
+  for (const line of stdout.split("\n")) {
+    try {
+      const n = JSON.parse(line)?.seq;
+      if (typeof n === "number" && n > seq) seq = n;
+    } catch { /* the @@exit line */ }
+  }
+  return seq;
+}
+
+/** One Mac-comes-back sample: reconnect to the client attached, and to it holding all the turn did while it was away. */
+export type MacBackSample = { ok: boolean; attach_ms: number | null; caught_up_ms: number | null; cut_at_step: number; away_seq: number; detail: string };
+
+/**
+ * The Mac side cut mid-turn (the client's carrier dial ended and kept down, ChatClient.suspend, as a Mac that sleeps
+ * or drops its network), the counting turn left to finish on the VM (judged over exec, not the carrier), then the
+ * client back (wake) and timed from the reconnect to holding the journal's last seq. Reuses runChaos's counting turn.
+ */
+export async function macComesBack(ctx: ChaosContext, samples: number): Promise<MacBackSample[]> {
+  const out: MacBackSample[] = [];
+  const chat = new ChatClient(ctx);
+  const failed = (detail: string): MacBackSample => ({ ok: false, attach_ms: null, caught_up_ms: null, cut_at_step: 0, away_seq: 0, detail });
+  try {
+    const opened = await chat.open(ctx.harness ?? "claude").then(() => "", (e: Error) => e.message);
+    if (opened) return [failed(`the client's chat could not be opened over the carrier: ${opened}`)];
+    const facts = await chatFacts(ctx, chat.session);
+    if (!facts.cwd) return [failed(`the counting files have no folder (${facts.text})`)];
+    for (let i = 0; i < samples; i++) {
+      const tag = `${safeTag(ctx.tag)}-macback-${i}`;
+      await chat.caughtUp(chat.held, 60_000);
+      const baseline = chat.held;
+      const from = chat.received.length;
+      const wrote = await idempotentExec(ctx.exec, `${ctx.guest}${countingFilesCommand(facts.cwd, tag)}`, 60_000, 60_000);
+      const dir = /@@dir (\S+)/.exec(wrote.stdout)?.[1];
+      if (!dir) { out.push(failed(`the counting files could not be written: ${(wrote.stdout + wrote.stderr).trim().slice(-200)}`)); continue; }
+      const sent = await chat.prompt(countingPrompt(tag, "mac comes back", dir)).then(() => "", (e: Error) => e.message);
+      if (sent) { out.push(failed(`the turn did not start: ${sent}`)); continue; }
+      const third = Math.ceil(COUNT_STEPS / 3);
+      let reached = 0;
+      for (const until = Date.now() + 120_000; Date.now() < until && reached < third; await sleep(250)) reached = chat.reached(tag, from);
+      if (reached === 0) { out.push(failed("the client saw no step of the turn within 120 s, so the Mac side was not cut")); continue; }
+      const heldAtCut = chat.held;
+      chat.suspend();
+      const turn = await turnOutcome(ctx, countMarker(tag), chat.session);
+      const head = await journalHead(ctx, chat.session, baseline);
+      const backAt = Date.now();
+      chat.wake();
+      if (typeof head === "string") { await chat.waitAttached(backAt + RECOVER_DEADLINE_MS); out.push({ ...failed(head), cut_at_step: reached }); continue; }
+      const attached = await chat.waitAttached(backAt + RECOVER_DEADLINE_MS);
+      const attachMs = attached ? Date.now() - backAt : null;
+      const caught = attached && await chat.caughtUp(head, Math.max(1, backAt + RECOVER_DEADLINE_MS - Date.now()));
+      const caughtMs = caught ? Date.now() - backAt : null;
+      const shown = chat.reached(tag, from);
+      const ok = turn.ok && caughtMs !== null && shown >= COUNT_STEPS;
+      const detail = `cut at step ${reached} of ${COUNT_STEPS} (seq ${heldAtCut}); the turn on the VM ${turn.text}, its journal to seq ${head}; ` +
+        (attachMs === null ? `the client did not attach again within ${RECOVER_DEADLINE_MS / 1000} s` : `attached ${attachMs} ms after the reconnect`) +
+        (caughtMs === null ? (attachMs === null ? "" : `, holding seq ${chat.held} of ${head} at ${RECOVER_DEADLINE_MS / 1000} s`) : `, held all of it at ${caughtMs} ms`) +
+        `; the client shows step ${shown} of ${COUNT_STEPS}`;
+      ctx.log?.(`mac comes back ${i + 1}/${samples}: ${detail}`);
+      out.push({ ok, attach_ms: attachMs, caught_up_ms: caughtMs, cut_at_step: reached, away_seq: Math.max(0, head - heldAtCut), detail });
+    }
+  } finally {
+    chat.stop();
+  }
+  return out;
 }

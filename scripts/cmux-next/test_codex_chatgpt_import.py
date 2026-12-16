@@ -107,6 +107,31 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(imp.clear(), [])
         self.assertFalse(home.exists())
 
+    def test_the_import_writes_its_route_beside_the_settings_file_the_app_runs_on(self):
+        # Staging run 46680355774: the app ran on the proof's scratch cmux-next.json, the import daemon on the default
+        # one, so the route went to ~/.config/cmux-next/routes, the app's daemon listed only `codex-login`, and the
+        # Codex start refused "Your Codex login on this Mac works only on this Mac" with the import ok.
+        config = self.root / "scratch" / "cmux-next.json"
+        config.parent.mkdir()
+        config.write_text("{}\n")
+        imp, seen = self.make()
+        imp.prepare(bundle(self.root), "{}", config)
+        self.assertEqual(seen["env"][m.CONFIG_ENV], str(config))
+        ours = self.root / "scratch" / "routes" / "chatgpt.toml"
+        self.assertEqual(imp.route("chatgpt.toml"), ours)
+        ours.parent.mkdir()
+        ours.write_text("written by the import")
+        default = m.route_file(self.user)
+        default.parent.mkdir(parents=True)
+        default.write_text("the person's")
+        self.assertEqual(imp.clear(), [])
+        self.assertFalse(ours.exists(), "the run's route goes")
+        self.assertTrue(default.exists(), "the default folder's route is not this run's")
+
+    def test_the_default_routes_folder_is_the_settings_folder(self):
+        folder = "cmux-next" if sys.platform == "darwin" else "cmux"
+        self.assertEqual(m.route_file(self.user), self.user / ".config" / folder / "routes" / "chatgpt.toml")
+
     def test_no_login_or_no_bundled_acpmux_fails_before_any_daemon(self):
         imp, seen = self.make()
         self.assertEqual(imp.prepare(bundle(self.root), " ")["error_code"], "codex.import_input")
@@ -147,6 +172,44 @@ class ImportTests(unittest.TestCase):
         route.write_text("written by the import")
         imp.clear()
         self.assertFalse(route.exists())
+
+    def test_clear_removes_the_numbered_route_this_run_wrote_and_keeps_the_taken_one(self):
+        # Staging run 46178641771: `chatgpt.toml` was already there, the import made `chatgpt-2`, and only
+        # `chatgpt.toml` was ever looked at, so `chatgpt-2.toml` stayed on the runner.
+        taken = m.route_file(self.user)
+        taken.parent.mkdir(parents=True)
+        taken.write_text("someone else's")
+        second = {"jsonrpc": "2.0", "id": 1, "result": {"connection": dict(GOOD["result"]["connection"], id="chatgpt-2")}}
+        imp, _ = self.make(answer=second)
+        imp.prepare(bundle(self.root), "{}")
+        ours = m.route_file(self.user, "chatgpt-2.toml")
+        ours.write_text("written by the import")
+        self.assertEqual(imp.clear(), [])
+        self.assertTrue(taken.exists(), "a route the run did not write stays")
+        self.assertFalse(ours.exists(), "the route the run wrote goes")
+
+    def test_seen_keeps_readiness_fields_and_login_lines_only(self):
+        imp, _ = self.make()
+        got = imp.prepare(bundle(self.root), "{}")
+        home = Path(got["home"])
+        (home / "daemon.log").write_text("boot\nchatgpt refresh failed: invalid_grant\nunrelated\n")
+        row = {"id": "chatgpt", "kind": "chatgpt-plan", "families": ["codex"], "enabled": True, "signed_in": False,
+               "sign_in_reason": "expired", "serves_cloud": True, "can_serve_cloud": True, "email": "ci@example.com",
+               "label": "ChatGPT (ci@example.com)"}
+        asked = []
+
+        def call(sock, method, params, timeout):
+            asked.append((sock, method))
+            return {"id": 1, "result": {"connections": [row]}}
+
+        seen = imp.seen(call=call)
+        self.assertEqual(asked, [(home / "acpmux.sock", "_acpmux/connections")])
+        self.assertEqual(seen["connections"][0]["signed_in"], False)
+        self.assertNotIn("email", seen["connections"][0])
+        self.assertNotIn("label", seen["connections"][0])
+        self.assertEqual(seen["log"], ["daemon.log: chatgpt refresh failed: invalid_grant"])
+        self.assertIn("connections_error", imp.seen(call=lambda *a: {"error": {"message": "no such method"}}))
+        imp.clear()
 
 
 if __name__ == "__main__":

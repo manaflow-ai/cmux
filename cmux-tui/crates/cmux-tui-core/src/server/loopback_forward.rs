@@ -44,6 +44,11 @@ use super::{MessageWriter, OutboundStream, Response, send_response};
 use crate::stream_interrupt::StreamInterrupt;
 use crate::{mux::Mux, panic_free::RecoverPoison};
 
+#[path = "loopback_forward_egress.rs"]
+mod egress;
+pub use egress::REMOTE_EGRESS_CAPABILITY;
+pub(super) use egress::{classify_egress_host, egress_ip_allowed};
+
 pub const LOOPBACK_FORWARD_CAPABILITY: &str = "loopback-forward-v1";
 
 /// Largest decoded payload of one `loopback-data` frame, both directions.
@@ -212,6 +217,12 @@ pub(crate) fn classify_target(host: &str) -> Option<LoopbackTarget> {
 fn loopback_ip(address: IpAddr) -> Option<LoopbackTarget> {
     let canonical = address.to_canonical();
     canonical.is_loopback().then_some(LoopbackTarget::Address(canonical))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ForwardTarget {
+    Loopback(LoopbackTarget),
+    RemoteEgress(String),
 }
 
 // MARK: Audit
@@ -584,7 +595,7 @@ impl ForwardStream {
 /// Target to client. Reads only while the client granted credit, and the
 /// outbound stream holds at most two frames, so memory stays bounded.
 fn run_reader(stream: Arc<ForwardStream>, forwarder: Arc<Mux>) {
-    let forwarder = &forwarder.control_clients.loopback;
+    let forwarder = &forwarder.control_clients().loopback;
     let Ok(mut socket) = stream.tcp.try_clone() else {
         stream.fail(forwarder, "internal", true);
         return;
@@ -640,7 +651,7 @@ fn run_reader(stream: Arc<ForwardStream>, forwarder: Arc<Mux>) {
 /// Client to target. Returns credit after each write, batched to a quarter
 /// window or an empty queue.
 fn run_writer(stream: Arc<ForwardStream>, forwarder: Arc<Mux>) {
-    let forwarder = &forwarder.control_clients.loopback;
+    let forwarder = &forwarder.control_clients().loopback;
     let Ok(mut socket) = stream.tcp.try_clone() else {
         stream.fail(forwarder, "internal", true);
         return;
@@ -745,10 +756,10 @@ pub(super) fn try_handle(
         return None;
     }
     let request = serde_json::from_str::<LoopbackRequest>(message).ok()?;
-    let forwarder = &mux.control_clients.loopback;
+    let forwarder = &mux.control_clients().loopback;
     let LoopbackRequest { id, command } = request;
-    let allowed = mux.control_clients.is_unix(client)
-        && mux.control_clients.supports_capability(client, LOOPBACK_FORWARD_CAPABILITY);
+    let allowed = mux.control_clients().is_unix(client)
+        && mux.control_clients().supports_capability(client, LOOPBACK_FORWARD_CAPABILITY);
     match command {
         LoopbackCommand::Status => {
             if !allowed {
@@ -806,7 +817,7 @@ fn open(
     window: Option<usize>,
     writer: &MessageWriter,
 ) -> bool {
-    let forwarder = &mux.control_clients.loopback;
+    let forwarder = &mux.control_clients().loopback;
     let policy = forwarder.policy.read().recover_poison().clone();
     let refusal = if !allowed {
         Some(OpenError::NotEnabled)
@@ -817,7 +828,13 @@ fn open(
     } else {
         None
     };
-    let target = classify_target(&host);
+    let remote_egress_allowed =
+        allowed && mux.control_clients().supports_capability(client, REMOTE_EGRESS_CAPABILITY);
+    let target = classify_target(&host).map(ForwardTarget::Loopback).or_else(|| {
+        remote_egress_allowed
+            .then(|| classify_egress_host(&host).map(ForwardTarget::RemoteEgress))
+            .flatten()
+    });
     let refusal = refusal
         .or_else(|| target.is_none().then_some(OpenError::DeniedHost))
         .or_else(|| (!policy.permits_port(port)).then_some(OpenError::DeniedPort));
@@ -877,19 +894,37 @@ fn connect_and_start(
     stream_id: u64,
     host: String,
     port: u16,
-    target: LoopbackTarget,
+    target: ForwardTarget,
     window: usize,
     writer: MessageWriter,
 ) {
-    let forwarder = &mux.control_clients.loopback;
+    let forwarder = &mux.control_clients().loopback;
     let started = Instant::now();
     let mut failure = OpenError::Refused;
     let mut connected = None;
-    for address in target.candidates(port) {
+    let (candidates, is_loopback) = match target {
+        ForwardTarget::Loopback(loopback) => (loopback.candidates(port), true),
+        ForwardTarget::RemoteEgress(ref remote_host) => {
+            match egress::resolve_egress_addrs(remote_host, port) {
+                Ok(addrs) => (addrs, false),
+                Err(()) => {
+                    failure = OpenError::DeniedHost;
+                    (Vec::new(), false)
+                }
+            }
+        }
+    };
+    for address in candidates {
         match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
             Ok(socket) => {
-                // Defense in depth: the peer must be a loopback address.
-                if socket.peer_addr().is_ok_and(|peer| peer.ip().to_canonical().is_loopback()) {
+                let peer_ok = socket.peer_addr().is_ok_and(|peer| {
+                    if is_loopback {
+                        peer.ip().to_canonical().is_loopback()
+                    } else {
+                        egress_ip_allowed(peer.ip())
+                    }
+                });
+                if peer_ok {
                     connected = Some((socket, address));
                     break;
                 }
@@ -961,7 +996,7 @@ fn connect_and_start(
         let mux = Arc::downgrade(&mux);
         connection_closed.on_fire(move || {
             if let (Some(stream), Some(mux)) = (stream.upgrade(), mux.upgrade()) {
-                stream.fail(&mux.control_clients.loopback, "disconnected", false);
+                stream.fail(&mux.control_clients().loopback, "disconnected", false);
             }
         });
     }
@@ -1047,16 +1082,22 @@ fn unknown_stream(writer: &MessageWriter, id: Option<Value>, stream: u64) -> boo
     }
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub trait MuxLoopbackForwardExt {
     /// Applies `server.loopback_forward` from the daemon configuration.
-    pub fn set_loopback_forward_policy(&self, policy: LoopbackForwardPolicy) {
-        self.control_clients.loopback.set_policy(policy);
-    }
-
+    fn set_loopback_forward_policy(&self, policy: LoopbackForwardPolicy);
     /// Sends one line per finished or refused forwarded connection to the
     /// daemon log (the audit trail beside `loopback-status`).
-    pub fn set_loopback_forward_audit_reporter(&self, reporter: AuditReporter) {
-        self.control_clients.loopback.set_diagnostics(reporter);
+    fn set_loopback_forward_audit_reporter(&self, reporter: AuditReporter);
+}
+
+impl MuxLoopbackForwardExt for Mux {
+    fn set_loopback_forward_policy(&self, policy: LoopbackForwardPolicy) {
+        self.control_clients().loopback.set_policy(policy);
+    }
+
+    fn set_loopback_forward_audit_reporter(&self, reporter: AuditReporter) {
+        self.control_clients().loopback.set_diagnostics(reporter);
     }
 }
 
@@ -1136,7 +1177,7 @@ pub(super) fn open_for_test(
         stream,
         "127.0.0.1".into(),
         port,
-        target,
+        ForwardTarget::Loopback(target),
         DEFAULT_CLIENT_WINDOW,
         writer.clone(),
     );

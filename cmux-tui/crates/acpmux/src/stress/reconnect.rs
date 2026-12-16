@@ -1,6 +1,6 @@
 //! A peer's reconnect loop (`Peer::run`) through a long outage, in ticked time: every dial fails
 //! at once (`peer::test_dial`), tokio's clock is paused, the wall clock follows it, and jitter is
-//! seeded. A day and more of backoff, the hourly park after a day down
+//! seeded. Hours of backoff, the hourly park of a peer down `COLD_AFTER_MS`
 //! (`peer_link::Link::retry_delay`) and a laptop sleep in the middle of a wait run in
 //! milliseconds, and the same seed gives the same schedule.
 
@@ -11,7 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a peer is down before its retries park hourly (#74142).
+const COLD: Duration = Duration::from_millis(crate::peer_link::COLD_AFTER_MS);
 const PARK: Duration = Duration::from_secs(3_600);
 const PARK_JITTER: Duration = Duration::from_secs(60);
 /// Tokio's timer wheel rounds a deadline up to the next millisecond.
@@ -46,38 +47,39 @@ async fn ladder(seed: u64, outage: Duration) -> Vec<(Duration, Duration)> {
         .collect()
 }
 
-/// 26 hours down: the doubling ladder from 500 ms to the 60 s cap, each step in its upper half,
-/// then one attempt an hour (plus up to a minute) once a day has passed, the same draws for the
-/// same seed, and all of it in well under a second of wall time.
+/// Two and a half hours down: the doubling ladder from 500 ms to the 60 s cap, each step in its
+/// upper half, then one attempt an hour (plus up to a minute) once `COLD` has passed, the same
+/// draws for the same seed, and all of it in well under a second of wall time.
 #[tokio::test(start_paused = true)]
 async fn a_day_down_runs_the_whole_reconnect_ladder_in_milliseconds() {
-    let outage = DAY + Duration::from_secs(2 * 60 * 60);
+    let outage = COLD + Duration::from_secs(2 * 60 * 60);
     let wall = std::time::Instant::now();
     let gaps = ladder(7, outage).await;
     let took = wall.elapsed();
 
     let mut parked = 0;
     for (i, (gap, down_for)) in gaps.iter().copied().enumerate() {
-        if down_for + Duration::from_secs(1) < DAY {
+        if down_for + Duration::from_secs(1) < COLD {
             let step = Backoff::BASE.saturating_mul(1 << i.min(16)).min(Backoff::CAP);
             assert!(
                 gap + TICK >= step / 2 && gap <= step + TICK,
                 "gap {i} is {gap:?}, outside the upper half of its {step:?} step"
             );
-        } else if down_for > DAY + Duration::from_secs(1) {
+        } else if down_for > COLD + Duration::from_secs(1) {
             assert!(
                 gap + TICK >= PARK && gap <= PARK + PARK_JITTER + TICK,
-                "gap {i}, {down_for:?} down, is {gap:?}: a day down retries hourly"
+                "gap {i}, {down_for:?} down, is {gap:?}: a cold peer retries hourly"
             );
             parked += 1;
         }
     }
-    let laddered = gaps.iter().filter(|(_, down)| *down < DAY).count();
-    // At the cap a gap is 30 to 60 s, so a day holds 1,440 to 2,880 of them.
-    assert!((1_440..=2_880).contains(&laddered), "{laddered} attempts in the first day");
-    assert!((1..=2).contains(&parked), "{parked} parked attempts in the 2 h after the day");
+    let laddered = gaps.iter().filter(|(_, down)| *down < COLD).count();
+    // At the cap a gap is 30 to 60 s, so 30 minutes hold 30 to 60 of them, plus at most the
+    // 7 steps of the ladder below the cap (500 ms to 32 s, under 64 s together).
+    assert!((30..=67).contains(&laddered), "{laddered} attempts before the peer went cold");
+    assert!((1..=2).contains(&parked), "{parked} parked attempts in the 2 h after it went cold");
     // The gaps are ticked time and replay exactly: the followed wall clock is ticked time too
-    // (`test_clock::followed_now_ms`), so the day is reached on the same attempt in each run,
+    // (`test_clock::followed_now_ms`), so `COLD` is reached on the same attempt in each run,
     // however long the run takes on a loaded host.
     let schedule = |gaps: &[(Duration, Duration)]| gaps.iter().map(|g| g.0).collect::<Vec<_>>();
     let replay = ladder(7, outage).await;
@@ -85,11 +87,11 @@ async fn a_day_down_runs_the_whole_reconnect_ladder_in_milliseconds() {
     let other = ladder(8, outage).await;
     assert_ne!(schedule(&gaps), schedule(&other), "another seed draws another schedule");
     eprintln!(
-        "reconnect ladder: {:?} of outage, {} dials ({laddered} in the first day, {parked} parked) in {took:?} wall",
+        "reconnect ladder: {:?} of outage, {} dials ({laddered} before cold, {parked} parked) in {took:?} wall",
         outage,
         gaps.len() + 1
     );
-    assert!(took < Duration::from_secs(5), "26 h of reconnects took {took:?} of wall time");
+    assert!(took < Duration::from_secs(5), "2.5 h of reconnects took {took:?} of wall time");
 }
 
 /// A laptop that sleeps through a capped backoff wait redials at the wake, within one clock
@@ -186,10 +188,28 @@ async fn a_refused_ssh_login_is_not_redialed_in_a_loop_while_a_chat_asks() {
     assert!(hour <= 6, "{hour} refused logins in an hour");
 }
 
-/// A link that is down for any other reason (a host that is off, a dead network) still redials
-/// within a second while a chat asks: only a refused login waits.
+/// A link that is down for any other reason (a host that is off, a dead network) keeps redialing
+/// while a chat asks, at least once per `Backoff::CAP`, where a refused login waits minutes. Not
+/// once a second: since #64248 a wanted peer that keeps failing backs off to
+/// `Backoff::WANTED_SLOW_CAP`, and past `WANTED_OUTAGE_FOR` asks no longer cut the wait (dozens
+/// of unreachable saved peers redialed each second held the daemon at 130-220% CPU). The first
+/// `Backoff::WANTED_FAST_OUTAGE` of an outage still redials within a second (#69670: a network
+/// back after a minute is back on the next try), so the slow pace is counted past it.
 #[tokio::test(start_paused = true)]
-async fn an_unreachable_peer_a_chat_asks_for_still_redials_each_second() {
-    let dials = dials_while_asked(5, 10, false).await;
-    assert!(dials >= 300, "{dials} dials in 10 minutes while asked");
+async fn an_unreachable_peer_a_chat_asks_for_keeps_redialing_but_not_each_second() {
+    let attempts = asked_attempts(5, 10, test_dial::refuse_all).await;
+    let least = (600 / Backoff::CAP.as_secs()) as usize;
+    let dials = attempts.len();
+    assert!(dials >= least, "{dials} dials in 10 minutes while asked, under {least}");
+    let start = attempts[0].0;
+    let fast = Backoff::WANTED_FAST_OUTAGE;
+    let late = attempts.iter().filter(|a| a.0 - start > fast + TICK).count();
+    // Each wait past the young outage is drawn from the upper half of `WANTED_SLOW_CAP`.
+    let span = Duration::from_secs(600) - fast;
+    let most = (span.as_secs() / (Backoff::WANTED_SLOW_CAP.as_secs() / 2)) as usize + 1;
+    assert!(
+        late <= most,
+        "{late} dials in the {span:?} past the first {fast:?} of the outage while asked: \
+         about one a second ({dials} in all)"
+    );
 }

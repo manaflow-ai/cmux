@@ -30,6 +30,7 @@ impl Brain {
             AgentEvent::Up(sessions) => {
                 self.agents_up = true;
                 self.reap_closed_compactor_sessions(&sessions);
+                self.reap_idle_turn_sessions(&sessions);
                 self.reconcile_spawns(&sessions);
                 // Every saved pending request, even on a previously completed
                 // run, must still have its acpmux session after a reconnect.
@@ -41,6 +42,9 @@ impl Brain {
                     .filter(|s| {
                         s.peer.is_none()
                             && s.permission.is_some()
+                            // Its session is on another daemon of the home:
+                            // its request still waits there.
+                            && s.daemon.as_deref().is_none_or(|d| self.is_this_daemon(d))
                             && !sessions
                                 .iter()
                                 .any(|session| Some(&session.session_id) == s.session_id.as_ref())
@@ -211,6 +215,54 @@ impl Brain {
         }
         (self.log)(&format!(
             "ended {} closed compactor session(s) a stopped host or an older acpmux left{}",
+            leftovers.len() - failed,
+            if failed > 0 {
+                format!(" ({failed} could not be ended)")
+            } else {
+                String::new()
+            }
+        ));
+    }
+
+    /// Ends this Chief's idle turn sessions that nothing holds: not the
+    /// running turn's, not the kept one, not an orphan waiting to be folded
+    /// and not one draining work moved to the background. They are what a
+    /// stopped host left: an update's handoff drops a kept session the next
+    /// host does not take up, and each one stayed listed for good. A lane
+    /// host, 2026-12-14: 27 of them sat idle, every one counted against its
+    /// session cap while new lanes were placed past it. A busy or closed
+    /// session, another Chief's and a compactor's are left alone.
+    fn reap_idle_turn_sessions(&self, sessions: &[SessionSummary]) {
+        let held: std::collections::BTreeSet<&str> = self
+            .state
+            .turn
+            .as_ref()
+            .and_then(|t| t.session_id.as_deref())
+            .into_iter()
+            .chain(self.state.kept_session.as_deref())
+            .chain(self.kept.as_ref().map(|k| k.kept.session.as_str()))
+            .chain(self.state.orphans.iter().map(|o| o.session.as_str()))
+            .chain(self.draining.iter().map(|d| d.session.as_str()))
+            .collect();
+        let leftovers: Vec<&SessionSummary> = sessions
+            .iter()
+            .filter(|s| {
+                s.status == SessionStatus::Idle
+                    && self.is_own_turn_session(s)
+                    && !held.contains(s.session_id.as_str())
+            })
+            .collect();
+        if leftovers.is_empty() {
+            return;
+        }
+        let mut failed = 0;
+        for s in &leftovers {
+            if self.agents.end_session(&s.session_id).is_err() {
+                failed += 1;
+            }
+        }
+        (self.log)(&format!(
+            "ended {} idle turn session(s) no turn holds, left by a stopped host{}",
             leftovers.len() - failed,
             if failed > 0 {
                 format!(" ({failed} could not be ended)")
@@ -623,6 +675,12 @@ fn is_notice(msg: &serde_json::Map<String, Value>) -> bool {
                         x.pointer("/provenance/kind").and_then(Value::as_str) == Some("notice")
                     })
             }),
+        // The inbox's wake for held tool notices (task ends): each of its messages a notice.
+        Some("inbox_notice") => {
+            let mut messages = inbox_notice_messages(Some(provenance)).peekable();
+            messages.peek().is_some()
+                && messages.all(|m| m.get("notice").is_some_and(Value::is_object))
+        }
         _ => false,
     }
 }
@@ -725,11 +783,105 @@ fn notice_task_ids(msg: &serde_json::Map<String, Value>) -> Vec<String> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
+        .chain(inbox_notice_messages(provenance))
     {
         take(m.pointer("/provenance/bgTaskId"));
         take(m.get("promptId"));
     }
+    // The inbox's wake (`inbox_notice`) lists each thread's prompt ids too.
+    for thread in inbox_notice_threads(provenance) {
+        for id in thread
+            .get("promptIds")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            take(Some(id));
+        }
+    }
     out
+}
+
+/// The threads of an acpmux inbox wake (`provenance.kind` `inbox_notice`): how a held task end
+/// reaches an idle chat since its exit-0 ends go through the inbox (`bg_notify.rs` `end_hold`).
+fn inbox_notice_threads(provenance: Option<&Value>) -> impl Iterator<Item = &Value> {
+    provenance
+        .filter(|p| p.get("kind").and_then(Value::as_str) == Some("inbox_notice"))
+        .and_then(|p| p.get("threads"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+/// The messages of every thread of an inbox wake ([`inbox_notice_threads`]).
+fn inbox_notice_messages(provenance: Option<&Value>) -> impl Iterator<Item = &Value> {
+    inbox_notice_threads(provenance).flat_map(|t| {
+        t.get("messages")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    })
+}
+
+/// How long past its deadline a task end held in a subagent's inbox may still wake it before
+/// the tick says nothing did ([`held_wake_due`]): the inbox's own timer, then a turn's start.
+pub(super) const HELD_WAKE_GRACE_MS: u64 = 2 * 60 * 1000;
+
+/// When acpmux's inbox owes the chat the wake for a task end it holds, if it holds one no turn
+/// has taken since: an exit-0 end into an idle chat (and a coordinator's or an orphan's into any)
+/// waits in the inbox (`mux` `inbox`, `bg_notify.rs` `end_hold`) up to its `within`, capped by its
+/// class's deadline (`prompt_class::due_at`), then starts a turn. Until then the end has not
+/// failed to wake the chat: it is on its way (a1193, 2026-11-28: the tick read the gap as "nothing
+/// woke it", the Chief told it to go on, and that tell cancelled the turn the inbox started).
+pub(super) fn held_wake_due(events: &[AcpmuxEvent]) -> Option<u64> {
+    /// `prompt_class::RESULT_DEADLINE_MS` / `FYI_DEADLINE_MS`.
+    const RESULT_MS: u64 = 15 * 60 * 1000;
+    const FYI_MS: u64 = 60 * 60 * 1000;
+    // Each held end's prompt id and when its wake is due.
+    let mut held: Vec<(String, u64)> = Vec::new();
+    for e in events.iter().filter(|e| e.dir == "mux") {
+        match e.kind.as_str() {
+            "inbox" => {
+                let provenance = e.msg.get("_meta").and_then(|m| m.get("provenance"));
+                let Some(id) = e.msg.get("promptId").and_then(Value::as_str) else {
+                    continue;
+                };
+                let task_end = id.starts_with("bg-done-")
+                    || provenance.and_then(|p| p.get("bgTaskId")).is_some();
+                let Some(at) = e.at.filter(|_| task_end) else {
+                    continue;
+                };
+                let cap = match e.msg.get("class").and_then(Value::as_str) {
+                    Some("block" | "question") => 0,
+                    Some("fyi") => FYI_MS,
+                    _ => RESULT_MS,
+                };
+                let within = provenance
+                    .and_then(|p| p.get("within"))
+                    .and_then(Value::as_u64);
+                held.retain(|(h, _)| h != id);
+                held.push((
+                    id.to_owned(),
+                    at.saturating_add(within.map_or(cap, |w| w.min(cap))),
+                ));
+            }
+            // The chat took it (into a running turn, or a wake's turn), or it left the inbox.
+            "inbox_noticed" | "inbox_read" | "inbox_removed" => {
+                let ids = e.msg.get("promptIds").and_then(Value::as_array);
+                let gone: Vec<&str> = ids
+                    .into_iter()
+                    .flatten()
+                    .chain(e.msg.get("promptId"))
+                    .filter_map(Value::as_str)
+                    .collect();
+                held.retain(|(h, _)| !gone.contains(&h.as_str()));
+            }
+            // A turn started since: it took what the inbox held.
+            "turn_started" => held.clear(),
+            _ => {}
+        }
+    }
+    held.into_iter().map(|(_, due)| due).max()
 }
 
 pub(super) fn has_goal(events: &[AcpmuxEvent]) -> bool {

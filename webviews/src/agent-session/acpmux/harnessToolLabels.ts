@@ -25,8 +25,6 @@ export const HARNESS_TOOLS = {
   ExitWorktree: "exitWorktree",
 } as const;
 
-export type HarnessToolName = keyof typeof HARNESS_TOOLS;
-
 /// The skill a Claude Code Skill call loads (`rawInput.skill`, "cmux:agents" for a plugin's), or
 /// undefined before its input arrives.
 function skillName(tool: Tool): string | undefined {

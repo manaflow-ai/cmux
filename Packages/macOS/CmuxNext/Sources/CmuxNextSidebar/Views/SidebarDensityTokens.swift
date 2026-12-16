@@ -53,9 +53,7 @@ enum SidebarDensityTokens {
     }
     /// A machine or section header in the list, and a band's header.
     static var headerHeight: CGFloat { Metrics.sidebarHeaderHeight + extra }
-    /// Rows inset from the sidebar edge, and their content from the row edge: `SidebarRowTokens.horizontalInset`'s
-    /// rule, read from its two inputs. Every row frame reads it several times (`SidebarListView.frame(for:)`), and
-    /// `SidebarRowTokens.current` builds the whole token set, fonts too, for each read.
+    /// The gap from the sidebar edge to a row's fill. The row tuner resolves the look, density and traffic-light alignment.
     static var horizontalInset: CGFloat { SidebarRowTuning.outerInset.value }
     /// The padding between a one-line row's fill and its content on every side (Lawrence 2026-11-09: "for each
     /// workspace row, padding on left/bottom/top/right should be even, on all densities"): the room the row's title

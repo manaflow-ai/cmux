@@ -24,7 +24,8 @@ SHA = "b" * 40
 
 def run_step(pr: str, pulls: str, live: bool, limited: str = "") -> tuple[int, list[str], str]:
     job = WORKFLOW["jobs"]["request-pr"]
-    script = job["steps"][0]["run"]
+    # By name: the job's first step records its deadline (JOB_END_EPOCH, #67214), so the dispatch is not steps[0].
+    script = next(s["run"] for s in job["steps"] if s.get("name") == "Dispatch cmux-tui artifacts on the pull request's branch")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         calls = root / "calls"
@@ -55,10 +56,26 @@ class TreeRequestPr(unittest.TestCase):
     def test_an_open_lane_pr_head_is_dispatched_on_its_branch(self) -> None:
         code, calls, summary = run_step("123", open_pr(), live=False)
         self.assertEqual(code, 0)
+        # #78473: a try build builds only the darwin leg (mac_live_only), in one dispatch.
         self.assertIn("gh workflow run cmux-tui-artifacts.yml --repo manaflow-ai/cmux --ref lane/daemon-fix "
-                      "-f daemon_tests=false", calls)
+                      "-f daemon_tests=false -f mac_live_only=true", calls)
+        self.assertEqual(len([c for c in calls if "workflow run" in c]), 1, calls)
         self.assertIn(f"cmux-tui/{SHA}/mac-live.json", summary)
         self.assertIn("cmux app try 123", summary)
+
+    def test_a_branch_older_than_the_mac_live_only_input_takes_the_full_build(self) -> None:
+        # GitHub refuses an input the branch's workflow does not declare (HTTP 422 "Unexpected inputs provided"):
+        # only that refusal dispatches again, without the input.
+        code, calls, summary = run_step("123", open_pr(), live=False,
+                                        limited='Unexpected inputs provided: ["mac_live_only"]')
+        self.assertEqual(code, 0, summary)
+        dispatches = [c for c in calls if "workflow run" in c]
+        self.assertEqual(dispatches, [
+            "gh workflow run cmux-tui-artifacts.yml --repo manaflow-ai/cmux --ref lane/daemon-fix "
+            "-f daemon_tests=false -f mac_live_only=true",
+            "gh workflow run cmux-tui-artifacts.yml --repo manaflow-ai/cmux --ref lane/daemon-fix "
+            "-f daemon_tests=false"])
+        self.assertFalse([c for c in calls if "rate_limit" in c])
 
     def test_a_dispatch_past_the_installation_limit_waits_for_its_reset(self) -> None:
         code, calls, summary = run_step("123", open_pr(), live=False,
@@ -83,12 +100,14 @@ class TreeRequestPr(unittest.TestCase):
         self.assertIn("nothing is built", summary)
 
     def test_refusals_dispatch_nothing(self) -> None:
-        for pr, pulls in (("abc", open_pr()), ("123", open_pr(state="closed")),
-                          ("123", open_pr(repo="someone/fork")), ("123", open_pr(branch="cmux-tui-pin-x")),
-                          ("123", open_pr(branch="feat-cmux-next"))):
+        # A closed PR has no head left to build: nothing is built, and since #70541 that is not a red.
+        for pr, pulls, refused in (("abc", open_pr(), True), ("123", open_pr(state="closed"), False),
+                                   ("123", open_pr(repo="someone/fork"), True),
+                                   ("123", open_pr(branch="cmux-tui-pin-x"), True),
+                                   ("123", open_pr(branch="feat-cmux-next"), True)):
             with self.subTest(pr=pr, pulls=pulls):
                 code, calls, _ = run_step(pr, pulls, live=False)
-                self.assertNotEqual(code, 0)
+                self.assertEqual(code != 0, refused)
                 self.assertFalse([c for c in calls if "workflow run" in c])
 
     def test_the_commit_job_and_the_pr_job_never_both_run(self) -> None:

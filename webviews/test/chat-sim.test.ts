@@ -148,8 +148,8 @@ test("chat simulator: a sanitized replay of a recorded lane chat draws no two ro
 });
 
 // Leo, 2026-11-22 22:10Z, on the six minutes from 22:05 to 22:11Z this fixture replays (his acpmux
-// chat on cosmic-gray, sanitized): "IMMENSE BULLSHIT JUST HAPPENED. ENTIRE THING FUCKING BLANKED AND
-// FUCKING SHIFTED AND PLAYED SOME BULLSHIT ANIMATIONS WHEN YOU STARTED A SUBAGENT AND THE PANE JUST WENT
+// chat on cosmic-gray, sanitized): "Immense nonsense just happened. Entire thing blanked and
+// shifted and played some nonsense animations when you started a subagent and the pane just went
 // CRAZY STUPID". His screenshots showed ~15 "started working" rows a turn, each 6-12 chips, the chips
 // squeezed empty or to one or two letters. Rule (d): a turn has one start line, it names at most three
 // subagents, each by name and each one the pane saw start (one first read mid-run is not news), and
@@ -427,4 +427,38 @@ test("chat simulator: think-then-answer: the live line under a thought stands th
   expect(reply.size).toBe(1);
   expect(live.size).toBe(1);
   expect([...live]).toEqual([...reply]);
+});
+
+// Leo, 2026-11-28: "cant talk to gui chats" under model overload. Through 16 retries in three storms
+// (one before the first reply, one mid-reply, one on a queued prompt), the turn stays live, the live
+// line never shouts the error, no turn ends failed, and the person's steer and queued prompt stay drawn.
+test("chat simulator: overload-storm: the chat keeps working through overload storms", () => {
+  const result = runSimulation(SCENARIOS["overload-storm"]!());
+  const said = (step: (typeof result.traces)[number], words: string) =>
+    (step.rows ?? []).some((row) => row.kind === "user" && row.text?.toLowerCase().startsWith(words));
+  let storms = 0;
+  let steerSeen = false;
+  for (const step of result.traces) {
+    const rows = step.rows ?? [];
+    expect({ step: step.step, failed: rows.some((row) => row.error || row.status === "failed") }).toEqual({
+      step: step.step,
+      failed: false,
+    });
+    if (step.label.startsWith("turn_retrying")) {
+      storms += 1;
+      expect({ step: step.step, working: step.working }).toEqual({ step: step.step, working: true });
+      for (const row of rows.filter((row) => row.live && row.text))
+        expect({ step: step.step, text: /overload|529|429|error/i.test(row.text!) }).toEqual({
+          step: step.step,
+          text: false,
+        });
+    }
+    if (said(step, "keep it to three lines")) steerSeen = true;
+    else if (steerSeen) expect({ step: step.step, steerKept: false }).toEqual({ step: step.step, steerKept: true });
+  }
+  expect(storms).toBe(16);
+  const last = result.traces.at(-1)!;
+  expect(last.turnEnded).toBe(true);
+  expect(said(last, "keep it to three lines") && said(last, "then post it")).toBe(true);
+  expect(result.violations.map((violation) => `${violation.rule} ${violation.label}: ${violation.detail}`)).toEqual([]);
 });

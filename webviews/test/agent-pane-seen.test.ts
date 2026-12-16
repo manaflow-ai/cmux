@@ -45,6 +45,9 @@ await requireBrowserLane("agent-pane-seen.test.ts", async () => {
   /// side by side, #19831) the first page's cold modules load slowly and its attach came after 10 s.
   const COLD_START_MS = 11_000;
   let coldStart = true;
+  /// Set once the cold `initialize` is answered. The pane sends its attach with `initialize`, before
+  /// the handshake answers (#55175), so a seen attach no longer means the pane has connected.
+  let handshook = false;
   /// While set, the stand-in holds the attach's reply until `releaseAttach` runs.
   let holdAttach = false;
   let releaseAttach: (() => void) | undefined;
@@ -91,7 +94,11 @@ await requireBrowserLane("agent-pane-seen.test.ts", async () => {
           }
           if (coldStart && message.method === "initialize") {
             coldStart = false;
-            setTimeout(reply, COLD_START_MS);
+            setTimeout(() => {
+              reply();
+              handshook = true;
+              for (const wake of waiting) wake();
+            }, COLD_START_MS);
             return;
           }
           if (holdAttach && message.method === "_acpmux/attach") releaseAttach = reply;
@@ -200,7 +207,9 @@ await requireBrowserLane("agent-pane-seen.test.ts", async () => {
       // Closed even on a failure: a page left open would attach during the next test.
       try {
         const attached = () => sent.find((m) => m.method === "_acpmux/attach" && m.params.sessionId === SESSION);
-        await until(() => attached() !== undefined, "the attach", ATTACH_MS);
+        // The attach goes out with `initialize` (#55175): the pane is connected, and takes a lag
+        // notice, only once the handshake has answered too.
+        await until(() => attached() !== undefined && handshook, "the attach and the handshake's answer", ATTACH_MS);
         const attach = attached();
         expect(attach?.params.visible).toBe(true);
         await setVisibility(page, "hidden");

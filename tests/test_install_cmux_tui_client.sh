@@ -29,6 +29,10 @@ if [ "$(basename "$0")" = acpmux ]; then
   printf '%s\n' 'acpmux 0.1.0 (test)'
   exit 0
 fi
+if [ "$1" = --version ] && [ -n "${TEST_PUBLISHER:-}" ]; then
+  echo "cmux 2.0.0 ($TEST_PUBLISHER; ghostty 75b1fa096ece582a98cc4e8b2dbc32beb3d8281b)"
+  exit 0
+fi
 [ "$1" = remote-probe ] && [ "$2" = --json ] || exit 64
 if [ "${FAKE_SSH_MACOS_FROM_CLIENT:-0}" = 1 ]; then
   printf '%s\n' '{"app":"cmux-tui","capabilities":["wireguard-hub","test-capability","ssh-payload-download","ssh-payload-macos-from-client"]}'
@@ -143,6 +147,11 @@ if [[ "\$url" == */cmux-tui-attestations/* ]]; then
 fi
 printf 'curl %s\n' "\$url" >> "$EVENTS"
 if [[ -n "\${FAKE_CURL_ARGS_LOG:-}" ]]; then printf '%s\n' "\$args" >> "\$FAKE_CURL_ARGS_LOG"; fi
+if [[ -n "\${TEST_PUBLISHER:-}" && "\$url" == */\$TEST_PUBLISHER/* ]]; then
+  [[ "\$url" == */manifest.json && -f "$SERVE/producer.json" ]] || exit 22
+  cp "$SERVE/producer.json" "\$out"
+  exit 0
+fi
 if [[ "\${FAKE_CURL_FAIL_MANIFEST:-0}" == 1 && "\$url" == */manifest.json ]]; then
   printf 'incomplete manifest\n' > "\$out"
   exit 22
@@ -178,6 +187,7 @@ printf 'gh %s\n' "\$*" >> "$EVENTS"
 if [[ " \$* " == *" --bundle "* ]]; then exit "\${FAKE_GH_BUNDLE_EXIT:-0}"; fi
 # FAKE_GH_RATE_LIMITED_FILE holds how many more calls answer like an exhausted
 # GitHub API installation quota (nightly run 37526635018) before gh recovers.
+if [[ "\${FAIL_PRODUCER_ATTESTATION:-}" == 1 && "\$*" == *"--source-digest \$TEST_PUBLISHER"* ]]; then exit 1; fi
 if [ -n "\${FAKE_GH_RATE_LIMITED_FILE:-}" ]; then
   left="\$(cat "\$FAKE_GH_RATE_LIMITED_FILE")"
   if [ "\$left" -gt 0 ]; then
@@ -220,6 +230,7 @@ install_remote() { # <app> [installer options]
   : > "$EVENTS.bundle"
   REMOTE_INSTALL_SEQ=$((REMOTE_INSTALL_SEQ + 1))
   PATH="$FAKEBIN:$PATH" CMUX_TUI_CLIENT_CACHE="$TEST_DIR/cache-$REMOTE_INSTALL_SEQ" \
+    CMUX_TUI_ATTESTATION_CACHE="${ATTEST_CACHE:-$TEST_DIR/attest-cache-$REMOTE_INSTALL_SEQ}" \
     CMUX_TUI_CLIENT_DOWNLOAD_MAX_SECONDS="$DOWNLOAD_BUDGET" /bin/bash \
     "$ROOT_DIR/scripts/install-cmux-tui-client.sh" "$app" \
     --manifest-url "https://files.example.test/cmux-tui/$COMMIT/manifest.json" "$@"
@@ -232,7 +243,7 @@ ATTESTED_APP="$TEST_DIR/Attested.app"
 install_remote "$ATTESTED_APP" --expected-commit "$COMMIT" --attest-signer-workflow "$SIGNER" \
   --require-capability wireguard-hub > "$TEST_DIR/attested.log" 2>&1
 cmp "$CLIENT" "$ATTESTED_APP/Contents/Resources/bin/cmux"
-grep -q "^gh attestation verify .*manifest.* --repo manaflow-ai/cmux --signer-workflow $SIGNER --source-digest $COMMIT\$" "$EVENTS"
+grep -q "^gh attestation verify .*manifest.* --repo manaflow-ai/cmux --signer-workflow $SIGNER --source-digest $COMMIT --format json\$" "$EVENTS"
 # The manifest is verified before any slice it names is fetched.
 [ "$(sed -n '1p' "$EVENTS")" = "curl https://files.example.test/cmux-tui/$COMMIT/manifest.json" ]
 [ "$(sed -n '2p' "$EVENTS" | cut -d' ' -f1-3)" = "gh attestation verify" ]
@@ -260,6 +271,76 @@ grep -q -- '--continue-at -' "$FAKE_CURL_ARGS_LOG"
 manifest_args="$(sed -n '1p' "$FAKE_CURL_ARGS_LOG")"
 [[ "$manifest_args" != *'--continue-at -'* ]]
 echo "PASS: manifest is atomic and slices are resumable within a bounded budget"
+
+# RC5 reused an older build without adoptedFrom. The binary's version is
+# only a lookup hint. Require its own attested digest for this slice and tree.
+release_commit=e177736817b563d96c31b1abbbaea68df956332e
+publisher=edc33293b4f8fae5f737580335ed9d7dc7d54364
+tree=57966ccfbcb0f8bae25e16679a094e51ccbbea50
+release_app="$TEST_DIR/Release.app"
+stamp="$release_app/Contents/Resources/bin/cmux-tui.version"
+release_install() {
+  FAKE_SSH_MACOS_FROM_CLIENT=1 install_remote "$release_app" \
+    --manifest-url "https://files.example.test/cmux-tui/$release_commit/$1" \
+    --expected-commit "$release_commit" --release-tree-key "$tree" --arch "$2" \
+    --require-acpmux --require-capability wireguard-hub > "$TEST_DIR/release.log" 2>&1
+}
+(
+  export TEST_PUBLISHER="$publisher" TEST_TREE="$tree"
+  # Only the tree lookup is simulated. The real installer, version writer,
+  # SHA checks, and per-commit gh verification calls run against fixtures.
+  cat > "$FAKEBIN/python3" <<'PY'
+#!/bin/bash
+if [[ "$1" == */cmux_tui_tree_key.py && "${@: -1}" == "$TEST_PUBLISHER" ]]; then
+  echo "$TEST_TREE"
+  exit
+fi
+exec "$REAL_PYTHON" "$@"
+PY
+  chmod +x "$FAKEBIN/python3"
+  export REAL_PYTHON="$(command -v python3)"
+  cp "$SERVE/manifest.json" "$TEST_DIR/primary.json"
+  printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s","cmux-tui-x86_64-apple-darwin":"%s"}}\n' \
+    "$release_commit" "$ARM_SHA" "$X64_SHA" > "$SERVE/manifest.json"
+  sed 's/"binaries"/"adoptedFrom":{"commit":"'"$publisher"'","treeKey":"'"$tree"'"},"binaries"/' \
+    "$SERVE/manifest.json" > "$SERVE/manifest-universal.json"
+  release_install manifest-universal.json universal || { cat "$TEST_DIR/release.log" >&2; exit 1; }
+  grep -Fx "url=https://files.cmux.com/cmux-tui/$release_commit/manifest-universal.json" "$stamp"
+  grep -Fx "adopted_from=$publisher" "$stamp"
+  ! grep -q '/manifest.json$' "$EVENTS" || exit 1
+  release_install manifest.json arm64 && exit 1
+  grep -Fq "No matching attested producer digest" "$TEST_DIR/release.log"
+  printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s"}}\n' \
+    "$publisher" "$ARM_SHA" > "$SERVE/producer.json"
+  TEST_TREE="$release_commit" release_install manifest.json arm64 && exit 1
+  FAIL_PRODUCER_ATTESTATION=1 release_install manifest.json arm64 && exit 1
+  release_install manifest.json arm64 || { cat "$TEST_DIR/release.log" >&2; exit 1; }
+  grep -q "gh attestation verify .* --source-digest $publisher " "$EVENTS"
+  grep -Fx "commit=$release_commit" "$stamp"
+  grep -Fx "producer_arm64=$publisher" "$stamp"
+  # ARM evidence cannot authorize an Intel or universal client.
+  release_install manifest.json x86_64 && exit 1
+  release_install manifest.json universal && exit 1
+  sed "s/$ARM_SHA/$(printf '0%.0s' {1..64})/" "$SERVE/producer.json" > "$SERVE/bad.json"
+  mv "$SERVE/bad.json" "$SERVE/producer.json"
+  release_install manifest.json arm64 && exit 1
+  # The universal binary runs its ARM half on an Apple Silicon runner.
+  # Give the Intel half a different --version and its own correctly pinned
+  # digest. A native-only version probe would incorrectly accept the bundle.
+  cp "$SERVE/cmux-tui-x86_64-apple-darwin" "$TEST_DIR/original-intel"
+  sed 's/\$TEST_PUBLISHER/1111111111111111111111111111111111111111/' "$TEST_DIR/original-intel" > "$SERVE/cmux-tui-x86_64-apple-darwin"
+  intel_digest="$(slice_sha "$SERVE/cmux-tui-x86_64-apple-darwin")"
+  printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s","cmux-tui-x86_64-apple-darwin":"%s"}}\n' \
+    "$release_commit" "$ARM_SHA" "$intel_digest" > "$SERVE/manifest.json"
+  sed 's/"binaries"/"adoptedFrom":{"commit":"'"$publisher"'","treeKey":"'"$tree"'"},"binaries"/' \
+    "$SERVE/manifest.json" > "$SERVE/manifest-universal.json"
+  release_install manifest-universal.json universal && exit 1
+  grep -Fq "cmux-tui-x86_64-apple-darwin reports 1111111111111111111111111111111111111111" "$TEST_DIR/release.log"
+  mv "$TEST_DIR/original-intel" "$SERVE/cmux-tui-x86_64-apple-darwin"
+  mv "$TEST_DIR/primary.json" "$SERVE/manifest.json"
+  rm -f "$SERVE/manifest-universal.json" "$SERVE/producer.json" "$FAKEBIN/python3"
+)
+echo "PASS: release reuse requires per-slice producer proof or explicit verified adoption"
 
 # A rejected range must delete the stale partial before the final retry. The
 # fake server checks both the resume flag and that the second attempt starts
@@ -327,6 +408,41 @@ cmp "$CLIENT" "$RATE_LIMITED_APP/Contents/Resources/bin/cmux-tui"
 [ "$(grep -c '^gh attestation verify' "$EVENTS")" = 3 ]
 echo "PASS: a rate-limited attestation lookup is retried, then verified"
 
+# A spent installation quota no longer holds the install: the attestation
+# bundles are read without the token and verified offline with --bundle.
+# Nightly run 47736886324 (2026-12-07) sat 26 minutes in "Bundle the cmux-tui
+# client" on 403s with the attestation readable all along. A bundle that does
+# not verify admits nothing.
+manifest_digest="$(slice_sha "$SERVE/manifest.json")"
+printf '{"attestations":[{"bundle":{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}}]}' \
+  > "$SERVE/sha256:$manifest_digest"
+echo 99 > "$TEST_DIR/rate-limited-left"
+FAKE_GH_RATE_LIMITED_FILE="$TEST_DIR/rate-limited-left" CMUX_TUI_ATTEST_RETRY_DELAY_SECONDS=0 \
+  install_remote "$TEST_DIR/AnonymousBundle.app" --expected-commit "$COMMIT" --attest-signer-workflow "$SIGNER" \
+  > "$TEST_DIR/anonymous-bundle.log" 2>&1 || {
+    echo "FAIL: a drained API quota failed the install although the bundle reads without a token" >&2
+    cat "$TEST_DIR/anonymous-bundle.log" >&2
+    exit 1
+  }
+cmp "$CLIENT" "$TEST_DIR/AnonymousBundle.app/Contents/Resources/bin/cmux"
+grep -q "^curl https://api.github.com/repos/manaflow-ai/cmux/attestations/sha256:$manifest_digest\$" "$EVENTS"
+grep -q "^gh attestation verify .*manifest.* --bundle .*anon-0.sigstore.json --repo manaflow-ai/cmux --signer-workflow $SIGNER --source-digest $COMMIT\$" "$EVENTS"
+[ "$(grep -c '^gh attestation verify' "$EVENTS")" = 2 ]
+echo 99 > "$TEST_DIR/rate-limited-left"
+FAKE_GH_BUNDLE_EXIT=1 FAKE_GH_RATE_LIMITED_FILE="$TEST_DIR/rate-limited-left" CMUX_TUI_ATTEST_RETRY_DELAY_SECONDS=0 \
+  CMUX_TUI_ATTEST_RATE_LIMIT_RETRIES=1 install_remote "$TEST_DIR/AnonymousRejected.app" --expected-commit "$COMMIT" \
+  --attest-signer-workflow "$SIGNER" > "$TEST_DIR/anonymous-rejected.log" 2>&1 && {
+    echo "FAIL: installed from a token-less bundle that did not verify" >&2
+    exit 1
+  }
+if grep -q 'apple-darwin' "$EVENTS"; then
+  echo "FAIL: downloaded a slice after a token-less bundle did not verify" >&2
+  exit 1
+fi
+grep -q 'error: the GitHub API rate limit did not reset' "$TEST_DIR/anonymous-rejected.log"
+rm -f "$SERVE/sha256:$manifest_digest"
+echo "PASS: a drained API quota verifies the bundle read without the token; a bad bundle admits nothing"
+
 # A quota that never resets ends the loop after the default retries (sized to
 # outlast GitHub's hourly reset), and the error names the rate limit instead
 # of claiming the manifest has no valid attestation.
@@ -385,6 +501,28 @@ grep -q "^gh attestation verify .*manifest.* --bundle .* --repo manaflow-ai/cmux
 [ "$(grep -n '^gh attestation verify' "$EVENTS" | cut -d: -f1)" -lt "$(grep -n 'cmux-tui-aarch64-apple-darwin$' "$EVENTS" | head -1 | cut -d: -f1)" ]
 echo "PASS: a published Sigstore bundle verifies the manifest offline, through a spent API quota"
 
+# The verified bundle is kept on the host, so the next install of this manifest
+# there reads neither the CDN bundle nor the API, even with both gone.
+SHARED_ATTEST_CACHE="$TEST_DIR/shared-attest-cache"
+ATTEST_CACHE="$SHARED_ATTEST_CACHE" install_remote "$TEST_DIR/CacheSeed.app" --expected-commit "$COMMIT" \
+  --attest-signer-workflow "$SIGNER" > "$TEST_DIR/cache-seed.log" 2>&1
+[ -s "$SHARED_ATTEST_CACHE/$MANIFEST_DIGEST.sigstore.json" ] || { echo "FAIL: a verified bundle was not cached" >&2; exit 1; }
+mv "$SERVE/$BUNDLE_NAME" "$TEST_DIR/$BUNDLE_NAME.aside"
+echo 1000 > "$TEST_DIR/cache-rate-limited"
+FAKE_GH_RATE_LIMITED_FILE="$TEST_DIR/cache-rate-limited" CMUX_TUI_ATTEST_RATE_LIMIT_RETRIES=0 \
+  ATTEST_CACHE="$SHARED_ATTEST_CACHE" install_remote "$TEST_DIR/CacheHit.app" --expected-commit "$COMMIT" \
+  --attest-signer-workflow "$SIGNER" > "$TEST_DIR/cache-hit.log" 2>&1 || {
+    echo "FAIL: a cached bundle did not verify the manifest" >&2; cat "$TEST_DIR/cache-hit.log" >&2; exit 1; }
+cmp "$CLIENT" "$TEST_DIR/CacheHit.app/Contents/Resources/bin/cmux"
+[ ! -s "$EVENTS.bundle" ] || { echo "FAIL: a cache hit still fetched the CDN bundle" >&2; exit 1; }
+[ "$(grep -c '^gh ' "$EVENTS")" = 1 ] && grep -q "^gh attestation verify .* --bundle $SHARED_ATTEST_CACHE/" "$EVENTS"
+if FAKE_GH_BUNDLE_EXIT=1 FAKE_GH_EXIT=1 ATTEST_CACHE="$SHARED_ATTEST_CACHE" install_remote "$TEST_DIR/CacheBad.app" \
+    --expected-commit "$COMMIT" --attest-signer-workflow "$SIGNER" > "$TEST_DIR/cache-bad.log" 2>&1; then
+  echo "FAIL: a cached bundle that does not verify admitted the manifest" >&2; exit 1
+fi
+mv "$TEST_DIR/$BUNDLE_NAME.aside" "$SERVE/$BUNDLE_NAME"
+echo "PASS: a verified bundle is cached on the host and verified again before every use"
+
 # A bundle that does not verify admits nothing by itself: the API lookup decides.
 FAKE_GH_BUNDLE_EXIT=1 install_remote "$TEST_DIR/BadBundle.app" --expected-commit "$COMMIT" \
   --attest-signer-workflow "$SIGNER" > "$TEST_DIR/bad-bundle.log" 2>&1
@@ -415,7 +553,7 @@ echo "PASS: a malformed signer workflow is rejected before any download"
 DEFAULT_APP="$TEST_DIR/Default.app"
 install_remote "$DEFAULT_APP" --expected-commit "$COMMIT" > "$TEST_DIR/default.log" 2>&1
 cmp "$CLIENT" "$DEFAULT_APP/Contents/Resources/bin/cmux"
-grep -q "^gh attestation verify .* --signer-workflow $SIGNER --source-digest $COMMIT\$" "$EVENTS"
+grep -q "^gh attestation verify .* --signer-workflow $SIGNER --source-digest $COMMIT --format json\$" "$EVENTS"
 if FAKE_GH_EXIT=1 install_remote "$TEST_DIR/DefaultDenied.app" --expected-commit "$COMMIT" > "$TEST_DIR/default-denied.log" 2>&1; then
   echo "FAIL: a remote install without flags skipped attestation" >&2
   exit 1
@@ -462,7 +600,7 @@ for arch in arm64 x86_64; do
   install_remote "$native_app" --arch "$arch" --expected-commit "$COMMIT" \
     --require-capability wireguard-hub > "$TEST_DIR/native-$arch.log" 2>&1
   cmp "$SERVE/cmux-tui-$slice-apple-darwin" "$native_app/Contents/Resources/bin/cmux"
-  grep -q "^gh attestation verify .* --source-digest $COMMIT\$" "$EVENTS"
+  grep -q "^gh attestation verify .* --source-digest $COMMIT --format json\$" "$EVENTS"
   grep -q "curl .*cmux-tui-$slice-apple-darwin\$" "$EVENTS"
   [[ "$(sed -n '2p' "$EVENTS" | cut -d' ' -f1-3)" == "gh attestation verify" ]]
   [[ "$(sed -n '3p' "$EVENTS")" == "curl https://files.example.test/cmux-tui/$COMMIT/cmux-tui-$slice-apple-darwin" ]]
@@ -592,8 +730,9 @@ grep -q 'publishes no cmux-app-host for arm64' "$TEST_DIR/require-companions.log
 [ ! -e "$TEST_DIR/RequireCompanions.app/Contents/Resources/bin/cmux-app-host" ]
 echo "PASS: --require-companions refuses a build without the app host"
 
-# The Cloud app server (cmux/cloud) installs beside the app host as bin/cmux-cloud the
-# same way; a wrong sha256 is refused and leaves no binary; a build without it removes it.
+# The Cloud app server (cmux/cloud) installs beside the app host as bin/cmux-cloud-plugin
+# the same way, never as bin/cmux-cloud (the cmux Cloud CLI people type; CMUX-938);
+# a wrong sha256 is refused and leaves no binary; a build without it removes it.
 printf 'cloud arm\n' > "$SERVE/cmux-tui-cloud-server-aarch64-apple-darwin"
 printf 'cloud intel\n' > "$SERVE/cmux-tui-cloud-server-x86_64-apple-darwin"
 CLOUD_ARM_SHA="$(slice_sha "$SERVE/cmux-tui-cloud-server-aarch64-apple-darwin")"
@@ -605,19 +744,24 @@ JSON
 }
 CLOUD_APP="$TEST_DIR/Cloud.app"
 cloud_manifest "$CLOUD_ARM_SHA"
+# An app from before the rename carries bin/cmux-cloud: the install removes it.
+mkdir -p "$CLOUD_APP/Contents/Resources/bin"
+ln -s cmux "$CLOUD_APP/Contents/Resources/bin/cmux-cloud"
 install_remote "$CLOUD_APP" --arch arm64 > "$TEST_DIR/cloud-arm.log" 2>&1
-cmp "$SERVE/cmux-tui-cloud-server-aarch64-apple-darwin" "$CLOUD_APP/Contents/Resources/bin/cmux-cloud"
-[ -x "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ]
+cmp "$SERVE/cmux-tui-cloud-server-aarch64-apple-darwin" "$CLOUD_APP/Contents/Resources/bin/cmux-cloud-plugin"
+[ -x "$CLOUD_APP/Contents/Resources/bin/cmux-cloud-plugin" ]
+[ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ]
+[ ! -L "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ]
 [ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-app-host" ]
 cloud_manifest "$(printf '0%.0s' {1..64})"
 if install_remote "$TEST_DIR/CloudBad.app" --arch arm64 > "$TEST_DIR/cloud-bad.log" 2>&1; then
-  echo "FAIL: a wrong cmux-cloud sha256 was accepted" >&2; exit 1
+  echo "FAIL: a wrong Cloud app server sha256 was accepted" >&2; exit 1
 fi
-[ ! -e "$TEST_DIR/CloudBad.app/Contents/Resources/bin/cmux-cloud" ]
+[ ! -e "$TEST_DIR/CloudBad.app/Contents/Resources/bin/cmux-cloud-plugin" ]
 printf '%s\n' "$MANIFEST_WITHOUT_APP_HOST" > "$SERVE/manifest.json"
 install_remote "$CLOUD_APP" --arch arm64 > "$TEST_DIR/cloud-gone.log" 2>&1
-[ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-cloud" ]
-grep -q 'publishes no cmux-cloud' "$TEST_DIR/cloud-gone.log"
+[ ! -e "$CLOUD_APP/Contents/Resources/bin/cmux-cloud-plugin" ]
+grep -q 'publishes no cmux-cloud-plugin' "$TEST_DIR/cloud-gone.log"
 echo "PASS: the Cloud app server installs from the same build, a wrong sha256 is refused, and a build without one removes it"
 
 # The agent screen detector installs beside the client as

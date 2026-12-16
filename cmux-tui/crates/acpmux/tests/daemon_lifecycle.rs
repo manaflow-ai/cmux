@@ -264,6 +264,58 @@ async fn a_login_read_with_no_end_marker_takes_no_variable_and_the_daemon_still_
 /// readiness line on fd 3. Two agents are live (one mid-turn, one that
 /// ignores SIGTERM), a client is attached and another watches. SIGTERM
 /// must still stop the daemon and every agent within 5 s.
+/// A login shell slower than `login_env::TIMEOUT` at the daemon's start (a loaded machine right
+/// after an image layer rebuild) is read again in the background with a longer limit, and its
+/// environment cached in `login-env.json`, with no agent spawn to ask for it. Before, the
+/// failed startup read waited for a spawn's check, so a machine image's bake (`rm -f
+/// login-env.json; systemctl --user restart acpmux.service`, then wait for the file) failed:
+/// roll 46173290720, "acpmux did not read the login shell after its restart".
+#[tokio::test]
+async fn a_login_read_slower_than_its_limit_at_start_is_cached_with_no_spawn() {
+    let dir = scratch("slow");
+    // No cache: deleted before the restart, as the bake does.
+    assert!(!dir.join("login-env.json").exists());
+    // Every run takes 5 s: past the 3 s startup limit, inside the first background one.
+    let shell = dir.join("slowsh");
+    write_executable(
+        &shell,
+        "#!/bin/sh\nsleep 5\nOPENAI_API_KEY=amx-test-placeholder\nexport OPENAI_API_KEY\nfor a; do last=$a; done\neval \"$last\"\n",
+    );
+    let socket = dir.join("s.sock");
+    let mut child = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[])
+        .args(["daemon", "run", "--memory", "--log", "warn"])
+        .env("ACPMUX_HOME", &dir)
+        .env("ACPMUX_SOCKET", &socket)
+        .env("ACPMUX_LOGIN_ENV", "1")
+        .env("SHELL", &shell)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let cache = dir.join("login-env.json");
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let text = loop {
+        if let Ok(text) = std::fs::read_to_string(&cache)
+            && !text.is_empty()
+        {
+            break text;
+        }
+        if let Some(code) = child.try_wait().unwrap() {
+            panic!("the daemon exited ({code}) before caching the login environment");
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no login-env.json 40 s after a start whose first login read passed its limit"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert!(text.contains("OPENAI_API_KEY"), "the login read's names were not cached: {text}");
+    assert!(!text.contains("amx-test-placeholder"), "a secret value was cached: {text}");
+    end(&mut child);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn sigterm_is_bounded_with_busy_agents_and_attached_clients() {
     use std::os::fd::FromRawFd;
@@ -570,6 +622,54 @@ async fn exits_within(
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// A daemon started from an app in a job's temporary folder exits once that folder is deleted
+/// and no build comes back there (a CI probe's daemon ran on for hours, with no parent, from its
+/// deleted runner temp folder, holding the account's acpmux home). Before: it served on.
+#[tokio::test]
+async fn a_daemon_whose_install_folder_is_deleted_exits() {
+    let dir = scratch("install-gone");
+    let app = dir.join("job-temp").join("app").join("bin");
+    std::fs::create_dir_all(&app).unwrap();
+    let copy = app.join("acpmux");
+    std::fs::copy(daemon_env::bin(), &copy).expect("copy the acpmux binary");
+    std::fs::set_permissions(&copy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut child = daemon_env::command_at(&copy, &dir, daemon_env::Agents::StandIn, &[])
+        .args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "info"])
+        .env("ACPMUX_HOME", &home)
+        .env("ACPMUX_SOCKET", dir.join("s.sock"))
+        .env("TMPDIR", &dir)
+        .env("ACPMUX_LOGIN_ENV", "0")
+        .env("ACPMUX_TEST_INSTALL_GONE_EXIT_MS", "1500")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut lines = BufReader::new(stdout).lines().map_while(Result::ok);
+        let ready = lines.by_ref().find_map(|line| {
+            serde_json::from_str::<Value>(&line).ok().filter(|v| v["ready"] == true)
+        });
+        // Keep draining: the daemon's later output must not meet a closed pipe.
+        std::thread::spawn(move || lines.for_each(drop));
+        ready
+    });
+    let ready = tokio::time::timeout(Duration::from_secs(20), ready).await.unwrap().unwrap();
+    if ready.is_none() {
+        let _ = child.kill();
+        panic!("the daemon exited without a readiness line: {:?}", child.wait());
+    }
+    // The runner deletes the job's temporary folder, the app in it with it.
+    std::fs::remove_dir_all(dir.join("job-temp")).unwrap();
+    let status = exits_within(&mut child, Duration::from_secs(30)).await;
+    assert!(status.is_some(), "the daemon still ran 30 s after its install folder was deleted");
+    // The home survives: only the daemon ended.
+    assert!(home.is_dir());
 }
 
 fn end(child: &mut std::process::Child) {

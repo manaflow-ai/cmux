@@ -19,7 +19,8 @@
 //!
 //! `state` reads `_acpmux/info` (status, pending permissions, queued turns,
 //! harness, model, mode). `interrupt` cancels the running turn
-//! (`session/cancel`). `continue` is `send` with a default text. All three
+//! (`session/cancel`). The setting commands update a live chat over ACP. `continue` is `send` with a default text. All
+//! these commands
 //! reach only chats of this cmux session, as `send` and `read` do.
 
 use serde_json::{Map, Value, json};
@@ -77,11 +78,15 @@ pub(in crate::cli) struct NewChat {
     /// placement (`chat_start.rs`) so the machine it lands on yields it to its owner (acpmux
     /// `hub/owner_return.rs`). Not for people to type.
     pub placed_by: Option<String>,
+    /// Role addresses it claims as it starts (`--role topic:T`, repeatable;
+    /// `_meta.acpmux.roles`, acpmux `hub/start_roles.rs`): one address every sender can reach it
+    /// by, set by `cmux chat --topic` (`chat_start/topic.rs`).
+    pub roles: Vec<String>,
 }
 
 const NEW_USAGE: &str = "agents chat new [--workspace <ws>|--pane <pane>|--top] [--peer <machine>] \
      [--harness <h>] [--model <m>] [--effort <e>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] \
-     [--attach <file>]... [--] [<prompt>]; or agents chat new --on <target> [cmux chat flags] \
+     [--attach <file>]... [--role <topic:T>]... [--] [<prompt>]; or agents chat new --on <target> [cmux chat flags] \
      [--] <prompt> (cmux chat --help)";
 
 /// `agents chat new`'s own flags that place a chat in this app's workspaces or pick its
@@ -169,6 +174,11 @@ pub(in crate::cli) fn parse_new(words: &[&str]) -> Result<NewChat, UsageError> {
         }
         if flag == "--attach" {
             chat.attach.push(value.to_owned());
+            index += 1;
+            continue;
+        }
+        if flag == "--role" {
+            chat.roles.push(value.to_owned());
             index += 1;
             continue;
         }
@@ -316,6 +326,12 @@ pub(in crate::cli) fn checked_attachments(
             Ok(path)
         })
         .collect()
+}
+
+/// Whether `error` says this machine has no cmux app to open a tab in, as against an app that
+/// refused or failed the open.
+fn no_app(error: &Value) -> bool {
+    matches!(error["code"].as_str(), Some("app.not_found" | "app.unreachable" | "socket.no_app"))
 }
 
 fn not_run(code: &str, message: impl Into<String>) -> CallFailure {
@@ -655,8 +671,15 @@ fn session_meta(chat: &NewChat, workspace_key: &str) -> Map<String, Value> {
             meta.insert(name.into(), json!(value));
         }
     }
+    if !chat.roles.is_empty() {
+        meta.insert("roles".into(), json!(chat.roles));
+    }
     if chat.peer.is_none() {
         meta.insert("env".into(), json!({"CMUX_WORKSPACE_ID": uuid_form(workspace_key)}));
+        // It opens as one of the person's chats, the one New Agent Chat makes, so it starts as
+        // theirs does: a warm spare, prompt suggestions, the person's class at the gateway
+        // (acpmux `hub/host_level.rs`, cmux#74099). Its creator stays the caller.
+        meta.insert("openedForPerson".into(), json!(true));
     } else if chat.name.is_some() {
         // On another machine it keeps its name: a taken one gets a `-N` suffix there, never the
         // agent's name (acpmux `NewRequest::suffix_taken_name`).
@@ -683,7 +706,14 @@ pub(in crate::cli) fn new(
     let attachments = checked_attachments(&chat.attach)?;
     // The app's own acpmux when the caller's is another one (a Chief turn): the chat is one
     // of the app's ordinary chats, as New Agent Chat makes, not a subagent of the caller's.
-    let app_socket = chat::app_acpmux(global);
+    let route = chat::ChatRoute::resolve(
+        global,
+        chat::ChatTarget::NewChat {
+            in_existing_workspace: chat.workspace.is_some() || chat.pane.is_some(),
+        },
+    )?;
+    let global = &route.global;
+    let app_socket = &route.acpmux;
     let socket = app_socket.as_deref();
     let place = place(global, chat)?;
     // A chat here runs in the caller's folder when none is named; on a peer, the peer picks
@@ -797,7 +827,10 @@ pub(in crate::cli) fn new(
             result.set("opened", json!("pending"));
             result.set("open_error", error);
         }
-        Err(error) if new_workspace => {
+        // No app on this machine (a fleet host, a lane VM): nothing could show a tab, and
+        // the chat needs none, since `chat send|read|wait` reach it by its id through acpmux
+        // (RFD 0183: a start needs no app). It stays, and the receipt says no tab shows it.
+        Err(error) if new_workspace && !no_app(&error) => {
             // No workspace has the chat's key, so no chat verb could ever reach it: it ends.
             // Its prompt went beside the tab, so the agent may have started on it; the error
             // carries the prompt's receipt so the caller sees it was sent.
@@ -878,6 +911,104 @@ pub(in crate::cli) fn interrupt(
         "origin": origin,
         "result": {"chat": chat, "state": "cancel_requested"},
     }))
+}
+
+fn set_chat_setting(
+    global: &GlobalArgs,
+    target: &str,
+    action: &str,
+    setting: &str,
+    value: &str,
+    apply: impl FnOnce(&str, Option<&std::path::Path>) -> Result<Value, String>,
+    origin: &str,
+) -> Result<Value, CallFailure> {
+    let found = chat::scoped_chat(global, target)?;
+    let chat = &found.id;
+    chat::refuse_own_chat(chat, target)?;
+    let answer = apply(chat, found.socket()).map_err(|error| {
+        not_run("chat.unavailable", format!("cannot set {setting} for chat {chat}: {error}"))
+    })?;
+    let mut result = json!({"chat": chat, "response": answer});
+    result.set(setting, json!(value));
+    Ok(json!({
+        "schema_version": 1,
+        "action": action,
+        "origin": origin,
+        "result": result,
+    }))
+}
+
+/// `chat set-model <chat> <model>` changes a live chat's model.
+pub(in crate::cli) fn set_model(
+    global: &GlobalArgs,
+    target: &str,
+    model: &str,
+    origin: &str,
+) -> Result<Value, CallFailure> {
+    set_chat_setting(
+        global,
+        target,
+        "chat.set_model",
+        "model",
+        model,
+        |chat, socket| chat::acp::set_model(chat, model, socket),
+        origin,
+    )
+}
+
+/// `chat set-mode <chat> <mode>` changes a live chat's mode.
+pub(in crate::cli) fn set_mode(
+    global: &GlobalArgs,
+    target: &str,
+    mode: &str,
+    origin: &str,
+) -> Result<Value, CallFailure> {
+    set_chat_setting(
+        global,
+        target,
+        "chat.set_mode",
+        "mode",
+        mode,
+        |chat, socket| chat::acp::set_mode(chat, mode, socket),
+        origin,
+    )
+}
+
+/// `chat set-effort <chat> <effort>` changes a live chat's effort config option.
+pub(in crate::cli) fn set_effort(
+    global: &GlobalArgs,
+    target: &str,
+    effort: &str,
+    origin: &str,
+) -> Result<Value, CallFailure> {
+    set_chat_setting(
+        global,
+        target,
+        "chat.set_effort",
+        "effort",
+        effort,
+        |chat, socket| chat::acp::set_config_option(chat, "effort", effort, socket),
+        origin,
+    )
+}
+
+/// `chat set-config <chat> <config> <value>` changes a live ACP config option.
+pub(in crate::cli) fn set_config(
+    global: &GlobalArgs,
+    target: &str,
+    config: &str,
+    value: &str,
+    origin: &str,
+) -> Result<Value, CallFailure> {
+    set_chat_setting(
+        global,
+        target,
+        "chat.set_config",
+        config,
+        value,
+        |chat, socket| chat::acp::set_config_option(chat, config, value, socket),
+        origin,
+    )
 }
 
 #[cfg(test)]

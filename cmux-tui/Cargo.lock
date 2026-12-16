@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "acpmux"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux-book",
  "acpmux-build-id",
@@ -12,14 +12,17 @@ dependencies = [
  "acpmux-core",
  "acpmux-hot",
  "acpmux-list-types",
+ "acpmux-sandbox",
  "aho-corasick",
  "anyhow",
  "arc-swap",
  "async-trait",
+ "aws-lc-rs",
  "axum",
  "backtrace",
  "base64",
  "blake2",
+ "blake3",
  "bytes",
  "chrono",
  "chrono-tz",
@@ -27,7 +30,6 @@ dependencies = [
  "cmux-agent-customize",
  "cmux-agent-pane-policy",
  "cmux-api-compat",
- "cmux-auto-session",
  "cmux-bounded",
  "cmux-build-space",
  "cmux-bytes",
@@ -69,9 +71,11 @@ dependencies = [
  "cmux-pool-pod",
  "cmux-presence",
  "cmux-process",
+ "cmux-pty",
  "cmux-relay",
  "cmux-remote",
  "cmux-remote-protocol",
+ "cmux-rollout",
  "cmux-scope",
  "cmux-sdk",
  "cmux-server",
@@ -92,6 +96,7 @@ dependencies = [
  "cmux-tailnet-local",
  "cmux-tcp-listeners",
  "cmux-team-messaging",
+ "cmux-tier-caps",
  "cmux-transport",
  "cmux-transport-rewrite",
  "cmux-tui-hooks",
@@ -103,7 +108,9 @@ dependencies = [
  "cmux-usage-share",
  "cmux-vault-egress",
  "cmux-wallpaper",
+ "cmux-web-route",
  "cmux-wg",
+ "cmux-wire-lockstep",
  "cmux-worktree-care",
  "dhat",
  "diffy",
@@ -182,11 +189,11 @@ dependencies = [
 
 [[package]]
 name = "acpmux-build-id"
-version = "1.0.0"
+version = "2.0.0"
 
 [[package]]
 name = "acpmux-client"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux-list-types",
  "serde",
@@ -196,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-core"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux-book",
  "acpmux-client",
@@ -225,15 +232,30 @@ dependencies = [
 
 [[package]]
 name = "acpmux-list-types"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
 ]
 
 [[package]]
+name = "acpmux-sandbox"
+version = "2.0.0"
+dependencies = [
+ "libc",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "uuid",
+ "wait-timeout",
+]
+
+[[package]]
 name = "acpmux-standalone"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "acpmux-build-id",
@@ -243,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-team-space"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -251,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-tui"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "anyhow",
@@ -725,6 +747,29 @@ name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
+
+[[package]]
+name = "aws-lc-rs"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53"
+dependencies = [
+ "aws-lc-sys",
+ "zeroize",
+]
+
+[[package]]
+name = "aws-lc-sys"
+version = "0.47.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8bfbe32ac36b3c428696ce315464181bc4029d689fd58e3f2a4e58c252242f52"
+dependencies = [
+ "cc",
+ "cmake",
+ "dunce",
+ "fs_extra",
+ "pkg-config",
+]
 
 [[package]]
 name = "axum"
@@ -1341,6 +1386,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "cmake"
+version = "0.1.58"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1359,6 +1413,8 @@ name = "cmux-action-catalog"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tempfile",
+ "wait-timeout",
 ]
 
 [[package]]
@@ -1426,6 +1482,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-app-closed-tabs"
+version = "0.1.0"
+dependencies = [
+ "cmux-window-rules",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-app-feed"
 version = "0.1.0"
 dependencies = [
@@ -1468,6 +1533,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-app-surface"
+version = "0.1.0"
+
+[[package]]
 name = "cmux-app-workspace-creation"
 version = "0.1.0"
 dependencies = [
@@ -1492,39 +1561,6 @@ name = "cmux-auth-coordinator"
 version = "0.1.0"
 dependencies = [
  "serde_json",
-]
-
-[[package]]
-name = "cmux-auto-session"
-version = "0.1.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "cmux-autocloud"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "cmux-cloud-client",
- "cmux-cloud-config",
- "cmux-cloud-environment",
- "cmux-cloud-wire",
- "cmux-egress",
- "cmux-process",
- "cmux-scope",
- "crossterm",
- "futures-util",
- "ratatui",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -1620,7 +1656,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-browser-host"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "base64",
  "chacha20poly1305",
@@ -1629,6 +1665,7 @@ dependencies = [
  "cmux-json",
  "cmux-process",
  "cmux-tcp-listeners",
+ "cmux-tui-platform",
  "getrandom 0.3.4",
  "hmac",
  "libc",
@@ -1741,6 +1778,7 @@ dependencies = [
 name = "cmux-chat-index"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1795,11 +1833,10 @@ dependencies = [
 
 [[package]]
 name = "cmux-cloud-api"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "base64",
  "bytes",
- "cmux-auto-session",
  "cmux-build-space",
  "cmux-cloud-client",
  "cmux-cloud-machine",
@@ -1855,6 +1892,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "cmux-cloud-environment",
+ "cmux-deadline",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1905,15 +1943,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-cloud-phone-acp"
-version = "0.1.0"
-dependencies = [
- "cmux-deadline",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "cmux-cloud-start-core"
 version = "0.1.0"
 dependencies = [
@@ -1922,14 +1951,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
-]
-
-[[package]]
-name = "cmux-cloud-tasks"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1943,7 +1964,7 @@ dependencies = [
 [[package]]
 name = "cmux-codex-acp"
 version = "0.1.0"
-source = "git+https://github.com/manaflow-ai/cmux-codex-acp?rev=dfa59bc25deb4328b06c6a8a1ada74e86f447408#dfa59bc25deb4328b06c6a8a1ada74e86f447408"
+source = "git+https://github.com/manaflow-ai/cmux-codex-acp?rev=f8413d3ca02f7ac31e354b354ec1539378e78e33#f8413d3ca02f7ac31e354b354ec1539378e78e33"
 dependencies = [
  "serde_json",
 ]
@@ -1962,11 +1983,12 @@ dependencies = [
 
 [[package]]
 name = "cmux-computer-use"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "base64",
  "block2",
  "cmux-process",
+ "jpeg-encoder",
  "libc",
  "objc2",
  "png",
@@ -1984,7 +2006,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-computer-use-ffi"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "cmux-computer-use",
  "serde_json",
@@ -2135,9 +2157,14 @@ dependencies = [
 name = "cmux-design-core"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "cmux-config",
  "cmux-motion",
+ "cmux-theme-tokens",
+ "plist",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2159,6 +2186,7 @@ dependencies = [
  "cmux-output-paint",
  "ghostty-vt",
  "hex",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2168,7 +2196,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-egress"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "bytes",
  "cmux-egress",
@@ -2331,6 +2359,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-file-lock",
  "libc",
+ "proptest",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -2360,6 +2389,10 @@ dependencies = [
  "tokio",
  "tokio-util",
 ]
+
+[[package]]
+name = "cmux-github-refs"
+version = "0.1.0"
 
 [[package]]
 name = "cmux-health-core"
@@ -2406,6 +2439,8 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tempfile",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2416,6 +2451,7 @@ dependencies = [
  "base64",
  "cmux-scope",
  "cmux-transport",
+ "cmux-unix-socket",
  "getrandom 0.3.4",
  "hmac",
  "serde_json",
@@ -2436,6 +2472,7 @@ dependencies = [
  "cmux-json",
  "cmux-link",
  "cmux-process",
+ "cmux-rollout",
  "cmux-server",
  "cmux-server-core",
  "cmux-signed-envelope",
@@ -2474,6 +2511,8 @@ dependencies = [
 name = "cmux-hub-host"
 version = "0.1.0"
 dependencies = [
+ "cmux-build-space",
+ "cmux-device-kind",
  "cmux-file-lock",
  "cmux-process",
  "cmux-rd-proto",
@@ -2608,6 +2647,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-live-sync"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cmux-sync",
+ "crossbeam-channel",
+ "diffy",
+ "ignore",
+ "notify",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "cmux-local-auth"
 version = "0.1.0"
 dependencies = [
@@ -2673,10 +2728,13 @@ dependencies = [
 name = "cmux-mobile-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "cmux-cloud-config",
  "cmux-conversation",
  "cmux-feed-push-core",
  "cmux-mobile-core",
  "cmux-rd-screen",
+ "serde",
  "serde_json",
  "uniffi",
 ]
@@ -2695,6 +2753,26 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cmux-mobile-workspaces-list"
+version = "0.1.0"
+dependencies = [
+ "cmux-layout-reducer",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "cmux-mock-codex"
+version = "0.1.0"
+dependencies = [
+ "cmux-codex-acp",
+ "serde_json",
+ "tungstenite",
 ]
 
 [[package]]
@@ -2766,6 +2844,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "smallvec",
  "unicode-general-category",
  "unicode-normalization",
 ]
@@ -2891,19 +2970,20 @@ dependencies = [
  "core-foundation-sys",
  "rcgen",
  "rustls",
+ "rustls-native-certs",
  "rustls-platform-verifier",
+ "security-framework",
  "serde",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tracing",
  "url",
- "webpki-roots",
 ]
 
 [[package]]
 name = "cmux-pty"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "cmux-process",
@@ -2932,7 +3012,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-rd-host"
-version = "0.2.10"
+version = "0.2.12"
 dependencies = [
  "cc",
  "cmux-encode",
@@ -2977,6 +3057,7 @@ dependencies = [
 name = "cmux-rd-proto"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "proptest",
  "serde",
  "serde_json",
@@ -3017,10 +3098,13 @@ dependencies = [
  "axum",
  "base64",
  "bytes",
+ "cmux-egress",
  "cmux-remote-protocol",
+ "cmux-scope",
  "futures-util",
  "getrandom 0.3.4",
  "hmac",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3062,12 +3146,14 @@ dependencies = [
  "cmux-pty",
  "cmux-relay",
  "cmux-remote-protocol",
+ "cmux-scope",
  "cmux-signed-envelope",
  "cmux-tailnet-local",
  "cmux-terminal-host-protocol",
  "cmux-tui-util",
  "cmux-unix-socket",
  "cmux-wg",
+ "cmux-wire-lockstep",
  "diffy",
  "flate2",
  "fs4",
@@ -3075,12 +3161,12 @@ dependencies = [
  "getrandom 0.3.4",
  "ghostty-vt",
  "hmac",
- "hpke",
  "http",
  "hyper",
  "hyper-util",
  "iroh",
  "libc",
+ "noq",
  "rand_core 0.9.5",
  "rcgen",
  "ring",
@@ -3097,10 +3183,12 @@ dependencies = [
  "tokio-tungstenite",
  "tower",
  "tower-http",
+ "tracing",
  "url",
  "uuid",
  "x25519-dalek",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -3117,6 +3205,8 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "cmux-braid-class",
+ "cmux-wire-lockstep",
+ "schemars 1.2.2",
  "serde",
  "serde_json",
  "uuid",
@@ -3126,12 +3216,18 @@ dependencies = [
 name = "cmux-remote-web"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "cmux-remote",
  "cmux-remote-protocol",
+ "futures-util",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "serde",
  "serde_json",
  "snow",
+ "tokio",
+ "tokio-tungstenite",
  "wasm-bindgen",
 ]
 
@@ -3140,6 +3236,15 @@ name = "cmux-repro"
 version = "0.1.0"
 dependencies = [
  "cmux-process",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "cmux-rollout"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3158,7 +3263,7 @@ dependencies = [
 name = "cmux-screen-stream"
 version = "0.1.0"
 dependencies = [
- "base64",
+ "cmux-rd-screen",
  "serde",
  "serde_json",
 ]
@@ -3189,6 +3294,7 @@ dependencies = [
 name = "cmux-server"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "base64",
  "cmux-build-space",
  "cmux-cloud-environment",
@@ -3196,6 +3302,7 @@ dependencies = [
  "cmux-json",
  "cmux-link",
  "cmux-server-core",
+ "cmux-signed-envelope",
  "cmux-tui-util",
  "flate2",
  "futures-util",
@@ -3258,6 +3365,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "blake3",
+ "libc",
  "memchr",
  "serde",
  "serde_json",
@@ -3275,7 +3383,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-shotdiff"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "png",
  "serde",
@@ -3316,8 +3424,10 @@ dependencies = [
 name = "cmux-signed-envelope"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "base64",
  "cmux-process",
+ "hex",
  "ring",
  "serde",
  "serde_json",
@@ -3326,7 +3436,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-source-scan"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3350,6 +3460,13 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "cmux-startup-timings"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -3503,6 +3620,7 @@ dependencies = [
 name = "cmux-terminal-find"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "regex",
  "serde",
  "serde_json",
@@ -3538,6 +3656,7 @@ name = "cmux-terminal-projection"
 version = "0.1.0"
 dependencies = [
  "ghostty-vt",
+ "proptest",
  "unicode-segmentation",
  "unicode-width",
 ]
@@ -3569,11 +3688,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-tier-caps"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-transcript-view"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-transport"
 version = "0.1.0"
 dependencies = [
  "blake3",
  "chacha20poly1305",
+ "cmux-wire-lockstep",
  "libc",
  "proptest",
 ]
@@ -3584,7 +3719,7 @@ version = "0.1.0"
 
 [[package]]
 name = "cmux-tui"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "acpmux-build-id",
@@ -3603,7 +3738,6 @@ dependencies = [
  "cmux-app-host",
  "cmux-app-manifest",
  "cmux-apps",
- "cmux-autocloud",
  "cmux-automations",
  "cmux-braid-path",
  "cmux-browser-host",
@@ -3620,7 +3754,6 @@ dependencies = [
  "cmux-cloud-environment",
  "cmux-cloud-handlers",
  "cmux-cloud-machine",
- "cmux-cloud-phone-acp",
  "cmux-cloud-start-core",
  "cmux-cloud-wire",
  "cmux-composer-send",
@@ -3645,6 +3778,7 @@ dependencies = [
  "cmux-layout-reducer",
  "cmux-lifeline",
  "cmux-link",
+ "cmux-live-sync",
  "cmux-migrate",
  "cmux-no-checkout",
  "cmux-palette-ranker",
@@ -3661,6 +3795,7 @@ dependencies = [
  "cmux-remote",
  "cmux-remote-protocol",
  "cmux-repro",
+ "cmux-rollout",
  "cmux-scope",
  "cmux-sdk",
  "cmux-server",
@@ -3686,7 +3821,6 @@ dependencies = [
  "cmux-vault-e2e",
  "cmux-view-rows",
  "cmux-vm",
- "cmux-vm-pool",
  "cmux-vnc",
  "cmux-web-pieces",
  "cmux-wg",
@@ -3703,6 +3837,7 @@ dependencies = [
  "glob",
  "ignore",
  "libc",
+ "mimalloc",
  "notify",
  "parking_lot",
  "plist",
@@ -3767,13 +3902,14 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "url",
  "zeroize",
 ]
 
 [[package]]
 name = "cmux-tui-core"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "acpmux-client",
@@ -3815,6 +3951,7 @@ dependencies = [
  "cmux-kitty-media",
  "cmux-layout-reducer",
  "cmux-link",
+ "cmux-live-sync",
  "cmux-local-auth",
  "cmux-local-url",
  "cmux-output-paint",
@@ -3825,9 +3962,11 @@ dependencies = [
  "cmux-projection",
  "cmux-pty",
  "cmux-remote-protocol",
+ "cmux-scope",
  "cmux-sdk",
  "cmux-signed-bundle",
  "cmux-signed-envelope",
+ "cmux-startup-timings",
  "cmux-supervise-core",
  "cmux-tag-cache",
  "cmux-tasks",
@@ -3848,6 +3987,8 @@ dependencies = [
  "cmux-unix-socket",
  "cmux-url-input",
  "cmux-usage-patterns",
+ "crossbeam-channel",
+ "fancy-regex 0.16.2",
  "flate2",
  "fs4",
  "futures-util",
@@ -3918,13 +4059,13 @@ dependencies = [
 
 [[package]]
 name = "cmux-tui-lib"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
- "acpmux-build-id",
  "acpmux-tui",
  "anyhow",
  "async-trait",
+ "aws-lc-rs",
  "axum",
  "backtrace",
  "base64",
@@ -3937,7 +4078,6 @@ dependencies = [
  "cmux-app-host",
  "cmux-app-manifest",
  "cmux-apps",
- "cmux-autocloud",
  "cmux-automations",
  "cmux-braid-path",
  "cmux-browser-host",
@@ -3954,7 +4094,6 @@ dependencies = [
  "cmux-cloud-environment",
  "cmux-cloud-handlers",
  "cmux-cloud-machine",
- "cmux-cloud-phone-acp",
  "cmux-cloud-start-core",
  "cmux-cloud-wire",
  "cmux-composer-send",
@@ -3963,7 +4102,9 @@ dependencies = [
  "cmux-conversation",
  "cmux-customize",
  "cmux-customize-recipes",
+ "cmux-daemon-conn-core",
  "cmux-daemon-launch-core",
+ "cmux-deadline",
  "cmux-device-kind",
  "cmux-egress",
  "cmux-fault",
@@ -3979,7 +4120,9 @@ dependencies = [
  "cmux-layout-reducer",
  "cmux-lifeline",
  "cmux-link",
+ "cmux-live-sync",
  "cmux-migrate",
+ "cmux-mock-codex",
  "cmux-no-checkout",
  "cmux-palette-ranker",
  "cmux-panic-log",
@@ -3995,12 +4138,14 @@ dependencies = [
  "cmux-remote",
  "cmux-remote-protocol",
  "cmux-repro",
+ "cmux-rollout",
  "cmux-scope",
  "cmux-sdk",
  "cmux-server",
  "cmux-server-core",
  "cmux-sign-clone-sweep",
  "cmux-signed-bundle",
+ "cmux-signed-envelope",
  "cmux-stack-auth",
  "cmux-sync",
  "cmux-tag-cache",
@@ -4019,7 +4164,6 @@ dependencies = [
  "cmux-vault-e2e",
  "cmux-view-rows",
  "cmux-vm",
- "cmux-vm-pool",
  "cmux-vnc",
  "cmux-web-pieces",
  "cmux-wg",
@@ -4037,6 +4181,7 @@ dependencies = [
  "glob",
  "ignore",
  "libc",
+ "mimalloc",
  "notify",
  "parking_lot",
  "plist",
@@ -4111,6 +4256,7 @@ dependencies = [
  "libc",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "uds_windows",
  "url",
  "windows-sys 0.61.2",
@@ -4279,41 +4425,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-vm-pool"
-version = "0.1.0"
-dependencies = [
- "cmux-egress",
- "futures-util",
- "reqwest",
- "rustls",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "cmux-vmd"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "axum",
- "base64",
- "chrono",
- "cmux-process",
- "cmux-scope",
- "cmux-tui-machine-protocol",
- "libc",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "cmux-vnc"
 version = "0.1.0"
 dependencies = [
@@ -4324,6 +4435,16 @@ dependencies = [
  "num-bigint",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cmux-voice"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]
@@ -4344,6 +4465,14 @@ dependencies = [
  "cmux-signed-envelope",
  "ring",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-web-route"
+version = "0.1.0"
+dependencies = [
+ "regex",
  "serde_json",
 ]
 
@@ -4415,8 +4544,168 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-segmentation",
  "uuid",
+]
+
+[[package]]
+name = "cmux-wire-lockstep"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-workspace-hack"
+version = "0.1.0"
+dependencies = [
+ "aead",
+ "aes-gcm",
+ "aho-corasick",
+ "base16ct 0.2.0",
+ "bitflags 1.3.2",
+ "bitflags 2.13.2",
+ "blake2",
+ "block2",
+ "byteorder",
+ "camino",
+ "cc",
+ "chacha20poly1305",
+ "cipher",
+ "clap",
+ "clap_builder",
+ "crc32fast",
+ "crossbeam-epoch",
+ "crossbeam-utils",
+ "crossterm",
+ "crypto-common 0.1.7",
+ "curve25519-dalek 4.1.3",
+ "data-encoding",
+ "der 0.7.10",
+ "derive_more",
+ "derive_more-impl",
+ "digest 0.10.7",
+ "displaydoc",
+ "ecdsa",
+ "either",
+ "elliptic-curve",
+ "errno",
+ "fastrand",
+ "ff",
+ "form_urlencoded",
+ "futures-channel",
+ "futures-core",
+ "futures-io",
+ "futures-sink",
+ "futures-task",
+ "futures-util",
+ "generic-array",
+ "getrandom 0.2.17",
+ "getrandom 0.3.4",
+ "getrandom 0.4.3",
+ "group",
+ "h2",
+ "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
+ "hmac",
+ "hpke",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "icu_locale_core",
+ "idna",
+ "indexmap",
+ "ipnet",
+ "libc",
+ "libmimalloc-sys",
+ "linux-raw-sys",
+ "lock_api",
+ "log",
+ "memchr",
+ "mimalloc",
+ "mio",
+ "nom",
+ "noq",
+ "noq-udp",
+ "num-bigint",
+ "num-traits",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "once_cell",
+ "p256",
+ "parking_lot",
+ "percent-encoding",
+ "pkcs8 0.10.2",
+ "plist",
+ "portable-atomic",
+ "ppv-lite86",
+ "proc-macro2",
+ "quote",
+ "rand 0.9.5",
+ "rand_chacha",
+ "rand_core 0.6.4",
+ "rand_core 0.9.5",
+ "rcgen",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+ "reqwest",
+ "ring",
+ "rquickjs",
+ "rquickjs-core",
+ "rusqlite",
+ "rustc-hash 1.1.0",
+ "rustix",
+ "rustls",
+ "rustls-webpki",
+ "schemars 1.2.2",
+ "sec1",
+ "security-framework-sys",
+ "semver",
+ "serde",
+ "serde_core",
+ "serde_json",
+ "sha2 0.10.9",
+ "simd-adler32",
+ "simdutf8",
+ "slab",
+ "smallvec",
+ "spki 0.7.3",
+ "strum",
+ "subtle",
+ "syn 2.0.119",
+ "syn 3.0.6",
+ "sync_wrapper",
+ "tar",
+ "thiserror 2.0.21",
+ "time",
+ "tinystr",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tokio-util",
+ "toml_datetime 0.6.11",
+ "toml_edit 0.22.27",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-core",
+ "tracing-subscriber",
+ "tungstenite",
+ "typenum",
+ "uniffi",
+ "url",
+ "uuid",
+ "x25519-dalek",
+ "zerocopy 0.8.62",
+ "zeroize",
+ "zerotrie",
+ "zstd",
+ "zstd-safe",
+ "zstd-sys",
 ]
 
 [[package]]
@@ -4976,7 +5265,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 3.0.6",
+ "syn 1.0.109",
 ]
 
 [[package]]
@@ -5203,6 +5492,12 @@ name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
+
+[[package]]
+name = "dunce"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "dyn-clone"
@@ -5576,6 +5871,12 @@ dependencies = [
  "rustix",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "fs_extra"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
 name = "fsevent-sys"
@@ -9373,6 +9674,7 @@ dependencies = [
  "schemars_derive 1.2.2",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

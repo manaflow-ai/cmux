@@ -34,9 +34,17 @@ public nonisolated struct CmuxDialogSpec: Equatable, Sendable {
     /// Why the last answer did not go through, drawn in the danger ink above the buttons (the request ended,
     /// the network); nil draws none.
     public var error: String?
+    /// Draws the neutral Settings Phase 1 sheet surface (no theme glass tint, quiet translucent surface inputs
+    /// with hairline borders, hairline header/footer dividers, no inline keycaps) even in a floating dialog panel.
+    public var usesNeutralSheetStyle: Bool
 
     /// How a dialog places its buttons and check boxes.
-    public enum Layout: Equatable, Sendable {
+    /// Its raw value is keys.rs `Layout`'s JSON name.
+    public enum Layout: String, Equatable, Sendable {
+        private nonisolated struct ButtonsRequest: Encodable {
+            let buttons: [DialogWireButton]
+        }
+
         /// Fields above the buttons; the buttons on one line, else stacked the card's width (every dialog).
         case standard
         /// One safe answer among destructive ones (Quit cmux?), as a native alert draws it: Cancel and the
@@ -50,16 +58,18 @@ public nonisolated struct CmuxDialogSpec: Equatable, Sendable {
         /// text in the danger ink (Deny): the safe answer, never a filled red block (Lawrence 2026-11-17).
         case stacked
 
-        /// ``safeDefault`` when one of `buttons` is destructive, else ``standard``: the end choices of a
+        /// ``safeDefault`` when one of `buttons` is destructive, else ``standard`` (`dialog.layoutFor`): the end choices of a
         /// dialog then sit as quiet red text under Cancel and the default (Quit cmux?, Leo 2026-11-03).
         public init(alertFor buttons: [CmuxDialogButton]) {
-            self = buttons.contains { $0.role == .destructive } ? .safeDefault : .standard
+            let wire = DesignCore.value("dialog.layoutFor", ButtonsRequest(buttons: buttons.map(DialogWireButton.init)), else: "standard")
+            self = Layout(rawValue: wire) ?? .standard
         }
     }
 
     public init(usesTransientMaterial: Bool = false, title: String, lines: [String] = [], origin: String? = nil, fields: [CmuxDialogField] = [],
                 buttons: [CmuxDialogButton], icon: Data? = nil, leadsWithIcon: Bool = true, info: String? = nil,
-                identifier: String? = nil, layout: Layout = .standard, error: String? = nil) {
+                identifier: String? = nil, layout: Layout = .standard, error: String? = nil,
+                usesNeutralSheetStyle: Bool = false) {
         self.usesTransientMaterial = usesTransientMaterial
         self.title = title
         self.lines = lines
@@ -72,12 +82,29 @@ public nonisolated struct CmuxDialogSpec: Equatable, Sendable {
         self.identifier = identifier
         self.layout = layout
         self.error = error
+        self.usesNeutralSheetStyle = usesNeutralSheetStyle
     }
 
-    /// The button Return presses: the first `.default`, else none. A person-only button is never pressed by a key.
-    public var defaultButton: CmuxDialogButton? { buttons.first { $0.role == .default && !$0.personOnly && $0.isEnabled } }
-    /// The button Escape presses: the first `.cancel`, else the only button (never a person-only one).
-    public var cancelButton: CmuxDialogButton? {
-        (buttons.first { $0.role == .cancel } ?? (buttons.count == 1 ? buttons[0] : nil)).flatMap { $0.personOnly || !$0.isEnabled ? nil : $0 }
+    /// The button Return presses (`dialog.keyButtons`): the first `.default`, else none. A person-only button is never
+    /// pressed by a key.
+    public var defaultButton: CmuxDialogButton? { button(keyButtons.defaultButton) }
+    /// The button Escape presses (`dialog.keyButtons`): the first `.cancel`, else the only button (never a person-only one).
+    public var cancelButton: CmuxDialogButton? { button(keyButtons.cancelButton) }
+
+    private var keyButtons: KeyButtons {
+        DesignCore.value("dialog.keyButtons", SpecRequest(spec: DialogWireSpec(self)), else: KeyButtons(defaultButton: nil, cancelButton: nil))
+    }
+
+    private func button(_ id: String?) -> CmuxDialogButton? {
+        id.flatMap { id in buttons.first { $0.id == id } }
+    }
+
+    private nonisolated struct SpecRequest: Encodable {
+        let spec: DialogWireSpec
+    }
+
+    private nonisolated struct KeyButtons: Decodable {
+        let defaultButton: String?
+        let cancelButton: String?
     }
 }

@@ -6,15 +6,19 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
 
+#[path = "ax_ipc.rs"]
+mod ax_ipc;
+
 use super::roles;
 use super::sys::*;
 use crate::desktop::{DResult, DesktopError, Element, Rect, TreeOptions, UiTree};
+use ax_ipc::{WindowById, frame_from_batch, select_window_by_id, walk_menu_bar_with};
 
 /// How long one AX message to an app may take before it fails with
 /// `cannot complete` (a hung app must not hang the worker).
 pub(super) const MESSAGE_TIMEOUT_SECONDS: f32 = 1.5;
 /// The longest value text kept per element.
-const MAX_VALUE_CHARS: usize = 2000;
+const MAX_VALUE_CHARS: usize = crate::desktop::MAX_AX_VALUE_CHARS;
 /// Windows whose element cache is kept.
 const MAX_CACHED_WINDOWS: usize = 32;
 
@@ -203,9 +207,11 @@ impl Ax {
 
     /// AXPosition + AXSize, in global top-left points.
     pub fn frame(&self) -> Option<Rect> {
-        let pos = self.attr("AXPosition").ok().flatten()?;
-        let size = self.attr("AXSize").ok().flatten()?;
-        frame_of(&pos, &size)
+        frame_from_batch(
+            self.attrs(&["AXPosition", "AXSize"]),
+            || self.attr("AXPosition").ok().flatten(),
+            || self.attr("AXSize").ok().flatten(),
+        )
     }
 
     pub fn actions(&self) -> Vec<String> {
@@ -434,6 +440,51 @@ fn is_error_value(v: &Cf) -> bool {
     unsafe { v.type_id() == AXValueGetTypeID() && AXValueGetType(v.ptr()) == AX_VALUE_ERROR }
 }
 
+/// How long `find_window` waits for an app's windows the second time, after
+/// one read in MESSAGE_TIMEOUT_SECONDS failed or did not list the window. An
+/// app macOS runs at background priority (launched with `open -g` and never
+/// activated: App Nap, scheduler priority 4) on a busy Mac answers no AX
+/// message in 1.5 s: 2026-12-15, load average 270, Calculator and TextEdit
+/// at priority 4 failed every lookup while Finder at 46 answered in 3 s.
+const WINDOWS_READ_TIMEOUT_SECONDS: f32 = 6.0;
+
+/// The app's AXWindows that are windows, each message bounded by `patient`
+/// seconds when given (else the process-wide MESSAGE_TIMEOUT_SECONDS). The
+/// error is the AXWindows read's own, so a timeout is not "no window".
+fn answered_windows(app: &Ax, patient: Option<f32>) -> Result<Vec<Ax>, AXError> {
+    let _slow = patient.map(|seconds| app.timeout_until_drop(seconds, MESSAGE_TIMEOUT_SECONDS));
+    let all = app.try_elements("AXWindows")?;
+    Ok(all
+        .into_iter()
+        .filter(|w| {
+            let _slow =
+                patient.map(|seconds| w.timeout_until_drop(seconds, MESSAGE_TIMEOUT_SECONDS));
+            w.string("AXRole").as_deref() == Some("AXWindow")
+        })
+        .collect())
+}
+
+/// Reads `app`'s `AXWindows` once and selects `id` via [`select_window_by_id`],
+/// applying `patient` timeout when given.
+fn read_window_by_id(app: &Ax, id: u32, patient: Option<f32>) -> Result<WindowById<Ax>, AXError> {
+    let _slow = patient.map(|seconds| app.timeout_until_drop(seconds, MESSAGE_TIMEOUT_SECONDS));
+    let all = app.try_elements("AXWindows")?;
+    Ok(select_window_by_id(
+        all,
+        id,
+        |el| {
+            let _slow =
+                patient.map(|seconds| el.timeout_until_drop(seconds, MESSAGE_TIMEOUT_SECONDS));
+            el.window_id()
+        },
+        |el| {
+            let _slow =
+                patient.map(|seconds| el.timeout_until_drop(seconds, MESSAGE_TIMEOUT_SECONDS));
+            el.string("AXRole")
+        },
+    ))
+}
+
 /// Finds the AX window of `pid` whose CGWindowID is `id`. When the private
 /// lookup is missing, a window whose frame (and title, when known) matches.
 pub fn find_window(pid: i32, id: u32, frame: &Rect, title: &str) -> DResult<(Ax, Ax)> {
@@ -442,16 +493,77 @@ pub fn find_window(pid: i32, id: u32, frame: &Rect, title: &str) -> DResult<(Ax,
     if !trusted() {
         return Err(DesktopError::PermissionMissing("accessibility".into()));
     }
+    // A kernel-paused app times out every AX message: say so instead of
+    // "no accessibility element" after MESSAGE_TIMEOUT_SECONDS.
+    if paused_by_kernel(pid) {
+        return Err(DesktopError::Failed(roles::paused_app_message(pid)));
+    }
     // Only real windows: some apps list other elements in AXWindows (Safari
     // lists an image and a text area of its Start Page), and
     // _AXUIElementGetWindow answers the containing window's id for any
     // element, so the first of those "matched" and every call acted on it.
-    let windows = app.windows();
+    // An app that did not answer in MESSAGE_TIMEOUT_SECONDS is asked again
+    // with WINDOWS_READ_TIMEOUT_SECONDS before its window counts as missing.
     if get_window_fn().is_some() {
-        if let Some(w) = windows.iter().find(|w| w.window_id() == Some(id)) {
-            return Ok((app, w.clone()));
+        let found = match read_window_by_id(&app, id, None) {
+            Ok(WindowById::Window(w)) => return Ok((app, w)),
+            _ => match read_window_by_id(&app, id, Some(WINDOWS_READ_TIMEOUT_SECONDS)) {
+                Ok(found) => found,
+                Err(AX_CANNOT_COMPLETE) => {
+                    return Err(DesktopError::Failed(roles::unanswered_windows_message(
+                        pid,
+                        id,
+                        WINDOWS_READ_TIMEOUT_SECONDS,
+                        task_priority(pid),
+                    )));
+                }
+                Err(_) => WindowById::Missing,
+            },
+        };
+        match found {
+            WindowById::Window(w) => return Ok((app, w)),
+            // An inline editor (Finder's rename field) is listed in AXWindows as
+            // the text element itself, with a CG window of its own: say where its
+            // keys go instead of "not found".
+            WindowById::Editor { role, others } => {
+                let over = app
+                    .element("AXMainWindow")
+                    .filter(|m| m.frame().is_some_and(|f| roles::rect_within(frame, &f)))
+                    .and_then(|m| m.window_id())
+                    .or_else(|| {
+                        others
+                            .iter()
+                            .filter(|w| w.string("AXRole").as_deref() == Some("AXWindow"))
+                            .find(|w| w.frame().is_some_and(|f| roles::rect_within(frame, &f)))
+                            .and_then(|w| w.window_id())
+                    });
+                return Err(DesktopError::TargetNotFound(roles::overlay_editor_window_hint(
+                    id, &role, over,
+                )));
+            }
+            WindowById::Missing => {
+                return Err(DesktopError::TargetNotFound(format!(
+                    "window {id} has no accessibility element (it may be on another Space or not a standard window)"
+                )));
+            }
         }
-    } else if let Some(w) = windows.iter().find(|w| {
+    }
+    let windows = match answered_windows(&app, None) {
+        Ok(windows) => windows,
+        Err(_) => match answered_windows(&app, Some(WINDOWS_READ_TIMEOUT_SECONDS)) {
+            Ok(windows) => windows,
+            Err(AX_CANNOT_COMPLETE) => {
+                return Err(DesktopError::Failed(roles::unanswered_windows_message(
+                    pid,
+                    id,
+                    WINDOWS_READ_TIMEOUT_SECONDS,
+                    task_priority(pid),
+                )));
+            }
+            Err(_) => Vec::new(),
+        },
+    };
+    if let Some(w) = windows.iter().find(|w| {
         let same_frame = w.frame().is_some_and(|f| {
             (f.x - frame.x).abs() < 1.0
                 && (f.y - frame.y).abs() < 1.0
@@ -462,29 +574,6 @@ pub fn find_window(pid: i32, id: u32, frame: &Rect, title: &str) -> DResult<(Ax,
     }) {
         return Ok((app, w.clone()));
     }
-    // An inline editor (Finder's rename field) is listed in AXWindows as
-    // the text element itself, with a CG window of its own: say where its
-    // keys go instead of "not found".
-    if get_window_fn().is_some()
-        && let Some(editor) = app.elements("AXWindows").into_iter().find(|e| {
-            e.string("AXRole").as_deref() != Some("AXWindow") && e.window_id() == Some(id)
-        })
-    {
-        let role = editor.string("AXRole").unwrap_or_default();
-        let over = app
-            .element("AXMainWindow")
-            .filter(|m| m.frame().is_some_and(|f| super::roles::rect_within(frame, &f)))
-            .and_then(|m| m.window_id())
-            .or_else(|| {
-                windows
-                    .iter()
-                    .find(|w| w.frame().is_some_and(|f| super::roles::rect_within(frame, &f)))
-                    .and_then(|w| w.window_id())
-            });
-        return Err(DesktopError::TargetNotFound(super::roles::overlay_editor_window_hint(
-            id, &role, over,
-        )));
-    }
     Err(DesktopError::TargetNotFound(format!(
         "window {id} has no accessibility element (it may be on another Space or not a standard window)"
     )))
@@ -494,18 +583,50 @@ pub fn find_window(pid: i32, id: u32, frame: &Rect, title: &str) -> DResult<(Ax,
 /// one app. Empty without the Accessibility grant.
 pub fn window_states(pid: i32) -> HashMap<u32, (String, bool)> {
     let mut out = HashMap::new();
-    if !trusted() || get_window_fn().is_none() {
+    if !trusted() || get_window_fn().is_none() || paused_by_kernel(pid) {
         return out;
     }
     let Some(app) = Ax::application(pid) else { return out };
     for w in app.windows() {
         if let Some(id) = w.window_id() {
-            let title = w.string("AXTitle").unwrap_or_default();
-            let minimized = w.bool("AXMinimized").unwrap_or(false);
-            out.insert(id, (title, minimized));
+            let state = window_state_from_batch(
+                w.attrs(&["AXTitle", "AXMinimized"]),
+                || w.string("AXTitle"),
+                || w.bool("AXMinimized"),
+            );
+            out.insert(id, state);
         }
     }
     out
+}
+
+/// A successful batch slot has the same semantics as a single attribute
+/// read, including an explicitly absent value. An incomplete or failed
+/// slot gets the original single-attribute read as a compatibility fallback.
+fn window_state_slot<T>(
+    slot: Option<&Result<Option<Cf>, AXError>>,
+    decode: impl FnOnce(&Cf) -> Option<T>,
+    read: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    match slot {
+        Some(Ok(Some(value))) => decode(value).or_else(read),
+        Some(Ok(None)) => None,
+        _ => read(),
+    }
+}
+
+/// Read title and minimized state together on the normal path, without
+/// dropping the individual reads for applications with incomplete batch
+/// support. An entire failed batch falls back to both legacy reads.
+fn window_state_from_batch(
+    batch: Result<Vec<Result<Option<Cf>, AXError>>, AXError>,
+    read_title: impl FnOnce() -> Option<String>,
+    read_minimized: impl FnOnce() -> Option<bool>,
+) -> (String, bool) {
+    let slots = batch.unwrap_or_default();
+    let title = window_state_slot(slots.first(), Cf::as_string, read_title).unwrap_or_default();
+    let minimized = window_state_slot(slots.get(1), Cf::as_bool, read_minimized).unwrap_or(false);
+    (title, minimized)
 }
 
 const NODE_ATTRS: [&str; 17] = [
@@ -558,13 +679,9 @@ impl Walk {
         Ok((slots, failed))
     }
 
-    /// One element's own fields (no children) and its AXChildren value.
-    fn describe(&self, ax: &Ax, index: usize) -> Result<(Element, Option<Cf>), AXError> {
-        self.describe_raw(ax, index).map(|(e, c, _)| (e, c))
-    }
-
-    /// [`Walk::describe`], with the raw role and title as read (for the deny
-    /// list in menus, with no second read).
+    /// One element's own fields (no children), its AXChildren value, and the
+    /// raw role and title as read (for the deny list in menus, with no second
+    /// read).
     fn describe_raw(
         &self,
         ax: &Ax,
@@ -575,11 +692,16 @@ impl Walk {
         let role = text(&v[0]);
         let subrole = v[1].as_ref().and_then(Cf::as_string);
         let secure = roles::is_secure(&role, subrole.as_deref());
-        let name = [&v[2], &v[3], &v[10], &v[11]]
-            .into_iter()
-            .map(text)
-            .find(|s| !s.trim().is_empty())
-            .unwrap_or_default();
+        let raw_title = text(&v[2]);
+        let name = if !raw_title.trim().is_empty() {
+            raw_title.clone()
+        } else {
+            [&v[3], &v[10], &v[11]]
+                .into_iter()
+                .map(text)
+                .find(|s| !s.trim().is_empty())
+                .unwrap_or_default()
+        };
         let value = if secure {
             String::new()
         } else {
@@ -621,7 +743,7 @@ impl Walk {
         };
         let raw = RawNode {
             role: if failed[0] { None } else { Some(role) },
-            title: if failed[2] { None } else { Some(text(&v[2])) },
+            title: if failed[2] { None } else { Some(raw_title) },
         };
         Ok((element, v[9].take(), raw))
     }
@@ -634,93 +756,41 @@ impl Walk {
         &mut self,
         bar: Ax,
         budget: usize,
+        denies_any: bool,
         blocked: &dyn Fn(&roles::MenuItemContext) -> bool,
     ) -> Result<Element, AXError> {
-        struct Node {
-            ax: Ax,
-            top_index: Option<usize>,
-            menus: usize,
-            siblings: std::rc::Rc<Vec<String>>,
-        }
-        let mut described: Vec<Element> = Vec::new();
-        let mut failure: Option<AXError> = None;
-        let root =
-            Node { ax: bar, top_index: None, menus: 0, siblings: std::rc::Rc::new(Vec::new()) };
         let first = self.elements.len();
-        let mut kept = 0usize;
-        let (slots, truncated) = roles::breadth_first(root, budget, MENU_DEPTH, |n, depth| {
-            // The element id is its index in self.elements: kept nodes are
-            // pushed below, in this same order.
-            let index = first + kept;
-            let (element, children) = match self.describe(&n.ax, index) {
-                Ok(v) => v,
-                Err(e) => {
-                    if depth == 0 {
-                        failure = Some(e);
-                    }
-                    return None;
-                }
-            };
-            let role = n.ax.string("AXRole").unwrap_or_default();
-            if role == "AXMenuItem" {
-                let title = n.ax.string("AXTitle").unwrap_or_default();
-                let ctx = roles::MenuItemContext {
-                    title: &title,
-                    top_index: n.top_index,
-                    depth: n.menus,
-                    siblings: &n.siblings,
-                    launch: None,
-                };
-                if blocked(&ctx) {
-                    return None;
-                }
-            }
-            kept += 1;
-            described.push(element);
-            let children: Vec<Ax> = children
-                .map(|c| c.items().into_iter().filter_map(Ax::from_cf).collect())
-                .unwrap_or_default();
-            let is_menu = role == "AXMenu";
-            let siblings = if is_menu {
-                std::rc::Rc::new(
-                    children.iter().map(|c| c.string("AXTitle").unwrap_or_default()).collect(),
-                )
-            } else {
-                n.siblings.clone()
-            };
-            Some(
-                children
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, ax)| Node {
-                        ax,
-                        top_index: if depth == 0 { Some(i) } else { n.top_index },
-                        menus: n.menus + usize::from(is_menu),
-                        siblings: siblings.clone(),
+        let (root, nodes, truncated) = walk_menu_bar_with(
+            bar,
+            budget,
+            MENU_DEPTH,
+            denies_any,
+            first,
+            |ax, index, depth| {
+                let (element, children, raw) = self.describe_raw(ax, index)?;
+                // At the depth cap, breadth_first only needs one valid child to
+                // record truncation; avoid retaining every deeper child.
+                let children: Vec<Ax> = children
+                    .map(|c| {
+                        let iter = c.iter_items().filter_map(Ax::from_cf);
+                        if depth + 1 >= MENU_DEPTH {
+                            iter.take(1).collect()
+                        } else {
+                            iter.collect()
+                        }
                     })
-                    .collect(),
-            )
-        });
-        if let Some(e) = failure {
-            return Err(e);
-        }
+                    .unwrap_or_default();
+                Ok((element, children, raw))
+            },
+            |ax| ax.string("AXTitle").unwrap_or_default(),
+            blocked,
+        )?
+        .ok_or(AX_INVALID_ELEMENT)?;
         if truncated {
             self.truncated = true;
         }
-        let mut parents: Vec<Option<usize>> = Vec::with_capacity(slots.len());
-        for slot in slots {
-            self.elements.push(slot.node.ax);
-            parents.push(slot.parent);
-        }
-        // Children come after their parents: attach from the end.
-        while described.len() > 1 {
-            let i = described.len() - 1;
-            let Some(element) = described.pop() else { break };
-            if let Some(p) = parents[i] {
-                described[p].children.insert(0, element);
-            }
-        }
-        described.pop().ok_or(AX_INVALID_ELEMENT)
+        self.elements.extend(nodes);
+        Ok(root)
     }
 
     /// One element and its subtree, or None when it is a menu item `f` hides.
@@ -757,10 +827,11 @@ impl Walk {
                 return Ok(None);
             }
         }
-        let children: Vec<Ax> = children
-            .map(|c| c.items().into_iter().filter_map(Ax::from_cf).collect())
-            .unwrap_or_default();
-        if children.is_empty() {
+        // Retain children only as the walk reaches them. At the depth limit
+        // we need only one valid child to know that the result is truncated.
+        let mut children =
+            children.iter().flat_map(|c| c.iter_items()).filter_map(Ax::from_cf).peekable();
+        if children.peek().is_none() {
             return Ok(Some(element));
         }
         if depth + 1 >= self.options.max_depth {
@@ -770,10 +841,14 @@ impl Walk {
         // Where this node's children are: a menu (an unreadable role counts
         // as one: its items are checked), an item's submenu, or as before.
         let next = MenuPlace::below(place, role, raw.title.as_deref());
+        // Menu launch detection needs the entire sibling list, including
+        // siblings past the traversal budget. Keep that policy read intact.
+        let mut siblings = Vec::new();
         let child_launch = match &next {
             Some(n) if n.in_menu && (f.needs_siblings)(n.depth) => {
+                siblings.extend(children.by_ref());
                 // A title that cannot be read leaves the siblings unknown.
-                let titles: Option<Vec<String>> = children
+                let titles: Option<Vec<String>> = siblings
                     .iter()
                     .map(|c| {
                         c.attr("AXTitle").map(|v| v.and_then(|v| v.as_string()).unwrap_or_default())
@@ -784,7 +859,7 @@ impl Walk {
             }
             _ => false,
         };
-        for child in children {
+        for child in siblings.into_iter().chain(children) {
             if self.elements.len() >= self.options.max_nodes {
                 self.truncated = true;
                 break;
@@ -965,12 +1040,14 @@ impl ElementCache {
     /// `extra` elements outside the window that belong to it (a menu this
     /// desktop opened for it) are walked as more children of the root, once;
     /// their menu items `menu_filter` says reach a denied app are left out.
+    #[allow(clippy::too_many_arguments)]
     pub fn tree(
         &self,
         window_id: &str,
         window: Ax,
         extra: Vec<Ax>,
         options: TreeOptions,
+        denies_any: bool,
         blocked: &dyn Fn(&roles::MenuItemContext) -> bool,
         menu_filter: &MenuFilter<'_>,
     ) -> DResult<UiTree> {
@@ -1017,7 +1094,7 @@ impl ElementCache {
         }
         if let Some(bar) = bar {
             let budget = max_nodes.saturating_sub(walk.elements.len()).min(MENU_NODES);
-            if let Ok(menus) = walk.menu_bar(bar, budget, blocked) {
+            if let Ok(menus) = walk.menu_bar(bar, budget, denies_any, blocked) {
                 root.children.push(menus);
             }
         }
@@ -1200,5 +1277,69 @@ pub struct TimeoutGuard {
 impl Drop for TimeoutGuard {
     fn drop(&mut self) {
         self.el.set_timeout(self.restore);
+    }
+}
+
+#[cfg(test)]
+mod window_state_tests {
+    use super::*;
+
+    #[test]
+    fn window_state_batch_uses_both_values_without_extra_reads() {
+        let slots = vec![
+            Ok(Some(Cf::string("Fixture").expect("fixture title"))),
+            Ok(Some(Cf::boolean(true).expect("fixture minimized state"))),
+        ];
+        let actual = window_state_from_batch(
+            Ok(slots),
+            || panic!("unexpected title read"),
+            || panic!("unexpected minimized read"),
+        );
+        assert_eq!(actual, ("Fixture".to_string(), true));
+    }
+
+    #[test]
+    fn window_state_batch_defaults_explicitly_absent_values() {
+        let actual = window_state_from_batch(
+            Ok(vec![Ok(None), Ok(None)]),
+            || panic!("unexpected title read"),
+            || panic!("unexpected minimized read"),
+        );
+        assert_eq!(actual, (String::new(), false));
+    }
+
+    #[test]
+    fn window_state_batch_retries_only_the_failed_or_missing_slot() {
+        let slots = vec![
+            Ok(Some(Cf::string("Batch title").expect("fixture title"))),
+            Err(AX_CANNOT_COMPLETE),
+        ];
+        let actual =
+            window_state_from_batch(Ok(slots), || panic!("unexpected title read"), || Some(true));
+        assert_eq!(actual, ("Batch title".to_string(), true));
+
+        let actual = window_state_from_batch(
+            Ok(vec![Ok(Some(Cf::string("Short batch").expect("fixture title")))]),
+            || panic!("unexpected title read"),
+            || Some(false),
+        );
+        assert_eq!(actual, ("Short batch".to_string(), false));
+    }
+
+    #[test]
+    fn window_state_batch_recovers_from_failed_batch_and_invalid_types() {
+        let actual = window_state_from_batch(
+            Err(AX_ATTRIBUTE_UNSUPPORTED),
+            || Some("Legacy title".into()),
+            || Some(true),
+        );
+        assert_eq!(actual, ("Legacy title".to_string(), true));
+
+        let slots = vec![
+            Ok(Some(Cf::boolean(false).expect("fixture wrong title type"))),
+            Ok(Some(Cf::string("wrong type").expect("fixture wrong minimized type"))),
+        ];
+        let actual = window_state_from_batch(Ok(slots), || None, || Some(true));
+        assert_eq!(actual, (String::new(), true));
     }
 }

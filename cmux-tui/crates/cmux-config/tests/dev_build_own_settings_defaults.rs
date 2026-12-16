@@ -91,7 +91,9 @@ fn dev_build_own_settings_defaults_leave_other_builds_and_bad_values_alone() {
 }
 
 #[test]
-fn a_build_default_cannot_opt_the_user_into_personal_github_login() {
+fn a_build_default_cannot_change_the_personal_github_login_default() {
+    // Off by default (opt-in); a build default `true` is refused and not recorded as one,
+    // and only the person's own file can turn it on (or an administrator can force it off).
     let key = "cloud.useMyGitHubLogin";
     let defaults = BTreeMap::from([(key.to_owned(), json!(true))]);
     let schema = schema(&defaults);

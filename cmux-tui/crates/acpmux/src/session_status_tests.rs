@@ -100,7 +100,7 @@ fn a_launcher_brings_its_own_sign_in_and_route() {
     let argv = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
     assert_eq!(
         launcher(&argv(&["/usr/local/bin/sr2", "claude"])),
-        Some(("SR2 token (sr2 claude)", "SR2 (sr2 claude)"))
+        Some(("SR2 account pool (sr2 claude)", "SR2 (sr2 claude)"))
     );
     assert_eq!(
         launcher(&argv(&["sr", "claude", "proxy"])),
@@ -109,11 +109,11 @@ fn a_launcher_brings_its_own_sign_in_and_route() {
     // The wrapper a harness profile runs (cmux#63167): `claude-sr2` execs `sr2 claude`.
     assert_eq!(
         launcher(&argv(&["/Users/me/.local/bin/claude-sr2"])),
-        Some(("SR2 token (sr2 claude)", "SR2 (sr2 claude)"))
+        Some(("SR2 account pool (sr2 claude)", "SR2 (sr2 claude)"))
     );
     assert_eq!(
         launcher(&argv(&["claude-sr2-pipe"])),
-        Some(("SR2 token (sr2 claude)", "SR2 (sr2 claude)"))
+        Some(("SR2 account pool (sr2 claude)", "SR2 (sr2 claude)"))
     );
     // `sr2` alone launches Claude only with `claude` after it.
     assert_eq!(launcher(&argv(&["sr2", "health"])), None);

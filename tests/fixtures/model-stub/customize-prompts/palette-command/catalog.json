@@ -1,0 +1,24 @@
+{
+  "family": "local.standup",
+  "operations": [
+    {
+      "name": "local.standup.note",
+      "owner": "app:local/standup",
+      "class": "read",
+      "risk": "read",
+      "idempotency": "forbidden",
+      "docs": "Builds a stand-up note from what I did, shows it in a toast and returns it.",
+      "since": "0.1.0",
+      "export": "note",
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "done": { "type": "array", "items": { "type": "string" }, "description": "What I did." } }
+      },
+      "output": { "type": "object", "properties": { "note": { "type": "string" } } },
+      "cli": { "path": "note" },
+      "mcp": { "expose": "default" },
+      "palette": { "title": "Stand-up: Copy my note" }
+    }
+  ]
+}

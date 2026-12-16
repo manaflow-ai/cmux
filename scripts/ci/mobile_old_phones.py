@@ -20,9 +20,29 @@ them and checks four legs per phone build:
   attach   the Mac's daemon channel answers `identify` ok
   stream   the echo channel moved the bytes asked for
   reconnect the hold leg's link answered a probe after the Mac host restarted, after a redial
+            (n/a, named, when that build's own dial cannot hold a link: meta.json hold_unsupported)
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import json
@@ -117,7 +137,7 @@ def fetch_runs(repo: str, token: str, *, opener=urllib.request.urlopen, sleep=ti
                     or not 0 <= left <= reset_wait_max):
                 raise SystemExit(f"::error::{why}") from None
             print(f"::warning::{why}; the quota resets in {int(left)} s, reading again then", file=sys.stderr)
-            sleep(left + 5)
+            job_deadline.sleep(left + 5, "runs read (rate limit)", sleep=sleep)
             reset_waited = True
 
 
@@ -190,6 +210,10 @@ def judge_leg_set(pair_rows: list[dict], hold_rows: list[dict], meta: dict) -> d
     v["stream"] = (f"FAIL echo moved under {want_bytes} bytes over {', '.join(bad_stream)}" if bad_stream
                    else "ok " + ", ".join(f"{t} {by_t[t].get('echo_mbit_per_s_each_way')} Mbit/s" for t in sorted(want)))
 
+    if meta.get("hold_unsupported"):
+        # The phone build's own dial cannot hold a link (mobile-old-phones.sh dial_has): nothing drove this leg.
+        v["reconnect"] = f"n/a {meta['hold_unsupported']}"
+        return v
     redials = [r for r in hold_rows if r.get("event") == "redial" and int(r.get("epoch_ms") or 0) >= restart_ms]
     after = [r for r in hold_rows if r.get("event") == "probe" and int(r.get("epoch_ms") or 0) > restart_ms]
     if not restart_ms:
@@ -252,6 +276,8 @@ def main() -> int:
     for line in lines:
         if "FAIL" in line:
             print(f"::error::{line}")
+        elif "| n/a " in line:
+            print(f"::warning::{line}")
     return 1 if failed else 0
 
 

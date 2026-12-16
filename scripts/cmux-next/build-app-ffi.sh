@@ -21,7 +21,7 @@
 # libraries rustc names for it, and -dead_strip. dsymutil keeps the symbol
 # names in the xcframework's dSYM before the library is stripped of them.
 #
-# Usage: build-app-ffi.sh [--list-exports]
+# Usage: build-app-ffi.sh [--list-exports | --list-headers]
 # Environment:
 #   CMUX_APP_FFI_ARCHS  macOS architectures, arm64 and/or x86_64 (default: host)
 #   CMUX_APP_FFI_OUT    output directory (default: cmux-tui/target/cmux-app-ffi)
@@ -49,6 +49,7 @@ headers_in=("$crates/acpmux-client/include/acpmux_client.h:CAcpmuxClientFFI"
             "$crates/cmux-app-ffi/include/cmux_motion_ffi.h:CCmuxMotionFFI"
             "$crates/cmux-app-ffi/include/cmux_wallpaper_ffi.h:CCmuxWallpaperFFI"
             "$crates/cmux-app-ffi/include/cmux_launch_record.h:CCmuxLaunchRecordFFI"
+            "$crates/cmux-launch-draft/include/cmux_launch_draft.h:CCmuxLaunchDraftFFI"
             "$crates/cmux-app-ffi/include/cmux_sign_clone_sweep.h:CCmuxSignCloneSweepFFI"
             "$crates/cmux-app-ffi/include/cmux_files_lister.h:CCmuxFilesListerFFI"
             "$crates/cmux-app-ffi/include/cmux_system_calendar.h:CCmuxSystemCalendarFFI"
@@ -88,6 +89,11 @@ if [[ "${1:-}" == --list-exports ]]; then
   list_exports
   exit
 fi
+# HEADER:MODULE per line, for the Linux parity check's header comparison.
+if [[ "${1:-}" == --list-headers ]]; then
+  printf '%s\n' "${headers_in[@]}"
+  exit
+fi
 
 for tool in cargo rustup xcodebuild lipo clang dsymutil strip codesign; do
   command -v "$tool" >/dev/null 2>&1 || { echo "error: $tool is required" >&2; exit 1; }
@@ -106,7 +112,7 @@ for arch in ${CMUX_APP_FFI_ARCHS:-$(uname -m)}; do
 done
 installed="$(cd "$crate_dir" && rustup target list --installed)"
 for target in "${targets[@]}"; do
-  grep -Fxq "$target" <<<"$installed" || { echo "error: Rust target $target is not installed" >&2; exit 1; }
+  grep -Fxq "$target" < <(printf '%s\n' "$installed") || { echo "error: Rust target $target is not installed" >&2; exit 1; }
 done
 
 export CARGO_TARGET_DIR="$out_root/cargo"

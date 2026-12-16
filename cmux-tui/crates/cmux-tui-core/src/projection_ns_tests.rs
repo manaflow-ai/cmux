@@ -80,7 +80,7 @@ fn moved_authority_keeps_its_leases() {
     let closed =
         answer(&json!({"cmd": "ns.close", "chat": chat, "token": acquired["data"]["token"]}));
     assert_eq!(closed["data"]["path"], "f", "{closed}");
-    assert_eq!(closed["data"]["conflict"], serde_json::Value::Null);
+    assert_eq!(closed["data"]["conflict"], Value::Null);
     take(chat);
 }
 

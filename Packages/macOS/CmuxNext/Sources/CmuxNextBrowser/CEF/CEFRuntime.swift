@@ -23,7 +23,7 @@ final class CEFRuntime {
         case shutDown
     }
 
-    var state: State = .idle
+    var state: State = .idle, refusedAsSecondCopy = false  // the latter: `CEFSecondCopy`, whatever language `state` says it in
     private(set) var shim: CEFShimLibrary?
     /// Whether first-party pages serve the live web loop (``setLivePages(_:)``), kept until the shim loads.
     var livePages = false
@@ -39,7 +39,10 @@ final class CEFRuntime {
     let resizeFences = CEFResizeFences()
 
     // Routing tables (main thread).
-    var tabsByBrowser: [Int32: CEFTab] = [:]
+    var tabsByBrowser: [Int32: CEFTab] = [:]; var liveWebPageBrowsers: Set<Int32> = []; var linkClicksWired = false
+    /// The focus asks pages kept while their cmux window was not on screen or another window had the keys, by page
+    /// (``windowOcclusionChanged(_:)``, ``windowBecameKey(_:)``).
+    var asksAwaitingWindow: [ObjectIdentifier: CEFAskAwaitingWindow] = [:]
     var hosts: [CEFPaneKey: CEFPaneHost] = [:]
     let extensionActionReads = CEFExtensionActionReads()
     /// Profiles Chromium opened in this process (their files stay open until shutdown, so a deleted one's directory waits for the next launch).
@@ -84,7 +87,7 @@ final class CEFRuntime {
                 return CEFPageRendererGC.Page(browser: browser, isCmuxPage: CEFPageRendererGC.isCmuxPage(tab.state.url), rendererClients: clients)
             }
         },
-        heapUsed: { [weak self] browser in await self?.rendererHeapUsed(browser) },
+        heapUsed: { [weak self] browser in await CEFPageRendererGC.heapUsed(of: browser, in: self) },
         collect: { [weak self] browser in
             guard let tab = self?.tabsByBrowser[browser] else { return }
             _ = try? await tab.devTools(method: "HeapProfiler.collectGarbage", params: [:], timeout: .seconds(10))
@@ -95,7 +98,7 @@ final class CEFRuntime {
             self?.tabsByBrowser.values.filter { !$0.isClosed && $0.isContentHidden && CEFPageRendererGC.isCmuxPage($0.state.url) } ?? []
         },
         notify: { await CEFHiddenPageTrim.notice($0) })
-    /// The focused agent chat's own renderer (`CEFOwnChatRenderer`).
+    /// The focused agent chat's own renderer while a chat streams (`CEFOwnChatRenderer`).
     private(set) lazy var ownChatRenderer = CEFOwnChatRenderer(name: { [weak self] browser in
         self?.shim?.pageOwnRenderer?(browser)
     })
@@ -122,6 +125,8 @@ final class CEFRuntime {
     /// Asks the person for files when a chooser reaches the app with no offer for its tab (the App's
     /// made-ahead panel, as WebKit tabs use); nil cancels such a chooser.
     var fileInput: (any WebFileInputAnswering)?
+    /// What happened to page file choosers that reached the app, for `debug.cef` `file_dialogs` (diagnostics only).
+    var fileDialogTrace = CEFFileDialogTrace()
     /// The pane host that last showed a tab: where tabs from windows cmux
     /// does not host go.
     weak var lastShownHost: CEFPaneHost?
@@ -134,6 +139,8 @@ final class CEFRuntime {
     private(set) lazy var extensionStores = CEFExtensionStores(runtime: self)
     /// Extension prompts on screen (fork API 12).
     private(set) lazy var extensionPrompts = CEFExtensionPrompts(runtime: self)
+    /// Closes an open extension action popup on a press outside it (CMUX-1271).
+    lazy var extensionPopupDismissal = CEFExtensionPopupDismissal()
     /// chrome.omnibox keyword sessions (fork API 12).
     let omniboxKeywords = CEFOmniboxKeywords()
     /// Holds a cmux page's Cmd-V while a TIFF-only picture on the pasteboard gets its PNG (#41016).
@@ -147,12 +154,17 @@ final class CEFRuntime {
     let devToolsCalls = CEFReplyWaiters<CEFDevToolsKey, String>()
     /// Each browser's DevTools calls and freezes, in the order they were made (``CEFDevToolsCallOrder``).
     let devToolsOrder = CEFDevToolsCallOrder()
+    /// The visibility reads after DevTools thaws (``thawDevToolsFreeze(_:answered:)``, `debug.cef` `thaw_visibility`).
+    var thawVisibilityReads = CEFThawVisibilityReads()
+    /// DevTools freezes sent to each browser (``postDevToolsFreeze(_:)``): a thaw reads its page's visibility only when
+    /// no freeze went after it. Dropped when the browser closes.
+    var devToolsFreezes: [Int32: Int] = [:]
     /// Results Chromium sends while `shim.devToolsCall` is still running: a
     /// method the browser process answers synchronously (for example
     /// `Emulation.setEmitTouchEventsForMouse` or `setGeolocationOverride`)
     /// replies before its caller can wait. Non-nil only during that call.
     var synchronousDevToolsResults: [CEFDevToolsKey: Result<String, any Error>]?
-    /// Calls ``startDevTools(_:method:params:timeout:while:)`` sent whose caller does not wait yet (a page picture
+    /// Calls ``startDevTools(_:method:params:timeout:sentNow:while:)`` sent whose caller does not wait yet (a page picture
     /// asked for in one turn and awaited in a later one), with the answer when it came first. Dropped when the
     /// browser closes or quit begins (the caller then gets `closed`).
     var unawaitedDevTools: [CEFDevToolsKey: Result<String, any Error>?] = [:]
@@ -193,8 +205,11 @@ final class CEFRuntime {
     /// `ChromiumWindowGuard`).
     private(set) lazy var windowGuard: ChromiumWindowGuard = {
         let guard_ = ChromiumWindowGuard(logger: logger) { [weak self] window in self?.isPlacedDevToolsWindow(window) ?? false }
-        guard_.onBecameKey = { [weak self] window in self?.keyReturn.windowBecameKey(window) }
-        guard_.onOcclusionChanged = { window in ChromiumPageWindowVisibility.parentOcclusionChanged(window) }
+        guard_.onBecameKey = { [weak self] window in self?.keyReturn.windowBecameKey(window); self?.windowBecameKey(window) }
+        guard_.onOcclusionChanged = { [weak self] window in
+            ChromiumPageWindowVisibility.parentOcclusionChanged(window)
+            self?.windowOcclusionChanged(window)
+        }
         return guard_
     }()
     /// The one display-change observer (`CEFLayerHosting.displaysChanged` caps each resize wait). Made when CEF is ready.
@@ -213,7 +228,7 @@ final class CEFRuntime {
     /// The off-main library load; every concurrent first tab awaits it.
     private(set) var loadTask: Task<Result<CEFLoadedLibrary, BootError>, Never>?
     /// The keychain step of the first start (``CEFKeychainMigration``), off the main thread beside the framework load.
-    private var keychainTask: Task<CEFKeychainMigration.Outcome?, Never>?
+    private var keychainTask: Task<CEFKeychainMigration.Outcome, Never>?
     /// What the keychain step found, read when Chromium's switches are made (``applyNoKeychain(_:to:)``).
     private var keychainOutcome: CEFKeychainMigration.Outcome?
     /// Whether the running Chromium keeps its key in the mock keychain (a public constant): set when it starts,
@@ -281,7 +296,7 @@ final class CEFRuntime {
         let gate = initializeAfter
         let resources = Bundle.main.resourceURL
         let task = Task.detached(priority: .userInitiated) { () -> CEFLaunchPrep in
-            _ = await CEFRuntime.waitForInitializeGate(gate)
+            _ = await CEFRuntime.waitOffMain(for: gate)
             return CEFLaunchPrep(preparing: storage, resources: resources)
         }
         launchPrepTask = task
@@ -298,33 +313,32 @@ final class CEFRuntime {
 
     /// Prepares cmux's own Safe Storage item before `CefInitialize` (``CEFKeychainMigration``): never a prompt, and
     /// nothing at all in a build on the mock keychain or with memory-only stores.
-    private func beginKeychainStep(environment: [String: String]) -> Task<CEFKeychainMigration.Outcome?, Never> {
+    func prepareKeychain(environment: [String: String]) -> Task<CEFKeychainMigration.Outcome, Never>? {
+        guard state != .ready, startError() == nil, let loginKeychain = stores.loginKeychain else { return nil }
+        if let keychainTask { return keychainTask }
         let bundle = Bundle.main.bundleIdentifier
+        let switches = CEFSwitches.current(forkAPIVersion: 0, bundleIdentifier: bundle, environment: environment)
+        guard !switches.useMockKeychain else { return nil }
+        CEFStartSteps.shared.point("keychain_scheduled")
         let item = CEFKeychainItem.forApplication(bundleIdentifier: bundle)
-        let mock = CEFSwitches.current(forkAPIVersion: 0, bundleIdentifier: bundle, environment: environment).useMockKeychain
-        let root = storage.root
-        let loginKeychain = stores.loginKeychain
-        let task = Task.detached(priority: .userInitiated) { () -> CEFKeychainMigration.Outcome? in
-            guard !mock, let loginKeychain else { return nil }
-            return CEFKeychainMigration.prepare(item: item, profileRoot: root, keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
-        }
+        let task = CEFKeychainMigration.prepareForStartup(
+            item: item, root: storage.root, switches: switches.arguments,
+            keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain)
+        )
         keychainTask = task
         return task
     }
 
     /// The load to await for `candidate`: the early load of that layout when one began, else a new load at `priority`.
-    ///
-    /// The new load reads the framework binary into the file cache at once (no lock), then maps it only once
-    /// ``initializeAfter`` is open. The map holds dyld's loader lock for seconds on a loaded Mac, and while the
-    /// first window builds the main thread takes that lock for each AppKit class it makes first
-    /// (`+[NSView clipsToBounds]` asks dyld for the linked SDK): Leo's NIGHTLY held the main thread 3.5 s in
-    /// `SidebarRailCardView.init`'s first `NSStackView` while launch's preload mapped (hq#12524).
+    /// Waits for ``initializeAfter`` before reading or mapping the framework, avoiding both the 250+ MiB pre-read on
+    /// empty launches and dyld loader-lock contention while the first window builds (hq#12524).
     private func newLoadTask(_ candidate: CEFRuntimeLayout?, priority: TaskPriority) -> CEFEarlyLoad.LoadTask {
         if let early = earlyLoad?.task(for: candidate) { return early }
         let gate = initializeAfter
         return Task.detached(priority: priority) { [libraryLoader] in
+            // Posted, not awaited: a main-thread turn here held the map behind the first frame's open (CEFRuntime+OffMainGate).
+            if let waited = await CEFRuntime.waitOffMain(for: gate) { CEFRuntime.markOffMain("map_waited_first_frame", at: waited) }
             if let candidate { CEFFrameworkPrefetch.readBinary(candidate) }
-            if await CEFRuntime.waitForInitializeGate(gate) { await CEFStartSteps.shared.point("map_waited_first_frame") }
             return libraryLoader(candidate)
         }
     }
@@ -334,7 +348,7 @@ final class CEFRuntime {
     func adopt(stores: BrowserSharedStores, signInCallbacks: CEFSignInCallbacks) {
         self.signInCallbacks = signInCallbacks
         guard stores !== self.stores else { return }
-        self.stores = stores
+        self.stores = stores; CEFZoomSync.observeSiteZoom(on: self)
         // An incognito session ended: drop its in-memory contexts, so
         // Chromium destroys their profiles (and data) once no browser uses
         // them.
@@ -351,16 +365,15 @@ final class CEFRuntime {
         self.storage = storage
         self.clock = clock
         libraryLoader = { _ in .failure(.notEmbedded) }
-        state = .ready
+        state = .ready; CEFZoomSync.observeSiteZoom(on: self)
     }
 
-    /// `cef_log_severity_t` LOGSEVERITY_WARNING for cef.log and every helper.
-    /// At Chromium's default (INFO), each console call of a page or an
-    /// extension that no handler takes became an `INFO:CONSOLE` line in
-    /// cef.log (an idle 1Password extension wrote 32 lines a minute, all
-    /// day). DevTools and the automation console read the inspector
-    /// protocol, not this log; warnings, errors and FATAL lines stay.
+    /// `cef_log_severity_t` for cef.log and every helper: WARNING (3) in DEBUG, ERROR (4) in release to avoid idle log churn.
+    #if DEBUG
     nonisolated static let logSeverity: Int32 = 3
+    #else
+    nonisolated static let logSeverity: Int32 = 4
+    #endif
 
     /// Process start, from the kernel (`kinfo_proc.p_starttime`).
     nonisolated static let launchUptime: Double = {
@@ -422,31 +435,25 @@ final class CEFRuntime {
             loadTask = task
         }
         CEFStartSteps.shared.point("start_called")
-        let keychain = keychainTask ?? beginKeychainStep(environment: environment)
+        let keychain = prepareKeychain(environment: environment)
         let prep = beginLaunchPrep()
         // A utility-priority preload may still be running; the await below
         // raises its priority to this task's.
         let loaded = await task.value
         CEFStartSteps.shared.point("map_done")
-        if let outcome = await keychain.value {
+        if let outcome = await keychain?.value {
             keychainOutcome = outcome
             logger.notice("keychain item: \(String(describing: outcome), privacy: .public)")
         }
         CEFStartSteps.shared.point("keychain_done")
         let read = await prep.value
         CEFStartSteps.shared.point("launch_prep_read")
+        await stores.pageCapture.prepareLocation(engine: try? loaded.get().shim.capture)  // before Chromium starts
         if await Self.waitForInitializeGate(initializeAfter) { CEFStartSteps.shared.point("first_frame_waited") }
         // Another awaiter finished first, or the app began to quit.
         if let error = startError() { throw error }
         if state == .ready { return }
         try finishStart(loaded, prep: read, environment: environment, trigger: trigger)
-    }
-
-    /// Returns once `gate` is open (at once when it is nil or already open); true when it waited.
-    static func waitForInitializeGate(_ gate: FirstFrameGate?) async -> Bool {
-        guard let gate, !gate.isOpen else { return false }
-        await gate.opened()
-        return true
     }
 
     /// Starts mapping the shim and the framework in the background without
@@ -508,6 +515,13 @@ final class CEFRuntime {
             let started = clock.now
             try CEFStartSteps.shared.initialize { () throws(BootError) in try initialize(library, prep: prep, environment: environment) }
             state = .ready
+            // In-tree pages need fork API 39; an older engine keeps child-window pages, and says so in debug.cef.
+            InTreePages.shared.engineResolved(CEFInTreeCalls.support(shim: library.shim, apiVersion: library.shim.forkAPIVersion()))
+            // The fork cancels an in-tree page's alert, confirm or prompt that no handler takes: cmux asks them
+            // (`CEFTab+JSDialogs`). Child-window pages keep Chromium's own dialog.
+            library.shim.setJSDialogs(InTreePages.shared.isActive ? 1 : 0)
+            // In tree every chooser goes to the app from the start (`choosersGoToApp`); with the mode off nothing changes here.
+            if InTreePages.shared.isActive { library.shim.setFileDialogs(1); fileDialogTrace.routedToApp = true }
             CEFStartSteps.shared.timed("ready_hooks") {
                 startChildMonitor(); windowGuard.start(); ChromiumPageWindowMain.install()
                 observeDisplays()
@@ -653,7 +667,7 @@ final class CEFRuntime {
             gate: pumpGate
         )
         self.pump = pump
-        pump.start()
+        pump.start(shim: shim, environment: environment)
 
         // The profile root, the kept log, the person's ad blocker and the built-in manifest were read ahead off the
         // main thread (`prep`): no disk read here.
@@ -663,11 +677,13 @@ final class CEFRuntime {
             forkAPIVersion: shim.forkAPIVersion(), rendererPaths: CEFForkFeatures(shim).rendererPaths,
             bundleIdentifier: Bundle.main.bundleIdentifier,
             environment: environment,
-            builtInExtensions: builtInPlan.folders, keepsUnpackedEnabled: builtInPlan.keepsUnpackedEnabled,
+            builtInExtensions: builtInPlan.folders,
             // Debug Settings (DEV and NIGHTLY), read when Chromium starts: on the first page, well after
             // the override file loaded; Release keeps the default.
             asyncLiveResize: true,
-            initialProfileDirectory: storage.initialProfileDirectory
+            initialProfileDirectory: storage.initialProfileDirectory,
+            // Latched at launch, before the first page (`DebugSettingsService.start`): the engine's in-tree switches.
+            inTreePages: InTreePages.shared.isRequested
         )
         // Chromium's key in cmux's own keychain item, never the shared "Chromium Safe Storage" one (CEFKeychainItem).
         let keychainItem = CEFKeychainItem.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
@@ -677,10 +693,11 @@ final class CEFRuntime {
         if !Self.applyKeychainItem(keychainItem, to: &switchSet, set: shim.setKeychainItem), !switchSet.useMockKeychain {
             logger.error("keychain item refused")
         }
-        chromiumUsesMockKeychain = switchSet.useMockKeychain
+        chromiumUsesMockKeychain = switchSet.useMockKeychain; _ = CEFUnexportableKeyGroup.configureIfSupported(useMockKeychain: switchSet.useMockKeychain, forkAPIVersion: forkAPIVersion, set: shim.dbsc.setUnexportableKeyAccessGroup)
         // What this launch actually used, for `debug.cef` (a bench arm reads it to prove its switch landed).
         launchSwitches = (switchSet.noFrameRateLimit ? CEFFramePacing.switches.sorted() : [])
             + (switchSet.forcesRendererAccessibility ? [CEFSwitches.forceRendererAccessibility] : [])
+            + switchSet.inTreeFrameSwitches
         if switchSet.forcesRendererAccessibility {
             logger.notice("page accessibility forced on from launch (\(AssistiveClientRequests.environmentKey, privacy: .public)=1)")
         }
@@ -759,15 +776,6 @@ final class CEFRuntime {
                 CEFRuntime.shared.logger.error("CEF still running at willTerminate; skipping CefShutdown")
             }
         }
-    }
-
-    /// The used heap of the renderer behind `browser`, for ``pageRendererGC``: one `Runtime.getHeapUsage` call,
-    /// its reply decoded off the main actor (`CEFPageRendererGC.usedSize`). A method, not code in the lazy
-    /// initializer, which may not reference both main-actor and nonisolated declarations.
-    private func rendererHeapUsed(_ browser: Int32) async -> Int? {
-        guard let tab = tabsByBrowser[browser],
-              let reply = try? await tab.devTools(method: "Runtime.getHeapUsage", params: [:]) else { return nil }
-        return await CEFPageRendererGC.usedSize(reply)
     }
 
     /// The request context key of a pane's store (`CEFProfileStorage.contextKey`).
