@@ -57,9 +57,7 @@ test("a new snapshot adapts only the rows that changed", async () => {
 });
 
 test("queue and paging updates reuse the transcript projection without reading historical entries", async () => {
-  const { snapshot } = await chat(
-    Array.from({ length: 1_024 }, (_, index) => row(index + 1, { turn: 7 })),
-  );
+  const { snapshot } = await chat(Array.from({ length: 1_024 }, (_, index) => row(index + 1, { turn: 7 })));
   const original = snapshot();
   let reads = 0;
   const held = original.rows.map((entry) => ({

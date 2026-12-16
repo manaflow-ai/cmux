@@ -8,7 +8,7 @@ extension SettingsFeatureRows {
         #if DEBUG
         return AnyView(
             NavigationLink(value: SettingsRoute.feature("performance")) {
-                SettingsLabel(verbatim: "Performance", symbol: "gauge.with.dots.needle.67percent")
+                SettingsLabel(verbatim: "Performance")
             }
             .accessibilityIdentifier("settings.developer.performance")
         )

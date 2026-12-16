@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "check-nightly-webviews",
+  "step": "Check node is on PATH",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow",
+  "note": "tests/test_ensure_setup_node.py runs scripts/ci/ensure-setup-node.sh against a fake tool cache and dist; tests/check_toolchain_r2_wiring.py requires this check after every nightly setup-node"
+}

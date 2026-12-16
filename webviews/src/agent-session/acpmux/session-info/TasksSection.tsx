@@ -65,6 +65,7 @@ export function TasksSection({
   const [showFinished, setShowFinished] = useState(false);
   // The finished row opens its list as one motion with the sections under it (foldMotion.ts).
   const finishedFold = useFoldMotion<HTMLDivElement>(showFinished, () => 0);
+  const { ref: finishedFoldRef } = finishedFold;
   const { running, finished } = splitCommands(commands);
   const now = useNow(running.length > 0);
   // Moves once, when the earliest wakeup or cron job still ahead ends (no per-second poll).
@@ -198,7 +199,7 @@ export function TasksSection({
             {t("rail.finished", { count: finishedRows.length })}
           </SessionInfoFold>
           {finishedFold.drawn && (
-            <div ref={finishedFold.ref} className="acpmux-session-info-fold-box">
+            <div ref={finishedFoldRef} className="acpmux-session-info-fold-box">
               <ul className="acpmux-session-info-list" data-finished="">
                 {/* However many ended, the open draws the rows that can show (WindowedRows). */}
                 <WindowedRows
