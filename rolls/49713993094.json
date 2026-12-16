@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49713993094",
+  "recorded_at": "2026-12-16T04:11:30Z",
+  "reason": "cmux-tui fdcd81e9d9fa changes the image's cmux-tui (pinned 9a57c9c45abd)",
+  "dry_run": false,
+  "cmux_tui": "fdcd81e9d9fa1b01c0aa0098472fda1d6e2dc4ad",
+  "fixes": [
+    {
+      "sha": "fdcd81e9d9fa1b01c0aa0098472fda1d6e2dc4ad",
+      "mergedAt": "2026-12-15T19:18:56-08:00",
+      "subject": "computer-use: list_alerts reads a padded alert in its sibling window (#85161)"
+    },
+    {
+      "sha": "056d2e8798fbc31ab2fc3c07e0bdb9c8828b0351",
+      "mergedAt": "2026-12-16T03:16:35Z",
+      "subject": "acpmux: claude_launch_auth durable test matches the wrapper rule (#85111)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T04:11:30Z",
+    "snapshot_id": "sh-00b79b48df77491c9327db35865204ef",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49713993094): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "bf7dc76a80ca10ce0ebbb539d49fe894e99d165b",
+    "image": "cloud-native-auto-fdcd81e9-49713993094-1",
+    "revision": "ci-49713993094-1",
+    "at": "2026-12-16T04:11:30Z"
+  },
+  "rolled_back": false
+}
