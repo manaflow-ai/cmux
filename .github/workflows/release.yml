@@ -1235,6 +1235,9 @@ jobs:
             phase="locate $tool"
             command -v "$tool" >/dev/null
           done
+          # Only an image created by this invocation can become the signed DMG.
+          phase="prepare DMG directory"
+          mkdir "$NOTARY_TMP/dmg"
           phase="notary authentication"
           source ./scripts/ci/lib/notary-auth.sh
           notary_auth_init "$NOTARY_TMP"
@@ -1268,12 +1271,12 @@ jobs:
           create-dmg \
             --no-code-sign \
             "$APP_PATH" \
-            ./
+            "$NOTARY_TMP/dmg"
           # create-dmg emits an LZFSE (ULFO) image. Re-encode to LZMA (ULMO), as
           # nightly does: about a quarter smaller, and macOS 14+ mounts it.
           CREATED_DMGS=()
           while IFS= read -r -d '' dmg; do CREATED_DMGS+=("$dmg"); done \
-            < <(find . -maxdepth 1 -name 'cmux*.dmg' ! -name "$DMG_RELEASE" -print0)
+            < <(find "$NOTARY_TMP/dmg" -maxdepth 1 -type f -name 'cmux*.dmg' -print0)
           if [ "${#CREATED_DMGS[@]}" -ne 1 ]; then
             echo "Expected exactly one create-dmg image, found ${#CREATED_DMGS[@]}" >&2
             exit 1
