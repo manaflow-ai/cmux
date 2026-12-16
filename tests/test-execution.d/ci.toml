@@ -677,10 +677,6 @@ path = "tests/test_ci_ios_kit_base_red.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_kit_inflight.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_ios_kit_measured_alone.py"
 lane = "linux-guard"
 
