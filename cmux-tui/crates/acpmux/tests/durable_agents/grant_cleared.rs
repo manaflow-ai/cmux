@@ -15,8 +15,10 @@ fn release(gate: &Path) {
 
 /// Rewrites `session`'s saved meta (its daemon stopped) to what an older daemon saved for a
 /// handoff target (local, tagged) it gave approve-all: no `policySource`. Returns its path.
+/// The shutdown's seal leaves the chat's metadata image to the next open's replay (#65644), so
+/// the journal goes to the files first (`saved_meta_path`); else the replay would undo the edit.
 fn saved_as_legacy_grant(daemon: &Daemon, session: &str) -> PathBuf {
-    let path = daemon.home.join("sessions").join(session).join("session.json");
+    let path = daemon.saved_meta_path(session);
     let mut meta: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     meta["permissionPolicy"] = json!("approve-all");
     meta["tags"] = json!({"handoffKey": {"value": "k1"}});
@@ -58,9 +60,10 @@ async fn a_cleared_grants_live_agent_is_ended_not_adopted_and_its_chat_asks() {
     }
     assert_eq!(first["msg"]["hostEnded"], true, "{first}");
     assert!(gone_within(harness_pid, Duration::from_secs(10)), "the agent still runs");
-    // Saved: the shutdown's seal writes every saved change into `session.json` (the event
-    // journal holds it until a checkpoint).
+    // Saved: the shutdown's seal leaves the change in the event journal (#65644); the next
+    // open's replay writes it into `session.json`, as `saved_meta_path` does here.
     daemon.sigterm();
+    assert_eq!(daemon.saved_meta_path(&session), path);
     let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         (&saved["permissionPolicy"], &saved["policySource"]),
