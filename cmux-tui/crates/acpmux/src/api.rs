@@ -185,7 +185,8 @@ mod tests {
     fn list_is_sorted_and_contains_all_protocol_methods() {
         let list = list();
         assert_eq!(list["envelope"], API_ENVELOPE);
-        let methods = list["surfaces"][0]["methods"].as_array().unwrap();
+        let methods = list["surfaces"][0]["methods"].as_array().unwrap_or(&[]);
+        assert!(!methods.is_empty());
         assert!(
             methods.windows(2).all(|pair| { pair[0]["name"].as_str() <= pair[1]["name"].as_str() })
         );
@@ -197,12 +198,16 @@ mod tests {
 
     #[test]
     fn describe_resolves_types_and_llms_names_every_method() {
-        let described = describe(&json!({"method": "session/prompt"})).unwrap();
+        let described = describe(&json!({"method": "session/prompt"}));
+        assert!(described.is_ok());
+        let described = described.unwrap_or_default();
         assert_eq!(described["method"]["name"], "session/prompt");
         assert!(described["types"].is_object());
         let llms = llms();
-        let text = llms["text"].as_str().unwrap();
-        for method in list()["surfaces"][0]["methods"].as_array().unwrap() {
+        let text = llms["text"].as_str().unwrap_or_default();
+        let list = list();
+        let methods = list["surfaces"][0]["methods"].as_array().unwrap_or(&[]);
+        for method in methods {
             assert!(text.contains(&format!("`{}`", method["name"])), "missing {method}");
         }
     }
