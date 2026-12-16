@@ -14,7 +14,9 @@ on:
   # verdict the changed workflow made (a workflow off the default branch cannot be dispatched).
   pull_request:
     branches: [feat-cmux-next]
-    paths: [.github/workflows/webviews-base-verdict.yml]
+    paths:
+      - .github/workflows/webviews-base-verdict.yml
+      - tests/test_webviews_no_duplicate_import_names.py
   workflow_dispatch:
     inputs:
       sha:

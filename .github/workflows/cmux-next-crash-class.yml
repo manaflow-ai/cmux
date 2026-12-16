@@ -36,6 +36,7 @@ on:
       - "scripts/cmux-next/check-cef-objc-contract.py"
       - "scripts/cmux-next/chromium-objc-contract.json"
       - "scripts/cmux-next/cef-manifest.json"
+      - "scripts/cmux-next/toml_compat.py"
       - ".github/workflows/cmux-next-crash-class.yml"
   push:
     branches:
@@ -63,6 +64,7 @@ on:
       - "scripts/cmux-next/check-cef-objc-contract.py"
       - "scripts/cmux-next/chromium-objc-contract.json"
       - "scripts/cmux-next/cef-manifest.json"
+      - "scripts/cmux-next/toml_compat.py"
       - ".github/workflows/cmux-next-crash-class.yml"
   workflow_dispatch:
 
