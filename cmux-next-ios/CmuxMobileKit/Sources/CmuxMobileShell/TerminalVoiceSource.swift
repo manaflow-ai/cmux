@@ -149,7 +149,7 @@ struct TerminalVoiceTracker {
             return words ?? String(localized: "\(item.agentName) finished.", bundle: .module)
         case .failed:
             let reason = item.error.flatMap { speech.speakable($0) } ?? words
-            return reason.map { String(localized: "\(item.agentName) failed: \($0)", bundle: .module) } ?? String(localized: "\(item.agentName) failed.", bundle: .module)
+            return reason.map { String(localized: "mobile.shell.voice.failedWithReason", defaultValue: "\(item.agentName) failed: \($0)", bundle: .module) } ?? String(localized: "\(item.agentName) failed.", bundle: .module)
         case .needsInput:
             return words ?? String(localized: "\(item.agentName) needs your input.", bundle: .module)
         }
