@@ -167,7 +167,7 @@ if ! awk '
     runner = substr($0, 14)
     sub(/[ \t]+$/, "", runner)
     if (runner ~ /^\*/) runner = anchors[substr(runner, 2)]
-    if (runner ~ /vars\.CI_NIGHTLY_ONLY_RUNNER \|\| .glaeda-nightly-only-m4pro./) saw_runner_override=1
+    if (runner ~ /vars\.CI_NIGHTLY_ONLY_RUNNER \|\| .(mac-nightly-only|glaeda-nightly-only-m4pro)./) saw_runner_override=1
     if (runner ~ /(blacksmith|LINUX_RUNNER|RUNNER_POOLS)/) saw_off_mini=1
   }
   END { exit !(saw_runner_override && !saw_off_mini) }
@@ -244,7 +244,7 @@ fi
 # Nightlies only on our own Mac minis (tests/test_nightly_owned_minis_only.py): the owned nightly-only pool.
 # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of this route, and nightly.yml may share the value as a YAML
 # anchor (#73944), so the runs-on line is matched with an optional `&anchor` before the whole expression.
-if ! awk -v refresh_runner="\${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}" '
+if ! awk -v refresh_runner="\${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}" '
   # The schedule gate and runner are on the nightly.yml caller job, the rest on the called refresh-compilation-cache.
   /^  refresh-compilation-caches?:/ { in_refresh=1; next }
   in_refresh && /^  [a-zA-Z0-9_-]+:/ { in_refresh=0 }
@@ -341,7 +341,7 @@ if ! awk '
   exit 1
 fi
 
-if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && vars.CI_PR_POOL_OWNED == '1' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}" \
+if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && (vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' || vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro') && vars.CI_NIGHTLY_ONLY_RUNNER || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && vars.CI_PR_POOL_OWNED == '1' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}" \
        '
   /^  build-nightly-ghostty-cli-helper:/ { job="helper"; next }
   /^  build-nightly-app:/ { job="app"; next }

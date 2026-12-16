@@ -384,6 +384,14 @@ fn sweep_stale_jobs(domain: &str, domain_print: &str, keep: &[&str]) {
         }
         let target = format!("{domain}/{label}");
         let Some(first) = print(&target) else { continue };
+        // A home deleted under its ended job (a test's temporary home): no start of it can race,
+        // there is no folder to start in, so no lock to take.
+        if let Some(home) = super::login_placement::stale_job_home(&first, |p| p.exists()) {
+            if let Ok((true, _)) = launchctl(&["bootout", &target], LAUNCHCTL_BUDGET) {
+                tracing::info!(%target, home = %home.display(), "booted out a daemon job whose home is gone");
+            }
+            continue;
+        }
         if stale_job_program(&first, |p| p.exists()).is_none() {
             continue;
         }
