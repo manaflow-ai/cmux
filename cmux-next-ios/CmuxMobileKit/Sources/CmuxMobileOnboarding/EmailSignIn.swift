@@ -104,7 +104,7 @@ struct EmailSignInSheet: View {
     /// ("a@b.co"). The step slides in before the code is sent, so an address no code can reach
     /// ("a@@b.com", "a@.com", "a@b.") must keep Continue off: `split` drops empty pieces, so the
     /// old check read "a@@b.com" as two parts and passed it.
-    static func isPlausibleEmail(_ text: String) -> Bool {
+    nonisolated static func isPlausibleEmail(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.contains(where: \.isWhitespace) else { return false }
         let parts = trimmed.split(separator: "@", omittingEmptySubsequences: false)
