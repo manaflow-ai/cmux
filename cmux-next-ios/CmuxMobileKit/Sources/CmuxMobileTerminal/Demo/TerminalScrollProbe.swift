@@ -66,6 +66,10 @@ public final class TerminalScrollProbe {
         public var held = false
         /// The document's height in content points (its first row is at 0).
         public var contentHeight: CGFloat = 0
+        /// The frame stands off its rows' place, with a page that was moved past them.
+        public var displaced = false
+        /// The rows a frame holds beyond the page, on each side.
+        public var spareRows = 0
 
         public init(phase: Phase, skip: Bool, offsetY: CGFloat, bottomY: CGFloat, cellHeight: CGFloat, presentedTop: Int,
                     surfaceMinY: CGFloat, legibleTop: CGFloat, legibleBottom: CGFloat, immutableBelow: Int, blank: Bool,
@@ -113,6 +117,8 @@ public final class TerminalScrollProbe {
         var topGapMaxPt = 0.0
         /// The most rows the page moved between two frames.
         var pageRowsPerFrameMax = 0.0
+        /// Frames whose frame stood off its rows' place.
+        var displaced = 0
         /// CPU time of the whole process and of the main thread over the bucket's frames.
         var processCPU = 0.0
         var mainCPU = 0.0
@@ -146,6 +152,9 @@ public final class TerminalScrollProbe {
     private var lastTopRow: Double?
     /// The page's offset in the last frame (nil across a renumbering of the rows).
     private var lastOffsetY: CGFloat?
+    /// The rows the page moved in each of the last frames.
+    private var recentMoves: [Double] = []
+    private static let recentFrames = 4
     private var lastFrame = ""
     private var followBackLog: [String] = []
     /// Frames in which a following page was more than 20 rows above the newest row.
@@ -307,7 +316,14 @@ public final class TerminalScrollProbe {
                 if recent.count > 10 { recent.removeFirst() }
             }
         }
-        if sample.blank {
+        // A frame may stand off its rows only while the page outruns it: moved further in a display
+        // frame than the rows a frame holds beyond the page. At any other speed it counts as blank.
+        let moved = lastOffsetY.map { Double(abs(sample.offsetY - $0) / sample.cellHeight) } ?? 0
+        recentMoves.append(moved)
+        if recentMoves.count > Self.recentFrames { recentMoves.removeFirst(recentMoves.count - Self.recentFrames) }
+        let strayed = sample.displaced && (recentMoves.max() ?? 0) <= Double(sample.spareRows)
+        if sample.displaced { bucket.displaced += 1 }
+        if sample.blank || strayed {
             bucket.blank += 1
             if blankLog.count < 24 {
                 // Rows of background above the frame (+) or below it (-) inside the band a person reads.
@@ -463,6 +479,7 @@ public final class TerminalScrollProbe {
                 "topGapFrames": bucket.topGapFrames,
                 "topGapMaxPt": round1(bucket.topGapMaxPt),
                 "pageRowsPerFrameMax": round1(bucket.pageRowsPerFrameMax),
+                "displacedFrames": bucket.displaced,
                 "processCPUmsPerS": bucket.seconds > 0 ? round1(bucket.processCPU * 1000 / bucket.seconds) : 0,
                 "mainCPUmsPerS": bucket.seconds > 0 ? round1(bucket.mainCPU * 1000 / bucket.seconds) : 0,
             ]
