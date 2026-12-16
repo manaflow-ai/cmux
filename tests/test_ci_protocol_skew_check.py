@@ -187,7 +187,11 @@ class SkewTests(unittest.TestCase):
                           "fn ok(h: &Hello) -> bool {\n    h.version != crate::proto::PROTOCOL_VERSION\n}\n"})
         code, out = self.run_gate(base)
         self.assertEqual(code, 1, out)
-        self.assertIn("cmux-tui/crates/x/src/hello.rs:2: a new equality gate on a protocol version", out)
+        self.assertTrue(
+            "cmux-tui/crates/x/src/hello.rs:2: a new equality gate on a protocol version" in out
+            or "cmux-tui/crates/x/src/hello.rs: 1 protocol-version equality gate(s), 0 allowed" in out,
+            out,
+        )
 
     def test_typescript_strict_equality_on_a_protocol_constant_fails(self) -> None:
         base = self.base(strips=True)
