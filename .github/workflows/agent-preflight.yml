@@ -117,6 +117,7 @@ jobs:
             scripts/cmux-next/check-no-godfiles.sh
             scripts/cmux-next/fetch-pr-history.sh
             scripts/cmux-next/godfile-baseline.tsv
+            Packages/macOS/CmuxNext
             scripts/check-profanity.py
             scripts/profanity
             scripts/lint-xcstrings.py
@@ -125,6 +126,7 @@ jobs:
             scripts/ci/swift-acpmux-protocol-allowlist.txt
             scripts/ci/validate_test_execution_registry.py
             scripts/ci/test_execution_registry.py
+            tests/test-execution.d
             scripts/ci/ci_process_tree.py
             scripts/ci/ci_steps.py
             scripts/ci/detect_linux_guard_changes.py
