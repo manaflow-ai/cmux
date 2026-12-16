@@ -547,6 +547,14 @@ def sparse(repo: Path) -> bool:
 _CANNOT_JUDGE = re.compile(r"cannot judge", re.I)
 
 
+# The step's exit when the only reds left are guards that could not judge the tree (the full export of HEAD failed, so
+# the sparse refusal stands): no verdict, feat-parity-check.sh's setup-fault exit, which the build fleet retries on
+# another worker and never records as the head's verdict. Before, that ended green (exit 0): a pass nothing judged.
+# 2026-12-16, cmux#85367 at 6c0e920b, fleet job 46e39f4784fb4fa89887d618. Detector:
+# test_fast_gate_static_checks_sparse.test_a_guard_still_unable_to_judge_gives_no_verdict_not_green.
+NO_VERDICT = 3
+
+
 def cannot_judge(result: tuple[int, str, float]) -> bool:
     rc, out, _ = result
     return rc == 2 and _CANNOT_JUDGE.search(out) is not None
@@ -664,7 +672,7 @@ def main(argv: list[str] | None = None) -> int:
     lines = ["| check | merge | base | seconds |", "|---|---|---|---|"]
     for name, (rc, out, secs) in results.items():
         base = base_results.get(name)
-        verdict = "pass" if rc == 0 else "fail"
+        verdict = "pass" if rc == 0 else "no verdict" if cannot_judge((rc, out, secs)) else "fail"
         bv = "" if base is None else ("pass" if base[0] == 0 else "fail (base debt)")
         lines.append(f"| {name} | {verdict} | {bv} | {secs:.0f} |")
         if rc != 0:
@@ -694,7 +702,14 @@ def main(argv: list[str] | None = None) -> int:
     ):
         with args.concurrency_receipt.open("a") as fh:
             fh.write("concurrency_pass=true\n")
-    return 1 if new else 0
+    if new:
+        return 1
+    blind = [name for name, result in results.items() if cannot_judge(result)]
+    if blind:
+        print(f"static checks: no verdict: {', '.join(blind)} could not judge this checkout; exit {NO_VERDICT} so the "
+              "step runs again on a whole tree")
+        return NO_VERDICT
+    return 0
 
 
 if __name__ == "__main__":

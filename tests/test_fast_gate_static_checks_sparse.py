@@ -95,6 +95,24 @@ class SparseCheckoutIsNoRed(unittest.TestCase):
         self.assertEqual(mod.judge({"Connection notices": merge}, {"Connection notices": (0, "", 1.0)}), [])
         self.assertEqual(mod.judge({"G": (2, "usage: guard ROOT", 1.0)}, {"G": (0, "", 1.0)}), ["G"])
 
+    def test_a_guard_still_unable_to_judge_gives_no_verdict_not_green(self):
+        # The full export of HEAD failed, so the guard's only result is its sparse-tree refusal: that is no verdict
+        # (exit 3, feat-parity-check.sh's setup fault the fleet retries elsewhere), never a pass. 2026-12-16, cmux#85367
+        # at 6c0e920b: the same refusal was a head red the fleet served again on the run's rerun.
+        self.pr("head view\n")
+        real = mod.export
+
+        def export(repo, rev, into):
+            if Path(into).name.startswith("static-checks-head-"):
+                raise OSError("no space left on device")
+            return real(repo, rev, into)
+
+        with unittest.mock.patch.object(mod, "export", export):
+            rc, out = self.main()
+        self.assertEqual(rc, 3, out)
+        self.assertIn("cannot judge this tree", out)
+        self.assertNotIn("turns it red", out)
+
     def test_a_full_checkout_is_not_sparse(self):
         self.assertFalse(mod.sparse(self.repo))
 
