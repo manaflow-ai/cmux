@@ -303,26 +303,37 @@ public enum TabGroupEdit: Hashable, Sendable {
     /// Move Tab Group to Workspace…: into that workspace's shown pane, at its end (`move-tab-group`).
     case moveToWorkspace(String)
 
-    /// The Mac's menu title.
+    /// The Mac's menu title, in the phone's language (the Mac's own translations).
     public var title: String {
+        switch self {
+        case .create: String(localized: "mobile.tabGroup.menu.create", defaultValue: "New Tab Group", bundle: .module)
+        case .add: String(localized: "mobile.tabGroup.menu.add", defaultValue: "Add Tab to Group…", bundle: .module)
+        case .remove: String(localized: "mobile.tabGroup.menu.remove", defaultValue: "Remove Tab from Group", bundle: .module)
+        case .rename: String(localized: "mobile.tabGroup.menu.rename", defaultValue: "Rename Tab Group…", bundle: .module)
+        case .ungroup: String(localized: "mobile.tabGroup.menu.ungroup", defaultValue: "Ungroup Tabs", bundle: .module)
+        case .close: String(localized: "mobile.tabGroup.menu.close", defaultValue: "Close Tab Group", bundle: .module)
+        case .save: String(localized: "mobile.tabGroup.menu.save", defaultValue: "Pin Group", bundle: .module)
+        case .unsave: String(localized: "mobile.tabGroup.menu.unsave", defaultValue: "Unpin Group", bundle: .module)
+        case .setColor: String(localized: "mobile.tabGroup.menu.setColor", defaultValue: "Set Tab Group Color…", bundle: .module)
+        case .setIcon(let icon): icon == nil ? String(localized: "mobile.tabGroup.menu.clearIcon", defaultValue: "Remove Tab Group Icon", bundle: .module) : String(localized: "mobile.tabGroup.menu.setIcon", defaultValue: "Set Tab Group Icon…", bundle: .module)
+        case .setCollapsed(let collapsed): collapsed ? String(localized: "mobile.tabGroup.menu.collapse", defaultValue: "Collapse Tab Group", bundle: .module) : String(localized: "mobile.tabGroup.menu.expand", defaultValue: "Expand Tab Group", bundle: .module)
+        case .moveLeft: String(localized: "mobile.tabGroup.menu.moveLeft", defaultValue: "Move Tab Group Left", bundle: .module)
+        case .moveRight: String(localized: "mobile.tabGroup.menu.moveRight", defaultValue: "Move Tab Group Right", bundle: .module)
+        case .moveToSplit: String(localized: "mobile.tabGroup.menu.moveToSplit", defaultValue: "Move Tab Group to New Split", bundle: .module)
+        case .moveToColumn: String(localized: "mobile.tabGroup.menu.moveToColumn", defaultValue: "Move Tab Group to New Column", bundle: .module)
+        case .moveToNewWorkspace: String(localized: "mobile.tabGroup.menu.moveToNewWorkspace", defaultValue: "Move Tab Group to New Workspace", bundle: .module)
+        case .moveToWorkspace: String(localized: "mobile.tabGroup.menu.moveToWorkspace", defaultValue: "Move Tab Group to Workspace…", bundle: .module)
+        }
+    }
+
+    /// A stable menu-item id: the English title, whatever language the row is drawn in (the drawer's kept
+    /// rows and UI tests find rows by it).
+    public var menuID: String {
         switch self {
         case .create: "New Tab Group"
         case .add: "Add Tab to Group…"
         case .remove: "Remove Tab from Group"
-        case .rename: "Rename Tab Group…"
-        case .ungroup: "Ungroup Tabs"
-        case .close: "Close Tab Group"
-        case .save: "Pin Group"
-        case .unsave: "Unpin Group"
-        case .setColor: "Set Tab Group Color…"
-        case .setIcon(let icon): icon == nil ? "Remove Tab Group Icon" : "Set Tab Group Icon…"
-        case .setCollapsed(let collapsed): collapsed ? "Collapse Tab Group" : "Expand Tab Group"
-        case .moveLeft: "Move Tab Group Left"
-        case .moveRight: "Move Tab Group Right"
-        case .moveToSplit: "Move Tab Group to New Split"
-        case .moveToColumn: "Move Tab Group to New Column"
-        case .moveToNewWorkspace: "Move Tab Group to New Workspace"
-        case .moveToWorkspace: "Move Tab Group to Workspace…"
+        default: title
         }
     }
 
@@ -411,18 +422,26 @@ public enum SavedTabGroupAction: String, Hashable, Sendable, Identifiable {
     /// The Mac's menu title.
     public var title: String {
         switch self {
+        case .reopen: String(localized: "mobile.tabGroup.menu.reopenSaved", defaultValue: "Reopen Saved Tab Group…", bundle: .module)
+        case .delete: String(localized: "mobile.tabGroup.menu.deleteSaved", defaultValue: "Delete Saved Tab Group…", bundle: .module)
+        }
+    }
+
+    /// A stable menu-item id: the English title, whatever language the row is drawn in.
+    public var menuID: String {
+        switch self {
         case .reopen: "Reopen Saved Tab Group…"
         case .delete: "Delete Saved Tab Group…"
         }
     }
 
-    /// The chooser's title (the menu title without its ellipsis).
-    public var sheetTitle: String { String(title.dropLast()) }
+    /// The chooser's title (the menu title without its ellipsis, when it has one).
+    public var sheetTitle: String { title.hasSuffix("…") ? String(title.dropLast()) : title }
 
     /// The Mac's refusal of a reopen whose group is already open (`savedGroupAlreadyOpen`).
-    public static let alreadyOpen = "The saved group is already open."
+    public static var alreadyOpen: String { String(localized: "mobile.tabGroup.menu.savedAlreadyOpen", defaultValue: "The saved group is already open.", bundle: .module) }
     /// The Mac's refusal when the record is gone (`savedTabGroupGone`).
-    public static let gone = "That saved tab group no longer exists."
+    public static var gone: String { String(localized: "mobile.tabGroup.menu.savedGone", defaultValue: "That saved tab group no longer exists.", bundle: .module) }
 }
 
 /// Where workspaces are really created: the mock store, or a Mac's daemon.

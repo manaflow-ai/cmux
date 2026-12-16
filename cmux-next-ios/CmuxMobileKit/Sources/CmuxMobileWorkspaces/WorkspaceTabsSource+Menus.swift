@@ -81,10 +81,10 @@ extension WorkspaceTabsSource {
     func savedGroupItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
         guard canEditTabs else { return [] }
         return [
-            TabsKitMenuItem(title: SavedTabGroupAction.reopen.title, systemImage: "bookmark.fill") { [weak self] in
+            TabsKitMenuItem(id: SavedTabGroupAction.reopen.menuID, title: SavedTabGroupAction.reopen.title, systemImage: "bookmark.fill") { [weak self] in
                 Task { await self?.openSavedGroups(.reopen, from: tab.id) }
             },
-            TabsKitMenuItem(title: SavedTabGroupAction.delete.title, systemImage: "trash") { [weak self] in
+            TabsKitMenuItem(id: SavedTabGroupAction.delete.menuID, title: SavedTabGroupAction.delete.title, systemImage: "trash") { [weak self] in
                 Task { await self?.openSavedGroups(.delete, from: tab.id) }
             },
         ]
@@ -160,18 +160,18 @@ extension WorkspaceTabsSource {
         guard canEditTabs else { return [] }
         var items: [TabsKitMenuItem] = []
         if let group = tab.group {
-            items.append(TabsKitMenuItem(title: TabGroupEdit.remove.title, systemImage: "rectangle.badge.minus") { [weak self] in
+            items.append(TabsKitMenuItem(id: TabGroupEdit.remove.menuID, title: TabGroupEdit.remove.title, systemImage: "rectangle.badge.minus") { [weak self] in
                 Task { await self?.editGroup(.remove, tab.id) }
             })
             items.append(TabsKitMenuItem(id: "tab-group-actions", title: PlainCopy.tabGroupMenu(group.displayName), systemImage: "folder") { [weak self] in
                 self?.route = .tabGroup(group.id)
             })
         } else if !tab.isPinned {
-            items.append(TabsKitMenuItem(title: TabGroupEdit.create.title, systemImage: "rectangle.badge.plus") { [weak self] in
+            items.append(TabsKitMenuItem(id: TabGroupEdit.create.menuID, title: TabGroupEdit.create.title, systemImage: "rectangle.badge.plus") { [weak self] in
                 Task { await self?.editGroup(.create, tab.id) }
             })
             if !groups(besides: tab).isEmpty {
-                items.append(TabsKitMenuItem(title: TabGroupEdit.add(group: "").title, systemImage: "rectangle.stack.badge.plus") { [weak self] in
+                items.append(TabsKitMenuItem(id: TabGroupEdit.add(group: "").menuID, title: TabGroupEdit.add(group: "").title, systemImage: "rectangle.stack.badge.plus") { [weak self] in
                     self?.addingToGroupTab = tab
                 })
             }
@@ -419,7 +419,7 @@ extension WorkspaceTabsSource {
         // Close Tab; Show Chat / Show Terminal on half of a pair.
         var kept: Set<String> = [
             "tab.toggleTerminalChat", Self.paletteItemID, "tab.messageAbout", "Rename Tab…", "Clear Tab Name", "Pin Tab", "Unpin Tab",
-            TabGroupEdit.create.title, TabGroupEdit.add(group: "").title, TabGroupEdit.remove.title, "tab-group-actions",
+            TabGroupEdit.create.menuID, TabGroupEdit.add(group: "").menuID, TabGroupEdit.remove.menuID, "tab-group-actions",
             "Move Tab to Workspace…", "Close Tab",
         ]
         switch tab.kind {

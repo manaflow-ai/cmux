@@ -119,7 +119,7 @@ extension WorkspaceTabsSource {
     private func openInNewPane(_ pane: WorkspaceLayout.Pane, verb: TabNotice.Verb,
                                _ open: @MainActor (any WorkspacePaneBackend, Workspace) async throws -> WorkspaceTab) async {
         guard pendingTabTitle == nil else { return }
-        pendingTabTitle = "New Terminal"
+        pendingTabTitle = String(localized: "mobile.folders.newTerminal", defaultValue: "New Terminal", bundle: .module)
         defer { pendingTabTitle = nil }
         let title = self.title(of: pane)
         await onMac(.other(verb: verb, title: title)) { backend, workspace in
