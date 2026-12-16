@@ -37,6 +37,8 @@ nonisolated final class MacScreenRdHost: Sendable {
         var viewerID: String
         var viewOnly: Bool
         var servers: MacScreenRdServers
+        /// Settings > cmux Remote > Fastest Refresh While Sharing (`remote.fastRefreshWhileSharing`, off by default).
+        var raiseRefresh = false
     }
 
     private let session: Session
@@ -192,7 +194,8 @@ nonisolated final class MacScreenRdHost: Sendable {
                                    turn: session.servers.turn, turnStream: session.servers.turnStream,
                                    display: offer.display.map(String.init) ?? "main", maxFps: offer.maxFps.map { min($0, 120) },
                                    maxWidth: offer.maxWidth, maxKbps: offer.maxKbps, cursor: offer.cursor,
-                                   encodeProfile: offer.encodeProfile, clipboard: !session.viewOnly))
+                                   encodeProfile: offer.encodeProfile, clipboard: !session.viewOnly,
+                                   raiseRefresh: session.raiseRefresh ? true : nil))
                 watchExclusions()
                 for candidate in offer.candidates { process.send(Later(candidate: candidate)) }
             case let .candidate(candidate) where candidate.sdpMid == "cmux-rd":
@@ -351,9 +354,12 @@ nonisolated final class MacScreenRdHost: Sendable {
         /// Clipboard text both ways while the session holds control (Leo, 2026-11-29: "the clipboard
         /// was not shared to the screen sharing thing"); a view session never syncs it.
         var clipboard: Bool
+        /// `raise_refresh`: the shared display at its fastest refresh for this session; omitted when off.
+        var raiseRefresh: Bool?
 
         enum CodingKeys: String, CodingKey {
             case session, viewer, scope, stun, turn, display, cursor, clipboard
+            case raiseRefresh = "raise_refresh"
             case peerKey = "peer_key"
             case turnStream = "turn_stream"
             case maxFps = "max_fps"
