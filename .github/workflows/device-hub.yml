@@ -244,7 +244,7 @@ jobs:
     needs: [deploy-dev, deploy-prod]
     # Dispatch only, after that target's deploy (so the code that reads TURN_SELF_SECRET_<HOST> is live first).
     if: >-
-      !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next'
+      always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next'
       && inputs.relay_machine != '' && inputs.relay_host != ''
       && ((inputs.target == 'prod' && needs.deploy-prod.result == 'success')
         || (inputs.target == 'dev' && needs.deploy-dev.result == 'success'))
