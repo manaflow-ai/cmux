@@ -443,6 +443,21 @@ class TagPreparedReuseBridge(unittest.TestCase):
         self.assertIn("--reuse-bridge", jobs["pick-sign-runner"]["steps"][1]["run"])
         self.assertEqual(jobs["resolve-variants"]["needs"], "pick-sign-runner")
         self.assertIn("needs.pick-sign-runner.outputs.tag_route == 'build'", jobs["resolve-variants"]["if"])
+
+    def test_release_workflow_prunes_ios_screenshots_on_dispatch_gates_ghostty_and_allows_partial_draft(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+        ios_if = jobs["generate-ios-screenshots"]["if"]
+        self.assertIn("github.event_name == 'push'", ios_if)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", ios_if)
+        self.assertNotIn("github.event_name != 'push'", ios_if)
+
+        guard_step = next(
+            s for s in jobs["build-sign-notarize"]["steps"] if s.get("id") == "guard_release_assets"
+        )
+        guard_env = guard_step.get("env") or {}
+        self.assertEqual(guard_env.get("REUSE_MODE"), "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
+        self.assertEqual(guard_env.get("PREPARED_PLAN"), "${{ needs.pick-sign-runner.outputs.prepared_plan }}")
+        self.assertIn("plan.missing_variants.includes(variant)", guard_step["with"]["script"])
         self.assertEqual(jobs["resolve-variants"]["steps"][0]["env"]["REUSE_MODE"], "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
         self.assertIn("--restore-plan", "\n".join(s.get("run", "") for s in jobs["publish-release"]["steps"]))
 
