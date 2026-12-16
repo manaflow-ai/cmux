@@ -76,7 +76,7 @@ fn fast_walk_matches_reference_sizes_across_multi_subdir_tree() {
 
 #[test]
 fn activity_walk_detects_mtime_limits_and_sockets() {
-    let root = crate::store::care_tests::scratch("activity_walk");
+    let root = crate::store::care_tests::short_scratch("walk");
     std::fs::create_dir_all(root.join("a/b")).unwrap();
     std::fs::write(root.join("a/b/file.txt"), b"hello").unwrap();
 
