@@ -263,7 +263,7 @@ jobs:
           WATCH_RUN_ID: ${{ inputs.run_id }}
           # The sweeper watches attempt 1 of main's nightly while it asks for the trusted mini
           # (owned_pool_rescue.GitHub.nightly_runs()).
-          NIGHTLY_MAIN_WATCHED: ${{ (startsWith(vars.CI_SEED_TRUSTED_POOL, 'glaeda-trusted-') || startsWith(vars.CI_SEED_TRUSTED_POOL, 'mac-trusted-')) && startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-') }}
+          NIGHTLY_MAIN_WATCHED: ${{ (startsWith(vars.CI_SEED_TRUSTED_POOL, 'glaeda-trusted-') || startsWith(vars.CI_SEED_TRUSTED_POOL, 'mac-trusted-')) && (startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'cmux-runner-') || startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-')) }}
           SWEEP: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.run_id) && '1' || '' }}
           # 1: wait for ci-macos.yml's late-placement before calling the run ephemeral.
           LATE_PLACEMENT: ${{ inputs.late }}
