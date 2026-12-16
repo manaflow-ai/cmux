@@ -1286,7 +1286,9 @@ PY
     app_of >/dev/null
     sock="$(socket_of)"
     [[ -n "$sock" ]] || die "$name was made before side instances named their socket: side-instance.sh make $name again"
-    [[ "$cmd" == windows ]] && set -- list "$@"
+    # side_window.py's own verbs are list and shot: `windows` is `list`; `shot` was passed on without its verb and
+    # argparse took --out for it (2026-12-16, a leased slot: "invalid choice").
+    if [[ "$cmd" == windows ]]; then set -- list "$@"; else set -- shot "$@"; fi
     touch "$dir/cli-used" 2>/dev/null || true
     exec python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" "$@"
     ;;
@@ -1302,18 +1304,36 @@ PY
       esac
     done
     touch "$dir/cli-used" 2>/dev/null || true
+    sw="$(dirname "${BASH_SOURCE[0]}")/side_window.py"
+    before=" $(python3 -I "$sw" "$sock" list | awk '{print $1}' | tr '\n' ' ') "
     action=openSettings; kind=settings
     [[ "$cmd" == open-palette ]] && { action=commandPalette; kind=palette; }
     (eval "$(cli_env)"; "$copy/Contents/Resources/bin/cmux" action run "$action" ${setting:+--setting "$setting"}) || die "the $action action failed in $name"
     if [[ -n "$out" ]]; then
-      # The action answers while the window still opens: wait for a visible window of the kind, up to 15 s.
+      # The action answers while the window still opens: wait up to 15 s for a visible window that was not there
+      # before (Settings is an untitled web window, so no kind or title names it), and shoot that one by id.
+      new=""
       for _ in $(seq 1 30); do
-        python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" list | grep -qiE "$kind" && break
+        while read -r wid wkind wvis _; do
+          [[ "$wvis" == visible && "$before" != *" $wid "* && "$wid" -gt 0 ]] 2>/dev/null && new="$wid"
+        done < <(python3 -I "$sw" "$sock" list)
+        [[ -n "$new" ]] && break
         /bin/sleep 0.5
       done
+      if [[ -z "$new" && "$cmd" == open-settings ]]; then
+        # Settings opens as a tab of the main window by default ("Open Settings in: Tab"), so no window appears: the
+        # old fallback shot whatever other window it found (a hidden or half-drawn one) and the PNG came out blank
+        # (2026-12-16, a leased slot). Settings is then the main window's.
+        sleep 1
+        new="$(python3 -I "$sw" "$sock" list | awk '$2 == "main" && $3 == "visible" && $1 > 0 {id=$1} END {print id}')"
+      fi
+      if [[ -z "$new" ]]; then
+        # Already open (a second run): the action raised it again, so shoot the newest visible window that is not main.
+        new="$(python3 -I "$sw" "$sock" list | awk -v pal="$([[ "$cmd" == open-palette ]] && echo 1 || echo 0)" '$3 == "visible" && $2 != "main" && $1 > 0 && ($2 == "panel") == (pal == 1) {id=$1} END {print id}')"
+      fi
+      [[ -n "$new" ]] || die "no window of $action in $name (see: side-instance.sh windows $name)"
       /bin/sleep 1
-      python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" shot --out "$out" --kind "$kind" ||
-        python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" shot --out "$out" --title "$kind"
+      python3 -I "$sw" "$sock" shot --out "$out" --id "$new"
     fi
     ;;
   agents-ready)

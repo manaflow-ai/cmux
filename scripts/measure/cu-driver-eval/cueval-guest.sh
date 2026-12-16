@@ -204,5 +204,17 @@ cp "$work/out/api-errors.jsonl" "$out/cueval/" 2>/dev/null  # trials the model A
 # each trial's agent stream (images already stripped to their sizes), so a failed trial's cause is readable
 [[ -d "$work/out/logs" ]] && cp -R "$work/out/logs" "$out/cueval/logs" 2>/dev/null
 echo "$(wc -l <"$out/cueval/results.jsonl" | tr -d ' ') results"
+# A run that put a permission prompt on the screen is invalid, whatever the trials scored: tccd's log
+# since the run began says which app asked for which service (tcc_prompts.py). Safari's silent
+# preflights are not prompts.
+sudo -n log show --start "$(date -r "$started" '+%Y-%m-%d %H:%M:%S')" --style compact --info --debug \
+  --predicate 'subsystem == "com.apple.TCC"' >"$out/cueval/tcc.log" 2>&1
+tcc_json=$(python3 -I "$here/tcc_prompts.py" "$out/cueval/tcc.log" "$out/cueval/results.jsonl" 2>"$out/cueval/tcc-reason.txt")
+tcc_rc=$?
+printf '%s\n' "$tcc_json" >"$out/cueval/tcc-prompts.json"
+if [[ "$tcc_rc" == 6 ]]; then
+  finish "INVALID RUN: a permission prompt was requested: $(cat "$out/cueval/tcc-reason.txt") (cueval/tcc-prompts.json, cueval/tcc.log)"
+  exit 6
+fi
 finish
 exit $status

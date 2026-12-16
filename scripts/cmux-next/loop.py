@@ -2100,6 +2100,27 @@ def pinned_commit(p, want: str) -> str | None:
     return None
 
 
+def install_head_cli(p, state) -> dict:
+    """Make the slot's `cmux` CLI (the app bundle's Resources/bin/cmux, what `side-instance.sh cli` runs) the CLI this
+    checkout built, so a slot command is the head's: `cmux app inner` and every verb a PR adds. A Swift-only push left
+    the bundle's CLI at the base's build, and a slot's `app inner` answered with the base's usage (2026-12-16)."""
+    built = cargo_out(p) / "cmux-tui"
+    app = state.get("app")
+    if not app or not built.is_file():
+        return {"installed": False, "why": "no built cmux-tui or no app"}
+    target = Path(app) / "Contents/Resources/bin/cmux"
+    try:
+        if target.is_file() and target.stat().st_size == built.stat().st_size \
+                and subprocess.run(["cmp", "-s", str(built), str(target)]).returncode == 0:
+            return {"installed": False, "why": "already the head's build"}
+        tmp = target.with_name(".cmux.loop-new")
+        shutil.copy2(built, tmp)
+        os.replace(tmp, target)  # renamed over, as rust_swap does: a running process keeps its old inode
+        return {"installed": True, "bytes": target.stat().st_size}
+    except OSError as e:
+        return {"installed": False, "why": f"{type(e).__name__}: {e}"[:200]}
+
+
 def cargo_build(p, state, force: bool = False) -> float | None:
     """Incremental cargo build of the daemons; None when nothing Rust changed since the last one (skipped)."""
     sha = git(p, "rev-parse", "HEAD")
@@ -3455,6 +3476,8 @@ def remote_apply(args) -> int:
             out["health"] = h
             out["ok"] = h["ok"]
             out["app_path"] = state.get("app")
+            if out["ok"]:
+                out["cli"] = install_head_cli(p, state)
         except CleanBuild:
             pass
         except DiskAdmissionRefused as e:
@@ -3562,7 +3585,11 @@ CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
 SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
 INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
-PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
+# 28, not 12: a full slot try profile regrows to 20+ GiB in every tip build, so a 12 GiB cap dropped 9-10 GiB of
+# units at each pass (a slot Mac keep-warm.log, 2026-12-15: cargo try over 12 GiB: 1450 least recently
+# written entries, 9.9 GiB) and the next cargo took 835-2313 s (20 builds, median ~1250 s) against the 300 s
+# edit-to-running target. Under CARGO_CAP_GB (40), above a lean slot own 16.
+PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "28"))
 # Xcode's build database keeps a key set per configured target hash and never drops the old ones: a slot Mac,
 # 2026-12-12, dd-live's build.db at 5.7 GB (191,327 keys), grown by a link flag that changed per symbol set
 # (live-code/build.sh now alternates two names). Over the cap, XCBuildData goes; the next build plans again.
@@ -3583,7 +3610,7 @@ def apply_size_bounds() -> None:
     CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
     CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
     SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
-    PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
+    PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "28"))
     INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 
 
@@ -4548,8 +4575,10 @@ def shot(p, slot: str, out_png: str) -> dict:
         refused = f"capture gate failed ({type(e).__name__}: {e})"[:300]
     if refused:
         return {"ok": False, "path": out_png, "seconds": 0.0, "detail": refused, "skipped": True}
-    res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
-               window_title(slot), check=False, timeout=90)
+    # side-instance.sh shot draws the slot's own window through the app's control socket (side_window.py): one window is
+    # chosen (a sheet or the key window first), so a stray second window no longer fails it with "2 windows match
+    # 'cmux warm a'" the way Computer Use's --window title match did.
+    res = side(p, "shot", side_name(slot), "--out", out_png, "--title", window_title(slot), check=False, timeout=90)
     ok = res.returncode == 0 and Path(out_png).is_file() and Path(out_png).stat().st_size > 0
     detail = "" if ok else ((res.stderr or res.stdout or "").strip()[-300:])
     if ok:
