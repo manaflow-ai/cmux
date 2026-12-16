@@ -1,20 +1,38 @@
-//! `_acpmux/protocol`: the daemon serves the protocol IR it was built with
-//! (`protocol::ir()`, committed as `spec/acpmux-protocol.json`), so a client
-//! or a peer reads the surface of the daemon it talks to; and the ACP
-//! capabilities `initialize` advertises match what the daemon serves.
+//! The daemon serves its versioned `cmux.api/1` registry from the protocol IR.
+//! `_acpmux/protocol` remains as the compatibility alias for `api-list`.
 
 use super::*;
 
 #[tokio::test]
 async fn the_daemon_serves_its_protocol_ir() {
     let (_hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
-    let ir = c.request("_acpmux/protocol", json!({})).await.unwrap();
-    assert_eq!(ir, acpmux::protocol::ir());
-    let names: Vec<&str> =
-        ir["methods"].as_array().unwrap().iter().filter_map(|m| m["name"].as_str()).collect();
+    let list = c.request("api-list", json!({})).await.unwrap();
+    let alias = c.request("_acpmux/protocol", json!({})).await.unwrap();
+    assert_eq!(list, alias);
+    assert_eq!(list, acpmux::protocol::api::list());
+    assert_eq!(list["envelope"], "cmux.api/1");
+    let names: Vec<&str> = list["surfaces"][0]["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["name"].as_str())
+        .collect();
     for name in ["_acpmux/protocol", "_acpmux/sessions", method::SESSION_PROMPT] {
         assert!(names.contains(&name), "{name} missing from the served IR");
     }
+}
+
+#[tokio::test]
+async fn the_daemon_serves_api_metadata_and_llms() {
+    let (_hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    let describe = c.request("describe-api", json!({})).await.unwrap();
+    let list = c.request("api-list", json!({})).await.unwrap();
+    let llms = c.request("api-llms", json!({})).await.unwrap();
+    assert_eq!(describe["registry"], list["registry"]);
+    assert_eq!(describe["surfaces"][0]["counts"], list["surfaces"][0]["counts"]);
+    assert_eq!(llms["envelope"], "cmux.api/1");
+    assert_eq!(llms["format"], "text/markdown");
+    assert!(llms["text"].as_str().unwrap().contains("`api-list`"));
 }
 
 /// `session/signature` through the daemon: a glyph for a live session and for an unknown id, the

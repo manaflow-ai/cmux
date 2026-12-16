@@ -10,6 +10,7 @@
 //! a name this registry lacks (`protocol/tests.rs`).
 
 pub mod auth;
+pub(crate) mod api;
 pub mod composer_status;
 pub mod events;
 pub mod here;
@@ -668,6 +669,9 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_WEB_TOKEN_ROTATE, Request),
         untyped(method::MUX_RELOAD_CONFIG, Request),
         untyped(method::MUX_SCHEMA, Request),
+        request::<ProtocolParams, Value>(method::MUX_API_LIST),
+        request::<ProtocolParams, Value>(method::MUX_DESCRIBE_API),
+        request::<ProtocolParams, Value>(method::MUX_API_LLMS),
         // The result is this IR document (`ir()`), left open: its own
         // schema would describe itself.
         request::<ProtocolParams, Value>(method::MUX_PROTOCOL),

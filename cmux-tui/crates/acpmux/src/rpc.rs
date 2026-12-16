@@ -876,6 +876,11 @@ pub mod method {
     /// cheap model, sent the question; answers with its session id at once.
     pub const MUX_BTW: &str = "_acpmux/btw";
     pub const MUX_SCHEMA: &str = "_acpmux/schema";
+    /// The versioned API registry, with `describe-api` and `api-llms` as its
+    /// companion metadata and text operations (hq RFD 0243).
+    pub const MUX_API_LIST: &str = "api-list";
+    pub const MUX_DESCRIBE_API: &str = "describe-api";
+    pub const MUX_API_LLMS: &str = "api-llms";
     /// The protocol IR this daemon was built with (`protocol::ir()`).
     pub const MUX_PROTOCOL: &str = "_acpmux/protocol";
     pub const MUX_EXPORT: &str = "_acpmux/export";

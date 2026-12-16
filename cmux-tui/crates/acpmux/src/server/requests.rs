@@ -2962,8 +2962,12 @@ async fn dispatch_method(
         method::MUX_SCHEMA => {
             Ok(serde_json::from_str(&crate::schema::SCHEMA.inflate()).unwrap_or(Value::Null))
         }
-        // Read-only and the same for every origin, like `_acpmux/schema`.
-        method::MUX_PROTOCOL => Ok(crate::protocol::served().clone()),
+        // The versioned registry is read-only and the same for every origin.
+        // `_acpmux/protocol` remains as the old discovery name and is an alias
+        // for the new `cmux.api/1` list response.
+        method::MUX_API_LIST | method::MUX_PROTOCOL => Ok(crate::protocol::api::list()),
+        method::MUX_DESCRIBE_API => Ok(crate::protocol::api::describe()),
+        method::MUX_API_LLMS => Ok(crate::protocol::api::llms()),
         // A pure function of the ids asked, the same for every origin (`requests/signature.rs`).
         method::SESSION_SIGNATURE => signature::handle(params),
         // Read on request from the OS, nothing kept (`requests/session_resources.rs`).
