@@ -81,5 +81,5 @@ nightly_host_root_take() {
 nightly_host_root_take
 if [[ -z "$host_root" && "${GITHUB_ACTIONS:-}" == true ]]; then
   if [[ -n "${DECIDE_COLD_CACHE_DISABLE:-}" ]]; then host_fallback=cold_requested; fi
-  echo "::notice title=Nightly Release state::v=1 mode=fallback reason=$host_fallback tree=slot cas_pruned=unknown load1_prepare=unknown cpus=unknown" || true
+  echo "::notice title=Nightly Release state::v=1 mode=fallback reason=$host_fallback tree=slot cas_pruned=unknown cpu_idle_pct=unknown ram_unused_gb=unknown swap_used_gb=unknown disk_free_gb=unknown cpus=unknown" || true
 fi

@@ -835,8 +835,12 @@ def new_tab_action(app: Path, socket_path: Path, env: dict[str, str], baseline: 
     return "created" if after - before else "no_new_id"
 
 
-def computer_use_at_end(app: Path, env: dict[str, str]) -> dict:
+def computer_use_at_end(app: Path, env: dict[str, str], gate: Path | None = None) -> dict:
     """The bundled CLI reaches its own daemon by bundle identity. Keep only its status fields in the report."""
+    if why := screenshot_refusal(gate or UNATTENDED_CAPTURE):
+        # `status` starts the worker, the app's Screen Sharing helper, from this fresh HOME: a new executable path
+        # every run, so macOS asks for Screen Recording again on a screen nobody answers. Not started there.
+        return {"state": "skipped", "reason": f"the worker is not started: {why}"}
     cli = app / "Contents" / "Resources" / "bin" / "cmux"
     try:
         # Its caller retries for 30 s and a final worker endpoint request can take another 10 s.

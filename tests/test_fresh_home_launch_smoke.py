@@ -401,6 +401,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
             "CMUX_FRESH_SMOKE_SEEDED_SCAN_WAIT_SECONDS": "4",
             "CMUX_FRESH_SMOKE_DAEMON_REREAD_SECONDS": "0.2",
             "CMUX_FRESH_SMOKE_LAUNCH_TIMES_WAIT": "0",
+            "CMUX_CAPTURE_ATTENDED": "1",  # a person watches: the stub app's computer-use status runs, as on a dev Mac; a runner is "unattended" and would skip it
             "FAKE_DEFAULTS_DIR": str(self.defaults_dir),
             "FRESH_SMOKE_SECRET": "must-not-reach-the-app",
             "GH_TOKEN": "must-not-reach-the-app",
@@ -2325,6 +2326,37 @@ class ScreenshotTest(unittest.TestCase):
         self.assertIn("no capture gate", why)
         self.assertIsNone(self.shoot({}, refusal=lambda: smoke.screenshot_refusal(self.dir / "absent.py")))
         self.assertFalse(self.ran.exists())
+
+class ComputerUseStatusTest(unittest.TestCase):
+    """`cmux computer-use status` starts the app's Screen Sharing helper from the fresh HOME, a new executable path each
+    run, so macOS asks for Screen Recording again on a screen nobody answers. An unattended run never starts it."""
+
+    def run_status(self, environ):
+        with mock.patch.dict(os.environ, environ, clear=False), \
+                mock.patch.object(smoke, "run_bounded") as run:
+            run.return_value = mock.Mock(returncode=0, stdout='{"mode": "full"}', stderr="")
+            return smoke.computer_use_at_end(Path("/nonexistent.app"), {"HOME": "/nonexistent"}), run
+
+    def test_an_unattended_run_does_not_start_the_worker(self):
+        for name, value in (("GITHUB_ACTIONS", "true"), ("CI", "true"), ("CMUX_CI_JOB_ID", "abc")):
+            with self.subTest(name):
+                got, run = self.run_status({name: value, "CMUX_CAPTURE_ATTENDED": ""})
+                self.assertEqual(got["state"], "skipped")
+                run.assert_not_called()
+                self.assertIsNone(smoke.computer_use_failure(got))
+
+    def test_a_missing_gate_does_not_start_the_worker(self):
+        with mock.patch.object(smoke, "run_bounded") as run:
+            got = smoke.computer_use_at_end(Path("/nonexistent.app"), {"HOME": "/x"}, Path("/nonexistent/gate.py"))
+        self.assertEqual(got["state"], "skipped")
+        run.assert_not_called()
+
+    def test_an_attended_run_asks_for_status(self):
+        env = {name: "" for name in ("GITHUB_ACTIONS", "CI", "CMUX_CI_JOB_ID")}
+        with mock.patch.object(smoke, "screenshot_refusal", return_value=None):
+            _, run = self.run_status({**env, "CMUX_CAPTURE_ATTENDED": "1"})
+        run.assert_called_once()
+
 
 class TimedResult(unittest.TextTestResult):
     """Report slow individual cases without extra subprocesses or wall-clock assertions."""

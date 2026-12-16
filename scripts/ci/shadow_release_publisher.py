@@ -299,15 +299,18 @@ def run(environ, dry_run: bool) -> dict:
         return row
     body = (json.dumps(row, indent=2, sort_keys=True) + "\n").encode()
     base = prefix + SHADOW_DIR
-    store_put(environ, f"{base}compare/{run_id}.json", body, "application/json")
-    store_put(environ, f"{base}latest.json", body, "application/json")
-    if shadow is not None:
-        store_put(environ, f"{base}{feed_name}", shadow_feed(shadow, real_feed), "application/xml")
-    log(f"wrote {base}compare/{run_id}.json, {base}latest.json" + (f", {base}{feed_name}" if shadow else ""))
     try:
-        record_attempt(environ, base, row)
-    except Exception as error:
-        log(f"attempt history unavailable: {type(error).__name__}")
+        store_put(environ, f"{base}compare/{run_id}.json", body, "application/json")
+        store_put(environ, f"{base}latest.json", body, "application/json")
+        if shadow is not None:
+            store_put(environ, f"{base}{feed_name}", shadow_feed(shadow, real_feed), "application/xml")
+        log(f"wrote {base}compare/{run_id}.json, {base}latest.json" + (f", {base}{feed_name}" if shadow else ""))
+    finally:
+        # The attempt records the comparison, independent of delivery to mutable shadow keys.
+        try:
+            record_attempt(environ, base, row)
+        except Exception as error:
+            log(f"attempt history unavailable: {type(error).__name__}")
     return row
 
 

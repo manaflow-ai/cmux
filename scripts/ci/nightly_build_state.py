@@ -1128,12 +1128,11 @@ def report_host_selection(root: Path, clean: str, note: str, after_failure: bool
         reason = 'prior_unknown'
     else:
         reason = 'structure_changed' if note else 'kept'
-    try:
-        load = f'{os.getloadavg()[0]:.2f}'
-    except (AttributeError, OSError):
-        load = 'unknown'
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import host_headline  # noqa: PLC0415  (same scripts/ci directory; Leo, 2026-12-16: ''load ' is meaningless we cant keep doing load')
     print(f'::notice title=Nightly Release state::v=1 mode={mode} reason={reason} '
-          f'cas_pruned={int(pruned)} tree={tree} load1_prepare={load} cpus={os.cpu_count() or "unknown"}')
+          f'cas_pruned={int(pruned)} tree={tree} {host_headline.fields(host_headline.read())} '
+          f'cpus={os.cpu_count() or "unknown"}')
 
 
 def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]:
