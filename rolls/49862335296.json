@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49862335296",
+  "recorded_at": "2026-12-16T17:52:03Z",
+  "reason": "cmux-tui cefdd6d1703a changes the image's cmux-tui (pinned 08ca583d8150)",
+  "dry_run": false,
+  "cmux_tui": "cefdd6d1703a54350570f34a56e1b72bdcd92e76",
+  "fixes": [
+    {
+      "sha": "025c9b5550b8c54fae11eee08d7a498ef316ff3d",
+      "mergedAt": "2026-12-16T17:08:48Z",
+      "subject": "acpmux: idle daemon CPU — background seals on one low-priority thread, store walk kept across restarts; a take-over holding the socket never gives up (#85735)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T17:52:03Z",
+    "snapshot_id": "sh-c7e1fa2ae9f9484ca19efe5c41e17090",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49862335296): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "670fe9eb6426e44a85a0792eaba9a1aa644d9188",
+    "image": "cloud-native-auto-cefdd6d1-49862335296-1",
+    "revision": "ci-49862335296-1",
+    "at": "2026-12-16T17:52:03Z"
+  },
+  "rolled_back": false
+}
