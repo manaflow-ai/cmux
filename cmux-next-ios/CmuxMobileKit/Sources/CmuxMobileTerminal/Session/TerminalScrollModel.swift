@@ -33,6 +33,10 @@ public struct TerminalScrollModel: Equatable, Sendable {
     /// Within this many rows of the bottom, a release or a deceleration's
     /// end follows again.
     public static let followSlackRows: CGFloat = 2
+    /// The same for a gesture that ended going toward older rows: a reader who
+    /// pulls the page up by a row to hold a line stays on it. Under half a
+    /// row is a touch that barely moved the page, and follows.
+    public static let pulledUpSlackRows: CGFloat = 0.5
 
     public private(set) var state: State = .following
     /// The gesture reached the bottom edge (a fling into the bottom while
@@ -77,13 +81,14 @@ public struct TerminalScrollModel: Equatable, Sendable {
     }
 
     /// The finger lifted with no deceleration, or a deceleration ended: rest
-    /// here. Within `followSlackRows` of the bottom, follow.
+    /// here. Within `followSlackRows` of the bottom, follow, unless the
+    /// gesture ended going up (`pulledUpSlackRows`).
     /// Only a gesture settles: after Jump to bottom (or typing) mid-gesture,
     /// the end of the deceleration or the lift it interrupted changes nothing.
     public mutating func settled(offsetY: CGFloat, bottomOffsetY: CGFloat, layout: TerminalDocumentLayout?, rowHeight: CGFloat) {
         guard isInteracting else { return }
         guard let layout, rowHeight > 0 else { state = .following; return }
-        let slack = (touchedBottom && !movedUp ? Self.touchedBottomSlackRows : Self.followSlackRows) * rowHeight
+        let slack = (movedUp ? Self.pulledUpSlackRows : touchedBottom ? Self.touchedBottomSlackRows : Self.followSlackRows) * rowHeight
         touchedBottom = false
         movedUp = false
         lastOffsetY = nil
