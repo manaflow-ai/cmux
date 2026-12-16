@@ -6,6 +6,18 @@ import Foundation
 import CmuxMobileLinkFFI
 #endif
 
+/// Chief's sends, engine refreshes and reconnects share the same backoff after
+/// the first failure. Callers decide which failures are transient and when
+/// to restart the count. A cloud socket also makes one earlier retry at 1 s.
+func chiefRetryDelay(afterFailures failures: UInt32) -> Duration {
+    #if os(iOS)
+    return .milliseconds(retryDelayMs(failures: failures))
+    #else
+    // The macOS SwiftPM test host does not link the iOS framework.
+    return failures >= 5 ? .seconds(30) : .seconds(1 << max(1, failures))
+    #endif
+}
+
 /// Chief's outbox (cmux-next-ios T23): a message sent while the link to the Mac drops or
 /// reconnects waits ("Waiting for Studio…") and goes out again when the link is back, under its own
 /// client id, so the Mac answers a copy it already has with that copy (its op ledger) and never posts
