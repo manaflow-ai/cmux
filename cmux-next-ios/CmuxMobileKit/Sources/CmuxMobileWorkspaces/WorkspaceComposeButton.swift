@@ -21,6 +21,15 @@ private let newWorkspaceTitle = String(localized: "mobile.workspaces.new", defau
 /// task composer; the composer is gone.
 struct WorkspaceComposeButton: View, Equatable {
     let creator: WorkspaceCreator
+    /// Whether the panel is open: the page's, so its host knows (`shown`).
+    let openState: ComposeOpenState
+    /// `openState.isOpen` when the host built this value. Closed, the panel's values (the recent
+    /// folders, what a tap starts, the options) are not compared: they follow the workspaces'
+    /// activity, so a busy Mac changed them many times a second, and each change redrew the hidden
+    /// panel and the button's glass (5 ms a time on an iPhone 17 Pro: most of the Workspaces page's
+    /// late frames on the volatility bench, 2026-12-16). Opening builds the button again, with
+    /// the values of then.
+    let shown: Bool
     /// The Mac a tap creates on: the filtered Mac, else the preferred one. Nil: no Mac can take a
     /// workspace now, so the button shows dimmed and a tap on it says why (`unavailable`).
     let target: MacDevice?
@@ -51,12 +60,18 @@ struct WorkspaceComposeButton: View, Equatable {
 
     /// Its values, not `creator` or the actions.
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.target == b.target && a.showsMacPicker == b.showsMacPicker && a.sameNames == b.sameNames && a.recents == b.recents
-            && a.tap == b.tap && a.options == b.options && a.macs == b.macs && a.canNewGroup == b.canNewGroup
-            && a.agentDestinations == b.agentDestinations && a.browsesFolders == b.browsesFolders
+        guard a.target == b.target, a.sameNames == b.sameNames, a.shown == b.shown else { return false }
+        return !a.shown || a.panelLooksLike(b)
     }
 
-    @State private var isOpen = false
+    /// The values only the open panel shows.
+    nonisolated private func panelLooksLike(_ b: Self) -> Bool {
+        showsMacPicker == b.showsMacPicker && recents == b.recents && tap == b.tap && options == b.options
+            && macs == b.macs && canNewGroup == b.canNewGroup && agentDestinations == b.agentDestinations
+            && browsesFolders == b.browsesFolders
+    }
+
+    private var isOpen: Bool { openState.isOpen }
     /// The pill's fades (Slack's pill is its color from the first frame, so its words always read).
     @State private var fades = ComposeFades()
     /// The row open in place to its choices (a folder, an agent, a Mac), if any.
@@ -466,7 +481,7 @@ struct WorkspaceComposeButton: View, Equatable {
         withAnimation(ComposeFades.words(open).unlessReduceMotion) { fades.words = open }
         withAnimation(ComposeFades.swap(open).unlessReduceMotion) { fades.swapped = open }
         withAnimation((open ? Self.openAnimation : Self.closeAnimation).unlessReduceMotion) {
-            isOpen = open
+            openState.isOpen = open
             if !open { expanded = nil }
         }
     }
@@ -923,6 +938,12 @@ public enum WorkspaceComposeDemo: Sendable {
 /// The compose button over the Workspaces list, and the room the list leaves under its last row.
 /// The model reads the workspaces (recent folders), so it is its own view: a Mac update re-runs
 /// this, not the list's page.
+/// Whether the compose panel is open, held by the page so the button's host reads it
+/// (`WorkspaceComposeButton.shown`).
+@MainActor @Observable final class ComposeOpenState {
+    var isOpen = false
+}
+
 struct WorkspaceComposeHost: View {
     let host: WorkspacesList
 

@@ -98,6 +98,8 @@ public struct WorkspacesList: View {
     /// Scrolls the UIKit list and reads its visible area (unfolding scrolls
     /// when the first new row would open below it).
     @State private var listControl = WorkspacesListControl()
+    /// The compose button's panel, open or not (`WorkspaceComposeButton.shown`).
+    @State private var composeOpen = ComposeOpenState()
     /// Settings → Compact Workspace List.
     @AppStorage(CmuxMobilePreferences.Key.compactWorkspaceList) private var compactList = false
     /// Each row's frame in the list (read on demand, never drawn from).
@@ -1540,7 +1542,7 @@ public struct WorkspacesList: View {
     func composeButton() -> some View {
         let target = target
         return WorkspaceComposeButton(
-            creator: creator, target: target, showsMacPicker: scope == .all, sameNames: sameNames,
+            creator: creator, openState: composeOpen, shown: composeOpen.isOpen, target: target, showsMacPicker: scope == .all, sameNames: sameNames,
             recents: target.map { creator.recentDirectories(on: $0.id) } ?? [],
             tap: target.map { creator.tapStart(on: $0.id) },
             options: target.map { creator.options(on: $0.id) }, macs: creator.availableMacs,
