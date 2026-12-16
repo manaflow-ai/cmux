@@ -3249,7 +3249,24 @@ def end_lease(p, lease: dict, why: str) -> dict:
 
 
 def lease_allows(lease: dict | None, lease_id: str | None, holder: str | None) -> bool:
-    return not lease or (bool(lease_id) and lease_id == lease.get("id")) or (bool(holder) and holder == lease.get("holder"))
+    """Whether a change may run on a slot whose live lease is LEASE. A change that names a lease runs only under that
+    lease, live on this slot's own record: a lapsed or unknown id may mean another holder has the slot now
+    (2026-12-16: a push under ultra2:a:d820e14f, lapsed minutes before, rebuilt the slot unrefused)."""
+    if lease_id:
+        return bool(lease) and lease_id == lease.get("id")
+    return not lease or (bool(holder) and holder == lease.get("holder"))
+
+
+def lease_refusal(p, slot: str, lease: dict | None, lease_id: str | None, verb: str) -> str:
+    """Why lease_allows said no, in the slot record's own words."""
+    if lease_id and not (lease and lease.get("id") == lease_id):
+        held = read_lease(p)
+        why = ("lapsed at " + time.strftime("%H:%M:%SZ", time.gmtime(held.get("expires_at") or 0))
+               if held and held.get("id") == lease_id else "unknown on this slot")
+        return (f"lease {lease_id} is {why}; slot-{slot} is "
+                + (f"leased to {lease.get('holder')}" if lease else "not leased") + "; lease it again")
+    until = time.strftime("%H:%M:%SZ", time.gmtime((lease or {}).get("expires_at") or 0))
+    return f"slot-{slot} is leased to {(lease or {}).get('holder')} until {until}; {verb} with --lease ID"
 
 
 def is_remote_prebuild(cmd: str, owner: str) -> bool:
@@ -3570,9 +3587,7 @@ def _remote_apply(args) -> int:
     out: dict = {"slot": args.slot, "ok": False, "phases": phases}
     lease = live_lease(p)
     if not lease_allows(lease, getattr(args, "lease", None), getattr(args, "holder", None)):
-        out.update(error=f"slot-{args.slot} is leased to {lease.get('holder')} until "
-                         f"{time.strftime('%H:%M:%SZ', time.gmtime(lease.get('expires_at')))}; push with --lease ID",
-                   lease=lease)
+        out.update(error=lease_refusal(p, args.slot, lease, getattr(args, "lease", None), "push"), lease=lease)
         print(json.dumps(out))
         return EXIT_LEASED
     if lease:
@@ -4970,7 +4985,7 @@ def remote_side(args) -> int:
     if args.op == "rollback":
         lease = live_lease(p)
         if not lease_allows(lease, args.lease, args.holder):
-            out.update(error=f"slot-{args.slot} is leased to {lease.get('holder')}; roll back with --lease ID", lease=lease)
+            out.update(error=lease_refusal(p, args.slot, lease, args.lease, "roll back"), lease=lease)
             print(json.dumps(out), flush=True)
             return 5
     t = time.monotonic()
