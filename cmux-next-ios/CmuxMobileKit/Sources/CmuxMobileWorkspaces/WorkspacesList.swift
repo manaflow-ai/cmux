@@ -1181,7 +1181,7 @@ public struct WorkspacesList: View {
             .accessibilityHidden(true)
             .confirmationDialog(bulkClosing.map { WorkspaceBulkClose.question($0.targets.count) } ?? "", isPresented: isPresented($bulkClosing),
                                 titleVisibility: .visible, presenting: bulkClosing) { bulk in
-                Button(bulk.targets.count == 1 ? "Close Workspace" : "Close Workspaces", role: .destructive) {
+                Button(bulk.targets.count == 1 ? String(localized: "Close Workspace", bundle: .module) : String(localized: "Close Workspaces", bundle: .module), role: .destructive) {
                     theme.haptics.impactLight()
                     withAnimation(theme.motion.smooth.animation.unlessReduceMotion) {
                         if bulk.groups.isEmpty {
@@ -2340,9 +2340,9 @@ struct StatusLine: View {
                 // One text under the shimmer, so it truncates as one line.
                 ShimmerText(text: [working, task].compactMap(\.self).joined(separator: " · "))
             case .done:
-                if let task { Text("\(emphasis(Self.done)) · \(agentName ?? "Agent"): \(task)") } else { emphasis(Self.done) }
+                if let task { Text("\(emphasis(Self.done)) · \(agentName ?? String(localized: "mobile.workspaces.agentFallback", defaultValue: "Agent", bundle: .module)): \(task)", bundle: .module) } else { emphasis(Self.done) }
             case .creating:
-                Text(workspace.directory.isEmpty ? "Creating…" : Self.directoryName(workspace.directory))
+                Text(verbatim: workspace.directory.isEmpty ? String(localized: "mobile.workspaces.creatingEllipsis", defaultValue: "Creating…", bundle: .module) : Self.directoryName(workspace.directory))
             case .idle, .offline:
                 Text(Self.place(workspace, macName: macName))
             }

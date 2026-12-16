@@ -29,6 +29,9 @@ BARE = (
     # VoiceOver's words: a literal label, hint or value is a LocalizedStringKey looked up in Bundle.main
     # too, so a German phone heard "Jump to bottom" (pass `Text("…", bundle: .module)`).
     re.compile(r'\.accessibility(?:Label|Hint|Value)\("(?:[^"\\]|\\.)*"\)'),
+    # An English plural built in code (`\(n == 1 ? "file" : "files")`): no catalog can translate it, and
+    # other languages' plural forms are not one/other. Use a plural catalog entry ("%lld files changed").
+    re.compile(r'== 1 \? "[A-Za-z ]+" : "[A-Za-z ]+"'),
 )
 
 # Dialog, field, page and empty-state titles: a literal is a LocalizedStringKey looked up in Bundle.main, so a
@@ -92,6 +95,8 @@ def test_patterns() -> None:
     assert bare_lookups('.accessibilityHint("Opens it")') == ['.accessibilityHint("Opens it")']
     assert bare_lookups('.accessibilityLabel(Text("Jump to top", bundle: .module))') == []
     assert bare_lookups('.accessibilityLabel(spoken)') == []
+    assert bare_lookups('Text("\\(n) \\(n == 1 ? "file" : "files") changed")') != []
+    assert bare_lookups('Text("\\(n) files changed", bundle: .module)') == []
     assert bare_lookups('.alert("Rename Workspace", isPresented: $x)') == ['.alert("Rename Workspace"']
     assert bare_lookups('.navigationTitle("Panes")') == ['.navigationTitle("Panes"']
     assert bare_lookups('TextField("Name", text: $name)') == ['TextField("Name"']

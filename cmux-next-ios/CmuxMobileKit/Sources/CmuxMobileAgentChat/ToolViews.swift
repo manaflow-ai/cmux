@@ -475,7 +475,7 @@ struct EditedFilesCard: View {
                     // Accessibility sizes stack the counts under the title instead of truncating both.
                     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
                     layout {
-                        Text("\(changeSet.files.count) \(changeSet.files.count == 1 ? "file" : "files") changed").font(.subheadline.weight(.semibold))
+                        Text("\(changeSet.files.count) files changed", bundle: .module).font(.subheadline.weight(.semibold))
                         DiffCounts(additions: changeSet.additions, deletions: changeSet.deletions).fixedSize()
                     }
                     Spacer(minLength: 4)

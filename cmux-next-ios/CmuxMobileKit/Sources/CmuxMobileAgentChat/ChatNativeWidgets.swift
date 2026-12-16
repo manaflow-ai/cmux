@@ -357,7 +357,7 @@ struct ChatNativeWidgets {
         let mid: CGFloat = 24
         placeSymbol(&drawn, "plus.forwardslash.minus", fixed(14), .label, x: 16, width: symbolSize("plus.forwardslash.minus", fixed(14)).width, midY: mid)
         var x = 16 + symbolSize("plus.forwardslash.minus", fixed(14)).width + 8
-        let title = text("\(changes.files.count) \(changes.files.count == 1 ? "file" : "files") changed", semibold, .label)
+        let title = text(String(localized: "\(changes.files.count) files changed", bundle: .module), semibold, .label)
         let titleSize = size(title)
         drawn.texts.append(.init(text: title, frame: CGRect(x: x, y: mid - titleSize.height / 2, width: titleSize.width, height: titleSize.height)))
         x += titleSize.width + 8
