@@ -33,38 +33,39 @@ class ReleaseSignedCheckpointTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.mock = self.root / "native.cjs"
-        self.mock.write_text("""
-const fs = require(node:fs);
-const path = require(node:path);
-if (process.env.EXDEV_TEMP_ROOT) {
-  const tempRoot = path.resolve(process.env.EXDEV_TEMP_ROOT) + path.sep;
-  const origRename = fs.renameSync.bind(fs);
-  fs.renameSync = (src, dst) => {
-    const s = path.resolve(String(src));
-    const d = path.resolve(String(dst));
-    if (s.startsWith(tempRoot) !== d.startsWith(tempRoot)) {
-      const err = new Error(EXDEV: cross-device link not permitted);
-      err.code = EXDEV;
-      throw err;
-    }
-    return origRename(src, dst);
-  };
-}
-require(node:child_process).execFileSync = (exe, args, options) => {
-  if (options.env.CHECKPOINT_KEY) throw Error(key in child environment);
-  fs.appendFileSync(calls, [exe, ...args].join( ) + \n);
-  if (exe.endsWith(hdiutil) && args[0] === attach)
-    fs.mkdirSync(args[args.length - 2] + /cmux.app);
-  if (exe.endsWith(ditto)) fs.mkdirSync(args[1]);
-  if (exe.endsWith(plutil)) return ({
-    CFBundleIdentifier: process.env.BUNDLE_ID_OVERRIDE || com.cmuxterm.app,
-    CFBundleExecutable: cmux,
-  })[args[1]];
-  if (exe.endsWith(lipo)) return process.env.LIPO_ARCHS_OVERRIDE;
-  if (exe.endsWith(process.env.BAD_TOOL || no-such-tool)) throw Error(native verify failed);
-  return ;
-};
-""", encoding="utf-8")
+        self.mock.write_text(
+            "const fs = require(\"node:fs\");\n"
+            "const path = require(\"node:path\");\n"
+            "if (process.env.EXDEV_TEMP_ROOT) {\n"
+            "  const tempRoot = path.resolve(process.env.EXDEV_TEMP_ROOT) + path.sep;\n"
+            "  const origRename = fs.renameSync.bind(fs);\n"
+            "  fs.renameSync = (src, dst) => {\n"
+            "    const s = path.resolve(String(src));\n"
+            "    const d = path.resolve(String(dst));\n"
+            "    if (s.startsWith(tempRoot) !== d.startsWith(tempRoot)) {\n"
+            "      const err = new Error(\"EXDEV: cross-device link not permitted\");\n"
+            "      err.code = \"EXDEV\";\n"
+            "      throw err;\n"
+            "    }\n"
+            "    return origRename(src, dst);\n"
+            "  };\n"
+            "}\n"
+            "require(\"node:child_process\").execFileSync = (exe, args, options) => {\n"
+            "  if (options.env.CHECKPOINT_KEY) throw Error(\"key in child environment\");\n"
+            "  fs.appendFileSync(\"calls\", [exe, ...args].join(\" \") + \"\\n\");\n"
+            "  if (exe.endsWith(\"hdiutil\") && args[0] === \"attach\")\n"
+            "    fs.mkdirSync(args[args.length - 2] + \"/cmux.app\");\n"
+            "  if (exe.endsWith(\"ditto\")) fs.mkdirSync(args[1]);\n"
+            "  if (exe.endsWith(\"plutil\")) return ({\n"
+            "    CFBundleIdentifier: process.env.BUNDLE_ID_OVERRIDE || \"com.cmuxterm.app\",\n"
+            "    CFBundleExecutable: \"cmux\",\n"
+            "  })[args[1]];\n"
+            "  if (exe.endsWith(\"lipo\")) return process.env.LIPO_ARCHS_OVERRIDE;\n"
+            "  if (exe.endsWith(process.env.BAD_TOOL || \"no-such-tool\")) throw Error(\"native verify failed\");\n"
+            "  return \"\";\n"
+            "};\n",
+            encoding="utf-8",
+        )
 
     def run_lifecycle(
         self,
