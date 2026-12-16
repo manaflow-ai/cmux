@@ -338,6 +338,44 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertTrue(all(t and t["id"] == "h:a:long" for t in ticks), ticks)  # keep-warm never lapsed it
         self.assertEqual(code, 1)
 
+    def lease_with_app(self, app, rung, changed):
+        """A lease whose apply says ok at `rung` while the running app's CMUXCommit is `app`."""
+        names = ("slot_unmet", "fetch_target", "preempt_keep_warm", "remote_apply", "health", "shot", "app_commit",
+                 "changed_files")
+        saved = {k: getattr(loop, k) for k in names}
+        try:
+            loop.slot_unmet = lambda p, state: []
+            loop.fetch_target = lambda p, args: ("6446f6fa", "branch")
+            loop.preempt_keep_warm = lambda p: None
+            loop.remote_apply = lambda args: print(json.dumps({"ok": True, "rung": rung})) or 0
+            loop.health = lambda p, slot: {"ok": True}
+            loop.shot = lambda p, slot, png: {"ok": True}
+            loop.app_commit = lambda p, slot: app
+            loop.changed_files = lambda p, old, new: changed
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:sha", holder="x", branch="b",
+                                                            pr=None, sha=None, release=False, ttl=60))
+            return code, json.loads(buf.getvalue().strip().splitlines()[-1])
+        finally:
+            for k, v in saved.items():
+                setattr(loop, k, v)
+
+    def test_applied_means_the_running_app_is_the_asked_sha(self):
+        """2026-12-16: a lease at 6446f6fa reported applied, rung none, while the app's --version said 5a62d4d4."""
+        code, out = self.lease_with_app("5a62d4d4", "none", [("M", "Packages/x/Sources/CmuxNextA/A.swift")])
+        self.assertEqual(code, 1)
+        self.assertFalse(out["ok"])
+        self.assertIn("the app runs 5a62d4d4, not the asked 6446f6fa", out["error"])
+
+    def test_rung_none_is_applied_when_only_unbuilt_files_differ_from_the_app(self):
+        code, out = self.lease_with_app("5a62d4d4", "none", [("M", "docs/notes.md")])
+        self.assertEqual((code, out["ok"]), (0, True), out)
+
+    def test_a_live_patch_on_an_older_build_is_applied(self):
+        code, out = self.lease_with_app("5a62d4d4", "swift-live", [("M", "Packages/x/Sources/CmuxNextA/A.swift")])
+        self.assertEqual((code, out["ok"]), (0, True), out)
+
     def test_the_initial_beat_renews_only_its_own_live_claim_and_stops_at_hand_over(self):
         now = time.time()
         mine = {"id": "h:a:1", "holder": "x", "taken_at": now, "expires_at": now + 0.3}
