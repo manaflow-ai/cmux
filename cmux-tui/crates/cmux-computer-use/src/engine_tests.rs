@@ -976,8 +976,11 @@ fn a_result_that_reports_a_menu_is_not_no_visible_change() {
         shows: Some("value".into()),
         menu: true,
         settled_ms: Some(1000),
+        // Complete comparison evidence (#83573): without it, even the plain
+        // case below is uncertain and the menu would prove nothing.
         changes: Some(json!({
-            "pixels": "same", "elements_read": "all", "added": 0, "changed": 0, "removed": 0
+            "pixels": "same", "elements_read": "all", "added": 0, "changed": 0, "removed": 0,
+            "renumbered": 0, "focus_moved": false, "windows_opened": 0, "windows_closed": 0
         })),
         signals: Some(crate::desktop::Signals::default()),
         outside: Some(vec![]),
@@ -1559,13 +1562,15 @@ fn batch_stops_at_the_first_failure_and_refuses_what_cannot_batch() {
         "batch",
         &json!({"window_id": "1", "actions": [
             {"action": "click", "element_id": "e1"},
-            {"action": "press_key", "keys": "cmd+nonsense"},
+            // Fails when it runs (a malformed step fails preflight instead
+            // and nothing runs: #83551).
+            {"action": "click", "target": {"role": "button", "label": "Nope"}},
             {"action": "type_text", "text": "never"}
         ]}),
     );
-    assert_eq!(out.body["completed"], 1);
+    assert_eq!(out.body["completed"], 1, "{}", out.body);
     assert_eq!(out.body["stopped"], true);
-    assert_eq!(out.body["results"][1]["code"], "invalid_arguments");
+    assert_eq!(out.body["results"][1]["code"], "target_not_found", "{}", out.body);
     assert_eq!(out.body["results"][1]["status"], "failed");
     assert_eq!(out.body["results"][2]["status"], "not_run");
     assert_eq!(out.body["stopped_at"]["step"], 1);
