@@ -100,16 +100,43 @@ jobs:
       languages: "en-US,de-DE,fr-FR,ar-SA,es-ES,zh-Hant,zh-Hans,ko,ja"
       upload: false
 
-  build-ghostty-cli-helper:
+  resolve-release-ghostty-cli-helper:
     needs: pick-sign-runner
     if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
-    # The pinned Ghostty uses Zig 0.16.0, which links both slices on the same Xcode
-    # as the RC build. Request that capability without a size restriction. Keep
-    # the explicit override and use the original pool on a rerun. The stable
-    # repository ID scopes this to manaflow-ai/cmux, even among sibling forks.
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || github.repository_id == '1144115288' && github.run_attempt == 1 && fromJSON('["cmux-mac","xcode-27.2"]') || fromJSON(vars.RUNNER_POOLS).macos_15 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 5
+    outputs:
+      hit: ${{ steps.probe.outputs.hit }}
+      key: ${{ steps.probe.outputs.key }}
+      sha256: ${{ steps.probe.outputs.sha256 }}
+      binary_url: ${{ steps.probe.outputs.binary_url }}
+      manifest_url: ${{ steps.probe.outputs.manifest_url }}
+    steps:
+      - name: Checkout helper key inputs
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: "scripts/cmux-next\nscripts/build-ghostty-cli-helper.sh\nscripts/ghostty-zig-version.sh"
+
+      - name: Probe R2 for universal Ghostty CLI helper
+        id: probe
+        timeout-minutes: 2
+        run: python3 -IB scripts/cmux-next/release_ghostty_r2.py probe --sha "$GITHUB_SHA"
+
+  build-ghostty-cli-helper:
+    needs: [pick-sign-runner, resolve-release-ghostty-cli-helper]
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') && needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true' }}
+    # The pinned Ghostty uses Zig 0.16.0, which links both slices on macOS 26 / Xcode 27.2.
+    # Only runs on an R2 miss; use the picker's live macOS 26 runner (or MACOS_RUNNER_26 /
+    # RUNNER_POOLS.macos_26 fallback) instead of waiting on a small macOS 15 pool.
+    permissions:
+      contents: read
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 20
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -391,7 +418,8 @@ jobs:
     needs: pick-sign-runner
     if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    permissions: {}
+    permissions:
+      contents: read
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.resolve.outputs.mode }}
@@ -399,6 +427,13 @@ jobs:
       variants: ${{ steps.resolve.outputs.variants }}
       primary_variant: ${{ steps.resolve.outputs.primary_variant }}
     steps:
+      - name: Checkout release state machine
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: ".github/scripts"
       - name: Resolve release variant matrix
         id: resolve
         env:
@@ -406,75 +441,7 @@ jobs:
           INPUT_VARIANTS: ${{ inputs.variants }}
           REUSE_MODE: ${{ needs.pick-sign-runner.outputs.reuse_mode }}
           MISSING_VARIANTS: ${{ needs.pick-sign-runner.outputs.missing_variants }}
-        run: |
-          set -euo pipefail
-          mode="all"
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${INPUT_VARIANTS:-}" ]; then
-            mode="$INPUT_VARIANTS"
-          fi
-          if [ "$EVENT_NAME" = "push" ] && [ "${REUSE_MODE:-}" = "partial" ] && [ -n "${MISSING_VARIANTS:-}" ]; then
-            matrix="["
-            sep=""
-            primary=""
-            for v in $MISSING_VARIANTS; do
-              case "$v" in
-                arm64) arch="arm64" ;;
-                x86_64) arch="x86_64" ;;
-                universal) arch="arm64 x86_64" ;;
-                *) echo "Unsupported missing release variant: $v" >&2; exit 1 ;;
-              esac
-              matrix="${matrix}${sep}{\"variant\":\"${v}\",\"arch\":\"${arch}\"}"
-              sep=","
-              [ -n "$primary" ] || primary="$v"
-            done
-            matrix="${matrix}]"
-            {
-              echo "mode=partial"
-              echo "matrix=$matrix"
-              echo "variants=arm64 x86_64 universal"
-              echo "primary_variant=$primary"
-            } >> "$GITHUB_OUTPUT"
-            echo "Release variant mode: partial (building missing only: $MISSING_VARIANTS; primary=$primary)"
-            exit 0
-          fi
-          case "$mode" in
-            all)
-              matrix='[{"variant":"arm64","arch":"arm64"},{"variant":"x86_64","arch":"x86_64"},{"variant":"universal","arch":"arm64 x86_64"}]'
-              variants="arm64 x86_64 universal"
-              primary="arm64"
-              ;;
-            split)
-              matrix='[{"variant":"arm64","arch":"arm64"},{"variant":"x86_64","arch":"x86_64"}]'
-              variants="arm64 x86_64"
-              primary="arm64"
-              ;;
-            arm64)
-              matrix='[{"variant":"arm64","arch":"arm64"}]'
-              variants="arm64"
-              primary="arm64"
-              ;;
-            x86_64)
-              matrix='[{"variant":"x86_64","arch":"x86_64"}]'
-              variants="x86_64"
-              primary="x86_64"
-              ;;
-            universal)
-              matrix='[{"variant":"universal","arch":"arm64 x86_64"}]'
-              variants="universal"
-              primary="universal"
-              ;;
-            *)
-              echo "Unsupported release variants mode: $mode" >&2
-              exit 1
-              ;;
-          esac
-          {
-            echo "mode=$mode"
-            echo "matrix=$matrix"
-            echo "variants=$variants"
-            echo "primary_variant=$primary"
-          } >> "$GITHUB_OUTPUT"
-          echo "Release variant mode: $mode ($variants; primary=$primary)"
+        run: python3 -IB .github/scripts/public_release_state_machine.py resolve-variants
 
   build-sign-notarize:
     permissions: &build-sign-notarize-permissions
@@ -484,7 +451,8 @@ jobs:
     # Production secrets: GitHub releases them only to protected refs (the
     # environment's deployment branch policy: main, tags v*).
     environment: release
-    needs: [build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants]
+    needs: [resolve-release-ghostty-cli-helper, build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants]
+    if: ${{ !cancelled() && needs.resolve-release-ghostty-cli-helper.result == 'success' && (needs.resolve-release-ghostty-cli-helper.outputs.hit == 'true' && needs.build-ghostty-cli-helper.result == 'skipped' || needs.build-ghostty-cli-helper.result == 'success') && needs.resolve-release-cmux-tui-client.result == 'success' && needs.pick-sign-runner.result == 'success' && needs.resolve-variants.result == 'success' }}
     strategy: &build-sign-notarize-strategy
       fail-fast: false
       matrix:
@@ -1074,7 +1042,7 @@ jobs:
         id: web-bundle-r2
         if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && steps.web-bundle-key.outputs.key != ''
         continue-on-error: true
-        uses: ./.github/actions/cache-restore
+        uses: ./.github/actions/cache-restore-r2
         env:
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           CI_CACHE_R2_NAMESPACE: any
@@ -1259,7 +1227,7 @@ jobs:
               "$@" build
           }
 
-          if ! run_build YES "${cache_settings[@]}"; then
+          if ! run_build YES ${cache_settings[@]+"${cache_settings[@]}"}; then
             echo "::warning title=Release build cache retry::cached Release build failed; retrying once with compilation caching disabled"
             run_build NO
           fi
@@ -1315,12 +1283,48 @@ jobs:
         with:
           subject-path: remote-daemon-assets/cmuxd-remote-*
 
+      - name: Download universal Ghostty CLI helper from R2
+        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && needs.resolve-release-ghostty-cli-helper.outputs.hit == 'true'
+        timeout-minutes: 2
+        env:
+          HELPER_R2_KEY: ${{ needs.resolve-release-ghostty-cli-helper.outputs.key }}
+          HELPER_R2_SHA256: ${{ needs.resolve-release-ghostty-cli-helper.outputs.sha256 }}
+          HELPER_R2_URL: ${{ needs.resolve-release-ghostty-cli-helper.outputs.binary_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p ghostty-cli-helper
+          python3 -IB scripts/cmux-next/release_ghostty_r2.py download \
+            --key "$HELPER_R2_KEY" \
+            --sha256 "$HELPER_R2_SHA256" \
+            --url "$HELPER_R2_URL" \
+            --out ghostty-cli-helper/ghostty
+          for arch in arm64 x86_64; do
+            lipo ghostty-cli-helper/ghostty -verify_arch "$arch"
+          done
+
       - name: Download universal Ghostty CLI helper
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-ghostty-cli-helper
           path: ghostty-cli-helper
+
+      - name: Publish universal Ghostty CLI helper to R2
+        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true' && matrix.variant == needs.resolve-variants.outputs.primary_variant && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ secrets.CF_R2_ACCOUNT_ID && format('https://{0}.r2.cloudflarestorage.com', secrets.CF_R2_ACCOUNT_ID) || '' }}
+        run: |
+          set -euo pipefail
+          python3 -IB scripts/cmux-next/release_ghostty_r2.py publish \
+            --binary ghostty-cli-helper/ghostty \
+            --sha "$GITHUB_SHA" \
+            --endpoint-url "$R2_ENDPOINT" \
+            --bucket cmux-binaries
 
       - name: Install universal Ghostty CLI helper
         if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
@@ -1990,7 +1994,7 @@ jobs:
   build-sign-notarize-blacksmith:
     permissions: *build-sign-notarize-permissions
     environment: release
-    needs: [build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants, build-sign-notarize]
+    needs: [resolve-release-ghostty-cli-helper, build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants, build-sign-notarize]
     strategy: *build-sign-notarize-strategy
     env: *build-sign-notarize-env
     # The same run signs on Blacksmith when the owned Mac took build-sign-notarize but its claim gate never passed
@@ -2016,6 +2020,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -2067,46 +2072,7 @@ jobs:
         id: compose
         env:
           RELEASE_VARIANTS: ${{ needs.resolve-variants.outputs.variants }}
-        run: |
-          set -euo pipefail
-          cd release-stage
-          ls -la
-          has_arm=0; has_x64=0; has_uni=0
-          [ -f appcast-arm64.xml ] && has_arm=1
-          [ -f appcast-x86_64.xml ] && has_x64=1
-          [ -f appcast-universal.xml ] && has_uni=1
-          if [ "$has_uni" = 1 ] && [ "$has_arm" = 1 ] && [ "$has_x64" = 1 ]; then
-            python3 ../scripts/ci/compose_stable_appcast.py \
-              --universal appcast-universal.xml \
-              --arm64 appcast-arm64.xml \
-              --x86_64 appcast-x86_64.xml \
-              --out appcast.xml
-            feeds="appcast-arm64.xml appcast-x86_64.xml appcast.xml"
-          elif [ "$has_arm" = 1 ] && [ "$has_x64" = 1 ]; then
-            python3 ../scripts/ci/compose_stable_appcast.py \
-              --arm64 appcast-arm64.xml \
-              --x86_64 appcast-x86_64.xml \
-              --out appcast.xml
-            feeds="appcast-arm64.xml appcast-x86_64.xml appcast.xml"
-          elif [ "$has_uni" = 1 ]; then
-            cp appcast-universal.xml appcast.xml
-            cp appcast-universal.xml appcast-arm64.xml
-            cp appcast-universal.xml appcast-x86_64.xml
-            feeds="appcast-arm64.xml appcast-x86_64.xml appcast.xml"
-          elif [ "$has_arm" = 1 ]; then
-            feeds="appcast-arm64.xml"
-          elif [ "$has_x64" = 1 ]; then
-            feeds="appcast-x86_64.xml"
-          else
-            echo "No variant appcasts found in release-stage" >&2
-            exit 1
-          fi
-          if [ -f appcast.xml ]; then
-            test -s appcast.xml
-            grep -q 'sparkle:edSignature' appcast.xml
-          fi
-          echo "feeds=$feeds" >> "$GITHUB_OUTPUT"
-          echo "Composed stable feeds: $feeds"
+        run: python3 -IB .github/scripts/public_release_state_machine.py compose-appcasts --stage-dir release-stage --github-output "$GITHUB_OUTPUT"
 
       - name: Upload release asset
         id: upload_release

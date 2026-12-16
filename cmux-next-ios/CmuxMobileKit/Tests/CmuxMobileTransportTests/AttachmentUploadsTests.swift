@@ -317,4 +317,41 @@ import Testing
         let again = try await LinkUpload.upload(.data(Data(count: 1 << 20)), name: "bad.log", cwd: nil, over: link)
         #expect(again.hasSuffix("/bad.log"), "its retry goes")
     }
+
+    /// A UI test's hold (`CMUX_MOBILE_DEMO_UPLOAD_HOLD`): the upload stops halfway and stays
+    /// there, so a test reads the composer while it surely still uploads, then lands on release.
+    @Test func aHeldDemoUploadStopsHalfwayUntilReleased() async throws {
+        let hold = DemoUploadHold()
+        let sent = Sent()
+        let link = ThrottledUploadLink(bytesPerSecond: 64 << 20, hold: hold)
+        let size = LinkUpload.chunkBytes * 4
+        let upload = Task {
+            try await LinkUpload.upload(.data(Data(count: size)), name: "held.log", cwd: nil, over: link,
+                                        progress: { bytes, _ in sent.add(bytes) })
+        }
+        for _ in 0..<200 where (sent.values.last ?? 0) < size / 2 { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(sent.values.last == size / 2, "held halfway: \(sent.values)")
+        hold.release()
+        let path = try await upload.value
+        #expect(path.hasSuffix("/held.log"))
+        #expect(sent.values.last == size)
+    }
+
+    @Test func aHeldDemoUploadCanStillBeCancelled() async {
+        let hold = DemoUploadHold()
+        let link = ThrottledUploadLink(bytesPerSecond: 64 << 20, hold: hold)
+        let upload = Task {
+            try await LinkUpload.upload(.data(Data(count: LinkUpload.chunkBytes * 4)), name: "held.log", cwd: nil, over: link)
+        }
+        try? await Task.sleep(for: .milliseconds(200))
+        upload.cancel()
+        await #expect(throws: (any Error).self) { _ = try await upload.value }
+        #expect(!hold.isReleased)
+    }
+
+    @Test func onlyTheEnvironmentAsksForTheHold() {
+        #expect(DemoUploadHold.fromEnvironment([:]) == nil)
+        #expect(DemoUploadHold.fromEnvironment(["CMUX_MOBILE_DEMO_UPLOAD_HOLD": "1"]) === DemoUploadHold.shared)
+    }
 }
