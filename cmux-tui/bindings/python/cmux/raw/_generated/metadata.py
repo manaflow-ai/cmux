@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b'
+IR_SHA256 = '22f02f1396b3ecd0ad46133ff003e3b72d6371819085b0d140b4a70b374b6890'
 
 
 @dataclass(frozen=True)
@@ -1951,6 +1951,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'known': CommandFieldMetadata(12, 'list-personal-known-v1'),
         },
     ),
     'list-saved-screen-groups': CommandMetadata(
@@ -4416,6 +4417,7 @@ EVENTS = {
     'scroll-changed': EventMetadata('scroll-changed', 6, None, ('subscribe', 'attach-byte', 'attach-render', 'attach-browser'), 'emitted'),
     'selection-changed': EventMetadata('selection-changed', 12, 'tree-selection-deltas-v1', ('subscribe-deltas',), 'emitted'),
     'settings-changed': EventMetadata('settings-changed', 12, 'settings-v1', ('subscribe',), 'emitted'),
+    'sidebar-doc-changed': EventMetadata('sidebar-doc-changed', 12, 'sidebar-doc-deltas-v1', ('subscribe',), 'emitted'),
     'size-state': EventMetadata('size-state', 12, 'shared-sizing-v1', ('subscribe', 'attach-byte', 'attach-render'), 'emitted'),
     'stash-changed': EventMetadata('stash-changed', 12, 'stash-v1', ('subscribe',), 'emitted'),
     'status': EventMetadata('status', 5, None, ('subscribe',), 'emitted'),

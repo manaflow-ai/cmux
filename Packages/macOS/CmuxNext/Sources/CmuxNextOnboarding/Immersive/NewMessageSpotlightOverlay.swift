@@ -108,23 +108,24 @@ public struct NewMessageSpotlightCircle: Equatable, Sendable {
 ///
 /// Choreography:
 /// 1. Veil in (240ms, `cubic-bezier(0.32, 0.72, 0, 1)`): whole window smoothly dims into a uniform
-///    dark overlay (`rgba(0, 0, 0, 0.66)`).
-/// 2. Spotlight bloom (380ms, `cubic-bezier(0.22, 1, 0.36, 1)`): soft-feathered radial aperture
-///    smoothly illuminates `"1 new message"` with eased cubic falloff and triggers `onBloom`.
-/// 3. Calm hold (1350ms): zero pulsing or jumping.
+///    dark overlay (`rgba(0, 0, 0, 0.84)`).
+/// 2. Spotlight bloom (380ms, `cubic-bezier(0.22, 1, 0.36, 1)`): crisp radial aperture opens around
+///    `"1 new message"` with a subtle neutral beam lift and eased cubic falloff (silent focus).
+/// 3. Calm hold (1500ms): zero pulsing or jumping.
 /// 4. Release out (260ms, `cubic-bezier(0.32, 0.72, 0, 1)`): aperture widens gently outward while
 ///    fading out; interruptible at any frame from live `presentation()` state.
 @MainActor
 final class NewMessageSpotlightOverlay {
     static let veilInDuration: CFTimeInterval = 0.24
-    static let bloomDelayMs: Int = 200
+    static let bloomDelayMs: Int = 220
     static let bloomDuration: CFTimeInterval = 0.38
     static let exitDuration: CFTimeInterval = 0.26
     static let reducedEnterDuration: CFTimeInterval = 0.18
     static let reducedExitDuration: CFTimeInterval = 0.14
-    static let holdDurationMs: Int = 1350
-    static let scrimAlpha: CGFloat = 0.66
-    static let featherWidth: CGFloat = 44
+    static let holdDurationMs: Int = 1500
+    static let scrimAlpha: CGFloat = 0.84
+    static let beamHighlightAlpha: CGFloat = 0.065
+    static let featherWidth: CGFloat = 28
 
     private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
@@ -339,21 +340,26 @@ final class NewMessageSpotlightOverlay {
         gradientLayer.position = center
     }
 
-    private static func blackColor(alpha: CGFloat) -> CGColor {
-        CGColor(colorSpace: srgbSpace, components: [0, 0, 0, alpha]) // colour-allow: approved immersive onboarding studio palette
-            ?? NSColor(calibratedWhite: 0, alpha: alpha).cgColor // colour-allow: approved immersive onboarding studio palette
+    private static func shadeColor(white: CGFloat, alpha: CGFloat) -> CGColor {
+        CGColor(colorSpace: srgbSpace, components: [white, white, white, alpha]) // colour-allow: approved immersive onboarding studio palette
+            ?? NSColor(calibratedWhite: white, alpha: alpha).cgColor // colour-allow: approved immersive onboarding studio palette
     }
 
     private static func uniformColors() -> [CGColor] {
-        let solid = blackColor(alpha: scrimAlpha)
+        let solid = shadeColor(white: 0, alpha: scrimAlpha)
         return [solid, solid, solid, solid, solid, solid, solid]
     }
 
     private static func spotlightColors() -> [CGColor] {
         let a = scrimAlpha
         return [
-            blackColor(alpha: 0), blackColor(alpha: 0), blackColor(alpha: a * 0.06),
-            blackColor(alpha: a * 0.26), blackColor(alpha: a * 0.62), blackColor(alpha: a * 0.90), blackColor(alpha: a),
+            shadeColor(white: 1, alpha: beamHighlightAlpha),
+            shadeColor(white: 1, alpha: beamHighlightAlpha * 0.45),
+            shadeColor(white: 0, alpha: 0),
+            shadeColor(white: 0, alpha: a * 0.14),
+            shadeColor(white: 0, alpha: a * 0.44),
+            shadeColor(white: 0, alpha: a * 0.82),
+            shadeColor(white: 0, alpha: a),
         ]
     }
 
@@ -365,8 +371,8 @@ final class NewMessageSpotlightOverlay {
         let r = max(maxRadius, 1)
         func norm(_ pt: CGFloat) -> NSNumber { NSNumber(value: Double(min(1, max(0, pt / r)))) }
         return [
-            0.0, norm(clearRadius), norm(clearRadius + feather * 0.18), norm(clearRadius + feather * 0.42),
-            norm(clearRadius + feather * 0.68), norm(clearRadius + feather * 0.90), norm(clearRadius + feather),
+            0.0, norm(clearRadius * 0.78), norm(clearRadius), norm(clearRadius + feather * 0.22),
+            norm(clearRadius + feather * 0.48), norm(clearRadius + feather * 0.78), norm(clearRadius + feather),
         ]
     }
 }
