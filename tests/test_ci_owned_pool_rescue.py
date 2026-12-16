@@ -7133,7 +7133,7 @@ class NightlySigningStall(unittest.TestCase):
         text = (ROOT / ".github/workflows/ci-owned-pool-rescue.yml").read_text()
         self.assertNotIn("- Nightly macOS build", text)
         self.assertIn("NIGHTLY_MAIN_WATCHED: ${{ (startsWith(vars.CI_SEED_TRUSTED_POOL, 'glaeda-trusted-') || startsWith(vars.CI_SEED_TRUSTED_POOL, 'mac-trusted-')) && "
-                      "startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-') }}", text)
+                      "(startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'cmux-runner-') || startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-')) }}", text)
 
     def test_a_later_attempt_never_cancels_started_work_and_stops_at_the_last_attempt(self):
         # The arm64 sign/notarize job still runs on attempt 2: the stalled legacy sign waits for it.

@@ -42,9 +42,7 @@ NON_RUNNER_GLAEDA = frozenset({
 })
 
 # Remaining workflow_dispatch runner choices on main; remove an entry when it migrates, never add one.
-BASELINE_DISPATCH_CHOICES: frozenset[tuple[str, str, str]] = frozenset({
-    ("test-e2e.yml", "runner", "glaeda-std-xcode-27.2"),
-})
+BASELINE_DISPATCH_CHOICES: frozenset[tuple[str, str, str]] = frozenset()
 
 
 def runs_on_glaeda_literals(directory: Path = WORKFLOWS) -> dict[str, list[str]]:

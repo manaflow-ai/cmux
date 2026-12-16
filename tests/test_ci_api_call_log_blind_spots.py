@@ -615,7 +615,11 @@ class ShimReserve(unittest.TestCase):
     def test_nightly_marks_itself_and_no_other_workflow_does(self) -> None:
         workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
         marked = sorted(p.name for p in workflows.glob("*.y*ml") if "API_CALL_LOG_RESERVE: \"on\"" in p.read_text())
-        self.assertEqual(marked, ["nightly.yml"])
+        # The reserve is for publishing: nightly's attest and publish, the nightly-next tick's promotion (run
+        # 49834298705 was refused with the hour at 0) and release-build's attestation verify (run 49763534014).
+        # Every other workflow stays outside it.
+        self.assertIn("nightly.yml", marked)
+        self.assertLessEqual(set(marked), {"nightly.yml", "nightly-next-tick.yml", "ci-macos.yml"})
 
 
 if __name__ == "__main__":

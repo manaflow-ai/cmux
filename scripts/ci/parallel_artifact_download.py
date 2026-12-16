@@ -57,6 +57,14 @@ REQUEST_TIMEOUT_SECONDS = 60
 # bounds (cmux run 45999336721, 3 of 5 runs of cmux#59805 on 3 different Macs).
 DEADLINE_SECONDS = 720
 STALL_SECONDS = 90
+# One receive at most, so the budget is checked between receives, not mebibytes.
+READ_BYTES = 256 * 1024
+# A connection under 32 KiB/s after its first 20 s is redialled with its bytes
+# kept; redials are bounded by the deadline, not counted as failed attempts.
+# 32 KiB/s is a fifth of a fair share on the slowest line measured (2.5 MB/s
+# over 16 connections), so only a held flow trips it.
+MIN_RANGE_BPS = 32 * 1024
+SLOW_RANGE_GRACE_SECONDS = 20
 AGGREGATE_MEMBERS = {"app-host-products.tar.gz"}
 PRODUCTS = {
     "app-host": ("app-host-products.tar.gz", "app-host-products"),
@@ -303,29 +311,55 @@ class _Budget:
             self.last_progress = time.monotonic()
 
 
-def _fetch_range(url, start, end, fd, budget):
-    expected = end - start + 1
+class SlowRange(TransportError):
+    """One connection is far slower than the floor: drop it and redial, keeping its bytes."""
+
+
+def _fetch_range(url, start, end, fd, budget, floor_bps=None, grace_seconds=None):
+    """Fill bytes start..end of fd from one range request; returns the next offset to fetch.
+
+    Reads take what the socket has (read1), so the deadline is checked per receive.
+    A 1 MiB read() only returns once it has the whole mebibyte, and the socket
+    timeout bounds each receive, not the read, so a flow that trickles a byte a
+    minute holds the worker, and the executor's shutdown with it, past the 720 s
+    deadline: the iPhone consumer of cmux run 49806990680 sat in this step 13
+    minutes with no output on an office Mac whose route to the blob host holds
+    flows (one 64 MB read there ran at 0.1 MB/s, the next at 12 MB/s). A
+    connection under floor_bps after grace_seconds raises SlowRange with the
+    offset it reached, so the caller redials the rest on a fresh connection.
+    """
+    floor_bps = MIN_RANGE_BPS if floor_bps is None else floor_bps
+    grace_seconds = SLOW_RANGE_GRACE_SECONDS if grace_seconds is None else grace_seconds
     request = urllib.request.Request(url, headers={"Range": f"bytes={start}-{end}"})
     timeout = max(1.0, min(REQUEST_TIMEOUT_SECONDS, budget.remaining()))
+    offset = start
     with urllib.request.urlopen(request, timeout=timeout) as response:
         if response.status != 206:
             raise TransportError(f"range request returned HTTP {response.status}")
         content_range = response.headers.get("Content-Range", "")
         if not content_range.startswith(f"bytes {start}-{end}/"):
             raise TransportError("range response does not match the request")
-        offset = start
-        while offset <= end:
-            budget.check()
-            block = response.read(min(1024 * 1024, end + 1 - offset))
-            if not block:
-                break
-            written = os.pwrite(fd, block, offset)
-            if written != len(block):
-                raise TransportError("short write")
-            budget.progress(written)
-            offset += written
-        if offset - start != expected or response.read(1):
+        opened = time.monotonic()
+        try:
+            while offset <= end:
+                budget.check()
+                block = response.read1(min(READ_BYTES, end + 1 - offset))
+                if not block:
+                    break
+                written = os.pwrite(fd, block, offset)
+                if written != len(block):
+                    raise TransportError("short write")
+                budget.progress(written)
+                offset += written
+                elapsed = time.monotonic() - opened
+                if offset <= end and elapsed >= grace_seconds and (offset - start) / elapsed < floor_bps:
+                    raise SlowRange(f"{(offset - start) / elapsed / 1024:.0f} KiB/s under the floor")
+        except (OSError, TransportError) as error:
+            error.resume_at = offset
+            raise
+        if offset != end + 1 or response.read(1):
             raise TransportError("range body length mismatch")
+    return offset
 
 
 def download_ranges(url_factory, target, size, *, connections=CONNECTIONS,
@@ -363,11 +397,13 @@ def download_ranges(url_factory, target, size, *, connections=CONNECTIONS,
 
         def worker(span):
             last_error = None
-            for attempt in range(ATTEMPTS):
+            start, end = span
+            attempt = 0
+            while attempt < ATTEMPTS:
                 url = current_url()
                 try:
                     check_deadline()
-                    fetch(url, span[0], span[1], fd, budget)
+                    fetch(url, start, end, fd, budget)
                     return
                 except urllib.error.HTTPError as error:
                     error.close()
@@ -379,10 +415,14 @@ def download_ranges(url_factory, target, size, *, connections=CONNECTIONS,
                         break
                 except (OSError, TransportError) as error:
                     last_error = error
+                    start = max(start, getattr(error, "resume_at", start))
+                    if isinstance(error, SlowRange):
+                        continue  # a held flow is not a failure: redial at once
+                attempt += 1
                 remaining = budget.remaining()
-                if attempt + 1 == ATTEMPTS or remaining <= 0:
+                if attempt == ATTEMPTS or remaining <= 0:
                     break
-                time.sleep(min(2 ** attempt, 8, remaining))
+                time.sleep(min(2 ** (attempt - 1), 8, remaining))
             raise TransportError(f"range {span[0]}-{span[1]} failed: {last_error}")
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, connections)) as pool:

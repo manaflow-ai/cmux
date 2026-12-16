@@ -421,17 +421,24 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists(), result.stderr)
 
-    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", full=True, rollup=(), rollup_head=HEAD, excuse=None, files_rest_fails=False, rollup_base=None, base_after=None, base_workflow=None, protected_paths=PROTECTED_PATHS, rollup_files_limit=None, terminate_after=None, terminate_when_gate_waits=False, rate_limit=None, check_paths=None, fast_gates_base=None, fast_gates_after=None, tip_sha=None, compare=None, reviews=None, reviews_final=None, fast_gates_runs=None, tip_shas=None, tip_reads=None, dispatch_run_ids=True, status_reads=None, mergeable_reads=None, helper_script=None, checks_after=None, ref_args=("manaflow-ai/cmux#42",), waiter_exit=0):
+    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", full=True, rollup=(), rollup_head=HEAD, excuse=None, files_rest_fails=False, rollup_base=None, base_after=None, base_workflow=None, protected_paths=PROTECTED_PATHS, rollup_files_limit=None, terminate_after=None, terminate_when_gate_waits=False, rate_limit=None, check_paths=None, fast_gates_base=None, fast_gates_after=None, tip_sha=None, compare=None, reviews=None, reviews_final=None, fast_gates_runs=None, tip_shas=None, tip_reads=None, dispatch_run_ids=True, status_reads=None, mergeable_reads=None, helper_script=None, checks_after=None, ref_args=("manaflow-ai/cmux#42",), waiter_exit=0, check_paths_exit=None):
         """full=True keeps a feat-cmux-next merge on the full gate (--full) these
         tests were written for; full=False runs the default fast gate, whose
         `gh pr view --json statusCheckRollup` read returns rollup. excuse=(status, output)
         stands in for scripts/ci/base_red_excuse.py through a python3 on PATH."""
         gh = Path(directory) / "gh"
-        if excuse is not None:
+        # check_paths_exit=(status, stderr) stands in for scripts/ci/merge_check_paths.py the same way.
+        if excuse is not None or check_paths_exit is not None:
             python = Path(directory) / "python3"
+            cases = ""
+            if excuse is not None:
+                cases += "*/base_red_excuse.py) printf '%s\\n' " + shlex.quote(excuse[1]) + "; exit " + str(int(excuse[0])) + ";; "
+            if check_paths_exit is not None:
+                cases += ("*/merge_check_paths.py) printf '%s\\n' " + shlex.quote(check_paths_exit[1]) + " >&2; exit "
+                          + str(int(check_paths_exit[0])) + ";; ")
             python.write_text(
                 "#!/bin/sh\n"
-                "case \"$1\" in */base_red_excuse.py) printf '%s\\n' " + shlex.quote(excuse[1]) + "; exit " + str(int(excuse[0])) + ";; esac\n"
+                "case \"$1\" in " + cases + "esac\n"
                 "exec " + shlex.quote(sys.executable) + " \"$@\"\n")
             python.chmod(0o755)
         if full:
@@ -1317,6 +1324,24 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertTrue(marker.exists())
             self.assertIn("merge", events.read_text().splitlines())
             self.assertIn("--override waives the check-path gate", result.stderr)
+
+    def test_an_unreadable_check_path_list_says_couldnt_read_and_override_does_not_waive_it(self):
+        # Review follow-up F1 on #82293: merge_check_paths.py exits 4 when it could not read the list; the real
+        # gh-merge-green says "couldn't read", not "not green", and --override waives nothing it never judged.
+        for extra_args in ((), ("--override", self.OVERRIDE)):
+            with self.subTest(extra_args=extra_args), tempfile.TemporaryDirectory() as directory:
+                marker, events = Path(directory) / "merged", Path(directory) / "events"
+                result = self.run_helper(directory, marker, full=False, changed_files=self.SWIFT, rollup=self.FAST_GREEN,
+                                         event_log=events, check_paths=self.CHECK_PATHS, fast_gates_base=ANCESTOR,
+                                         fast_gates_after=(MERGED_SHA, "success"), tip_sha=MERGED_SHA,
+                                         compare=self.LANDED, extra_args=extra_args,
+                                         check_paths_exit=(4, "couldn't read scripts/ci/check-paths.txt on feat-cmux-next: "
+                                                              "local git: git fetch failed; the contents API: gh-quota"))
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse(marker.exists())
+                self.assertIn("couldn't read the check paths", result.stderr)
+                self.assertNotIn("not green: check-path gate", result.stderr)
+                self.assertNotIn("--override waives the check-path gate", result.stderr)
 
     def test_a_dry_run_dispatches_nothing_for_a_stale_check_path(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2981,8 +3006,12 @@ class MergedHeadChecksRegression(unittest.TestCase):
                                                  broken_origin=True)
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
-            self.assertIn("cannot fetch", result.stderr)
-            self.assertIn("no-such-origin.git", result.stderr)
+            # The check-path gate reads its list from the same broken origin first and refuses there; its
+            # "couldn't read" line carries git's own error, origin path included.
+            refusal = next((line for line in result.stderr.splitlines() if "couldn't read the check paths" in line), "")
+            self.assertIn("git fetch of feat-cmux-next failed", refusal, result.stderr)
+            self.assertIn("no-such-origin.git", refusal, result.stderr)
+            self.assertIn("does not appear to be a git repository", refusal, result.stderr)
 
     def test_the_merged_head_refs_are_keyed_by_pull_request(self):
         # Parallel runs in one checkout (three merges at once, 2026-12-13) each wrote refs/gh-merge-green/head.
@@ -3031,7 +3060,9 @@ class MergedHeadChecksRegression(unittest.TestCase):
             result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"})
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
-            self.assertIn("cannot fetch", result.stderr)
+            # The check-path gate's read of the base is the first fetch, and refuses with the reason: git's exit.
+            refusal = next((line for line in result.stderr.splitlines() if "couldn't read the check paths" in line), "")
+            self.assertIn("git fetch of feat-cmux-next failed (exit 1): no output", refusal, result.stderr)
             self.assertNotIn("unexpected command failed", result.stderr)
 
     def test_a_refused_fetch_leaves_no_temp_file(self):
@@ -3049,7 +3080,9 @@ class MergedHeadChecksRegression(unittest.TestCase):
                     os.environ.pop("TMPDIR", None)
                 else:
                     os.environ["TMPDIR"] = saved
-            self.assertIn("cannot fetch", result.stderr)
+            # The check-path gate's read of the base refuses first, with git's own error, and its stderr file goes too.
+            refusal = next((line for line in result.stderr.splitlines() if "couldn't read the check paths" in line), "")
+            self.assertIn("no-such-origin.git", refusal, result.stderr)
             self.assertEqual(sorted(p.name for p in tmp.iterdir()), [])
 
     def test_a_merged_head_that_grows_a_god_type_refuses(self):
