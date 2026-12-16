@@ -34,7 +34,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any
+from typing import Any, Iterable
 
 
 API = "https://api.github.com"
@@ -94,8 +94,8 @@ def classify_run(
 def classify_superseded(run: dict[str, Any], open_heads: dict[int, str], *, now: dt.datetime) -> str | None:
     """'superseded head' when RUN is a queued pull_request run of an open PR whose head has moved on, else None.
 
-    OPEN_HEADS maps every open pull request's number to its head sha. A run at any open pull request's head is kept
-    (one commit can head two PRs), as is a run that names no pull request, has started, is younger than
+    OPEN_HEADS maps each open pull request the queued runs name to its head sha (GitHub.open_heads()). A run at any of
+    those heads is kept (one commit can head two PRs; the cancel step also reads commits/{sha}/pulls for the rest), as is a run that names no pull request, has started, is younger than
     SUPERSEDED_MIN_AGE_SECONDS, or belongs to a PROTECTED_WORKFLOW."""
     if run.get("event") != "pull_request" or run.get("status") != "queued":
         return None
@@ -172,7 +172,8 @@ def duplicate_keepers(runs: list[dict[str, Any]], now: dt.datetime) -> dict[Any,
 def classify_dead(run: dict[str, Any], open_prs: dict[int, dict[str, Any]], keepers: dict[Any, dict[str, Any]],
                   *, now: dt.datetime) -> str | None:
     """'superseded head', 'closed PR', 'duplicate' or 'stale draft' for a queued pull_request run nobody will read,
-    else None. OPEN_PRS maps every open pull request's number to {"sha", "draft", "labels"}; KEEPERS is
+    else None. OPEN_PRS maps each open pull request the queued runs name to {"sha", "draft", "labels"} (the cancel
+    step also reads commits/{sha}/pulls for other pull requests at the run's head); KEEPERS is
     duplicate_keepers(). A run at a non-draft open pull request's head is kept, as is one naming no pull request or
     one whose pull request carries JANITOR_OPT_OUT_LABEL."""
     if not dead_base(run, now):
@@ -206,8 +207,9 @@ class GitHub:
             "User-Agent": "cmux-stale-run-janitor",
         }
 
-    def request(self, method: str, path: str, *, missing_is_empty: bool = False) -> Any:
-        request = urllib.request.Request(API + path, headers=self.headers, method=method)
+    def request(self, method: str, path: str, *, missing_is_empty: bool = False, body: Any = None) -> Any:
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(API + path, data=data, headers=self.headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 if response.status == 204:
@@ -263,29 +265,40 @@ class GitHub:
                 seen[run.get("id")] = run
         return list(seen.values())
 
-    def open_heads(self) -> dict[int, str]:
-        """Every open pull request's number and head sha, paged until an empty page (at most 60 pages)."""
-        heads: dict[int, str] = {}
-        for page in range(1, 61):
-            query = urllib.parse.urlencode({"state": "open", "per_page": 100, "page": page})
-            payload = self.request("GET", f"/repos/{self.repo}/pulls?{query}")
-            if not payload:
-                return heads
-            for pr in payload:
-                heads[int(pr["number"])] = str(pr["head"]["sha"])
-        raise RuntimeError("more than 6,000 open pull requests: the superseded pass would not see them all")
+    def pull_requests(self, numbers: Iterable[Any]) -> dict[int, dict[str, Any]]:
+        """Open pull requests among NUMBERS, number -> {"number", "head": {"sha"}, "draft", "labels"} (pr_facts()
+        reads it), 100 to one GraphQL read. Only the pull requests the queued runs name are read: listing every open
+        one ended at its 60-page cap on 2026-12-16 (cmux had 9,701 open; run 49707499049 failed on it)."""
+        wanted = sorted({n for n in numbers if isinstance(n, int) and n > 0})
+        owner, name = self.repo.split("/", 1)
+        found: dict[int, dict[str, Any]] = {}
+        for start in range(0, len(wanted), 100):
+            fields = " ".join(f"p{n}: pullRequest(number: {n}) {{ number state headRefOid isDraft "
+                              "labels(first: 100) { nodes { name } } }" for n in wanted[start:start + 100])
+            answer = self.request_graphql(f"query {{ repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) "
+                                          f"{{ {fields} }} }}")
+            for pr in ((answer.get("data") or {}).get("repository") or {}).values():
+                if isinstance(pr, dict) and pr.get("state") == "OPEN":
+                    found[int(pr["number"])] = {
+                        "number": int(pr["number"]), "head": {"sha": str(pr["headRefOid"])},
+                        "draft": pr.get("isDraft") is True, "labels": (pr.get("labels") or {}).get("nodes") or []}
+        return found
 
-    def open_prs(self) -> dict[int, dict[str, Any]]:
-        """Every open pull request's number -> {"sha", "draft", "labels"}, paged until an empty page."""
-        prs: dict[int, dict[str, Any]] = {}
-        for page in range(1, 61):
-            query = urllib.parse.urlencode({"state": "open", "per_page": 100, "page": page})
-            payload = self.request("GET", f"/repos/{self.repo}/pulls?{query}")
-            if not payload:
-                return prs
-            for pr in payload:
-                prs[int(pr["number"])] = pr_facts(pr)
-        raise RuntimeError("more than 6,000 open pull requests: the dead-queued pass would not see them all")
+    def request_graphql(self, query: str) -> dict[str, Any]:
+        answer = self.request("POST", "/graphql", body={"query": query})
+        errors = [e for e in answer.get("errors") or [] if not (isinstance(e, dict) and e.get("type") == "NOT_FOUND")]
+        if errors or not isinstance(answer.get("data"), dict):
+            first = errors[0] if errors and isinstance(errors[0], dict) else {}
+            raise RuntimeError(f"GitHub GraphQL read failed ({first.get('type') or 'no data'})")
+        return answer
+
+    def open_heads(self, numbers: Iterable[Any]) -> dict[int, str]:
+        """Head sha of each open pull request among NUMBERS."""
+        return {n: pr["head"]["sha"] for n, pr in self.pull_requests(numbers).items()}
+
+    def open_prs(self, numbers: Iterable[Any]) -> dict[int, dict[str, Any]]:
+        """pr_facts() of each open pull request among NUMBERS."""
+        return {n: pr_facts(pr) for n, pr in self.pull_requests(numbers).items()}
 
     def pull_requests_for_commit(self, sha: str) -> list[dict[str, Any]]:
         path = f"/repos/{self.repo}/commits/{urllib.parse.quote(sha, safe='')}/pulls"
@@ -300,9 +313,9 @@ def pr_facts(pr: dict[str, Any]) -> dict[str, Any]:
 def dead_queued_pass(janitor: GitHub, repo: str, *, cleanup: bool, limit: int) -> int:
     """Cancel (or, without CLEANUP, list) up to LIMIT queued runs classify_dead() names; 1 on any failure."""
     try:
-        open_prs = janitor.open_prs()
         now = dt.datetime.now(dt.timezone.utc)
         queued = janitor.queued_pull_request_runs(now=now)
+        open_prs = janitor.open_prs(n for run in queued for n in _pr_numbers(run))
         keepers = duplicate_keepers(queued, now)
         eligible = [(run, kind) for run in sorted(queued, key=lambda r: str(r.get("created_at") or ""))
                     if (kind := classify_dead(run, open_prs, keepers, now=now))]
@@ -378,9 +391,9 @@ def env_bool(name: str, default: bool = False) -> bool:
 def superseded_pass(janitor: GitHub, repo: str, *, cleanup: bool, limit: int) -> int:
     """Cancel (or, without CLEANUP, list) up to LIMIT queued runs at a superseded head; 1 on any failure."""
     try:
-        open_heads = janitor.open_heads()
         now = dt.datetime.now(dt.timezone.utc)
         queued = janitor.queued_pull_request_runs(now=now)
+        open_heads = janitor.open_heads(n for run in queued for n in _pr_numbers(run))
         eligible = [run for run in queued if classify_superseded(run, open_heads, now=now)]
     except RuntimeError as error:
         print(f"stale-run-janitor: superseded: {error}", file=sys.stderr)
