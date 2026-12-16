@@ -38,6 +38,27 @@ BLOBS = {PRODUCER: "50cb2538fa3fab8a5e78e0d44a660cec37b7d3c4",
 # valid for its retention window and require both new files as a pair.
 TAG_ROUTE = {**BLOBS, PRODUCER: "c5108e79e7c02dc3ffaffd01ecab71d702f58d2e",
              ".github/scripts/public_release_tag.py": "6209948635e13392515c3290f1cf0aa26fe602ae"}
+# Reviewed feat-cmux-next release.yml producers after #85122/#85134/#85150/#85152/#85164
+# and the #85229/#85230 seam fixes, each paired with the reviewed #85134 tag bridge.
+TAG_BRIDGE_SELECTOR = "c337460cf7ada749617a33b9848f89e56b760ccc"
+TAG_BRIDGE_PRODUCERS = (
+    "29ae5fbb5170f605acc69a6a6d4f844c2a1651e3",  # feat-cmux-next (#85122/#85134/#85150/#85152/#85164)
+    "96cd0d473cde2e88ba41137a8e5dfa4c61a58204",  # + #85229 (universal cmux-tui resolver wait)
+    "96a17ee48c405f3e57fc15398ed6bf7d2b5fa7f9",  # + #85230 (prune dispatch screenshots + partial guard)
+    "465ff9e948207e6410916125556fedc5d55e660b",  # + #85229 + #85230 combined
+)
+REVIEWED_PRODUCERS = {
+    BLOBS[PRODUCER]: BLOBS,
+    TAG_ROUTE[PRODUCER]: TAG_ROUTE,
+    **{
+        workflow_sha: {
+            **BLOBS,
+            PRODUCER: workflow_sha,
+            ".github/scripts/public_release_tag.py": TAG_BRIDGE_SELECTOR,
+        }
+        for workflow_sha in TAG_BRIDGE_PRODUCERS
+    },
+}
 DMGS = {"arm64": "cmux-macos-arm64.dmg", "x86_64": "cmux-macos-x86_64.dmg", "universal": "cmux-macos.dmg"}
 COMMON = {"cmuxd-remote-" + name for name in ("darwin-arm64", "darwin-amd64", "linux-arm64", "linux-amd64",
           "manifest.json", "checksums.txt", "THIRD_PARTY_LICENSES.txt")} | {
@@ -84,7 +105,7 @@ def producer(c, read):
             and all(run[k]["id"] == 1144115288 and run[k]["full_name"] == REPO
                     for k in ("repository", "head_repository")), "wrong producer")
     workflow = read(f"contents/{PRODUCER}?ref={c['source']}")["sha"]
-    expected = TAG_ROUTE if workflow == TAG_ROUTE[PRODUCER] else BLOBS
+    expected = REVIEWED_PRODUCERS.get(workflow, BLOBS)
     for file, blob in expected.items():
         actual = workflow if file == PRODUCER else read(f"contents/{file}?ref={c['source']}")["sha"]
         require(actual == blob, "unreviewed producer")

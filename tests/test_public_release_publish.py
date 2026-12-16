@@ -249,6 +249,52 @@ class Handoff(unittest.TestCase):
         self.assertEqual(job["permissions"], {"actions": "read", "contents": "write"})
         self.assertEqual(job["steps"][0]["with"]["ref"], "${{ github.workflow_sha }}")
 
+    def test_reviewed_tag_bridge_producers_replay_check_and_publish_across_variants(self):
+        workflow = self.api[f"contents/{p.PRODUCER}?ref={self.c['source']}"]
+        selector = f"contents/.github/scripts/public_release_tag.py?ref={self.c['source']}"
+        for workflow_sha in p.TAG_BRIDGE_PRODUCERS:
+            workflow["sha"] = workflow_sha
+            self.api[selector] = {"sha": p.TAG_BRIDGE_SELECTOR}
+            for arches in (["universal"], ["arm64", "x86_64", "universal"]):
+                with self.subTest(workflow=workflow_sha[:8], arches=arches):
+                    self.release.update(draft=True, prerelease=True)
+                    self.latest.update(id=18, tag_name="v2.0.0")
+                    self.writes.clear()
+                    self.publish.reset_mock()
+                    self.lanes(arches)
+                    check_result = self.promote(False)
+                    self.assertFalse(check_result["fallback_packages"])
+                    self.assertFalse(self.writes)
+                    self.publish.assert_not_called()
+
+                    pub_result = self.promote(True)
+                    self.assertFalse(self.release["draft"])
+                    self.assertIn("total_seconds", pub_result)
+                    self.publish.assert_called_once()
+                    # Retrying publish after finalization stays idempotent without mutating GitHub assets.
+                    self.writes.clear()
+                    self.latest.update(id=self.release["id"], tag_name=self.c["tag"])
+                    self.promote(True)
+                    self.assertFalse(self.writes)
+
+        # Tampered tag-bridge selector is rejected for every reviewed workflow blob.
+        workflow["sha"] = p.TAG_BRIDGE_PRODUCERS[-1]
+        self.api[selector] = {"sha": "f" * 40}
+        with self.assertRaisesRegex(ValueError, "unreviewed producer"):
+            self.promote(False)
+
+    def test_split_or_thin_only_candidates_are_rejected_without_mutations(self):
+        for thin_set in (["arm64", "x86_64"], ["arm64"], ["x86_64"]):
+            with self.subTest(variants=thin_set):
+                self.lanes(["arm64", "x86_64", "universal"])
+                self.c["receipts"] = {k: self.c["receipts"][k] for k in thin_set}
+                self.writes.clear()
+                self.publish.reset_mock()
+                with self.assertRaisesRegex(ValueError, "universal archive"):
+                    self.promote(False)
+                self.assertFalse(self.writes)
+                self.publish.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
