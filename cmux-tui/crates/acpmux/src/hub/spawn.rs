@@ -885,13 +885,11 @@ impl Hub {
             // agy reads a Google sign-in from the person's keychain before `--gemini-dir`: the
             // account's private home has none, so agy runs on this account's own token
             // (agent_login/antigravity_home.rs), never the default login's.
-            let private = crate::agent_login::antigravity_home::private_home(Path::new(&store))
+            let env = crate::agent_login::antigravity_home::account_env(Path::new(&store))
                 .map_err(|e| {
                     RpcError::internal(format!("Antigravity account home {store}: {e}"))
                 })?;
-            p.env.insert("HOME".into(), private.display().to_string());
-            let (name, value) = crate::agent_login::antigravity_home::FILE_TOKENS;
-            p.env.insert(name.into(), value.into());
+            p.env.extend(env.map(|(k, v)| (k.to_owned(), v)));
             // Never let a machine-wide key take precedence over the selected OAuth account.
             p.env.insert("GEMINI_API_KEY".into(), String::new());
             p.env.insert("GOOGLE_API_KEY".into(), String::new());
