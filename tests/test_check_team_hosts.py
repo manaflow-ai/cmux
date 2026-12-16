@@ -35,11 +35,11 @@ class TeamHosts(unittest.TestCase):
     def test_a_new_team_host_in_product_code_fails_and_known_ones_pass(self):
         root = repo({
             "Native/OptChat/x/src/gate.rs": 'const URL: &str = "http://cmux-lawrences-mac-mini:31415";\n',
-            "cmux-tui/crates/y/src/ip.rs": 'let a = "100.89.225.106"; let b = "x.tail137216.ts.net";\n',
-            "cmux-tui/crates/y/tests/z.rs": 'let a = "100.89.225.106";\n',
+            "cmux-tui/crates/y/src/ip.rs": 'let a = "100.64.0.246"; let b = "x.tail1234.ts.net";\n',
+            "cmux-tui/crates/y/tests/z.rs": 'let a = "100.64.0.246";\n',
             "cmux-tui/crates/y/src/z_tests.rs": 'let a = "cmux-lawrences-mac-mini";\n',
             "Native/OptChat/x/README.md": "the team account gateway at cmux-lawrences-mac-mini\n",
-            "Native/OptChat/x/measure/m.py": 'URL = "http://100.89.225.106:31415"\n',
+            "Native/OptChat/x/measure/m.py": 'URL = "http://100.64.0.246:31415"\n',
             "other/src/a.rs": 'const U: &str = "cmux-lawrences-mac-mini";\n',
         })
         found = check.counts(root)

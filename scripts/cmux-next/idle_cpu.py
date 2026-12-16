@@ -55,7 +55,7 @@ sys.path.insert(0, str(HERE.parent / "ci"))
 import bench_memory  # noqa: E402  (scripts/cmux-next: process table, rusage, the app's CLI, test chats)
 import fresh_home_launch_smoke as smoke  # noqa: E402  (scripts/ci: the first-install launch)
 
-CONTROLLER = os.environ.get("CMUX_CI_CONTROLLER") or "http://100.89.225.106:18765"
+CONTROLLER = os.environ.get("CMUX_CI_CONTROLLER") or "http://100.64.0.246:18765"
 # The processes the verdict judges: the daemons that must rest. The app and its helpers are reported too.
 # optchat-chief is the Chief host, a daemon that runs while the app does (row 9 of perf-lead.md, 2026-11-21:
 # 3.49 wakeups/s at idle passed unjudged because no pattern named it).

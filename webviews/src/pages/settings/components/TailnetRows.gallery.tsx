@@ -17,7 +17,7 @@ async function load() {
   const states = [
     tailnetView({ state: "stopped" }),
     tailnetView({ state: "needs_login", browse_to_url: "https://login.tailscale.com/a/1a2b3c4d5e" }),
-    tailnetView({ state: "running", dns_name: "studio-mac.tail1234.ts.net", ips: ["100.101.102.103"] }),
+    tailnetView({ state: "running", dns_name: "studio-mac.tail1234.ts.net", ips: ["100.64.0.201"] }),
   ];
   return function TailnetLayouts({ layout }: Props) {
     return (

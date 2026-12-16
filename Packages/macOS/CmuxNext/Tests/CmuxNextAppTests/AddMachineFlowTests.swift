@@ -148,24 +148,24 @@ import Testing
     // MARK: - Runs
 
     @Test func addRunsEnrollAndEndsReady() async {
-        host.scripts = [Self.okSteps + [Self.report("huge-blue", "leo@huge-blue.ts.net", ok: true, Self.okSteps)]]
+        host.scripts = [Self.okSteps + [Self.report("huge-blue", "leo@huge-blue.tail1234.ts.net", ok: true, Self.okSteps)]]
         runs.begin()
         #expect(runs.run == nil, "the fields first")
-        runs.add(destination: "leo@huge-blue.ts.net", name: "")
+        runs.add(destination: "leo@huge-blue.tail1234.ts.net", name: "")
         #expect(outcome == .running)
         #expect(await runs.finished() == nil)
-        #expect(host.commands == [.enroll(host: "leo@huge-blue.ts.net", name: "huge-blue")])
+        #expect(host.commands == [.enroll(host: "leo@huge-blue.tail1234.ts.net", name: "huge-blue")])
         #expect(outcome == .ready)
         #expect(runs.run?.name == "huge-blue")
-        #expect(runs.run?.destination == "leo@huge-blue.ts.net" && runs.run?.peer == nil, "Try Again sends this again")
+        #expect(runs.run?.destination == "leo@huge-blue.tail1234.ts.net" && runs.run?.peer == nil, "Try Again sends this again")
         #expect(runs.run?.events.first == .start(joined: false))
         #expect(runs.run?.events.count == 1 + Self.okSteps.count + 1, "every line reaches the card")
         // Not connected by an install: the add connects it, records its health, and Open Workspace opens on it.
-        #expect(host.connected == ["leo@huge-blue.ts.net"])
-        #expect(host.recorded.map(\.0) == ["ssh-leo@huge-blue.ts.net"])
-        #expect(runs.run?.machineID == "ssh-leo@huge-blue.ts.net")
+        #expect(host.connected == ["leo@huge-blue.tail1234.ts.net"])
+        #expect(host.recorded.map(\.0) == ["ssh-leo@huge-blue.tail1234.ts.net"])
+        #expect(runs.run?.machineID == "ssh-leo@huge-blue.tail1234.ts.net")
         runs.openWorkspace()
-        #expect(host.opened == ["ssh-leo@huge-blue.ts.net"])
+        #expect(host.opened == ["ssh-leo@huge-blue.tail1234.ts.net"])
     }
 
     /// The native card (Lawrence 2026-11-17: "most dialogs should have 0 react involved"): every phase has words and a
@@ -177,8 +177,8 @@ import Testing
         let panel = card.dialog.panel
         #expect(panel.dialogView?.spec.title == AddMachineStrings.title, "pick: the host field on the first frame")
         #expect(panel.dialogView?.buttonView("add")?.isEnabled == false, "Add waits for a host ssh takes")
-        host.scripts = [[Self.report("huge-blue", "leo@huge-blue.ts.net", ok: true, Self.okSteps)]]
-        panel.dialogView?.dialog.setValue(.text("leo@huge-blue.ts.net"), for: "destination")
+        host.scripts = [[Self.report("huge-blue", "leo@huge-blue.tail1234.ts.net", ok: true, Self.okSteps)]]
+        panel.dialogView?.dialog.setValue(.text("leo@huge-blue.tail1234.ts.net"), for: "destination")
         panel.dialogView?.dialog.handle(.return, modifiers: [])
         #expect(await runs(card).finished() == nil)
         let ready = try #require(panel.dialogView?.spec)
@@ -186,7 +186,7 @@ import Testing
         #expect(ready.fields.contains { if case let .steps(steps) = $0 { steps.allSatisfy { $0.state == .done } } else { false } })
         #expect(CmuxFloatingDialogPanel.hasContent(ready))
         panel.dialogView?.dialog.handle(.return, modifiers: [])
-        #expect(host.opened == ["ssh-leo@huge-blue.ts.net"])
+        #expect(host.opened == ["ssh-leo@huge-blue.tail1234.ts.net"])
         #expect(!panel.isVisible, "Open Workspace closes the card")
     }
 

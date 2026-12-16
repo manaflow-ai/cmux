@@ -44,7 +44,7 @@ def say(*parts):
 zip_path = os.path.join(OUT, "app.zip")
 if not os.path.exists(zip_path):
     subprocess.run([os.path.expanduser("~/.local/bin/cmux-ci"), "artifact", opts.job, zip_path], check=True,
-                   env=dict(os.environ, CMUX_CI_CONTROLLER="http://100.89.225.106:18765"))
+                   env=dict(os.environ, CMUX_CI_CONTROLLER="http://100.64.0.246:18765"))
 app_dir = os.path.join(OUT, "app")
 if not os.path.isdir(app_dir):
     subprocess.run(["ditto", "-x", "-k", zip_path, app_dir], check=True)

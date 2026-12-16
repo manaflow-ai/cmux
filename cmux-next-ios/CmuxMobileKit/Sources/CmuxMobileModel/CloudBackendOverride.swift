@@ -6,7 +6,7 @@ import Foundation
 /// `default`) clears it: the build's own Cloud service again.
 ///
 /// Allowed: the shared development deployment (`dev`, its API origin, a `preview-N` Worker), a
-/// tailnet origin (`https://<machine>.tail137216.ts.net[:port]`, one tag's stack on the dev VM, on the
+/// tailnet origin (`https://<machine>.tail1234.ts.net[:port]`, one tag's stack on the dev VM, on the
 /// team's tailnet only) and a tag
 /// stack's public origin (`https://api.s<N>.wdev.cmux.dev`, the same stack behind the authenticating
 /// gateway, for a phone off the tailnet; SECURITY.md). Anything else is refused and changes nothing.
@@ -156,7 +156,7 @@ public struct CloudBackendOverride: Sendable, Equatable {
     /// The team's tailnet (its MagicDNS suffix): a tailnet origin is one machine of it. Any other
     /// `*.ts.net` name is refused: a Tailscale Funnel name of another tailnet is public. Rust
     /// `TEAM_TAILNET_SUFFIX` and `review_mac.py` hold the same.
-    static let teamTailnetSuffix = ".tail137216.ts.net"
+    static let teamTailnetSuffix = ".tail1234.ts.net"
 
     /// One machine name of the team's tailnet: a single non-empty DNS label of letters, digits and hyphens.
     private static func isTailnetMachine(_ name: String) -> Bool {

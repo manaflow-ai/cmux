@@ -21,12 +21,12 @@ Fleet rules this follows (2026-10-31):
 - One step at a time per mini, the next only when the previous one ended, so a pin never waits behind its own queue.
 - A verdict comes from the bench's own artifact, never from "done": each ended step and its artifact path are a line
   in PLAN.state.jsonl, and the artifact is in artifacts/<key>.json beside the plan.
-Environment: CMUX_CI (default: cmux-ci on PATH), CMUX_CI_CONTROLLER (default http://100.89.225.106:18765).
+Environment: CMUX_CI (default: cmux-ci on PATH), CMUX_CI_CONTROLLER (default http://100.64.0.246:18765).
 """
 import json, os, shutil, subprocess, sys, time, urllib.request
 
 CI = os.environ.get("CMUX_CI") or shutil.which("cmux-ci") or "cmux-ci"
-CONTROLLER = os.environ.get("CMUX_CI_CONTROLLER", "http://100.89.225.106:18765")
+CONTROLLER = os.environ.get("CMUX_CI_CONTROLLER", "http://100.64.0.246:18765")
 QUEUE_LIMIT = 6 * 60
 MIN_FREE_GIB = 40
 REFUSED = ("cmux17",)

@@ -35,7 +35,7 @@ struct ConnectivityPolicyTests {
 
     func failure(_ offset: TimeInterval = 0) -> ConnectivityEvent {
         ConnectivityEvent(.link, "dial_failed", outcome: .failure,
-                          fields: ["transport": .code("wireGuard"), "attempt": .number(3), "error": .text("udp 100.70.1.2:4101 refused")],
+                          fields: ["transport": .code("wireGuard"), "attempt": .number(3), "error": .text("udp 100.64.0.232:4101 refused")],
                           detail: "LinkError(code: offline, peer: abc123)", date: start.addingTimeInterval(offset))
     }
 
@@ -48,7 +48,7 @@ struct ConnectivityPolicyTests {
         }
         let record = policy.admit(failure(), audience: .team)
         #expect(record?.detail == "LinkError(code: offline, peer: abc123)")
-        #expect(record?.fields["error"] == .text("udp 100.70.1.2:4101 refused"))
+        #expect(record?.fields["error"] == .text("udp 100.64.0.232:4101 refused"))
     }
 
     @Test func everyoneLosesFreeText() throws {

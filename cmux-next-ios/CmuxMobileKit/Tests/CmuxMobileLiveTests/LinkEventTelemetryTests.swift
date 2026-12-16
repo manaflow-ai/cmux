@@ -45,7 +45,7 @@ import Testing
         for audience in ConnectivityAudience.allCases {
             let record = LinkEventTelemetry.record(for: kept(.link, "dial_failed", outcome: .failure, audience: audience, fields: [
                 "transport": .code("webrtc"), "error_code": .code("dial_timeout"),
-                "mac_id": .text("DEVICE-1234"), "team_id": .text("team-9"), "error_message": .text("could not reach 100.64.1.2"),
+                "mac_id": .text("DEVICE-1234"), "team_id": .text("team-9"), "error_message": .text("could not reach 100.64.0.216"),
                 "reason": .text("because"),
             ], detail: "Error Domain=NSURLErrorDomain 10.0.0.5"))
             #expect(record.fields.keys.sorted() == ["area", "error_code", "name", "outcome", "sample_rate", "transport"])

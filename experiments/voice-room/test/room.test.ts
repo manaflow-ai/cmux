@@ -23,7 +23,7 @@ describe("room", () => {
 
   test("only loopback and tailnet addresses are allowed", () => {
     expect(isLoopback("::ffff:127.0.0.1")).toBe(true);
-    expect(isAllowedAddress("100.82.214.112")).toBe(true);
+    expect(isAllowedAddress("100.64.0.241")).toBe(true);
     expect(isAllowedAddress("100.128.0.1")).toBe(false);
     expect(isAllowedAddress("192.168.1.4")).toBe(false);
     expect(isAllowedAddress("fd7a:115c:a1e0::1")).toBe(true);

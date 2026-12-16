@@ -199,7 +199,7 @@ APPLY_SECONDS = 900
 APP_BUILD_MARGIN = 1.25
 APP_BUILD_FLOOR, APP_BUILD_CAP = APPLY_SECONDS, 4500
 APP_BUILD_UNREAD = 4080
-DEFAULT_CONTROLLER = "http://100.89.225.106:18765"
+DEFAULT_CONTROLLER = "http://100.64.0.246:18765"
 FLEET_CLIENT_CONFIG = Path.home() / ".local/share/cmux-fleet-client/client.json"
 # The most a look waits for the copy's window to repaint (the release socket says nothing about paint, so the
 # window's own pixels are read: Repaint): after launch, a theme change, and an overlay reload.

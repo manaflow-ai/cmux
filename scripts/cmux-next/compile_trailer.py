@@ -65,7 +65,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-CONTROLLER = os.environ.get("CMUX_CI_CONTROLLER_URL", "http://100.89.225.106:18765")
+CONTROLLER = os.environ.get("CMUX_CI_CONTROLLER_URL", "http://100.64.0.246:18765")
 CONTROLLER_TIMEOUT = 5.0  # seconds, retries included: the lead's bound; slower is "down" (fail open)
 JOB_CACHE = "cmux-compile-jobs.json"  # in the git common dir: finished jobs and receipts the controller gave this clone
 FAIL_OPEN_LOG = "cmux-compile-trailer-fail-open.log"  # in the git common dir: one row per push let through unchecked

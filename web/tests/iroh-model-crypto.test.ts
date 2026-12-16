@@ -142,7 +142,7 @@ describe("Iroh route wire contract", () => {
 
   test("accepts provider-qualified private hints", () => {
     const hint = directHint({
-      value: "100.64.10.12:4433",
+      value: "100.64.0.220:4433",
       source: "tailscale",
       privacy_scope: "private_network",
       network_profile: { source: "tailscale", profile_id: "tailnet-prod" },
@@ -243,7 +243,7 @@ describe("Iroh route wire contract", () => {
     ["IPv4 leading zero", directHint({ value: "8.8.08.8:4433" })],
     ["port leading zero", directHint({ value: "8.8.8.8:04433" })],
     ["LAN marked private", directHint({ value: "192.168.1.2:4433", source: "lan", privacy_scope: "private_network", network_profile: { source: "lan", profile_id: "local" } })],
-    ["Tailscale marked local", directHint({ value: "100.64.1.2:4433", source: "tailscale", privacy_scope: "local_network", network_profile: { source: "tailscale", profile_id: "ts" } })],
+    ["Tailscale marked local", directHint({ value: "100.64.0.216:4433", source: "tailscale", privacy_scope: "local_network", network_profile: { source: "tailscale", profile_id: "ts" } })],
     ["stale observation", directHint({ value: "8.8.8.8:4433", observed_at: "2026-07-09T18:00:00.000Z" })],
     ["overlong lifetime", directHint({ value: "8.8.8.8:4433", observed_at: "2026-07-09T19:55:00.000Z", expires_at: "2026-07-09T21:00:01.000Z" })],
     ["credential-bearing relay", directHint({ kind: "relay_url", value: "https://user:secret@example.com/" })],

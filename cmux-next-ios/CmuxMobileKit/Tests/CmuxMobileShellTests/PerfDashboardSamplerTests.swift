@@ -249,9 +249,9 @@ import Testing
     /// 2026-12-06: URLSession's plain http to it is refused by App Transport Security (-1022), and no
     /// sample arrived. A post to such an address goes over a plain TCP connection.
     @Test func aCollectorAtATailnetAddressIsPostedToOverAPlainConnection() async throws {
-        #expect(PerfDashboardPlainPost.isTailnetAddress("100.89.49.105"))
+        #expect(PerfDashboardPlainPost.isTailnetAddress("100.64.0.247"))
         #expect(PerfDashboardPlainPost.isTailnetAddress("100.64.0.1"))
-        for host in ["172.20.21.225", "100.128.0.1", "100.63.255.255", "127.0.0.1", "azizs-macbook-pro", "100.89.49", "100.89.49.105.ts.net"] {
+        for host in ["172.20.21.225", "100.128.0.1", "100.63.255.255", "127.0.0.1", "azizs-macbook-pro", "100.64.0", "100.64.0.247.ts.net"] {
             #expect(!PerfDashboardPlainPost.isTailnetAddress(host), "\(host)")
         }
         let collector = try Collector()

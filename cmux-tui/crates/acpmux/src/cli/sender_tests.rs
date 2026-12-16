@@ -53,7 +53,7 @@ fn a_harness_shell_names_its_harness_machine_and_session() {
 #[test]
 fn with_no_name_and_no_session_the_send_names_no_one() {
     assert_eq!(implicit(env(&[])), None);
-    assert_eq!(implicit(env(&[("SSH_CONNECTION", "100.81.77.9 50022 100.84.217.73 22")])), None);
+    assert_eq!(implicit(env(&[("SSH_CONNECTION", "100.64.0.239 50022 100.64.0.242 22")])), None);
     assert_eq!(implicit(env(&[(FROM_ENV, "  ")])), None);
     assert_eq!(implicit(env(&[("CLAUDECODE", " ")])), None);
 }

@@ -526,19 +526,19 @@ mod tests {
         let interfaces = [
             ip("192.168.1.4"),
             ip("fd7a:115c:a1e0::12"),
-            ip("100.101.102.103"),
+            ip("100.64.0.201"),
             ip("10.0.0.2"),
-            ip("100.101.102.103"),
+            ip("100.64.0.201"),
             ip("fe80::1"),
         ];
-        assert_eq!(pick_tailnet(&interfaces), vec![ip("100.101.102.103"), ip("fd7a:115c:a1e0::12")]);
+        assert_eq!(pick_tailnet(&interfaces), vec![ip("100.64.0.201"), ip("fd7a:115c:a1e0::12")]);
         assert!(pick_tailnet(&[ip("192.168.1.4"), ip("127.0.0.1")]).is_empty());
     }
 
     #[test]
     fn the_mac_serves_only_the_tailnet_and_loopback_when_allowed() {
         assert!(peer_allowed(ip("100.64.0.1"), false));
-        assert!(peer_allowed(ip("::ffff:100.70.1.2"), false));
+        assert!(peer_allowed(ip("::ffff:100.64.0.232"), false));
         assert!(peer_allowed(ip("fd7a:115c:a1e0::5"), false));
         assert!(!peer_allowed(ip("192.168.1.4"), false));
         assert!(!peer_allowed(ip("127.0.0.1"), false));

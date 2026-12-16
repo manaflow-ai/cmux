@@ -603,7 +603,7 @@ class TailnetHostIpTests(unittest.TestCase):
         return str(cm.exception)
 
     def test_a_clock_failure_on_a_tailnet_host_ip_names_the_cause(self):
-        msg = self.clock_failure("100.101.102.103")
+        msg = self.clock_failure("100.64.0.201")
         self.assertIn("no clock replies", msg)
         self.assertIn("LAN address", msg)
 

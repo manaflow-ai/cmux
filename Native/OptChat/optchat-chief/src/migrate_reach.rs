@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 /// The fleet controller (the `cmux-ci` client's default).
-pub const FLEET_CONTROLLER: &str = "http://100.89.225.106:18765";
+pub const FLEET_CONTROLLER: &str = "http://100.64.0.246:18765";
 
 fn user_home() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(std::path::PathBuf::from)

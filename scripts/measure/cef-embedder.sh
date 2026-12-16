@@ -34,7 +34,7 @@ WORK="${TMPDIR:-${CI_JOB_DIR:-/tmp}}/cef-embedder"
 rm -rf "$WORK"; mkdir -p "$WORK/in" "$WORK/run"
 # The copies keep the dist's read-only bits otherwise, and the worker's step cleanup could not remove them.
 trap 'chmod -R u+w "$WORK" 2>/dev/null || true' EXIT
-CONTROLLER="${CMUX_CI_CONTROLLER:-http://100.89.225.106:18765}"
+CONTROLLER="${CMUX_CI_CONTROLLER:-http://100.64.0.246:18765}"
 hex="${SOURCES#sha256:}"
 if [[ -n "${CMUX_EMBEDDER_INPUT_DIR:-}" ]]; then
   cp "$CMUX_EMBEDDER_INPUT_DIR/$hex" "$WORK/in/sources.tar.gz" || die "no $SOURCES in $CMUX_EMBEDDER_INPUT_DIR"

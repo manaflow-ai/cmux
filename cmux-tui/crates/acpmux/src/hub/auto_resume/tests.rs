@@ -654,14 +654,8 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
 #[test]
 fn capacity_and_429_storms_stay_parked_with_empty_delays() {
     let cases = [
-        (
-            "Selected model is at capacity. Please try a different model.",
-            RetryReason::Capacity,
-        ),
-        (
-            "exceeded retry limit, last status: 429 Too Many Requests",
-            RetryReason::RateLimit,
-        ),
+        ("Selected model is at capacity. Please try a different model.", RetryReason::Capacity),
+        ("exceeded retry limit, last status: 429 Too Many Requests", RetryReason::RateLimit),
     ];
     for (error, reason) in cases {
         assert_eq!(
@@ -685,7 +679,7 @@ fn a_cut_compact_is_sent_again_as_itself() {
 }
 
 /// The SR2 pool's 503 as gcp-agent-lane-11 logged it on 2026-11-24.
-const POOL_503: &str = "API Error: 503 no non-exhausted claude accounts available; next account frees up in 4m (retry after 203s). This is a server-side issue, usually temporary \u{2014} try again in a moment. If it persists, check your inference gateway (sr2-gateway.tail137216.ts.net:4016).";
+const POOL_503: &str = "API Error: 503 no non-exhausted claude accounts available; next account frees up in 4m (retry after 203s). This is a server-side issue, usually temporary \u{2014} try again in a moment. If it persists, check your inference gateway (sr2-gateway.tail1234.ts.net:4016).";
 
 /// The gateway's `retry after Ss` is waited out, never less, and chats told the same deadline
 /// spread over up to a fifth more instead of all coming back the moment one account frees

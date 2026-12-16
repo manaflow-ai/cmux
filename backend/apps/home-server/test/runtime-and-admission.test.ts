@@ -66,11 +66,11 @@ describe("Tailscale admission", () => {
   it("parses WhoIs: a person, a tagged node", () => {
     expect(parseWhois(`Warning: version skew\n{"Node":{"Name":"bob-mac.tail0.ts.net.","Tags":[]},"UserProfile":{"LoginName":"Bob@Example.com","DisplayName":"Bob"}}`)).toEqual({ ok: true, login: "bob@example.com", display_name: "Bob", node: "bob-mac.tail0.ts.net" })
     expect(parseWhois(`{"Node":{"Name":"ci.tail0.ts.net.","Tags":["tag:ci"]},"UserProfile":{"LoginName":"tagged-devices"}}`)).toEqual({ ok: false, code: "tagged_node" })
-    expect(parseStatus(`{"Self":{"TailscaleIPs":["100.89.1.2"],"DNSName":"mini.tail0.ts.net.","UserID":7,"Tags":["tag:server"]},"User":{"7":{"LoginName":"a@b.c"}}}`)).toEqual({ addresses: ["100.89.1.2"], dns_name: "mini.tail0.ts.net", login: null, tagged: true })
+    expect(parseStatus(`{"Self":{"TailscaleIPs":["100.64.0.245"],"DNSName":"mini.tail0.ts.net.","UserID":7,"Tags":["tag:server"]},"User":{"7":{"LoginName":"a@b.c"}}}`)).toEqual({ addresses: ["100.64.0.245"], dns_name: "mini.tail0.ts.net", login: null, tagged: true })
   })
 
   it("tailnet ranges only", () => {
-    for (const a of ["100.64.0.1", "100.127.255.254", "fd7a:115c:a1e0::4b36:d670", "::ffff:100.100.1.1"]) expect(isTailnetAddress(a)).toBe(true)
+    for (const a of ["100.64.0.1", "100.127.255.254", "fd7a:115c:a1e0::4b36:d670", "::ffff:100.64.0.77"]) expect(isTailnetAddress(a)).toBe(true)
     for (const a of ["100.63.0.1", "100.128.0.1", "10.0.0.1", "192.168.1.2", "fe80::1", "8.8.8.8"]) expect(isTailnetAddress(a)).toBe(false)
   })
 

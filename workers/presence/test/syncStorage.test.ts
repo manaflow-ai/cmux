@@ -583,7 +583,7 @@ describe("deriveDeviceRecord edge cases", () => {
   });
 
   it("never projects private Iroh hints into the team device collection", () => {
-    const legacy = { kind: "tailscale", endpoint: { host: "100.64.1.2", port: 49152 } };
+    const legacy = { kind: "tailscale", endpoint: { host: "100.64.0.216", port: 49152 } };
     const rec = deriveDeviceRecord(
       "dev-A",
       [

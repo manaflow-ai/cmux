@@ -166,12 +166,12 @@ describe("parsePairedMacBackup", () => {
   });
 
   it("strips private Iroh hints from backup ingestion and keeps legacy routes", () => {
-    const legacy = record("x", "100.64.1.2", 49152).routes[0];
+    const legacy = record("x", "100.64.0.216", 49152).routes[0];
     const parsed = parsePairedMacBackup({
       ops: [{
         macDeviceID: "x",
         record: {
-          ...record("x", "100.64.1.2", 49152),
+          ...record("x", "100.64.0.216", 49152),
           routes: [
             legacy,
             {
@@ -385,9 +385,9 @@ describe("applyBackupOps", () => {
   it("sanitizes direct writes, deltas, and legacy stored backup responses", async () => {
     const storage = new FakeStorage();
     const unsafe = {
-      ...record("mac-a", "100.64.1.2", 49152),
+      ...record("mac-a", "100.64.0.216", 49152),
       routes: [
-        record("mac-a", "100.64.1.2", 49152).routes[0],
+        record("mac-a", "100.64.0.216", 49152).routes[0],
         {
           id: "iroh",
           kind: "iroh",

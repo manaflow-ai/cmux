@@ -29,7 +29,7 @@ struct HomeServerSettingTests {
         ("http://mini.tail1234.ts.net:7320", "http://mini.tail1234.ts.net:7320"),
         ("http://mini.tail1234.ts.net:7320/", "http://mini.tail1234.ts.net:7320"),
         ("HTTPS://Mini.Tail1234.ts.net", "https://mini.tail1234.ts.net"),
-        ("http://100.101.102.103:7320", "http://100.101.102.103:7320"),
+        ("http://100.64.0.201:7320", "http://100.64.0.201:7320"),
     ])
     func aSelfHostedServerIsItsOrigin(input: String, origin: String) throws {
         let expected = try #require(URL(string: origin))
@@ -70,7 +70,7 @@ struct HomeServerSettingTests {
         let row = try #require(SettingsSchema.descriptor(for: HomeServerSetting.configPath))
         #expect(row.accepts(.string("hosted")))
         #expect(row.accepts(selfHosted("http://mini.tail1234.ts.net:7320")))
-        #expect(row.accepts(selfHosted("https://100.101.102.103/")))
+        #expect(row.accepts(selfHosted("https://100.64.0.201/")))
         #expect(!row.accepts(.string("selfHosted")))
         #expect(!row.accepts(selfHosted("ftp://mini.tail1234.ts.net")))
         #expect(!row.accepts(selfHosted("http://mini.tail1234.ts.net/path")))

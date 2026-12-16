@@ -25,9 +25,9 @@ fn addr(s: &str) -> SocketAddr {
 /// The host's wired address and its tailnet address (UDP between the two
 /// Macs works on the LAN, not over the tailnet).
 const HOST_LAN: &str = "172.20.21.250:50100";
-const HOST_TAILNET: &str = "100.101.7.20:50100";
+const HOST_TAILNET: &str = "100.64.0.203:50100";
 const VIEWER_LAN: &str = "172.20.21.17:61200";
-const VIEWER_TAILNET: &str = "100.101.7.17:61200";
+const VIEWER_TAILNET: &str = "100.64.0.202:61200";
 
 /// Only the LAN delivers. Returns the route the receiver sees the packet on.
 fn deliver(to: Route) -> Option<Route> {

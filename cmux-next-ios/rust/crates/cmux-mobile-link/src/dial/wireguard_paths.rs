@@ -508,7 +508,7 @@ mod tests {
     fn lan_table() -> Vec<LocalNetwork> {
         vec![
             LocalNetwork { interface: "en0".into(), address: "192.168.1.20".parse().unwrap(), prefix: 24 },
-            LocalNetwork { interface: "utun4".into(), address: "100.70.1.2".parse().unwrap(), prefix: 32 },
+            LocalNetwork { interface: "utun4".into(), address: "100.64.0.232".parse().unwrap(), prefix: 32 },
         ]
     }
 
@@ -525,7 +525,7 @@ mod tests {
     fn the_lan_address_wins_over_the_tailnet_and_the_relay() {
         let mut paths = paths_on(lan_table());
         let lan = udp("192.168.1.30:4100");
-        let tailnet = udp("100.80.2.3:4100");
+        let tailnet = udp("100.64.0.238:4100");
         let relay = turn("203.0.113.9:4100");
         paths.sync(&[
             Wanted { route: tailnet, relayed: false },
@@ -580,7 +580,7 @@ mod tests {
         let ms = std::time::Duration::from_millis;
         let mut paths = paths_on(lan_table());
         let lan = udp("192.168.1.30:4100");
-        let tailnet = udp("100.80.2.3:4100");
+        let tailnet = udp("100.64.0.238:4100");
         let relay = turn("203.0.113.9:4100");
         paths.sync(&[
             Wanted { route: lan, relayed: false },
@@ -621,7 +621,7 @@ mod tests {
         let ms = std::time::Duration::from_millis;
         let mut paths = paths_on(lan_table());
         let lan = udp("192.168.1.30:4100");
-        let tailnet = udp("100.80.2.3:4100");
+        let tailnet = udp("100.64.0.238:4100");
         let relay = turn("203.0.113.9:4100");
         paths.sync(&[
             Wanted { route: lan, relayed: false },

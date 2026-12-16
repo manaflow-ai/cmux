@@ -208,7 +208,7 @@ describe("parseHeartbeat routes", () => {
     const legacy = {
       id: "legacy",
       kind: "tailscale",
-      endpoint: { type: "host_port", host: "100.64.1.2", port: 49152 },
+      endpoint: { type: "host_port", host: "100.64.0.216", port: 49152 },
     };
     const result = parseHeartbeat(body([
       legacy,
@@ -219,7 +219,7 @@ describe("parseHeartbeat routes", () => {
         endpoint: {
           type: "peer",
           id: IROH_ENDPOINT_ID,
-          direct_addrs: ["192.168.1.20:49152", "100.64.1.2:49152"],
+          direct_addrs: ["192.168.1.20:49152", "100.64.0.216:49152"],
           relay_hint: "legacy-private-relay-hint",
           relay_url: APPROVED_IROH_RELAY,
         },

@@ -70,7 +70,7 @@ fn names_are_checked_after_resolution_and_metadata_names_before_it() {
         ("meta.test", &["169.254.169.254"]),
         ("ula.test", &["fd00:ec2::254"]),
         ("mixed.test", &["93.184.216.34", "192.168.0.10"]),
-        ("mapped.test", &["::ffff:100.64.1.1"]),
+        ("mapped.test", &["::ffff:100.64.0.215"]),
         ("loop.test", &["127.0.0.1"]),
     ]);
     let rule = EgressRule::new(

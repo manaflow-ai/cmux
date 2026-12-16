@@ -30,7 +30,7 @@ from pathlib import Path
 from benchlib.bench import Bench, BenchError, Context
 
 HARNESS = "scripts/measure/chief-latency.sh"
-SR2 = "http://100.120.48.119:4016"
+SR2 = "http://100.64.0.208:4016"
 PASS_THROUGH = ("before", "after", "base_url", "rounds", "harness", "model", "effort", "only", "claude")
 MARK = "CHIEF-LAT-SUMMARY "
 # (row, summary key, statistic, unit)

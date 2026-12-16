@@ -2212,7 +2212,7 @@ fn byo_endpoint_private_http_stays_local() {
         "http://10.0.0.3/v1",
         "http://172.27.0.2/v1",
         "http://192.168.1.50/v1",
-        "http://100.64.8.9/v1",
+        "http://100.64.0.221/v1",
         "http://computer.local/v1",
     ] {
         assert!(check_base_url(url).is_ok(), "{url}");

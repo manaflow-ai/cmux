@@ -17,7 +17,7 @@ describe("URL parsing", () => {
 
 describe("private targets", () => {
   test("loopback, private, link-local, shared and unspecified IPv4 in every literal form", () => {
-    for (const h of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "100.100.1.1", "0.0.0.0", "2130706433", "0x7f.1", "0177.0.0.1", "127.1", "224.0.0.1"]) expect(`${h}:${isPrivateHost(h)}`).toBe(`${h}:true`)
+    for (const h of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "100.64.0.77", "0.0.0.0", "2130706433", "0x7f.1", "0177.0.0.1", "127.1", "224.0.0.1"]) expect(`${h}:${isPrivateHost(h)}`).toBe(`${h}:true`)
     for (const h of ["8.8.8.8", "172.32.0.1", "100.128.0.1", "1.1.1.1", "93.184.216.34"]) expect(`${h}:${isPrivateHost(h)}`).toBe(`${h}:false`)
   })
 

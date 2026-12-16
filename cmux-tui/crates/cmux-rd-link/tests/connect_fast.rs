@@ -23,10 +23,10 @@ fn addr(s: &str) -> SocketAddr {
 }
 
 const HOST_LAN: &str = "172.20.21.250:50100";
-const HOST_TAILNET: &str = "100.127.99.33:50100";
+const HOST_TAILNET: &str = "100.64.0.214:50100";
 const HOST_WAN: &str = "203.0.113.7:51000";
 const VIEWER_LAN: &str = "172.20.21.17:61200";
-const VIEWER_TAILNET: &str = "100.101.7.17:61200";
+const VIEWER_TAILNET: &str = "100.64.0.202:61200";
 const VIEWER_WAN: &str = "198.51.100.9:62000";
 
 /// One leg: where the viewer sends, where the host sees it from, its one-way delay.

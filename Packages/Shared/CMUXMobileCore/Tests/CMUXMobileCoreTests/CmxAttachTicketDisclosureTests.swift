@@ -12,7 +12,7 @@ import Testing
     )
     let expiredHint = try CmxIrohPathHint(
         kind: .directAddress,
-        value: "100.64.1.2:49152",
+        value: "100.64.0.216:49152",
         source: .tailscale,
         privacyScope: .privateNetwork,
         observedAt: now.addingTimeInterval(-120),

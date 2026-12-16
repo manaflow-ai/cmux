@@ -92,7 +92,7 @@ fresh_keychain() {
 # store_fetch HEX FILE: the fleet artifact store's object sha256:HEX into FILE, through the controller's signed URL
 # (never printed), else its own GET; FILE must hash to HEX.
 store_fetch() {
-  local hex="$1" file="$2" controller="${CMUX_CI_CONTROLLER:-http://100.89.225.106:18765}" signed fetched=0
+  local hex="$1" file="$2" controller="${CMUX_CI_CONTROLLER:-http://100.64.0.246:18765}" signed fetched=0
   signed="$(curl --fail --silent --connect-timeout 5 --max-time 30 -A cmux-launch-premain/1 \
     "${controller%/}/v1/artifacts/sha256:$hex/url" 2>/dev/null |
     /usr/bin/python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("url", ""))' 2>/dev/null || true)"

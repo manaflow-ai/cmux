@@ -69,9 +69,9 @@ describe("tasks", () => {
   });
 
   test("the Chief message carries the title line, the ask, the quote and the room", () => {
-    const text = chiefMessage({ ...ask(), id: 1, state: "proposed", at: 0 }, "https://mac.ts.net:4789/");
+    const text = chiefMessage({ ...ask(), id: 1, state: "proposed", at: 0 }, "https://mac.tail1234.ts.net:4789/");
     expect(text.split("\n")[0]).toBe("Fix login page");
     expect(text).toContain("Their words: \"Chief, fix the login page redirect loop\"");
-    expect(text).toContain("Room: https://mac.ts.net:4789/");
+    expect(text).toContain("Room: https://mac.tail1234.ts.net:4789/");
   });
 });

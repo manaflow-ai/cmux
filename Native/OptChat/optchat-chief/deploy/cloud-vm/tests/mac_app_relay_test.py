@@ -64,7 +64,7 @@ class RelayTest(unittest.TestCase):
         with open(self.mac, "w") as f:
             f.write('#!/bin/bash\nwhile [ "$1" != "--" ]; do shift; done; shift\n'
                     '[ -f "$(dirname "$0")/asleep" ] && { echo "mac: cannot reach the Mac gate at '
-                    'http://100.82.214.112:7420: timed out (is the laptop awake?)" >&2; exit 125; }\n'
+                    'http://100.64.0.241:7420: timed out (is the laptop awake?)" >&2; exit 125; }\n'
                     'exec bash -c "$1"\n')
         os.chmod(self.mac, stat.S_IRWXU)
 

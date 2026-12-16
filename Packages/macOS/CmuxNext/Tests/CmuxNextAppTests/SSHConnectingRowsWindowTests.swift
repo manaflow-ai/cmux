@@ -34,7 +34,7 @@ import Testing
     }
 
     @Test func aNewWindowListsNoReconnectingMachine() throws {
-        let tailnet = try Self.connectingSession("100.127.99.33")
+        let tailnet = try Self.connectingSession("100.64.0.214")
         let devbox = try Self.connectingSession("cmux-austin-devbox")
         let machines = Self.machines([tailnet, devbox])
         let open = ["window-1", "window-2"]
@@ -69,7 +69,7 @@ import Testing
     /// A saved machine cmux reconnects on its own (at launch, after a wake or a network change) lists no
     /// "Connecting to <host>…" row in any window: only a connect a person asked for does.
     @Test func aReconnectCmuxStartsOnItsOwnListsNoRow() throws {
-        let host = try SSHHost(destination: SSHDestination(parsing: "100.127.99.33"), session: RemoteSessionName.defaultName)
+        let host = try SSHHost(destination: SSHDestination(parsing: "100.64.0.214"), session: RemoteSessionName.defaultName)
         let saved = SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"),
                                       paths: SSHPaths(root: URL(fileURLWithPath: "/private/tmp/ssh-connecting-rows-tests")),
                                       environment: { [:] }, mainWork: MainWorkScheduler(budget: MainFrameBudget()))

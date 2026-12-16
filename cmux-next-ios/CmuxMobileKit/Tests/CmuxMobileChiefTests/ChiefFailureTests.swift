@@ -20,7 +20,7 @@ struct ImmediateClock: Clock {
 
 /// The text the user's phone showed at 14:31 on 2026-10-14 (the brain's
 /// note around Claude Code's error, with the gateway's address).
-let gatewayOutage = "(turn failed on claude: API Error: 503 no non-exhausted claude accounts available, next account frees up in 50m (retry after 2945s). This is a server-side issue, usually temporary. Try again in a moment. If it persists, check your inference gateway (100.89.225.106:31415).)"
+let gatewayOutage = "(turn failed on claude: API Error: 503 no non-exhausted claude accounts available, next account frees up in 50m (retry after 2945s). This is a server-side issue, usually temporary. Try again in a moment. If it persists, check your inference gateway (100.64.0.246:31415).)"
 
 @Suite struct ChiefTurnFailureTests {
     @Test func gatewayErrorReadsPlainWithNoAddress() throws {
@@ -28,7 +28,7 @@ let gatewayOutage = "(turn failed on claude: API Error: 503 no non-exhausted cla
         #expect(failure.kind == .modelBusy)
         #expect(failure.reply.isEmpty)
         #expect(failure.detail.hasPrefix("API Error: 503"))
-        #expect(failure.detail.contains("100.89.225.106:31415"))
+        #expect(failure.detail.contains("100.64.0.246:31415"))
         for shown in [failure.displayText, failure.toastTitle, failure.modelStatus ?? ""] {
             #expect(!shown.contains("100.89"))
             #expect(!shown.contains("31415"))
@@ -39,7 +39,7 @@ let gatewayOutage = "(turn failed on claude: API Error: 503 no non-exhausted cla
 
     @Test func kindsOfModelErrors() {
         let cases: [(String, ChiefTurnFailure.Kind)] = [
-            ("API Error: 502 Bad Gateway. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (cmux-lawrences-mac-mini.tail137216.ts.net:31415).", .modelUnreachable),
+            ("API Error: 502 Bad Gateway. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (cmux-lawrences-mac-mini.tail1234.ts.net:31415).", .modelUnreachable),
             ("API Error: Connection error. (ECONNREFUSED 127.0.0.1:1)", .modelUnreachable),
             ("fetch failed", .modelUnreachable),
             ("Repeated 529 Overloaded errors. The API is at capacity — this is usually temporary. Try again in a moment.", .modelBusy),

@@ -10,7 +10,7 @@ use serde_json::json;
 
 /// The team hosts this product must never name on its own (the Native
 /// harness-gate team-subrouter route).
-const TEAM_HOSTS: [&str; 3] = ["cmux-lawrences-mac-mini", "tail137216", "100.89.225.106"];
+const TEAM_HOSTS: [&str; 3] = ["cmux-lawrences-mac-mini", "tail1234", "100.64.0.246"];
 
 fn daemon_with_hermes() -> serde_json::Value {
     json!({

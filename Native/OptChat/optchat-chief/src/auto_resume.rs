@@ -522,7 +522,7 @@ mod tests {
         assert!(matches!(classify(r, false), StopKind::Network(_)));
         let r = "(turn failed: fetch failed)";
         assert!(matches!(classify(r, false), StopKind::Network(_)));
-        let r = "(failed: error sending request for url (http://100.89.225.106:31415/v1/messages))";
+        let r = "(failed: error sending request for url (http://100.64.0.246:31415/v1/messages))";
         assert!(matches!(classify(r, false), StopKind::Network(_)));
     }
 
@@ -668,8 +668,8 @@ mod tests {
     #[test]
     fn probe_endpoints_come_from_the_base_url() {
         assert_eq!(
-            endpoint_of("http://100.89.225.106:31415").as_deref(),
-            Some("100.89.225.106:31415")
+            endpoint_of("http://100.64.0.246:31415").as_deref(),
+            Some("100.64.0.246:31415")
         );
         assert_eq!(
             endpoint_of("https://api.anthropic.com/v1").as_deref(),

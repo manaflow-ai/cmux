@@ -103,7 +103,7 @@ fn the_record_lists_joined_vms_for_rm() {
     let env = move |name: &str| (name == "XDG_STATE_HOME").then(|| path.clone());
     assert!(!joined_here(&env, "vm_1"));
     let mut record = read_record(&env);
-    record.insert("vm_1".to_owned(), "box.ts.net".to_owned());
+    record.insert("vm_1".to_owned(), "box.tail1234.ts.net".to_owned());
     write_record(&env, &record);
     assert!(joined_here(&env, "vm_1"));
 }
@@ -119,7 +119,7 @@ fn a_joined_vm_is_not_copied_until_it_leaves() {
     assert_eq!(cloned_vm(&words("fork --help")), None);
     assert!(refuse_clone_of_joined("vm_1", &env).is_none());
     let mut record = read_record(&env);
-    record.insert("vm_1".to_owned(), "box.ts.net".to_owned());
+    record.insert("vm_1".to_owned(), "box.tail1234.ts.net".to_owned());
     write_record(&env, &record);
     let refusal = refuse_clone_of_joined("vm_1", &env).unwrap();
     assert!(refusal.contains("cmux vm tailnet leave vm_1"), "{refusal}");

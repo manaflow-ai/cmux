@@ -3012,7 +3012,7 @@ def controller_url():
                 return url.rstrip("/")
         except (OSError, ValueError):
             pass
-    return "http://100.89.225.106:18765"
+    return "http://100.64.0.246:18765"
 
 
 # The controller's public idle-host feed (cmuxterm-hq#19352: GET /perf-cron/hosts.json, beside results.json):

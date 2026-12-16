@@ -87,7 +87,7 @@ fn connect_waits_on_neither_stun_nor_a_dead_candidate() {
     let t0 = Instant::now();
     viewer.add_remote_candidate(Candidate {
         kind: CandidateKind::Host,
-        addr: "100.127.99.33:50100".parse().unwrap(),
+        addr: "100.64.0.214:50100".parse().unwrap(),
     });
     viewer.add_remote_candidate(Candidate { kind: CandidateKind::Host, addr: host.local_addr() });
     let established =

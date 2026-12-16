@@ -46,8 +46,8 @@ fn person(login: &str) -> anyhow::Result<Identity> {
     })
 }
 
-const SELF: &str = "100.70.1.1";
-const PEER: &str = "100.80.2.2";
+const SELF: &str = "100.64.0.231";
+const PEER: &str = "100.64.0.237";
 
 fn decide_for(config: &Config, peer: &str, identity: anyhow::Result<Identity>) -> Decision {
     decide(config, &[ip(SELF)], ip(peer), identity)

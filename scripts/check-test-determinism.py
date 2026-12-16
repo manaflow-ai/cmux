@@ -8353,7 +8353,7 @@ def _self_test() -> int:
         # CGNAT (Tailscale) host inside a real URL is private, not live network.
         (
             "web/tests/n14.ts",
-            "await fetch('http://100.64.1.2:51001/status')\n",
+            "await fetch('http://100.64.0.216:51001/status')\n",
         ),
         # Arrow function and a count assertion sharing a *_ms property name.
         (

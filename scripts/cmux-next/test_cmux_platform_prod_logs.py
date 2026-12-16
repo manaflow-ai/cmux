@@ -885,12 +885,12 @@ class ProjectionTests(unittest.TestCase):
         # Production 2026-11-26 21:50Z, 22:15Z and 23:48Z: three cloud-chat auth.signed_out guests stayed unresolved
         # after every kick; cmux-platform#2293 logs their DNS facts as `guest`, raw text a tenant's lookups can be in.
         guest = {
-            "hosts": "100.64.1.7 coderouter.cmux.internal|",
-            "confd": "/run/systemd/resolved.conf.d/61-freestyle-tls.conf:[Resolve]|DNS=100.64.1.1|"
+            "hosts": "100.64.0.219 coderouter.cmux.internal|",
+            "confd": "/run/systemd/resolved.conf.d/61-freestyle-tls.conf:[Resolve]|DNS=100.64.0.215|"
                      "Domains=~cmux.internal|/etc/systemd/resolved.conf.d/cmux scope.conf:x|",
-            "status": "Global|resolv.conf mode: stub|Link 2 (eth0)|Current DNS Server: 100.64.1.1|"
-                      "DNS Servers: 100.64.1.1 1.1.1.1|DNS Domain: ~cmux.internal|",
-            "journal": "Using degraded feature set UDP instead of EDNS0 for DNS server 100.64.1.1.|"
+            "status": "Global|resolv.conf mode: stub|Link 2 (eth0)|Current DNS Server: 100.64.0.215|"
+                      "DNS Servers: 100.64.0.215 1.1.1.1|DNS Domain: ~cmux.internal|",
+            "journal": "Using degraded feature set UDP instead of EDNS0 for DNS server 100.64.0.215.|"
                        "Timeout while resolving secret-tenant.example.com|Started Network Name Resolution.|",
         }
         row = logs.line(event({"msg": "cloud.machine.edge_dns", "team": TEAM, "machine": VM, "why": "claim",
@@ -902,7 +902,7 @@ class ProjectionTests(unittest.TestCase):
             "journal": {"lines": 3, "timed_out": 1, "degraded": 1, "started": 1},
         })
         text = json.dumps(row)
-        for leak in ("secret-tenant", "100.64.1.7", "1.1.1.1", "cmux scope"):
+        for leak in ("secret-tenant", "100.64.0.219", "1.1.1.1", "cmux scope"):
             self.assertNotIn(leak, text)
         kicked = logs.line(event({"msg": "cloud.machine.edge_dns", "machine": VM, "outcome": "kicked", "guest": guest}))
         self.assertNotIn("guest", kicked["log"])
