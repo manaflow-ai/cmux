@@ -114,6 +114,13 @@ fn sign_in_on_file(home: &Path) {
     std::fs::write(&muse, r#"{"providers": {"meta": {"kind": "oauth"}}}"#).unwrap();
     std::fs::create_dir_all(home.join(".dsh")).unwrap();
     std::fs::write(home.join(".dsh/.env"), "DEEPSEEK_API_KEY=k\n").unwrap();
+    // Pi and Grok sign-ins as `file_auth` reads them (cmux#84734).
+    std::fs::create_dir_all(home.join(".pi/agent")).unwrap();
+    std::fs::write(home.join(".pi/agent/auth.json"), r#"{"anthropic":{"type":"api_key"}}"#)
+        .unwrap();
+    std::fs::create_dir_all(home.join(".grok")).unwrap();
+    std::fs::write(home.join(".grok/auth.json"), r#"{"access_token":"x","refresh_token":"y"}"#)
+        .unwrap();
 }
 
 #[test]
@@ -181,6 +188,23 @@ fn picker_load_state_contract() {
             Failed("unexpected status 401 Unauthorized: invalid token"),
             LogIn,
         ),
+        // No provider on file: a sign-in before the probe, whatever it answers (cmux#84734).
+        (
+            "pi signed out lists a model",
+            "pi",
+            "/opt/bin/pi",
+            &none,
+            Answer(listing(&[("anthropic/claude", "Claude")])),
+            LogIn,
+        ),
+        (
+            "grok signed out lists a model",
+            "grok",
+            "/opt/bin/grok",
+            &none,
+            Answer(listing(&[("grok-4", "Grok 4")])),
+            LogIn,
+        ),
         // Signed in: its models.
         ("muse signed in", "muse", "/opt/bin/muse", &on_file, Answer(muse), Models),
         (
@@ -240,7 +264,7 @@ fn picker_load_state_contract() {
             "malformed answer",
             "pi",
             "/opt/bin/pi",
-            &none,
+            &on_file,
             Answer(json!({"sessionId": "s1", "configOptions": "nope"})),
             NoModels,
         ),
@@ -252,12 +276,12 @@ fn picker_load_state_contract() {
             Answer(json!({"sessionId": "s1", "configOptions": [{"id": "model"}]})),
             NoModels,
         ),
-        // Timeout and offline: a retry, never Log In, whatever sign-in words ride along.
+        // Timeout and offline, signed in: a retry, never Log In, whatever sign-in words ride along.
         (
             "timeout",
             "pi",
             "/opt/bin/pi",
-            &none,
+            &on_file,
             Failed("the model probe timed out after 60 s"),
             Retry,
         ),
@@ -265,7 +289,7 @@ fn picker_load_state_contract() {
             "offline",
             "pi",
             "/opt/bin/pi",
-            &none,
+            &on_file,
             Failed("fetch failed: connect ECONNREFUSED 10.0.0.1:443"),
             Retry,
         ),
@@ -273,7 +297,7 @@ fn picker_load_state_contract() {
             "offline with auth words",
             "grok",
             "/opt/bin/grok",
-            &none,
+            &on_file,
             Failed("HTTP 503: authentication_failed: stream disconnected"),
             Retry,
         ),
