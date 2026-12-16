@@ -535,6 +535,10 @@ path = "tests/test_nightly_sign_shadow_workflow.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_signed_checkpoint.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_signed_unnotarized_artifact.py"
 lane = "linux-guard"
 
@@ -565,6 +569,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_nightly_standalone_signer_builds_app.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_state_machine.py"
 lane = "linux-guard"
 
 [[test]]
@@ -627,6 +635,10 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Runs the war
 path = "tests/test_nightly_warm_checkout_submodules_from_mirror.py"
 lane = "manual"
 reason = "Runs the warm nightly-next builder's checkout step from nightly.yml beside temp fleet git mirrors of cmux and its submodules, behind a proxy that refuses github.com, and needs every submodule a verified mirror holds read from it (run 45782377330 timed out reading them from github.com); run python3 tests/test_nightly_warm_checkout_submodules_from_mirror.py yourself after changing that step (about 3 s, git only, no Mac)."
+
+[[test]]
+path = "tests/test_nightly_web_bundles_r2_fastpath.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_web_node_restore.py"
