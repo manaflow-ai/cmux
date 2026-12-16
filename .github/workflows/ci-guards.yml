@@ -2455,6 +2455,7 @@ jobs:
       - name: Validate the workflow guards no step ran
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
+          python3 tests/test_nightly_deltas_variant_from_feed.py
           python3 tests/test_accounts_nightly_workflow.py
           python3 tests/test_app_token_admin_mints.py
           python3 tests/test_base_coalesce_failed_lookup.py
@@ -2625,6 +2626,7 @@ jobs:
           python3 tests/test_nightly_sealed_checkpoint_rerun.py || status=1
           python3 tests/test_nightly_signed_checkpoint.py || status=1
           python3 tests/test_release_signed_checkpoint.py || status=1
+          python3 tests/test_release_presign_checkpoint.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
           python3 tests/test_rc_intel_dry_run_touches_no_channel.py || status=1
@@ -3098,6 +3100,7 @@ jobs:
         run: |
           python3 tests/test_compose_stable_appcast.py
           python3 -IB tests/test_ci_public_release_preparation.py
+          python3 -IB tests/test_public_release_state_machine.py
 
       - name: Validate Homebrew cask macOS dependency syntax
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
@@ -3114,6 +3117,10 @@ jobs:
       - name: Validate unit-test SwiftPM retry guard
         if: ${{ !cancelled() && matrix.group == 'app-host-execution' }}
         run: ./tests/test_ci_unit_test_spm_retry.sh
+
+      - name: Validate release bundle permissions preflight
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 -IB tests/test_release_bundle_permissions_preflight.py
 
       - name: Validate checkout failure network diagnostics
         if: ${{ !cancelled() && matrix.group == 'ci' }}
