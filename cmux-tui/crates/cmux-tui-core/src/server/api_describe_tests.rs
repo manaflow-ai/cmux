@@ -56,7 +56,8 @@ fn resource_description_has_metadata_and_error_schemas() {
     assert_eq!(reply["input"]["properties"]["fields"]["additionalProperties"], false);
 
     let errors = reply["errors"].as_array().unwrap();
-    let error_codes: BTreeSet<_> = errors.iter().filter_map(|error| error["code"].as_str()).collect();
+    let error_codes: BTreeSet<_> =
+        errors.iter().filter_map(|error| error["code"].as_str()).collect();
     assert!(error_codes.contains("operation.failed"));
     assert!(error_codes.contains("selector.not_found"));
     for error in errors {

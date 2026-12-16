@@ -27,11 +27,7 @@ fn string_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 fn array_field(value: &Value, key: &str) -> Vec<Value> {
-    value
-        .get(key)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
+    value.get(key).and_then(Value::as_array).cloned().unwrap_or_default()
 }
 
 fn empty_object() -> &'static Map<String, Value> {
@@ -181,7 +177,12 @@ impl<'a> SdkConverter<'a> {
                 let variants = spec
                     .get("variants")
                     .and_then(Value::as_object)
-                    .map(|variants| variants.values().map(|variant| self.type_schema(variant)).collect::<Vec<_>>())
+                    .map(|variants| {
+                        variants
+                            .values()
+                            .map(|variant| self.type_schema(variant))
+                            .collect::<Vec<_>>()
+                    })
                     .unwrap_or_default();
                 json!({"oneOf": variants, "discriminator": {"propertyName": field(spec, "tag")}})
             }
@@ -189,7 +190,9 @@ impl<'a> SdkConverter<'a> {
                 let variants = spec
                     .get("variants")
                     .and_then(Value::as_array)
-                    .map(|variants| variants.iter().map(|variant| self.type_schema(variant)).collect::<Vec<_>>())
+                    .map(|variants| {
+                        variants.iter().map(|variant| self.type_schema(variant)).collect::<Vec<_>>()
+                    })
                     .unwrap_or_default();
                 json!({"oneOf": variants})
             }
@@ -259,8 +262,14 @@ struct ResourceConverter<'a> {
 impl<'a> ResourceConverter<'a> {
     fn new(catalog: &'a Value) -> Self {
         Self {
-            types: catalog.get("types").and_then(Value::as_object).unwrap_or_else(|| empty_object()),
-            generics: catalog.get("generics").and_then(Value::as_object).unwrap_or_else(|| empty_object()),
+            types: catalog
+                .get("types")
+                .and_then(Value::as_object)
+                .unwrap_or_else(|| empty_object()),
+            generics: catalog
+                .get("generics")
+                .and_then(Value::as_object)
+                .unwrap_or_else(|| empty_object()),
             definitions: BTreeMap::new(),
             visiting: BTreeSet::new(),
             parameters: BTreeMap::new(),
@@ -291,13 +300,16 @@ impl<'a> ResourceConverter<'a> {
         let mut result = match kind {
             "apply" => {
                 let name = string_field(spec, "name").unwrap_or_default();
-                let Some(generic) = self.generics.get(name).cloned() else { return json!({}); };
+                let Some(generic) = self.generics.get(name).cloned() else {
+                    return json!({});
+                };
                 let names = generic
                     .get("parameters")
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                let args = spec.get("arguments").and_then(Value::as_array).cloned().unwrap_or_default();
+                let args =
+                    spec.get("arguments").and_then(Value::as_array).cloned().unwrap_or_default();
                 let saved = self.parameters.clone();
                 self.parameters.clear();
                 for (parameter, argument) in names.iter().zip(args.iter()) {
@@ -327,10 +339,16 @@ impl<'a> ResourceConverter<'a> {
                 let mut value = match name {
                     "boolean" => json!({"type": "boolean"}),
                     "string" | "bytes" | "json" => {
-                        if name == "json" { json!({}) } else { json!({"type": "string"}) }
+                        if name == "json" {
+                            json!({})
+                        } else {
+                            json!({"type": "string"})
+                        }
                     }
                     "float" | "number" | "decimal" => json!({"type": "number"}),
-                    name if name.starts_with('u') || name.starts_with('i') => json!({"type": "integer"}),
+                    name if name.starts_with('u') || name.starts_with('i') => {
+                        json!({"type": "integer"})
+                    }
                     _ => json!({}),
                 };
                 add_bounds(&mut value, spec);
@@ -338,7 +356,8 @@ impl<'a> ResourceConverter<'a> {
             }
             "ref" => self.reference(string_field(spec, "name").unwrap_or_default()),
             "resource_id" | "selector" => {
-                let key = if kind == "resource_id" { "x-cmux-resource-id" } else { "x-cmux-selector" };
+                let key =
+                    if kind == "resource_id" { "x-cmux-resource-id" } else { "x-cmux-selector" };
                 let mut value = Map::new();
                 value.insert("type".into(), json!("string"));
                 value.insert(key.into(), field(spec, "resource"));
@@ -348,7 +367,9 @@ impl<'a> ResourceConverter<'a> {
                 let variants = spec
                     .get("variants")
                     .and_then(Value::as_array)
-                    .map(|variants| variants.iter().map(|variant| self.type_schema(variant)).collect::<Vec<_>>())
+                    .map(|variants| {
+                        variants.iter().map(|variant| self.type_schema(variant)).collect::<Vec<_>>()
+                    })
                     .unwrap_or_default();
                 let mut value = json!({"oneOf": variants});
                 if let Some(discriminator) = spec.get("discriminator") {
@@ -392,8 +413,10 @@ impl<'a> ResourceConverter<'a> {
     }
 
     fn operation_input(&mut self, operation: &Value, key: &str) -> Value {
-        let selectors = operation.get("params").and_then(|p| p.get("selectors")).and_then(Value::as_object);
-        let fields = operation.get("params").and_then(|p| p.get("fields")).and_then(Value::as_object);
+        let selectors =
+            operation.get("params").and_then(|p| p.get("selectors")).and_then(Value::as_object);
+        let fields =
+            operation.get("params").and_then(|p| p.get("fields")).and_then(Value::as_object);
         let mut properties = Map::new();
         let mut selector_properties = Map::new();
         let mut selector_required = Vec::new();
@@ -406,7 +429,9 @@ impl<'a> ResourceConverter<'a> {
             }
         }
         let mut selector_schema = json!({"type":"object", "properties":Value::Object(selector_properties), "additionalProperties":false});
-        if !selector_required.is_empty() { selector_schema["required"] = Value::Array(selector_required); }
+        if !selector_required.is_empty() {
+            selector_schema["required"] = Value::Array(selector_required);
+        }
         properties.insert("selectors".into(), selector_schema);
         let mut field_properties = Map::new();
         let mut field_required = Vec::new();
@@ -415,11 +440,15 @@ impl<'a> ResourceConverter<'a> {
                 let mut schema = self.type_schema(field_spec.get("type").unwrap_or(&Value::Null));
                 schema = with_metadata(schema, field_spec);
                 field_properties.insert(name.clone(), schema);
-                if field_spec.get("required").and_then(Value::as_bool) == Some(true) { field_required.push(json!(name)); }
+                if field_spec.get("required").and_then(Value::as_bool) == Some(true) {
+                    field_required.push(json!(name));
+                }
             }
         }
         let mut field_schema = json!({"type":"object", "properties":Value::Object(field_properties), "additionalProperties":operation.get("params").and_then(|p| p.get("extra")).and_then(Value::as_bool).unwrap_or(false)});
-        if !field_required.is_empty() { field_schema["required"] = Value::Array(field_required); }
+        if !field_required.is_empty() {
+            field_schema["required"] = Value::Array(field_required);
+        }
         properties.insert("fields".into(), field_schema);
         let result = json!({"type":"object", "properties":Value::Object(properties), "required":["selectors","fields"], "additionalProperties":false, "$id":format!("cmux://resource/{key}/input")});
         document(result, &self.definitions)
@@ -427,7 +456,9 @@ impl<'a> ResourceConverter<'a> {
 
     fn type_document(&mut self, spec: &Value, key: &str, open: bool) -> Value {
         let mut result = self.type_schema(spec);
-        if open { result = open_schema(result); }
+        if open {
+            result = open_schema(result);
+        }
         result["$id"] = json!(format!("cmux://resource/{key}"));
         document(result, &self.definitions)
     }
@@ -435,14 +466,19 @@ impl<'a> ResourceConverter<'a> {
 
 fn mux_events_schema(converter: &mut SdkConverter<'_>, stream: &Value) -> Value {
     let schema = sdk_schema();
-    let event_names = stream.get("event_names").and_then(Value::as_array).cloned().unwrap_or_default();
+    let event_names =
+        stream.get("event_names").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut variants = Vec::new();
     for name in event_names.iter().filter_map(Value::as_str) {
         if let Some(event) = schema.get("events").and_then(|events| events.get(name)) {
             variants.push(converter.type_schema(event.get("payload").unwrap_or(&Value::Null)));
         }
     }
-    let item = open_schema(if variants.len() == 1 { variants.into_iter().next().unwrap_or_else(|| json!({})) } else { json!({"oneOf": variants}) });
+    let item = open_schema(if variants.len() == 1 {
+        variants.into_iter().next().unwrap_or_else(|| json!({}))
+    } else {
+        json!({"oneOf": variants})
+    });
     json!({"kind": field(stream, "kind"), "item": item.clone(), "stream_item": item, "x-cmux-open": true, "event_names": event_names, "mode_field": field(stream, "mode_field"), "ordering": field(stream, "ordering")})
 }
 
@@ -451,9 +487,13 @@ fn mux_description(method: &str, command: &Value, schema: &Value) -> Value {
     let input = converter.command_schema(command, method);
     let output_spec = command.get("result").unwrap_or(&Value::Null).clone();
     let output = converter.type_document(&output_spec, &format!("{method}/output"), true);
-    let stream = command.get("stream").and_then(|stream| if stream.is_null() { None } else { Some(stream) }).map(|stream| mux_events_schema(&mut converter, stream));
+    let stream = command
+        .get("stream")
+        .and_then(|stream| if stream.is_null() { None } else { Some(stream) })
+        .map(|stream| mux_events_schema(&mut converter, stream));
     let definitions = converter.definitions.clone();
-    let stream_item = stream.as_ref().and_then(|stream| stream.get("item")).cloned().unwrap_or(Value::Null);
+    let stream_item =
+        stream.as_ref().and_then(|stream| stream.get("item")).cloned().unwrap_or(Value::Null);
     json!({
         "contract": API_ENVELOPE,
         "envelope": API_ENVELOPE,
@@ -476,18 +516,34 @@ fn mux_description(method: &str, command: &Value, schema: &Value) -> Value {
     })
 }
 
-fn resource_errors(converter: &mut ResourceConverter<'_>, catalog: &Value, names: &[Value]) -> Vec<Value> {
+fn resource_errors(
+    converter: &mut ResourceConverter<'_>,
+    catalog: &Value,
+    names: &[Value],
+) -> Vec<Value> {
     let Some(errors) = catalog.get("errors").and_then(Value::as_object) else { return Vec::new() };
-    names.iter().filter_map(Value::as_str).filter_map(|name| errors.get(name).map(|error| {
-        let details = error.get("details").map(|details| converter.type_document(details, &format!("error/{name}"), false));
-        json!({"code": name, "retryable": field(error, "retryable"), "schema": details})
-    })).collect()
+    names
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(|name| {
+            errors.get(name).map(|error| {
+                let details = error.get("details").map(|details| {
+                    converter.type_document(details, &format!("error/{name}"), false)
+                });
+                json!({"code": name, "retryable": field(error, "retryable"), "schema": details})
+            })
+        })
+        .collect()
 }
 
 fn resource_description(method: &str, operation: &Value, catalog: &Value) -> Value {
     let mut converter = ResourceConverter::new(catalog);
     let input = converter.operation_input(operation, method);
-    let output = converter.type_document(operation.get("result").unwrap_or(&Value::Null), &format!("{method}/output"), true);
+    let output = converter.type_document(
+        operation.get("result").unwrap_or(&Value::Null),
+        &format!("{method}/output"),
+        true,
+    );
     let errors = resource_errors(&mut converter, catalog, &array_field(operation, "errors"));
     let definitions = converter.definitions.clone();
     json!({
@@ -521,7 +577,8 @@ fn build(method: &str) -> anyhow::Result<Value> {
         return Ok(mux_description(method, command, &schema));
     }
     let catalog = resource_catalog();
-    if let Some(operation) = catalog.get("operations").and_then(|operations| operations.get(method)) {
+    if let Some(operation) = catalog.get("operations").and_then(|operations| operations.get(method))
+    {
         return Ok(resource_description(method, operation, &catalog));
     }
     anyhow::bail!("unknown api method: {method}")

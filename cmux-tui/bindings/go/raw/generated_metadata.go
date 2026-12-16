@@ -65,6 +65,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"ack-tab-notifications":              {Name: "ack-tab-notifications", GoMethod: "AckTabNotifications", Authority: AuthorityControl, Since: 12, Capability: "notification-ack-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"add-screens-to-screen-group":        {Name: "add-screens-to-screen-group", GoMethod: "AddScreensToScreenGroup", Authority: AuthorityControl, Since: 12, Capability: "screen-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"add-tabs-to-tab-group":              {Name: "add-tabs-to-tab-group", GoMethod: "AddTabsToTabGroup", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"api-describe":                       {Name: "api-describe", GoMethod: "APIDescribe", Authority: AuthorityControl, Since: 12, Capability: "api-describe-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"api-list":                           {Name: "api-list", GoMethod: "APIList", Authority: AuthorityControl, Since: 12, Capability: "api-list-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"api-llms":                           {Name: "api-llms", GoMethod: "APILlms", Authority: AuthorityControl, Since: 12, Capability: "api-list-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"apply-layout":                       {Name: "apply-layout", GoMethod: "ApplyLayout", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -533,10 +534,11 @@ func ProfileInfo(name Profile) (ProfileMetadata, bool) {
 }
 
 func AllCommandMetadata() []CommandMetadata {
-	result := make([]CommandMetadata, 0, 321)
+	result := make([]CommandMetadata, 0, 322)
 	result = append(result, cloneCommandMetadata(commandMetadata["ack-tab-notifications"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-screens-to-screen-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-tabs-to-tab-group"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["api-describe"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["api-list"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["api-llms"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["apply-layout"]))
