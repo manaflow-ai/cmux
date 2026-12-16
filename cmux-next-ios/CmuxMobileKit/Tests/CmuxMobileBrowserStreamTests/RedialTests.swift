@@ -175,6 +175,20 @@ final class FakeOpener: BrowserStreamOpening, @unchecked Sendable {
         #expect(second.tabs == ["new-ab12-t1"])
     }
 
+    @Test func aPlaceholderRenameOnlyMovesTheOwningMacsPage() async throws {
+        let directory = StreamedBrowserDirectory()
+        let first = FakeOpener()
+        directory.macOpener = { _ in first }
+        let a = try #require(directory.model(tab: "new-same", url: nil, macID: "mac-a"))
+        let b = try #require(directory.model(tab: "new-same", url: nil, macID: "mac-b"))
+
+        directory.rename(tab: "new-same", to: "s108", macID: "mac-a")
+
+        #expect(directory.model(tab: "s108", url: nil, macID: "mac-a") === a)
+        #expect(directory.model(tab: "new-same", url: nil, macID: "mac-b") === b)
+        #expect(directory.model(tab: "s108", url: nil, macID: "mac-b") !== b)
+    }
+
     @Test func tabsTheMacNoLongerListsAreDropped() async throws {
         let directory = StreamedBrowserDirectory()
         directory.missingGrace = .zero

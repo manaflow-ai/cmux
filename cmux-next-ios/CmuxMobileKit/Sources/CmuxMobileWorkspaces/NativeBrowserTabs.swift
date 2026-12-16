@@ -518,9 +518,10 @@ public final class NativeBrowserTabs {
     }
 
     /// A new workspace's placeholder tab became the Mac's real tab.
-    public func rename(tab old: String, to new: String) {
+    public func rename(tab old: String, to new: String, macID: String? = nil) {
         guard old != new else { return }
-        for key in Array(nativeKeys) where Self.tab(ofKey: key) == old {
+        for key in Array(nativeKeys) where Self.tab(ofKey: key) == old &&
+                (macID == nil || Self.macID(ofKey: key) == nil || Self.macID(ofKey: key) == macID) {
             let next = key.replacingOccurrences(of: old, with: new, options: [.anchored, .backwards])
             entries[next] = entries.removeValue(forKey: key)
             models[next] = models.removeValue(forKey: key)

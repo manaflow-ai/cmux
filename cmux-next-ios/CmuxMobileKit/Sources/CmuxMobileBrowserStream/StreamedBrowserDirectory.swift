@@ -139,7 +139,7 @@ public final class StreamedBrowserDirectory {
     public var tabsRetained: (@MainActor (Set<String>) -> Void)?
     /// Hears each Mac's tab list separately. Surface ids repeat across Macs.
     public var tabsRetainedByMac: (@MainActor ([String: Set<String>]) -> Void)?
-    public var tabRenamed: (@MainActor (_ old: String, _ new: String) -> Void)?
+    public var tabRenamed: (@MainActor (_ macID: String?, _ old: String, _ new: String) -> Void)?
     /// Hears one Mac's browser tabs each time it lists its workspaces: a tab new since
     /// the last list opens where Settings → Browser → Open New Pages says.
     /// `resources`: each tab's `tab_` resource id (it outlives the Mac's restarts; tab ids don't).
@@ -229,8 +229,10 @@ public final class StreamedBrowserDirectory {
     /// phone finds its page under the real id. The page keeps its Mac host's
     /// key (the placeholder's), so a redial reopens this page, history and
     /// all, not a new blank host for the real id.
-    public func rename(tab old: String, to new: String) {
-        tabRenamed?(old, new)
+    public func rename(tab old: String, to new: String, macID: String? = nil) {
+        tabRenamed?(macID, old, new)
+        // BUG (reproduction commit): this ignores the originating Mac and renames every
+        // model whose bare placeholder id matches.
         let renamed = models.keys.filter { Self.parts($0).tab == old }
         guard old != new, !renamed.isEmpty else {
             log.notice("browser rename \(old, privacy: .public) -> \(new, privacy: .public): no model")

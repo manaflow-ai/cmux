@@ -701,7 +701,7 @@ public final class WorkspaceCreator {
     /// The placeholder's opening tab became the Mac's real tab (`from`,
     /// `to`): a page the person already opened in it keeps going under the
     /// real id (a streamed browser tab, verify/redial-video.md).
-    @ObservationIgnored public var onTabResolved: (@MainActor (_ from: String, _ to: String) -> Void)?
+    @ObservationIgnored public var onTabResolved: (@MainActor (_ macID: String, _ from: String, _ to: String) -> Void)?
     /// A rename or close the Mac refused: the workspace, what failed
     /// ("Couldn't close cmux") and the reason. The change is already undone.
     @ObservationIgnored public var onManageFailure: (@MainActor (Workspace, String, String) -> Void)?
@@ -1033,7 +1033,7 @@ public final class WorkspaceCreator {
             store.resolvePending(placeholder.id, with: real)
             if let tab = Self.openingTab(of: real, for: request.start) {
                 if request.start == .browser, let first = Self.openingTab(of: placeholder, for: request.start), first.id != tab.id {
-                    onTabResolved?(first.id, tab.id)
+                    onTabResolved?(request.macID, first.id, tab.id)
                 }
                 store.requestOpen(tabID: tab.id, in: real.id)
             }
