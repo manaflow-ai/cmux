@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49802568820",
+  "recorded_at": "2026-12-16T13:16:33Z",
+  "reason": "cmux-tui 6d03e385b453 changes the image's cmux-tui (pinned e7fc69261852)",
+  "dry_run": false,
+  "cmux_tui": "6d03e385b4533acf165fa76f1f08bcd496bb3bbe",
+  "fixes": [
+    {
+      "sha": "6d03e385b4533acf165fa76f1f08bcd496bb3bbe",
+      "mergedAt": "2026-12-16T04:37:48-08:00",
+      "subject": "Antigravity picker: Refresh lists its models on the Chief's daemon; signed-out footer offers Log In (#85687)"
+    },
+    {
+      "sha": "aa9e19cbfff5e75993e1ad92b4ad20c3a0c15f81",
+      "mergedAt": "2026-12-16T04:36:30-08:00",
+      "subject": "acpmux: suppress unsolicited browser OAuth popups in background probes and headless ACP sessions (#85586)"
+    },
+    {
+      "sha": "4618a7409474497d20442522eadcfab745884c8c",
+      "mergedAt": "2026-12-16T04:36:11-08:00",
+      "subject": "perf(background-tasks): paginate finished processes in acpmux and virtualize Finished section (#85627)"
+    },
+    {
+      "sha": "e4125dc6266105e1f08044cf8ee16a1ad5f7ba5e",
+      "mergedAt": "2026-12-16T04:33:47-08:00",
+      "subject": "fix(computer-use): recover gateway ports, alias launch_app app, and fix macOS cursor visibility (#85644)"
+    },
+    {
+      "sha": "7d3e602cf1d0686b4b8ada0702c175fe2a3d8ff9",
+      "mergedAt": "2026-12-16T12:14:28+00:00",
+      "subject": "perf(browser-host): cache snapshot style/rect/pseudo reads and fast-path diff/condense (#85631)"
+    },
+    {
+      "sha": "cb572caa751823495c8cec6be56b8c7f07def39e",
+      "mergedAt": "2026-12-16T12:13:58+00:00",
+      "subject": "fix(acpmux): unwrap inbox prompts in fake agents (#85506)"
+    },
+    {
+      "sha": "ee9560024bbb55504d1b0c3c2491a9ece0a39499",
+      "mergedAt": "2026-12-16T12:11:10+00:00",
+      "subject": "acpmux: a send under PR capture names no machine (#85516)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T13:16:33Z",
+    "snapshot_id": "sh-214c01d6b8374c799c2137630c2aca40",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49802568820): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "30e8859fa92efa62559583e9e374c18d4d87c586",
+    "image": "cloud-native-auto-6d03e385-49802568820-1",
+    "revision": "ci-49802568820-1",
+    "at": "2026-12-16T13:16:33Z"
+  },
+  "rolled_back": false
+}
