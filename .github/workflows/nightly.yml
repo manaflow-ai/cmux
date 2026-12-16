@@ -3209,11 +3209,7 @@ jobs:
             /scripts/ci/ci_process_tree.py
             /scripts/ci/ensure-setup-node.sh
           sparse-checkout-cone-mode: false
-      # setup-node on a Mac with no copy in its tool cache reads GitHub's version manifest; when that request is
-      # dropped the action exits 0 with nothing on PATH (run 49626987645: "Attempting to download 22.23.4..." and
-      # nothing more, then the pack step's `command -v node` ended the job with a bare exit 1). The restore puts the
-      # pinned Node in the tool cache first, so setup-node reads nothing; the check after it installs Node itself
-      # (nodejs.org, sha256 checked) or fails the step by name.
+      # Why: docs/ci/nightly-workflow-notes.md#note-55
       - &restore-pinned-node-22
         name: Restore pinned Node 22 from the CI cache bucket
         if: ${{ !env.LEFT_SLOT }}
@@ -4204,20 +4200,16 @@ jobs:
         continue-on-error: true
         if: steps.continue.outputs.accepted == 'true'
         uses: *a-upload
-        with:
+        with: &recovered-up
           name: cmux-nightly-recovered-variant-arm64
           path: recovered/
           if-no-files-found: error
+          overwrite: true
           retention-days: 3  # retention-class: report
       - name: Upload the recovered variant (retry)
         if: "!cancelled() && steps.upload-the-recovered-variant.outcome == 'failure' && (steps.continue.outputs.accepted == 'true')"
         uses: *a-upload
-        with:
-          name: cmux-nightly-recovered-variant-arm64
-          path: recovered/
-          if-no-files-found: error
-          retention-days: 3  # retention-class: report
-          overwrite: true
+        with: *recovered-up
 
   # Why: jobs/verify-recovered-nightly-next.md
   verify-recovered-nightly-next:
@@ -6821,9 +6813,7 @@ jobs:
       - *x57
       - *x58
       - *x59
-      # The shadow signs what x64 signs: the app after the channel identity (x58) and the SSH manifest (x59), so
-      # its bundle id, helper names and server helper match the live app's. Inline (sync), so no process remains
-      # when the cert enters at x61.
+      # Why: docs/ci/nightly-workflow-notes.md#note-55
       - name: Package unsigned app for signer shadow
         if: &same-if-40 vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
         run: |
