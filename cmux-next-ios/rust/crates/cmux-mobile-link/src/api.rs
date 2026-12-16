@@ -37,6 +37,11 @@ pub struct DeviceRegistration {
     /// Device ids other cmux builds on this Mac registered (at most 16).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sibling_device_ids: Vec<String>,
+    /// What this device takes beyond the base protocol (a Mac: `chief-phone-v1`,
+    /// [`crate::signaling::CHIEF_PHONE_CAPABILITY`]). Absent when empty; a Worker that predates
+    /// the field ignores it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
 }
 
 /// The body of `POST /v1/devices/:deviceId/notify` (PROTOCOL.md "Push
@@ -121,6 +126,30 @@ pub struct NotifyChoice {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+}
+
+/// One voicemail the backend keeps for an offline Mac (`GET /v1/me/chief-phone/voicemails`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChiefVoicemail {
+    pub id: String,
+    /// When it was left (Unix milliseconds or RFC 3339, as the backend sends it).
+    #[serde(default)]
+    pub at: Option<serde_json::Value>,
+    #[serde(default)]
+    pub seconds: u32,
+    #[serde(default)]
+    pub from_masked: Option<String>,
+}
+
+/// `value` as one URL path segment.
+fn path_segment(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -297,6 +326,47 @@ impl ApiClient {
             .await
             .map_err(|e| ApiError::Http(e.to_string()))?;
         Self::check(response).await?.json().await.map_err(|e| ApiError::Http(e.to_string()))
+    }
+
+    /// `GET /v1/me/chief-phone/voicemails` (PROTOCOL.md "Chief phone"): voicemails left for the
+    /// owner's Chief while this Mac was offline, oldest first as the backend lists them.
+    pub async fn chief_voicemails(&self) -> Result<Vec<ChiefVoicemail>, ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::GET, "/v1/me/chief-phone/voicemails")
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        let body: serde_json::Value =
+            Self::check(response).await?.json().await.map_err(|e| ApiError::Http(e.to_string()))?;
+        // A bare array, or `{voicemails:[...]}`.
+        let list = body.get("voicemails").cloned().unwrap_or(body);
+        serde_json::from_value(list).map_err(|e| ApiError::Http(e.to_string()))
+    }
+
+    /// `GET /v1/me/chief-phone/voicemails/:id/audio`: the recording (WAV, 8 kHz mono, 16-bit).
+    pub async fn chief_voicemail_audio(&self, id: &str) -> Result<Vec<u8>, ApiError> {
+        self.find_proxy().await;
+        let path = format!("/v1/me/chief-phone/voicemails/{}/audio", path_segment(id));
+        let response = self
+            .request(reqwest::Method::GET, &path)
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        let bytes = Self::check(response).await?.bytes().await.map_err(|e| ApiError::Http(e.to_string()))?;
+        Ok(bytes.to_vec())
+    }
+
+    /// `DELETE /v1/me/chief-phone/voicemails/:id`, once the voicemail reached the Chief.
+    pub async fn delete_chief_voicemail(&self, id: &str) -> Result<(), ApiError> {
+        self.find_proxy().await;
+        let path = format!("/v1/me/chief-phone/voicemails/{}", path_segment(id));
+        let response = self
+            .request(reqwest::Method::DELETE, &path)
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        Self::check(response).await.map(|_| ())
     }
 
     /// `GET /v1/me/devices`: every device the caller registered.

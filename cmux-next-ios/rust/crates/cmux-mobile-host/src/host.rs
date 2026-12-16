@@ -388,6 +388,8 @@ async fn connect_once(
             wg_public_key: None,
             machine_id,
             sibling_device_ids,
+            // Calls to the owner's Chief number reach this Mac (chief_phone/).
+            capabilities: crate::chief_phone::capabilities(),
         })
         .await
         .context("POST /v1/devices")?;
@@ -419,6 +421,13 @@ async fn connect_once(
         tracing::info!(moved, "WireGuard sessions moved to the new signaling socket");
     }
     control::emit(&Event::Online { device_id: config.device_id.clone(), team_id: config.team_id.clone() });
+    // Calls to the owner's Chief number on this connection (chief_phone/).
+    crate::chief_phone::install(crate::chief_phone::HostContext {
+        chief_socket: services.chief_socket.as_ref().map(|chief| chief.path.clone()),
+        base_url: config.base_url.clone(),
+        build_space: config.build_space.clone(),
+        tokens: Arc::clone(tokens),
+    });
     let context = AnswerContext {
         owner_user_id: owner,
         services: Arc::clone(services),
@@ -583,6 +592,11 @@ pub async fn serve_signaling(signaling: SignalingClient, context: AnswerContext)
             // A queue, not an event: frames sent right after `hello` wait for this loop.
             Some(items) = signaling.next_mailbox() => {
                 answer_mailbox(&signaling, context.mailbox.clone(), items);
+                continue;
+            }
+            // The owner calling their Chief's number, or voicemails waiting (chief_phone/).
+            Some(signal) = signaling.next_chief_phone() => {
+                crate::chief_phone::handle(signal);
                 continue;
             }
             event = events.recv() => match event {

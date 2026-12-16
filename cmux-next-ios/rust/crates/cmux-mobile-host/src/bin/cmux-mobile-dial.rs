@@ -152,6 +152,7 @@ async fn run(args: &Args, kind: TransportKind) -> Result<serde_json::Value> {
         wg_public_key: None,
         machine_id: None,
         sibling_device_ids: Vec::new(),
+        capabilities: Vec::new(),
     })
     .await
     .context("POST /v1/devices")?;

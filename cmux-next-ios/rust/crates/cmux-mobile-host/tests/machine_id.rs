@@ -70,14 +70,18 @@ fn a_mac_registration_carries_its_machine_id_and_siblings() {
         wg_public_key: None,
         machine_id: Some("ab".repeat(16)),
         sibling_device_ids: vec!["s".into()],
+        capabilities: vec!["chief-phone-v1".into()],
     };
     let body = serde_json::to_value(&registration).unwrap();
     assert_eq!(body["machineId"], "ab".repeat(16));
     assert_eq!(body["siblingDeviceIds"], serde_json::json!(["s"]));
+    assert_eq!(body["capabilities"], serde_json::json!(["chief-phone-v1"]));
     registration.machine_id = None;
     registration.sibling_device_ids.clear();
+    registration.capabilities.clear();
     let body = serde_json::to_value(&registration).unwrap();
     assert!(body.get("machineId").is_none() && body.get("siblingDeviceIds").is_none());
+    assert!(body.get("capabilities").is_none());
 }
 
 /// A folder that says it belongs to another machine (it came over with

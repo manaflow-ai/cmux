@@ -257,6 +257,42 @@ pub enum SignalMessage {
         #[serde(default, rename = "sessionId")]
         session_id: Option<String>,
     },
+    /// Backend → Mac (capability [`CHIEF_PHONE_CAPABILITY`]): the owner is calling their Chief's
+    /// phone number; join the call room at `roomUrl?ticket=<ticket>` (PROTOCOL.md "Chief phone").
+    #[serde(rename = "chief_call")]
+    ChiefCall(ChiefCall),
+    /// Backend → Mac: voicemails left while this Mac was offline wait for it (sent after `hello`).
+    #[serde(rename = "chief_voicemail")]
+    ChiefVoicemail {
+        #[serde(default)]
+        waiting: u32,
+    },
+}
+
+/// The capability a Mac lists when it registers (`POST /v1/devices` `capabilities`) to take calls
+/// to its owner's Chief phone number; a Mac without it counts as offline for calls.
+pub const CHIEF_PHONE_CAPABILITY: &str = "chief-phone-v1";
+
+/// One `chief_call` frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChiefCall {
+    pub call_id: String,
+    pub ticket: String,
+    pub room_url: String,
+    /// The caller's number, masked (`+1•••••1234`).
+    #[serde(default)]
+    pub from_masked: String,
+    /// When the carrier rang, as the backend sends it (Unix milliseconds or RFC 3339).
+    #[serde(default)]
+    pub started_at: Option<serde_json::Value>,
+}
+
+/// A Chief phone frame for the Mac ([`SignalingClient::next_chief_phone`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChiefPhoneSignal {
+    Call(ChiefCall),
+    Voicemail { waiting: u32 },
 }
 
 /// `relay` in `wg-init` / `wg-resp`: this side can join cmux's WebSocket
@@ -435,6 +471,9 @@ struct Shared {
     /// Mailbox frames, queued until read (`next_mailbox`): the backend sends
     /// them right after `hello`, before a caller could subscribe to `events`.
     mailbox: mpsc::UnboundedSender<Vec<MailboxItem>>,
+    /// Chief phone frames, queued until read (`next_chief_phone`): `chief_voicemail` comes right
+    /// after `hello`, before a caller could subscribe to `events`.
+    chief_phone: mpsc::UnboundedSender<ChiefPhoneSignal>,
     closed: Mutex<Option<String>>,
     /// Application pings sent and not yet answered. A Worker older than 0.15.0 answers each with a
     /// session-less `bad_request` error frame instead of `pong`: that answer is the ping's, never a
@@ -471,6 +510,7 @@ pub struct SignalingClient {
     shared: Arc<Shared>,
     incoming: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<IncomingSession>>>,
     mailbox: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Vec<MailboxItem>>>>,
+    chief_phone: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<ChiefPhoneSignal>>>,
 }
 
 impl std::fmt::Debug for SignalingClient {
@@ -662,6 +702,7 @@ impl SignalingClient {
         let out = Arc::new(SendQueue::default());
         let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();
         let (mailbox_tx, mailbox_rx) = mpsc::unbounded_channel();
+        let (chief_phone_tx, chief_phone_rx) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             device_id: device_id.to_owned(),
             inbound: tokio::sync::watch::channel(0).0,
@@ -672,6 +713,7 @@ impl SignalingClient {
             sessions: Mutex::new(HashMap::new()),
             events: broadcast::channel(256).0,
             mailbox: mailbox_tx,
+            chief_phone: chief_phone_tx,
             closed: Mutex::new(None),
             pings_unanswered: std::sync::atomic::AtomicU32::new(0),
             link_stat_sent: Mutex::new(None),
@@ -777,6 +819,7 @@ impl SignalingClient {
             shared,
             incoming: Arc::new(tokio::sync::Mutex::new(incoming_rx)),
             mailbox: Arc::new(tokio::sync::Mutex::new(mailbox_rx)),
+            chief_phone: Arc::new(tokio::sync::Mutex::new(chief_phone_rx)),
         })
     }
 
@@ -843,6 +886,16 @@ impl SignalingClient {
     /// subscriber); `None` once the socket is closed and the queue is empty.
     pub async fn next_mailbox(&self) -> Option<Vec<MailboxItem>> {
         let mut queue = self.mailbox.lock().await;
+        if self.closed_reason().is_some() {
+            return queue.try_recv().ok();
+        }
+        queue.recv().await
+    }
+
+    /// The next Chief phone frame the backend sent (never lost to a late subscriber); `None` once
+    /// the socket is closed and the queue is empty.
+    pub async fn next_chief_phone(&self) -> Option<ChiefPhoneSignal> {
+        let mut queue = self.chief_phone.lock().await;
         if self.closed_reason().is_some() {
             return queue.try_recv().ok();
         }
@@ -1075,6 +1128,12 @@ impl Shared {
                 let _ = self.mailbox.send(items.clone());
                 let _ = self.events.send(SignalingEvent::Mailbox(items));
             }
+            SignalMessage::ChiefCall(call) => {
+                let _ = self.chief_phone.send(ChiefPhoneSignal::Call(call));
+            }
+            SignalMessage::ChiefVoicemail { waiting } => {
+                let _ = self.chief_phone.send(ChiefPhoneSignal::Voicemail { waiting });
+            }
             SignalMessage::MailboxAck { .. } | SignalMessage::GoingOffline { .. } => {}
             SignalMessage::OfflineNoted { reason } => {
                 *self.going_offline_sent.lock().unwrap_or_else(PoisonError::into_inner) = None;
@@ -1121,6 +1180,7 @@ mod tests {
 
     fn shared_for_test() -> (super::Shared, broadcast::Receiver<SignalingEvent>) {
         let (mailbox, _rx) = mpsc::unbounded_channel();
+        let (chief_phone, _chief_rx) = mpsc::unbounded_channel();
         let events = broadcast::channel(16).0;
         let rx = events.subscribe();
         let shared = super::Shared {
@@ -1133,6 +1193,7 @@ mod tests {
             sessions: Mutex::new(HashMap::new()),
             events,
             mailbox,
+            chief_phone,
             closed: Mutex::new(None),
             pings_unanswered: std::sync::atomic::AtomicU32::new(0),
             link_stat_sent: Mutex::new(None),
@@ -1176,6 +1237,7 @@ mod tests {
             shared: Arc::new(shared),
             incoming: Arc::new(tokio::sync::Mutex::new(mpsc::unbounded_channel().1)),
             mailbox: Arc::new(tokio::sync::Mutex::new(mpsc::unbounded_channel().1)),
+            chief_phone: Arc::new(tokio::sync::Mutex::new(mpsc::unbounded_channel().1)),
         };
 
         let mut events = client.subscribe("closed-session");
@@ -1336,6 +1398,45 @@ mod tests {
         // Only one refusal per word: the next is a real session-less error.
         shared.dispatch_text(refusal, &incoming);
         assert!(matches!(events.try_recv(), Ok(SignalingEvent::Error { session_id: None, .. })));
+    }
+
+    #[test]
+    fn chief_phone_frames_match_the_contract() {
+        let call: SignalMessage = serde_json::from_str(
+            r#"{"type":"chief_call","callId":"c1","ticket":"t","roomUrl":"wss://api.example/v1/chief-phone/calls/c1/mac","fromMasked":"+1•••1234","startedAt":1765800000000}"#,
+        )
+        .unwrap();
+        let SignalMessage::ChiefCall(ref inner) = call else { panic!("{call:?}") };
+        assert_eq!(inner.call_id, "c1");
+        assert_eq!(inner.room_url, "wss://api.example/v1/chief-phone/calls/c1/mac");
+        assert_eq!(
+            serde_json::to_value(&call).unwrap(),
+            serde_json::json!({"type":"chief_call","callId":"c1","ticket":"t",
+                "roomUrl":"wss://api.example/v1/chief-phone/calls/c1/mac","fromMasked":"+1•••1234","startedAt":1765800000000_u64})
+        );
+        let voicemail: SignalMessage =
+            serde_json::from_str(r#"{"type":"chief_voicemail","waiting":2}"#).unwrap();
+        assert_eq!(voicemail, SignalMessage::ChiefVoicemail { waiting: 2 });
+    }
+
+    /// A frame type this build does not know (a newer Worker's) is dropped, never an error that
+    /// reaches a dial, and the frames after it still arrive.
+    #[test]
+    fn an_unknown_frame_type_is_ignored_and_chief_frames_are_queued() {
+        let (mut shared, mut events) = shared_for_test();
+        let (chief_tx, mut chief_rx) = mpsc::unbounded_channel();
+        shared.chief_phone = chief_tx;
+        let (incoming, _in_rx) = mpsc::unbounded_channel();
+        shared.dispatch_text(r#"{"type":"chief_something_new","x":1}"#, &incoming);
+        assert!(events.try_recv().is_err());
+        shared.dispatch_text(r#"{"type":"chief_voicemail","waiting":3}"#, &incoming);
+        shared.dispatch_text(
+            r#"{"type":"chief_call","callId":"c","ticket":"t","roomUrl":"ws://127.0.0.1:1/mac"}"#,
+            &incoming,
+        );
+        assert_eq!(chief_rx.try_recv().unwrap(), ChiefPhoneSignal::Voicemail { waiting: 3 });
+        assert!(matches!(chief_rx.try_recv().unwrap(), ChiefPhoneSignal::Call(c) if c.call_id == "c"));
+        assert!(events.try_recv().is_err());
     }
 
     #[test]
