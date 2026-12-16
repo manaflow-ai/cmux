@@ -44,7 +44,6 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
-import contextlib
 import json
 import os
 from collections import Counter
@@ -506,49 +505,6 @@ def bun_install(cwd: Path) -> int:
 # removes the holders whose owner is gone, as fast-gates-base-* and ci-receipt-* do (tests/test_ci_holder_sweep.py).
 HOLDER_PREFIX = "fast-gate-webviews-base-"
 
-CHANGED_FILES_ENV = "CMUX_WEB_LINT_CHANGED_FILES"
-
-
-@contextlib.contextmanager
-def changed_files_scope(repo: Path, base: str):
-    """Scope PR checks to files changed from BASE, while leaving push checks as full scans."""
-    if not base:
-        yield
-        return
-    listed = subprocess.run(
-        ["git", "-C", str(repo), "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", base, "HEAD"],
-        capture_output=True,
-        text=True,
-    )
-    if listed.returncode != 0:
-        print(f"webviews checks: could not list files changed from {base[:12]}; running the full scan", flush=True)
-        yield
-        return
-    handle, path = tempfile.mkstemp(prefix="web-lint-changed-", suffix=".txt")
-    previous = os.environ.get(CHANGED_FILES_ENV)
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as output:
-            output.write(listed.stdout)
-        os.environ[CHANGED_FILES_ENV] = path
-        yield
-    finally:
-        if previous is None:
-            os.environ.pop(CHANGED_FILES_ENV, None)
-        else:
-            os.environ[CHANGED_FILES_ENV] = previous
-        Path(path).unlink(missing_ok=True)
-
-
-@contextlib.contextmanager
-def full_scan_scope():
-    """Base comparisons must scan every source file, independent of the PR's changed-file list."""
-    previous = os.environ.pop(CHANGED_FILES_ENV, None)
-    try:
-        yield
-    finally:
-        if previous is not None:
-            os.environ[CHANGED_FILES_ENV] = previous
-
 
 def sweep_dead_holders(prefix: str) -> int:
     """ci_scratch.sweep (one sweep for every holder of this kind), with its worktree prune."""
@@ -628,9 +584,6 @@ def main(argv: list[str] | None = None) -> int:
     infra: list[str] = []  # killed twice (crash_retried()): infra reds, not findings
     shown: dict[str, list[str]] = {}  # a failed check's findings, for --advisory-out
     try:
-        scope = changed_files_scope(repo, args.base)
-        scope.__enter__()
-        scope_active = True
         # The checks are independent reads of the one installed tree: run them side by side (the serial sum was
         # 280 s of 35 checks on 2026-11-28, the longest 63 s), then judge them in CHECKS order so the output and
         # the base comparison read as before. WEBVIEWS_CHECKS_JOBS=1 restores the serial order.
@@ -671,8 +624,7 @@ def main(argv: list[str] | None = None) -> int:
             if check == "check:refresh-exports" and not (base_webviews / "scripts/check-refresh-exports.mjs").is_file():
                 print("webviews checks: check:refresh-exports is new; base has no command, so this transition is not charged", flush=True)
                 continue
-            with full_scan_scope():
-                base_code, base_output = run_check(base_webviews, check)
+            base_code, base_output = run_check(base_webviews, check)
             base_code, base_output, base_killed = crash_retried(base_webviews, check, base_code, base_output)
             if base_killed:
                 note = lint_module().crash_note(f"webviews {check} (on the base {args.base[:12]})")
@@ -707,8 +659,6 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {line}", flush=True)
                 print(f"::{'warning' if advisory else 'error'} title=webviews {check}::{line}", flush=True)
     finally:
-        if 'scope_active' in locals() and scope_active:
-            scope.__exit__(None, None, None)
         pool.shutdown(wait=True, cancel_futures=True)
         if base:
             base.close()
