@@ -148,10 +148,8 @@ test("a poster whose read fails while the chat reconnects is read again, never l
   // A restart to update: the pane draws the chat before its connection has a session again, so the
   // first reads fail (direct.ts `no_session`) past their own tries (attachmentRetry.ts).
   const { attachmentRetry } = await import("../../../pages/shared/attachmentRetry");
-  const { posterRetry } = await import("./SentVideoTile");
-  const delays = { attachment: attachmentRetry.delaysMs, poster: posterRetry.delaysMs };
+  const delays = attachmentRetry.delaysMs;
   attachmentRetry.delaysMs = [1];
-  posterRetry.delaysMs = [5];
   try {
     setChipHost(() => Promise.reject(new Error("refused")));
     let connected = false;
@@ -162,11 +160,11 @@ test("a poster whose read fails while the chat reconnects is read again, never l
     const tile = container.querySelector(".cv-user__video")!;
     expect(tile.querySelector("img.cv-user__image")).toBeNull();
     connected = true;
-    for (let tries = 0; tries < 40; tries++) await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+    // Past the poster's first wait before it reads again (SentVideoTile.tsx `posterRetry`, 2 s).
+    for (let tries = 0; tries < 70; tries++) await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(tile.querySelector(".cv-user__image-placeholder")).toBeNull();
     expect(tile.querySelector("img.cv-user__image")?.getAttribute("src")).toBe(JPEG);
   } finally {
-    attachmentRetry.delaysMs = delays.attachment;
-    posterRetry.delaysMs = delays.poster;
+    attachmentRetry.delaysMs = delays;
   }
-});
+}, 20_000);
