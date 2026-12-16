@@ -1584,7 +1584,7 @@ struct RetryModelChoice {
     }
 
     /// The Mac's title (`turn.retryWith`).
-    static let title = "Retry with another model"
+    static var title: String { String(localized: "Retry with another model", bundle: .module) }
 
     var menu: some View {
         StillMenu {

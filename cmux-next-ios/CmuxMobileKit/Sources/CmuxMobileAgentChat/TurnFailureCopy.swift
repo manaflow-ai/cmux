@@ -37,38 +37,43 @@ public struct TurnFailureCopy: Hashable, Sendable {
     public init(message: String?, harness: String? = nil, harnessName: String? = nil) {
         guard let raw = message?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             kind = .other
-            sentence = "The turn ended with an error."
+            sentence = String(localized: "mobile.agentChat.failure.ended", defaultValue: "The turn ended with an error.", bundle: .module)
             detail = nil
             isGeneric = true
             return
         }
         let parts = Self.apiError(raw)
         let kind = Self.kind(raw, parts: parts, harness: harness)
-        let name = [harnessName, harness].compactMap { $0?.isEmpty == false ? $0 : nil }.first ?? "The agent"
+        let name = [harnessName, harness].compactMap { $0?.isEmpty == false ? $0 : nil }.first
+            ?? String(localized: "mobile.agentChat.failure.theAgent", defaultValue: "The agent", bundle: .module)
         let status = Self.firstMatch(#"\b([45]\d\d)\b"#, in: raw)
         let via = Self.via(raw, harness: harness)
         // The JSON body's message as a sentence, else plain text as it is; never a URL or JSON.
         let otherText = parts.message.flatMap { Self.readable($0).map(Self.capitalized) } ?? Self.readable(raw)
+        let addCommand = Self.firstMatch(Self.addCommand, in: raw) ?? "cr add"
+        let route = via ?? String(localized: "mobile.agentChat.failure.theRoute", defaultValue: "The route", bundle: .module)
+        let code = status ?? "401"
         let sentence: String = switch kind {
-        case .trustPending: "This folder isn't trusted for agents yet."
-        case .trustUntrusted: "This folder isn't trusted, so the agent can't take prompts here."
+        case .trustPending: String(localized: "mobile.agentChat.failure.trustPending", defaultValue: "This folder isn't trusted for agents yet.", bundle: .module)
+        case .trustUntrusted: String(localized: "mobile.agentChat.failure.trustUntrusted", defaultValue: "This folder isn't trusted, so the agent can't take prompts here.", bundle: .module)
         case .noTeamAccount:
-            "\(name) needs a team account on this machine. To add one for the team, run \(Self.firstMatch(Self.addCommand, in: raw) ?? "cr add") in this machine’s terminal."
+            String(localized: "mobile.agentChat.failure.noTeamAccount", defaultValue: "\(name) needs a team account on this machine. To add one for the team, run \(addCommand) in this machine’s terminal.", bundle: .module)
         case .modelServiceUnavailable:
             (parts.message ?? raw).range(of: "this team", options: .caseInsensitive) != nil
-                ? "cmux's model service isn't available for this team."
-                : "cmux's model service isn't available here."
-        case .modelServiceNotConnected: "cmux's model service isn't connected on the Mac. Open cmux on the Mac, then try again."
-        case .modelServiceExpired: "cmux's model service sign-in expired on the Mac. Open cmux on the Mac to renew it."
-        case .modelServiceUnreachable: "Can't reach cmux's model service right now. Try again in a moment."
-        case .rateLimited: "\(name) is rate limited or out of capacity. Try again in a moment, or switch model."
-        case .unreachable: via.map { "\(name) could not reach \($0)." } ?? "\(name) could not reach its server."
-        case .invalidKey: "\(name) has no valid API key. Check the key its profile uses."
-        case .proxyAuth: "\(via ?? "The route") refused \(name)’s request (\(status ?? "401")). Check that route’s key or account."
-        case .subscriptionLogin: "\(name) is signed out or its sign-in expired."
-        case .auth: "The provider refused \(name)’s credentials (\(status ?? "401"))."
-        case .modelUnavailable: "\(name) can't use this model with the Mac's account. Pick another model."
-        case .other: otherText ?? "\(name) stopped with an error."
+                ? String(localized: "mobile.agentChat.failure.serviceUnavailableTeam", defaultValue: "cmux's model service isn't available for this team.", bundle: .module)
+                : String(localized: "mobile.agentChat.failure.serviceUnavailable", defaultValue: "cmux's model service isn't available here.", bundle: .module)
+        case .modelServiceNotConnected: String(localized: "mobile.agentChat.failure.serviceNotConnected", defaultValue: "cmux's model service isn't connected on the Mac. Open cmux on the Mac, then try again.", bundle: .module)
+        case .modelServiceExpired: String(localized: "mobile.agentChat.failure.serviceExpired", defaultValue: "cmux's model service sign-in expired on the Mac. Open cmux on the Mac to renew it.", bundle: .module)
+        case .modelServiceUnreachable: String(localized: "mobile.agentChat.failure.serviceUnreachable", defaultValue: "Can't reach cmux's model service right now. Try again in a moment.", bundle: .module)
+        case .rateLimited: String(localized: "mobile.agentChat.failure.rateLimited", defaultValue: "\(name) is rate limited or out of capacity. Try again in a moment, or switch model.", bundle: .module)
+        case .unreachable: via.map { host in String(localized: "mobile.agentChat.failure.unreachableVia", defaultValue: "\(name) could not reach \(host).", bundle: .module) }
+            ?? String(localized: "mobile.agentChat.failure.unreachable", defaultValue: "\(name) could not reach its server.", bundle: .module)
+        case .invalidKey: String(localized: "mobile.agentChat.failure.invalidKey", defaultValue: "\(name) has no valid API key. Check the key its profile uses.", bundle: .module)
+        case .proxyAuth: String(localized: "mobile.agentChat.failure.proxyAuth", defaultValue: "\(route) refused \(name)’s request (\(code)). Check that route’s key or account.", bundle: .module)
+        case .subscriptionLogin: String(localized: "mobile.agentChat.failure.subscriptionLogin", defaultValue: "\(name) is signed out or its sign-in expired.", bundle: .module)
+        case .auth: String(localized: "mobile.agentChat.failure.auth", defaultValue: "The provider refused \(name)’s credentials (\(code)).", bundle: .module)
+        case .modelUnavailable: String(localized: "mobile.agentChat.failure.modelUnavailable", defaultValue: "\(name) can't use this model with the Mac's account. Pick another model.", bundle: .module)
+        case .other: otherText ?? String(localized: "mobile.agentChat.failure.other", defaultValue: "\(name) stopped with an error.", bundle: .module)
         }
         self.kind = kind
         self.sentence = sentence
