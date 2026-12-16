@@ -1024,7 +1024,12 @@ extension ConversationViewController {
             cell.reactionBadgeIfLoaded?.isHidden = false
             snapshot = UIImageView(image: image)
         } else {
+            // A cell the render server has not drawn yet (just laid out, a busy device) has no
+            // screen snapshot: render its layer instead, so the long press still opens the menu.
             snapshot = cell.shiftable.resizableSnapshotView(from: contentFrame, afterScreenUpdates: false, withCapInsets: .zero)
+                ?? UIImageView(image: UIGraphicsImageRenderer(bounds: contentFrame).image { context in
+                    cell.shiftable.layer.render(in: context.cgContext)
+                })
         }
         guard let snapshot else { return nil }
         let source = cell.convert(contentFrame, to: view)
