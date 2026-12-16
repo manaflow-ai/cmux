@@ -46,11 +46,21 @@ def validate_receipts(env, c, read):
           GITHUB_WORKFLOW_REF=f"{REPO}/.github/workflows/stable-candidate-preview.yml@{REF}",
           GITHUB_WORKFLOW_SHA=env["GITHUB_SHA"])
     require(re.fullmatch("[0-9a-f]{40}", env["GITHUB_SHA"]), "invalid workflow revision")
+    _, _, jobs = candidate_receipts(c, read)
+    return {name: int(job["id"]) for name, (job, _) in jobs.items()}
+
+
+def validate_pins(c):
     for field in ("candidate_run", "candidate_attempt", "build", "artifact_id"):
         require(re.fullmatch("[1-9][0-9]{0,18}", c[field]), f"invalid {field}")
     for field, length in (("candidate_workflow_sha", 40), ("source_sha", 40),
                           ("artifact_sha256", 64), ("dmg_sha256", 64)):
         require(len(c[field]) == length and re.fullmatch("[0-9a-f]+", c[field]), f"invalid {field}")
+
+
+def candidate_receipts(c, read):
+    """Check the producer independently of the caller's own dispatch policy."""
+    validate_pins(c)
     check(c, arch="arm64")
 
     run, attempt = int(c["candidate_run"]), int(c["candidate_attempt"])
@@ -94,13 +104,13 @@ def validate_receipts(env, c, read):
         require(len(matches) == 1, f"missing or ambiguous {name}")
         job = matches[0]
         check(job, run_id=run, run_attempt=attempt, head_sha=sha, status="completed", conclusion="success")
-        proof[name] = int(job["id"])
-        log = read(f"jobs/{proof[name]}/logs")
+        log = read(f"jobs/{int(job['id'])}/logs")
         lines = re.findall(r"^\d{4}-\d\d-\d\dT[\d:.]+Z (.*)$", log, re.M)
         for prefix, value in fields.items():
             found = {line[len(prefix):] for line in lines if line.startswith(prefix)}
             require(found == {value}, f"{name} missing or conflicting {prefix.strip()} receipt")
-    return proof
+        proof[name] = job, lines
+    return receipt, artifact, proof
 
 
 def sha256(stream):
@@ -138,7 +148,15 @@ def validate_bundle(c, path):
 
 def api(path, output=subprocess.PIPE):
     # A stale log or artifact can redirect to a temporary URL. Never print it or the log.
-    result = subprocess.run(["gh", "api", "--method", "GET", f"repos/{REPO}/actions/{path}"],
+    # Current gh rejects ANSI in a log even through a pipe. Only the two raw
+    # downloads go to a private buffer or file. Older gh lacks this flag.
+    argv = ["gh", "api"]
+    if path.endswith(("/logs", "/zip")):
+        help_text = subprocess.run([*argv, "--help"], stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, timeout=10).stdout
+        if b"--allow-escape-sequences" in help_text:
+            argv.append("--allow-escape-sequences")
+    result = subprocess.run([*argv, "--method", "GET", f"repos/{REPO}/actions/{path}"],
                             stdout=output, stderr=subprocess.DEVNULL, timeout=180)
     require(result.returncode == 0, f"cannot read {path}")
     return result.stdout

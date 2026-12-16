@@ -15,11 +15,11 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
-# #85012 shipped on main. Use its exact bundle validator and receipt primitives.
+# Share the preview’s raw Actions reader, bundle validator and receipt primitives.
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from stable_candidate_preview import (  # noqa: E402
-    MAX_ZIP, REPO, REPO_ID, SPARKLE, STABLE, check, dmg_name, sha256, validate_bundle,
+    MAX_ZIP, REPO, REPO_ID, SPARKLE, STABLE, api, check, dmg_name, sha256, validate_bundle,
 )
 
 WORKFLOW = ".github/workflows/stable-next.yml"
@@ -35,6 +35,8 @@ def require(ok, message):
 
 
 def read(path, output=subprocess.PIPE):
+    if path.startswith("actions/"):
+        return api(path.removeprefix("actions/"), output)
     return subprocess.run(["gh", "api", f"repos/{REPO}/{path}"], stdout=output,
                           check=True, timeout=300).stdout
 
