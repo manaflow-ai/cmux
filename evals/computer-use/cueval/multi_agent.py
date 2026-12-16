@@ -131,9 +131,15 @@ class Agent:
                 raise RuntimeError(f"type_text: {t.text()[:160]}")
             time.sleep(pause)
         if save:
-            k = c.ad.press_key(w, "Return")
+            # The Save button, not Return: two forms are two windows of one browser and only one is key,
+            # so Return for the other is refused (keys would reach the key window); a click needs no key window.
+            sx, sy = c.point(state, "save")
+            k = c.ad.call("click", {"window_id": str(w.window_id), "x": sx, "y": sy})
+            if leased(k):
+                self.refusals.append(leased(k))
+                return
             if k.is_error:
-                raise RuntimeError(f"press_key: {k.text()[:160]}")
+                raise RuntimeError(f"save click: {k.text()[:160]}")
         self.form, self.done = title, True
 
 

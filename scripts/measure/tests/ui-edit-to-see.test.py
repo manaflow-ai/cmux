@@ -1,6 +1,7 @@
 """Load the Swift save measurement in isolation, before a fleet build can start."""
 
 import importlib.util
+import os
 import subprocess
 import tempfile
 import time
@@ -104,14 +105,31 @@ class UiEditProofTests(unittest.TestCase):
             bench.write(view, "blue", require_change=True)
             self.assertEqual(source.read_text(), "blue")
 
-    def test_reload_selects_the_fleet_agent_auth_profile(self):
+    def test_reload_selects_the_fleet_agent_auth_profile_and_ci_alias(self):
         bench = self.bench
-        with tempfile.TemporaryDirectory() as out, \
+        with patch.dict(os.environ, {
+            "CMUX_DOGFOOD_STACK_EMAIL": "agent@example.test",
+            "CMUX_DOGFOOD_STACK_PASSWORD": "not-a-real-secret",
+        }, clear=True), tempfile.TemporaryDirectory() as out, \
                 patch.object(bench.subprocess, "run", return_value=type("Done", (), {"returncode": 0})()) as run, \
                 patch.object(bench, "now", side_effect=(10.0, 11.25)):
             result = bench.reload("uets-live", True, str(Path(out) / "reload.log"))
         self.assertEqual(result, (0, 1.2))
         self.assertEqual(run.call_args.args[0][-2:], ["--auth-profile", "agent"])
+        self.assertEqual(run.call_args.kwargs["env"]["CMUX_UITEST_STACK_EMAIL"], "agent@example.test")
+        self.assertEqual(run.call_args.kwargs["env"]["CMUX_UITEST_STACK_PASSWORD"], "not-a-real-secret")
+
+    def test_complete_ui_test_pair_wins_over_ci_alias(self):
+        bench = self.bench
+        with patch.dict(os.environ, {
+            "CMUX_UITEST_STACK_EMAIL": "uitest@example.test",
+            "CMUX_UITEST_STACK_PASSWORD": "uitest-password",
+            "CMUX_DOGFOOD_STACK_EMAIL": "dogfood@example.test",
+            "CMUX_DOGFOOD_STACK_PASSWORD": "dogfood-password",
+        }, clear=True):
+            env = bench.reload_env()
+        self.assertEqual(env["CMUX_UITEST_STACK_EMAIL"], "uitest@example.test")
+        self.assertEqual(env["CMUX_UITEST_STACK_PASSWORD"], "uitest-password")
 
 
 if __name__ == "__main__":
