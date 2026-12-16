@@ -157,11 +157,14 @@ jobs:
     needs: [pick-sign-runner, resolve-release-ghostty-cli-helper]
     if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') && needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true' }}
     # The pinned Ghostty uses Zig 0.16.0, which links both slices on macOS 26 / Xcode 27.2.
-    # Only runs on an R2 miss; use the picker's live macOS 26 runner (or MACOS_RUNNER_26 /
-    # RUNNER_POOLS.macos_26 fallback) instead of waiting on a small macOS 15 pool.
+    # Only runs on an R2 miss; use the picker's live macOS 26 runner instead of waiting on a
+    # small macOS 15 pool. With no pick, the Blacksmith fallback (MACOS_RUNNER_26 /
+    # RUNNER_POOLS.macos_26) sits behind the macOS off switch, vars.CI_BLACKSMITH_MACOS
+    # (docs/ci/cmux-next-workflow-notes.md#note-350); off, it falls to the owned cmux-mac
+    # label like this file's other picker-routed jobs.
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || vars.CI_BLACKSMITH_MACOS == 'on' && (vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) || 'cmux-mac' }}
     timeout-minutes: 20
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
