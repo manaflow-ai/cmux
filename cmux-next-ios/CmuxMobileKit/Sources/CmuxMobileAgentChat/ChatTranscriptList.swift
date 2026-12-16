@@ -3133,8 +3133,11 @@ final class ChatRowLookup {
         // A reused cell measures nothing for this row until it draws it.
         cell.shown = nil
         guard let row = rows[id], let native = layouts.makeNow(row, revision: revisions[id] ?? 0, expanded: expanded(id)) else { return }
-        // A code card cut to its cap: shown whole is what a tap on it asks for, laid out ahead.
-        if case .code(let code) = native.content, code.capped {
+        // A code card cut to its cap: shown whole is what a tap on it asks for, laid out ahead. Not while its
+        // block streams: each token is a new revision, and its whole card laid out again with each one took the
+        // cores the stream's frames needed (the chat bench's giantstream, worst frame 60 to 113 ms).
+        if case .code(let code) = native.content, code.capped, case .block(_, let block) = row.kind,
+           case .code(_, _, true) = block.kind {
             layouts.prepareAlternate(ChatNativeLayouts.Job(id: id, revision: revisions[id] ?? 0, kind: row.kind, expanded: true))
         }
         // The layout's width is the cell's less its 20 pt margins (`environmentChanged`).
