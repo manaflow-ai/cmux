@@ -141,6 +141,8 @@ pub struct SubagentTree {
     /// whether or not its spawn was seen yet (`is_child_session`).
     #[serde(skip)]
     chat: Option<String>,
+    #[serde(default)]
+    antigravity: antigravity::State,
 }
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -256,22 +258,6 @@ impl SubagentTree {
                 self.previews.get(child).and_then(|p| p.task.as_deref()).map(truncate_label)
             })
             .filter(|name| !name.trim().is_empty() && name != to)
-    }
-
-    /// The recipient a Claude Code `SendMessage` call of the chat's own agent names, for its
-    /// `_meta.acpmux.recipient` (``recipient``). The row that draws it ("Sent to <name>") reads
-    /// this, and so names the subagent even when the chat's page holds no row of its Agent call:
-    /// a reload's window starts after it (Leo, 2026-11-22, on "Sent to a6c31b7e": "some nonsense
-    /// line about like... cmux... did something", paraphrased).
-    fn send_recipient(&self, update: &Value) -> Option<String> {
-        if !matches!(
-            update.get("sessionUpdate").and_then(Value::as_str),
-            Some("tool_call" | "tool_call_update")
-        ) || update.pointer("/_meta/claude/tool").and_then(Value::as_str) != Some("SendMessage")
-        {
-            return None;
-        }
-        self.recipient(update.pointer("/rawInput/to").and_then(Value::as_str)?)
     }
 
     /// Whether `session_id` is one this session knows: one of its subagents, or a root thread.
@@ -484,6 +470,7 @@ impl SubagentTree {
             }
         }
         self.root_threads.extend(log.root_threads);
+        self.antigravity.adopt(log.antigravity);
         self.adopt_expiry(log.expiry, &known);
         self.adopt_recent(log.recent);
         self.adopt_listed(log.listed, &known);
@@ -715,6 +702,12 @@ impl SubagentTree {
                             json!(if key == "lastMessage" { truncate_last_message(&v) } else { v }),
                         );
                     }
+                }
+                if state == "completed"
+                    && let Some(r) = s(update, "result")
+                        .filter(|r| !r.is_empty() && r.chars().count() <= RESULT_CHARS)
+                {
+                    event.insert("result".into(), json!(r));
                 }
                 if let Some(tokens) = update.get("tokens").and_then(Value::as_u64) {
                     event.insert("tokens".into(), json!(tokens));
