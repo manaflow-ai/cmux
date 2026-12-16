@@ -10,7 +10,7 @@ use crate::ERR_INVALID;
 use cmux_layout_reducer::geometry::Rect;
 use cmux_layout_reducer::layout_tree::{Changes, LayoutTree, TreeNode, TreeStyle};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
@@ -70,13 +70,18 @@ struct PaneChange {
 fn response(changes: Changes, tree: &LayoutTree) -> Result<Vec<u8>, i32> {
     let panes =
         changes.panes.into_iter().map(|(pane, rect)| PaneChange { pane, rect }).collect::<Vec<_>>();
+    let ops = tree.last_ops();
     serde_json::to_vec(&json!({
         "panes": panes,
         "dividers": changes.dividers,
         "removedPanes": changes.removed_panes,
         "removedDividers": changes.removed_dividers,
         "generation": tree.generation(),
-        "ops": tree.last_ops(),
+        "ops": {
+            "visits": ops.visits,
+            "minimumUpdates": ops.minimum_updates,
+            "frameApplies": ops.frame_applies,
+        },
     }))
     .map_err(|_| ERR_INVALID)
 }
