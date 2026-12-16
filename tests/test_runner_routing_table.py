@@ -70,6 +70,16 @@ MAC_JOB = """
 
 
 class RoutingTableTests(unittest.TestCase):
+    def test_dedicated_pool_fallback_keeps_its_role_across_aliases(self):
+        for label in ("glaeda-nightly-only-m4pro", "mac-nightly-only"):
+            route = "${{ vars.CI_NIGHTLY_ONLY_RUNNER || '" + label + "' }}"
+            with self.subTest(label=label):
+                self.assertTrue(table.nightly_only_pool(route))
+                self.assertEqual(table.portable_order(route, nightly=True), "")
+                self.assertFalse(table.nightly_only_pool(route.replace("CI_NIGHTLY_ONLY_RUNNER", "CI_NIGHTLY_MINI")))
+                for other in (label + "-builder", "mac-gateway", "mac-trusted-signing", "cmux-mac", "mac-nightly"):
+                    self.assertFalse(table.nightly_only_pool(route.replace(label, other)))
+
     def test_nightly_reservation_requires_exact_scope_and_label(self):
         term = ("github.repository == 'manaflow-ai/cmux' && "
                 "needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && "

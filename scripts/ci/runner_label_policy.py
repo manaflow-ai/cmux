@@ -523,10 +523,10 @@ def drifted_runner_variables(
         if name == POOL_ORDER_VARIABLE:
             reason = pool_order_reason(value.strip())
         elif name == "CI_NIGHTLY_ONLY_RUNNER":
-            reason = (None if value.strip() in ("", "glaeda-nightly-only-m4pro") else
+            reason = (None if value.strip() in ("", "glaeda-nightly-only-m4pro", "mac-nightly-only") else
                       "must name the enrolled all-nightly reservation or be unset")
         elif name == "CI_NIGHTLY_ONLY_BUILDER_RUNNER":
-            reason = (None if value.strip() in ("", "glaeda-nightly-only-m4pro-builder") else
+            reason = (None if value.strip() in ("", "glaeda-nightly-only-m4pro-builder", "mac-nightly-only-builder") else
                       "must name the all-nightly reservation's warm builder or be unset")
         elif name == "CI_NIGHTLY_MINI":
             # The one-mini nightly (tests/test_nightly_one_mini.py): only the nightly mini's own label.

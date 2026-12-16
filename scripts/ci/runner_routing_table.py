@@ -72,7 +72,7 @@ import workflow_jobs  # noqa: E402 - tests/workflow_jobs.py, the one reader of a
 # are read from there.
 from hosted_light_policy import (  # noqa: E402,F401
     BOOLEAN_TERM, CALL, COMPARISON, EPHEMERAL_MIRROR_TERM, EXPRESSION, FORK_PR_BLACKSMITH,
-    FORK_WRAPPED_POOL_READ, PICKER_OUTPUT, TRUSTED_SELECTOR_TAIL, _balanced, _picker_value_term,
+    FORK_WRAPPED_POOL_READ, NIGHTLY_ONLY_LABELS, PICKER_OUTPUT, TRUSTED_SELECTOR_TAIL, _balanced, _picker_value_term,
     _routing_environment, _split_top, _unwrap, action_expressions, hosted_light_policy, nightly_reservation,
     referenced_secrets, value_terms)
 
@@ -157,7 +157,8 @@ POOL_SIZE_TIER = re.compile(r"cmux-linux-\d+vcpu")
 # nightly-only pool, the nightly build slot, or an ephemeral hosted Ubuntu runner.
 # 'mac-nightly' is RFD 0185's version-free name for the nightly slot (cmux#61222 renamed it in nightly.yml); the
 # old Xcode-versioned slot label is gone with the 26.6 pin (Xcode 27.2 fleet-wide, 2026-11-29).
-NIGHTLY_OVERFLOW = ("'glaeda-nightly-only-m4pro'", "'mac-nightly'", "'ubuntu-24.04'")
+NIGHTLY_ONLY_TERMS = tuple(f"'{label}'" for label in NIGHTLY_ONLY_LABELS)
+NIGHTLY_OVERFLOW = (*NIGHTLY_ONLY_TERMS, "'mac-nightly'", "'ubuntu-24.04'")
 
 
 def nightly_overflow_term(term: str) -> bool:
@@ -176,7 +177,7 @@ def nightly_only_pool(runs_on: str) -> bool:
     if len(expressions) != 1:
         return False
     terms = [term.strip() for term in value_terms(expressions[0])]
-    return terms[-2:] == ["vars.CI_NIGHTLY_ONLY_RUNNER", "'glaeda-nightly-only-m4pro'"]
+    return len(terms) >= 2 and terms[-2] == "vars.CI_NIGHTLY_ONLY_RUNNER" and terms[-1] in NIGHTLY_ONLY_TERMS
 
 
 def has_nightly_reservation(runs_on: str) -> bool:
