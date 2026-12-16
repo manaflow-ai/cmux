@@ -77,6 +77,15 @@ WantedBy=multi-user.target
 """
 POSTINST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "linux-postinst.sh")
 UNIT_PATH = "/usr/lib/systemd/system/cmux-host.service"
+APT_SOURCE_PATH = "/etc/apt/sources.list.d/cmux.list"
+APT_KEYRING_PATH = "/usr/share/keyrings/cmux-archive-keyring.gpg"
+RPM_REPO_PATH = "/etc/yum.repos.d/cmux.repo"
+RPM_KEY_PATH = "/etc/pki/rpm-gpg/RPM-GPG-KEY-cmux"
+RPM_CACHE_MARKER_PATH = "/var/lib/cmux/rpm/.cmux-cache"
+REPO_SYNC_SERVICE_PATH = "/usr/lib/systemd/system/cmux-repo-sync.service"
+REPO_SYNC_TIMER_PATH = "/usr/lib/systemd/system/cmux-repo-sync.timer"
+DNF4_PLUGIN_PATH = "/etc/dnf/plugins/cmux-repo-sync.py"
+DNF5_ACTION_PATH = "/etc/dnf/libdnf5-plugins/actions.d/cmux-repo-sync.conf"
 # The package entries a release file names per target, beside the binaries (design section 2).
 PACKAGES = ("deb", "rpm")
 FILES = "https://files.cmux.com/cmux-tui/"
@@ -148,6 +157,82 @@ def render_postinst(version):
         return f.read().replace("@VERSION@", version)
 
 
+def package_channel(release):
+    channel = release.get("channel")
+    if not isinstance(channel, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", channel):
+        fail(f"bad release channel {channel!r}")
+    return channel
+
+
+def package_resources(release, out):
+    """Write the package-manager resources shared by deb and rpm installs.
+
+    The archive keyring is deliberately not generated here: it is an external trust root and is staged by
+    install-static.sh from the published keyring before the exact signed package is handed to the manager.
+    """
+    channel = package_channel(release)
+    root = os.path.dirname(os.path.abspath(out))
+
+    resources = [
+        ("cmux.list", APT_SOURCE_PATH,
+         f"deb [signed-by={APT_KEYRING_PATH}] https://files.cmux.com/linux/apt {channel} main\n", 0o644),
+        ("cmux.repo", RPM_REPO_PATH,
+         "[cmux]\n"
+         f"name=cmux ({channel})\n"
+         "enabled=1\n"
+         "baseurl=file:///var/lib/cmux/rpm/\n"
+         "gpgcheck=1\n"
+         "repo_gpgcheck=1\n"
+         f"gpgkey=file://{RPM_KEY_PATH}\n"
+         "metadata_expire=0\n", 0o644),
+        ("cmux-cache", RPM_CACHE_MARKER_PATH,
+         f"channel={channel}\n", 0o644),
+        ("cmux-repo-sync.service", REPO_SYNC_SERVICE_PATH,
+         "[Unit]\n"
+         "Description=Synchronize the signed cmux RPM repository\n"
+         "Wants=network-online.target\n"
+         "After=network-online.target\n\n"
+         "[Service]\n"
+         "Type=oneshot\n"
+         "ExecStart=/usr/bin/cmux-repo-sync\n", 0o644),
+        ("cmux-repo-sync.timer", REPO_SYNC_TIMER_PATH,
+         "[Unit]\n"
+         "Description=Refresh the signed cmux RPM repository daily\n\n"
+         "[Timer]\n"
+         "OnBootSec=10min\n"
+         "OnUnitActiveSec=1d\n"
+         "RandomizedDelaySec=1h\n"
+         "Persistent=true\n\n"
+         "[Install]\n"
+         "WantedBy=timers.target\n", 0o644),
+        ("cmux-repo-sync.py", DNF4_PLUGIN_PATH,
+         "import subprocess\n\n"
+         "import dnf\n\n"
+         "\n"
+         "class CmuxRepoSync(dnf.Plugin):\n"
+         "    name = \"cmux-repo-sync\"\n\n"
+         "    def config(self):\n"
+         "        result = subprocess.run([\"/usr/bin/cmux-repo-sync\", \"--check\"],\n"
+         "                                capture_output=True, text=True)\n"
+         "        if result.returncode:\n"
+         "            message = (result.stderr or result.stdout).strip()\n"
+         "            raise dnf.exceptions.Error(message or \"cmux-repo-sync --check failed\")\n", 0o644),
+        ("cmux-repo-sync.conf", DNF5_ACTION_PATH,
+         "[cmux-repo-sync]\n"
+         "when=repos_configured\n"
+         "command=/usr/bin/cmux-repo-sync --check\n"
+         "raise_error=1\n", 0o644),
+    ]
+    rendered = []
+    for name, destination, body, mode in resources:
+        source = os.path.join(root, name)
+        with open(source, "w") as f:
+            f.write(body)
+        os.chmod(source, mode)
+        rendered.append({"src": source, "dst": destination, "type": "config", "file_info": {"mode": mode}})
+    return rendered
+
+
 def write_nfpm_config(release, target, binaries_dir, out):
     """The nfpm config of the `cmux` package of `target`: every binary `release` (a Linux release payload)
     names for it, each checked against its copy in `binaries_dir`, plus the disabled cmux-host unit."""
@@ -159,6 +244,7 @@ def write_nfpm_config(release, target, binaries_dir, out):
     with open(unit, "w") as f:
         f.write(UNIT)
     contents.append({"src": unit, "dst": UNIT_PATH, "type": "config", "file_info": {"mode": 0o644}})
+    contents.extend(package_resources(release, out))
     postinst = os.path.join(os.path.dirname(os.path.abspath(out)), "postinst.sh")
     with open(postinst, "w") as f:
         f.write(render_postinst(package_version(release["version"])))
