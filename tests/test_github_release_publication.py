@@ -5,6 +5,7 @@ import http.server
 import socket
 import importlib.util
 import json
+import re
 import subprocess
 import math
 import os
@@ -29,6 +30,17 @@ spec.loader.exec_module(publisher)
 # The tests' faked waits go to a ledger of their own, never a real job's.
 _LEDGER_DIR = tempfile.TemporaryDirectory()
 publisher._LEDGER = Path(_LEDGER_DIR.name) / "waited"
+
+
+def resolve_scalar_anchors(text):
+    """Inline YAML scalar aliases (`KEY: *name`) and drop their `&name` marks.
+
+    nightly.yml shares repeated values through anchors (#85205), so a text
+    check for `KEY: value` must read the value an alias stands for.
+    """
+    anchors = dict(re.findall(r"&([\w-]+)[ \t]+(\S[^\n]*)", text))
+    text = re.sub(r"&([\w-]+)[ \t]+(?=\S)", "", text)
+    return re.sub(r"(?<=: )\*([\w-]+)", lambda m: anchors.get(m.group(1), m.group(0)), text)
 
 
 def remote(asset, asset_id=1):
@@ -349,7 +361,7 @@ class PublicationTests(unittest.TestCase):
         self.assertIn('f"cmux-backup-', text)
 
     def test_nightly_finalization_targets_the_channel_release(self):
-        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        text = resolve_scalar_anchors((ROOT / ".github/workflows/nightly.yml").read_text())
         metadata = text.index("- name: Publish verified nightly release metadata")
         self.assertIn("RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}", text[metadata:])
         self.assertIn("RELEASE_ID: ${{ steps.publish_assets.outputs.release_id }}", text[metadata:])
