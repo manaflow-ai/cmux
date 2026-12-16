@@ -119,7 +119,9 @@ enum MacToolRun {
             return running ? "Running \(calls.count) commands" : "Ran \(calls.count) commands"
         case .reads:
             let n = readCount(calls)
-            return n == 1 ? "Read 1 file" : "Read \(n) files"
+            return n == 1
+                ? String(localized: "mobile.agentChat.tools.read.one", defaultValue: "Read 1 file", bundle: .module)
+                : String(localized: "mobile.agentChat.tools.read.other", defaultValue: "Read \(n) files", bundle: .module)
         case .searches:
             return "Ran \(calls.count) searches"
         case .edits:
@@ -175,17 +177,19 @@ enum MacToolRun {
             .map(\.element)
         var parts = picked.map { phrase($0, calls) }
         let rest = calls.count - picked.reduce(0) { n, picked in n + calls.filter { category($0) == picked }.count }
-        if rest > 0 { parts.append(rest == 1 ? "performed 1 other action" : "performed \(rest) other actions") }
+        if rest > 0 { parts.append(String(localized: "mobile.agentChat.toolRun.otherActions", defaultValue: "performed \(rest) other actions", bundle: .module)) }
+        // The Mac's own joiners (toolRun.and, .separator, .serialAnd): "A and B", "A, B, and C",
+        // in German "A und B", "A, B und C".
         let text = parts.count < 3
-            ? parts.joined(separator: " and ")
-            : parts.dropLast().joined(separator: ", ") + ", and " + (parts.last ?? "")
+            ? parts.joined(separator: String(localized: "mobile.agentChat.toolRun.and", defaultValue: " and ", bundle: .module))
+            : parts.dropLast().joined(separator: String(localized: "mobile.agentChat.toolRun.separator", defaultValue: ", ", bundle: .module)) + String(localized: "mobile.agentChat.toolRun.serialAnd", defaultValue: ", and ", bundle: .module) + (parts.last ?? "")
         return text.prefix(1).uppercased() + text.dropFirst()
     }
 
     private static func phrase(_ category: Category, _ calls: [ACPToolCall]) -> String {
         let mine = calls.filter { self.category($0) == category }
         switch category {
-        case .used: return mine.count == 1 ? "used a tool" : "used \(mine.count) tools"
+        case .used: return mine.count == 1 ? String(localized: "mobile.agentChat.toolRun.used.one", defaultValue: "used a tool", bundle: .module) : String(localized: "mobile.agentChat.toolRun.used.other", defaultValue: "used \(mine.count) tools", bundle: .module)
         case .edited:
             var paths = Set<String>()
             var unnamed = 0
@@ -195,13 +199,13 @@ enum MacToolRun {
                 paths.formUnion(named)
             }
             let n = paths.count + unnamed
-            return n == 1 ? "edited a file" : "edited \(n) files"
+            return n == 1 ? String(localized: "mobile.agentChat.toolRun.edited.one", defaultValue: "edited a file", bundle: .module) : String(localized: "mobile.agentChat.toolRun.edited.other", defaultValue: "edited \(n) files", bundle: .module)
         case .read:
             let n = readCount(mine)
-            return n == 1 ? "read a file" : "read \(n) files"
-        case .searched: return mine.count == 1 ? "ran a search" : "ran \(mine.count) searches"
-        case .web: return "searched the web"
-        case .ran: return mine.count == 1 ? "ran a command" : "ran \(mine.count) commands"
+            return n == 1 ? String(localized: "mobile.agentChat.toolRun.read.one", defaultValue: "read a file", bundle: .module) : String(localized: "mobile.agentChat.toolRun.read.other", defaultValue: "read \(n) files", bundle: .module)
+        case .searched: return mine.count == 1 ? String(localized: "mobile.agentChat.toolRun.searched.one", defaultValue: "ran a search", bundle: .module) : String(localized: "mobile.agentChat.toolRun.searched.other", defaultValue: "ran \(mine.count) searches", bundle: .module)
+        case .web: return String(localized: "mobile.agentChat.toolRun.web", defaultValue: "searched the web", bundle: .module)
+        case .ran: return mine.count == 1 ? String(localized: "mobile.agentChat.toolRun.ran.one", defaultValue: "ran a command", bundle: .module) : String(localized: "mobile.agentChat.toolRun.ran.other", defaultValue: "ran \(mine.count) commands", bundle: .module)
         }
     }
 

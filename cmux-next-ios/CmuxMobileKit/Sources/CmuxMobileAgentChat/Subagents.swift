@@ -9,11 +9,11 @@ public struct AgentSubagent: Identifiable, Hashable, Sendable {
 
         public var label: String {
             switch self {
-            case .running: "Running"
-            case .completed: "Done"
-            case .failed: "Failed"
-            case .cancelled: "Cancelled"
-            case .disconnected: "Disconnected"
+            case .running: String(localized: "mobile.agentChat.subagents.state.running", defaultValue: "Running", bundle: .module)
+            case .completed: String(localized: "mobile.agentChat.subagents.state.completed", defaultValue: "Done", bundle: .module)
+            case .failed: String(localized: "mobile.agentChat.subagents.state.failed", defaultValue: "Failed", bundle: .module)
+            case .cancelled: String(localized: "mobile.agentChat.subagents.state.cancelled", defaultValue: "Cancelled", bundle: .module)
+            case .disconnected: String(localized: "Disconnected", bundle: .module)
             }
         }
     }

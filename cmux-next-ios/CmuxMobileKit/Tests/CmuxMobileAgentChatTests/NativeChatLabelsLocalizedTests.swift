@@ -78,4 +78,26 @@ import Testing
         #expect(de("mobile.agentChat.retry.waitingForCapacity") == "Warte auf Kapazität")
         #expect(de("Retry with another model") == "Mit anderem Modell wiederholen")
     }
+
+    /// A tool group's summary ("Read 2 files, ran a command, and performed 1 other action") and the
+    /// subagents' "2 running"/"Done" were English on a German phone though the Mac translates them
+    /// (toolRun.*, summary.subagents.running): the phone's catalog carries the Mac's translations now.
+    @Test func runSummaryAndSubagentWordsComeFromTheMacsTranslations() throws {
+        let read = { (id: String, path: String) in
+            ACPToolCall(id: id, title: "Read", kind: .read, status: .completed, locations: [.init(path: path)])
+        }
+        let calls = [read("a", "a.rs"), read("b", "b.rs"),
+                     ACPToolCall(id: "c", title: "ls", kind: .execute, status: .completed),
+                     ACPToolCall(id: "d", title: "x", kind: .other, status: .completed)]
+        #expect(MacToolRun.summary(calls) == "Read 2 files, ran a command, and performed 1 other action")
+        #expect(AgentSubagent.State.running.label == "Running")
+        let path = try #require(ChatSpokenCounts.catalogBundle.path(forResource: "de", ofType: "lproj"))
+        let german = try #require(Bundle(path: path))
+        func de(_ key: String) -> String { german.localizedString(forKey: key, value: "-", table: nil) }
+        #expect(de("mobile.agentChat.toolRun.serialAnd") == " und ")
+        #expect(String(format: de("mobile.agentChat.toolRun.read.other"), 2) == "2 Dateien gelesen")
+        #expect(String.localizedStringWithFormat(de("mobile.agentChat.toolRun.otherActions"), 1) == "1 weitere Aktion ausgeführt")
+        #expect(String(format: de("mobile.agentChat.subagents.running"), 2) == "2 laufen")
+        #expect(de("mobile.agentChat.subagents.state.completed") == "Fertig")
+    }
 }
