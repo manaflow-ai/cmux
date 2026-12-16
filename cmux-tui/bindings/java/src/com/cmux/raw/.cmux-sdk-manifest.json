@@ -96,6 +96,21 @@
       "size": 938
     },
     {
+      "path": "ApiDescribeRequest.java",
+      "sha256": "6caa5670a1c6935da16be2aa2266f8a892316bd12333a388a628ae27dd137e3b",
+      "size": 2014
+    },
+    {
+      "path": "ApiListRequest.java",
+      "sha256": "e5fa9a79b869cc8fd5f56b876785ff8d373bfb8dbbafd0ede42c041a6dd02bc4",
+      "size": 1314
+    },
+    {
+      "path": "ApiLlmsRequest.java",
+      "sha256": "abedb30d3ede10e040cd58ad069294c4d2009667694a273f2aad55b786deaa67",
+      "size": 1314
+    },
+    {
       "path": "AppliedPane.java",
       "sha256": "a6713fb889bfe7e3d33e48ab7e5b3c41010a003c60bac0228adaab6e9790cb7f",
       "size": 2522
@@ -827,8 +842,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "aa9acfd0be6448c6dcfa183e0cc993d953f105fad2ebac3048c27d83930061dd",
-      "size": 90011
+      "sha256": "c3d9387fc35b2404b376b4bad782fff4664530c915d1eb9208d0b3158ad828bf",
+      "size": 90855
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1376,6 +1391,11 @@
       "size": 145
     },
     {
+      "path": "DescribeApiRequest.java",
+      "sha256": "7788b7d76798e809a27c334f3891909d9765615601dff8251bf713f22ac6f531",
+      "size": 1350
+    },
+    {
       "path": "DetachAttachedViewRequest.java",
       "sha256": "7ca011de384aa42ec88e19cbd66f6dca6ca0a498c964121cb0f20927af271872",
       "size": 3323
@@ -1557,8 +1577,8 @@
     },
     {
       "path": "GeneratedCmuxClient.java",
-      "sha256": "dcc016af65aa174516d9e9c22e51503e4ba919d1c6ad0092bc1668d8d9476bdd",
-      "size": 75975
+      "sha256": "0ae4430c28c99930db2f5f22c6fabe9acb327e6b8304c14578606797e4075a6e",
+      "size": 76701
     },
     {
       "path": "GetBlobRequest.java",
@@ -2402,7 +2422,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "f33c92606e61f5c979d0e604a3dc7542d7fb08f2d70eaa5a4fbbd24ae311aa2d",
+      "sha256": "ca63c923e3c0d4981f687eee97953cdd018386e306dc613962835f3c96e3cb7e",
       "size": 8835
     },
     {
@@ -4017,7 +4037,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "fedf25a37427cbebec0885466d06790896f4fe40f0dbbace1242018be900fa77",
+  "ir_sha256": "632d5cf8541732698ba417c21ce5dd1d79685f188343c3178e76c922684a7ea1",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

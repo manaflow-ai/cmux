@@ -472,6 +472,124 @@ Example:
 {"id":2,"ok":true,"data":{"accepted":true,"pid":12345,"generation":"boot-uuid"}}
 ```
 
+### describe-api
+
+| Field | Value |
+| --- | --- |
+| name | `describe-api` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-describe-v1` |
+
+What this daemon serves, one section per `spec/api-registry.json` surface it answers on this socket
+(`mux` and `resource-api-v2`), so a client of another build can tell before calling what it may use
+(hq RFD versioned-method-registry). A daemon without `api-describe-v1` in `identify` answers
+`unknown command`; fall back to `identify {"revisions": true}`.
+
+Params: none.
+
+Result:
+
+```text
+object{registry:"cmux.api-registry/1",surfaces:array<object{id:string,protocol:uint32|string,version:uint32,min_version:uint32,api_version?:string|null,min_api_version?:string|null,capabilities:array<string>,digest:string,counts:object}>}
+```
+
+`version` and `min_version` are the newest and oldest revision served (`mux`: `api_revision` and
+`min_api_revision`; `resource-api-v2`: the catalog's `schema_version`). `capabilities` is
+`identify`'s list for `mux` and the operation names for `resource-api-v2`. `digest` and `counts` are
+the registry row's: equal digests mean equal method lists. Built once per process.
+
+Errors: none.
+
+### api-describe
+
+| Field | Value |
+| --- | --- |
+| name | `api-describe` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-describe-v1` |
+
+Returns the versioned `cmux.api/1` contract for one mux command or one
+`resource-api-v2` operation. Input schemas are strict JSON Schema 2020-12. Output
+and stream schemas are open, and the response includes only reachable `$defs`.
+Resource operations also include selector, resource, and error schemas.
+
+Params:
+
+```text
+object{method:string}
+```
+
+`method` is a command name from `spec/sdk-schema.json` or an operation name from
+`spec/resource-operations-v2.json`.
+
+Result:
+
+```text
+object{contract:"cmux.api/1",envelope:"cmux.api/1",version:uint32,surface:string,namespace:string,method:string,since:uint32,deprecated:boolean|null,capability:string|null,authority?:string,class?:string,idempotency?:string,target?:string,ancestors?:array<string>,input:json_schema,output:json_schema,stream:json|null,stream_item:json,errors:array<object>,constraints:array<string>,examples:array<object>,types:object}
+```
+
+Unknown methods return an error. A daemon without `api-describe-v1` in
+`identify` answers `unknown command`; fall back to `describe-api` or `api-list`.
+
+Errors: unknown method.
+
+### api-list
+
+| Field | Value |
+| --- | --- |
+| name | `api-list` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-list-v1` |
+
+The `cmux.api/1` list (hq RFD versioned-method-registry): `describe-api`'s answer with each
+section's methods and events, read from the specs this build was cut from (`spec/sdk-schema.json`,
+compiled in compressed, and `spec/resource-operations-v2.json`). A daemon without `api-list-v1` in
+`identify` answers `unknown command`; fall back to `describe-api`.
+
+Params: none.
+
+Result:
+
+```text
+object{envelope:"cmux.api/1",registry:"cmux.api-registry/1",surfaces:array<object{...describe-api section,methods:array<object>,events?:array<object>}>}
+```
+
+`mux` methods are `object{name:string,since:uint32,capability:string|null,authority:string,stream:string|null}`
+(`stream` is the stream kind of a streaming command) and its events
+`object{name:string,since:uint32,capability:string|null,streams:array<string>}`. `resource-api-v2`
+methods are `object{name:string,class:string}`; that section has no events. Lists are sorted by name and
+their lengths equal the section's `counts`. Built once per process on the first call.
+
+Errors: none.
+
+### api-llms
+
+| Field | Value |
+| --- | --- |
+| name | `api-llms` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-list-v1` |
+
+`api-list` as Markdown for an agent to call from: per section its version range and digest, then one
+line per method (request fields, `?` when optional, its gate and the first line of its contract),
+event and operation.
+
+Params: none.
+
+Result:
+
+```text
+object{envelope:"cmux.api/1",format:"text/markdown",text:string}
+```
+
+Built once per process on the first call.
+
+Errors: none.
+
 ### ping
 
 | Field | Value |
