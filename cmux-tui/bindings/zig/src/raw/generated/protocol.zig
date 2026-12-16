@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "4e3a14a9769eb87c82b73ea4fdc8b15a52c98a441c48e487549482114a510d4f";
+pub const ir_sha256 = "eb22ef584b7f07882fa793a6513f588d8de01c6f038f621d89a3324865ba4405";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -12579,6 +12579,15 @@ pub const ParticipantAvatarChangedEvent = struct {
 pub const PersonalChangedEvent = struct {
     event: []const u8,
     personal_revision: u64,
+    pins: ?JsonValue = null,
+    previous_revision: ?u64 = null,
+    workspaces: ?JsonValue = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "pins",
+        "previous_revision",
+        "workspaces",
+    };
 };
 
 pub const PhoneOpenLinkEvent = struct {

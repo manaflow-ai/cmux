@@ -7,12 +7,12 @@
     },
     {
       "path": "events.rs",
-      "sha256": "42890142b1fd126b475784e26be42435c1123d909cd556d696a72af28ef91c5c",
-      "size": 95944
+      "sha256": "b47aa1998069db3c5ce55eea8a9d63714c01a5b3d56988da2b9e437012c21167",
+      "size": 96458
     },
     {
       "path": "metadata.rs",
-      "sha256": "9a1095ed18b242aaab52c802a903fa362a5d21bcceae9769ee48033490c7fd75",
+      "sha256": "bf68b5dfb060360c38fb20b31c654f600f705db2f20c799462b7cd8e7ce021ef",
       "size": 110846
     },
     {
@@ -27,7 +27,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "4e3a14a9769eb87c82b73ea4fdc8b15a52c98a441c48e487549482114a510d4f",
+  "ir_sha256": "eb22ef584b7f07882fa793a6513f588d8de01c6f038f621d89a3324865ba4405",
   "language": "rust",
   "mux_protocol": 12,
   "schema_version": 2

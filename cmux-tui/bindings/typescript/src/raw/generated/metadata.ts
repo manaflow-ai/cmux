@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "4e3a14a9769eb87c82b73ea4fdc8b15a52c98a441c48e487549482114a510d4f" as const;
+export const SDK_IR_SHA256 = "eb22ef584b7f07882fa793a6513f588d8de01c6f038f621d89a3324865ba4405" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -37006,6 +37006,45 @@ export const EVENT_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
         "type": {
           "kind": "scalar",
           "name": "uint64"
+        }
+      },
+      "pins": {
+        "capability": "personal-deltas-v1",
+        "constraints": [
+          "The change set of the list-personal reply's pins since previous_revision, sent with workspaces and only when a pin changed: {removed:[{session_id,workspace_key}], put:[{session_id,workspace_key,profile}], count, digest}. Pins stay in the order of session_id then workspace_key (bytewise). count and digest are the number of pins after the change and a digest of them in order (FNV-1a, 64 bit, over each pin's session_id then a 0x1f byte, workspace_key then a 0x1e byte and profile then a 0x1d byte, as 16 hex digits): a client whose result differs, or that meets a part it does not know, applies nothing of the event and reads list-personal again."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "ref",
+          "name": "JsonValue"
+        }
+      },
+      "previous_revision": {
+        "capability": "personal-deltas-v1",
+        "constraints": [
+          "The personal_revision this subscription was last told (when it started, or by its last personal-changed). Sent only to a subscriber that said personal-deltas-v1 in set-client-info. Apply workspaces only when this is the personal_revision of the list-personal reply you hold; ignore an event whose personal_revision is not above it; read list-personal for any other."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "uint64"
+        }
+      },
+      "workspaces": {
+        "capability": "personal-deltas-v1",
+        "constraints": [
+          "The change set of the list-personal reply's workspaces since previous_revision: {removed:[{session_id,workspace_key}], placed:[{after:{session_id,workspace_key}|null,row}], count, order}. Rows are placed in order, each right after the row it names (null: first), without index: number the rows by their place. count and order (FNV-1a 64 of the keys in order) are the result's; read list-personal when yours differ. Absent when the change is not one of the workspace rows' order and the pins (pins) alone."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "ref",
+          "name": "JsonValue"
         }
       }
     },
