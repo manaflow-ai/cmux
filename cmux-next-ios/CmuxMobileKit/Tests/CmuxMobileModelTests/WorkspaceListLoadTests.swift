@@ -3,14 +3,15 @@ import Testing
 @testable import CmuxMobileModel
 
 @Suite struct WorkspaceListLoadTests {
-    /// A recorder whose origin is fixed: `elapsedMs` is what "now" reads as since the attempt began.
+    /// A recorder whose origin is fixed and whose clock stands still: "now" is `start`, for the
+    /// recorder's `elapsed` and its instants alike, so the time the test takes to run is in no phase.
     private final class Origin: @unchecked Sendable {
         let start = ContinuousClock.now
-        var ms: Double { WorkspaceListLoadRecorder.ms(ContinuousClock.now - start) }
+        var ms: Double { 0 }
     }
 
     private func recorder(_ origin: Origin, network: String? = "cellular") -> WorkspaceListLoadRecorder {
-        WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { network })
+        WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { network }, now: { origin.start })
     }
 
     @Test func aLoadRecordsItsPhasesInOrder() {
@@ -104,7 +105,7 @@ import Testing
     @Test func aStaleLinkIsNotThisLoadsConnect() {
         let origin = Origin()
         let loads = recorder(origin)
-        let now = ContinuousClock.now
+        let now = origin.start
         loads.noteLink(macID: "m", path: "direct", transport: "wireguard", at: now - .seconds(600))
         loads.begin(macID: "m", at: now)
         loads.finish(macID: "m", outcome: .complete)
