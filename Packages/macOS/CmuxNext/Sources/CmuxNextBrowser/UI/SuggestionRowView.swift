@@ -89,7 +89,8 @@ final class SuggestionRowView: NSView {
         case .switchToTab: .omnibarSwitchtab
         case .answer: .omnibarAnswer
         }
-        let page = Self.showsSiteIcon(suggestion) ? suggestion.url : nil
+        let request = Self.siteIconRequest(suggestion)
+        let page = request?.url
         if page != faviconURL {
             // Another page: its glyph until its icon arrives.
             faviconURL = page
@@ -97,12 +98,10 @@ final class SuggestionRowView: NSView {
             faviconTask = nil
             showsFavicon = false
             iconKind = nil
-            if let page, let source = faviconSource {
-                // The typed address shows only an icon its site already has: its host may be half typed (never fetched).
-                let fetching = suggestion.kind != .navigate
+            if let request, let source = faviconSource {
                 // task-owner: this row; cancelled when the row shows another page.
                 faviconTask = Task { [weak self] in
-                    let image = await source(page, fetching)
+                    let image = await source(request.url, request.fetching)
                     guard !Task.isCancelled, let self, self.faviconURL == page, let image else { return }
                     self.showFavicon(image)
                 }
@@ -168,6 +167,13 @@ final class SuggestionRowView: NSView {
         guard [.history, .bookmark, .switchToTab, .navigate].contains(suggestion.kind),
               let scheme = suggestion.url.scheme?.lowercased() else { return false }
         return scheme == "http" || scheme == "https"
+    }
+
+    /// The site icon a suggestion asks for, wherever it is drawn (its row, and the bar's chip while it is highlighted:
+    /// `AddressBarView`), so the two never differ: its page, and whether a miss may fetch it. The typed address shows
+    /// only an icon its site already has: its host may be half typed (never fetched). Nil: the kind glyph.
+    static func siteIconRequest(_ suggestion: BrowserSuggestion) -> (url: URL, fetching: Bool)? {
+        showsSiteIcon(suggestion) ? (suggestion.url, suggestion.kind != .navigate) : nil
     }
 
     private func showFavicon(_ image: NSImage) {

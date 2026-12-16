@@ -210,6 +210,45 @@ struct OmnibarChromeGapsTests {
         #expect(asked == [URL(string: "https://example.com/a")!])
     }
 
+    /// Leo 2026-12-16: "yo the omnibar favicon isn't fixed yet!" Typing "chatgpt.com" highlighted the ChatGPT history
+    /// row, which drew ChatGPT's icon, while the bar's chip beside the typed text kept a globe. The chip now asks for
+    /// the highlighted row's site icon the way that row does (`SuggestionRowView.siteIconRequest`) and draws it.
+    @Test func theChipDrawsTheHighlightedRowsSiteIcon() async {
+        let image = NSImage(size: NSSize(width: 32, height: 32))
+        var asked: [(URL, Bool)] = []
+        let source: (URL, Bool) async -> NSImage? = { url, fetching in
+            asked.append((url, fetching))
+            return url.host == "chatgpt.com" ? image : nil
+        }
+        var (state, _) = reduce(typed("chatgpt.com"))
+        let history = BrowserSuggestion(kind: .history, title: "ChatGPT", detail: "", url: URL(string: "https://chatgpt.com/")!, score: 1)
+        let search = BrowserSuggestion(kind: .search, title: "chatgpt.com", detail: "", url: URL(string: "https://www.google.com/search?q=chatgpt.com")!, score: 1)
+        state.popup.rows = [history, search]
+        state.popup.selected = 0
+        state.popup.hover = nil
+        state.popup.source = .keyboard
+        let shown = OmnibarPresentation(state)
+        #expect(shown.chip == .input(symbol: "globe"))
+        #expect(shown.chipRow == history)
+
+        let chip = PageInfoChipButton()
+        chip.showSite(shown.chipRow.flatMap(SuggestionRowView.siteIconRequest), source: source)
+        await chip.siteTask?.value
+        #expect(chip.siteIcon === image, "the chip draws ChatGPT's icon, not the globe")
+        #expect(asked.map(\.0) == [history.url] && asked.map(\.1) == [true], "asked as the history row asks")
+
+        state.popup.selected = 1
+        #expect(OmnibarPresentation(state).chipRow == search)
+        chip.showSite(OmnibarPresentation(state).chipRow.flatMap(SuggestionRowView.siteIconRequest), source: source)
+        #expect(chip.siteTask == nil && chip.siteIcon == nil, "a search row keeps its glyph")
+
+        let unknown = BrowserSuggestion(kind: .navigate, title: "exam", detail: "", url: URL(string: "https://exam/")!, score: 1)
+        chip.showSite(SuggestionRowView.siteIconRequest(unknown), source: source)
+        await chip.siteTask?.value
+        #expect(chip.siteIcon == nil, "a host with no known icon keeps the globe")
+        #expect(asked.last.map { $0.1 } == false, "the typed address is never fetched")
+    }
+
     // MARK: http fallback
 
     /// Enter on a scheme-less address marks its https load as an upgrade;

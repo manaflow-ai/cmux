@@ -27,6 +27,12 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         return ceil(side + text.intrinsicContentSize.width + padding)
     }
 
+    /// While input is in progress, the highlighted page suggestion's site, whose icon the chip draws in place of its
+    /// globe once known (Leo 2026-12-16: "yo the omnibar favicon isn't fixed yet!"); its read and the icon.
+    private var site: URL?
+    private(set) var siteTask: Task<Void, Never>?
+    private(set) var siteIcon: NSImage?
+
     private let icon = NSImageView()
     private let text = ChromeLabel(labelWithString: "")
     private let density = DensityBinding()
@@ -81,8 +87,34 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         }
     }
 
+    /// Draws `request`'s site icon (``SuggestionRowView/siteIconRequest(_:)``, read through `source`, the rows' own
+    /// `AddressBarView.rowFavicon`) once it is known; nil or no icon: the indicator's glyph.
+    func showSite(_ request: (url: URL, fetching: Bool)?, source: ((_ url: URL, _ fetching: Bool) async -> NSImage?)?) {
+        guard request?.url != site else { return }
+        site = request?.url
+        siteTask?.cancel()
+        siteTask = nil
+        if siteIcon != nil {
+            siteIcon = nil
+            apply()
+        }
+        guard let request, let source else { return }
+        // task-owner: this chip; cancelled when the chip stands for another site or none.
+        siteTask = Task { [weak self] in
+            let image = await source(request.url, request.fetching)
+            guard !Task.isCancelled, let self, self.site == request.url, let image else { return }
+            self.siteIcon = image
+            self.apply()
+        }
+    }
+
     private func apply() {
-        icon.image = NSImage.icon(symbol: indicator.symbol, size: OmnibarStyle.iconSide)
+        let side = OmnibarStyle.iconSide
+        icon.image = siteIcon.map { image in
+            let sized = image.copy() as? NSImage ?? image
+            sized.size = NSSize(width: side, height: side)
+            return sized
+        } ?? NSImage.icon(symbol: indicator.symbol, size: side)
         applyTint()
         text.font = OmnibarStyle.font
         text.stringValue = labelText ?? ""

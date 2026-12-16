@@ -648,7 +648,9 @@ public final class AddressBarView: NSView {
             updateBackdropReach()
         }
         let site = PageInfoSite(url: state.pageURL, security: security)
-        chip.indicator = PageInfoIndicator.resolve(site: site, chip: OmnibarPresentation(state).chip)
+        let shown = OmnibarPresentation(state)
+        chip.indicator = PageInfoIndicator.resolve(site: site, chip: shown.chip)
+        chip.showSite(shown.chipRow.flatMap(SuggestionRowView.siteIconRequest), source: rowFavicon)
         updateStarVisibility()
         updateBadgeSpace() // a new label (Not secure, a keyword) may not fit the bar's width
         updateQuietIcons(fade: nil)
