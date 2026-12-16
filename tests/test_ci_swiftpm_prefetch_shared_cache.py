@@ -271,11 +271,13 @@ class DownloadsThroughTheControllerWhileGitHubRefuses(unittest.TestCase):
     "binary target 'CCmuxAppFFI' could not be mapped"; the worker then names the controller's release proxy."""
 
     PROXY = {"CMUX_CI_GITHUB_RELEASE_PROXY": "http://ctl:18765/v1/github-release/"}
+    OFF = {"CMUX_CI_GITHUB_RELEASE_PROXY": ""}
 
     def test_a_release_url_maps_onto_the_proxy(self) -> None:
         self.assertEqual(PREFETCH.release_proxy_url(URL, self.PROXY),
                          "http://ctl:18765/v1/github-release/getsentry/sentry-cocoa/9.28.0/Sentry.xcframework.zip")
-        self.assertIsNone(PREFETCH.release_proxy_url(URL, {}))
+        self.assertIsNone(PREFETCH.release_proxy_url(URL, self.OFF))
+        self.assertIsNone(PREFETCH.release_proxy_url(URL, {"CMUX_CI_GITHUB_RELEASE_PROXY": "off"}))
         self.assertIsNone(PREFETCH.release_proxy_url("https://example.com/a.zip", self.PROXY))
 
     def test_the_proxy_goes_first_and_github_is_the_fallback(self) -> None:
@@ -291,8 +293,21 @@ class DownloadsThroughTheControllerWhileGitHubRefuses(unittest.TestCase):
         PREFETCH.curl_download(URL, Path("/nonexistent"), environ=self.PROXY, run=run, fetch=github)
         self.assertEqual(seen, [PREFETCH.release_proxy_url(URL, self.PROXY), URL])
         seen.clear()
-        PREFETCH.curl_download(URL, Path("/nonexistent"), environ={}, run=run, fetch=github)
+        PREFETCH.curl_download(URL, Path("/nonexistent"), environ=self.OFF, run=run, fetch=github)
         self.assertEqual(seen, [URL])
+
+    def test_an_unset_proxy_reads_the_controller_this_host_names(self) -> None:
+        """The nightly's Release build sets no proxy: a new CCmuxAppFFI zip came from GitHub alone, slowly."""
+        import fleet_config
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(fleet_config, "from_worker_env", return_value=""):
+            env = {"HOME": home, "FLEET_REGISTRY": str(Path(home) / "none.json")}
+            self.assertIsNone(PREFETCH.release_proxy_url(URL, env))  # no fleet client: GitHub only
+            client = Path(home) / ".local/share/cmux-fleet-client/client.json"
+            client.parent.mkdir(parents=True)
+            client.write_text(json.dumps({"controller": "http://ctl:18765/"}))
+            self.assertEqual(PREFETCH.release_proxy_url(URL, env),
+                             "http://ctl:18765/v1/github-release/getsentry/sentry-cocoa/9.28.0/Sentry.xcframework.zip")
+            self.assertIsNone(PREFETCH.release_proxy_url(URL, {**env, **self.OFF}))
 
 
 class ReloadSeedsBeforeXcodebuild(unittest.TestCase):
