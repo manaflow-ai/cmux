@@ -329,6 +329,29 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         native.drop(tab: "s2", macID: "mac-b")
     }
 
+    /// A native localhost tab is persisted before its web view is made. After a relaunch,
+    /// another Mac must not claim that port while the restored tab's model is still lazy.
+    @Test func aPersistedLocalhostTabReservesItsPortBeforeItsModelLoads() async throws {
+        let saved = file()
+        let port = try freePort()
+        let address = URL(string: "http://127.0.0.1:\(port)/")!
+        let first = NativeBrowserTabs(disk: .database(saved, pace: nil))
+        first.open(tab: "s1", macID: "mac-a", at: address)
+        await first.saved()
+
+        let relaunched = NativeBrowserTabs(disk: .database(saved, pace: nil))
+        relaunched.forwarder = LocalhostForwarder { _, _ in DevServerChannel(page: "x") }
+        relaunched.macForwardsLocalhost = { _ in true }
+        let other = relaunched.open(tab: "s2", macID: "mac-b", at: address)
+
+        guard case .macOnly(let detail) = other.loopbackPolicy?(address) else {
+            Issue.record("the restored Mac A tab did not reserve localhost:\(port) before its model loaded")
+            return
+        }
+        #expect(detail?.contains("Another Mac's tab") == true)
+        relaunched.drop(tab: "s2", macID: "mac-b")
+    }
+
     /// WebKit's first page in a freshly booted simulator waits for its web content and
     /// networking processes to launch, which on a busy fleet Mac took longer than this
     /// suite's 10 s waits: run alone, the forwarding test saw no navigation at all (no
