@@ -2582,6 +2582,7 @@ jobs:
           python3 tests/test_sync_reviewed_release_producers.py
           python3 tests/test_test_reds_counts_in_units.py
           python3 tests/test_rc_darwin_cargo_cache.py
+          python3 tests/test_tui_binary_cas.py
           python3 tests/test_tui_intel_prewarm.py
           python3 tests/test_tui_clippy_seed_cargo_home.py
           python3 tests/test_ui_proof_checked_outputs.py
