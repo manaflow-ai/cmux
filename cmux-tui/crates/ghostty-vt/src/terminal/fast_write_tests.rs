@@ -223,3 +223,202 @@ fn frames_that_start_inside_a_cut_sequence_match_the_reference() {
         );
     }
 }
+
+/// Kitty graphics the way doom-kitty draws them (cmux#83876, the
+/// throughput bench's `--payload kitty`): each frame homes the cursor and
+/// uploads one image as `a=T` in 4096-byte base64 chunks with `m=1` until
+/// the last. `frames` whole frames of `width` x `height` RGB pixels.
+fn kitty_frames(frames: usize, width: usize, height: usize) -> Vec<u8> {
+    use base64::Engine as _;
+    let mut out = Vec::new();
+    for k in 0..frames {
+        let pixels: Vec<u8> =
+            (0..width * height * 3).map(|i| ((i * 7 + k * 32) & 255) as u8).collect();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(pixels);
+        let parts: Vec<&[u8]> = b64.as_bytes().chunks(4096).collect();
+        out.extend_from_slice(b"\x1b[H");
+        for (n, part) in parts.iter().enumerate() {
+            let more = if n + 1 < parts.len() { 1 } else { 0 };
+            out.extend_from_slice(b"\x1b_G");
+            if n == 0 {
+                out.extend_from_slice(
+                    format!("a=T,f=24,s={width},v={height},i=1,p=1,q=2,C=1,m={more}").as_bytes(),
+                );
+            } else {
+                out.extend_from_slice(format!("m={more}").as_bytes());
+            }
+            out.push(b';');
+            out.extend_from_slice(part);
+            out.extend_from_slice(b"\x1b\\");
+        }
+    }
+    out
+}
+
+/// Feeds `bytes` to a fast and a reference terminal cut into the frames
+/// `cuts` gives, and requires the same accepted bytes and tracker state
+/// after every frame and the same replay (Kitty prefix and pending bytes
+/// included) every `replay_every` frames and at the end.
+fn assert_matches_reference(
+    bytes: &[u8],
+    inflight_limit: Option<u64>,
+    replay_every: usize,
+    mut cuts: impl FnMut() -> usize,
+    label: &str,
+) {
+    let mut fast = Terminal::new(40, 10, 4096, Callbacks::default()).unwrap();
+    let mut reference = Terminal::new(40, 10, 4096, Callbacks::default()).unwrap();
+    if let Some(limit) = inflight_limit {
+        fast.set_kitty_inflight_storage_limit(limit);
+        reference.set_kitty_inflight_storage_limit(limit);
+    }
+    let mut at = 0;
+    let mut index = 0;
+    while at < bytes.len() {
+        let frame = &bytes[at..(at + cuts().max(1)).min(bytes.len())];
+        let accepted = fast.vt_write_with_normalized(frame).into_owned();
+        let expected = reference.vt_write_with_normalized_reference(frame).into_owned();
+        assert_eq!(accepted, expected, "{label}: frame {index} at {at}");
+        assert_eq!(state(&fast), state(&reference), "{label}: frame {index} at {at}");
+        assert_eq!(
+            fast.kitty_upload_in_progress(),
+            reference.kitty_upload_in_progress(),
+            "{label}: frame {index} at {at}"
+        );
+        if index % replay_every == 0 {
+            assert_eq!(
+                fast.vt_replay_bytes().ok(),
+                reference.vt_replay_bytes().ok(),
+                "{label}: frame {index} at {at}"
+            );
+        }
+        at += frame.len();
+        index += 1;
+    }
+    assert_eq!(fast.vt_replay_bytes().ok(), reference.vt_replay_bytes().ok(), "{label}: end");
+}
+
+/// Kitty uploads take the printable-run path through their base64 bodies
+/// and still match the byte-at-a-time reference byte for byte: frames cut
+/// at fixed sizes on both sides of the 4096-byte chunk, so cuts land inside
+/// a chunk's keys, its base64, its ST and between two chunks of one upload,
+/// and the upload's retained prefix is compared through the replay.
+#[test]
+fn kitty_uploads_match_the_reference_at_every_cut() {
+    let bytes = kitty_frames(3, 64, 40);
+    for frame_len in [1, 2, 3, 5, 31, 32, 33, 1000, 4095, 4096, 4097, 4103, 8192, 65536] {
+        let replay_every = if frame_len < 64 { 509 } else { 1 };
+        assert_matches_reference(&bytes, None, replay_every, || frame_len, &format!("{frame_len}"));
+    }
+}
+
+/// Uploads mixed with text, SGR, OSCs, DCS, non-Kitty APCs and the pieces
+/// that end or abort a control string inside a body (CAN, SUB, a lone ESC,
+/// 8-bit ST, BEL, UTF-8), cut at random lengths: the printable-run path
+/// stops exactly where the per-byte steps would act.
+#[test]
+fn control_string_bodies_mixed_with_other_output_match_the_reference() {
+    let upload = kitty_frames(1, 24, 20);
+    let pieces: &[&[u8]] = &[
+        &upload,
+        b"\x1b_Ga=t,i=7,m=1;QUJD",
+        b"REVG",
+        b"\x1b\\",
+        b"\x1b_Gm=0;R0hJ\x1b\\",
+        b"\x9fGa=T,i=3;QUJD\x9c",
+        b"\x1b_Xnot kitty at all\x1b\\",
+        b"\x1bPq#0;2;0;0;0#0~~@@\x1b\\",
+        b"\x1b]0;a title with spaces\x07",
+        b"\x1b]11;rgb:00/00/ff\x1b\\",
+        b"\x1b]133;A\x07",
+        b"\x1b[?1000h",
+        b"\x1b[31mred\x1b[0m",
+        b"plain text ",
+        "日本語".as_bytes(),
+        b"\x18",
+        b"\x1a",
+        b"\x1b",
+        b"\x07",
+        b"\x9c",
+        b"\x7f",
+        b"\r\n",
+    ];
+    for seed in 0..120u64 {
+        let mut state_seed = seed;
+        let mut next = move |n: usize| {
+            state_seed =
+                state_seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            usize::try_from(state_seed >> 33).unwrap_or(0) % n
+        };
+        let mut bytes = Vec::new();
+        for _ in 0..40 {
+            bytes.extend_from_slice(pieces[next(pieces.len())]);
+        }
+        let mut cut_seed = seed ^ 0x5bd1_e995;
+        let cuts = move || {
+            cut_seed = cut_seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            1 + usize::try_from(cut_seed >> 33).unwrap_or(0) % 5000
+        };
+        assert_matches_reference(&bytes, None, 1, cuts, &format!("seed {seed}"));
+    }
+}
+
+/// An upload larger than the in-flight limit overflows at the same byte on
+/// both paths, inside a chunk and across the retained prefix, and both
+/// report the same unreplayable state.
+#[test]
+fn kitty_uploads_past_the_inflight_limit_overflow_like_the_reference() {
+    let bytes = kitty_frames(2, 64, 40);
+    for limit in [0, 2, 3, 100, 4096, 4100, 9000, 12_000] {
+        for frame_len in [7, 4096, 4097, 100_000] {
+            assert_matches_reference(
+                &bytes,
+                Some(limit),
+                1,
+                || frame_len,
+                &format!("limit {limit} frames of {frame_len}"),
+            );
+        }
+    }
+}
+
+/// Throughput of Doom-sized Kitty frames (320x200, about 256 KB each)
+/// through the pre-parse steps alone, the whole write and the
+/// byte-at-a-time reference. Run on a quiet host:
+/// `cargo test --release -p ghostty-vt kitty_frame_throughput -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn kitty_frame_throughput() {
+    let frame = kitty_frames(1, 320, 200);
+    let rounds = 400;
+    let mb = (frame.len() * rounds) as f64 / 1e6;
+    let mut prepare = Terminal::new(80, 24, 1 << 20, Callbacks::default()).unwrap();
+    let started = std::time::Instant::now();
+    for _ in 0..rounds {
+        std::hint::black_box(prepare.prepare_write(&frame));
+    }
+    let prepare_s = started.elapsed().as_secs_f64();
+    let mut full = Terminal::new(80, 24, 1 << 20, Callbacks::default()).unwrap();
+    let started = std::time::Instant::now();
+    for _ in 0..rounds {
+        std::hint::black_box(full.vt_write_with_normalized(&frame));
+    }
+    let full_s = started.elapsed().as_secs_f64();
+    let mut reference = Terminal::new(80, 24, 1 << 20, Callbacks::default()).unwrap();
+    let started = std::time::Instant::now();
+    for _ in 0..rounds {
+        std::hint::black_box(reference.vt_write_with_normalized_reference(&frame));
+    }
+    let reference_s = started.elapsed().as_secs_f64();
+    println!(
+        "KITTY-FRAME-THROUGHPUT frame_bytes={} rounds={rounds} prepare_mb_s={:.0} prepare_fps={:.0} \
+         write_mb_s={:.0} write_fps={:.0} reference_write_mb_s={:.0} reference_write_fps={:.0}",
+        frame.len(),
+        mb / prepare_s,
+        rounds as f64 / prepare_s,
+        mb / full_s,
+        rounds as f64 / full_s,
+        mb / reference_s,
+        rounds as f64 / reference_s,
+    );
+}

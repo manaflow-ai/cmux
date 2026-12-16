@@ -59,9 +59,22 @@ class Manifests(unittest.TestCase):
                             ({**good, "why": " "}, "why"), ({**good, "paths": []}, "paths"),
                             ({**good, "paths": ["/abs"]}, "paths"), ({**good, "steps": []}, "steps"),
                             ({**good, "steps": [{"wait": 1}]}, "shot"), ({**good, "engine": "gecko"}, "engine"),
-                            ({**good, "cleanup": "x"}, "cleanup"), ([], "object")):
+                            ({**good, "cleanup": "x"}, "cleanup"), ({**good, "fakeHarness": "x"}, "fakeHarness"),
+                            ({**good, "fakeHarness": {"name": "no id"}}, "fakeHarness"),
+                            ({**good, "steps": [{"chat": {"prompt": "hi"}}, {"shot": "x"}]}, "fake harness"),
+                            ([], "object")):
             with self.subTest(why=why):
                 self.assertTrue(any(why in p for p in lf.problems(broken)), lf.problems(broken))
+
+    def test_a_chat_flow_runs_on_the_fake_harness(self):
+        # cmux#74932: chat-snapshot's chats named harness "claude" with no fakeHarness; the look host refused it.
+        good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())
+        chat = {**good, "steps": [{"chat": {"prompt": "hi", "harness": "claude"}}, {"shot": "x"}]}
+        self.assertTrue(any("fake harness" in p for p in lf.problems(chat)))
+        self.assertEqual(lf.problems({**chat, "fakeHarness": {"id": "claude"}}), [])
+        self.assertEqual(lf.problems({**chat, "fakeHarness": True}), [])
+        snapshot = json.loads((lf.FLOW_DIR / "chat-snapshot.json").read_text())
+        self.assertEqual(snapshot["fakeHarness"], {"id": "claude"})
 
     def test_a_click_is_read_back_before_the_next_shot(self):
         """A click step's "ok" says the click was sent, not that it landed: cmux#77990's look clicked the
@@ -84,6 +97,28 @@ class Manifests(unittest.TestCase):
         self.assertEqual(lf.problems({**good, "steps": [wait, {"click": target}, gone, {"shot": "x"}]}), [])
         self.assertEqual(lf.problems({**good, "steps": [{"click": {"x": 3, "y": 4}}, {"look": target},
                                                         {"shot": "x"}]}), [])
+
+    def test_an_nth_click_waits_with_an_nth_less_look_that_the_kit_takes(self):
+        """The planner (click_problems) and the capture kit (nightly_steps.check_look) agree on an nth click: its
+        look waits for the element without the nth, since a look counts every match and takes no nth. cmux#83647's
+        look passed the planner with an nth look, then the kit refused it at capture."""
+        good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())
+        para = {"role": "AXStaticText", "labelContains": "Retry uploads"}
+        after = {"look": {"element": {"role": "AXButton", "labelContains": "Add to chat"}, "timeout": 10}}
+        nth_click = {"click": {"element": {**para, "nth": 1}, "count": 3}}
+        ok = [{"look": {"element": para, "timeout": 10}}, nth_click, after, {"shot": "x"}]
+        self.assertEqual(lf.problems({**good, "steps": ok}), [])
+        nth_look = [{"look": {"element": {**para, "nth": 1}, "timeout": 10}}, nth_click, after, {"shot": "x"}]
+        self.assertTrue(any("takes no nth" in p for p in lf.problems({**good, "steps": nth_look})))
+        other = [{"look": {"element": {**para, "labelContains": "Other"}}}, nth_click, after, {"shot": "x"}]
+        self.assertTrue(any("waits for" in p for p in lf.problems({**good, "steps": other})))
+        kit = kit_dir()
+        if kit is None:
+            self.skipTest("no capture kit on this Mac (CMUX_CAPTURE_KIT)")
+        kit_steps = load("nightly_steps_for_nth", kit / "nightly_steps.py")
+        kit_steps.validate({"steps": ok})
+        with self.assertRaisesRegex(ValueError, "takes no nth"):
+            kit_steps.validate({"steps": nth_look})
 
     def test_a_broken_file_or_a_name_that_is_not_its_stem_raises_naming_the_file(self):
         good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())

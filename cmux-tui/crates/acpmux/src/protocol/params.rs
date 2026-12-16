@@ -290,7 +290,10 @@ keyed! {
     /// `_acpmux/process/kill`.
     ProcessKillParams: ["sessionId", "processId", "signal"];
     /// `_acpmux/process/list`.
-    ProcessListParams: ["sessionId", "cursor", "limit", "recent", "endedWithin", "calls"];
+    ProcessListParams: [
+        "sessionId", "cursor", "limit", "recent", "endedWithin", "calls", "order", "state",
+        "summary",
+    ];
     /// `_acpmux/process/tail`.
     ProcessTailParams: ["sessionId", "processId", "fromByte", "maxBytes"];
     /// `_acpmux/prompts_delete`.
@@ -348,7 +351,7 @@ keyed! {
     /// `_acpmux/subagent_stop`.
     SubagentStopParams: ["sessionId", "subagentSessionId"];
     /// `_acpmux/subagent_transcript`.
-    SubagentTranscriptParams: ["sessionId", "runId", "agentId", "before", "after", "limit"];
+    SubagentTranscriptParams: ["sessionId", "runId", "agentId", "toolUseId", "before", "after", "limit"];
     /// `_acpmux/subagents`.
     SubagentListParams: ["sessionId", "ended"];
     /// `_acpmux/subsession/limits`.

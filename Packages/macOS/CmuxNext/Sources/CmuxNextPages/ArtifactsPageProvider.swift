@@ -69,6 +69,9 @@ public final class ArtifactsPageProvider: PageProvider {
         self.authChanges = authChanges
     }
 
+    /// Full-rate (120 Hz on ProMotion) engine options for the Artifacts pane, matching Diff and File pages.
+    public static let engineOptions = PageEngineOptions(fullFrameRate: true)
+
     /// The Artifacts tab's page: this provider with the host's `fetch`, which makes each read
     /// through the daemon's `cloud.artifacts.read` (cmux-cloud-api `artifacts.rs`) on the
     /// app-selected platform origin, so release builds read production Cloud.
@@ -76,7 +79,8 @@ public final class ArtifactsPageProvider: PageProvider {
                             authChanges: AuthChanges? = nil) -> PageWebView? {
         let provider = ArtifactsPageProvider(fetch: fetch, authChanges: authChanges)
         return PageWebView(descriptor: .artifacts, routes: [PageRoute(prefix: "cmux.artifacts.", provider: provider),
-                                                            PageRoute(prefix: "cmux.cloud.", provider: provider)])
+                                                            PageRoute(prefix: "cmux.cloud.", provider: provider)],
+                           options: Self.engineOptions)
     }
 
     /// Bridges the app's observed account identity to the page's invalidation stream.

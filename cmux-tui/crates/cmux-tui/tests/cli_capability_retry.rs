@@ -236,20 +236,29 @@ fn workspace_create_drops_created_by_for_an_old_daemon() {
 #[test]
 fn malformed_replies_have_consistent_status_and_retryability() {
     for (stage, args, expected_request) in [
-        ("required-capability", &["session", "current", "journal", "producer", "list"][..], "identify"),
+        (
+            "required-capability",
+            &["session", "current", "journal", "producer", "list"][..],
+            "identify",
+        ),
         ("optional-capability", &["tab", "list"][..], "set-client-info"),
         ("operation", &["tab", "list"][..], "tab.list"),
         ("selector", &["workspace", "group", "list", "--room", "Work"][..], "room.list"),
     ] {
         for (reply, code, retryable) in [
             ("not JSON\n", "protocol.invalid", false),
-            ("{\"protocol\":\"cmux.protocol/2\",\"type\":\"response\"}\n", "protocol.invalid", false),
+            (
+                "{\"protocol\":\"cmux.protocol/2\",\"type\":\"response\"}\n",
+                "protocol.invalid",
+                false,
+            ),
             ("{\"partial\":", "transport.closed", true),
             ("", "transport.closed", true),
         ] {
             for format in ["--json", "--jsonl"] {
                 let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-                let dir = std::env::temp_dir().join(format!("cmux-reply-{}-{stamp}", std::process::id()));
+                let dir =
+                    std::env::temp_dir().join(format!("cmux-reply-{}-{stamp}", std::process::id()));
                 std::fs::create_dir_all(&dir).unwrap();
                 let socket = dir.join("mux.sock");
                 let listener = transport::listen(&socket).unwrap();
@@ -264,7 +273,8 @@ fn malformed_replies_have_consistent_status_and_retryability() {
                     let mut request: Value = serde_json::from_str(&line).unwrap();
                     if matches!(stage, "operation" | "selector") {
                         assert_eq!(request["cmd"], "set-client-info");
-                        writeln!(stream, "{}", json!({"id":request["id"],"ok":true,"data":{}})).unwrap();
+                        writeln!(stream, "{}", json!({"id":request["id"],"ok":true,"data":{}}))
+                            .unwrap();
                         stream.flush().unwrap();
                         line.clear();
                         reader.read_line(&mut line).unwrap();

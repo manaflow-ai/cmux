@@ -22,7 +22,9 @@
 //! Without a catalog entry the harness keeps today's lists.
 
 use super::*;
-use crate::catalog::{Catalog, CatalogHarness, CatalogService, HarnessModel};
+use crate::catalog::{
+    Catalog, CatalogHarness, CatalogService, HarnessModel, is_specialized_variant, release_line,
+};
 use crate::config::HarnessKind;
 use crate::live_models::LiveModel;
 use cmux_json::JsonSet as _;
@@ -71,8 +73,10 @@ fn curated_json(model: &HarnessModel, catalog: &Catalog) -> Value {
     v
 }
 
-/// A reported model, with the catalog's metadata when `models` describes its id.
+/// A reported model, with the catalog's metadata when `models` describes its id. A name that is
+/// only the id's slug reads by the catalog's name for that slug ([`slug_name`]).
 fn reported_json((id, name): &(String, String), catalog: &Catalog) -> Value {
+    let name = slug_name(id, name, catalog).unwrap_or(name.as_str());
     let mut v = json!({"id": id, "name": name, "curated": false});
     if let (Some(out), Some(Ok(Value::Object(extra)))) =
         (v.as_object_mut(), catalog.models.get(id).map(serde_json::to_value))
@@ -84,6 +88,23 @@ fn reported_json((id, name): &(String, String), catalog: &Catalog) -> Value {
         }
     }
     v
+}
+
+/// The catalog's name for a model an agent names by its bare slug: Cursor reports
+/// `claude-opus-5-5[context=300k,effort=medium,fast=false]` named "claude-opus-5-5"
+/// (cursor-agent 2026.12.10). Only when the name is the id less a `[...]` variant, and some
+/// `<provider>/<slug>` in the catalog's models names it; a first-party key (one `/`) wins.
+fn slug_name<'a>(id: &str, name: &str, catalog: &'a Catalog) -> Option<&'a str> {
+    let slug = id.split_once('[').map_or(id, |(base, _)| base);
+    if name != slug || slug.is_empty() || name.contains(char::is_whitespace) {
+        return None;
+    }
+    let mut found = catalog
+        .models
+        .iter()
+        .filter(|(key, _)| key.rsplit_once('/').is_some_and(|(_, last)| last == slug));
+    let first = found.clone().find(|(key, _)| key.matches('/').count() == 1);
+    first.or_else(|| found.next()).map(|(_, info)| info.name.as_str()).filter(|n| !n.is_empty())
 }
 
 /// The reasoning levels the agent's model list names on each row that declares
@@ -188,7 +209,11 @@ fn offered(
     // A newer release of a family it already runs shows even when this CLI predates it.
     let newer = if picks { newer_than_menu(curated, catalog, reported) } else { Vec::new() };
     for model in &curated.models {
-        if !picks || lists(reported, model) || newer.contains(&model.id) {
+        if picks {
+            if lists(reported, model) || newer.contains(&model.id) {
+                out.push(curated_row(model, catalog, reported));
+            }
+        } else if !is_specialized_variant(model, curated, catalog) {
             out.push(curated_row(model, catalog, reported));
         }
     }
@@ -267,20 +292,6 @@ fn newer_than_menu(
         })
         .map(|m| m.id.clone())
         .collect()
-}
-
-/// A model id without its version: "gpt-6.1-sol" and "gpt-6.2-sol" are both "gpt-sol". A newer
-/// release continues a line the menu lists, so a variant the feed files under the same family and
-/// dates later is not one: "gpt-6.1-sol-healthcare" (models.dev, 2026-11-24, family gpt-sol) is
-/// line "gpt-sol-healthcare", and an older Codex that lists GPT-6.1 Sol does not get it leading
-/// its menu as the newest Sol.
-fn release_line(id: &str) -> String {
-    let id = id.rsplit('/').next().unwrap_or(id);
-    let parts: Vec<&str> = id
-        .split('-')
-        .filter(|part| !part.chars().all(|c| c.is_ascii_digit() || c == '.'))
-        .collect();
-    parts.join("-")
 }
 
 /// Preserve the harness's own picker order independently of the catalog's metadata order.

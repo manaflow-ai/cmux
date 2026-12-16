@@ -111,8 +111,10 @@ test("the finished wake turns fold the same while a later one runs", () => {
   const settled = (rows: readonly AcpmuxRow[]) => drawnIds(rows).slice(0, drawnIds(rows).indexOf("build-summary") + 1);
   expect(settled(running)).toEqual(settled(idle));
   for (const id of WORK) expect(drawnIds(running)).not.toContain(id);
-  // The running one is not folded yet: its work shows as it happens, on its live line.
-  expect(drawnIds(running)).not.toContain(`worked-${backgroundTurnRowId("install")}`);
+  // The running one is not folded yet: its row draws "Working for" (#70501) and its work shows as it happens.
+  expect(running.find((entry) => entry.id === `worked-${backgroundTurnRowId("install")}`)).toMatchObject({
+    turnPhase: "running",
+  });
 });
 
 test("opening a wake turn's Worked for shows its work, and closing it folds it again", () => {

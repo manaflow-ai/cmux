@@ -715,7 +715,16 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
         },
         {
           ready,
-          duplicate: settle,
+          duplicate: (index) => {
+            const id = shown[index]!.id;
+            if (!settle(index)) return;
+            // A stand-in marked duplicate must still settle its sendBehind promise so direct.ts never wedges aheadTail.
+            const behind = ahead.current.get(id);
+            if (behind) {
+              ahead.current.delete(id);
+              behind({ error: live.current.t("upload.notCompleted") });
+            }
+          },
           needsBytes: (indices) => {
             const ids = new Set(indices.filter(owns).map((index) => shown[index]!.id));
             setPending((chips) => chips.map((chip) => (ids.has(chip.id) ? { ...chip, resolvingPath: false } : chip)));

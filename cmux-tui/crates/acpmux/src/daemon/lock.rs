@@ -12,6 +12,38 @@ use std::time::Duration;
 /// after the daemon exits, and the next daemon would find it taken.
 pub(super) struct DaemonLock(std::fs::File);
 
+/// The identity recorded for the daemon that held the lock before a stop.
+/// A pid alone can name a later process after the kernel reuses it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LockOwner {
+    pid: u32,
+    start_time: Option<u64>,
+    boot_id: Option<String>,
+}
+
+impl LockOwner {
+    pub(crate) fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    #[cfg(unix)]
+    fn liveness(&self) -> cmux_supervise_core::Liveness {
+        let (Some(start_time), Some(boot_id)) = (self.start_time, self.boot_id.as_deref()) else {
+            return if pid_alive(self.pid) {
+                cmux_supervise_core::Liveness::Alive
+            } else {
+                cmux_supervise_core::Liveness::Dead
+            };
+        };
+        cmux_supervise_core::identity::check(&cmux_supervise_core::identity::Identity {
+            pid: self.pid,
+            start_time,
+            pgid: 0,
+            boot_id: boot_id.to_owned(),
+        })
+    }
+}
+
 #[cfg(unix)]
 impl Drop for DaemonLock {
     fn drop(&mut self) {
@@ -105,20 +137,31 @@ fn shell_word(word: &str) -> String {
     }
 }
 
-/// The pid the lock's holder wrote into it ([`record_pid`]), when that process still runs.
+/// The holder identity written into the lock ([`record_pid`]), when its process still runs.
 #[cfg(unix)]
-fn holder_pid(file: &std::fs::File) -> Option<u32> {
+fn holder_owner(file: &std::fs::File) -> Option<LockOwner> {
     use std::os::unix::fs::FileExt;
-    let mut buf = [0u8; 16];
+    let mut buf = [0u8; 512];
     let n = file.read_at(&mut buf, 0).ok()?;
-    // The first line; the socket follows it ([`record_pid`]).
     let text = std::str::from_utf8(buf.get(..n)?).ok()?;
-    let pid: libc::pid_t = text.lines().next()?.trim().parse().ok()?;
+    let mut lines = text.lines();
+    let pid: libc::pid_t = lines.next()?.trim().parse().ok()?;
     if pid <= 0 {
         return None;
     }
-    // A zombie (exited, not reaped yet) holds nothing: it is not the holder.
-    cmux_process::pid::alive(pid).then_some(pid as u32)
+    let _socket = lines.next().unwrap_or_default();
+    let _cgroup = lines.next().unwrap_or_default();
+    Some(LockOwner {
+        pid: pid as u32,
+        start_time: lines.next().and_then(|value| value.trim().parse().ok()),
+        boot_id: lines.next().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned),
+    })
+}
+
+#[cfg(unix)]
+fn holder_pid(file: &std::fs::File) -> Option<u32> {
+    let owner = holder_owner(file)?;
+    (owner.liveness() == cmux_supervise_core::Liveness::Alive).then_some(owner.pid)
 }
 
 #[cfg(unix)]
@@ -147,9 +190,16 @@ pub(super) fn lock_has_live_holder(path: &Path) -> bool {
 /// the lock or creating the file.
 #[cfg(unix)]
 pub(crate) fn live_holder_pid(path: &Path) -> Option<u32> {
+    live_holder_owner(path).map(|owner| owner.pid)
+}
+
+/// The live holder's identity at `path`, read without taking the lock.
+#[cfg(unix)]
+pub(crate) fn live_holder_owner(path: &Path) -> Option<LockOwner> {
     let file = std::fs::File::open(path).ok()?;
-    let pid = holder_pid(&file)?;
-    lock_is_held(&file).then_some(pid)
+    let owner = holder_owner(&file)?;
+    (lock_is_held(&file) && owner.liveness() == cmux_supervise_core::Liveness::Alive)
+        .then_some(owner)
 }
 
 /// Whether two paths name the same file: equal, or equal once canonical (a missing file through
@@ -208,13 +258,24 @@ pub(super) fn lock_has_live_holder(path: &Path) -> bool {
     matches!(file.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock))
 }
 
-/// Write this daemon's pid and the socket it serves into the lock it now holds: the pid for the
-/// refusal a second daemon prints, the socket for a command whose own socket is another one
-/// ([`holder_socket`]). Best effort: the lock itself is the flock, never the file's contents.
+/// Write this daemon's pid, process identity and the socket it serves into the lock it now holds.
+/// The pid is for the refusal a second daemon prints, and the identity prevents a later process
+/// reusing that pid from being mistaken for this daemon. Best effort: the lock itself is the flock,
+/// never the file's contents.
 #[cfg(unix)]
 fn record_pid(file: &std::fs::File) {
     use std::os::unix::fs::FileExt;
-    let pid = format!("{}\n{}\n", std::process::id(), crate::config::socket_path().display());
+    // Third line: the daemon's cgroup (Linux), which a one-shot CLI call joins
+    // (`daemon_priority::cli_join_daemon`); empty elsewhere.
+    let identity = cmux_supervise_core::identity::current();
+    let pid = format!(
+        "{}\n{}\n{}\n{}\n{}\n",
+        std::process::id(),
+        crate::config::socket_path().display(),
+        crate::daemon_priority::own_cgroup().unwrap_or_default(),
+        identity.as_ref().map_or(String::new(), |value| value.start_time.to_string()),
+        identity.as_ref().map_or(String::new(), |value| value.boot_id.clone()),
+    );
     if file.set_len(0).is_ok() {
         let _ = file.write_at(pid.as_bytes(), 0);
     }
@@ -226,6 +287,14 @@ fn record_pid(file: &std::fs::File) {
 pub(super) fn holder_socket(path: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(path).ok()?;
     text.lines().nth(1).map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from)
+}
+
+/// The cgroup the holder of the lock at `path` recorded ([`record_pid`]); like the socket, a
+/// claim: read it only while [`live_holder_pid`] says the holder runs.
+#[cfg(unix)]
+pub(crate) fn holder_cgroup(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines().nth(2).map(str::trim).filter(|s| s.starts_with('/')).map(str::to_owned)
 }
 
 #[cfg(unix)]
@@ -321,7 +390,11 @@ fn pid_alive(pid: u32) -> bool {
 /// the old process being gone with the lock held again is an exit too, to a successor. Without
 /// `old` (no pid recorded) only a free lock counts, as [`wait_for_lock_release_with_budget`].
 #[cfg(unix)]
-pub(super) async fn wait_for_exit_of(lock: PathBuf, old: Option<u32>, budget: Duration) -> Exited {
+pub(super) async fn wait_for_exit_of(
+    lock: PathBuf,
+    old: Option<LockOwner>,
+    budget: Duration,
+) -> Exited {
     let Ok(file) = crate::config::private_state_rw(&lock) else {
         return Exited::Released;
     };
@@ -333,11 +406,10 @@ pub(super) async fn wait_for_exit_of(lock: PathBuf, old: Option<u32>, budget: Du
             Ok(false) => {}
             Err(_) => return Exited::StillHeld,
         }
-        if let Some(old) = old
-            && old != std::process::id()
-            && !pid_alive(old)
+        if let Some(old) = old.as_ref()
+            && old.liveness() == cmux_supervise_core::Liveness::Dead
         {
-            return Exited::Succeeded(holder_pid(&file).filter(|&p| p != old));
+            return Exited::Succeeded(holder_pid(&file).filter(|&p| p != old.pid));
         }
         if tokio::time::Instant::now() >= deadline {
             return Exited::StillHeld;
@@ -348,7 +420,11 @@ pub(super) async fn wait_for_exit_of(lock: PathBuf, old: Option<u32>, budget: Du
 
 /// Windows: no pid to follow; only a free lock counts.
 #[cfg(windows)]
-pub(super) async fn wait_for_exit_of(lock: PathBuf, _old: Option<u32>, budget: Duration) -> Exited {
+pub(super) async fn wait_for_exit_of(
+    lock: PathBuf,
+    _old: Option<LockOwner>,
+    budget: Duration,
+) -> Exited {
     if wait_for_lock_release_with_budget(lock, Some(budget)).await {
         Exited::Released
     } else {
@@ -534,12 +610,22 @@ mod tests {
         let old_pid = orphan_sleep("0.3");
         let successor = acquire_lock(&lock).unwrap();
         let started = std::time::Instant::now();
-        let exited = wait_for_exit_of(lock.clone(), Some(old_pid), Duration::from_secs(10)).await;
+        let exited = wait_for_exit_of(
+            lock.clone(),
+            Some(LockOwner { pid: old_pid, start_time: None, boot_id: None }),
+            Duration::from_secs(10),
+        )
+        .await;
         let took = started.elapsed();
         // Still held by the successor; a stop that only waits for a free lock waits out its budget.
         let still = wait_for_exit_of(lock.clone(), None, Duration::from_millis(200)).await;
         drop(successor);
-        let freed = wait_for_exit_of(lock.clone(), Some(old_pid), Duration::from_secs(1)).await;
+        let freed = wait_for_exit_of(
+            lock.clone(),
+            Some(LockOwner { pid: old_pid, start_time: None, boot_id: None }),
+            Duration::from_secs(1),
+        )
+        .await;
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(exited, Exited::Succeeded(Some(std::process::id())), "{took:?}");
         assert!(took < Duration::from_secs(5), "the wait ran out its budget: {took:?}");
@@ -559,11 +645,44 @@ mod tests {
         let lock = dir.join("daemon.lock");
         let old = orphan_sleep("30");
         let held = acquire_lock(&lock).unwrap();
-        let exited = wait_for_exit_of(lock.clone(), Some(old), Duration::from_millis(300)).await;
+        let exited = wait_for_exit_of(
+            lock.clone(),
+            Some(LockOwner { pid: old, start_time: None, boot_id: None }),
+            Duration::from_millis(300),
+        )
+        .await;
         // SAFETY: ends the sleep this test started, by the pid `sh` printed for it.
         unsafe { libc::kill(old as libc::pid_t, libc::SIGKILL) };
         drop(held);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(exited, Exited::StillHeld);
+    }
+
+    /// A reused pid must be considered the old daemon's exit when its start identity changed.
+    /// Repeating the check keeps this regression fast and catches code that falls back to pid-only
+    /// liveness on any iteration.
+    #[tokio::test]
+    async fn a_reused_pid_does_not_hold_restart_wait() {
+        let dir = std::env::temp_dir().join(format!(
+            "acpmux-lock-reused-pid-{}-{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("daemon.lock");
+        let held = acquire_lock(&lock).unwrap();
+        let current = cmux_supervise_core::identity::current().expect("test process identity");
+        let old = LockOwner {
+            pid: current.pid,
+            start_time: Some(current.start_time.saturating_add(1)),
+            boot_id: Some(current.boot_id),
+        };
+        for _ in 0..256 {
+            let exited =
+                wait_for_exit_of(lock.clone(), Some(old.clone()), Duration::from_millis(50)).await;
+            assert_eq!(exited, Exited::Succeeded(None));
+        }
+        drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

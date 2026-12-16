@@ -970,6 +970,36 @@ pub fn paused_app_message(pid: i32) -> String {
     )
 }
 
+/// Why a window of `pid` was not found when the app did not answer
+/// accessibility within `seconds` (pure): a slow app, not a missing window.
+/// `priority` is its scheduler priority; at or below
+/// [`BACKGROUND_PRIORITY_MAX`] macOS runs it in the background band (App Nap:
+/// launched with `open -g` and never activated), which a busy Mac starves.
+pub fn unanswered_windows_message(
+    pid: i32,
+    id: u32,
+    seconds: f32,
+    priority: Option<i32>,
+) -> String {
+    let why = match priority {
+        // retry-prompt-ok: bringing the app to the front takes focus from what the person is doing, so the
+        // caller chooses it; the call does not activate apps on its own
+        Some(p) if p <= BACKGROUND_PRIORITY_MAX => format!(
+            "macOS runs it at background priority {p} (App Nap: it was launched in the background and never activated) and this Mac is too busy to schedule it; bring it to the front once (launch_app, or click it), then retry"
+        ),
+        // retry-prompt-ok: the call already waited `seconds` for it; waiting longer or moving on is the caller's
+        // call, and a hung app may never answer
+        _ => "it is busy or hung; retry when it answers".to_string(),
+    };
+    format!(
+        "the app (pid {pid}) did not answer accessibility within {seconds} s, so window {id} could not be read: {why}"
+    )
+}
+
+/// The highest scheduler priority of macOS's background band (darwinbg, App
+/// Nap): such a thread runs only when nothing else wants the CPU.
+pub const BACKGROUND_PRIORITY_MAX: i32 = 4;
+
 /// Why a disabled background menu item must not be made available (pure):
 /// in a launch list (Services, Open With, Share, Recent Items, Quick
 /// Actions) or unplaced; under an open command (Open Recent); titled open
