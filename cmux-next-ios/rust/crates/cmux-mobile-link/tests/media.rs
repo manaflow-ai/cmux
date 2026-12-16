@@ -96,7 +96,7 @@ struct Source {
     /// Size frames to the lane's target and skip one while the lane says
     /// it is congested, as the Mac's browser host does.
     adaptive: bool,
-    /// Fire this at frame `.0`.
+    /// Fire this after sending frame `.0`.
     signal_at: Option<(u64, tokio::sync::oneshot::Sender<()>)>,
 }
 
@@ -131,11 +131,6 @@ async fn stream_with(pair: &Pair, n: u64, mut source: Source) -> Streamed {
     let mut keyframe_next = true;
     for i in 0..n {
         ticker.tick().await;
-        if source.signal_at.as_ref().is_some_and(|(at, _)| *at == i)
-            && let Some((_, signal)) = source.signal_at.take()
-        {
-            let _ = signal.send(());
-        }
         if i % 60 == 59 {
             targets.push(claim.state().target_bps);
         }
@@ -172,6 +167,13 @@ async fn stream_with(pair: &Pair, n: u64, mut source: Source) -> Streamed {
         };
         let au = access_unit(keyframe, size, (i % 200) as u8 + 3);
         claim.send(OutgoingFrame { access_unit: au, capture_us: i * 16_667 }).await.unwrap();
+        // The roam test counts only frames strictly after this timestamp. A fast
+        // PLI must not turn the boundary frame itself into the requested keyframe.
+        if source.signal_at.as_ref().is_some_and(|(at, _)| *at == i)
+            && let Some((_, signal)) = source.signal_at.take()
+        {
+            let _ = signal.send(());
+        }
         while let Ok(frame) = frames.frames.try_recv() {
             got.push(frame);
         }

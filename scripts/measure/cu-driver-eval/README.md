@@ -4,9 +4,9 @@ HQ#7146 G3a/G3b: how well each way of sending input, and each Cua Driver build, 
 without disturbing the person at the keyboard. `scripts/measure/cu-driver-eval.sh` runs it on one
 console Mac whose processes hold Accessibility and event posting. No fleet worker's step does, so
 the fleet runs it inside the bench VM ([below](#bench-vm-scriptsmeasurecu-driver-benchsh)), where SIP
-is off and the A/B's own executables are granted. `.github/workflows/cu-driver-eval.yml` does that at
-the feat-cmux-next tip and writes a summary.md that compares each rate with the last successful run.
-Scheduled workflows run only from the default branch, so a dispatcher on main starts it once a day.
+is off and the A/B's own executables are granted. The daily Computer Use eval (suite=cueval) calls a model,
+so it never runs in CI (Lawrence, 2026-12-03: "no LLM ever gets called (including evals etc) in CI/CD at ALL"):
+a lane host runs it at 11:17Z (cmux-infra tools/cu_eval_daily.py, the cu-eval role).
 
 ```
 cmux-ci run --class exclusive --measurement --label measure --label macos-26 \

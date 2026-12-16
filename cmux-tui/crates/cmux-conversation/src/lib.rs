@@ -59,9 +59,9 @@ pub use reducer::{
     valid_participant_id, valid_token, validate_parts,
 };
 pub use search::{
-    MAX_QUERY_CHARS, MAX_SEARCH_LIMIT, MIN_SEARCH_LIMIT, SNIPPET_CHARS, SearchHit, SearchInput,
-    SearchReject, SearchSource, fold_query, message_text, search_conversations, search_hit,
-    snippet_of, sort_hits, validate_search,
+    CompiledQuery, MAX_QUERY_CHARS, MAX_SEARCH_LIMIT, MIN_SEARCH_LIMIT, SNIPPET_CHARS, SearchHit,
+    SearchInput, SearchReject, SearchSource, TopKHits, fold_query, message_text,
+    search_conversations, search_hit, snippet_of, sort_hits, validate_search,
 };
 pub use types::{
     AgentClass, Change, ConversationHead, DerivedImage, Message, Op, Origin, Part, PartRef,

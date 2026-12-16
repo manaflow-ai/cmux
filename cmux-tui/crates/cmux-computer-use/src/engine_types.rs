@@ -1,10 +1,12 @@
+use std::fmt;
+
 use serde_json::{Value, json};
 
 use crate::desktop::DesktopError;
 use crate::policy::{OriginKind, Refusal, TargetApp};
 
 /// Who is calling.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CallContext {
     /// The agent session key (stable across reconnects and worker restarts).
     pub session: String,
@@ -19,18 +21,46 @@ pub struct CallContext {
     pub scope: Option<crate::wire::TargetScope>,
 }
 
+// Caller-provided strings and target identifiers belong to the request,
+// not to routine diagnostic logs.
+impl fmt::Debug for CallContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let origin = match &self.origin {
+            OriginKind::Local => "local",
+            OriginKind::Remote { .. } => "remote",
+        };
+        f.debug_struct("CallContext")
+            .field("origin", &origin)
+            .field("has_call_id", &self.call_id.is_some())
+            .field("scoped", &self.scope.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// The `_meta` key of an MCP text block that holds a look's outline, and
 /// where in the result's JSON it was (`tree` or `state.tree`).
 pub const OUTLINE_META: &str = "cmux/outline";
 
 /// A tool's result.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ToolOutput {
     pub is_error: bool,
     /// A refusal or failure code (`app_denied`, `person_in_control`, ...).
     pub code: Option<String>,
     pub body: Value,
     pub png_base64: Option<String>,
+}
+
+// The result may contain screenshots, accessibility text, or recording
+// data. Debug is intentionally independent of the full result encodings.
+impl fmt::Debug for ToolOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ToolOutput")
+            .field("is_error", &self.is_error)
+            .field("has_code", &self.code.is_some())
+            .field("has_image", &self.png_base64.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ToolOutput {

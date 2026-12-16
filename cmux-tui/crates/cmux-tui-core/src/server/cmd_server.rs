@@ -4,6 +4,25 @@
 //! Each function is one `Command` arm of `handle_command_with_cancellation`.
 //! `identify` is built in the cmux-tui binary crate (identify_reply.rs).
 
+#[path = "api_describe.rs"]
+pub(super) mod api_describe;
+#[path = "api_list.rs"]
+pub(super) mod api_list;
+#[path = "describe_api.rs"]
+pub(super) mod describe_api;
+
+use super::Command;
+
+pub(super) fn api_command(command: &Command) -> Option<anyhow::Result<Value>> {
+    match command {
+        Command::DescribeApi => Some(describe_api::describe_api()),
+        Command::ApiDescribe { method } => Some(api_describe::api_describe(method)),
+        Command::ApiList => Some(api_list::api_list()),
+        Command::ApiLlms => Some(api_list::api_llms()),
+        _ => None,
+    }
+}
+
 use crate::panic_free::JsonFields;
 use anyhow::Context;
 

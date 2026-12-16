@@ -40,6 +40,9 @@ def standby_script(tmp: Path, answer: dict, exit_code: int = 0) -> str:
 class SwiftReach(unittest.TestCase):
     def worker(self, tmp: Path, reach: str) -> "upw.Worker":
         w = upw.Worker(tmp / "state", None, None, None)
+        # A worker up past its startup grace that no Mac has pulled from: since #81772 a never-polled worker is
+        # fresh while it starts, and an ask then waits PEER_SECONDS for a Mac that never comes.
+        w.pulls.started_at = time.monotonic() - upw.PULL_STALE_S - 1
         w.swift_on = False
         w.swift_peer = upw.PULL
         w.swift_reach = reach

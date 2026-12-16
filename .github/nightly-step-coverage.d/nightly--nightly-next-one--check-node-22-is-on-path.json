@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Check node 22 is on PATH",
+  "plumbing": true,
+  "note": "puts the signer pinned Node 22 on PATH when setup-node exits 0 without it (scripts/ci/ensure-setup-node.sh, tested by tests/test_ensure_setup_node.py)"
+}
