@@ -466,6 +466,13 @@ fn agent_of(family: &str) -> Option<Agent> {
     }
 }
 
+/// Whether Antigravity's own login (`~/.gemini`) is signed in.
+async fn antigravity_default_signed_in() -> bool {
+    tokio::task::spawn_blocking(|| super::accounts::antigravity_login(None).signed_in)
+        .await
+        .unwrap_or(false)
+}
+
 /// An agent that keeps one login of its own and lists no accounts: a sign-in names its family
 /// and adds no account home (GitHub's add names its login only at finish).
 fn one_login(agent: Agent) -> bool {
@@ -551,6 +558,16 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             }
             if one_login(agent) {
                 (agent, None, None, None, None)
+            } else if agent == Agent::Antigravity && !antigravity_default_signed_in().await {
+                // Antigravity's first sign-in is its own login (`~/.gemini`), as before; only
+                // once that one is signed in does a sign-in add another account home.
+                (
+                    agent,
+                    Some(super::accounts::ANTIGRAVITY_LOGIN_ID.to_owned()),
+                    None,
+                    None,
+                    None,
+                )
             } else {
                 let listed = accounts(hub).await?;
                 let user_home = dirs::home_dir()

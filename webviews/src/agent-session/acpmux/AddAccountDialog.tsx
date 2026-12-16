@@ -227,8 +227,9 @@ export function AddAccountPanel({
   const cli = known ? t(known.cli) : brand;
   // A new Claude or ChatGPT login signs in right here, in the daemon's own sign-in.
   const inPlace = !!signIn && signsInInPlace(family);
-  // Antigravity's own login signs in here too: Google's page in the default browser, its code pasted
-  // in the card (acpmux `account_sign_in`, family antigravity), never a terminal tab.
+  // Antigravity signs in here too: Google's page in the default browser, its code pasted in the card
+  // (acpmux `account_sign_in`, family antigravity), never a terminal tab. The daemon signs in agy's
+  // own login first, then adds each further Google account in a folder of its own.
   const googleInPlace = !!signIn && family === "antigravity";
   const signInVia = useMemo<AccountSignInTransport>(
     () => signIn ?? { run: async () => ({ ok: true, value: {} }) },
@@ -250,9 +251,10 @@ export function AddAccountPanel({
     [],
   );
   const signedIn = session.running?.view.state === "signedIn";
-  // Antigravity's login is agy's own store, no route of cmux's: the daemon names it by the family.
+  // Antigravity's first sign-in is agy's own login (`antigravity-login`); once that one is signed
+  // in, each further sign-in is another account in its own folder (`antigravity-2`, ...).
   const signedInRouteId =
-    session.running?.view.state === "signedIn" && !googleInPlace
+    session.running?.view.state === "signedIn"
       ? (session.running.view.account ?? session.running.account ?? undefined)
       : undefined;
   const added = useRef(onAdded);
