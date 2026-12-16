@@ -530,7 +530,7 @@ fn same_user(conn: &UnixStream) -> bool {
 /// One held-pipe stream after its header (and the client's connection a dial header came with):
 /// the pipe it opens or resumes.
 async fn carry(
-    conn: BufReader<UnixStream>,
+    mut conn: BufReader<UnixStream>,
     header: Header,
     cli: Option<std::os::fd::OwnedFd>,
     parking: &Arc<Parking<TcpStream>>,
