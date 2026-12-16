@@ -179,6 +179,9 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
             ringArc?.isHidden = true
             return
         }
+        // The ink of the neighbours' glyphs: 14.4 of the 24-unit grid.
+        let glyph = iconSide?() ?? (isToolbar ? OmnibarStyle.toolbarIconSize : bounds.width)
+        let fraction = progress < 0 ? 0.3 : CGFloat(max(0.02, min(1, progress)))
         let track = ringTrack ?? makeRingLayer(in: layer)
         let arc = ringArc ?? makeRingLayer(in: layer)
         ringTrack = track
@@ -186,17 +189,16 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
         // No implicit animation: the ring follows the bytes in steps (motion: allow, it never animates).
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let inset: CGFloat = 2.5
-        let rect = bounds.insetBy(dx: inset, dy: inset)
         let path = CGMutablePath()
-        // From 12 o'clock, clockwise on screen: in a flipped view y grows down,
-        // so the top is -90° and a growing angle turns clockwise.
+        let width = max(1.5, glyph / 14)
+        let radius = (glyph * 0.7 - width) / 2
         let top: CGFloat = isFlipped ? -.pi / 2 : .pi / 2
-        path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: min(rect.width, rect.height) / 2,
+        path.addArc(center: CGPoint(x: bounds.midX, y: bounds.midY), radius: radius,
                     startAngle: top, endAngle: isFlipped ? top + 2 * .pi : top - 2 * .pi, clockwise: !isFlipped)
         for ring in [track, arc] {
             ring.frame = layer.bounds
             ring.path = path
+            ring.lineWidth = width
             ring.isHidden = false
         }
         performWithTheme {
@@ -204,14 +206,16 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
             arc.strokeColor = Palette.textPrimary.cgColor
         }
         arc.strokeStart = 0
-        arc.strokeEnd = progress < 0 ? 0.2 : CGFloat(max(0.02, min(1, progress)))
+        arc.strokeEnd = fraction
+        glyphView.alphaValue = 1
+        glyphView.frame = bounds
         CATransaction.commit()
     }
 
     private func makeRingLayer(in layer: CALayer) -> CAShapeLayer {
         let ring = CAShapeLayer()
         ring.fillColor = nil
-        ring.lineWidth = 2
+        ring.lineWidth = 1.5
         ring.lineCap = .round
         ring.actions = ["strokeEnd": NSNull(), "path": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
         layer.addSublayer(ring)
