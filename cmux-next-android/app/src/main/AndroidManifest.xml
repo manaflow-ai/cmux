@@ -4,7 +4,21 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
 
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+    </queries>
     <application
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
@@ -14,6 +28,20 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Cmux"
         android:usesCleartextTraffic="false">
+        <service
+            android:name=".FeedNotificationService"
+            android:exported="false"
+            android:stopWithTask="true"
+            android:foregroundServiceType="remoteMessaging" />
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/attachment_paths" />
+        </provider>
         <activity
             android:name=".MainActivity"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|uiMode"
@@ -24,6 +52,48 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="cmux" />
+                <data android:scheme="cmux-rc" />
+                <data android:scheme="cmux-nightly" />
+                <data android:scheme="cmux-dev" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="cmux.com" />
+                <data android:host="www.cmux.com" />
+                <data android:pathPrefix="/link/" />
+                <data android:pathPrefix="/g/" />
+                <data android:pathPrefix="/deeplink/" />
+                <data android:path="/pair" />
+                <data android:pathPattern="/../link/.*" />
+                <data android:pathPattern="/../deeplink/agent" />
+                <data android:pathPattern="/..-../link/.*" />
+                <data android:pathPattern="/..-../deeplink/agent" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="cloud-api.cmux.dev" />
+                <data android:host="cloud-api-staging.cmux.dev" />
+                <data android:pathPrefix="/g/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="stack-auth-mobile-oauth-url" />
+                <data android:host="success" />
+                <data android:host="error" />
             </intent-filter>
         </activity>
     </application>

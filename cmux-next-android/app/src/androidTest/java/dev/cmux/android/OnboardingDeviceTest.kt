@@ -1,0 +1,93 @@
+package dev.cmux.android
+
+import android.content.Intent
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Test explicit debug routes only. No live account or provider is used. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+class OnboardingDeviceTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    private fun launch(scene: String, checkScreen: () -> Unit) {
+        check(BuildConfig.DEBUG)
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(app, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            putExtra("screen", scene)
+        }
+        ActivityScenario.launch<MainActivity>(intent).use {
+            compose.waitForIdle()
+            checkScreen()
+        }
+    }
+
+    @Test fun introPaginatesAndSkipStaysHiddenOnTheLastPage() = launch("setup") {
+        compose.onNodeWithText("Type, scroll back, stop a process.").assertIsDisplayed()
+        compose.onNodeWithText("Continue").performClick()
+        compose.onNodeWithContentDescription("Your agent sessions, 2 of 4").assertIsSelected()
+        compose.onNodeWithContentDescription("Your browser, 4 of 4").performClick()
+        compose.onNodeWithText("Skip").assertDoesNotExist()
+        compose.onNodeWithText("Continue").performClick()
+        compose.onNodeWithText("Choose a space").assertIsDisplayed()
+        compose.onNodeWithText("Create a team").performClick()
+        compose.onNodeWithText("Create your team").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Choose a space").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Your browser, 4 of 4").assertIsSelected()
+    }
+
+    @Test fun aTeamLoadFailureKeepsPersonalAndRetry() = launch("teams-error") {
+        compose.onNodeWithText("Personal").assertIsDisplayed()
+        compose.onNodeWithText("Create a team").assertDoesNotExist()
+        compose.onNodeWithText("Retry").performClick()
+        compose.onNodeWithText("Create a team").assertIsDisplayed()
+    }
+
+    @Test fun firstSpaceCanBePersonalOrCreatedAndSignOutCancelsInPlace() = launch("teams-empty") {
+        compose.onNodeWithText("Personal").assertIsDisplayed()
+        compose.onNodeWithText("Create a team").assertIsDisplayed()
+        compose.onNodeWithText("Manaflow").assertDoesNotExist()
+        compose.onNodeWithText("Sign out").performClick()
+        compose.onNodeWithText("Sign out and start over?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Personal").performClick()
+        compose.onNodeWithText("Connect your Mac").assertIsDisplayed()
+    }
+
+    @Test fun waitingForMacAdvancesToNotificationPrimer() = launch("pair") {
+        compose.onNodeWithText("Connect your Mac").assertIsDisplayed()
+        compose.onNodeWithText("Not now").performClick()
+        compose.onNodeWithText("Turn on notifications").assertIsDisplayed()
+        compose.onNodeWithText("Turn on notifications").performClick()
+        compose.onNodeWithText("Preview notifications").assertIsDisplayed()
+    }
+
+    @Test fun reviewAccountShowsItsReadyMacWithoutSetupInstructions() = launch("setup-review") {
+        compose.onNodeWithText("Skip").performClick()
+        compose.onNodeWithText("MacBook Pro is ready").assertIsDisplayed()
+        compose.onNodeWithText("Sign in to cmux on your Mac", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Continue").performClick()
+        compose.onNodeWithText("Turn on notifications").assertIsDisplayed()
+    }
+
+    @Test fun demoWelcomeDoesNotStartOAuth() = launch("welcome") {
+        compose.onNodeWithText("Continue with Google").performClick()
+        compose.onNodeWithText("Sign-in is unavailable in the demo.", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Continue with email").performClick()
+        compose.onNodeWithText("What's your email?").assertIsDisplayed()
+    }
+}

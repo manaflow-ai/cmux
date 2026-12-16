@@ -1,0 +1,216 @@
+package dev.cmux.android
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.io.ByteArrayInputStream
+import java.util.Base64
+import kotlin.coroutines.resume
+import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
+import uniffi.cmux_mobile_link_ffi.TerminalPrediction
+
+internal class TerminalDisplay(
+    val light: Boolean,
+    val font: String,
+    val size: Float,
+) {
+    private var web: WebView? = null
+    var viewport by mutableStateOf<TerminalGrid?>(null)
+    var away by mutableStateOf(false)
+    var alternate by mutableStateOf(false)
+    var failed by mutableStateOf(false)
+    var presented by mutableStateOf(false)
+    var onTap: () -> Unit = {}
+    var onLink: (String, Boolean) -> Unit = { _, _ -> }
+    var onInput: (ByteArray) -> Unit = {}
+    var onOlder: () -> Unit = {}
+    private var sink: TerminalPrediction? = null
+    private var overlay = ""
+    private var expiration: Job? = null
+    private var cursor = 0
+    private var columns = 0
+    private val lifetime = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
+
+    private fun clock() = (System.nanoTime() / 1000L).toULong()
+
+    fun enablePrediction(enabled: Boolean) {
+        if (enabled && sink == null) sink = TerminalPrediction(true, true)
+        sink?.set(enabled, true)
+        sink?.seedAlternateScreen(alternate)
+        predict()
+    }
+
+    fun sent(bytes: ByteArray) {
+        if (sink?.sent(bytes, clock()) == true) predict()
+    }
+
+    private fun predict() {
+        val engine = sink ?: return
+        val now = clock()
+        val layout = if (columns > 0) engine.layout(now, cursor, columns) else null
+        val value = layout?.let {
+            JSONObject().put("caret", it.caretOffset ?: -1).put("glyphs", JSONArray().apply {
+                it.glyphs.forEach { glyph ->
+                    put(JSONArray().put(glyph.offset).put(glyph.character.toInt()).put(glyph.standing.toInt()))
+                }
+            }).toString()
+        } ?: "null"
+        if (overlay != value) {
+            script("predict($value)")
+            overlay = value
+        }
+        expiration?.cancel()
+        expiration = engine.nextExpiryUs()?.let { expiry ->
+            lifetime.launch {
+                delay(((expiry.toLong() - now.toLong()) / 1000L).coerceAtLeast(1L))
+                engine.tick(clock())
+                predict()
+            }
+        }
+    }
+
+    fun script(code: String) {
+        web?.evaluateJavascript(code, null)
+    }
+
+    suspend fun write(event: TerminalEvent.Bytes) = withContext(Dispatchers.Main.immediate) {
+        if (event.reset != null) sink?.missedOutput(clock())
+        sink?.output(event.data, clock())
+        // This acknowledgment bounds the amount of PTY data waiting in the WebView.
+        // Each chunk is well below Android's Binder transaction size.
+        var offset = 0
+        do {
+            val end = minOf(event.data.size, offset + 128 * 1024)
+            val payload = Base64.getEncoder().encodeToString(event.data.copyOfRange(offset, end))
+            val grid = event.reset
+            val begin = grid != null && offset == 0
+            val last = end == event.data.size
+            val call = "write('$payload'," + (grid?.cols ?: 0) + "," + (grid?.rows ?: 0) + ",$begin,$last)"
+            val viewer = web ?: return@withContext
+            val ok = withTimeoutOrNull(15_000) {
+                suspendCancellableCoroutine<Boolean> { waiting ->
+                    viewer.evaluateJavascript(call) { value ->
+                        if (waiting.isActive) waiting.resume(value == "true")
+                    }
+                }
+            }
+            if (ok != true) {
+                failed = true
+                return@withContext
+            }
+            offset = end
+        } while (offset < event.data.size)
+    }
+
+    fun readLines(callback: (List<String>) -> Unit) {
+        web?.evaluateJavascript("lines()") { json ->
+            val list = runCatching { JSONArray(json) }.getOrNull() ?: return@evaluateJavascript
+            callback(List(list.length()) { list.optString(it) })
+        }
+    }
+
+    fun copySelection(callback: (String) -> Unit) {
+        web?.evaluateJavascript("[getSelection().toString()]") { encoded ->
+            runCatching { JSONArray(encoded).optString(0) }.getOrNull()?.let(callback)
+        }
+    }
+
+    /** No general JavaScript execution is exposed to the document. */
+    private inner class Callbacks {
+        @JavascriptInterface fun failed() { lifetime.launch { failed = true } }
+        @JavascriptInterface fun keys(encoded: String) {
+            if (encoded.length > 2 * 1024 * 1024) return
+            val bytes = runCatching { Base64.getDecoder().decode(encoded) }.getOrNull() ?: return
+            lifetime.launch { onInput(bytes) }
+        }
+        @JavascriptInterface fun tap() { lifetime.launch { onTap() } }
+        @JavascriptInterface fun link(url: String, tapped: Boolean) {
+            if (url.length in 1..8192 && url.none(Char::isISOControl)) lifetime.launch { onLink(url, tapped) }
+        }
+        @JavascriptInterface fun older() { lifetime.launch { onOlder() } }
+        @JavascriptInterface fun size(cols: Int, rows: Int) {
+            val next = runCatching { TerminalGrid(cols, rows) }.getOrNull() ?: return
+            lifetime.launch {
+                if (viewport != next) sink?.layoutChanged(clock())
+                viewport = next
+            }
+        }
+        @JavascriptInterface fun scrolled(value: Boolean) { lifetime.launch { away = value } }
+        @JavascriptInterface fun alternate(value: Boolean) { lifetime.launch { alternate = value } }
+        @JavascriptInterface fun frame(x: Int, width: Int) {
+            lifetime.launch {
+                presented = true
+                cursor = x
+                columns = width
+                sink?.presentedFrame(clock())
+                predict()
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun create(context: Context): WebView = WebView(context).apply {
+        web = this
+        setBackgroundColor(if (light) android.graphics.Color.WHITE else android.graphics.Color.BLACK)
+        settings.apply {
+            javaScriptEnabled = true
+            blockNetworkLoads = true
+            allowFileAccess = false
+            allowContentAccess = false
+            domStorageEnabled = false
+            textZoom = 100
+            setSupportMultipleWindows(false)
+        }
+        isSaveEnabled = false
+        importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        addJavascriptInterface(Callbacks(), "Phone")
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (request.isForMainFrame && request.url.scheme in listOf("about", "data")) return null
+                return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(byteArrayOf()))
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                lifetime.launch {
+                    val wasm = try {
+                        withContext(Dispatchers.IO) {
+                            context.assets.open("ghostty-vt.wasm").use { Base64.getEncoder().encodeToString(it.readBytes()) }
+                        }
+                    } catch (_: java.io.IOException) {
+                        failed = true
+                        return@launch
+                    }
+                    val face = when (font) {
+                        "sans-serif-monospace", "serif-monospace" -> font
+                        else -> "monospace"
+                    }
+                    script("window.vtSource=''")
+                    wasm.chunked(100_000).forEach { script("window.vtSource+='$it';void 0") }
+                    script("init(window.vtSource,$size,$light,'$face'); delete window.vtSource")
+                }
+            }
+        }
+        // The document is built exclusively from source constants, with no untrusted origin.
+        val page = terminalGhosttyPage.replace("</script>", "\n" + terminalKeyboardJS + "\n</script>")
+        loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
+    }
+
+    fun dispose() {
+        lifetime.cancel()
+        sink?.close()
+        sink = null
+        web?.removeJavascriptInterface("Phone")
+        web?.destroy()
+        web = null
+    }
+}

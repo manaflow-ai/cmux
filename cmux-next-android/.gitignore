@@ -2,3 +2,5 @@ build/
 .gradle/
 local.properties
 .generated/
+.kotlin/
+evidence/

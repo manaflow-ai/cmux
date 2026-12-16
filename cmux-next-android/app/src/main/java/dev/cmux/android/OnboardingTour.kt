@@ -1,0 +1,133 @@
+package dev.cmux.android
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+private enum class TourPage(
+    val scene: String, val title: String, val caption: String, val description: String,
+    val dark: Int, val light: Int,
+) {
+    TERMINAL("terminal", "Your terminals", "Type, scroll back, stop a process.",
+        "Codex in a terminal on your Mac, with the key row.",
+        R.drawable.onboarding_terminal_dark, R.drawable.onboarding_terminal_light),
+    AGENT("agent", "Your agent sessions", "Answer your agents' questions, review the diff.",
+        "An agent asks which transport to use, under its diff.",
+        R.drawable.onboarding_agent_dark, R.drawable.onboarding_agent_light),
+    CHIEF("chief", "Chief", "Say what you want. Chief runs the agents.",
+        "A conversation with Chief, which starts agents on your Mac.",
+        R.drawable.onboarding_chief_dark, R.drawable.onboarding_chief_light),
+    BROWSER("browser", "Your browser", "Your Mac's tabs, streamed live.",
+        "A browser tab on your Mac, open on the phone.",
+        R.drawable.onboarding_browser_dark, R.drawable.onboarding_browser_light),
+}
+
+@Composable
+internal fun OnboardingTour(start: String, plan: List<FirstRunStep>, next: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.background.luminance() < .5f
+    val pages = TourPage.entries
+    val pager = rememberPagerState(
+        initialPage = pages.indexOfFirst { it.scene == start.removePrefix("setup-") }.coerceAtLeast(0),
+        pageCount = { pages.size },
+    )
+    val scope = rememberCoroutineScope()
+    fun select(index: Int) {
+        scope.launch { pager.animateScrollToPage(index) }
+    }
+    OnboardingHeader(FirstRunStep.INTRO, plan, skip = next.takeUnless { pager.currentPage == pages.lastIndex })
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val screen = maxHeight
+            val margin = minOf(56.dp, maxWidth * .14f)
+            Column(Modifier.verticalScroll(rememberScrollState()).heightIn(min = screen).padding(top = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                HorizontalPager(
+                    state = pager,
+                    contentPadding = PaddingValues(horizontal = margin),
+                    pageSpacing = 12.dp,
+                    modifier = Modifier.height((screen - 140.dp).coerceIn(276.dp, 640.dp))
+                        .fillMaxWidth().onboardingRise(0),
+                ) { position ->
+                    val page = pages[position]
+                    val shape = RoundedCornerShape(26.dp)
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Image(
+                            painterResource(if (dark) page.dark else page.light), page.description,
+                            Modifier.fillMaxHeight().aspectRatio(402f / 874f).graphicsLayer {
+                                val behind = abs((pager.currentPage - position) + pager.currentPageOffsetFraction).coerceAtMost(1f)
+                                scaleX = 1 - behind * .06f
+                                scaleY = scaleX
+                                alpha = 1f - behind * .4f
+                            }.shadow(12.dp, shape).clip(shape).border(.5.dp, colors.outlineVariant, shape),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                AnimatedContent(targetState = pages[pager.currentPage], label = "Tour caption",
+                    modifier = Modifier.widthIn(max = 400.dp).onboardingRise(1)) { page ->
+                    Text(
+                        page.caption,
+                        Modifier.heightIn(min = 52.dp).padding(horizontal = 20.dp).semantics {
+                            heading()
+                            contentDescription = "${page.title}. ${page.caption}"
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                        color = colors.onBackground, fontSize = 20.sp, lineHeight = 25.sp,
+                        textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Row(Modifier.onboardingRise(2), horizontalArrangement = Arrangement.Center) {
+                    pages.forEachIndexed { position, page ->
+                        val selected = position == pager.currentPage
+                        val width by animateDpAsState(if (selected) 20.dp else 7.dp, label = "Page indicator")
+                        Box(Modifier.width(width + 15.dp).height(36.dp)
+                            .selectable(selected, role = Role.Tab) { select(position) }
+                            .semantics { contentDescription = "${page.title}, ${position + 1} of ${pages.size}" },
+                            contentAlignment = Alignment.Center) {
+                            Spacer(Modifier.size(width, 7.dp).background(
+                                colors.onBackground.copy(alpha = if (selected) 1f else .25f), CircleShape))
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+            OnboardingButton("Continue") {
+                if (!pager.isScrollInProgress) {
+                    if (pager.currentPage == pages.lastIndex) next() else select(pager.currentPage + 1)
+                }
+            }
+        }
+    }
+}

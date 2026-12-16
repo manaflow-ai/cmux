@@ -11135,6 +11135,28 @@ public func tailscaleConnected() -> Bool  {
 })
 }
 /**
+ * Domain and ordered fields separated by single NUL bytes.
+ */
+public func approvalBytes(domain: String, parts: [String]) -> Data  {
+    return try!  FfiConverterData.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_approval_bytes(
+        FfiConverterString.lower(domain),
+        FfiConverterSequenceString.lower(parts),$0
+    )
+})
+}
+/**
+ * Digest of the answer as sent. A JSON null (no answer) signs an empty field.
+ * Invalid input returns None, distinct from an absent answer.
+ */
+public func approvalDigest(json: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_approval_digest(
+        FfiConverterString.lower(json),$0
+    )
+})
+}
+/**
  * How long held events wait, for the phone's timer.
  */
 public func chiefHoldLimitMs() -> UInt64  {
@@ -11397,6 +11419,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_tailscale_connected() != 55466) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_approval_bytes() != 39077) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_approval_digest() != 50919) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_chief_hold_limit_ms() != 4455) {

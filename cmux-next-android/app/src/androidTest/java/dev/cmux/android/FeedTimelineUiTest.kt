@@ -1,0 +1,154 @@
+package dev.cmux.android
+
+import android.content.Context
+import android.content.Intent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.util.UUID
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Run only against the debug demo. Leaving a test restores the selected demo team and
+ * removes its temporary read marks so later captures never inherit an archived row. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+class FeedTimelineUiTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    private fun launch(scene: String, verify: (MainActivity) -> Unit) {
+        check(BuildConfig.DEBUG)
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
+        val team = "feed-test-${UUID.randomUUID()}"
+        val before = prefs.getString("activeTeam", null)
+        val beforeTab = prefs.getString("tab", null)
+        val intent = Intent(app, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            putExtra("screen", scene)
+        }
+        try {
+            prefs.edit().putString("activeTeam", team).apply()
+            ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                lateinit var activity: MainActivity
+                scenario.onActivity { activity = it }
+                compose.waitForIdle()
+                verify(activity)
+            }
+        } finally {
+            val edit = prefs.edit().putString("activeTeam", before).putString("tab", beforeTab)
+            prefs.all.keys.filter { it.startsWith("feed.$team.") }.forEach { edit.remove(it) }
+            edit.apply()
+        }
+    }
+
+    @Test fun arrivalsPreserveVisibleReader() = launch("feed") { activity ->
+        // Drive an actual arrival while the list is scrolled, between the two measurements.
+        lateinit var model: FeedModel
+        compose.runOnUiThread {
+            val prefs = activity.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
+            val identity = IdentityService(activity)
+            val live = LiveSession(identity, prefs, true)
+            activity.setContent {
+                CompositionLocalProvider(LocalDemo provides true, LocalPrefs provides prefs,
+                    LocalLive provides live, LocalIdentity provides identity) {
+                    MaterialTheme {
+                        FeedProvider(true, prefs.getString("activeTeam", null)) {
+                            val feed = requireNotNull(LocalFeed.current)
+                            SideEffect { model = feed.model }
+                            FeedRoute("feed", menu = {}, open = {})
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("feed.list").performScrollToIndex(3)
+        fun y() = compose.onNodeWithTag("feed.row.f-permission").assertIsDisplayed().getUnclippedBoundsInRoot().top
+        val before = y()
+        compose.runOnIdle { model.demoArrivals() }
+        compose.onNodeWithTag("feed.newPill").assertIsDisplayed()
+        assertTrue((y() - before) in (-1).dp..1.dp)
+    }
+
+    @Test fun longMarkdownHasBoundedCollapsedHeight() {
+        // AgentMarkdown uses native text even for rich cells. Traversing many pages must
+        // never accumulate web engines, including for prefetched / hidden cards.
+        fun countWebViews(view: View): Int = when (view) {
+            is WebView -> 1
+            is ViewGroup -> (0 until view.childCount).sumOf { countWebViews(view.getChildAt(it)) }
+            else -> 0
+        }
+        launch("feed-long") { activity ->
+            val list = compose.onNodeWithTag("feed.list")
+            repeat(12) { index ->
+                list.performScrollToIndex(index * 2)
+                compose.runOnIdle { assertEquals(0, countWebViews(activity.window.decorView)) }
+            }
+        }
+        launch("feed-show-more") {
+            val body = compose.onNodeWithTag("feed.body.f-long", useUnmergedTree = true)
+            fun height() = body.getUnclippedBoundsInRoot().let { it.bottom - it.top }
+            val expanded = height()
+            compose.onNodeWithText("Show less", useUnmergedTree = true).performScrollTo().performClick()
+            compose.onNodeWithText("Show more", useUnmergedTree = true).assertExists()
+            assertTrue(height() < expanded)
+        }
+    }
+
+    @Test fun newPillKeepsReaderInPlaceAndJumpsToLatest() = launch("feed-new") {
+        compose.onNodeWithTag("feed.newPill").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("feed.row.live-review").assertIsDisplayed()
+        compose.onNodeWithTag("feed.newPill").assertDoesNotExist()
+    }
+
+    @Test fun replyRevealsAboveKeyboardAndSendsThroughRustAction() = launch("feed-reply") {
+        compose.onNodeWithTag("feed.reply.field.f-pricing", useUnmergedTree = true)
+            .assertIsDisplayed().assertIsFocused().performTextInput("Check the staging build")
+        compose.onNodeWithTag("feed.reply.send.f-pricing", useUnmergedTree = true)
+            .assertIsDisplayed().performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("You replied", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Check the staging build", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun groupedHistoryExpandsAndCloses() = launch("feed-finished") {
+        val list = compose.onNodeWithTag("feed.list")
+        list.performScrollToNode(hasTestTag("feed.fold.f-run-4"))
+        compose.onNodeWithTag("feed.fold.f-run-4").performClick()
+        list.performScrollToNode(hasTestTag("feed.row.f-run-3"))
+        compose.onNodeWithTag("feed.row.f-run-3").assertIsDisplayed()
+        list.performScrollToNode(hasTestTag("feed.fold.f-run-4"))
+        compose.onNodeWithTag("feed.fold.f-run-4").performClick()
+        compose.onNodeWithTag("feed.row.f-run-3").assertDoesNotExist()
+    }
+
+    @Test fun fullSwipeOfPermissionDeniesAndNeverApproves() = launch("feed-permission") {
+        compose.onNodeWithTag("feed.row.f-permission").performTouchInput { swipeLeft() }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Denied", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Allowed once", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun fullSwipeOfFinishedItemOffersUndo() = launch("feed-finished") {
+        compose.onNodeWithTag("feed.row.f-pricing").performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("feed.row.f-pricing").assertDoesNotExist()
+        compose.onNodeWithText("Undo").performClick()
+        compose.onNodeWithTag("feed.row.f-pricing").assertIsDisplayed()
+    }
+}

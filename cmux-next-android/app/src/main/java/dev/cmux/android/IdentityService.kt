@@ -1,0 +1,437 @@
+package dev.cmux.android
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.SystemClock
+import java.io.IOException
+import java.util.UUID
+import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+internal fun JSONObject.text(key: String) = (opt(key) as? String)?.takeIf { it.isNotBlank() }
+
+internal suspend fun <T> identityIO(operation: suspend () -> T): T = withContext(Dispatchers.IO) {
+    try {
+        operation()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IdentityError) {
+        throw e
+    } catch (e: LinkFailure) {
+        if (e.unpaired) throw IdentityError("The Mac didn’t allow this phone to connect.", IdentityIssue.DECLINED)
+        if (e.unauthorized) throw IdentityError("Sign in again.", IdentityIssue.SIGNED_OUT)
+        throw IdentityError(e.message ?: "Couldn’t reach the Mac.", IdentityIssue.OFFLINE)
+    } catch (_: IOException) {
+        throw IdentityError("Couldn’t reach the service. Check your connection and try again.", IdentityIssue.OFFLINE)
+    } catch (_: Exception) {
+        // SDK exceptions can include request URLs, headers or pieces of a malformed response.
+        throw IdentityError("Couldn’t complete this request securely. Please try again.")
+    }
+}
+
+/** Native authentication and account-scoped data. The vault never stores the entered code. */
+internal class IdentityService(context: Context) {
+    internal val app = context.applicationContext
+    internal val vault = IdentityVault(app)
+    val sessionExpired = expired.asStateFlow()
+
+    private companion object {
+        // Activities may overlap during rotation or browser handoff.
+        val gate = Mutex()
+        val refreshGate = Mutex()
+        val expired = MutableStateFlow(false)
+        val tokenScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        var backgroundRead: Job? = null
+        const val SESSION = "session"
+        const val PENDING = "pending"
+        const val FEED = "feed"
+        const val CHIEF = "chief"
+        const val TERMINAL_CHATS = "terminal_chats"
+        const val AGENT_CHATS = "agent_chats"
+        const val AGENT_HISTORY = "agent_history"
+        val sessionRecords = arrayOf(PENDING, FEED, CHIEF, TERMINAL_CHATS, AGENT_CHATS, AGENT_HISTORY)
+        val refreshLead = Random.nextInt(60, 121)
+        var blockedUntil = 0L
+        var rateLimitStreak = 0
+        val client get() = BuildConfig.IDENTITY_PUBLIC_KEY.ifBlank { "__stack_public_client__" }
+    }
+
+    suspend fun sendEmail(email: String) = identityIO {
+        val address = email.trim()
+        if (!IdentityProtocol.validEmail(address)) {
+            throw IdentityError("Enter a valid email address.")
+        }
+        val request = begin()
+        val callback = if (BuildConfig.DEBUG) "http://localhost:3000/auth/callback" else "https://cmux.com/auth/callback"
+        val result = IdentityHttp.call(
+            IdentityServer.STACK, "/auth/otp/send-sign-in-code", "POST",
+            body = JSONObject().put("email", address).put("callback_url", callback)
+        ).value("Couldn’t send a sign-in code. Please try again.")
+        val nonce = result.text("nonce") ?: throw IdentityError("Request another sign-in code.")
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            checkRequest(request)
+            vault.put(PENDING, JSONObject().put("email", address).put("nonce", nonce).put("request", request))
+        }
+    }
+
+    suspend fun verifyEmail(email: String, code: String) = identityIO {
+        val pending = gate.withLock { vault.get(PENDING) }
+        if (pending == null || !email.trim().equals(pending.text("email"), ignoreCase = true)) {
+            throw IdentityError("Request a new sign-in code for this email address.")
+        }
+        val fullCode = IdentityProtocol.emailCode(code.trim(), pending.getString("nonce"))
+        val response = IdentityHttp.call(
+            IdentityServer.STACK, "/auth/otp/sign-in", "POST",
+            body = JSONObject().put("code", fullCode)
+        )
+        finish(response.value("That code is invalid or expired. Check the code or request a new one."), pending.getString("request"))
+    }
+
+    suspend fun openProvider(activity: Activity, provider: String) {
+        val destination = identityIO {
+            if (provider !in setOf("google", "github", "apple")) throw IdentityError("Choose a sign-in method.")
+            val request = begin()
+            val state = IdentityProtocol.nonce()
+            val verifier = IdentityProtocol.nonce()
+            val params = IdentityProtocol.form(
+                "client_id" to BuildConfig.IDENTITY_PROJECT, "client_secret" to client,
+                "redirect_uri" to IdentityProtocol.SUCCESS, "error_redirect_uri" to IdentityProtocol.ERROR,
+                "scope" to "legacy", "state" to state, "grant_type" to "authorization_code",
+                "code_challenge" to IdentityProtocol.challenge(verifier), "code_challenge_method" to "S256",
+                "response_type" to "code", "type" to "authenticate", "stack_response_mode" to "json"
+            )
+            val result = IdentityHttp.call(IdentityServer.STACK, "/auth/oauth/authorize/$provider?$params")
+                .value("Couldn’t start sign-in. Try again.")
+            val url = IdentityProtocol.providerUrl(result.getString("location"))
+            gate.withLock {
+                currentCoroutineContext().ensureActive()
+                checkRequest(request)
+                vault.put(PENDING, JSONObject().put("state", state).put("verifier", verifier)
+                    .put("time", System.currentTimeMillis()).put("request", request))
+            }
+            url
+        }
+        withContext(Dispatchers.Main) {
+            try {
+                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(destination)).addCategory(Intent.CATEGORY_BROWSABLE))
+            } catch (_: RuntimeException) {
+                throw IdentityError("Couldn’t open a browser. Try signing in by email.")
+            }
+        }
+    }
+
+    suspend fun acceptCallback(uri: Uri): Boolean = identityIO {
+        val exchange = gate.withLock {
+            val pending = vault.get(PENDING) ?: return@identityIO false
+            val state = pending.text("state") ?: return@identityIO false
+            val code = IdentityProtocol.callbackCode(uri.toString(), state, System.currentTimeMillis() - pending.getLong("time"))
+                ?: return@identityIO false
+            // Consume the state before exchange so duplicated callbacks cannot race.
+            vault.put(PENDING, JSONObject().put("request", pending.getString("request")))
+            pending to code
+        }
+        val (request, code) = exchange
+        val tokens = tokenRequest(
+            "grant_type" to "authorization_code", "code" to code, "redirect_uri" to IdentityProtocol.SUCCESS,
+            "code_verifier" to request.getString("verifier")
+        ).value("The sign-in link expired. Sign in again.")
+        finish(tokens, request.getString("request"))
+        true
+    }
+
+    private suspend fun begin(): String = gate.withLock {
+        if (vault.get(SESSION) != null) throw IdentityError("Sign out before switching accounts.")
+        expired.value = false
+        val id = UUID.randomUUID().toString()
+        vault.put(PENDING, JSONObject().put("request", id))
+        id
+    }
+
+    private fun checkRequest(id: String) {
+        if (vault.get(PENDING)?.text("request") != id) throw IdentityError("This sign-in attempt has expired.")
+    }
+
+    private fun tokenRequest(vararg fields: Pair<String, String>) = IdentityHttp.call(
+        IdentityServer.STACK, "/auth/oauth/token", "POST",
+        form = IdentityProtocol.form(*fields, "client_id" to BuildConfig.IDENTITY_PROJECT, "client_secret" to client)
+    )
+
+    private suspend fun finish(tokens: JSONObject, request: String) {
+        val access = tokens.text("access_token") ?: throw IdentityError("Sign-in did not complete. Please try again.")
+        val refresh = tokens.text("refresh_token") ?: throw IdentityError("Sign-in did not complete. Please try again.")
+        val session = JSONObject().put("access", access).put("refresh", refresh).put("sessionId", request)
+        val user = IdentityHttp.call(IdentityServer.STACK, "/users/me", session = session).value("Please sign in again.")
+        val id = user.text("id") ?: throw IdentityError("The service didn’t return an account.")
+        if (user.optBoolean("is_anonymous") || user.optBoolean("is_restricted")) {
+            throw IdentityError("This account cannot sign in to cmux.")
+        }
+        session.put("id", id).put("name", user.text("display_name"))
+            .put("email", user.text("primary_email") ?: user.text("display_name") ?: "cmux user")
+            .put("selected", user.optJSONObject("selected_team")?.text("id"))
+            .put("demo", user.optJSONObject("client_read_only_metadata")?.opt("cmuxReviewDemoContent") == true)
+        gate.withLock {
+            currentCoroutineContext().ensureActive()
+            checkRequest(request)
+            vault.put(SESSION, session, *sessionRecords)
+            expired.value = false
+        }
+    }
+
+    suspend fun accountEmail(): String? = identityIO { gate.withLock { vault.get(SESSION)?.text("email") } }
+
+    suspend fun accountName(): String? = identityIO { gate.withLock { vault.get(SESSION)?.text("name") } }
+
+    /** Offline archive lookup never mints a token or exposes one to a view model. */
+    internal suspend fun cachedSession(): JSONObject? = identityIO {
+        gate.withLock {
+            vault.get(SESSION)?.takeUnless { it.optBoolean("demo") }?.let { active ->
+                JSONObject().put("id", active.getString("id")).put("sessionId", active.getString("sessionId"))
+            }
+        }
+    }
+
+    suspend fun isReviewDemo(): Boolean = identityIO { gate.withLock { vault.get(SESSION)?.optBoolean("demo") == true } }
+
+    suspend fun accessToken(forceRefresh: Boolean = false): String? = identityIO {
+        current(force = forceRefresh)?.getString("access")
+    }
+
+    private suspend fun current(force: Boolean = false, rejected: JSONObject? = null): JSONObject? {
+        val (snapshot, read) = gate.withLock {
+            val active = vault.get(SESSION) ?: return null
+            if (active.optBoolean("demo")) return null
+            if (rejected != null && rejected.text("sessionId") != active.text("sessionId")) throw signedOut()
+            val plan = IdentityProtocol.tokenRead(
+                active.getString("access"), System.currentTimeMillis() / 1000, refreshLead, force, rejected?.text("access"),
+            )
+            when (plan) {
+                IdentityProtocol.TokenRead.RETURN -> return active
+                IdentityProtocol.TokenRead.RETURN_AND_REFRESH -> {
+                    // Launch the first dial without waiting for an early SDK token refresh.
+                    if (backgroundRead?.isActive != true && SystemClock.elapsedRealtime() >= blockedUntil) {
+                        backgroundRead = tokenScope.launch { runCatching { refresh(active, plan) } }
+                    }
+                    return active
+                }
+                else -> active to plan
+            }
+        }
+        return refresh(snapshot, read)
+    }
+
+    private fun signedOut() = IdentityError("Sign in to continue.", IdentityIssue.SIGNED_OUT)
+
+    private fun sameSession(expected: JSONObject): JSONObject {
+        val active = vault.get(SESSION)
+        if (active == null || active.text("sessionId") != expected.text("sessionId")) throw signedOut()
+        return active
+    }
+
+    /** Coalesce simultaneous 401s. Sign-out never waits on the network, and
+     * a late reply can only update the same login that started the exchange. */
+    private suspend fun refresh(expected: JSONObject, read: IdentityProtocol.TokenRead): JSONObject = refreshGate.withLock mint@{
+        fun fallback(active: JSONObject, reason: String): JSONObject {
+            if (IdentityProtocol.mayReuseAfterFailure(active.getString("access"), System.currentTimeMillis() / 1000, read)) {
+                return active
+            }
+            throw IdentityError(reason)
+        }
+        val token = gate.withLock {
+            val active = sameSession(expected)
+            if (active.text("access") != expected.text("access") &&
+                IdentityProtocol.usable(active.getString("access"), System.currentTimeMillis() / 1000, 0)
+            ) return@mint active
+            if (SystemClock.elapsedRealtime() < blockedUntil) {
+                return@mint fallback(active, "Too many attempts. Wait a moment, then try again.")
+            }
+            active.getString("refresh")
+        }
+        val reply = try {
+            tokenRequest("grant_type" to "refresh_token", "refresh_token" to token)
+        } catch (_: IOException) {
+            null
+        } catch (_: JSONException) {
+            null
+        }
+        gate.withLock {
+            val active = sameSession(expected)
+            if (active.text("refresh") != token) throw signedOut()
+            if (reply?.status == 429) {
+                blockedUntil = SystemClock.elapsedRealtime() +
+                    IdentityProtocol.refreshDelayMs(reply.retryAfter, ++rateLimitStreak)
+            } else {
+                blockedUntil = 0
+                rateLimitStreak = 0
+            }
+            if (reply != null && IdentityProtocol.revoked(reply.status, reply.json.text("error"), reply.json.text("code"))) {
+                clearSession(revoked = true)
+                throw signedOut()
+            }
+            val renewed = reply?.takeIf { it.status == 200 }?.json?.text("access_token")
+            if (renewed == null || reply == null) return@mint fallback(active, "Couldn’t refresh your session. Try again.")
+            active.put("access", renewed)
+            reply.json.text("refresh_token")?.let { active.put("refresh", it) }
+            vault.put(SESSION, active)
+            active
+        }
+    }
+
+    internal suspend fun refreshed(rejected: JSONObject): JSONObject = current(rejected = rejected) ?: throw signedOut()
+
+    internal suspend fun refusedFreshToken(rejected: JSONObject): Nothing {
+        gate.withLock {
+            if (sameSession(rejected).text("access") == rejected.text("access")) clearSession(revoked = true)
+        }
+        throw signedOut()
+    }
+
+    internal suspend fun session(): JSONObject = identityIO {
+        current() ?: throw signedOut()
+    }
+
+    internal suspend fun updateSession(expected: JSONObject, change: (JSONObject) -> Unit) {
+        gate.withLock {
+            val active = vault.get(SESSION)
+            if (active == null || active.text("sessionId") != expected.text("sessionId")) throw IdentityError("Sign in again.")
+            change(active)
+            vault.put(SESSION, active)
+        }
+    }
+
+    private suspend fun storeArchive(record: String, expected: JSONObject, archive: Any) = identityIO {
+        gate.withLock {
+            val id = expected.getString("sessionId")
+            if (vault.get(SESSION)?.text("sessionId") == id) {
+                vault.put(record, JSONObject().put("sessionId", id).put("archive", archive))
+            }
+        }
+    }
+
+    private suspend fun readArchive(record: String, expected: JSONObject): Any? = identityIO {
+        gate.withLock {
+            val id = expected.getString("sessionId")
+            if (vault.get(SESSION)?.text("sessionId") != id) return@withLock null
+            vault.get(record)?.takeIf { it.text("sessionId") == id }?.opt("archive")
+        }
+    }
+
+    internal suspend fun storeFeed(expected: JSONObject, archive: JSONArray) = storeArchive(FEED, expected, archive)
+
+    internal suspend fun readFeed(expected: JSONObject) = readArchive(FEED, expected) as? JSONArray ?: JSONArray()
+
+    internal suspend fun storeChief(expected: JSONObject, value: JSONObject) = storeArchive(CHIEF, expected, value)
+
+    internal suspend fun loadChief(expected: JSONObject) = readArchive(CHIEF, expected) as? JSONObject
+
+    internal suspend fun storeTerminalChats(expected: JSONObject, value: JSONObject) =
+        storeArchive(TERMINAL_CHATS, expected, value)
+
+    internal suspend fun loadTerminalChats(expected: JSONObject) =
+        readArchive(TERMINAL_CHATS, expected) as? JSONObject
+
+    internal suspend fun storeAgentChats(expected: JSONObject, value: JSONObject) =
+        storeArchive(AGENT_CHATS, expected, value)
+
+    internal suspend fun readAgentChats(expected: JSONObject) =
+        readArchive(AGENT_CHATS, expected) as? JSONObject
+
+    internal suspend fun storeAgentHistory(expected: JSONObject, value: JSONObject) =
+        storeArchive(AGENT_HISTORY, expected, value)
+
+    internal suspend fun readAgentHistory(expected: JSONObject) =
+        readArchive(AGENT_HISTORY, expected) as? JSONObject
+
+    internal suspend fun phoneId(session: JSONObject): String = phoneIds(session).link
+
+    internal suspend fun phoneIds(session: JSONObject): IdentityPhoneIds = gate.withLock {
+        sameSession(session)
+        val record = "phone." + session.getString("id")
+        val stored = vault.get(record)
+        val ids = IdentityPhoneIds.restore(stored)
+        if (stored == null || stored.text("link") != ids.link || stored.text("presence") != ids.presence) {
+            vault.put(record, JSONObject().put("link", ids.link).put("presence", ids.presence))
+        }
+        ids
+    }
+
+    internal suspend fun request(
+        account: JSONObject,
+        server: IdentityServer,
+        path: String,
+        method: String = "GET",
+        body: JSONObject? = null,
+        timeout: Int = 30_000,
+    ): IdentityReply {
+        val first = IdentityHttp.call(server, path, method, account, body, timeout = timeout)
+        if (first.status != 401) return first
+        val latest = refreshed(account)
+        return IdentityHttp.call(server, path, method, latest, body, timeout = timeout)
+    }
+
+    suspend fun cloudPost(path: String, body: JSONObject): JSONObject = identityIO {
+        if (!path.startsWith("/v1/") || ".." in path) throw IdentityError("Unsupported Cloud request.")
+        request(session(), IdentityServer.CLOUD, path, "POST", body).value("Couldn’t complete this Cloud request.")
+    }
+
+    // Caller holds the session gate. Cancelling a pending dial must not interrupt cleanup.
+    private suspend fun clearSession(vararg extra: String, revoked: Boolean = false): Unit = withContext(NonCancellable) {
+        vault.put(SESSION, null, *sessionRecords, *extra)
+        IdentityPresence.stop()
+        expired.value = revoked
+        backgroundRead?.cancel()
+        backgroundRead = null
+        blockedUntil = 0
+        rateLimitStreak = 0
+        closeLinks()
+        clearAllBrowserSignIns(app)
+        LinkTransport.resetWarmState()
+    }
+
+    internal suspend fun finishDeletion(account: JSONObject) {
+        gate.withLock {
+            val id = account.getString("id")
+            if (vault.get(SESSION)?.text("sessionId") == account.text("sessionId")) {
+                clearSession("phone.$id", "chief.call.$id")
+            } else {
+                vault.put("phone.$id", null, "chief.call.$id")
+            }
+            IdentityProof(app, id, "", "").forgetKeys()
+            StreamHubIdentityKeys.forget(vault, StreamHubIdentityKeys.scope(id))
+        }
+    }
+
+    suspend fun signOut() = identityIO {
+        val previous = gate.withLock {
+            val old = vault.get(SESSION)
+            clearSession()
+            old
+        }
+        if (previous != null) {
+            // A network failure must never keep a session usable on this phone.
+            runCatching { StreamHubIdentity.signOut(this, previous) }
+            runCatching {
+                IdentityHttp.call(IdentityServer.STACK, "/auth/sessions/current", "DELETE", previous, timeout = 3000)
+            }
+        }
+        Unit
+    }
+}
