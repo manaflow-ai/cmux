@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49681661354",
+  "recorded_at": "2026-12-16T00:37:16Z",
+  "reason": "cmux-tui a96cfbc6cec7 changes the image's cmux-tui (pinned 706655b1d394)",
+  "dry_run": false,
+  "cmux_tui": "a96cfbc6cec72bc9e3d7e8014e6a2a71b3887b83",
+  "fixes": [
+    {
+      "sha": "a96cfbc6cec72bc9e3d7e8014e6a2a71b3887b83",
+      "mergedAt": "2026-12-15T23:56:01Z",
+      "subject": "acpmux: an ssh peer's first tunnel follows the listener its read records (#85007)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T00:37:16Z",
+    "snapshot_id": "sh-31c10a41a0514f74a6990d9a2b4171ab",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49681661354): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fc218f69e86794430261b928c9e524b1cbfd40db",
+    "image": "cloud-native-auto-a96cfbc6-49681661354-1",
+    "revision": "ci-49681661354-1",
+    "at": "2026-12-16T00:37:16Z"
+  },
+  "rolled_back": false
+}
