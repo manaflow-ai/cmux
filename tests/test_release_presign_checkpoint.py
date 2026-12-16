@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -120,6 +121,10 @@ class ReleasePresignCheckpointTests(unittest.TestCase):
             '  for (const secret of ["CHECKPOINT_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "APPLE_RELEASE_PROVISIONING_PROFILE_BASE64"]) {\n'
             '    if (env[secret]) throw new Error(secret + " leaked into child env");\n'
             '  }\n'
+            '  if (exe === "git" && args[0] === "hash-object") return process.env.WORKFLOW_BLOB || "workflow-blob";\n'
+            '  if (exe === "git" && args[0] === "rev-parse") return args[1] === "HEAD" ? process.env.FIXTURE_SHA : "workflow-blob";\n'
+            '  if (exe === "xcrun" && args[0] === "xcodebuild") return process.env.XCODE_BUILD || "Xcode 27.2 Build 18C1";\n'
+            '  if (["go", "rustc", "cargo", "bun"].includes(exe)) return exe + "-fixture";\n'
             '  if (exe === "xcrun") return (process.env.SDK_VERSION_OVERRIDE || "26.2") + "\\n";\n'
             '  if (exe === "plutil") {\n'
             '    const key = args[1];\n'
@@ -440,6 +445,111 @@ class ReleasePresignCheckpointTests(unittest.TestCase):
         self.assertEqual(self._run("restore", ws, dict(nokey_env, RESUME_FROM="auto")).returncode, 0)
         self.assertEqual(parse_kv(nokey_out)["restored"], "false")
         self.assertNotEqual(self._run("restore", ws, dict(nokey_env, RESUME_FROM="sign")).returncode, 0)
+
+    def test_compiled_checkpoint_retries_install_from_pristine_app(self):
+        for variant, archs in (("arm64", "arm64"), ("x86_64", "x86_64"), ("universal", "arm64 x86_64")):
+            with self.subTest(variant=variant):
+                case = self.root / variant
+                first, retry = case / "first", case / "retry"
+                for d in (first, retry, case / "runner1", case / "runner2"):
+                    d.mkdir(parents=True)
+                (case / "temp-link").symlink_to(case / "runner2")
+                env = dict(self._base_env(variant, archs, case / "runner1"),
+                           NIGHTLY_COMPILE_ARCHS=archs, FIXTURE_SHA=SHA, PREPARE_SHA=SHA,
+                           CI_INFRA_REF="3" * 40, GITHUB_OUTPUT=str(case / "save"))
+                self._make_unsigned_workspace(first, variant)
+                contents = Path("build-universal/Build/Products/Release/cmux.app/Contents")
+                for entry in ("Resources/bin/cmux", "Resources/bin/cmux-tui", "embedded.provisionprofile"):
+                    (first / contents / entry).unlink()
+                (first / contents / "Frameworks/current").symlink_to("cmux Helper.app")
+                save = self._run("save-compiled", first, env)
+                self.assertEqual(save.returncode, 0, save.stderr)
+                self.assertEqual(parse_kv(case / "save")["backend"], "artifact")
+
+                # An installer writes one helper, then fails before it installs the TUI.
+                install = 'set -eu; test ! -e ghostty; echo helper >ghostty; test "$1" = retry; echo client >cmux'
+
+                def install_helpers(workspace, attempt):
+                    return subprocess.run(["bash", "-c", install, "install", attempt],
+                                          cwd=workspace / contents / "Resources/bin").returncode
+
+                self.assertEqual(install_helpers(first, "first"), 1)
+                self.assertTrue((first / contents / "Resources/bin/ghostty").exists())
+                artifact = case / "runner1" / f"release-compiled-{RUN_ID}-{variant}-1"
+                dest = case / "runner2" / f"release-compiled-{RUN_ID}-{variant}-2"
+                shutil.copytree(artifact, dest)
+                retry_env = dict(env, RUNNER_TEMP=str(case / "temp-link"), GITHUB_RUN_ATTEMPT="2",
+                                 GITHUB_OUTPUT=str(case / "restore"))
+                result = self._run("restore-compiled", retry, retry_env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(parse_kv(case / "restore").get("restored"), "true", result.stderr)
+                self.assertEqual((retry / contents / "MacOS/cmux").read_bytes(),
+                                 (first / contents / "MacOS/cmux").read_bytes())
+                self.assertTrue((retry / "remote-daemon-assets/cmuxd-remote-manifest.json").is_file())
+                self.assertTrue((retry / contents / "Frameworks/current").is_symlink())
+                self.assertEqual(install_helpers(retry, "retry"), 0)
+                self.assertEqual((retry / contents / "Resources/bin/cmux").read_text(), "client\n")
+
+                if variant != "arm64":
+                    continue
+                # Even an artifact copied into the expected directory must authenticate.
+                bad = case / "bad"
+                bad.mkdir()
+                shutil.copytree(artifact, case / "runner2/release-presign-ckpt-arm64-2")
+                wrong_stage = self._run("restore", bad, dict(retry_env, RESUME_FROM="sign"))
+                self.assertNotEqual(wrong_stage.returncode, 0)
+                self.assertEqual(list(bad.iterdir()), [])
+                for change in ({"XCODE_BUILD": "Xcode 27.2 Build 18C2"}, {"SDK_VERSION_OVERRIDE": "26.3"},
+                               {"CI_INFRA_REF": "4" * 40}, {"FIXTURE_SHA": "b" * 40},
+                               {"WORKFLOW_BLOB": "modified"}, {"GITHUB_JOB": "build-sign-notarize-blacksmith"},
+                               {"GITHUB_WORKFLOW_SHA": "c" * 40}, {"GITHUB_RUN_ID": "98"},
+                               {"GITHUB_RUN_ATTEMPT": "1"},
+                               {"RELEASE_VARIANT": "x86_64", "NIGHTLY_COMPILE_ARCHS": "x86_64",
+                                "LIPO_ARCHS_OVERRIDE": "x86_64"},
+                               {"CMUX_TUI_CLIENT_KEY": "other"}, {"PREPARE_SHA": "f" * 40},
+                               {"RESUME_FROM": "sign"}, {"RESUME_FROM": "compile"}, {}):
+                    with self.subTest(change=change):
+                        altered = dict(retry_env, **change)
+                        target = case / "runner2" / ("release-compiled-" + altered["GITHUB_RUN_ID"] +
+                                  "-" + altered["RELEASE_VARIANT"] + "-" + altered["GITHUB_RUN_ATTEMPT"])
+                        if target != dest:
+                            shutil.copytree(dest, target)
+                        if not change:
+                            (target / "bundle.bin").write_bytes(b"corrupted")
+                        out = case / "bad-output"
+                        out.unlink(missing_ok=True)
+                        self._run("restore-compiled", bad, dict(altered, GITHUB_OUTPUT=str(out)))
+                        self.assertNotEqual(parse_kv(out).get("restored"), "true")
+                        self.assertEqual(list(bad.iterdir()), [])
+
+    def test_compiled_checkpoint_does_not_bypass_install_or_release_gates(self):
+        names = list(self.steps)
+        sequence = ["Restore pre-sign unsigned release checkpoint",
+                    "Verify pinned release toolchains and Xcode notary tools before compile",
+                    "Restore compiled unsigned release checkpoint", "Install universal Ghostty CLI helper",
+                    "Build app (Release)",
+                    "Build and embed verified SSH daemon assets", "Save compiled unsigned release checkpoint",
+                    "Bundle verified release helpers", "Verify binary architectures",
+                    "Strip release binaries", "Retain compiled release checkpoint on failure",
+                    "Save pre-sign unsigned release checkpoint", "Codesign app", "Notarize app"]
+        self.assertEqual([n for n in names if n in sequence], sequence)
+        retain = self.steps["Retain compiled release checkpoint on failure"]
+        download = self.steps["Download compiled unsigned release checkpoint"]
+        self.assertEqual(retain["with"]["name"], download["with"]["name"])
+        self.assertEqual(retain["with"]["path"], download["with"]["path"])
+        self.assertIn("failure()", retain["if"])
+        self.assertIn("github.run_attempt > 1", download["if"])
+        self.assertIn("steps.presign-checkpoint.outputs.restored != 'true'", download["if"])
+        self.assertIn("steps.checkpoint.outputs.restored != 'true'", download["if"])
+        for name in ("Build app (Release)", "Build and embed verified SSH daemon assets",
+                     "Bundle the OptChat Chief, the iPhone host and the Screen Sharing helper",
+                     "Start the OptChat Chief, iPhone host and Screen Sharing helper builds"):
+            self.assertIn("steps.compiled-checkpoint.outputs.restored != 'true'", self.steps[name]["if"])
+        for name in ("Attest SSH daemon release assets", "Install universal Ghostty CLI helper",
+                     "Bundle verified release helpers", "Thin release app",
+                     "Verify binary architectures", "Embed release provisioning profile",
+                     "Strip release binaries", "Codesign app", "Notarize app", "Gate distribution with syspolicy_check"):
+            self.assertNotIn("compiled-checkpoint", self.steps[name].get("if", ""))
 
     def test_release_workflow_presign_checkpoint_ordering_and_skip_contract(self):
         on_block = self.doc.get("on") or self.doc[True]

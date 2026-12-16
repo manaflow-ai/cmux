@@ -119,6 +119,10 @@ root = "cmux-tui/crates/acpmux-hot/guest"
 skip = "wasm32-wasip2 guest of the dev-only acpmux-hot prototype; built and run by hand on the fleet (crates/acpmux-hot/bench.sh), not linked into any app"
 
 [[workspace]]
+root = "cmux-tui/crates/cmux-chat-markdown/fuzz"
+skip = "cargo-fuzz targets (libFuzzer, built with cargo fuzz on the fleet); each asserts the differential property that cmux-chat-markdown's own cargo test runs as proptests and as a replay of tests/fuzz_regressions"
+
+[[workspace]]
 root = "cmux-tui/crates/cmux-terminal-projection/fuzz"
 skip = "cargo-fuzz target (nightly libFuzzer) for the row-at-a-time feed; the same differential property runs as proptests in cmux-terminal-projection, which cmux-tui CI tests, and the scheduled fleet fuzz job runs this target"
 

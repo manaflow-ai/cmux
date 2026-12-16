@@ -2828,7 +2828,10 @@ class PipelineTest(unittest.TestCase):
                                 ("cmux-vm-cloud.yml", "check", "cmux-vm-cloud")):
             with self.subTest(workflow=name, job=job):
                 wf = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
-                self.assertIn("pull_request", wf.get("on", wf.get(True)))
+                on = wf.get("on", wf.get(True))
+                self.assertIn("pull_request", on)
+                self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"],
+                                 f"{name}: moved to ci/steps.toml; exclude feat-cmux-next at the pull_request trigger so GitHub starts no no-op run")
                 # An agent gate (#67787) may wrap it: `${{ (<agent author>) && (<the condition>) }}`.
                 whole = gh_expressions.STRIPPED.fullmatch(wf["jobs"][job]["if"])
                 cond = wf["jobs"][job]["if"] if whole is None else "${{ " + re.sub(
@@ -4498,6 +4501,71 @@ class TerminalFindRelocationGateTest(unittest.TestCase):
                 valid = mask in (3, 12)
                 self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
                 self.assertEqual(marker.exists(), valid, "invalid layout must fail before Cargo")
+
+
+
+class HelmAndShotdiffStepMigrationTest(unittest.TestCase):
+    """helm-chart and shotdiff run on feat-cmux-next pull requests through ci/steps.d
+    (land_gate = true) instead of standalone GitHub Actions PR workflow runs."""
+
+    def test_helm_chart_and_shotdiff_route_at_land_and_ignore_feat_cmux_next_pr_triggers(self) -> None:
+        table = ci_steps.load()
+        cases = (
+            ("helm-chart", "helm-chart.yml", "deploy/helm/cmux-agent-host/Chart.yaml", "cmux-tui/crates/cmux-shotdiff/src/lib.rs"),
+            ("shotdiff", "shotdiff.yml", "cmux-tui/crates/cmux-shotdiff/src/lib.rs", "deploy/helm/cmux-agent-host/Chart.yaml"),
+        )
+        for step_name, wf_name, hit, miss in cases:
+            with self.subTest(step=step_name):
+                self.assertIn(step_name, table.steps)
+                step = table.steps[step_name]
+                self.assertEqual(step.job, "linux")
+                self.assertEqual(step.tier, "push")
+                self.assertTrue(step.land_gate)
+                self.assertFalse(step.pr_scope)
+                self.assertIn(step_name, ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+                self.assertNotIn(step_name, ci_steps.nightly_gate_steps(table, [miss], ["linux"]))
+                wf = yaml.safe_load((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"))
+                on = wf.get("on", wf.get(True))
+                self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
+
+
+class NoOpFeatCmuxNextTriggerTest(unittest.TestCase):
+    """Detector: a workflow whose pull_request jobs all unconditionally skip
+    feat-cmux-next must also exclude feat-cmux-next in on.pull_request (branches or branches-ignore)
+    so GitHub never starts a no-op workflow run on feat-cmux-next PRs."""
+
+    def test_no_workflow_triggers_pull_request_on_feat_cmux_next_only_to_skip_every_job(self) -> None:
+        offenders: list[str] = []
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if not isinstance(doc, dict):
+                continue
+            on = doc.get("on", doc.get(True))
+            if not isinstance(on, dict) or "pull_request" not in on:
+                continue
+            pr = on["pull_request"] or {}
+            if not isinstance(pr, dict):
+                pr = {}
+            if "feat-cmux-next" in (pr.get("branches-ignore") or []):
+                continue
+            branches = pr.get("branches")
+            if branches and "feat-cmux-next" not in branches and not any("*" in str(b) for b in branches):
+                continue
+            jobs = doc.get("jobs") or {}
+            if not jobs:
+                continue
+            ifs = [str((j or {}).get("if") or "") for j in jobs.values() if isinstance(j, dict)]
+            if ifs and all(
+                "(github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next')" in cond
+                for cond in ifs
+            ):
+                offenders.append(path.name)
+        self.assertEqual(
+            offenders,
+            [],
+            "these workflows unconditionally skip every job on feat-cmux-next PRs; add "
+            "branches-ignore: [feat-cmux-next] to on.pull_request so GitHub starts no no-op run",
+        )
 
 
 if __name__ == "__main__":
