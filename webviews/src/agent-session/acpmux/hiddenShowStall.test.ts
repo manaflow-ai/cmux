@@ -38,7 +38,7 @@ const settle = async (done: () => boolean, ms = 2_000) => {
   return true;
 };
 const turns = async (n: number) => {
-  for (let i = 0; i < n; i++) await new Promise((resolve) => setTimeout(resolve, 1));
+  for (let i = 0; i < n; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
 type Hooks = { answer: (method: string, params: any) => Promise<unknown>; deliver: (message: any) => void };
