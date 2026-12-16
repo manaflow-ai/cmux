@@ -362,6 +362,44 @@ def run_cell(cell: Cell, work: str, index: int) -> Cell:
         server.stop()
 
 
+def process_table() -> dict[int, tuple[int, str]]:
+    """pid -> (ppid, start time) for every process, from one ps read."""
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,lstart="], capture_output=True, text=True).stdout
+    table: dict[int, tuple[int, str]] = {}
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            table[int(parts[0])] = (int(parts[1]), parts[2].strip())
+    return table
+
+
+def descendants(roots: list[int]) -> dict[int, str]:
+    """Every live descendant of ROOTS, recorded as pid -> start time so a later kill can check it is the same one."""
+    table = process_table()
+    children: dict[int, list[int]] = {}
+    for pid, (ppid, _) in table.items():
+        children.setdefault(ppid, []).append(pid)
+    found: dict[int, str] = {}
+    todo = list(roots)
+    while todo:
+        for child in children.get(todo.pop(), []):
+            if child not in found:
+                found[child] = table[child][1]
+                todo.append(child)
+    return found
+
+
+def kill_recorded(recorded: dict[int, str]) -> None:
+    """SIGKILL each recorded pid still alive with the start time it was recorded with (never a reused pid)."""
+    table = process_table()
+    for pid, started in recorded.items():
+        if table.get(pid, (0, ""))[1] == started:
+            try:
+                os.kill(pid, 9)
+            except OSError:
+                pass
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -543,6 +581,9 @@ def run_terminal_cell(cell: Cell, work: str, index: int) -> Cell:
     finally:
         if link:
             link.close()
+        # Terminal hosts outlive their daemon by design (docs/cloud-guest-upgrades.md): each is a setsid child of
+        # its daemon, so record the daemons' descendants while they still are, and end those after the daemons.
+        hosts = descendants([proc.pid for proc, _ in procs])
         for proc, err in reversed(procs):
             if proc.poll() is None:
                 try:
@@ -555,8 +596,7 @@ def run_terminal_cell(cell: Cell, work: str, index: int) -> Cell:
                         pass
                     proc.wait()
             err.close()
-        # Terminal hosts outlive their daemon by design (docs/cloud-guest-upgrades.md): end this cell's by home.
-        subprocess.run(["pkill", "-9", "-f", root], capture_output=True)
+        kill_recorded(hosts)
 
 
 def shipped_window(nightly_feed: str, stable_feed: str, stable_notes: str) -> tuple[list[Side], list[str]]:
