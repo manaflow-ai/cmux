@@ -187,8 +187,16 @@ def fallback_step(script: str, reason: str) -> int:
 
 def step_argv(script: str) -> list[str]:
     job_path = os.environ.get("PATH")
-    if job_path:
-        return ["/usr/bin/env", f"PATH={job_path}", "/bin/bash", script]
+    assignments = [f"PATH={job_path}"] if job_path else []
+    # The lease HOME is empty, so rustup/cargo find no toolchain there ("no active toolchain", or a download per
+    # step): point them at the runner user's homes, unless the job already chose.
+    runner_home = os.environ.get("HOME", "")
+    for var, sub in (("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")):
+        home_dir = os.path.join(runner_home, sub)
+        if runner_home and not os.environ.get(var) and os.path.isdir(home_dir):
+            assignments.append(f"{var}={home_dir}")
+    if assignments:
+        return ["/usr/bin/env", *assignments, "/bin/bash", script]
     return ["/bin/bash", script]
 
 

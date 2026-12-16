@@ -21,6 +21,19 @@ SPEC.loader.exec_module(overmac_shell)
 
 
 class OvermacShell(unittest.TestCase):
+    def test_lease_step_gets_runner_rust_homes(self):
+        # The lease HOME is empty: without these a bare `rustup target add` finds no toolchain (run 49811824535).
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            os.makedirs(os.path.join(home, ".rustup"))
+            os.makedirs(os.path.join(home, ".cargo"))
+            env = {"HOME": home, "PATH": "/a/bin:/usr/bin", "RUSTUP_HOME": "", "CARGO_HOME": "/job/cargo"}
+            with mock.patch.dict(os.environ, env):
+                argv = overmac_shell.step_argv("step.sh")
+        self.assertIn(f"RUSTUP_HOME={home}/.rustup", argv)
+        self.assertNotIn(f"CARGO_HOME={home}/.cargo", argv)
+        self.assertEqual(argv[-2:], ["/bin/bash", "step.sh"])
+
     def test_without_overmac_exec_runs_the_step_directly(self):
         with mock.patch.dict(os.environ, {"CMUX_OVERMAC_EXEC": ""}), \
                 mock.patch.object(overmac_shell.subprocess, "run", return_value=mock.Mock(returncode=7)) as run:
@@ -206,7 +219,10 @@ class OvermacShell(unittest.TestCase):
                 return {"id": "ex1"}
             return {"done": True, "exit_code": 0, "offset": 0, "output": ""}
 
-        with mock.patch.dict(os.environ, {"CMUX_OVERMAC_EXEC": "1", "PATH": "/home/x/.cargo/bin:/usr/bin"}), \
+        # An empty HOME: a runner whose own HOME holds .rustup would add RUSTUP_HOME (test_lease_step_gets_runner_rust_homes).
+        import tempfile
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.dict(os.environ, {"CMUX_OVERMAC_EXEC": "1", "PATH": "/home/x/.cargo/bin:/usr/bin", "HOME": home}), \
                 mock.patch.object(overmac_shell, "call", side_effect=fake_call):
             overmac_shell.main(["step.sh"])
         argv = calls[1][2]["argv"]

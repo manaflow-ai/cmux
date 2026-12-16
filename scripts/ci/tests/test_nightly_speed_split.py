@@ -2,6 +2,7 @@
 """Replay the single-run nightly job graph without a runner, network or sleep."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import threading
@@ -44,6 +45,37 @@ class SplitNightlySpeed(unittest.TestCase):
         self.assertEqual({k: row["stages"].get(k) for k in expected}, expected)
         total = sum(row["stages"].get(k, 0) for k in ns.TOP_STAGES)
         self.assertAlmostEqual(total, row["push_to_feed"])
+
+    def test_recovery_observations_survive_job_history_trimming(self):
+        jobs = [job("nightly-next-one", 2, 10, "sign-host", [
+            step("Authenticate the notarized Nightly checkpoint", 3, 4),
+            step("Join the Chromium fetch on checkpoint recovery", 4, 5),
+            step("Codesign apps", 5, 5, "skipped"),
+            step(ns.NOTARIZE_STEP, 5, 5, "skipped")]),
+            job("nightly-next-one-publish", 11, 15, "publish-host", publish_steps(12, 13))]
+        run = {"id": 12345, "run_attempt": 2, "created_at": at(0), "head_sha": "a" * 40}
+        row, why = ns.build_record(run, run, [], jobs, ns.ts(at(0)))
+        self.assertIsNone(why)
+        saved = json.loads(ns.history_doc([row], [], jobs_keep=0))["records"][0]
+        self.assertNotIn("jobs", saved)
+        self.assertEqual(saved["sign_attempt"], 2)
+        self.assertEqual(saved["checkpoint_steps"], {"authenticate": "success", "restore_join": "success",
+                                                     "sign": "skipped", "notarize": "skipped"})
+
+    def test_successful_auth_step_can_still_fall_back_to_signing(self):
+        row = record([job("nightly-next-one", 2, 14, "sign-host", [
+            step("Authenticate the notarized Nightly checkpoint", 3, 4),
+            step("Join the Chromium fetch on checkpoint recovery", 4, 4, "skipped"),
+            step("Codesign apps", 4, 6), step(ns.NOTARIZE_STEP, 6, 9), *publish_steps(10, 11)])])
+        self.assertEqual(row["checkpoint_steps"]["restore_join"], "skipped")
+        self.assertEqual(row["checkpoint_steps"]["notarize"], "success")
+        self.assertEqual(row["stages"]["g1_notarize"], 3)
+
+    def test_only_skipped_or_absent_checkpoint_steps_add_no_history(self):
+        row = record([job("nightly-next-one", 2, 14, "sign-host", [
+            step("Download the encrypted Nightly checkpoint", 3, 3, "skipped"),
+            step(ns.NOTARIZE_STEP, 6, 9), *publish_steps(10, 11)])])
+        self.assertNotIn("checkpoint_steps", row)
 
     def test_off_signer_build_is_build_time_not_pre_build_wait(self):
         row = record([

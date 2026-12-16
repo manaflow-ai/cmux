@@ -746,6 +746,34 @@ def write_receipt(jobs: List[Dict[str, Any]]) -> bool:
                and (find_step(j, READBACK_STEP) or {}).get("conclusion") == "success" for j in jobs)
 
 
+def checkpoint_evidence(jobs: List[Dict[str, Any]]) -> Dict[str, str]:
+    """Keep observed step conclusions for the publisher's attempt, even after job details age out.
+
+    Authentication may exit successfully and fall back to signing. The join step
+    runs only on restored=true. These observations never grant reuse or identify
+    the shipped build. Missing steps stay absent.
+    """
+    signer = find_job(jobs, "nightly-next-one")
+    names = {
+        "download": "Download the encrypted Nightly checkpoint",
+        "authenticate": "Authenticate the notarized Nightly checkpoint",
+        "restore_join": "Join the Chromium fetch on checkpoint recovery",
+        "sign": "Codesign apps",
+        "notarize": NOTARIZE_STEP,
+        "seal": "Seal the notarized Nightly checkpoint",
+        "retain": "Retain the encrypted Nightly checkpoint",
+    }
+    evidence = {}
+    for key, name in names.items():
+        outcome = (find_step(signer, name) or {}).get("conclusion")
+        if outcome in ("success", "failure", "cancelled", "skipped", "timed_out"):
+            evidence[key] = outcome
+    if not any(evidence.get(k) not in (None, "skipped") for k in
+               ("download", "authenticate", "restore_join", "seal", "retain")):
+        return {}
+    return evidence
+
+
 def build_record(sign: Dict[str, Any], push: Dict[str, Any], sign_jobs: List[Dict[str, Any]],
                  push_jobs: List[Dict[str, Any]], landed: Optional[float]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """The timing record of one published nightly, or (None, why) when its sign run has no feed upload. A one-job
@@ -877,7 +905,9 @@ def build_record(sign: Dict[str, Any], push: Dict[str, Any], sign_jobs: List[Dic
                 if None not in (began, start, end, finished) and began <= start <= end <= min(finished, feed):
                     stages[f"hook:{key}"] = minutes(start, end)
     lines = job_lines(push_jobs) + job_lines(sign_jobs)
+    checkpoint = checkpoint_evidence(feed_jobs)
     return {
+        **({"checkpoint_steps": checkpoint} if checkpoint else {}),
         "build": f"{push_run}{push_attempt:02d}", "sha": push.get("head_sha"),
         "push_run": push_run, "push_attempt": push_attempt,
         "sign_run": sign.get("id"), "sign_attempt": sign.get("run_attempt") or 1,
