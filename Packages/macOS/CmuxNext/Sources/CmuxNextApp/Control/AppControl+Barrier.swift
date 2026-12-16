@@ -11,7 +11,10 @@ extension AppControl {
     func registerSyncBarrier(_ router: ControlRouter, daemon: DaemonService) {
         let offline = MiscHandlerStrings.daemonOffline
         router.registerSyncBarrier { [weak daemon] in
-            guard let connection = await MainActor.run(body: { daemon?.connection }),
+            // Read the connection through its nonisolated slot. Sparkle's installer can
+            // temporarily occupy the app actor while the daemon stays healthy. Waiting for
+            // that actor here made every mutation using `after: "sync"` appear unavailable.
+            guard let connection = daemon?.connectionSlot.value,
                   let sequence = try await connection.syncBarrierSequence() // DaemonConnection+SyncBarrier
             else { throw ControlError(code: "unavailable", message: offline) }
             return sequence
