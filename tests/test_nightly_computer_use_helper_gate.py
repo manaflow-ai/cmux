@@ -8,13 +8,18 @@ Contents/Library/cmux NIGHTLY Helper.app. Computer Use has no in-process fallbac
 failed with computer_use_unavailable.
 
 The helper BUILD stays non-blocking (cmux#59422, tests/test_nightly_component_fallbacks.py); publishing an app
-without the helper is refused (scripts/ci/nightly-steps/publish-require-computer-use-helper.sh), and the refusal
-reason names the failed helper build step and its log. refusal_reason is what report-nightly-failure turns into
-the nightly failure issue.
+without the helper is refused (scripts/ci/nightly-steps/publish-require-computer-use-helper.sh). refusal_reason is
+what report-nightly-failure turns into the nightly failure issue.
+
+Review follow-up to cmux-infra#9707: the check fails closed (a DMG that does not mount, no hdiutil, or nothing to
+read refuses; it used to warn and publish), and the reason blames the helper build step only when this job
+recorded that the build failed; otherwise it names what is known (the build exited 0, the app was recovered from
+another run, or no build ran here).
 """
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -54,6 +59,7 @@ class ComputerUseHelperGate(unittest.TestCase):
             "  *) exit 1 ;;\n"
             "esac\n")
         gh.chmod(0o755)
+        self.bin = bin_dir
         self.env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", TRACK="nightly-next", WRITER_TOKEN="t",
                         RUNNER_TEMP=str(self.tmp), GITHUB_REPOSITORY="o/r", GITHUB_RUN_ID="7",
                         GITHUB_OUTPUT=str(self.tmp / "out"), GITHUB_STEP_SUMMARY=str(self.tmp / "sum"),
@@ -97,25 +103,98 @@ class ComputerUseHelperGate(unittest.TestCase):
         (app / "Contents/Library/cmux NIGHTLY Helper.app/Contents/MacOS").mkdir(parents=True)
         self.assertEqual(self.check(app).returncode, 3)
 
-    def test_nothing_to_read_is_not_a_refusal(self) -> None:
+    def test_nothing_to_read_is_refused(self) -> None:
         out = self.check(None)
-        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
         self.assertIn("no DMG", out.stdout)
+        self.assertIn("is not published", out.stdout)
 
-    def gate(self, app: Path) -> tuple[subprocess.CompletedProcess, str]:
-        env = dict(self.env, CHANNEL_APP_PATH=str(app))
+    def fake_dmg(self, attach_status: int) -> None:
+        dmg_dir = self.tmp / "nightly-out"
+        dmg_dir.mkdir(exist_ok=True)
+        (dmg_dir / "cmux-nightly-macos.dmg").write_bytes(b"not a disk image")
+        hdiutil = self.bin / "hdiutil"
+        hdiutil.write_text(
+            "#!/usr/bin/env bash\n"
+            f'[ "$1" = attach ] && {{ echo "hdiutil: attach failed - image not recognized" >&2; exit {attach_status}; }}\n'
+            "exit 0\n")
+        hdiutil.chmod(0o755)
+
+    def test_a_dmg_that_does_not_mount_is_refused(self) -> None:
+        self.fake_dmg(attach_status=1)
+        out = self.check(None)
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertIn("cmux-nightly-macos.dmg did not mount", out.stdout)
+        self.assertIn("image not recognized", out.stdout)
+
+    @unittest.skipIf(shutil.which("hdiutil"), "this host has hdiutil")
+    def test_no_hdiutil_is_refused(self) -> None:
+        (self.tmp / "nightly-out").mkdir()
+        (self.tmp / "nightly-out/cmux-nightly-macos.dmg").write_bytes(b"x")
+        out = self.check(None)
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertIn("no hdiutil", out.stdout)
+
+    def status_file(self, status: str) -> None:
+        state = self.tmp / "nightly-helper-builds"
+        state.mkdir(exist_ok=True)
+        (state / "screen-sharing-helper.status").write_text(status + "\n")
+
+    def test_a_failed_build_status_alone_names_the_build_step(self) -> None:
+        self.status_file("101")
+        out = self.check(make_app(self.tmp, helper=False))
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertIn(f"the helper build failed in step '{STEP}'", out.stdout)
+        self.assertIn("exit status 101", out.stdout)
+
+    def test_a_build_that_succeeded_is_not_blamed(self) -> None:
+        self.status_file("0")
+        out = self.check(make_app(self.tmp, helper=False))
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertNotIn("the helper build failed", out.stdout)
+        self.assertIn("the helper build succeeded", out.stdout)
+        self.assertIn("bundle-screen-sharing-helper.sh", out.stdout)
+
+    def test_no_build_record_is_not_blamed_on_the_build(self) -> None:
+        out = self.check(make_app(self.tmp, helper=False))
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertNotIn("the helper build failed", out.stdout)
+        self.assertIn("no helper build ran in this job", out.stdout)
+
+    def test_a_recovered_app_names_the_run_it_came_from(self) -> None:
+        self.env.update(SOURCE="recovered", RECOVERED_RUN_ID="9")
+        out = self.check(make_app(self.tmp, helper=False))
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertNotIn("the helper build failed", out.stdout)
+        self.assertIn("recovered from run 9", out.stdout)
+
+    def gate(self, app: Path | None) -> tuple[subprocess.CompletedProcess, str]:
+        env = dict(self.env)
+        if app is None:
+            env.pop("CHANNEL_APP_PATH", None)
+        else:
+            env["CHANNEL_APP_PATH"] = str(app)
         out = subprocess.run(["bash", str(GATE)], env=env, cwd=self.tmp, capture_output=True, text=True,
                              stdin=subprocess.DEVNULL, timeout=120)
         output = self.tmp / "out"
         return out, output.read_text() if output.exists() else ""
 
     def test_the_final_gate_refuses_a_bundle_without_the_helper(self) -> None:
+        self.status_file("101")
         out, outputs = self.gate(make_app(self.tmp, helper=False))
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("refused=true\n", outputs)
         self.assertIn("refusal_reason=the Computer Use helper is missing", outputs)
         self.assertIn(f"step '{STEP}'", outputs)
         self.assertIn("::error title=Publication refused::", out.stdout)
+
+    def test_the_final_gate_refuses_a_dmg_that_does_not_mount(self) -> None:
+        self.fake_dmg(attach_status=1)
+        out, outputs = self.gate(None)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("refused=true\n", outputs)
+        self.assertIn("did not mount", outputs)
+        self.assertNotIn("Computer Use helper not checked", out.stdout)
 
     def test_the_final_gate_publishes_a_bundle_with_the_helper(self) -> None:
         out, outputs = self.gate(make_app(self.tmp, helper=True))

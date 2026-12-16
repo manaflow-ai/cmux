@@ -1011,9 +1011,17 @@ def run_gate(variables: dict, *, token: str = "app-token", track: str = "nightly
             (work / "vars" / (name if value is not None else f"{name}.error")).write_text(value or "")
         output = work / "output"
         output.touch()
+        # The signed app carries the Computer Use helper (publish-require-computer-use-helper.sh refuses one that
+        # does not, or one it cannot read).
+        app = work / "signed/cmux NIGHTLY.app"
+        helper = app / "Contents/Library/cmux NIGHTLY Helper.app/Contents/MacOS/cmux-screen-sharing"
+        helper.parent.mkdir(parents=True)
+        helper.write_bytes(b"\0")
+        helper.chmod(0o755)
         env = dict(
             os.environ,
             PATH=f"{work / 'bin'}:{os.environ['PATH']}",
+            CHANNEL_APP_PATH=str(app),
             FAKE_VARS=str(work / "vars"),
             TRACK=track,
             SOURCE=source,

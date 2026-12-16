@@ -273,7 +273,15 @@ class GateTests(unittest.TestCase):
             (work / "list.json").write_text(json.dumps({"pairs": pairs or []}))
             output = work / "output"
             output.touch()
+            # The signed app carries the Computer Use helper (publish-require-computer-use-helper.sh refuses one
+            # that does not, or one it cannot read).
+            app = work / "signed/cmux NIGHTLY.app"
+            helper = app / "Contents/Library/cmux NIGHTLY Helper.app/Contents/MacOS/cmux-screen-sharing"
+            helper.parent.mkdir(parents=True)
+            helper.write_bytes(b"\0")
+            helper.chmod(0o755)
             env = dict(os.environ, PATH=f"{work / 'bin'}:{os.environ['PATH']}", TRACK="nightly-next", SOURCE="own",
+                       CHANNEL_APP_PATH=str(app),
                        NIGHTLY_BUILD="4900101", BUILD_SHA=BUILD, WRITER_TOKEN="t", GITHUB_REPOSITORY="o/r",
                        CHANNEL_RELEASE_TAG="nightly-next", GITHUB_OUTPUT=str(output),
                        GITHUB_STEP_SUMMARY=str(work / "summary"), RUNNER_TEMP=str(work),

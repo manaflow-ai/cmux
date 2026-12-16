@@ -85,11 +85,12 @@ if [ "$TRACK" = nightly-next ]; then
   # display look on them failed with computer_use_unavailable. The helper build itself stays a stale part (cmux#59422);
   # the refusal names its build step and log (publish-require-computer-use-helper.sh), and report-nightly-failure files it.
   status=0
-  cu_note="$(bash "$(dirname "${BASH_SOURCE[0]}")/publish-require-computer-use-helper.sh")" || status=$?
+  cu_note="$(bash "$PUBLISH_TOOLING/ci/nightly-steps/publish-require-computer-use-helper.sh")" || status=$?
+  # Fails closed: any status but 0 (a missing helper, a DMG that does not mount, nothing to read, the check itself
+  # crashing) refuses; publishing an app nobody checked is how seven builds shipped without the helper.
   case "$status" in
     0) echo "$cu_note" ;;
-    3) refuse "$cu_note" ;;
-    *) echo "::warning title=Computer Use helper not checked::${cu_note//[$'\r\n']/ }" ;;
+    *) refuse "${cu_note:-the Computer Use helper check exited $status without a reason}" ;;
   esac
   # No nightly from a tree whose webview checks are red (check-nightly-webviews, beside the build): #32056's
   # TS2448 broke every agent pane and was published on 2026-11-02. A refusal publishes nothing; a later green tip does.
