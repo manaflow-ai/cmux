@@ -625,7 +625,10 @@ public final class ConversationViewController: UIViewController {
         composer.keyboardSideInset = systemMinimumLayoutMargins.leading
         // As in Messages, a transcript drag takes the keyboard once the finger
         // reaches the field's top edge.
-        view.keyboardLayoutGuide.keyboardDismissPadding = ConversationKeyboardPinGeometry.dismissPadding(fieldHeight: composer.fieldHeight)
+        // A pull on the bar holds its own padding until the finger lets go (`MobileComposerPull`).
+        if composerPull?.isPulling != true {
+            view.keyboardLayoutGuide.keyboardDismissPadding = ConversationKeyboardPinGeometry.dismissPadding(fieldHeight: composer.fieldHeight)
+        }
         followKeyboardProgress()
         let headerHeight = header.heightBelowSafeTop
         if headerBottom.constant != headerHeight {

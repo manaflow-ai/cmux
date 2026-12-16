@@ -30,6 +30,8 @@ final class ComposerPullDownFramesUITests: XCTestCase {
 
     /// How far (pt) a drawn field may be from its place against the drawn keyboard in a frame.
     static let tolerance: CGFloat = 1.5
+    /// The most (pt) the field may move in one frame under a slow pull (`XCUIGestureVelocity.slow`).
+    static let largestDragStep: CGFloat = 40
 
     enum Look: String, CaseIterable {
         case light, dark
@@ -137,7 +139,10 @@ final class ComposerPullDownFramesUITests: XCTestCase {
             XCTFail("\(tag): no keyboard after a tap on the field (\(docked.line.prefix(300)))")
             return
         }
-        let geometry = Geometry(gap: dockedTop - docked.fieldBottom, restBottom: rest.fieldBottom)
+        // A composer that collapses at rest (the agent chat's) has no field there: the field rides the
+        // keyboard all the way down until it goes.
+        let geometry = Geometry(gap: dockedTop - docked.fieldBottom,
+                                restBottom: rest.fieldBottom >= 0 ? rest.fieldBottom : .greatestFiniteMagnitude)
         attach(app, "\(tag)-docked")
 
         for gesture in Gesture.allCases {
@@ -160,12 +165,20 @@ final class ComposerPullDownFramesUITests: XCTestCase {
             switch gesture {
             case .drag, .flick:
                 XCTAssertNil(after.keyboardTop, "\(tag) \(gesture.rawValue): the pull took the keyboard away (\(after.line.prefix(200)))")
-                XCTAssertEqual(after.fieldBottom, rest.fieldBottom, accuracy: 1, "\(tag) \(gesture.rawValue): the field is back at rest")
+                if rest.fieldBottom >= 0, after.fieldBottom >= 0 {
+                    XCTAssertEqual(after.fieldBottom, rest.fieldBottom, accuracy: 1, "\(tag) \(gesture.rawValue): the field is back at rest")
+                }
                 XCTAssertGreaterThan(report.followedFrames, 0, "\(tag) \(gesture.rawValue): the bar never moved under the finger")
             case .cancel:
                 XCTAssertNotNil(after.keyboardTop, "\(tag) cancel: let go partway, the keyboard comes back (\(after.line.prefix(200)))")
                 XCTAssertEqual(after.fieldBottom, before.fieldBottom, accuracy: 1, "\(tag) cancel: the field is back on the keyboard")
                 XCTAssertGreaterThan(report.followedFrames, 0, "\(tag) cancel: the bar never moved under the finger")
+            }
+            if gesture == .drag {
+                // A slow pull moves the bar a few points a frame; the keyboard hiding by itself moved it
+                // 50 to 110 pt in one.
+                XCTAssertLessThanOrEqual(report.largestStep, Self.largestDragStep,
+                                         "\(tag) drag: the bar jumped \(report.largestStep) pt in one frame at \(report.largestStepAt)")
             }
             XCTAssertLessThanOrEqual(report.worstError, Self.tolerance,
                                      "\(tag) \(gesture.rawValue): the field left the keyboard by \(report.worstError) pt at \(report.worstAt)")
@@ -243,6 +256,9 @@ final class ComposerPullDownFramesUITests: XCTestCase {
         var droppedFrames = 0
         var droppedAt = "-"
         var nominal: Double = 0
+        /// The field's largest move between two drawn frames.
+        var largestStep: CGFloat = 0
+        var largestStepAt = "-"
 
         init(frames: [Frame], geometry: Geometry) {
             self.frames = frames
@@ -259,6 +275,10 @@ final class ComposerPullDownFramesUITests: XCTestCase {
                 let last = frames[index - 1]
                 let moved = abs(frame.fb - last.fb) > 0.25 || abs((frame.kb ?? -1) - (last.kb ?? -1)) > 0.25
                 if abs(frame.fb - last.fb) > 0.25 { followedFrames += 1 }
+                if CGFloat(abs(frame.fb - last.fb)) > largestStep {
+                    largestStep = CGFloat(abs(frame.fb - last.fb))
+                    largestStepAt = String(format: "t=%.3f fb=%.1f->%.1f", frame.t, last.fb, frame.fb)
+                }
                 if moved, !frame.tracking, let ca = frame.ca, let was = last.ca, abs(ca - was) > 0.5 {
                     contentBreaks += 1
                     worstContent = max(worstContent, CGFloat(abs(ca - was)))
@@ -356,9 +376,10 @@ final class ComposerPullDownFramesUITests: XCTestCase {
 
     @MainActor
     private func record(_ report: PullReport, tag: String) {
-        let line = String(format: "pull-step %@ frames=%d followed=%d worst=%.2f at %@ contentBreaks=%d worstContent=%.2f dropped=%d at %@ nominal=%.4f",
+        let line = String(format: "pull-step %@ frames=%d followed=%d worst=%.2f at %@ contentBreaks=%d worstContent=%.2f dropped=%d at %@ nominal=%.4f largestStep=%.1f at %@",
                           tag, report.frames.count, report.followedFrames, report.worstError, report.worstAt,
-                          report.contentBreaks, report.worstContent, report.droppedFrames, report.droppedAt, report.nominal)
+                          report.contentBreaks, report.worstContent, report.droppedFrames, report.droppedAt, report.nominal,
+                          report.largestStep, report.largestStepAt)
         print(line)
         XCTContext.runActivity(named: line) { _ in }
         if let data = try? JSONEncoder().encode(report) {

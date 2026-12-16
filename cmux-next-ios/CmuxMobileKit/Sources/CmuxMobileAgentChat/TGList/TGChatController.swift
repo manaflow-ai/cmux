@@ -229,7 +229,9 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
             ])
             // A pull down on the composer takes the keyboard with the finger: UIKit's own interactive
             // dismissal (`MobileComposerPull`), not an end-editing once the pan passed 14 pt.
-            composerPull = MobileComposerPull(bar: dock)
+            let pull = MobileComposerPull(bar: dock, paddingView: view)
+            pull.pan.addTarget(self, action: #selector(composerPulled(_:)))
+            composerPull = pull
         case .external:
             let height = dockGuide.heightAnchor.constraint(equalToConstant: 96)
             dockHeightConstraint = height
@@ -296,8 +298,9 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
             let chrome = CGRect(x: 0, y: 0, width: view.bounds.width, height: top)
             if topFade.frame != chrome { topFade.frame = chrome }
         }
+        // A pull on the stack holds its own padding until the finger lets go (`MobileComposerPull`).
         let padding = max(0, dockGuide.layoutFrame.height + Self.dockGap)
-        if abs(view.keyboardLayoutGuide.keyboardDismissPadding - padding) > 0.5 {
+        if composerPull?.isPulling != true, abs(view.keyboardLayoutGuide.keyboardDismissPadding - padding) > 0.5 {
             view.keyboardLayoutGuide.keyboardDismissPadding = padding
         }
         updateInsets()
@@ -466,6 +469,11 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
 
     private func rowsChanged() {
         if !list.isMoving { surface.following = distanceFromNewest <= list.followSlack }
+        updateJump()
+    }
+
+    /// Each step of a pull on the composer: the jump button reads `keyboardDragging` again.
+    @objc private func composerPulled(_ pan: UIPanGestureRecognizer) {
         updateJump()
     }
 

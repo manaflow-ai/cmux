@@ -22,7 +22,7 @@ extension ConversationViewController {
         swipe.name = Self.composerSwipeDownName
         composerContainer.addGestureRecognizer(swipe)
 
-        let pull = MobileComposerPull(bar: composerContainer)
+        let pull = MobileComposerPull(bar: composerContainer, paddingView: view)
         pull.pan.addTarget(self, action: #selector(composerPulled(_:)))
         keyboardDock.trackInteractiveDismissal(of: pull.driver)
         composerPull = pull

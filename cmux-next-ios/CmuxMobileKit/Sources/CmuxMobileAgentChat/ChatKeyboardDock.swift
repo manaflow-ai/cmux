@@ -539,7 +539,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // transcript does: UIKit's own interactive dismissal (`MobileComposerPull`). Before, a
             // downward pan ended editing once it passed 14 pt, and the keyboard hid on its own curve
             // from there while nothing followed the finger.
-            let pull = MobileComposerPull(bar: dock)
+            let pull = MobileComposerPull(bar: dock, paddingView: view)
             pull.onDragging = { [weak self] on in self?.followDraggedKeyboard(on) }
             pull.pan.addTarget(self, action: #selector(composerPulled(_:)))
             composerPull = pull
@@ -630,8 +630,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
         // As in Messages, a transcript drag takes the keyboard once the finger
         // reaches the stack's top edge.
+        // A pull on the stack holds its own padding until the finger lets go (`MobileComposerPull`).
         let padding = max(0, dockGuide.layoutFrame.height + Self.dockGap)
-        if abs(view.keyboardLayoutGuide.keyboardDismissPadding - padding) > 0.5 {
+        if composerPull?.isPulling != true, abs(view.keyboardLayoutGuide.keyboardDismissPadding - padding) > 0.5 {
             view.keyboardLayoutGuide.keyboardDismissPadding = padding
         }
         updateInsets()
@@ -751,7 +752,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// pass, as a transcript drag's own scroll does.
     @objc private func composerPulled(_ pan: UIPanGestureRecognizer) {
         guard pan.state == .changed else { return }
-        draggedKeyboardFrame()
         view.setNeedsLayout()
         view.layoutIfNeeded()
     }
