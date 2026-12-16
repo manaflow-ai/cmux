@@ -10,6 +10,8 @@ rust-file	cmux-tui/bindings/rust/src/resource/wire.rs	794	63
 rust-file	cmux-tui/bindings/rust/tests/mock_server.rs	2863	55
 rust-file	cmux-tui/crates/acpmux/src/hub/hosts/journal.rs	1022	31
 rust-file	cmux-tui/crates/acpmux/src/hub/hosts_tests.rs	1616	59
+rust-file	cmux-tui/crates/acpmux/src/agent.rs	1962	46
+rust-file	cmux-tui/crates/acpmux/src/hub/lifecycle_cold_start.rs	1015	10
 rust-file	cmux-tui/crates/acpmux/src/store.rs	2367	204
 rust-file	cmux-tui/crates/acpmux/src/store/journal_store.rs	1488	111
 rust-file	cmux-tui/crates/chatmux-relay/src/actions.rs	2863	100
