@@ -134,7 +134,7 @@ class SignedCheckpoint(unittest.TestCase):
         stub = self.first / "scripts/ci/notarize-nightly-dmg.sh"
         stub.parent.mkdir(parents=True)
         stub.write_text("""#!/bin/bash
-echo 'Apple accepted the DMG around the stapled app (submission 18aae875-4c11-4d9d-ae2e-3915d692ba52)'
+echo 'Apple accepted the final DMG (submission 18aae875-4c11-4d9d-ae2e-3915d692ba52)'
 exit "${FAKE_STATUS:-0}"
 """)
         stub.chmod(0o755)
