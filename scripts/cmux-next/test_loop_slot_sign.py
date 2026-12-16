@@ -23,7 +23,8 @@ SIGN = {"CMUX_SIDE_SIGN_IDENTITY": "A" * 40, "CMUX_SIDE_SIGN_KEYCHAIN": "/tmp/kc
 
 class SideEnv(unittest.TestCase):
     def call(self, *args):
-        with mock.patch.object(loop, "run") as run, mock.patch.object(loop, "slot_sign_env", return_value=SIGN):
+        with mock.patch.object(loop, "run") as run, mock.patch.object(loop, "slot_sign_env", return_value=SIGN), \
+                mock.patch.object(loop, "side_root", return_value=None):
             loop.side({"checkout": Path("/x")}, *args)
         return run.call_args.kwargs.get("env") or {}
 
