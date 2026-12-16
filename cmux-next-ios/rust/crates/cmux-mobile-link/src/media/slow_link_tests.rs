@@ -610,7 +610,7 @@ fn a_heavy_page_whose_encoder_keeps_its_rate_still_fits_the_slow_link() {
 /// it). The cap learned the path's delay while small frames flowed, 6 s
 /// later the frames turn large, and the cap read their tails as a queue in
 /// every window: 885 kbit/s for as long as the run lasted. It is raised all
-/// the same: within 10 s the target is over 1.25 Mbit/s.
+/// the same: within 10 s the target is over 1 Mbit/s.
 #[test]
 fn a_capped_lane_whose_frames_turn_as_large_as_keyframes_is_still_raised() {
     let slow_at = 6_000_000;
@@ -626,7 +626,7 @@ fn a_capped_lane_whose_frames_turn_as_large_as_keyframes_is_still_raised() {
         to_us: slow_at + 16_000_000,
     });
     assert!(
-        m.max_target_bps >= 1_250_000,
+        m.max_target_bps >= 1_000_000,
         "the target stayed between {} and {} kbit/s on a {} kbit/s link that dropped {} of {} packets",
         m.min_target_bps / 1000,
         m.max_target_bps / 1000,

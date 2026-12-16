@@ -633,8 +633,12 @@ mod tests {
         }
         assert_eq!(receiver.poll(0).0.len(), 2);
         let start = 33_334;
-        let key = sender
+        let mut key = sender
             .frame(&OutgoingFrame { access_unit: access_unit(true, 100_000, 9), capture_us: start }, start);
+        // The lane paces a frame this large: take the rest as it comes due.
+        while let Some(at) = sender.next_send_us() {
+            key.extend(sender.take_due(at));
+        }
         assert!(key.len() > 80);
         let spacing = 330_000 / key.len() as u64;
         let mut now = start;
