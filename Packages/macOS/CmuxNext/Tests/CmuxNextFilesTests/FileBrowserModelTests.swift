@@ -4,10 +4,14 @@ import Testing
 
 /// The pane model over a real temp folder: listing, filters, selection and
 /// keyboard moves, history, Go to Folder, and changes with Undo and Redo.
+/// Move to Trash goes to a temp folder (FolderTrash), never the system Trash:
+/// the real one hung in setattrlist on a runner's work volume for the whole
+/// 1634 s run (job 150666008546, shard 11). A minute per test names any hang.
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct FileBrowserModelTests {
     private func model(_ temp: TempFolder, watcher: any FolderWatching = ManualWatcher(), now: @escaping @Sendable () -> Date = { Date() }) -> FileBrowserModel {
-        FileBrowserModel(folder: temp.url, watcher: watcher, resolver: GoToFolderResolver(home: temp.url), now: now)
+        FileBrowserModel(folder: temp.url, watcher: watcher, files: FolderTrash(), resolver: GoToFolderResolver(home: temp.url), now: now)
     }
 
     @Test func listsSortedAndHidesHiddenUntilAsked() async throws {

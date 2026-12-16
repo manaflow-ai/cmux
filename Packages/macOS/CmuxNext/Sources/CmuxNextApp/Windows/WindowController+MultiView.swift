@@ -307,12 +307,13 @@ extension WindowController: WindowDockFrame {
             frameClaim(key.rawValue); return key.rawValue
         }
         var spawn = WorkspaceSpawn(cwd: cwd, name: edge == .right ? RefusalStrings.dockWorkspaceName : nil, key: key)
+        if edge == .right { spawn.placesBySetting = false }
         if let first = DockSidebarSeed.firstTerminal(plan) { (spawn.cwd, spawn.command, spawn.env) = (first.directory, first.command, first.env) }
         let id: String
         do { id = try await ActionRunScope.$current.withValue(quiet) { try await services.windows.createWorkspace(spawn, on: daemon, into: state.id) } } // concurrency-allow: binds quiet claim inside this create
         catch { dockState.cancelReservation(key.rawValue); daemon.logger.error("create dock workspace failed: \(String(describing: error), privacy: .public)"); return nil }
         let engine: BrowserEngine = if case .open(let choice) = services.cache.browserTabs.resolve(requested: nil) { choice.engine } else { .webkit }
-        if plan.needsFill { registry.track(DockSidebarSeed.fill(plan, workspace: id, daemon: daemon, engine: engine, browsers: browsers)) }
+        if plan.needsFill { registry.track(DockSidebarSeed.fill(plan, workspace: id, daemon: daemon, engine: engine)) }
         return id
     }
     func frameDockWhenReported(_ id: String, at edge: DockEdge) { frameDockWhenReported(id, at: edge, hidden: false) }

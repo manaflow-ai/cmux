@@ -8,6 +8,7 @@ puts it back.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import plistlib
 import pwd
@@ -85,13 +86,10 @@ class ReadbackKeychainTest(unittest.TestCase):
         self.assertEqual(self.prepare(pwd.getpwuid(os.getuid()).pw_dir), 0)
         self.assertEqual(FakeKeychain.made, [])
 
-    def test_session_is_staged_in_the_side_copy_launch_home(self):
-        app_home = Path(self.tmp.name) / "side-home"
-        app_home.mkdir()
+    def staged_home(self, ls_env, *, account):
         with open(self.app / "Contents" / "Info.plist", "wb") as handle:
             plistlib.dump({"CFBundleIdentifier": "com.cmuxterm.app.nightly.side-cloudmvp-1",
-                           "CFBundleExecutable": "cmux",
-                           "LSEnvironment": {"HOME": str(app_home)}}, handle)
+                           "CFBundleExecutable": "cmux", "LSEnvironment": ls_env}, handle)
         session = {"email": "agent@example.com", "project": "project-1", "refresh_token": "refresh"}
         fake = sys.modules["cmux_next_pair_e2e"]
         calls = []
@@ -99,12 +97,30 @@ class ReadbackKeychainTest(unittest.TestCase):
         fake.mac_token_store = lambda app, bundle, exe, env, project, home: calls.append(home) or str(Path(home) / "credentials.json")
         fake.write_mac_session = lambda path, token: Path(path).write_text(json.dumps({"refreshToken": token}))
         (Path(self.tmp.name) / "out").mkdir()
-        self.assertEqual(self.prepare(self.step_home), 0)
-        self.assertEqual(calls, [str(app_home)])
-        # The launched side copy and staging step must share the app's HOME.
-        self.assertEqual(json.loads((app_home / "credentials.json").read_text()), {"refreshToken": "refresh"})
+        entry = types.SimpleNamespace(pw_dir=str(account))
+        with mock.patch.object(self.module.pwd, "getpwuid", lambda uid: entry), \
+                mock.patch.dict(os.environ, {"HOME": str(self.step_home)}):
+            os.environ.pop("CFFIXED_USER_HOME", None)
+            self.assertEqual(self.module.prepare(self.app, Path(self.tmp.name) / "config", Path(self.tmp.name) / "out"), 0)
         self.assertEqual((Path(self.tmp.name) / "out" / "token-store-path").read_text().strip(),
-                         str(app_home / "credentials.json"))
+                         str(Path(calls[0]) / "credentials.json"))
+        return calls
+
+    def test_session_is_staged_in_the_apps_foundation_home_not_the_step_home(self):
+        # A fleet step's HOME (and a copy's LSEnvironment HOME) is not where the app reads its token store:
+        # FileManager.homeDirectoryForCurrentUser ignores HOME (it follows CFFIXED_USER_HOME, else the account's
+        # home). Run 49082263651 staged it in the step HOME and both copies came up signed_in false, no device hub.
+        account = Path(self.tmp.name) / "account"
+        account.mkdir()
+        self.assertEqual(self.staged_home({"HOME": str(Path(self.tmp.name) / "side-home")}, account=account),
+                         [str(account)])
+
+    def test_session_follows_cfixed_user_home_when_the_copy_has_one(self):
+        fixed = Path(self.tmp.name) / "fixed-home"
+        fixed.mkdir()
+        account = Path(self.tmp.name) / "account"
+        account.mkdir()
+        self.assertEqual(self.staged_home({"CFFIXED_USER_HOME": str(fixed)}, account=account), [str(fixed)])
 
     def test_a_keychain_that_cannot_be_set_up_is_the_rigs_failure(self):
         (Path(self.tmp.name) / "out").mkdir()

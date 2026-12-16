@@ -19,13 +19,13 @@ public final class SettingsAgentHooks: PageProvider {
 
     private let cli: @MainActor () async -> URL?
     private let enabled: @MainActor () -> Bool
-    private let runCLI: @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
+    private let runCLI: @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
     /// The last list answer, kept so a page reload shows it at once while it is read again.
     private var listing: JSONValue?
     private var error: String?
 
     public init(cli: @escaping @MainActor () async -> URL?, enabled: @escaping @MainActor () -> Bool,
-                runCLI: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = SettingsAgentIntegrations.run) {
+                runCLI: @escaping @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = SettingsAgentIntegrations.run) {
         self.cli = cli
         self.enabled = enabled
         self.runCLI = runCLI

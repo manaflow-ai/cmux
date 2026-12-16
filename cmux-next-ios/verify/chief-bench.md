@@ -38,6 +38,16 @@ python3 cmux-next-ios/scripts/chief-bench.py before=artifacts/ios-live-test/BASE
 
 `TEST_RUNNER_CMUX_CHIEF_BENCH_HISTORY=100000` changes the history's length (default 20,000).
 
+`bodies=long` in `CMUX_MOBILE_CHIEF_BENCH` makes the history a working conversation's: each of Chief's
+messages is a report of 120 to 350 words (a bold opening, a list with bold labels, a link, a line of
+inline code, one in seven with a table), styled by the steps the Mac's messages take (links, bold,
+tables), and one in three of mine is a paragraph with a list. A report is a screen or more tall on an
+iPhone, so a page of 50 is about 40,000 pt. The default history is mostly one-liners.
+
+`away=N` makes the server's copy of every Nth message not the reader's differ from the one the phone's
+history holds (a tapback of the reader's, as one made on the Mac while the phone was away), so the
+server's copy of a page read from the phone's history has rows to change.
+
 To drive it by hand, launch a DEBUG build with `CMUX_MOBILE_CHIEF_BENCH=history=20000`,
 `CMUX_MOBILE_CHIEF_BENCH_CHANNEL=/tmp/NAME` and `-cmux-mobile-demo chief-bench`, append JSON commands to
 `/tmp/NAME.cmd` (`{"id":1,"op":"open"}`) and post the Darwin notification
@@ -88,6 +98,29 @@ tab and `close` goes back to Workspaces. Before the tab became the conversation,
 the Home list and `close` popped it: the open phases of runs from before that change measured a push,
 and `open-again` a screen built anew.
 
+### On a phone: the real conversation
+
+The bench Chief is not the person's conversation: theirs has photos, videos, a history synced to the
+phone and a link to a Mac. To see what holds the main thread there, use the app's own monitor, in a
+DEBUG build (a dev build, not TestFlight): Settings > Developer > Performance > **Performance
+Monitor** on, use Chief, come back and tap **Share Recording**. The file
+(`cmux-performance-DATE-TIME.json`) is what the monitor's dashboard reads: one sample a second for
+the last ten minutes (`fps`, `hitchMs`, `worstFrameMs`, `lateFrames`, `stalls`, `stallMs`), an event
+with its stack for every hold of the main thread of 25 ms or more (`events`, kind `stack`), and
+every hold from 12 ms up added by what did the work and by what began it (`causes`, `roots`: count,
+total and longest ms, the longest one's stack). A display that held with no hold of the main thread
+in the same second was not the app's main thread (the render server, or the system).
+
+2026-12-14: Aziz's recording of his own Chief on a 120 Hz iPhone held the display 50 to 67 ms every
+0.3 s while he flung into older messages. `ChiefBenchLongHistoryUITests` did not reproduce it on a
+simulator: with pages of 50 long messages landing 0.45 to 0.7 s apart, no frame of `long-walk-older` used
+more than 5.6 ms of main thread (a landing's own update: 2.2 ms at most), and of the phases with
+landings only one frame passed 8.3 ms, at the phase's start. The bench Chief has no pictures, and
+his has: each page read the pictures the phone holds on the main thread, inside the one lock a
+picture just read from the Mac was written under, with every kept file counted after it
+(`PreviewCopyCache`). That wait is gone (`KeptCopiesReadWaitTests`); whether it was his holds, the
+recording above from his phone is what says.
+
 ## Scenarios
 
 | Test | Phases |
@@ -113,6 +146,18 @@ the tab left from far up and shown again (the reader is where they were).
 `ChiefBenchPressureUITests` launches with `pressure=3` and sends no stream or burst command: the Chief
 drives itself, as it does by hand on a phone (above). Its phases are `pressure-follow` (a reader on the
 newest message) and `pressure-reading` (a reader holding still in history, judged like `burst-reading`).
+
+`ChiefBenchLongHistoryUITests` reads up a long working conversation (`bodies=long`, pages 250 ms away
+as over a link): `long-fling-older` (real flings: long bubbles shown for the first time),
+`long-walk-older` (a reader faster than the pages, two screens a display frame: 15 pages land under a
+moving transcript, each 250 ms after it is asked for, about 0.7 s apart), `long-walk-newer` (back down over rows in memory), `long-rest`, and
+after a relaunch `long-walk-kept` (up again: 20 pages about 0.45 s apart, the first ones from the phone's
+history, some a display frame after the one before), and after one more relaunch
+`long-walk-kept-away` (`away=5`: the server's copy of every fifth message not the reader's has a
+tapback the phone's history does not, as after a stretch away, so the server's copy of each page read
+from the phone changes rows above the reader: the transcript's update for it took 5 ms at most, and
+its frame 8.6 to 12.1 ms of main thread with 1,000 messages loaded, 2026-12-14). Read its page
+landings with the trace: a frame whose `msgs` grew is a landing.
 
 `ChiefBenchTopTapUITests` taps the status bar, twice a launch: from the newest message, and from where
 the first tap's pages left the reader. The tap goes to the top of what is loaded and no further; the page
@@ -262,6 +307,41 @@ as lateness in something moving while nothing moved yet; and a long turn in the 
 would have been left out as its "response". A result from before carries no `cpuLead*`: the old rule
 stands for it.
 
+An open's response ends with the frame that shows the conversation, its commit included
+(`ChiefBenchOpenResponse`, 2026-12-12). A switch to the tab that kept the conversation is one stretch
+of work in two parts: the turn that puts the kept views back in the window, then UIKit's update of
+that refresh, which lays out, renders and commits. The recorder's frame callback can run between
+the two and found the conversation in the window there. One commit read two ways in two runs: a
+response frame of 68.1 ms and nothing late; or a response frame of 55.8 ms, an open of -7 ms (the
+callback had been waiting since before the request) and the commit's 18.4 ms as a late frame after
+the response. So a frame whose timestamp is before the request does not show the open, and the
+response ends with the frame after the first that does. `open-again` from before that date can carry
+one late frame that is this commit.
+
+`other pages' bodies` counts the SwiftUI body passes of the Workspaces page (its screen, list, rows
+and each row) while the phase ran, and `otherPages` in the result holds every count the list probe
+kept. Chief is the screen in every phase, so each pass is work inside a frame of the conversation
+for a page nobody sees. The opens have a few (the page is left by the tab switch); a pass anywhere
+else wants a reason. It is listed, not held to a target: the list still settles for a few seconds
+after launch in some runs (three passes in `top-tap`, one run of 2026-12-12, cause not found).
+
+The frame in which a status-bar tap's scroll begins shows a whole screen of new rows. On the iOS 27.2
+simulator the display stands still for 72 to 98 ms there, and the main thread takes 11 to 38 ms of
+processor time in that interval: most of the interval is a wait inside the system's drawing, where
+each row's text layer waits for its buffer (QuartzCore's `CABackingStoreDeleteBuffer` and
+`CABackingStoreGetFrontTexture` in the phase's stacks, 28 to 54 ms of samples), with the main thread
+not running. `late frames` counts the frame only when its processor time passes 16.7 ms; `hitch ms/s`
+carries the wait. Whether a phone waits there too is not measured.
+
+Tried and taken out again (2026-12-13): drawing only two rows' text, and what fits in half a display
+frame, per turn of the main thread while the transcript moves, and the rest in the next frame. The
+frame's processor time fell to 3 to 9 ms, the display's 74 to 83 ms did not change, one of two
+recorded taps showed a screen of bubbles without their text for a frame, and the whole bench's totals
+did not improve (0 and 2 late frames in two quiet runs, 4 and 20 in two runs on a busy host, against
+3, 2, 6 and 0 without it). Drawing the text without `drawsAsynchronously`, and keeping text layers
+in a few sizes so buffers are reused, were tried in single runs and were worse (5 late frames in
+`top-tap`; a 424 ms interval).
+
 `main late` is a rate over the phase's frames (`cpuSeconds`, first frame to last), and the phase's
 `seconds` is its wall time, which also holds the commands that begin and end it (5.0 s against 3.7 s
 in an open). Until 2026-12-10 the script took the response turn out of `rate × seconds`, which left
@@ -272,3 +352,90 @@ the old figure stands as an upper bound.
 
 The test fails only on what no host changes. Frame times are compared by the script, same host, before
 and after.
+
+## The scroll indicator
+
+The transcript holds a window of the conversation (about 1,500 messages at most), so the system's scroll
+indicator shows the reader's place in the window: it jumps when a page lands and when the far side is
+trimmed, and its length is the window's, not the conversation's. The app draws its own bar
+(`ConversationScrollKnob`, on by default; the system's stays behind the developer switch
+`conversation.knob` and under VoiceOver) from a model of the conversation as reached since it opened
+(`ConversationScrollKnobModel`): from the oldest message a window has held to the newest. It opens
+counting the rows shown, so the bar starts long, and each older page reached makes it shorter and
+drops it back, as the system's does in Messages. History the phone holds from an earlier run counts
+when it is reached, like a page from the server (until 2026-12-14 the model counted all of it from the
+start, with row heights kept in the history file; Aziz: "I don't want us to prematurely make the scroll
+indicator be a reflection of the list from the very top"). Its rule: the bar moves when the reader
+scrolls and when a page not reached before lands above; never because the window changed.
+
+### How it is measured
+
+Launch with `CMUX_CONVERSATION_KNOB_PROBE=1`. Every candidate model then runs beside the one drawn, on
+the same rows, and the recorder samples each one's bar (top and length on its track) every display frame.
+Every transcript update is bracketed and named for what it did:
+
+| Event | What changed | The bar may move |
+|---|---|---|
+| `trim-older`, `trim-newer` | The window dropped its far side | no (0.5 pt) |
+| `page-older-known`, `page-newer-known` | A page reached before in this opening came back | no (0.5 pt) |
+| `page-older-new` | A page not reached before landed above | yes: the conversation reached grew |
+| `live`, `live-below` | A message arrived at the newest end (in the window, or below a window far up) | as the system's does |
+| `in-place` | A row changed height | by that row's change |
+| `jump` | The reader jumped to the newest message | yes |
+
+Per phase and model (`knob` in the result): `events` (count, largest move of the top, largest change of
+the length, by name), `stillTopMax` / `stillLengthMax` (frames where nothing scrolled and nothing was
+applied), `backward` (scroll frames in which the bar moved against the scroll), `stepErrorMax` (the
+bar's step in a scroll frame against the step its own travel gives for the rows' move), and
+`leapFrames` / `leapErrorMax` for frames in which the rows moved more than 1,000 pt (the bench's own
+teleports; no finger does that, so they are counted apart). A phase begun with `"trace": true` also
+writes every frame (each model's bar, the bar on screen, the system's) as the attachment
+`chief-bench-trace-SCENARIO-PHASE`.
+
+### Scenarios
+
+| Test | What runs |
+|---|---|
+| `ChiefScrollKnobUITests/testTheIndicatorHoldsStillWhileTheWindowMoves` | 6,000 messages: 3,000 up (the newest side leaves memory), back down through the phone's history, up again through pages sent a second time, real flings, the jump |
+| `…/testTheIndicatorCountsOnlyTheConversationReached` | A relaunch over 2,200 messages an earlier run read: the bar counts the rows shown since it opened, each older page reached adds to it (never longer, the system's own bar while every row reached is held), and it does not grow back when the window lets its newest side go |
+| `…/testTheBarIsTheSystemsBar` | A conversation held whole (40 messages: a long bar; 400: the shortest bar), light and dark: at every stop from the first message to the newest the app's bar and the system's are in the same place and the same size, within 0.5 pt; both show after a flash and go |
+| `…/testARealFingerDragsTheIndicator` | A long press on the bar and a drag: the transcript follows, the bar stays under the finger |
+| `…/testAFingerOnTheIndicatorReachesRowsNotHeld` | The bar dragged to places whose rows the window does not hold: pages land until the place is reached; dragged to the end: the newest message |
+| `ChiefScrollKnobDeepUITests/testTenThousandMessagesUpAndBack` | The first scenario on 20,000 messages, 10,000 up and back |
+| `ChiefScrollKnobTourUITests` | Real flings through page-ins with the app's bar and with the system's, light and dark, recorded (`video`) |
+
+The first five are the flows `chief-scroll-indicator-whole-conversation` and `chief-scroll-indicator-reached-so-far`.
+
+### The models tried
+
+Largest move of the bar's top across a change of the window alone (`trim-*`, `page-*-known`), in points,
+on one simulator run (iPhone 17 Pro, iOS 27.2); the bar may move 0.5.
+
+| Model | The bar's place | 6,000 messages, 3,000 up and back | 20,000 messages, 10,000 up and back |
+|---|---|---|---|
+| `held` | The system's: the place in the rows held | 49.80 | 55.41 |
+| `mean` | Messages outside the window × the mean height of the rows held (the Workspaces list's way) | 3.49 | 1.52 |
+| `heights` | Every measured height as it is now; the rest at the running mean | 0.10 | 0.01 |
+| `extent` | The system's place over content padded above and below the window, the padding changed by exactly what leaves and comes back (a spacer's arithmetic) | 0.12 | 0.26 |
+| `anchored` (drawn) | Each message has one weight for the session, fixed when first met (measured in the window, else an estimate set once for messages that arrived below a reader far up); the place is the weight above the screen over the weight outside it; a row first measured at the top of a page is weighed again when its neighbours land | 0.08 | 0.02 |
+
+`mean` moves because the mean changes whenever rows come and go; `heights` because its estimate for
+what it has not measured keeps moving. `extent` holds as still as `anchored`, but it was measured as
+arithmetic only; drawing it means changing the content's height under the reader at every page and
+trim. `anchored` is exact at both ends, and changes no layout.
+
+While nothing scrolls, every model's bar is still (0.000 pt), and none ever moved against a scroll.
+`anchored`'s step in a real scroll frame differs from the step its travel gives by at most 0.001 pt
+where heights were measured.
+
+### What the system's bar does (measured frame by frame on iOS 27.2)
+
+- 3 pt wide, 3 pt from the edge, on whole pixels; at least 36 pt long; its length is the track less 6 pt
+  times the scroll view's height over the content plus the adjusted insets (the room under the header
+  and the composer counts in both).
+- A finger's scroll shows it at once at full opacity; it starts to go 1.0 s after the scroll rests and
+  is gone in 0.25 s.
+- `flashScrollIndicators` fades it in over about 0.47 s, starts its going about 1.0 s after the flash
+  began, and fades it out over about 0.47 s.
+
+The app's bar copies each of these, and `testTheBarIsTheSystemsBar` holds the place and size to them.

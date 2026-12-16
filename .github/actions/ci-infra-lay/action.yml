@@ -39,6 +39,32 @@ runs:
         GIT_CONFIG_COUNT: "0"
       run: |
         soft() { echo "::warning::ci-infra lay: $1: this job runs the checkout's own copy (RFD 0284)"; exit 0; }
+        # One total budget for every network call. Callers give this step timeout-minutes: 2, and the old retries
+        # (3 x 50 s fetch + 50 s checkout + sleeps) ran past it silently: the step was cancelled and the job went red
+        # before it built anything (cmux runs 49179234213, 49188028199). Each call gets what is left, at most its own cap.
+        budget=${CMUX_CI_INFRA_LAY_BUDGET_S:-75}
+        deadline=$(( $(date +%s) + budget ))
+        cap() { local l=$(( deadline - $(date +%s) )); [ "$l" -lt "$1" ] && echo "$l" || echo "$1"; }
+        # A macOS 26 image has no `timeout` command: there every bounded call failed at once, ls-remote never ran and
+        # each lay fell back (App Review gate run 49199962155). perl's alarm outlives its exec, so it bounds the call.
+        tmo() {
+          if command -v timeout >/dev/null 2>&1; then timeout "$@"
+          elif command -v gtimeout >/dev/null 2>&1; then gtimeout "$@"
+          else perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; fi
+        }
+        # Where HOME is the job's own /github/home it goes away with the job, so a per-sha cache under it is always cold
+        # and every lay fetched from GitHub. The machine's /var/tmp outlives the job.
+        root=${CMUX_CI_INFRA_CACHE:-$HOME/.cache/cmux-ci-infra}
+        if [ -z "${CMUX_CI_INFRA_CACHE:-}" ] && [ "$HOME" = /github/home ] && mkdir -p /var/tmp/cmux-ci-infra 2>/dev/null \
+          && [ -w /var/tmp/cmux-ci-infra ]; then root=/var/tmp/cmux-ci-infra; fi
+        # A lay that cannot reach the stable sha in its budget lays the newest copy this machine already holds.
+        # Actions runs this under `bash -eo pipefail`, so the ls of an empty cache must not fail the step.
+        fallback() {
+          local w; w=$(ls -1td "$root"/*/.done 2>/dev/null | head -1 || true); w=${w%/.done}; w=${w##*/}
+          [[ "$w" =~ ^[0-9a-f]{40}$ ]] || soft "$1"
+          echo "::warning::ci-infra lay: $1: laying this machine's newest cached ci-infra/stable ${w:0:12} instead"
+          sha=$w; cache="$root/$w"
+        }
         url=https://github.com/manaflow-ai/cmux.git
         mirrors=(/var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/nonexistent}/cmux.git")
         # An anonymous ls-remote waits 30-107 s behind GitHub's rate limit; the run's own token answers in about 1 s.
@@ -47,48 +73,90 @@ runs:
         # GitHub answer 400 (exit 128), so the empty value clears the list before ours.
         [ -n "${LAY_TOKEN:-}" ] && auth=(-c "http.https://github.com/.extraheader=" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$LAY_TOKEN" | base64 | tr -d '\n')")
         if [[ "$LAY_PIN" =~ ^[0-9a-f]{40}$ ]]; then sha=$LAY_PIN
-        else sha=$(timeout 20 git "${auth[@]}" ls-remote "$url" refs/heads/ci-infra/stable 2>/dev/null | cut -f1 || true); fi
-        [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || soft "ci-infra/stable did not resolve"
-        cache="${CMUX_CI_INFRA_CACHE:-$HOME/.cache/cmux-ci-infra}/$sha"
-        if [ ! -f "$cache/.done" ]; then
-          tmp="$cache.part.$$"; rm -rf "$tmp"; mkdir -p "$tmp" || soft "no room for the cache"
-          mirror=""
+        else echo "ci-infra lay: resolving ci-infra/stable (budget ${budget} s)"
+          sha=$(tmo "$(cap 20)" git "${auth[@]}" ls-remote "$url" refs/heads/ci-infra/stable 2>/dev/null | cut -f1 || true); fi
+        # ls-remote can go 20 s without an answer from a fleet Mac (cmux run 49137621415, aarch64 leg): the job then ran
+        # the checkout's stale build_result.py, its pack refused the dSYM link and the leg stored no result. The
+        # host's git mirror carries ci-infra/stable too, so a silent ls-remote lays the mirror's copy instead.
+        if [[ ! "$LAY_PIN" =~ ^[0-9a-f]{40}$ && ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+          for m in "${mirrors[@]}"; do
+            for ref in refs/heads/ci-infra/stable refs/remotes/origin/ci-infra/stable; do
+              sha=$(git --git-dir="$m" rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)
+              [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && break 2
+            done
+          done
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && echo "::notice::ci-infra lay: ls-remote did not answer; laying $m's ci-infra/stable ${sha:0:12}"
+        fi
+        [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fallback "ci-infra/stable did not resolve"
+        cache="$root/$sha"
+        # Fills $cache with $sha's tree; on failure sets $why and leaves no partial copy.
+        fill() {
+          [ -f "$cache/.done" ] && return 0
+          tmp="$cache.part.$$"; rm -rf "$tmp"; mkdir -p "$tmp" || { why="no room for the cache"; return 1; }
+          local mirror="" m t try
           for m in "${mirrors[@]}"; do
             git --git-dir="$m" cat-file -e "$sha^{commit}" 2>/dev/null && { mirror=$m; break; }
           done
           if [ -n "$mirror" ]; then
             git --git-dir="$mirror" archive "$sha" scripts/ci tests staged .cmux-infra-sha 2>/dev/null | tar -x -C "$tmp" \
-              || git --git-dir="$mirror" archive "$sha" scripts/ci | tar -x -C "$tmp" || soft "mirror archive failed"
+              || git --git-dir="$mirror" archive "$sha" scripts/ci | tar -x -C "$tmp" \
+              || { why="mirror archive of ${sha:0:12} failed"; rm -rf "$tmp"; return 1; }
           else
             ( cd "$tmp" && git init -q && git remote add origin "$url" \
               && git sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/ /.cmux-infra-sha \
               && for try in 1 2 3; do
-                   timeout 50 git "${auth[@]}" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$sha" \
-                     && timeout 50 git checkout -q FETCH_HEAD && exit 0
+                   t=$(cap 50); [ "$t" -ge 5 ] || exit 1
+                   echo "ci-infra lay: fetch attempt $try of ${sha:0:12} (up to $t s)"
+                   tmo "$t" git "${auth[@]}" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$sha" \
+                     && t=$(cap 50) && [ "$t" -ge 1 ] && tmo "$t" git checkout -q FETCH_HEAD && exit 0
+                   [ "$(cap 99)" -gt $((try * 3 + 5)) ] || exit 1
                    sleep $((try * 3))
-                 done; exit 1 ) || soft "fetch of $sha failed"
+                 done; exit 1 ) \
+              || { why="fetch of ${sha:0:12} did not finish in the lay's ${budget} s budget"; rm -rf "$tmp"; return 1; }
             rm -rf "$tmp/.git"
           fi
-          [ -d "$tmp/scripts/ci" ] || soft "$sha has no scripts/ci"
+          [ -d "$tmp/scripts/ci" ] || { why="${sha:0:12} has no scripts/ci"; rm -rf "$tmp"; return 1; }
           : > "$tmp/.done"
-          mkdir -p "$(dirname "$cache")" && { mv "$tmp" "$cache" 2>/dev/null || rm -rf "$tmp"; }
-        fi
+          mkdir -p "$root" && { mv "$tmp" "$cache" 2>/dev/null || rm -rf "$tmp"; }
+        }
+        fill || fallback "$why"
         case "$LAY_PATH" in /*) dest=$LAY_PATH ;; *) dest="$GITHUB_WORKSPACE/$LAY_PATH" ;; esac
+        r=""
         if [ "$LAY_WHAT" = tests ]; then
           src="$cache/tests"; [ -d "$src" ] || soft "$sha carries no tests"
           # A test this run's commit holds with the exact bytes of an infra-reviewed staged copy stays as the
           # commit has it (scripts/ci/staged_tests.py; tests/test_ci_changed_tests_lay_copied_tests.py).
           if [ -d "$cache/staged" ] && [ -f "$cache/scripts/ci/staged_tests.py" ]; then
-            g=$(mktemp -d); git init -q "$g"
-            timeout 50 git "${auth[@]}" -C "$g" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none "$url" "$GITHUB_SHA" 2>/dev/null \
-              && git -C "$g" config remote.origin.url "$url" \
-              && r=$(mktemp -d) && cp -R "$cache/scripts" "$cache/staged" "$r/" && mkdir -p "$r/tests" && cp -R "$src/." "$r/tests/" \
-              && python3 -I "$r/scripts/ci/staged_tests.py" keep --root "$r" --git-sha "$GITHUB_SHA" --git-dir "$g" >/dev/null 2>&1 \
-              && src="$r/tests" || echo "::warning::staged_tests.py keep failed: every ci-stable copy is laid"
+            # Reuse the workspace (or a local git mirror) when it already holds GITHUB_SHA with local blobs,
+            # avoiding a redundant network fetch and per-blob promisor round-trips to GitHub.
+            g=""; g_tmp=""
+            for cand in "${GITHUB_WORKSPACE:-}" "${mirrors[@]}"; do
+              if [ -n "$cand" ] && git -C "$cand" cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null \
+                && [ "$(git -C "$cand" config --get remote.origin.promisor 2>/dev/null || true)" != "true" ]; then
+                g="$cand"; break
+              fi
+            done
+            if [ -z "$g" ]; then
+              g_tmp=$(mktemp -d); git init -q "$g_tmp"
+              t=$(cap 50)
+              if [ "$t" -ge 5 ] \
+                && tmo "$t" git "${auth[@]}" -C "$g_tmp" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none "$url" "$GITHUB_SHA" 2>/dev/null \
+                && git -C "$g_tmp" config remote.origin.url "$url"; then
+                g="$g_tmp"
+              fi
+            fi
+            if [ -n "$g" ] && r=$(mktemp -d) && cp -R "$cache/scripts" "$cache/staged" "$r/" && mkdir -p "$r/tests" && cp -R "$src/." "$r/tests/" \
+              && python3 -I "$r/scripts/ci/staged_tests.py" keep --root "$r" --git-sha "$GITHUB_SHA" --git-dir "$g" >/dev/null 2>&1; then
+              src="$r/tests"
+            else
+              echo "::warning::staged_tests.py keep failed: every ci-stable copy is laid"
+            fi
+            [ -n "$g_tmp" ] && rm -rf "$g_tmp" || true
           fi
         else
           src="$cache/scripts/ci"
         fi
         mkdir -p "$dest" && cp -R "$src/." "$dest/" || soft "copy into $dest failed"
+        [ -n "$r" ] && rm -rf "$r" || true
         echo "ref=$sha" >> "$GITHUB_OUTPUT"
         echo "ci-infra/stable ${sha:0:12} (cmux-infra $(head -c 12 "$cache/.cmux-infra-sha" 2>/dev/null)) $LAY_WHAT laid over $LAY_PATH"

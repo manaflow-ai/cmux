@@ -354,6 +354,86 @@ final class ChiefConversationBoundUITests: ChiefBenchCase {
     }
 }
 
+/// A long working conversation (`bodies=long`, verify/chief-bench.md): Chief's messages are
+/// reports a screen or more tall, and each older page takes 250 ms, as over a link. Aziz,
+/// 2026-12-14, on his phone: "In this video I Still experience hitches": while he flung toward
+/// older messages the display held for 50 to 67 ms about every 0.3 s. The default history
+/// (mostly one-liners, pages at once) never showed it.
+final class ChiefBenchLongHistoryUITests: ChiefBenchCase {
+    /// Flings toward older messages (long bubbles shown for the first time), then a reader
+    /// faster than the pages: up through pages from the server, back down, and after a
+    /// relaunch up again through pages from the phone's history.
+    @MainActor
+    func testReadsUpThroughLongMessages() throws {
+        defer { app?.terminate() }
+        try launch(fresh: true, history: 6_000, pageDelayMs: 250, bodies: "long")
+        send("open")
+        pause(2.5)
+        shot("long-newest")
+        send("begin", ["name": "long-fling-older", "trace": true])
+        for _ in 0..<6 {
+            fling(towardOlder: true)
+            pause(0.25)
+        }
+        pause(2)
+        send("end")
+        shot("long-older")
+        // Two screens a display frame: the reader reaches the loaded rows' edge and each page
+        // lands under a moving transcript, one after the other.
+        send("begin", ["name": "long-walk-older", "trace": true])
+        send("scroll", ["screens": -2.0, "times": 600, "gapMs": 16], timeout: 90)
+        pause(1.5)
+        send("end")
+        send("begin", ["name": "long-walk-newer", "trace": true])
+        send("scroll", ["screens": 2.0, "times": 200, "gapMs": 16], timeout: 90)
+        pause(1.5)
+        send("end")
+        send("begin", ["name": "long-rest", "still": true])
+        pause(3)
+        send("end")
+        let first = try finish("long-history")
+
+        // The app leaves the foreground (the transcript is kept), then a cold launch: the pages
+        // read above are in the phone's history.
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 10)
+        pause(1.5)
+        app.terminate()
+        removeChannel()
+        try launch(fresh: false, history: 6_000, pageDelayMs: 250, bodies: "long")
+        send("open")
+        pause(3)
+        send("begin", ["name": "long-walk-kept", "trace": true])
+        send("scroll", ["screens": -2.0, "times": 600, "gapMs": 16], timeout: 90)
+        pause(1.5)
+        send("end")
+        let kept = try finish("long-history-kept")
+
+        // Once more, and this time the server's copy of every fifth message has a tapback the
+        // phone's history lacks (done from another device while the phone was away): each page
+        // from the phone's history is followed, a round trip later, by the server's copy, which
+        // changes six or seven of its messages in place, at the top of the rows held, while the
+        // transcript moves.
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 10)
+        pause(1.5)
+        app.terminate()
+        removeChannel()
+        try launch(fresh: false, history: 6_000, pageDelayMs: 250, bodies: "long", away: 5)
+        send("open")
+        pause(3)
+        send("begin", ["name": "long-walk-kept-away", "trace": true])
+        send("scroll", ["screens": -2.0, "times": 600, "gapMs": 16], timeout: 90)
+        pause(1.5)
+        send("end")
+        shot("long-kept-away")
+        let away = try finish("long-history-kept-away")
+        judge(first, still: ["long-rest"])
+        judge(kept, still: [])
+        judge(away, still: [])
+    }
+}
+
 /// Pressure (`CMUX_MOBILE_CHIEF_BENCH=...,pressure=3`, verify/chief-bench.md): the bench Chief
 /// streams and bursts by itself, as it does for a person trying the conversation by hand on a
 /// phone. No stream or burst command is sent here: the conversation grows on its own, a reader
@@ -675,21 +755,27 @@ class ChiefBenchCase: XCTestCase {
     // MARK: The channel to the app's runner
 
     @MainActor
-    func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light", pressure: Int = 0) throws {
+    func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light", pressure: Int = 0,
+                bodies: String = "", away: Int = 0, environment: [String: String] = [:], arguments: [String] = []) throws {
         channel = "/tmp/cmux-chief-bench-\(UUID().uuidString)"
         nextID = 0
         FileManager.default.createFile(atPath: channel + ".cmd", contents: Data())
         app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_CHIEF_BENCH"] = "history=\(count ?? history),seed=7,pageDelayMs=\(pageDelayMs),fresh=\(fresh ? 1 : 0)"
-            + (pressure > 0 ? ",pressure=\(pressure)" : "")
+            + (pressure > 0 ? ",pressure=\(pressure)" : "") + (bodies.isEmpty ? "" : ",bodies=\(bodies)") + (away > 0 ? ",away=\(away)" : "")
         app.launchEnvironment["CMUX_MOBILE_CHIEF_BENCH_CHANNEL"] = channel
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
                                 "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", appearance,
                                 // Chief's conversation is the Chief tab's root: the app starts on
                                 // Workspaces, so the screen is first built when the runner opens it.
                                 "-cmux-mobile-tab", "workspaces",
-                                "-cmux-mobile-demo", "chief-bench"]
+                                "-cmux-mobile-demo", "chief-bench"] + arguments
+        // The app keeps a developer switch a launch named (`DevSwitches.prepareAtLaunch`), so a
+        // launch that names none runs with whatever an earlier test left: the bench names the
+        // conversation's scroll indicator every time, the shipped one unless a test asks.
+        if !arguments.contains("-devswitch.conversation.knob") { app.launchArguments += ["-devswitch.conversation.knob", "app"] }
+        for (key, value) in environment { app.launchEnvironment[key] = value }
         app.launch()
         app.passFirstRunSetup(appearTimeout: 6)
         let deadline = Date().addingTimeInterval(120)

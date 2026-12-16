@@ -268,7 +268,7 @@ fn report_script() -> Script {
             json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
             update(
                 "agent_message_chunk",
-                json!({"content": {"type": "text", "text": "Fixed the flaky test and pushed."}}),
+                json!({"content": {"type": "text", "text": "Fixed the flaky test and pushed: landed 1a2b3c4d..5e6f7a8b on main, tests green."}}),
             ),
             json!({"dir": "mux", "kind": "turn_end", "msg": {}}),
         ]

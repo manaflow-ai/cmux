@@ -13,7 +13,7 @@
 //! `structuredContent.status` `running`, `ok` or `failed`. `bg_start` asks the daemon to tell
 //! the chat when the task ends (`notify`, on unless false; `hub/bg_notify.rs`).
 //!
-//! `run_wait` is a `bg_start` the server writes: one blocking `glaeda-gh wait` (the machine's one
+//! `run_wait` is a `bg_start` the server writes: one blocking `cmux-gh wait` (the machine's one
 //! GitHub poller, which waits on PR events where GitHub grants them), else `gh run watch` or `gh pr checks
 //! --watch` (one per target for every chat on the machine, `SHARED_WATCH`), under the daemon, then the failed jobs read once, and the outcome printed last, which
 //! the task's summary is (`resultLine`), so the chat wakes once with "... passed" or "... failed:
@@ -38,19 +38,19 @@ use std::sync::Arc;
 pub(super) const TOOLS: [&str; 5] = ["bg_start", "bg_list", "bg_output", "bg_stop", "run_wait"];
 
 pub(super) fn tools() -> Vec<Value> {
-    let id = json!({"type": "string", "description": "The task id bg_start or bg_list gave."});
+    let id = json!({"type": "string", "description": "A task id (bg-...) from bg_start."});
     let description =
         json!({"type": "string", "description": "A few words on this call; titles it."});
     vec![
-        json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not the command you sent (bg_list and bg_output read it back). Read it with bg_output.",
+        json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not your command (bg_list reads it back). Read it with bg_output.",
             "inputSchema": {"type": "object", "properties": {
-                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh). For file, PID or time conditions, use a bounded wait (wait_for if installed, otherwise cmux-gh wait). Use run_wait for task completion or GitHub checks."},
+                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh). To wait on a file, PID or time, use wait_for (else cmux-gh wait); on a task or checks, run_wait."},
                 "cwd": {"type": "string", "description": "Working directory (default: chat folder)."},
-                "description": {"type": "string", "description": "Short task title for listings, output and completion."},
+                "description": {"type": "string", "description": "Short task title for listings and its end."},
                 "notify": {"type": "boolean", "description": "Send exit status and last lines when it ends (default true); a running turn reads it at its next tool step."},
                 "class": {"type": "string", "enum": ["task", "filler"], "description": "filler: work nobody waits on (a cache warm, an index) runs only on idle CPU, where the host has CPU classes. Default task."}},
                 "required": ["command"]}}),
-        json!({"name": "bg_list", "description": "Your background tasks (a subagent sees its own), newest 30 first, one line each: id, state, exit code, age, command (cut); the last line says how many more and how to page. Others' tasks are counted, not listed, unless all.",
+        json!({"name": "bg_list", "description": "Your background tasks (a subagent sees its own), newest 30 first, one line each: id, state, exit code, age, command (cut); the last line says how to page. Others' tasks are counted, not listed, unless all.",
             "inputSchema": {"type": "object", "properties": {"description": description,
                 "all": {"type": "boolean", "description": "Every task of this chat, with who started it."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Default 30."},
@@ -66,11 +66,11 @@ pub(super) fn tools() -> Vec<Value> {
             "inputSchema": {"type": "object", "properties": {"id": id, "description": description,
                 "force_other_owner": {"type": "boolean", "description": "Another caller's task: only if its owner asked or is gone, never as cleanup."}},
                 "required": ["id"]}}),
-        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (one shared poller; needs gh); one message when done: passed, failed naming the jobs, or timed out after 1800 s. Returns a task id at once. With id (bg-...), waits for that task to end (default 600 s, max 1800 s), answering as bg_output.",
+        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (needs gh); one message when done: passed, failed naming the jobs, or timed out (1800 s). Returns a task id at once. With id (bg-...), waits for that task, answering as bg_output.",
             "inputSchema": {"type": "object", "properties": {
                 "repo": {"type": "string", "description": "OWNER/REPO."},
                 "id": {"type": "string", "description": "Instead of repo: a task id (bg-...)."},
-                "timeoutSeconds": {"type": "number", "minimum": 0, "description": "With id: seconds to wait (default 600, max 1800, 0 reads immediately)."},
+                "timeoutSeconds": {"type": "number", "minimum": 0, "description": "With id: seconds to wait (default 600, max 1800, 0 reads at once)."},
                 "run": {"type": "integer", "minimum": 1, "description": "The Actions run id to wait for."},
                 "pr": {"type": "integer", "minimum": 1, "description": "Instead of run: the PR whose checks to wait for."},
                 "sha": {"type": "string", "description": "With pr: the head the checks must be for; another head fails."},
@@ -226,6 +226,8 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
                     let elapsed = (started.elapsed(), running);
                     text = format!("{}\n{text}", bound.line(&task, elapsed));
                     structured.set("wait", bound.view(elapsed));
+                } else {
+                    text = format!("{}\n{text}", task_read_note(&task));
                 }
             }
             if let Some((given, stage)) = &dropped {
@@ -248,8 +250,21 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
             }
             ok(text, structured)
         }
-        Err(e) => refusal(e),
+        // A task run_wait could not read still names what it is and the tool that reads it, so
+        // the agent's next call is bg_output, not run_wait again with a repo.
+        Err(e) => match task_wait {
+            Some((task, _)) => error_result(format!("{}\n{e:#}", task_read_note(&task))),
+            None => refusal(e),
+        },
     }
+}
+
+/// What a `run_wait` given a background task says when it does not wait (no bound, or the read
+/// failed): run_wait waits for GitHub, and that task's end already comes as a message.
+fn task_read_note(task: &str) -> String {
+    format!(
+        "run_wait waits for a GitHub run or pull request (repo with run or pr); {task} is a background task, whose end comes to this chat as one message. As bg_output {{\"id\": \"{task}\"}} reads it:"
+    )
 }
 
 /// What a `bg_start` result says when its command may hide a failure (`bg_exit_masking`): it
@@ -270,8 +285,8 @@ fn bg_task_given_to_run_wait(name: &str, params: &Value) -> Option<String> {
         return None;
     }
     ["id", "task", "taskId", "task_id", "run"].iter().find_map(|k| {
-        let v = params.get(*k)?.as_str()?.trim();
-        v.starts_with("bg-").then(|| v.to_owned())
+        let v = crate::bg_hook::task_id_from_ref(params.get(*k)?.as_str()?);
+        v.starts_with("bg-").then_some(v)
     })
 }
 
@@ -860,7 +875,7 @@ esac
         std::fs::write(&gh, fake).unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        // Only the fakes and the base tools: a host's own glaeda-gh must not answer for the fake gh.
+        // Only the fakes and the base tools: a host's own cmux-gh must not answer for the fake gh.
         let path = format!("{}:/usr/bin:/bin", dir.path().display());
         let run = |args: Value| {
             let script = RunWait::of(&args).unwrap().script();
@@ -908,16 +923,16 @@ esac
         assert!(text.contains("set -o pipefail"), "{text}");
     }
 
-    /// With glaeda-gh on PATH the wait is its daemon's (one poller for every session, PR events where GitHub
-    /// grants them), pinned to the head it read; a daemon that is down (exit 3) or a glaeda-gh too old for the
+    /// With cmux-gh on PATH the wait is its daemon's (one poller for every session, PR events where GitHub
+    /// grants them), pinned to the head it read; a daemon that is down (exit 3) or a cmux-gh too old for the
     /// arguments (64) falls back to the gh watch, so the wait never gets less reliable.
-    // Shell-script stand-ins for gh and glaeda-gh run through `sh`: unix only.
+    // Shell-script stand-ins for gh and cmux-gh run through `sh`: unix only.
     #[cfg(unix)]
     #[test]
-    fn run_wait_waits_through_glaeda_gh_and_falls_back_to_gh() {
-        let dir = cmux_unix_socket::short_test_dir("run-wait-glaeda");
+    fn run_wait_waits_through_cmux_gh_and_falls_back_to_gh() {
+        let dir = cmux_unix_socket::short_test_dir("run-wait-cmux");
         let calls = dir.path().join("calls");
-        let rc = dir.path().join("glaeda-rc");
+        let rc = dir.path().join("cmux-rc");
         let gh = format!(
             r#"#!/bin/sh
 echo "gh $*" >> '{calls}'
@@ -931,13 +946,13 @@ esac
 "#,
             calls = calls.display()
         );
-        let glaeda = format!(
-            "#!/bin/sh\necho \"glaeda-gh $*\" >> '{}'\nexit $(cat '{}')\n",
+        let cmux = format!(
+            "#!/bin/sh\necho \"cmux-gh $*\" >> '{}'\nexit $(cat '{}')\n",
             calls.display(),
             rc.display()
         );
         use std::os::unix::fs::PermissionsExt;
-        for (name, body) in [("gh", gh), ("glaeda-gh", glaeda)] {
+        for (name, body) in [("gh", gh), ("cmux-gh", cmux)] {
             let file = dir.path().join(name);
             std::fs::write(&file, body).unwrap();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -961,11 +976,10 @@ esac
         let (code, last, calls) = run(pr.clone(), "0");
         assert_eq!((code, last.as_str()), (Some(0), "Checks of o/r#3 passed"), "{calls}");
         assert!(
-            calls
-                .contains("glaeda-gh wait pr o/r#3 --sha 0123456789abcdef0123456789abcdef01234567"),
+            calls.contains("cmux-gh wait pr o/r#3 --sha 0123456789abcdef0123456789abcdef01234567"),
             "{calls}"
         );
-        assert!(!calls.contains("--watch"), "glaeda-gh waited: no gh poll: {calls}");
+        assert!(!calls.contains("--watch"), "cmux-gh waited: no gh poll: {calls}");
         let (code, last, calls) = run(pr.clone(), "4");
         assert_eq!(code, Some(4), "{calls}");
         assert!(last.contains("failed") && last.contains("conflicts with its base"), "{last}");
@@ -977,7 +991,7 @@ esac
         }
         let (code, last, calls) = run(json!({"repo": "o/r", "run": 7}), "0");
         assert_eq!((code, last.as_str()), (Some(0), "Actions run 7 in o/r passed"), "{calls}");
-        assert!(calls.contains("glaeda-gh wait run o/r/7"), "{calls}");
+        assert!(calls.contains("cmux-gh wait run o/r/7"), "{calls}");
         assert!(!calls.contains("run watch"), "{calls}");
         let (code, _, calls) = run(json!({"repo": "o/r", "run": 7}), "3");
         assert_eq!(code, Some(0), "{calls}");
@@ -1010,10 +1024,10 @@ esac
             refusal = refusal.display(),
             refused = refused.display()
         );
-        let glaeda = format!("#!/bin/sh\necho \"glaeda-gh $*\" >> '{}'\nexit 0\n", calls.display());
+        let cmux = format!("#!/bin/sh\necho \"cmux-gh $*\" >> '{}'\nexit 0\n", calls.display());
         let sleep = format!("#!/bin/sh\necho \"sleep $*\" >> '{}'\n", calls.display());
         use std::os::unix::fs::PermissionsExt;
-        for (name, body) in [("gh", gh), ("glaeda-gh", glaeda), ("sleep", sleep)] {
+        for (name, body) in [("gh", gh), ("cmux-gh", cmux), ("sleep", sleep)] {
             let file = dir.path().join(name);
             std::fs::write(&file, body).unwrap();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1058,7 +1072,7 @@ esac
         assert_eq!((code, last.as_str()), (Some(0), "Checks of o/r#3 passed"), "{calls}");
         let slept = sleeps(&calls);
         assert!(slept.len() == 1 && (60..=140).contains(&slept[0]), "{calls}");
-        assert!(calls.contains("glaeda-gh wait pr o/r#3 --sha 0123456789abcdef"), "{calls}");
+        assert!(calls.contains("cmux-gh wait pr o/r#3 --sha 0123456789abcdef"), "{calls}");
 
         let passed = format!(
             "gh-quota: refused: GitHub's REST rate limit is spent for read-pool until {} (reset)",
@@ -1078,15 +1092,15 @@ esac
             last,
             "Checks of o/r#3 failed: its head could not be read (gh-quota: refused: a jobs sweep is forbidden)"
         );
-        assert!(sleeps(&calls).is_empty() && !calls.contains("glaeda-gh"), "{calls}");
+        assert!(sleeps(&calls).is_empty() && !calls.contains("cmux-gh"), "{calls}");
     }
 
-    /// With no glaeda-gh, chats waiting for the same pull request share one `gh` watch: the second
+    /// With no cmux-gh, chats waiting for the same pull request share one `gh` watch: the second
     /// waiter makes no GitHub call and takes the first's outcome; a lock left by a waiter that died is
     /// taken over, so that wait still polls once and ends on its outcome.
     #[cfg(unix)]
     #[test]
-    fn run_wait_without_glaeda_gh_shares_one_gh_watch_per_target() {
+    fn run_wait_without_cmux_gh_shares_one_gh_watch_per_target() {
         let dir = cmux_unix_socket::short_test_dir("run-wait-share");
         let calls = dir.path().join("calls");
         let gh = format!(
@@ -1263,7 +1277,7 @@ impl RunWait {
         match &self.target {
             Target::Run(run) => {
                 let name = format!("Actions run {run} in {repo}");
-                lines.push(glaeda_wait(&format!("run {repo}/{run}")));
+                lines.push(cmux_wait(&format!("run {repo}/{run}")));
                 lines.push(SHARED_WATCH.to_owned());
                 lines.push(format!("case $rc in 3|64) shared_watch \"run {repo}/{run}\" gh run watch {run} --repo {repo} --exit-status --interval {GH_INTERVAL_S} ;; esac"));
                 lines.push(format!("gh run view {run} --repo {repo} --json conclusion,url --jq '\"conclusion: \" + (.conclusion // \"none\") + \"  \" + .url'"));
@@ -1281,7 +1295,7 @@ impl RunWait {
                     lines.push(format!("case \"$head\" in {sha}*) ;; *) echo \"{name} failed: its head is $head, not {sha}\"; exit 2;; esac"));
                 }
                 let pin = if sha.is_some() { " --sha \"$head\"" } else { "" };
-                lines.push(glaeda_wait(&format!("pr {repo}#{number}{pin}")));
+                lines.push(cmux_wait(&format!("pr {repo}#{number}{pin}")));
                 lines.push(SHARED_WATCH.to_owned());
                 let key = if sha.is_some() {
                     format!("pr {repo}#{number} $head")
@@ -1303,35 +1317,37 @@ impl RunWait {
     }
 }
 
-/// How often the gh fallback (no glaeda-gh, or one that refused) reads the run or the checks: each
+/// How often the gh fallback (no cmux-gh, or one that refused) reads the run or the checks: each
 /// read spends the login's own REST quota (about 2 to 3 calls), so 120 s keeps one watcher near 60
 /// to 90 calls an hour, where 30 s spent about 240 to 360 (Leo, 2026-11-17, on the Claude desktop app
 /// showing a GitHub rate limit: "this is... interesting. so claude desktop shows rate limit on hover
 /// of the github links sometimes...").
 const GH_INTERVAL_S: u64 = 120;
 
-/// The wait itself, through glaeda-gh when it is installed: its daemon is the one poller for every session
+/// The wait itself, through cmux-gh when it is installed: its daemon is the one poller for every session
 /// on the machine and waits on GitHub's pull request events (`gh event listen`) where the account has
 /// access, so this task makes no GitHub calls while it waits. `rc` 3 (its daemon is down) or 64 (a
-/// glaeda-gh too old for these arguments), or no glaeda-gh, leaves the caller's `gh` watch to run instead;
+/// cmux-gh too old for these arguments), or no cmux-gh, leaves the caller's `gh` watch to run instead;
 /// `why` names an outcome other than pass or fail. TARGET is `run OWNER/REPO/ID` or `pr OWNER/REPO#N`
 /// (with `--sha "$head"`), every value checked by `RunWait::of`.
-fn glaeda_wait(target: &str) -> String {
+fn cmux_wait(target: &str) -> String {
     let timeout = crate::bg_run::MAX_TIMEOUT_SECONDS;
     format!(
-        "if command -v glaeda-gh >/dev/null 2>&1; then glaeda-gh wait {target} --timeout {timeout} >/dev/null 2>&1; rc=$?; else rc=3; fi\n\
+        "if command -v cmux-gh >/dev/null 2>&1; then cmux-gh wait {target} --timeout {timeout} >/dev/null 2>&1; rc=$?; \
+         elif command -v glaeda-gh >/dev/null 2>&1; then glaeda-gh wait {target} --timeout {timeout} >/dev/null 2>&1; rc=$?; \
+         else rc=3; fi\n\
          case $rc in 2) why='timed out after {timeout} s' ;; 4) why='conflicts with its base' ;; 6) why='no check ever reported' ;; 7) why='inconclusive' ;; esac"
     )
 }
 
-/// `shared_watch KEY CMD...`: the `gh` watch of a machine with no glaeda-gh (or one whose daemon is
+/// `shared_watch KEY CMD...`: the `gh` watch of a machine with no cmux-gh (or one whose daemon is
 /// down), shared by every chat on the machine that waits for the same KEY (`run OWNER/REPO/ID`, or
 /// `pr OWNER/REPO#N [HEAD]`). The first waiter takes the lock, a symlink whose target is its pid
 /// (`ln -s` makes it atomically or fails), runs CMD, and writes its exit code with the time it
 /// ended; every other waiter reads GitHub not at all, checks every 5 s that the lock's pid lives,
 /// and takes the outcome once it is newer than its own start. A waiter whose leader died (stopped,
 /// killed, the machine slept) removes the stale lock and becomes the leader, so a wait is never
-/// less reliable than its own poll. This is glaeda-gh's one-poller-per-machine for a paying user or
+/// less reliable than its own poll. This is cmux-gh's one-poller-per-machine for a paying user or
 /// a teammate who never installed it (Leo, ask-922dfe5e36: "we need to be able to make sure
 /// arbitrary paying users/teammates can properly use it with the way that we properly use it"):
 /// ten sessions waiting on one pull request spent ten logins' worth of polls on one login before.

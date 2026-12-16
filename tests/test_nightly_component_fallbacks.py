@@ -52,13 +52,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(notes), 1, "a red check leaves a stale-part note")
 
     def test_one_job_webview_join_does_not_fail_the_build(self) -> None:
-        job = self.jobs["nightly-next-one"]
-        self.assertEqual(self.step("nightly-next-one", id="webview-checks").get("continue-on-error"), DECOUPLED)
+        # The signer only signs: the one-job webview checks run in nightly-next-one-presign, off the signer.
+        job = self.jobs["nightly-next-one-presign"]
+        self.assertEqual(self.step("nightly-next-one-presign", id="webview-checks").get("continue-on-error"), DECOUPLED)
         self.assertIn("vars.NIGHTLY_COMPONENT_GATES == 'block'", one_line(job["outputs"]["webview_red"]))
         # continue-on-error leaves failure() false, so the fixit hand-off reads the step's outcome.
-        self.assertEqual(one_line(self.step("nightly-next-one", id="fixit-nofix")["if"]),
+        self.assertEqual(one_line(self.step("nightly-next-one-presign", id="fixit-nofix")["if"]),
                          "${{ !cancelled() && steps.webview-checks.outcome == 'failure' }}")
-        self.assertEqual(job["env"].get("NIGHTLY_COMPONENT_GATES"), "${{ vars.NIGHTLY_COMPONENT_GATES }}")
+        self.assertIn("needs.nightly-next-one-presign.result != 'failure'", one_line(self.jobs["nightly-next-one"]["if"]))
+        self.assertEqual(self.jobs["nightly-next-one"]["env"].get("NIGHTLY_COMPONENT_GATES"),
+                         "${{ vars.NIGHTLY_COMPONENT_GATES }}")
 
     def test_both_publication_gates_read_the_switch(self) -> None:
         for job in ("publish-nightly", "nightly-next-one"):

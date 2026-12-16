@@ -31,6 +31,8 @@ export type HarnessChoice = {
     includedTitle?: string;
   }[];
   unavailable?: string;
+  /** `unavailable` is the agent's own sign-in (acpmux's `probeSignIn`): the picker offers its login. */
+  signInRefusal?: true;
   acpmuxHarness?: string;
   login?: string;
   /** The catalog's launcher kind (`_acpmux/models` `kind`): acpmux's own Claude Code backend is
@@ -39,6 +41,8 @@ export type HarnessChoice = {
   pickable: boolean;
   /** A catalog harness this machine does not have: its tab lists, its models cannot start. */
   notInstalled?: boolean;
+  /** acpmux is retrying a failed model probe of it: its tab says Checking…, never Unavailable. */
+  checking?: true;
   /** A profile from the chat's folder and its state. */
   folder?: ModelPickerProps["catalog"][number]["folder"];
   /** The brand the row's mark draws (a folder profile's icon or family, else its id). */
@@ -127,11 +131,13 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
           return models;
         },
         unavailable: entry.unavailable,
+        ...(entry.signInRefusal ? { signInRefusal: true as const } : {}),
         acpmuxHarness: entry.id,
         login: entry.auth?.login,
         ...(entry.kind ? { kind: entry.kind } : {}),
         pickable: true,
         ...(entry.notInstalled ? { notInstalled: true } : {}),
+        ...(entry.checking && !entry.signInRefusal ? { checking: true as const } : {}),
         ...(entry.top ? { top: entry.top } : {}),
         ...(entry.mark ? { mark: entry.mark } : {}),
         ...(entry.accountName ? { accountName: entry.accountName } : {}),
@@ -144,7 +150,10 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
     existing.choice.ids.push(entry.id);
     existing.choice.family ??= entry.family;
     // A healthy source keeps the merged entry available; a secondary stale source never poisons it.
-    if (!entry.unavailable) existing.choice.unavailable = undefined;
+    if (!entry.unavailable) {
+      existing.choice.unavailable = undefined;
+      delete existing.choice.signInRefusal;
+    }
     existing.choice.top ??= entry.top;
   }
   return [...result, ...profiles];

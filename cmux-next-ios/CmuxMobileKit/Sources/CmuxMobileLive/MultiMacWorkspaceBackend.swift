@@ -244,6 +244,7 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     // MARK: AgentChatsBackend
 
     public func canListAgentChats(on macID: String) -> Bool { on(macID)?.canListAgentChats(on: macID) ?? false }
+    public func heldAgentChats(on macID: String) -> AgentChatsHeld? { on(macID)?.heldAgentChats(on: macID) }
     public func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
         try await backend(macID).agentChats(on: macID, cursor: cursor)
     }

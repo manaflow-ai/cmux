@@ -1,7 +1,7 @@
 # Node-local product cache maintenance
 
 `scripts/ci/node_product_cache.py` keeps immutable compiled-product archives on
-owned Glaeda runners. The `seed` and `finalize` workflow hooks keep their
+self-hosted runners. The `seed` and `finalize` workflow hooks keep their
 24 GiB logical cache budget on ordinary runners. Confirmed owned runners also
 apply a 100 GiB free-space target when their current free space is below that
 target; this only lowers node-product-cache retention and never touches source

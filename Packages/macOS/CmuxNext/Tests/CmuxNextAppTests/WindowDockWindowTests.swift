@@ -125,6 +125,39 @@ struct WindowDockWindowTests {
         }
     }
 
+    // MARK: - The dock's last tab (cmux#83826)
+
+    /// Austin 2026-12-14: "i cmd w on the last pane in the cmd opt b dock (right) and it navigates me to another
+    /// workspace". The right dock's last tab closing while the stage is the window's content (the dock beside it,
+    /// not `content`) keeps the dock on its empty Dock page: a pane close, never Close Workspace, which closed the
+    /// dock and showed another workspace.
+    @Test func theRightDocksLastTabClosingBesideTheStageKeepsTheDock() async throws {
+        try await Self.withDocks {
+            let f = try await Fixture(keys: Self.keys, tree: Self.tree())
+            defer { f.close() }
+            AppActions.bind(f.services)
+            f.controller.dockWorkspace("k0", at: .right)
+            f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
+            f.frame()
+            try #require(f.controller.content?.workspace.id == "k1", "the stage is not the window's content")
+            let dock = try #require(f.controller.parked["k0"])
+            let pane = try #require(dock.panes.values.first)
+            try #require(pane.pane.tabs.count == 1)
+            let tab = try #require(pane.pane.tabs.first)
+            var closedWorkspaces: [String] = []
+            #expect(f.services.registry.bindEffect("closeWorkspace") { invocation in
+                closedWorkspaces.append(invocation.target?.id ?? "?"); return .done
+            })
+
+            ActionRunScope.$current.withValue(ActionRunScope(origin: .cli, allowsViewChange: false)) {
+                CloseUndoToasts.close(in: pane, [StripTabID(tab.id)])
+            }
+            #expect(closedWorkspaces.isEmpty, "the dock's last tab closed its workspace: \(closedWorkspaces)")
+            #expect(f.state.docks.dock(at: .right)?.workspace == "k0", "the right dock left")
+            #expect(f.state.workspaceID == "k1", "the window left the stage for \(f.state.workspaceID ?? "-")")
+        }
+    }
+
     // MARK: - A relaunch (cmux#37365)
 
     /// `tree()` with `k0` as the store's Home (`kind` "home"), as the frame reads it.
