@@ -172,13 +172,13 @@ class ReleaseGhosttyR2ScriptTests(unittest.TestCase):
                 f"/ghostty-cli-helper/v1/{key}/ghostty-{sha256}": binary,
             }
 
-            def run_probe(server_files: dict[str, bytes]) -> dict[str, str]:
+            def run_probe(server_files: dict[str, bytes], *args: str) -> dict[str, str]:
                 out_file = Path(tmp) / "gh-out.txt"
                 out_file.write_text("", encoding="utf-8")
                 with _FixtureR2Server(server_files) as srv:
                     res = subprocess.run(
-                        [sys.executable, "-IB", str(SCRIPT), "probe", "--sha", head, "--base-url", srv.base_url],
-                        cwd=repo,
+                        [sys.executable, "-IB", str(SCRIPT), "probe", "--sha", head, "--base-url", srv.base_url, *args],
+                        cwd=tmp if args else repo,
                         env={**os.environ, "GITHUB_OUTPUT": str(out_file)},
                         capture_output=True,
                         text=True,
@@ -193,6 +193,23 @@ class ReleaseGhosttyR2ScriptTests(unittest.TestCase):
             self.assertEqual(hit["sha256"], sha256)
             self.assertTrue(hit["binary_url"].endswith(f"/v1/{key}/ghostty-{sha256}"))
 
+            # The resolver runs outside the repository when the picker supplies inputs.
+            receipt = subprocess.check_output(
+                [sys.executable, "-IB", str(SCRIPT), "inputs", "--sha", head], cwd=repo, text=True
+            ).strip()
+            fast = run_probe(files, "--input-manifest", receipt)
+            for field in ("hit", "key", "sha256"):
+                self.assertEqual(fast[field], hit[field])
+            parsed = json.loads(receipt)
+            for invalid in ("", "{}", "broken", json.dumps({**parsed, "candidate": "f" * 40}),
+                            json.dumps({**parsed, "key": "0" * 64}),
+                            json.dumps({**parsed, "schema": "future"}),
+                            json.dumps({**parsed, "inputs": {}})):
+                with self.subTest(invalid=invalid):
+                    rejected = run_probe(files, "--input-manifest", invalid)
+                    self.assertEqual(rejected["hit"], "false")
+                    self.assertEqual(rejected["key"], "")
+
             miss = run_probe({})
             self.assertEqual(miss["hit"], "false")
             self.assertEqual(miss["key"], key)
@@ -201,6 +218,8 @@ class ReleaseGhosttyR2ScriptTests(unittest.TestCase):
             bad_bytes = dict(files)
             bad_bytes[f"/ghostty-cli-helper/v1/{key}/ghostty-{sha256}"] = binary + b"tampered"
             self.assertEqual(run_probe(bad_bytes)["hit"], "false")
+
+            self.assertEqual(run_probe(bad_bytes, "--input-manifest", receipt)["hit"], "false")
 
             # Single-arch binary must be rejected even if manifest sha256 matches it.
             thin = _make_thin_macho(0x0100000C)
@@ -304,6 +323,15 @@ class ReleaseGhosttyR2ScriptTests(unittest.TestCase):
 class ReleaseWorkflowGhosttyFastPathTests(unittest.TestCase):
     def setUp(self):
         self.jobs = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+
+    def test_probe_checkout_accepts_individual_helper_files(self):
+        probe = self.jobs["resolve-release-ghostty-cli-helper"]
+        checkout = next(step for step in probe["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+        options = checkout["with"]
+        # Git rejects file paths in a cone-mode sparse checkout on a populated runner.
+        self.assertIs(options.get("sparse-checkout-cone-mode"), False)
+        paths = {path.strip("/") for path in options["sparse-checkout"].splitlines()}
+        self.assertTrue({"scripts/cmux-next", *_load_module().INPUT_FILES}.issubset(paths))
 
     def test_probe_job_runs_on_fast_linux_and_is_secretless(self):
         probe = self.jobs["resolve-release-ghostty-cli-helper"]

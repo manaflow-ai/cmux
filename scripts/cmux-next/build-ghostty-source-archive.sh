@@ -34,7 +34,14 @@ build="${2:-${commit:0:11}}"
 ghostty="$ROOT/ghostty"
 revision="$(git -C "$ROOT" rev-parse "HEAD:ghostty")"
 [[ "$(git -C "$ghostty" rev-parse HEAD)" == "$revision" ]] || { echo "error: the ghostty submodule is not checked out at $revision" >&2; exit 1; }
-export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-${RUNNER_TEMP:-/tmp}/cmux-ghostty-zig-cache}"
+if [[ -z "${ZIG_GLOBAL_CACHE_DIR:-}" ]]; then
+  if [[ -n "${HOME:-}" && -d "$HOME/.cache/zig" ]]; then
+    ZIG_GLOBAL_CACHE_DIR="$HOME/.cache/zig"
+  else
+    ZIG_GLOBAL_CACHE_DIR="${RUNNER_TEMP:-/tmp}/cmux-ghostty-zig-cache"
+  fi
+fi
+export ZIG_GLOBAL_CACHE_DIR
 # zig writes its download temp files below the global cache; it must exist.
 mkdir -p "$ZIG_GLOBAL_CACHE_DIR/tmp"
 # --fetch=all: every declared package, lazy ones included (a superset of what
