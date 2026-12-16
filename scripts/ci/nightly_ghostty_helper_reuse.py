@@ -50,6 +50,7 @@ import urllib.parse
 import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
+import resident_release_helpers as resident  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("artifact_download", Path(__file__).with_name("download-run-artifact.py"))
 download = importlib.util.module_from_spec(spec)
@@ -69,7 +70,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
 CPU = {0x0100000C: "arm64", 0x01000007: "x86_64"}
 
 
-def git_tree_ids(sha: str) -> dict[str, tuple[str, str]] | None:
+def git_tree_ids(sha: str, *, allow_fetch: bool = True) -> dict[str, tuple[str, str]] | None:
     """{path: (type, object id)} of the helper's inputs at sha from the local clone, or None.
 
     The object ids are the ones the contents API returns (a gitlink's commit,
@@ -85,7 +86,7 @@ def git_tree_ids(sha: str) -> dict[str, tuple[str, str]] | None:
 
     try:
         listed = ls_tree()
-        if listed.returncode != 0:
+        if listed.returncode != 0 and allow_fetch:
             # --depth=1 only in a checkout that is already shallow (tests/test_ci_no_shallow_dev_fetch.py).
             shallow = run_bounded(["git", "rev-parse", "--is-shallow-repository"],
                                      capture_output=True, text=True, timeout=30).stdout.strip() == "true"
@@ -107,20 +108,58 @@ def git_tree_ids(sha: str) -> dict[str, tuple[str, str]] | None:
     return ids
 
 
+def local_input_key(sha: str, *, allow_fetch: bool = True) -> str | None:
+    """Compute the ghostty-cli-helper-reuse-v1 input digest from local git only, or None."""
+    ids = git_tree_ids(sha, allow_fetch=allow_fetch)
+    if ids is None:
+        return None
+    ghostty = ids.get("ghostty")
+    if not ghostty or ghostty[0] != "commit" or not SHA.fullmatch(ghostty[1]):
+        raise SystemExit(f"ghostty is not a submodule at {sha}")
+    lines = [SCHEMA, f"ghostty={ghostty[1]}"]
+    for path in INPUT_FILES:
+        blob = ids.get(path)
+        if not blob or blob[0] != "blob" or not SHA.fullmatch(blob[1]):
+            raise SystemExit(f"{path} is missing at {sha}")
+        lines.append(f"{path}={blob[1]}")
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
+def resolve_resident(
+    build_sha: str,
+    out: Path,
+    archs: set[str],
+    *,
+    env: dict[str, str] | None = None,
+    roots: list[Path] | None = None,
+    required_format: str | None = "unstripped",
+) -> tuple[str, resident.ResolveResult]:
+    """Check the local toolchain-baked resident slot before touching GitHub."""
+    search_roots = resident.resident_roots(env=env) if roots is None else [Path(r) for r in roots]
+    if not any((r / resident.GHOSTTY_SCHEMA).is_dir() for r in search_roots):
+        return "", resident.ResolveResult(hit=False, reason="absent")
+    try:
+        key = local_input_key(build_sha, allow_fetch=False)
+    except SystemExit:
+        return "", resident.ResolveResult(hit=False, reason="no_local_git")
+    if not key:
+        return "", resident.ResolveResult(hit=False, reason="no_local_git")
+    res = resident.resolve_ghostty_helper(
+        key,
+        out / "ghostty",
+        expected_archs=archs,
+        roots=roots,
+        required_format=required_format,
+        env=env,
+    )
+    return key, res
+
+
 def input_key(repo: str, sha: str, token: str) -> str:
     """Hash of everything the helper's bytes depend on at commit sha."""
-    ids = git_tree_ids(sha)
-    if ids is not None:
-        ghostty = ids.get("ghostty")
-        if not ghostty or ghostty[0] != "commit" or not SHA.fullmatch(ghostty[1]):
-            raise SystemExit(f"ghostty is not a submodule at {sha}")
-        lines = [SCHEMA, f"ghostty={ghostty[1]}"]
-        for path in INPUT_FILES:
-            blob = ids.get(path)
-            if not blob or blob[0] != "blob" or not SHA.fullmatch(blob[1]):
-                raise SystemExit(f"{path} is missing at {sha}")
-            lines.append(f"{path}={blob[1]}")
-        return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+    local_key = local_input_key(sha)
+    if local_key is not None:
+        return local_key
     quote = urllib.parse.quote
     ghostty = download.api_json(f"/repos/{repo}/contents/ghostty?ref={sha}", token)
     if ghostty.get("type") != "submodule" or not SHA.fullmatch(ghostty.get("sha", "")):
@@ -338,14 +377,47 @@ def main() -> None:
     parser.add_argument("--build-sha", required=True)
     parser.add_argument("--archs", required=True, help="space-separated: arm64, or arm64 x86_64")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--resident-only", action="store_true",
+                        help="Check only the local resident release-helper slot (no GitHub API calls)")
+    parser.add_argument("--resident-format", default="unstripped",
+                        help="Required resident helper format (unstripped, stripped, or any)")
     args = parser.parse_args()
-    repo = os.environ["GITHUB_REPOSITORY"]
-    tokens = lookup_tokens(os.environ)
     if not SHA.fullmatch(args.build_sha):
         raise SystemExit("invalid build sha")
     archs = set(args.archs.split())
     if archs not in ({"arm64"}, {"arm64", "x86_64"}):
         raise SystemExit(f"unsupported architectures: {args.archs}")
+    req_fmt = None if args.resident_format == "any" else args.resident_format
+    resident_key, resident_res = resolve_resident(
+        args.build_sha, args.out, archs, env=os.environ, required_format=req_fmt
+    )
+    if resident_res.hit:
+        outputs = {
+            "hit": "true",
+            "key": resident_key,
+            "source_run": "",
+            "source_build_sha": args.build_sha,
+            "source": "resident",
+        }
+        print(
+            f"helper input key {resident_key}: reusing verified resident helper "
+            f"({resident_res.root}, sha256={resident_res.binary_sha256})"
+        )
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            for name, value in outputs.items():
+                output.write(f"{name}={value}\n")
+        return
+    if resident_res.reason not in ("absent", "no_local_git"):
+        print(f"resident helper rejected ({resident_res.reason}); falling back")
+    if args.resident_only:
+        outputs = {"hit": "false", "key": resident_key, "source_run": "", "source_build_sha": "", "source": "miss"}
+        print(f"helper input key {resident_key}: no verified resident helper ({resident_res.reason})")
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            for name, value in outputs.items():
+                output.write(f"{name}={value}\n")
+        return
+    repo = os.environ["GITHUB_REPOSITORY"]
+    tokens = lookup_tokens(os.environ)
     key, artifact, sha = "", None, ""
     for number, token in enumerate(tokens, 1):
         # Each token gets its own wait bound: the shared deadline is of one token's refusals.

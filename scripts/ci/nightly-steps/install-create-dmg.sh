@@ -21,7 +21,17 @@ node_abi="$("$CMUX_NODE_BIN" -p 'process.versions.modules' 2>/dev/null || echo u
 cache_base="${CMUX_CREATE_DMG_CACHE_DIR:-${RUNNER_TOOL_CACHE:-${HOME:-/tmp}/.cache}/cmux-create-dmg}"
 cache_dir="$cache_base/${CREATE_DMG_VERSION}-abi-${node_abi}"
 installed_from_cache=0
-if [ -f "$cache_dir/.complete" ] && [ -f "$cache_dir/lib/node_modules/create-dmg/cli.js" ]; then
+steps_dir="$(dirname "${BASH_SOURCE[0]}")"
+resident_helper="${CMUX_RESIDENT_HELPERS_SCRIPT:-$steps_dir/../resident_release_helpers.py}"
+if [ "${CMUX_DISABLE_RESIDENT_RELEASE_HELPERS:-0}" != 1 ] && [ -f "$resident_helper" ]; then
+  if python3 -I "$resident_helper" resolve-create-dmg       --version "$CREATE_DMG_VERSION" --node-abi "$node_abi" --dest-lib "$npm_config_prefix/lib" >/dev/null 2>&1       && [ -f "$npm_config_prefix/lib/node_modules/create-dmg/cli.js" ]; then
+    echo "create-dmg@${CREATE_DMG_VERSION} (Node ABI ${node_abi}): restored from verified resident toolchain slot"
+    installed_from_cache=1
+  else
+    rm -rf "$npm_config_prefix/lib"
+  fi
+fi
+if [ "$installed_from_cache" != 1 ] && [ -f "$cache_dir/.complete" ] && [ -f "$cache_dir/lib/node_modules/create-dmg/cli.js" ]; then
   if cp -R "$cache_dir/lib" "$npm_config_prefix/lib" 2>/dev/null \
       && [ -f "$npm_config_prefix/lib/node_modules/create-dmg/cli.js" ]; then
     echo "create-dmg@${CREATE_DMG_VERSION} (Node ABI ${node_abi}): restored from local cache ($cache_dir)"

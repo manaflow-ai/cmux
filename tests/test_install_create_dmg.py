@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 import socket
 import stat
@@ -134,6 +135,52 @@ echo "console.log('ok')" > "${npm_config_prefix}/lib/node_modules/create-dmg/cli
             self.assertEqual(len(calls), 1, calls)
             self.assertIn("noproxy=registry.npmjs.org", calls[0])
             self.assertTrue((rtemp / "npm-global/lib/node_modules/create-dmg/cli.js").is_file())
+
+
+    def test_verified_resident_slot_restores_without_npm_and_rejects_tampering(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts/ci"))
+        import resident_release_helpers as resident  # noqa: E402
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            stubs, log, gh_path = self._make_stubs(tmp)
+            resident_store = tmp / "resident"
+            seed_lib = tmp / "seed-lib"
+            cli = seed_lib / "node_modules/create-dmg/cli.js"
+            cli.parent.mkdir(parents=True)
+            cli.write_text("console.log('resident-ok')\n", encoding="utf-8")
+            resident.stage_create_dmg(resident_store, "8.0.0", "127", seed_lib)
+
+            rtemp = tmp / "rt-hit"
+            rtemp.mkdir()
+            env = {k: v for k, v in os.environ.items() if "proxy" not in k.lower()}
+            env.update({
+                "PATH": f"{stubs}:{os.environ['PATH']}",
+                "NPM_LOG": str(log),
+                "RUNNER_TEMP": str(rtemp),
+                "GITHUB_PATH": str(gh_path),
+                "CREATE_DMG_VERSION": "8.0.0",
+                "CMUX_CREATE_DMG_CACHE_DIR": str(tmp / "cache"),
+                "CMUX_RESIDENT_RELEASE_HELPERS_DIR": str(resident_store),
+                "CMUX_TOOLCHAIN_IMAGE_ROOT": str(tmp / "no-img"),
+                "CMUX_TOOLCHAIN_STORE": str(tmp / "no-store"),
+            })
+            res = subprocess.run(["bash", str(SCRIPT)], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("restored from verified resident toolchain slot", res.stdout)
+            self.assertFalse(log.exists())
+            self.assertEqual((rtemp / "npm-global/lib/node_modules/create-dmg/cli.js").read_text(encoding="utf-8"),
+                             "console.log('resident-ok')\n")
+
+            # Tamper resident cli.js -> rejected and falls back cleanly to npm.
+            (resident_store / "create-dmg/8.0.0-abi-127/lib/node_modules/create-dmg/cli.js").write_text("tampered\n", encoding="utf-8")
+            rtemp2 = tmp / "rt-tampered"
+            rtemp2.mkdir()
+            env2 = {**env, "RUNNER_TEMP": str(rtemp2)}
+            res2 = subprocess.run(["bash", str(SCRIPT)], env=env2, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+            self.assertNotIn("restored from verified resident toolchain slot", res2.stdout)
+            self.assertEqual(len(log.read_text(encoding="utf-8").splitlines()), 1)
 
 
 if __name__ == "__main__":
