@@ -459,18 +459,7 @@ pub(in crate::cli) fn start_words(
             ["new", "--machine", &machine.host, "-n", name, "-d"].map(str::to_owned).to_vec()
         }
     };
-    let harness = match (&start.agent, &start.model) {
-        (Some(agent), Some(model)) => Some(format!("{agent}/{model}")),
-        (Some(agent), None) => Some(agent.clone()),
-        (None, Some(model)) => Some(format!("claude/{model}")),
-        (None, None) => None,
-    };
-    if let Some(harness) = harness {
-        words.extend(["-m".to_owned(), harness]);
-    }
-    if let Some(mode) = start.inference_mode {
-        words.extend(["--inference-mode".to_owned(), mode.as_str().to_owned()]);
-    }
+    super::launch_args::joined_model(&mut words, start);
     if let Some(cwd) = &start.cwd {
         words.extend(["--cwd".to_owned(), cwd.clone()]);
     }

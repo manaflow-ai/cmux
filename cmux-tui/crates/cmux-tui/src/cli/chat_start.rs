@@ -61,6 +61,8 @@ mod brief;
 pub(crate) mod cloud_token;
 mod cloud_vm;
 mod fallback;
+mod launch_args;
+use launch_args::new_words;
 mod local_repo;
 pub(super) mod topic;
 
@@ -1385,37 +1387,6 @@ pub(super) fn new_args(start: &Start) -> Result<Vec<String>, UsageError> {
         prompt => prompt.clone(),
     };
     new_words(start, prompt)
-}
-
-/// [`new_args`] with `prompt` as the prompt's text.
-fn new_words(start: &Start, prompt: Option<String>) -> Result<Vec<String>, UsageError> {
-    if start.force {
-        return Err(UsageError::new(
-            "--force is a Cloud chat's: a name another chat on its VM holds takes NAME-2 to NAME-9 \
-             there; a chat here is started with --name as it is",
-        ));
-    }
-    let mut words = Vec::new();
-    for (flag, value) in [
-        ("--harness", &start.agent),
-        ("--model", &start.model),
-        ("--effort", &start.effort),
-        ("--mode", &start.mode),
-        ("--cwd", &start.cwd),
-        ("--name", &start.name),
-    ] {
-        words.extend(value.iter().flat_map(|value| [flag.to_owned(), value.clone()]));
-    }
-    if let Some(mode) = start.inference_mode {
-        words.extend(["--inference-mode".to_owned(), mode.as_str().to_owned()]);
-    }
-    // Inline, so a path that starts with `-` stays a path.
-    words.extend(start.attach.iter().map(|file| format!("--attach={file}")));
-    topic::role_words(&mut words, start.topic.as_deref());
-    if let Some(prompt) = prompt {
-        words.extend(["--".to_owned(), prompt]);
-    }
-    Ok(words)
 }
 
 /// The `cloud start-chat` words for this start on `machine`.
