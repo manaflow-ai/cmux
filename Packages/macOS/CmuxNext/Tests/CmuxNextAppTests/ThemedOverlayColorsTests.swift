@@ -84,9 +84,12 @@ import Testing
 
         // The sheets' factory-made buttons keep the system's automatic style, so they are named.
         let found = views.flatMap(Self.pushButtons(in:))
-        // The Chief settings' Harness, Model, Effort and Speed pickers, its Reactions' Can Wake picker (a416), the
-        // Computer picker and the Edit Chief… and All Chief Settings… footers; its other buttons are links and disclosures.
-        #expect(Self.pushButtons(in: settings).count == 8)
+        // Chief's Harness, Model, Effort and Speed controls are borderless custom-drawn pickers.
+        let quietPickers = Self.quietPickers(in: settings)
+        #expect(quietPickers.count == 4)
+        #expect(quietPickers.allSatisfy { !$0.isBordered })
+        // The remaining bordered push button is the card footer.
+        #expect(Self.pushButtons(in: settings).count == 1)
         #expect(found.count >= 4)
         let buttons = found + [invite.cancelButton]
         let fill = scope.perform { Palette.selectionFill }
@@ -118,6 +121,14 @@ import Testing
         var found: [NSButton] = []
         if let button = view as? NSButton, button.isBordered, button.bezelStyle == .push { found.append(button) }
         for subview in view.subviews { found += pushButtons(in: subview) }
+        return found
+    }
+
+    /// Every Chief picker that uses its custom borderless control surface.
+    static func quietPickers(in view: NSView) -> [HomeChiefQuietPopUpButton] {
+        var found: [HomeChiefQuietPopUpButton] = []
+        if let picker = view as? HomeChiefQuietPopUpButton { found.append(picker) }
+        for subview in view.subviews { found += quietPickers(in: subview) }
         return found
     }
 
