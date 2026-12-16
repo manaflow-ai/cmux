@@ -153,6 +153,14 @@ test("TanStackTranscript: inserting, combining, and removing DateLine and SinceD
     expect(midDateEl!.style.getPropertyValue("--cv-date-gap")).toBe(sinceEl!.style.getPropertyValue("--cv-since-gap"));
     expect(midDateEl!.getAttribute("data-date-edge")).toBeNull();
 
+    // 2b. A mid-thread / trailing DATE with gapBelow === 0 must NOT receive data-date-edge="top".
+    const tailDate: AcpmuxRow = makeRow("date-tail", DATE, { at: BASE_AT + 4 * 36e5 });
+    await renderRows([...plain, tailDate]);
+    expect(rowTops(container, contentIds)).toEqual(baseline);
+    const tailDateEl = container.querySelector<HTMLElement>('article.acpmux-row[data-row-id="date-tail"]');
+    expect(tailDateEl).not.toBeNull();
+    expect(tailDateEl!.getAttribute("data-date-edge")).toBeNull();
+
     // 3. Remove both dividers: every content row stays at the exact baseline pixel (no gap collapse).
     await renderRows(plain);
     expect(rowTops(container, contentIds)).toEqual(baseline);

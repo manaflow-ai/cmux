@@ -4450,7 +4450,7 @@ export function layoutConversation(
       drawn = validPrevMeta.prevDrawnOfLastIndex;
     } else {
       drawn = start - 1;
-      while (drawn >= 0 && drawsNothing(rows[drawn]!)) drawn -= 1;
+      while (drawn >= 0 && drawsNothingForEdges(rows[drawn]!)) drawn -= 1;
     }
     rawDrawn = drawn;
     let prevOfDrawnIndex = -1;
@@ -4459,14 +4459,14 @@ export function layoutConversation(
         prevOfDrawnIndex = validPrevMeta.prevDrawnOfLastIndex;
       } else {
         let p = drawn - 1;
-        while (p >= 0 && drawsNothing(rows[p]!)) p -= 1;
+        while (p >= 0 && drawsNothingForEdges(rows[p]!)) p -= 1;
         prevOfDrawnIndex = p;
       }
       const prevOfDrawn = prevOfDrawnIndex >= 0 ? rows[prevOfDrawnIndex] : undefined;
-      // Rows in (drawn, start) all draw nothing, so the next drawn row in `rows` starts at `start`.
+      // Rows in (drawn, start) all draw nothing for edges, so the next drawn row in `rows` starts at `start`.
       let nextAfterDrawn: AcpmuxRow | undefined;
       for (let i = start; i < rows.length; i += 1) {
-        if (!drawsNothing(rows[i]!)) {
+        if (!drawsNothingForEdges(rows[i]!)) {
           nextAfterDrawn = rows[i];
           break;
         }
@@ -4644,10 +4644,10 @@ export function layoutConversation(
     );
     if (nextDrawn <= index) {
       nextDrawn = index + 1;
-      while (nextDrawn < rows.length && drawsNothing(rows[nextDrawn]!)) nextDrawn += 1;
+      while (nextDrawn < rows.length && drawsNothingForEdges(rows[nextDrawn]!)) nextDrawn += 1;
     }
     const prev = prevDrawn;
-    if (!drawsNothing(row)) {
+    if (!drawsNothingForEdges(row)) {
       prevDrawn = row;
       prevDrawnOfLastIndex = lastDrawnIndex;
       lastDrawnIndex = index;
