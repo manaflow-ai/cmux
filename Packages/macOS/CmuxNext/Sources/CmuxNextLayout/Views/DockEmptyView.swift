@@ -10,7 +10,7 @@ import CmuxNextIcons
 public final class DockEmptyView: NSView {
     /// A first tab: New Chat (false; also Return) opens the composer, New Terminal (true) a terminal.
     public var onNew: ((_ terminal: Bool) -> Void)?
-    /// The window supplies its localized Chief name only where the live conversation can be borrowed.
+    /// The window supplies its localized Chief name only for the right Dock.
     public var onChief: (() -> Void)?
     public var chiefTitle: String? {
         didSet {

@@ -7,12 +7,14 @@
 //! the button [`crate::alerts::check`] allowed, after the alert was read
 //! again and found unchanged.
 
+use std::collections::{HashMap, HashSet};
+
 use super::ax::{self, Ax};
 use super::roles;
 use super::sys::*;
 use super::workspace;
-use crate::alerts::{self, RawAlert};
-use crate::desktop::{DResult, DesktopError};
+use crate::alerts::{self, Holder, RawAlert};
+use crate::desktop::{DResult, DesktopError, Rect};
 
 const LIST_ON_SCREEN_ONLY: u32 = 1 << 0;
 const LIST_EXCLUDE_DESKTOP: u32 = 1 << 4;
@@ -31,6 +33,8 @@ struct Candidate {
     owner: String,
     layer: i64,
     name: String,
+    /// The window server's bounds, global top-left points.
+    bounds: Rect,
 }
 
 fn candidates() -> Vec<Candidate> {
@@ -61,6 +65,12 @@ fn candidates() -> Vec<Candidate> {
                 owner,
                 layer,
                 name: d.get("kCGWindowName").and_then(|v| v.as_string()).unwrap_or_default(),
+                bounds: Rect {
+                    x: side("X"),
+                    y: side("Y"),
+                    width: side("Width"),
+                    height: side("Height"),
+                },
             })
         })
         .collect()
@@ -135,8 +145,10 @@ impl Read {
 }
 
 /// One candidate read through accessibility: the alert, and its buttons'
-/// elements (empty when it could not be read).
-fn read(c: &Candidate) -> (RawAlert, Vec<(String, Ax)>) {
+/// elements (empty when it could not be read); None when the candidate is
+/// only the padding of an alert another row reads. `claimed` holds the
+/// window ids rows read, and gains the one this read uses.
+fn read(c: &Candidate, claimed: &mut HashSet<u32>) -> Option<(RawAlert, Vec<(String, Ax)>)> {
     let mut alert = RawAlert {
         window_id: c.id.to_string(),
         pid: c.pid.max(0) as u32,
@@ -151,37 +163,68 @@ fn read(c: &Candidate) -> (RawAlert, Vec<(String, Ax)>) {
     };
     if !ax::trusted() {
         alert.unreadable = Some("the accessibility permission is not granted".into());
-        return (alert, Vec::new());
+        return Some((alert, Vec::new()));
     }
     let Some(app) = Ax::application(c.pid) else {
         alert.unreadable = Some("its process has no accessibility element".into());
-        return (alert, Vec::new());
+        return Some((alert, Vec::new()));
     };
     let _slow = app.timeout_until_drop(READ_TIMEOUT_SECONDS, ax::MESSAGE_TIMEOUT_SECONDS);
     let windows = match app.try_elements("AXWindows") {
         Ok(windows) => windows,
         Err(e) => {
             alert.unreadable = Some(ax::ax_error(e, "reading its windows").to_string());
-            return (alert, Vec::new());
+            return Some((alert, Vec::new()));
         }
     };
-    let Some(window) = windows.iter().find(|w| w.window_id() == Some(c.id)) else {
-        alert.unreadable = Some("accessibility does not list this window".into());
-        return (alert, Vec::new());
+    // A padded alert's on-screen window is not in AXWindows; the alert is a
+    // sibling window inside it ([`alerts::holder`]).
+    let listed: Vec<(Option<u32>, Option<Rect>)> =
+        windows.iter().map(|w| (w.window_id(), w.frame())).collect();
+    let mut walked: HashMap<usize, Read> = HashMap::new();
+    let held = alerts::holder(c.id, &c.bounds, &listed, claimed, |i| {
+        let mut probe = Read::default();
+        probe.walk(&windows[i], 0);
+        let reads = !probe.texts.is_empty() || !probe.buttons.is_empty();
+        walked.insert(i, probe);
+        reads
+    });
+    let index = match held {
+        Holder::Own(i) | Holder::Sibling(i) => i,
+        Holder::Padding => return None,
+        Holder::Unlisted => {
+            alert.unreadable = Some("accessibility does not list this window".into());
+            return Some((alert, Vec::new()));
+        }
     };
+    if let Some(id) = listed[index].0 {
+        claimed.insert(id);
+    }
+    let window = &windows[index];
     if let Some(title) = window.string("AXTitle").filter(|t| !t.trim().is_empty()) {
         alert.title = clip(title);
     }
-    let mut found = Read::default();
-    found.walk(window, 0);
+    let found = walked.remove(&index).unwrap_or_else(|| {
+        let mut found = Read::default();
+        found.walk(window, 0);
+        found
+    });
     alert.texts = found.texts;
     alert.buttons = found.buttons.iter().map(|(title, _)| title.clone()).collect();
     alert.secure_field = found.secure_field;
-    (alert, found.buttons)
+    Some((alert, found.buttons))
+}
+
+/// Every on-screen alert, read in one pass so each padded alert's sibling is
+/// read by one row only (the same pairing `list` and `press` see).
+fn read_all() -> Vec<(RawAlert, Vec<(String, Ax)>)> {
+    let found = candidates();
+    let mut claimed: HashSet<u32> = found.iter().map(|c| c.id).collect();
+    found.iter().filter_map(|c| read(c, &mut claimed)).collect()
 }
 
 pub fn list() -> Vec<RawAlert> {
-    candidates().iter().map(|c| read(c).0).collect()
+    read_all().into_iter().map(|(alert, _)| alert).collect()
 }
 
 /// Presses `title` on `alert`, if the alert reads now exactly as it did
@@ -190,11 +233,11 @@ pub fn press(alert: &RawAlert, title: &str) -> DResult<()> {
     if !ax::trusted() {
         return Err(DesktopError::PermissionMissing("accessibility".into()));
     }
-    let Some(candidate) = candidates().into_iter().find(|c| c.id.to_string() == alert.window_id)
+    let Some((now, buttons)) =
+        read_all().into_iter().find(|(now, _)| now.window_id == alert.window_id)
     else {
         return Err(DesktopError::TargetNotFound(format!("alert {}", alert.window_id)));
     };
-    let (now, buttons) = read(&candidate);
     if now != *alert {
         return Err(DesktopError::Failed(format!(
             "alert {} changed since it was read; call list_alerts again",

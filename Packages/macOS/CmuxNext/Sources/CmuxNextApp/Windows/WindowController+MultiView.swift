@@ -37,6 +37,7 @@ extension WindowController {
         let listed = Set(members)
         let alive = { (id: String) in id == shown || (listed.contains(id) && self.services.machines.workspace(id: id) != nil) }
         var docks = docking ? state.docks : WindowDocks()
+        let creatingRight = dockState.pending.first { $0.value.edge == .right && $0.value.isSidebarPanel }?.key
         dockState.drain(into: &docks, docking: docking, alive: alive)
         let home = frameHome
         docks.prune { alive($0) && $0 != home } // Home never docks as a workspace (an older build's record may hold it)
@@ -65,8 +66,12 @@ extension WindowController {
             state.viewSet = set
             services.windows.recordSaver.stateDidChange(state)
         }
+        // Keep the persisted visibility and focus authoritative throughout the slide.
+        let motion = root.rightDockMotion
+        motion.update(&docks, creating: creatingRight, in: root.contentHost) { [weak self] in self?.arrangeOnScreen() }
+        root.syncRightDockMotion()
         guard set != nil || !docks.visible.isEmpty || panel != nil else {
-            clearArrangement()
+            clearArrangement(keepDockState: true)
             return setOnScreen([shown])
         }
         let stageIDs = set?.ids ?? stage.map { [$0] } ?? []
@@ -87,7 +92,7 @@ extension WindowController {
         }
         for (id, view) in views {
             // A companion coming on screen draws its attention rings again (parking stopped following them).
-            if view.isHidden || view.superview !== host { parked[id]?.followAttention() }
+            if view.isHidden || view.superview !== host || parked[id]?.isOffScreen == true { parked[id]?.followAttention() }
             if view.superview !== host {
                 host.addSubview(view)
                 view.reparentRootedThemeScope()
@@ -95,8 +100,9 @@ extension WindowController {
             }
             view.autoresizingMask = []
             view.isHidden = panel?.dockWorkspaceID == id && docks.edge(of: id) == .right
+            root.notifyContentAreaMotionIfActive(for: view)
         }
-        WindowFrameGeometry(gap: Self.multiViewGap).arrangeWindow(in: host, views: views, docks: docks, stage: stage,
+        WindowFrameGeometry(gap: Self.multiViewGap).arrangeWindow(in: host, views: views, docks: docks, motion: motion, stage: stage,
             stageFrames: { set?.frames(in: $0, gap: Self.multiViewGap) }, panel: panel, chief: chiefPanelView) { [weak self] id, extent in
             guard let self, self.state.docks.resizeRight(id, extent: extent) else { return }
             self.frameDidChange()
@@ -221,19 +227,11 @@ extension WindowController {
         return controller
     }
 
-    func keepsWorkspaceViewVisible(_ view: NSView) -> Bool {
-        guard content != nil else { return false }
-        let visibleDocks = LayoutTunables.dockedWorkspaces.value ? state.docks.visible : []
-        let multiIDs = SidebarTunables.multiViewOn ? (state.viewSet?.ids ?? []) : []
-        guard !visibleDocks.isEmpty || !multiIDs.isEmpty else { return false }
-        var kept = Set(visibleDocks.map(\.workspace) + multiIDs)
-        if !visibleDocks.isEmpty, let stage = state.stageWorkspaceID { kept.insert(stage) }
-        return kept.contains { id in parked[id]?.contentView === view || (content?.workspace.id == id && content?.contentView === view) }
-    }
-
     /// One workspace fills the content area again: the others leave the screen (the one a page covers stays for the
     /// root's own swap).
-    private func clearArrangement() {
+    private func clearArrangement(keepDockState: Bool = false) {
+        if !keepDockState { root.rightDockMotion.reset() }
+        root.syncRightDockMotion()
         let host = root.contentHost
         guard host.arrangeContent != nil else { return }
         WindowDockDivider.remove(from: host)
@@ -323,24 +321,24 @@ extension WindowController: WindowDockFrame {
     func frameFocusStage(toward direction: LayoutDirection?) { focusStagePane(toward: direction) }
     func frameChiefPanelDidChange() { frameDidChange() }
 
-    /// Places the changed frame now and saves the window record on settle.
-    func frameDidChange() {
-        arrangeOnScreen()
-        frameSaveRecord()
-    }
+    func frameDidChange() { arrangeOnScreen(); frameSaveRecord() }
 }
 
-// The Chief panel's window side (rules: `WindowDockFrame+ChiefPanel`; view: `ChiefPanelView`); it borrows Home's Chief view.
 extension WindowController {
-    /// Mounts or takes away the panel for this arrangement; the panel when it draws (open, the stage not Home, a
-    /// Chief view to hold).
     func syncChiefPanel() -> ChiefPanel? {
-        guard chiefPanelBelongsOnScreen, let chief = chiefPanelSource?() ?? homeChiefView() else { removeChiefPanel(); return nil }
-        let view = chiefPanelView ?? makeChiefPanelView()
-        if view.floating != (state.chiefPanel.dockedEdge == nil) { view.setFloating(state.chiefPanel.dockedEdge == nil) }
+        guard chiefPanelBelongsOnScreen else { removeChiefPanel(); return nil }
+        let view = chiefPanelView ?? makeChiefPanelView(), panel = state.chiefPanel
+        if view.floating != (panel.dockedEdge == nil) { view.setFloating(panel.dockedEdge == nil) }
         view.mount(in: root.contentHost)
-        giveBackToHome(view.hold(chief))
-        return state.chiefPanel
+        if panel.dockWorkspaceID != nil, chiefPanelSource == nil {
+            giveBackToHome(view.followDockChief({ [home = services.home] in TopHomePageView.chief(home) },
+                unavailable: HomeStrings.unavailable) { [services] in HomeHostView(services: services, conversation: $0) })
+        } else {
+            guard let chief = chiefPanelSource?() ?? homeChiefView() else { removeChiefPanel(); return nil }
+            view.stopFollowingDockChief()
+            giveBackToHome(view.hold(chief))
+        }
+        return panel
     }
 
     /// Takes the panel off screen; Home's pane that shows the Chief tab takes its view back.

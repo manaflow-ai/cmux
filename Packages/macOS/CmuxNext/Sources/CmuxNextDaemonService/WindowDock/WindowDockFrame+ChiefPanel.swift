@@ -55,14 +55,14 @@ public extension WindowDockFrame {
 
     /// Refresh the choice when the stage changes as well as when the last Dock tab closes.
     func configureDockChief(_ page: DockEmptyView, workspace id: String, title: String) {
-        let available = frameDocks.edge(of: id) == .right && frameHome != nil && chiefPanelStage != nil && chiefPanelStage != frameHome
+        let available = frameDocks.edge(of: id) == .right && frameHome != nil && chiefPanelStage != nil
         page.chiefTitle = available ? title : nil
         page.onChief = { [weak self] in self?.openChiefInDock(id) }
     }
 
     func openChiefInDock(_ id: String) {
         guard let dock = frameDocks.dock(at: .right), dock.workspace == id, !dock.hidden,
-              let home = frameHome, let stage = chiefPanelStage, stage != home else { return }
+              frameHome != nil, let stage = chiefPanelStage else { return }
         // A press on the empty page focused its workspace. Give the stage its focus back first.
         if frameShownWorkspaceID == id { frameLeaveHiddenDock(to: stage) }
         frameChiefPanel.dock(at: .right, workspace: id)
@@ -173,9 +173,12 @@ public extension WindowDockFrame {
         return frameDocks.isDocked(shown) ? frameStageWorkspaceID ?? shown : shown
     }
 
-    /// Whether the panel draws in this arrangement: open, over a stage that is not Home.
+    /// Only the right Dock has its own transcript and can appear alongside Home.
     var chiefPanelBelongsOnScreen: Bool {
-        if let id = frameChiefPanel.dockWorkspaceID, let dock = frameDocks.dock(at: .right), dock.workspace == id, dock.hidden { return false }
+        if let id = frameChiefPanel.dockWorkspaceID {
+            guard let dock = frameDocks.dock(at: .right), dock.workspace == id else { return false }
+            return frameChiefPanel.isOpen && !dock.hidden && frameHome != nil && chiefPanelStage != nil
+        }
         return frameChiefPanel.isShown(stage: chiefPanelStage, home: frameHome)
     }
 }

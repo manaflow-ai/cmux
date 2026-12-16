@@ -75,6 +75,7 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
     /// A click on the resting shape grows it until the keys leave.
     private var holdsOpen = false
     private var press: (start: NSPoint, frame: NSRect, expanded: NSRect, edges: Set<NSRectEdge>, moved: Bool)?
+    var dockChiefTask: Task<Void, Never>?
     private var styleTask: Task<Void, Never>?
     private var sourced: Look?
     /// The cmux window's content the panel was last mounted for.
@@ -195,6 +196,7 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
 
     /// Takes the panel off screen, its own window too.
     public func unmount() {
+        stopFollowingDockChief()
         launcher?.dismiss()
         removeFromSuperview()
     }
@@ -430,7 +432,7 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
         if let content = chief as? any ChiefPanelContent, content.chiefShowsThrough != clear { content.chiefShowsThrough = clear }
         body.isHidden = chrome == .rest && style == .bubble
         title.isHidden = chrome != .bar
-        dockButton.isHidden = chrome == .rest
+        dockButton.isHidden = chrome == .rest || dockChiefTask != nil
         hideButton.isHidden = chrome == .rest
         gripMark.isHidden = chrome != .rest || style == .bubble
         chiefMark.isHidden = !(chrome == .rest && style == .bubble)

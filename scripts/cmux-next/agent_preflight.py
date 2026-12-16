@@ -61,6 +61,13 @@ def _now_ms() -> int:
     return int(time.monotonic() * 1000)
 
 
+class ToolInfraError(Exception):
+    """A check's tool could not run to an answer (timed out, could not start).
+
+    That says nothing about the PR, so it must end as an INFRA verdict, never as a parity finding.
+    """
+
+
 def _run(
     argv: list[str],
     cwd: Path,
@@ -84,11 +91,19 @@ def _run(
         )
         return proc.returncode, proc.stdout, proc.stderr
     except subprocess.TimeoutExpired as exc:
-        out = exc.stdout if isinstance(exc.stdout, str) else (exc.stdout.decode("utf-8", "replace") if exc.stdout else "")
-        err = exc.stderr if isinstance(exc.stderr, str) else (exc.stderr.decode("utf-8", "replace") if exc.stderr else "")
-        return 124, out, (err + f"\ntimed out after {timeout:.0f}s").strip()
+        raise ToolInfraError(f"{_tool_name(argv)} timed out after {timeout:.0f}s") from exc
     except OSError as exc:
-        return 127, "", str(exc)
+        raise ToolInfraError(f"{_tool_name(argv)} could not start: {exc}") from exc
+
+
+def _tool_name(argv: list[str]) -> str:
+    for a in argv[1:]:
+        if a.endswith((".py", ".sh")):
+            return Path(a).name
+    if argv and Path(argv[0]).name == "git":
+        verb = next((a for a in argv[1:] if not a.startswith("-") and "=" not in a), "")
+        return f"git {verb}".strip()
+    return Path(argv[0]).name if argv else "tool"
 
 
 def git_changed_files(repo: Path, base: str, head: str) -> list[str]:
@@ -695,7 +710,9 @@ def check_no_godfiles(repo: Path, scripts_root: Path, base: str, changed: list[s
     for t in targets:
         argv.extend(["--file", t])
     argv.append(str(package if package.is_dir() else repo))
-    code, out, err = _run(argv, cwd=repo, timeout=12.0)
+    # Skip the Rust blame history walk in partial/shallow preflight clones and allow headroom for
+    # legitimate missing-blob fetches (e.g. a deleted Swift file in a touched module) on hosted runners.
+    code, out, err = _run(argv, cwd=repo, timeout=30.0, env={"GODFILES_NO_BLAME": "1"})
     if code == 0:
         return {"name": "no-godfiles", "status": "pass", "duration_ms": _now_ms() - start, "diagnostics": []}
 
@@ -877,7 +894,8 @@ def check_xcstrings(repo: Path, scripts_root: Path, changed: list[str]) -> dict[
 
     linter = scripts_root / "scripts" / "lint-xcstrings.py"
     if not diagnostics and linter.is_file():
-        code, out, err = _run([sys.executable, "-I", str(linter), *files], cwd=repo, timeout=10.0)
+        linter_args = [arg for rel in files for arg in ("--catalog", rel)]
+        code, out, err = _run([sys.executable, "-I", str(linter), *linter_args], cwd=repo, timeout=10.0)
         if code != 0:
             msg = next((ln.strip() for ln in (out + "\n" + err).splitlines() if ln.strip()), "lint-xcstrings.py failed")
             diagnostics.append({
@@ -927,6 +945,83 @@ def check_pbxproj(repo: Path, scripts_root: Path, changed: list[str]) -> dict[st
     }
 
 
+def _extract_registry_bullet_errors(text: str) -> list[str]:
+    """Extract `- <message>` error items under validate_test_execution_registry.py's failure header."""
+    items: list[str] = []
+    in_failed_section = False
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("Python test execution registry validation failed:"):
+            in_failed_section = True
+            continue
+        if stripped.startswith(("warning:", "::warning")):
+            in_failed_section = False
+            continue
+        if raw.startswith("  - ") or (in_failed_section and stripped.startswith("- ")):
+            item = stripped[2:].strip() if stripped.startswith("- ") else stripped
+            if item:
+                items.append(item)
+        elif in_failed_section and raw[:1].isspace() and items:
+            items[-1] = f"{items[-1]} {stripped}"
+    return items
+
+
+def _strip_registry_warnings(text: str) -> list[str]:
+    """Return non-empty lines with multi-line `warning:` blocks and `::warning` annotations removed."""
+    kept: list[str] = []
+    in_warning = False
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("::warning"):
+            in_warning = False
+            continue
+        if stripped.startswith("warning:"):
+            in_warning = True
+            continue
+        if in_warning:
+            # Multi-line warning blocks indent their body (including blank paragraph separators).
+            if not stripped or raw[:1].isspace():
+                continue
+            in_warning = False
+        if stripped:
+            kept.append(stripped)
+    return kept
+
+
+def _parse_test_registry_errors(out: str, err: str) -> list[str]:
+    """Extract only blocking validation errors from validate_test_execution_registry.py, never base warnings."""
+    err_bullets = _extract_registry_bullet_errors(err)
+    if err_bullets:
+        return err_bullets
+    err_lines = [
+        ln for ln in _strip_registry_warnings(err)
+        if ln != "Python test execution registry validation failed:"
+    ]
+    if err_lines:
+        return err_lines
+    out_bullets = _extract_registry_bullet_errors(out)
+    if out_bullets:
+        return out_bullets
+    return [
+        ln for ln in _strip_registry_warnings(out)
+        if ln != "Python test execution registry validation failed:"
+        and not ln.startswith("Python test execution registry valid:")
+        and any(k in ln.lower() for k in ("missing", "error", "mismatch", "duplicate", "invalid", "unregistered", "failed", "timed out", "test_"))
+    ]
+
+
+def _registry_fix_hint(message: str) -> str:
+    if " Fix: " in message:
+        return message.split(" Fix: ", 1)[1].strip()[:300]
+    return (
+        "Put each new test entry in its own tests/test-execution.d/<test_stem>.toml file "
+        "(`python3 scripts/ci/test_execution_registry.py fix` or "
+        "`python3 scripts/ci/validate_test_execution_registry.py --write`)."
+    )
+
+
 def check_test_registry(repo: Path, scripts_root: Path, changed: list[str], base: str = "") -> dict[str, Any]:
     start = _now_ms()
     relevant = [
@@ -944,38 +1039,42 @@ def check_test_registry(repo: Path, scripts_root: Path, changed: list[str], base
     argv = [sys.executable, "-I", str(validator), "--repo-root", str(repo)]
     if base:
         argv.extend(["--base-sha", base])
-    # The validator walks every test and workflow and attributes unregistered tests through git history; on
-    # hosted runners that took over 30 s after #84913, turning valid registries into NEEDS_FIX "timed out".
-    code, out, err = _run(argv, cwd=repo, timeout=180.0)
+    # Suppress Actions warning annotations and step-summary appends from the validator subprocess:
+    # pre-existing base warnings belong on stdout only and must not pollute agent-preflight's summary.
+    # The validator walks every test and workflow and attributes unregistered tests through git history. On
+    # hosted runners that can take longer than 30 seconds, turning valid registries into timeout failures.
+    code, out, err = _run(
+        argv,
+        cwd=repo,
+        timeout=180.0,
+        env={"GITHUB_STEP_SUMMARY": "", "GITHUB_ACTIONS": ""},
+    )
     if code == 0:
         return {"name": "test-registry", "status": "pass", "duration_ms": _now_ms() - start, "diagnostics": []}
 
-    combined = (out + "\n" + err).strip()
+    error_lines = _parse_test_registry_errors(out, err)
     diagnostics: list[dict[str, Any]] = []
-    for raw in combined.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
+    for line in error_lines:
         file_hit = next((p for p in relevant if p in line), relevant[0])
-        if any(k in line.lower() for k in ("missing", "error", "mismatch", "duplicate", "invalid", "unregistered", "test_")):
-            diagnostics.append({
-                "check": "test-registry",
-                "severity": "error",
-                "file": file_hit,
-                "line": 1,
-                "message": line[:300],
-                "fix_hint": "Register the test lane in tests/test-execution.d/<area>.toml (`python3 scripts/ci/validate_test_execution_registry.py --write`).",
-                "autofixable": False,
-            })
+        diagnostics.append({
+            "check": "test-registry",
+            "severity": "error",
+            "file": file_hit,
+            "line": 1,
+            "message": line[:300],
+            "fix_hint": _registry_fix_hint(line),
+            "autofixable": False,
+        })
     if not diagnostics:
-        first = next((ln.strip() for ln in combined.splitlines() if ln.strip()), "test execution registry check failed")
+        fallback_lines = _strip_registry_warnings(err) or _strip_registry_warnings(out)
+        first = fallback_lines[0] if fallback_lines else f"test execution registry check failed (exit {code})"
         diagnostics.append({
             "check": "test-registry",
             "severity": "error",
             "file": relevant[0],
             "line": 1,
             "message": first[:300],
-            "fix_hint": "Update tests/test-execution.d/<area>.toml to match workflow test lanes.",
+            "fix_hint": _registry_fix_hint(first),
             "autofixable": False,
         })
     return {
@@ -1152,29 +1251,50 @@ def run_preflight(
     check_runs: list[dict[str, Any]] | None = None,
     statuses: list[dict[str, Any]] | None = None,
     comments_text: list[str] | None = None,
+    infra_errors: list[str] | None = None,
 ) -> dict[str, Any]:
     t0 = _now_ms()
     trusted = (scripts_root or repo).resolve()
-    changed = git_changed_files(repo, base, head)
+    infra: list[str] = list(infra_errors or [])
+    try:
+        changed = git_changed_files(repo, base, head)
+    except ToolInfraError as exc:
+        # Without the diff no check can judge this PR; an empty list would read as "nothing to check".
+        infra.append(f"changed files: {exc}")
+        changed = []
 
     check_fns = [
-        lambda: check_rustfmt(repo, base, head, changed, pr_number),
-        lambda: check_webviews_format(repo, base, head, changed, pr_number),
-        lambda: check_profanity(repo, trusted, base, head, changed, pr_title, pr_body),
-        lambda: check_pr_metadata_and_hygiene(repo, base, head, changed, pr_title, pr_body, is_draft),
-        lambda: check_workflow_yaml(repo, changed),
-        lambda: check_cargo_toml(repo, changed),
-        lambda: check_no_godfiles(repo, trusted, base, changed),
-        lambda: check_arch_ratchet(repo, trusted, base, head, changed),
-        lambda: check_acpmux_protocol(repo, trusted, changed),
-        lambda: check_xcstrings(repo, trusted, changed),
-        lambda: check_pbxproj(repo, trusted, changed),
-        lambda: check_test_registry(repo, trusted, changed, base),
+        ("rustfmt", lambda: check_rustfmt(repo, base, head, changed, pr_number)),
+        ("webviews-format", lambda: check_webviews_format(repo, base, head, changed, pr_number)),
+        ("profanity", lambda: check_profanity(repo, trusted, base, head, changed, pr_title, pr_body)),
+        ("pr-metadata", lambda: check_pr_metadata_and_hygiene(repo, base, head, changed, pr_title, pr_body, is_draft)),
+        ("workflow-yaml", lambda: check_workflow_yaml(repo, changed)),
+        ("cargo-toml", lambda: check_cargo_toml(repo, changed)),
+        ("no-godfiles", lambda: check_no_godfiles(repo, trusted, base, changed)),
+        ("arch-ratchet", lambda: check_arch_ratchet(repo, trusted, base, head, changed)),
+        ("acpmux-protocol", lambda: check_acpmux_protocol(repo, trusted, changed)),
+        ("xcstrings", lambda: check_xcstrings(repo, trusted, changed)),
+        ("pbxproj", lambda: check_pbxproj(repo, trusted, changed)),
+        ("test-registry", lambda: check_test_registry(repo, trusted, changed, base)),
     ]
+
+    def _guarded(name: str, fn: Any) -> dict[str, Any]:
+        start = _now_ms()
+        try:
+            return fn()
+        except ToolInfraError as exc:
+            return {
+                "name": name,
+                "status": "error",
+                "reason": f"infra: {exc}",
+                "duration_ms": _now_ms() - start,
+                "diagnostics": [],
+                "autofixable_files": [],
+            }
 
     results: list[dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=6) as pool:
-        futs = [pool.submit(fn) for fn in check_fns]
+        futs = [pool.submit(_guarded, name, fn) for name, fn in check_fns]
         for fut in as_completed(futs):
             results.append(fut.result())
 
@@ -1209,14 +1329,23 @@ def run_preflight(
         comments_text=comments_text,
     )
     verdict = merge_state["verdict"]
-    next_action = choose_next_action(
-        verdict=verdict,
-        pr_number=pr_number,
-        head_sha=head,
-        diagnostics=diagnostics,
-        autofix_files=autofix_files,
-        merge_readiness=merge_state,
-    )
+    infra.extend(f"{r['name']}: {r['reason'][len('infra: '):]}" for r in results if r["status"] == "error")
+    if infra and verdict != "MERGED":
+        verdict = "INFRA"
+        next_action = (
+            "Re-run agent-preflight: it could not judge this PR ("
+            + "; ".join(infra[:4])
+            + "). This is not a finding of the PR."
+        )
+    else:
+        next_action = choose_next_action(
+            verdict=verdict,
+            pr_number=pr_number,
+            head_sha=head,
+            diagnostics=diagnostics,
+            autofix_files=autofix_files,
+            merge_readiness=merge_state,
+        )
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -1237,6 +1366,7 @@ def run_preflight(
         },
         "merge_readiness": {k: v for k, v in merge_state.items() if k != "verdict"},
         "next_action": next_action,
+        "infra_errors": infra,
     }
 
 
@@ -1269,6 +1399,16 @@ def render_check_run(result: dict[str, Any]) -> dict[str, Any]:
         if autofix_files:
             parts.append(f"{len(autofix_files)} autofixable")
         title = "NEEDS_FIX — " + ("; ".join(parts) or "action required")
+    elif verdict == "INFRA":
+        # Red, so it is never read as a pass; titled INFRA, so it is never read as the PR's fault.
+        conclusion = "failure"
+        errored = [c["name"] for c in (result.get("checks") or []) if c["status"] == "error"]
+        parts = [f"could not run {', '.join(errored[:4])}"] if errored else []
+        if len(result.get("infra_errors") or []) > len(errored):
+            parts.append("PR context or diff unreadable")
+        if error_diags:
+            parts.append(f"{len(error_diags)} parity issue(s) found meanwhile")
+        title = "INFRA — " + ("; ".join(parts) or "preflight could not run") + "; re-run"
     else:
         conclusion = "neutral"
         blockers = list(mr.get("holds") or [])
@@ -1285,7 +1425,7 @@ def render_check_run(result: dict[str, Any]) -> dict[str, Any]:
     for c in result.get("checks") or []:
         if c["status"] == "skip":
             continue
-        icon = "PASS" if c["status"] == "pass" else "FAIL"
+        icon = {"pass": "PASS", "error": "ERROR"}.get(c["status"], "FAIL")
         md.append(f"| `{c['name']}` | **{icon}** | {c['duration_ms']} ms |")
     if not any(c["status"] != "skip" for c in (result.get("checks") or [])):
         md.append("| *(no parity checks needed for changed paths)* | **PASS** | 0 ms |")
@@ -1393,9 +1533,78 @@ def rate_limit_delay(code: int, headers: Any, now: float) -> float | None:
     return None
 
 
-def fetch_github_pr_context(repo_slug: str, pr_number: int, head_sha: str, token: str) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+def pr_context_gaps(pr_number: int, pr_meta: Any, runs_resp: Any) -> list[str]:
+    """What a 200 left out that a real answer always has; a verdict judged on blanks is no verdict.
+
+    GitHub sends every key of a pull request ("body": null when it has no description) and a title
+    is required. The PR's checks are never empty while this job runs: this workflow's own job is one.
+    """
+    if not isinstance(pr_meta, dict) or not pr_meta:
+        return ["empty pull request"]
+    gaps: list[str] = []
+    if pr_meta.get("number") != pr_number:
+        gaps.append(f"pull request number {pr_meta.get('number')!r}, asked for {pr_number}")
+    if not str(pr_meta.get("title") or "").strip():
+        gaps.append("no title")
+    if "body" not in pr_meta:
+        gaps.append("no body field")
+    if not str((pr_meta.get("head") or {}).get("sha") or ""):
+        gaps.append("no head sha")
+    if not isinstance(runs_resp, dict) or not isinstance(runs_resp.get("check_runs"), list):
+        gaps.append("no check_runs list")
+    elif not runs_resp["check_runs"]:
+        gaps.append("zero check runs")
+    return gaps
+
+
+def is_rate_limit_error(exc: BaseException) -> bool:
+    """Return True when an exception is a GitHub REST rate-limit 403/429 error."""
+    if not isinstance(exc, urllib.error.HTTPError):
+        return False
+    return rate_limit_delay(exc.code, exc.headers, time.time()) is not None
+
+
+def load_pr_meta_from_event(
+    event_path: Path | None,
+    pr_number: int | None = None,
+    head_sha: str = "",
+) -> dict[str, Any] | None:
+    """Load pull_request metadata from GitHub Actions' GITHUB_EVENT_PATH JSON (0 API calls)."""
+    if not event_path or not event_path.is_file():
+        return None
+    try:
+        payload = json.loads(event_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    pr = payload.get("pull_request")
+    if not isinstance(pr, dict):
+        return None
+    event_num = pr.get("number")
+    if pr_number is not None and event_num is not None:
+        try:
+            if int(event_num) != int(pr_number):
+                return None
+        except (TypeError, ValueError):
+            return None
+    event_head = str((pr.get("head") or {}).get("sha") or "")
+    if head_sha and event_head and event_head.lower() != head_sha.lower():
+        return None
+    return pr
+
+
+def fetch_github_pr_context(
+    repo_slug: str,
+    pr_number: int,
+    head_sha: str,
+    token: str,
+    *,
+    pr_meta: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
-    pr_meta = _gh_api("GET", f"{api}/repos/{repo_slug}/pulls/{pr_number}", token)
+    if pr_meta is None:
+        pr_meta = _gh_api("GET", f"{api}/repos/{repo_slug}/pulls/{pr_number}", token)
     sha = head_sha or str((pr_meta.get("head") or {}).get("sha") or "")
     runs_resp = _gh_api("GET", f"{api}/repos/{repo_slug}/commits/{sha}/check-runs?per_page=100", token)
     status_resp = _gh_api("GET", f"{api}/repos/{repo_slug}/commits/{sha}/status", token)
@@ -1407,6 +1616,10 @@ def fetch_github_pr_context(repo_slug: str, pr_number: int, head_sha: str, token
             comments_text = [str(c.get("body") or "") for c in (comments or []) if isinstance(c, dict)]
         except Exception:  # noqa: BLE001
             pass
+    gaps = pr_context_gaps(pr_number, pr_meta, runs_resp)
+    if gaps:
+        # #84938 (run 49637999644): no PR context, and the verdict was "PASS, ready to land".
+        raise ValueError("GitHub answered without the PR context: " + "; ".join(gaps))
     return (
         pr_meta if isinstance(pr_meta, dict) else {},
         list(runs_resp.get("check_runs") or []) if isinstance(runs_resp, dict) else [],
@@ -1442,6 +1655,12 @@ def main(argv: list[str] | None = None) -> int:
     chk.add_argument("--pr-title", default="")
     chk.add_argument("--pr-body", default="")
     chk.add_argument("--draft", action="store_true")
+    chk.add_argument(
+        "--event-path",
+        type=Path,
+        default=None,
+        help="GitHub Actions event JSON path to read PR metadata locally without GET /pulls/{n}",
+    )
     chk.add_argument("--fetch-github", action="store_true", help="Fetch live PR merge state and checks from GitHub API")
     chk.add_argument("--publish", action="store_true", help="Publish native GitHub Check Run (zero PR comments)")
     chk.add_argument("--step-summary", type=Path, help="Append rendered summary to GITHUB_STEP_SUMMARY")
@@ -1477,16 +1696,48 @@ def main(argv: list[str] | None = None) -> int:
         pr_body = args.pr_body
         is_draft = args.draft
 
+        infra_errors: list[str] = []
+        event_path = args.event_path
+        if event_path is None and os.environ.get("GITHUB_EVENT_PATH"):
+            event_path = Path(os.environ["GITHUB_EVENT_PATH"])
+        event_pr_meta = load_pr_meta_from_event(event_path, args.pr, args.head)
+        if event_pr_meta is not None:
+            pr_meta = event_pr_meta
+            pr_title = pr_title or str(pr_meta.get("title") or "")
+            pr_body = pr_body or str(pr_meta.get("body") or "")
+            is_draft = is_draft or bool(pr_meta.get("draft", False))
+            if args.pr is None and pr_meta.get("number") is not None:
+                try:
+                    args.pr = int(pr_meta["number"])
+                except (TypeError, ValueError):
+                    pass
+
+        if args.fetch_github and not (args.pr and args.repo_slug and token):
+            infra_errors.append("PR context: --fetch-github without a PR number, repo slug and token")
+        rate_limited = False
         if args.fetch_github and args.pr and args.repo_slug and token:
             try:
-                pr_meta, check_runs, statuses, comments_text = fetch_github_pr_context(
-                    args.repo_slug, args.pr, args.head, token
+                fetched_meta, check_runs, statuses, comments_text = fetch_github_pr_context(
+                    args.repo_slug, args.pr, args.head, token, pr_meta=pr_meta,
                 )
+                pr_meta = fetched_meta
                 pr_title = pr_title or str(pr_meta.get("title") or "")
                 pr_body = pr_body or str(pr_meta.get("body") or "")
                 is_draft = is_draft or bool(pr_meta.get("draft", False))
             except Exception as exc:  # noqa: BLE001
-                print(f"::warning::agent-preflight: could not fetch GitHub PR context: {exc}", file=sys.stderr)
+                if is_rate_limit_error(exc):
+                    rate_limited = True
+                if rate_limited and event_pr_meta is not None:
+                    # The event payload already carries the PR's title, body, labels and head.
+                    print(
+                        f"::notice::agent-preflight: GitHub API rate-limited while fetching check context ({exc}); "
+                        "continuing with local event metadata and parity checks",
+                        file=sys.stderr,
+                    )
+                else:
+                    # Without the PR's title, body and checks the verdict would be judged on blanks.
+                    infra_errors.append(f"PR context: {exc}")
+                    print(f"::error::agent-preflight: could not fetch GitHub PR context: {exc}", file=sys.stderr)
 
         result = run_preflight(
             repo=args.repo.resolve(),
@@ -1502,6 +1753,7 @@ def main(argv: list[str] | None = None) -> int:
             check_runs=check_runs,
             statuses=statuses,
             comments_text=comments_text,
+            infra_errors=infra_errors,
         )
         payload = render_check_run(result)
 
@@ -1513,14 +1765,22 @@ def main(argv: list[str] | None = None) -> int:
                 fh.write(f"## {payload['output']['title']}\n\n{payload['output']['summary']}\n")
 
         if args.publish and args.repo_slug and token:
-            ok, detail = publish_check_run(args.repo_slug, payload, token)
-            if ok:
-                print(f"agent-preflight: published check run ({detail})")
+            if rate_limited:
+                print(
+                    "::notice::agent-preflight: check run publish skipped "
+                    "(GitHub API rate limit exhausted); summary written to step summary"
+                )
             else:
-                print(f"::notice::agent-preflight: check run publish skipped ({detail}); summary written to step summary")
+                ok, detail = publish_check_run(args.repo_slug, payload, token)
+                if ok:
+                    print(f"agent-preflight: published check run ({detail})")
+                else:
+                    print(f"::notice::agent-preflight: check run publish skipped ({detail}); summary written to step summary")
 
         print(json.dumps({"verdict": result["verdict"], "title": payload["output"]["title"], "next_action": result["next_action"]}))
-        # Exit non-zero only on NEEDS_FIX parity errors so Actions UI reflects red clearly without false reds on BLOCKED.
+        # Exit non-zero on NEEDS_FIX parity errors (1) and on INFRA (2), never on BLOCKED.
+        if result["verdict"] == "INFRA":
+            return 2
         parity_failed = any(c["status"] == "fail" for c in result["checks"])
         return 1 if parity_failed else 0
     return 2
