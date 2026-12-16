@@ -5921,7 +5921,7 @@ jobs:
         id: app-web-r2
         if: *shared-if-2
         continue-on-error: true
-        uses: ./.github/actions/cache-restore
+        uses: ./.github/actions/cache-restore-r2
         env: *ci-cache-env
         with:
           backend: r2
