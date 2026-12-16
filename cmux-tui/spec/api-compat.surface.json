@@ -2474,6 +2474,15 @@
       "/personal_revision": {
         "ty": "uint64",
         "required": true
+      },
+      "/pins": {
+        "ty": "json"
+      },
+      "/previous_revision": {
+        "ty": "uint64"
+      },
+      "/workspaces": {
+        "ty": "json"
       }
     },
     "event:phone-open-link": {
@@ -8101,6 +8110,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/entity/h": {
+        "ty": "string"
+      },
       "/entity/icon": {
         "ty": "string",
         "nullable": true
@@ -8968,6 +8980,9 @@
       "/entity/group": {
         "ty": "string",
         "nullable": true
+      },
+      "/entity/h": {
+        "ty": "string"
       },
       "/entity/icon": {
         "ty": "string",
@@ -9837,6 +9852,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/entity/h": {
+        "ty": "string"
+      },
       "/entity/icon": {
         "ty": "string",
         "nullable": true
@@ -10704,6 +10722,9 @@
       "/entity/group": {
         "ty": "string",
         "nullable": true
+      },
+      "/entity/h": {
+        "ty": "string"
       },
       "/entity/icon": {
         "ty": "string",
@@ -11573,6 +11594,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/entity/h": {
+        "ty": "string"
+      },
       "/entity/icon": {
         "ty": "string",
         "nullable": true
@@ -12418,6 +12442,9 @@
       "/entity/group": {
         "ty": "string",
         "nullable": true
+      },
+      "/entity/h": {
+        "ty": "string"
       },
       "/entity/icon": {
         "ty": "string",
@@ -14107,9 +14134,13 @@
         "ty": "string",
         "nullable": true
       },
+      "/tab": {
+        "ty": "string",
+        "nullable": true
+      },
       "/terminal_id": {
         "ty": "string",
-        "required": true
+        "nullable": true
       },
       "/terminal_incarnation": {
         "ty": "string",
@@ -16162,6 +16193,21 @@
         "ty": "uint64",
         "nullable": true
       },
+      "/have": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/have/digests": {
+        "ty": "string",
+        "required": true
+      },
+      "/have/ids": {
+        "ty": "array",
+        "required": true
+      },
+      "/have/ids/*": {
+        "ty": "uint64"
+      },
       "/known": {
         "ty": "object",
         "nullable": true
@@ -18024,9 +18070,13 @@
       }
     },
     "request:resolve-terminal": {
+      "/tab": {
+        "ty": "string",
+        "nullable": true
+      },
       "/terminal_id": {
         "ty": "string",
-        "required": true
+        "nullable": true
       }
     },
     "request:restart-tab": {
@@ -24895,6 +24945,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/data/changed/*/h": {
+        "ty": "string"
+      },
       "/data/changed/*/icon": {
         "ty": "string",
         "nullable": true
@@ -25744,6 +25797,9 @@
         "ty": "string",
         "required": true
       },
+      "/data/held": {
+        "ty": "boolean"
+      },
       "/data/lines_written_before_read": {
         "ty": "uint64"
       },
@@ -25770,6 +25826,18 @@
       },
       "/data/removed/*": {
         "ty": "uint64"
+      },
+      "/data/renumbered": {
+        "ty": "array"
+      },
+      "/data/renumbered/*": {
+        "ty": "array"
+      },
+      "/data/renumbered/*/*": {
+        "ty": "uint64"
+      },
+      "/data/renumbered_h": {
+        "ty": "string"
       },
       "/data/seq": {
         "ty": "uint64"
@@ -25823,6 +25891,9 @@
       "/data/workspaces/*/group": {
         "ty": "string",
         "nullable": true
+      },
+      "/data/workspaces/*/h": {
+        "ty": "string"
       },
       "/data/workspaces/*/icon": {
         "ty": "string",
@@ -28311,6 +28382,12 @@
         "nullable": true
       },
       "/data/tab_id": {
+        "ty": "string"
+      },
+      "/data/tabs": {
+        "ty": "array"
+      },
+      "/data/tabs/*": {
         "ty": "string"
       },
       "/data/terminal_id": {
