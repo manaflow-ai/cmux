@@ -164,6 +164,22 @@ const dry = () => httpError(403, 'API rate limit exceeded for installation ID 1'
   { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(1_000_000 + 600) });
 const read = { method: 'GET', url: '/repos/{owner}/{repo}/git/ref/{ref}', owner: 'o', repo: 'r', ref: 'heads/x', request: { hook: 'first client' } };
 
+test('a bounded optional GET returns the first error without sleeping or dropping its signal on a spare', async () => {
+  for (const error of [dry(), httpError(502, 'Bad Gateway')]) {
+    const spare = fakeSpare([]);
+    const h = harness([error], {}, spare);
+    try {
+      const request = { ...read.request, signal: AbortSignal.timeout(5000), skipQuotaWait: true };
+      await assert.rejects(h.github.request({ ...read, request }), e => e === error);
+      assert.deepStrictEqual(h.slept, []);
+      assert.strictEqual(h.calls.length, 1);
+      assert.strictEqual(spare.calls.length, 0);
+    } finally {
+      h.cleanup();
+    }
+  }
+});
+
 test('a rate-limited GET is read on the spare token, with no wait', async () => {
   const spare = fakeSpare([]);
   const h = harness([dry()], {}, spare);

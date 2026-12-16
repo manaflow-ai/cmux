@@ -19,6 +19,14 @@ name: "CLA Assistant"
 # 2026-11-25, "Could not retrieve repository contents. Status: 429"), the
 # action waits for GitHub's retry-after or x-ratelimit-reset, up to 420 s of
 # the 10 minute job, instead of failing.
+#
+# The bot comment is the one write the shared GITHUB_TOKEN budget refused too
+# ("API rate limit exceeded for installation" on POST issues/comments,
+# #82265 and #82293 on 2026-12-13). It goes on CLA_COMMENT_TOKEN, a second
+# mint of the same manaflow-glaeda-route App limited to pull-requests write
+# and revoked when the job ends (cmuxterm-hq RFD 0006), and the action trusts
+# the marker from that App as it does from github-actions[bot]. Ledger commits
+# stay on GITHUB_TOKEN.
 on:
   issue_comment:
     types: [created]
@@ -91,7 +99,7 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          client-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
@@ -100,12 +108,28 @@ jobs:
           # Read-only and left to expire on this one-job VM: a revoke would
           # spend the App's shared budget (tests/test_glaeda_route_app_budget.py).
           skip-token-revoke: true
+      # The comment write token: same App, pull-requests write only, same
+      # mint condition as the read token, revoked when the job ends.
+      - name: Mint the glaeda-route comment token
+        id: glaeda-comment-token
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && (runner.environment == 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-pull-requests: write
       - name: "CLA Assistant"
         id: cla
-        uses: manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+        uses: manaflow-ai/cla-github-action@3f9d87b2045c388b13e0d5ab0e329a93cb37470f
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CLA_READ_TOKEN: ${{ secrets.CLA_READ_TOKEN }},${{ steps.glaeda-token.outputs.token }}
+          CLA_COMMENT_TOKEN: ${{ steps.glaeda-comment-token.outputs.token }}
+          CLA_COMMENT_BOT_LOGIN: manaflow-glaeda-route[bot]
         with:
           path-to-signatures: 'signatures/version2/cla.json'
           path-to-document: 'https://github.com/manaflow-ai/cmux/blob/main/CLA.md'
@@ -119,8 +143,10 @@ jobs:
           # commit author: @lawrencecchen, @austinywang, @azooz2003-bit, and
           # 358218193, cmux-agents-lander[bot], whose merge-main-into-head
           # commits the land queue makes before it lands a PR (cmux#77193 on
-          # 2026-12-08 went red on CLA for that commit alone).
-          allowlist-ids: '54008264,38676809,67667005,358218193'
+          # 2026-12-08 went red on CLA for that commit alone), and
+          # 358218799, cmux-agents-lanes[bot], which opens PRs for the
+          # maintainers (cmux#75674 went red on CLA as its opener alone).
+          allowlist-ids: '54008264,38676809,67667005,358218193,358218799'
           # pr-catch-up.yml's merge commits, vouched for by a status that
           # only a token with statuses write in this repository can post.
           # 41898282 is github-actions[bot], the Actions token that posts it.

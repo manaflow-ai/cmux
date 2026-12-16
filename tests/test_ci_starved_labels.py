@@ -93,12 +93,12 @@ class StarvedDetectionTests(unittest.TestCase):
     def test_a_one_job_owned_linux_label_is_in_scope_by_pattern(self) -> None:
         # Leo, 2026-12-08: "but we've literally been at gcp 0 for like days now". A job on a one-job owned Linux
         # label (owned_linux_spill.one_job()) with no carrier pages after 10 min, a label added tomorrow included.
-        for label in ("cmux-gcp-secret-jit-x64", "cmux-need-gate", "cmux-need-brand-new-role"):
+        for label in ("cmux-need-secret", "cmux-need-gate", "cmux-need-brand-new-role"):
             queued = job(label=label, created=11, name="gate")
             self.assertEqual([entry["label"] for entry in starved(queued)], [label])
             self.assertEqual(starved(queued, job(label=label, status="in_progress", created=30, started=20,
                                                  runner="cherry-chi-1-el-1")), [])
-        self.assertEqual(starved(job(label="cmux-gcp-secret-jit-x64", created=5, name="gate")), [])
+        self.assertEqual(starved(job(label="cmux-need-secret", created=5, name="gate")), [])
 
     def test_the_persistent_linux_pool_label_is_in_scope(self) -> None:
         # Same-repository jobs name cmux-linux (PR #47956); a pool that stops listening must alert too.
@@ -391,8 +391,33 @@ class CarrierTests(unittest.TestCase):
     def test_an_idle_listener_reads_listening(self) -> None:
         self.assertEqual(self.state(SIDE, gates(**{SIDE: gate_row(listening=1, busy=2)})), "listening")
 
-    def test_a_label_with_no_carrier_reads_none(self) -> None:
-        self.assertEqual(self.state(SIDE, gates(**{SIDE: gate_row()})), "none")
+    def test_a_label_github_lists_no_carrier_for_reads_none(self) -> None:
+        self.assertEqual(self.state(SIDE, dict(gates(**{SIDE: gate_row()}), runners_listed=True)), "none")
+
+    def test_a_row_counting_no_runner_without_githubs_listing_reads_unknown(self) -> None:
+        # cmux#82464, cmux#82480 (2026-12-13): an all-zero glaeda-std-xcode-27.2 row while dozens carried it.
+        found = starved_labels.carriers(SIDE, gates(**{SIDE: gate_row()}), NOW)
+        self.assertEqual(found["state"], "unknown")
+        self.assertIn("unread, not empty", found["why"])
+        self.assertEqual(self.state(SIDE, dict(gates(**{SIDE: gate_row()}), runners_listed="yes")), "unknown")
+        # a part GitHub lists none for beside an unread one reads none (the worst part)
+        entry = {"label": SIDE, "oldest_queued_minutes": 13, "queued": 1, "job_url": "u", "job": "j", "carriers": found}
+        self.assertNotIn("No runner carries this label", starved_labels.issue_body(entry, iso(0)))
+
+    def test_the_janitor_keeps_runners_listed_from_the_dashboard(self) -> None:
+        if str(ROOT / "scripts/ci") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts/ci"))
+        import queue_janitor
+        raw = dict(gates(**{SIDE: gate_row()}), version=2, runners_listed=True)
+        reading, why = queue_janitor.fleet_gates(json.dumps(raw))
+        self.assertIsNone(why)
+        self.assertTrue(reading["runners_listed"])
+        self.assertEqual(self.state(SIDE, reading), "none")
+        for value in ("yes", 1, None, False):
+            reading, why = queue_janitor.fleet_gates(json.dumps(dict(raw, runners_listed=value)))
+            self.assertIsNone(why)
+            self.assertNotIn("runners_listed", reading)
+            self.assertEqual(self.state(SIDE, reading), "unknown")
 
     def test_only_unreported_carriers_read_unknown(self) -> None:
         self.assertEqual(self.state(SIDE, gates(**{SIDE: gate_row(unreported=3)})), "unknown")

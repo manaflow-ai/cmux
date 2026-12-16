@@ -134,6 +134,9 @@ class Workflows(unittest.TestCase):
     # (workflow, job, script path in the job, floor argument or None)
     MARKED = [
         ("cmux-next-chromium-currency.yml", "start", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("rc-intel-dry-run.yml", "dispatch", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("rc-intel-dry-run.yml", "build", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("rc-intel-dry-run.yml", "verdict", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("cmux-next-chromium-staleness.yml", "start", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("cloud-vm-image-roll-tick-dispatch.yml", "dispatch", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("ci-cloud-overflow-probe.yml", "watch", "scripts/ci/app_spend_mark.py", "pass"),
@@ -148,10 +151,12 @@ class Workflows(unittest.TestCase):
         ("ci-compile-attribution.yml", "fix", "scripts/ci/app_spend_mark.py", "pass"),
         ("ci-owned-pool-rescue.yml", "rescue", "scripts/ci/app_spend_mark.py", None),
         ("ci-queue-janitor.yml", "sweep", "scripts/ci/app_spend_mark.py", None),
+        ("merge-freeze.yml", "expire", "scripts/ci/app_spend_mark.py", None),
         ("cmux-next-pair-e2e-reconnect-nightly.yml", "reconnect", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("cmux-next-ios-verify-auto.yml", "resume", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("nightly.yml", "promote-nightly-next", "scripts/ci/app_spend_mark.py", None),
         ("cmux-next-tip-swift-suite-dispatch.yml", "dispatch", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("base-red-fix-approve.yml", "approve", "scripts/ci/app_spend_mark.py", None),
     ]
 
     # Jobs that mint cmux-bot and do not yet print their spend. This list only shrinks: a new minting job is marked
@@ -183,7 +188,6 @@ class Workflows(unittest.TestCase):
         ("cmux-next-remote-browser-host-publish.yml", "publish"),
         ("cmux-next-resource-budget-dispatch.yml", "dispatch"),
         ("cmux-tui-release-delivery.yml", "delivery"),
-        ("cu-driver-eval-dispatch.yml", "dispatch"),
         ("debug-labs-keys-dispatch.yml", "dispatch"),
         ("dogfood-artifact-publish.yml", "capture-inputs"),
         ("dogfood-artifact-publish.yml", "capture-report"),
@@ -199,7 +203,6 @@ class Workflows(unittest.TestCase):
         ("nightly-next-feed-watch.yml", "watch"),
         ("nightly-next-health.yml", "start"),
         ("nightly-next-launch-smoke.yml", "crashed"),
-        ("nightly-next-rollback-drill.yml", "start"),
         ("pr-media.yml", "plan"),
         ("pr-media.yml", "tour"),
         ("required-checks-drift.yml", "reconcile"),
@@ -259,10 +262,15 @@ class Workflows(unittest.TestCase):
                         self.assertTrue(gated in str(value) or gated in str(step.get("if")),
                                         f"{step.get('name')}: {name}={value}")
 
+    def test_failure_attribution_is_skipped_below_the_app_budget_floor(self) -> None:
+        attribute = named(steps("ci-failure-attribution.yml", "attribute"),
+                          "Attribute failures and re-run machine failures")
+        self.assertEqual(attribute.get("if"), "steps.app-spend.outputs.low != 'true'")
+
     def test_the_overflow_pool_pass_keeps_the_last_pools_below_the_floor(self) -> None:
         # The step that marked every large Linux pool dead on 2026-11-18 is skipped, RUNNER_POOLS left as it is.
         all_steps = steps("ci-cloud-overflow-probe.yml", "watch")
-        for name in ("Point the runner pools at live members", "Check out the reviewed linux pool spill"):
+        for name in ("Point the runner pools at live members",):
             self.assertIn("steps.app-spend.outputs.low != 'true'", named(all_steps, name)["if"])
         # The end reading comes before the stuck-probe cancel, which ends the run.
         end = named(all_steps, "Read the cmux-bot budget after the pass")

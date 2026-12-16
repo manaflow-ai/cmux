@@ -1,7 +1,5 @@
-import { useTranslations } from "next-intl";
-import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
+import { useLocale, useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
-import { Link } from "@/i18n/navigation";
 import { RevealImage } from "@/app/[locale]/components/reveal-image";
 import { buildAlternates, openGraphDefaults, seoDescription, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
@@ -13,15 +11,51 @@ import {
   ctaButtonDefaultSize,
   ctaButtonStyle,
 } from "@/app/[locale]/components/cta-styles";
-import iosWorkspaces from "@/app/[locale]/(landing)/assets/ios-workspaces.png";
-import iosClaude from "@/app/[locale]/(landing)/assets/ios-claude.png";
-import iosCodex from "@/app/[locale]/(landing)/assets/ios-codex.png";
-import iosOpencode from "@/app/[locale]/(landing)/assets/ios-opencode.png";
-import iosPi from "@/app/[locale]/(landing)/assets/ios-pi.png";
-import iosNvim from "@/app/[locale]/(landing)/assets/ios-nvim.png";
-import iosVim from "@/app/[locale]/(landing)/assets/ios-vim.png";
-import iosHtop from "@/app/[locale]/(landing)/assets/ios-htop.png";
-import iosBtop from "@/app/[locale]/(landing)/assets/ios-btop.png";
+const APP_STORE_URL = "https://apps.apple.com/us/app/cmux/id6783338052";
+
+// The terminal sessions and finished browser capture are identical across languages.
+const screenshotLocales = new Set(["en", "de", "es", "fr", "ja", "ko", "ar", "zh-CN", "zh-TW"]);
+const assetRoot = "/ios/1.0.1";
+
+function PhoneShot({
+  src,
+  alt,
+  themed = false,
+  hero = false,
+  delay = 0,
+}: {
+  src: string;
+  alt: string;
+  themed?: boolean;
+  hero?: boolean;
+  delay?: number;
+}) {
+  // Let the site's theme class select the visible capture. Hidden variants
+  // stay lazy so they don't compete with the visible phones for bandwidth.
+  const image = (suffix: string, visibility: string) => (
+    <RevealImage
+      src={`${assetRoot}/${src}${suffix}.webp`}
+      width={960}
+      height={1979}
+      alt={alt}
+      delay={delay}
+      fetchPriority={hero ? "high" : undefined}
+      sizes={hero ? "(max-width: 640px) 42vw, 300px" : "(max-width: 640px) 90vw, 300px"}
+      className={`${visibility} w-full h-auto`}
+    />
+  );
+
+  return (
+    <div className={hero ? "drop-shadow-[0_24px_56px_rgba(0,0,0,0.5)]" : "drop-shadow-[0_18px_40px_rgba(0,0,0,0.45)]"}>
+      {themed ? (
+        <>
+          {image("-light", "block dark:hidden")}
+          {image("-dark", "hidden dark:block")}
+        </>
+      ) : image("", "block")}
+    </div>
+  );
+}
 
 export async function generateMetadata({
   params,
@@ -49,9 +83,16 @@ export async function generateMetadata({
 
 export default function IosLanding() {
   const t = useTranslations("ios");
-
-  const linkClass =
-    "underline underline-offset-2 decoration-link-underline hover:decoration-foreground transition-colors";
+  const locale = useLocale();
+  const language = screenshotLocales.has(locale) ? locale : "en";
+  const gallery = [
+    { src: "terminal-claude", name: t("terminalLabel", { name: "Claude Code" }) },
+    { src: "terminal-codex", name: t("terminalLabel", { name: "Codex" }) },
+    { src: `${language}/chat-claude`, name: t("chatLabel", { name: "Claude" }) },
+    { src: `${language}/chat-codex`, name: t("chatLabel", { name: "Codex" }) },
+    { src: "browser", name: t("browserLabel") },
+    { src: `${language}/tabs`, name: t("tabsLabel"), themed: true },
+  ];
 
   const features = [
     ["realtimeSync", "realtimeSyncDesc"],
@@ -98,12 +139,12 @@ export default function IosLanding() {
           style={{ marginTop: 21, marginBottom: 16 }}
         >
           <a
-            href={PRO_CHECKOUT_URL}
+            href={APP_STORE_URL}
             className={`${ctaButtonBase} ${ctaButtonDefaultSize}`}
             style={ctaButtonStyle}
           >
             <AppleMark size={19} />
-            {t("ctaBeta")}
+            {t("ctaAppStore")}
           </a>
           <GitHubButton />
         </div>
@@ -113,21 +154,8 @@ export default function IosLanding() {
           data-dev="ios-screenshot"
           className="my-14 grid grid-cols-2 gap-4 sm:gap-6"
         >
-          <RevealImage
-            src={iosWorkspaces}
-            alt={t("screenshotAlt")}
-            priority
-            sizes="(max-width: 640px) 42vw, 336px"
-            className="w-full h-auto drop-shadow-[0_24px_56px_rgba(0,0,0,0.5)]"
-          />
-          <RevealImage
-            src={iosClaude}
-            alt={t("screenshotAlt")}
-            priority
-            delay={90}
-            sizes="(max-width: 640px) 42vw, 336px"
-            className="w-full h-auto drop-shadow-[0_24px_56px_rgba(0,0,0,0.5)]"
-          />
+          <PhoneShot src={`${language}/chief`} alt={t("chiefAlt")} hero themed />
+          <PhoneShot src={`${language}/workspaces`} alt={t("workspacesAlt")} hero themed delay={90} />
         </div>
 
         {/* Gallery */}
@@ -136,27 +164,13 @@ export default function IosLanding() {
             {t("galleryTitle")}
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6 px-6 sm:px-0">
-            {(
-              [
-                [iosClaude, "Claude Code"],
-                [iosCodex, "Codex"],
-                [iosOpencode, "OpenCode"],
-                [iosPi, "pi"],
-                [iosNvim, "Neovim"],
-                [iosVim, "Vim"],
-                [iosHtop, "htop"],
-                [iosBtop, "btop"],
-              ] as const
-            ).map(([src, name], i) => (
-              <figure key={name} className="m-0">
-                <RevealImage
+            {gallery.map(({ src, name, themed }, i) => (
+              <figure key={src} className="m-0">
+                <PhoneShot
                   src={src}
+                  themed={themed}
                   alt={t("galleryItemAlt", { name })}
-                  // Cascade within each row pair so the grid reveals as a wave
-                  // rather than all at once.
                   delay={(i % 2) * 90}
-                  sizes="(max-width: 640px) 90vw, 336px"
-                  className="w-full h-auto drop-shadow-[0_18px_40px_rgba(0,0,0,0.45)]"
                 />
                 <figcaption className="mt-2.5 text-center text-xs text-muted">
                   {name}
@@ -187,40 +201,20 @@ export default function IosLanding() {
           </ul>
         </section>
 
-        {/* How it works */}
-        <section data-dev="ios-how" className="mt-8">
-          <h2 className="text-xs font-medium text-muted tracking-tight mb-3">
-            {t("howTitle")}
-          </h2>
-          <p className="text-[15px] text-muted" style={{ lineHeight: 1.5 }}>
-            {t("howBody")}
-          </p>
-        </section>
-
         {/* Bottom CTA */}
         <div
           className="flex flex-wrap items-center justify-center gap-3 mt-12"
           data-dev="ios-cta-bottom"
         >
           <a
-            href={PRO_CHECKOUT_URL}
+            href={APP_STORE_URL}
             className={`${ctaButtonBase} ${ctaButtonDefaultSize}`}
             style={ctaButtonStyle}
           >
             <AppleMark size={19} />
-            {t("ctaBeta")}
+            {t("ctaAppStore")}
           </a>
           <GitHubButton location="ios-bottom" />
-        </div>
-
-        {/* Bottom links */}
-        <div className="flex justify-center gap-4 mt-6">
-          <Link href="/docs/ios" className={`text-sm text-muted hover:text-foreground transition-colors ${linkClass}`}>
-            {t("ctaDocs")}
-          </Link>
-          <Link href="/" className={`text-sm text-muted hover:text-foreground transition-colors ${linkClass}`}>
-            {t("backToMac")}
-          </Link>
         </div>
       </main>
     </div>

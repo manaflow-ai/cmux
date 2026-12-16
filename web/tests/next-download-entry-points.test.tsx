@@ -66,6 +66,7 @@ mock.module("../app/[locale]/components/waitlist-dialog", () => ({
 }));
 
 const { DownloadButton } = await import("../app/[locale]/components/download-button");
+const { MacBuildLinks } = await import("../app/[locale]/components/mac-build-links");
 const { NextCallout } = await import("../app/[locale]/components/next-callout");
 
 function render(node: ReactElement, locale: Locale = "en"): string {
@@ -78,19 +79,76 @@ function menuItems(html: string): string[] {
 }
 
 describe("cmux NEXT entry points on cmux.com", () => {
-  test("the Download menu offers cmux NEXT, right after the Mac download", () => {
+  test("the Download menu offers all three macOS builds followed by cmux NEXT", () => {
     const html = render(<DownloadButton location="hero" />);
     const items = menuItems(html);
     const hrefs = items.map((tag) => tag.match(/href="([^"]*)"/)?.[1]);
+    expect(hrefs.slice(0, 3)).toEqual([
+      "/download/confirmation?dl=1",
+      "/download/confirmation?dl=1&amp;arch=x86_64",
+      "/download/confirmation?dl=1&amp;arch=universal",
+    ]);
     expect(hrefs).toContain("/next");
-    expect(hrefs.indexOf("/next")).toBe(1);
+    expect(hrefs.indexOf("/next")).toBe(3);
+    expect(html).toContain("Apple Silicon");
+    expect(html).toContain("Intel");
+    expect(html).toContain("Universal");
     expect(html).toContain("cmux NEXT");
   });
 
-  test("the home page hero links cmux NEXT", () => {
+  test("both edition download buttons start direct downloads via confirmation (never GitHub) and only Classic offers iOS and Browser Nightly", () => {
+    const nextHtml = render(<DownloadButton edition="next" />);
+    const classicHtml = render(<DownloadButton edition="classic" />);
+    const nextItems = menuItems(nextHtml);
+    const classicItems = menuItems(classicHtml);
+    expect(nextHtml).not.toContain("github.com/manaflow-ai/cmux/releases");
+    expect(classicHtml).not.toContain("github.com/manaflow-ai/cmux/releases");
+    expect(nextItems.slice(0, 3).map((tag) => tag.match(/href="([^"]*)"/)?.[1])).toEqual([
+      "/next/download/confirmation?dl=1",
+      "/next/download/confirmation?dl=1&amp;arch=x86_64",
+      "/next/download/confirmation?dl=1&amp;arch=universal",
+    ]);
+    expect(classicItems.slice(0, 3).map((tag) => tag.match(/href="([^"]*)"/)?.[1])).toEqual([
+      "/download/confirmation?dl=1",
+      "/download/confirmation?dl=1&amp;arch=x86_64",
+      "/download/confirmation?dl=1&amp;arch=universal",
+    ]);
+    for (const href of ["/ios", "/browser"]) {
+      expect(nextItems.some((item) => item.includes(`href="${href}"`))).toBe(false);
+      expect(classicItems.some((item) => item.includes(`href="${href}"`))).toBe(true);
+    }
+  });
+
+  test("MacBuildLinks defaults to Apple Silicon and links directly to Intel and Universal for both editions", () => {
+    const nextHtml = render(<MacBuildLinks edition="next" location="next-hero" />);
+    expect(nextHtml).toContain("Apple Silicon");
+    expect(nextHtml).toContain("Other builds:");
+    expect(nextHtml).toContain('href="/next/download/confirmation?dl=1&amp;arch=x86_64"');
+    expect(nextHtml).toContain('href="/next/download/confirmation?dl=1&amp;arch=universal"');
+
+    const classicHtml = render(<MacBuildLinks edition="classic" location="hero" />);
+    expect(classicHtml).toContain("Apple Silicon");
+    expect(classicHtml).toContain('href="/download/confirmation?dl=1&amp;arch=x86_64"');
+    expect(classicHtml).toContain('href="/download/confirmation?dl=1&amp;arch=universal"');
+  });
+
+  test("MacBuildLinks can drop the active build and keep trailing links on its one line", () => {
+    const html = render(
+      <MacBuildLinks edition="next" location="next-hero" showActiveBuild={false}>
+        {" · "}
+        <a href="/docs">Read the docs</a>
+      </MacBuildLinks>,
+    );
+    expect(html.match(/<p\b/g)).toHaveLength(1);
+    const text = html.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&");
+    expect(text).toBe("Other builds: Intel · Universal · Read the docs");
+  });
+
+  test("the classic home page hero uses the original cmux NEXT invitation and links to the site root", () => {
     const html = render(<NextCallout />);
-    expect(html).toContain('href="/next"');
-    expect(html).toContain(">cmux NEXT</a>");
+    expect(html).toContain('href="/"');
+    expect(html).toContain(">New: try ");
+    expect(html).toContain(">cmux NEXT</a>, the next generation of cmux.");
   });
 
   test("the hero line and menu entry are translated in every locale", () => {
@@ -102,7 +160,7 @@ describe("cmux NEXT entry points on cmux.com", () => {
         expect(callout).not.toBe(enMessages.home.nextCallout);
       }
       const html = render(<NextCallout />, locale);
-      expect(html).toContain('href="/next"');
+      expect(html).toContain(locale === "en" ? 'href="/"' : `href="/${locale}"`);
       const menu = render(<DownloadButton location="hero" />, locale);
       expect(menu).toContain(messagesByLocale[locale].next.title);
     }

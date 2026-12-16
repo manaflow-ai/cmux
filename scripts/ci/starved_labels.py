@@ -262,7 +262,7 @@ def issue_title(label: str) -> str:
     return ISSUE_PREFIX + label
 
 
-def _carrier_state(row: Mapping[str, Any]) -> str:
+def _carrier_state(row: Mapping[str, Any], listed: bool = False) -> str:
     held = row.get("held_offline") or {}
     if row.get("listening"):
         return "listening"
@@ -272,7 +272,11 @@ def _carrier_state(row: Mapping[str, Any]) -> str:
         return "offline"
     if row.get("unreported"):
         return "unknown"
-    return "none"
+    # A row that counts no runner is "none" only when GitHub's own listing agrees: the dashboard read it fresh this
+    # pass (the reading's runners_listed), and every runner of it counts on its labels. Otherwise the pass counted nobody,
+    # which is unread, not empty: cmux#82464 and cmux#82480 (2026-12-13) said "no runner carries this label" of
+    # glaeda-std-xcode-27.2 while dozens of runners carried it.
+    return "none" if listed else "unknown"
 
 
 def carriers(label: str, gates: Mapping[str, Any] | None, now: dt.datetime,
@@ -286,9 +290,10 @@ def carriers(label: str, gates: Mapping[str, Any] | None, now: dt.datetime,
       full       no idle listener; carriers run jobs or their gate holds them (units, CPU, livelock, other): capacity
       offline    carriers registered but down (offline with no gate hold), none running or held: an outage
       listening  a listener is up and idle, yet the job did not start
-      none       the reading lists the label with no carrier at all
+      none       the reading lists the label with no carrier at all, and GitHub's runner listing agrees (the reading's
+                 runners_listed)
       unknown    no fresh reading, the label or a part of it is not in it, or its minis' probes failed (also down
-                 carriers beside unreported ones)
+                 carriers beside unreported ones, and a row that counts no runner without GitHub's listing to agree)
     `gates_error` is the sweep's reason it carries no reading (the snapshot's `gates_error`: none set, or the janitor
     refused it), which the unknown says instead of a bare "no reading"; a stale one says its date and age.
     """
@@ -307,8 +312,11 @@ def carriers(label: str, gates: Mapping[str, Any] | None, now: dt.datetime,
     if not any(isinstance(row, Mapping) for _, row in parts):
         return {"state": "unknown", "why": "the fleet gate reading does not list this label"}
     # A part the reading leaves out is unknown: the job needs runners carrying every part.
-    state = max((_carrier_state(row) if isinstance(row, Mapping) else "unknown" for _, row in parts),
+    listed = gates.get("runners_listed") is True
+    state = max((_carrier_state(row, listed) if isinstance(row, Mapping) else "unknown" for _, row in parts),
                 key=CARRIER_STATES.index)
+    unread = [part for part, row in parts if isinstance(row, Mapping) and _carrier_state(row, listed) == "unknown"
+              and not row.get("unreported") and not row.get("down")]
     parts = [(part, row) for part, row in parts if isinstance(row, Mapping)]
     counts = []
     for part, row in parts:
@@ -318,6 +326,9 @@ def carriers(label: str, gates: Mapping[str, Any] | None, now: dt.datetime,
                       f"{int(held.get('total') or 0)} held" + (f" ({holds})" if holds else "")
                       + f", {int(row.get('down') or 0)} down, {int(row.get('unreported') or 0)} unreported")
     down = sum(int(row.get("down") or 0) for _, row in parts)
+    if unread:
+        counts.append("the reading counted no runner for " + ", ".join(f"`{part}`" for part in unread)
+                      + " and GitHub's runner list was not read to show none carries it: unread, not empty")
     return {"state": state, "why": "; ".join(counts), "down": down, "as_of": as_of.strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
@@ -331,7 +342,8 @@ CARRIER_SENTENCE = {
                 "a listener held off for `toolchain_mismatch` or `node_ineligible` needs its operator)."),
     "listening": ("A carrier's listener is up and idle, yet the job has not started: look at the job's labels and "
                   "the runner group before the minis."),
-    "none": "No runner carries this label: the job asks for a label the fleet does not serve.",
+    "none": ("No runner carries this label, by GitHub's own runner list: the job asks for a label the fleet does not "
+             "serve."),
     "unknown": ("No runner with this label is taking jobs, and the fleet gate reading cannot say whether its "
                 "carriers are full or offline. On the minis, `glaeda-mini-health` reports why (`runner_stopped` is "
                 "kickstarted there; a listener held off for `toolchain_mismatch` or `node_ineligible` needs its "
