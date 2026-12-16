@@ -423,9 +423,9 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     }
 }
 
-/// Reads, in the first main-actor turn after the store says the Mac is connected again, whether its
-/// list says it is still being read. The step that says connected queues this read, so it runs before
-/// anything that step started (the bind on the new link).
+/// Reads, in the step that says the Mac is connected again (as the store is about to say so, with
+/// its link already connected), whether its list says it is still being read: nothing may pass
+/// between "Reconnecting…" leaving and that.
 @MainActor final class ReadingWhenConnected {
     private(set) var read: Bool?
     private let rig: WorkspacesChannelLostTests.Rig
@@ -437,13 +437,17 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
 
     private func watch() {
         withObservationTracking { _ = rig.store.macConnection[rig.macID] } onChange: { [weak self] in
-            Task { @MainActor in self?.check() }
+            // Called on the main actor, inside the store's write.
+            MainActor.assumeIsolated { self?.check() }
         }
     }
 
     private func check() {
         guard read == nil else { return }
-        guard rig.store.macConnection[rig.macID] == .connected else { return watch() }
+        guard rig.session.link.phase.isConnected else {
+            Task { @MainActor in self.watch() }
+            return
+        }
         read = rig.store.macListReading.contains(rig.macID)
     }
 }
