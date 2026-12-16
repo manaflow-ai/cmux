@@ -246,7 +246,7 @@ class Evaluator:
 
 def strip_expr(value) -> str:
     text = str(value).strip()
-    m = re.fullmatch(r"\$\{\{(.*)\}\}", text, re.S)
+    m = gh_expressions.STRIPPED.fullmatch(text)
     return m.group(1) if m else text
 
 
