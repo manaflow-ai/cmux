@@ -127,12 +127,32 @@ def connected_devices() -> list[str]:
     return [d for d in found if d]
 
 
-def run_device(udid: str, bundle: str, env: dict[str, str], out: Path, video: bool, timeout: float) -> tuple[list[str], Path | None]:
+def run_device(udid: str, bundle: str, env: dict[str, str], out: Path, video: bool, timeout: float,
+               usb_python: str | None = None) -> tuple[list[str], Path | None]:
     """Launches the probe on `udid`, returns its console lines and the screen recording."""
     environ = {**os.environ, "DEVELOPER_DIR": DEVELOPER_DIR}
     recorder = None
     clip = out / f"{udid}.mp4" if video else None
-    if clip:
+    if clip and usb_python:
+        # A phone devicectl can't record: its screen over USB, as QuickTime records it.
+        clip = out / f"{udid}.mov"
+        recorder = subprocess.Popen([usb_python, "-I", str(HERE / "iphone-screen-record.py"), str(clip)],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        # The launch waits for the recorder's "recording" line, so the clip has the launch's start.
+        assert recorder.stderr is not None
+        for line in recorder.stderr:
+            if line.startswith("recording"):
+                break
+            print(f"[{udid[:8]}] recorder: {line.rstrip()}", flush=True)
+        rec_log = (out / f"{udid}.recorder.log").open("w")
+
+        def drain(stream=recorder.stderr, sink=rec_log) -> None:
+            for rest in stream:
+                sink.write(rest)
+                sink.flush()
+
+        threading.Thread(target=drain, daemon=True).start()
+    elif clip:
         recorder = subprocess.Popen(devicectl("device", "capture", "screen-record", "--device", udid,
                                               "--destination", str(clip)),
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=environ)
@@ -140,7 +160,11 @@ def run_device(udid: str, bundle: str, env: dict[str, str], out: Path, video: bo
     lines: list[str] = []
     launch = subprocess.Popen(
         devicectl("device", "process", "launch", "--device", udid, "--terminate-existing", "--console",
-                  "--environment-variables", json.dumps(env), bundle, "-cmux-strip-probe"),
+                  "--environment-variables", json.dumps(env),
+                  # `--`: devicectl reads a dash argument after the bundle as its own flag.
+                  # Setup done (UserDefaults' argument domain): a fresh tag's install opens on
+                  # setup's intro, where the probe's workspace never opens.
+                  "--", bundle, "-cmux-strip-probe", "-cmuxMobile.setupComplete", "YES"),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=environ)
     # The console is read on a thread so the deadline holds while the app prints nothing.
     queue: Queue = Queue()
@@ -178,7 +202,7 @@ def run_device(udid: str, bundle: str, env: dict[str, str], out: Path, video: bo
     if recorder:
         recorder.send_signal(signal.SIGINT)
         try:
-            recorder.wait(timeout=30)
+            recorder.wait(timeout=600)  # joining segments re-encodes them
         except subprocess.TimeoutExpired:
             recorder.kill()
     return lines, clip if clip and clip.exists() else None
@@ -202,6 +226,8 @@ def main() -> int:
     parser.add_argument("--prompt", default="Reply with only the word OK.")
     parser.add_argument("--out", type=Path, default=Path("artifacts/ios-tab-launch"))
     parser.add_argument("--no-video", action="store_true")
+    parser.add_argument("--usb-video-python", help="a Python with PyObjC: record the screen over USB "
+                        "(iphone-screen-record.py) for a phone devicectl can't record")
     parser.add_argument("--timeout", type=float, default=600)
     parser.add_argument("--budgets", type=Path, default=DEFAULT_BUDGETS)
     parser.add_argument("--no-budget", action="store_true")
@@ -223,10 +249,15 @@ def main() -> int:
             "CMUX_MOBILE_NEWTAB_TYPE_MS": str(args.typing_ms),
             "CMUX_MOBILE_NEWTAB_REPEAT": str(args.repeat),
             "CMUX_MOBILE_NEWTAB_PROMPT": args.prompt,
+            # The console is a pipe: stdout unbuffered, and os_log lines copied to it as Xcode's
+            # console shows them, so each trace line arrives as it happens.
+            "NSUnbufferedIO": "YES",
+            "OS_ACTIVITY_DT_MODE": "1",
         }
         consoles = {}
         for udid in devices:
-            lines, clip = run_device(udid, f"dev.cmux.mobile.{args.tag}", env, args.out, not args.no_video, args.timeout)
+            lines, clip = run_device(udid, f"dev.cmux.mobile.{args.tag}", env, args.out, not args.no_video, args.timeout,
+                                     args.usb_video_python)
             consoles[udid] = lines
             print(f"[{udid[:8]}] video: {clip or 'none'}")
 

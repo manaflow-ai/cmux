@@ -203,6 +203,8 @@ async fn a_chat_starts_claude_with_its_limits_lifted_unless_the_profile_sets_one
             "CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS": "300000",
             "CLAUDE_CODE_MAX_RETRIES": "14",
             "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS": "0",
+            // The first turn waits at most 1.5 s for MCP servers, not a broken one's 30 s.
+            "CLAUDE_CODE_MCP_STARTUP_WAIT_MS": "1500",
         })
     );
     hub.shutdown_all().await;

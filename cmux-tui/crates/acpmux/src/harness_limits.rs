@@ -31,7 +31,20 @@ pub const CLAUDE_ENV: &[(&str, &str)] = &[
     // every foreground command, a subagent's included, that long before it
     // times out.
     ("BASH_MAX_TIMEOUT_MS", "2147483647"),
+    // How long a session's first turn waits for its MCP servers to connect before it starts
+    // (with acpmux's `--mcp-config`, Claude Code otherwise waits for every server, the person's
+    // own included, until each connects or fails: a server that never answers held every new
+    // chat's first message for its 30 s connect timeout). Past this the turn starts and a slower
+    // server goes on connecting; acpmux's own cmux server, local, answers in about 50 ms.
+    // Measured on Claude Code 2.1.348 with a user MCP server that never connects: the first
+    // reply came 34.6 s after the message without it, 4.0 s with it (cmux connected).
+    (MCP_STARTUP_WAIT_ENV, MCP_STARTUP_WAIT_MS),
 ];
+
+/// Claude Code's cap on its first turn's wait for MCP servers ([`CLAUDE_ENV`]).
+pub const MCP_STARTUP_WAIT_ENV: &str = "CLAUDE_CODE_MCP_STARTUP_WAIT_MS";
+/// 30 times what acpmux's local cmux server takes to connect.
+pub const MCP_STARTUP_WAIT_MS: &str = "1500";
 
 /// Claude Code's autocompact window variable.
 pub const CLAUDE_AUTOCOMPACT_WINDOW_ENV: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
