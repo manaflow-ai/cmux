@@ -143,6 +143,15 @@ fn antigravity_token_files_prove_a_sign_in() {
     write(&dir.join(".gemini/antigravity-cli/antigravity-oauth-token"), "ya29.token");
     assert_eq!(auth("antigravity", "agy", &cli), Some(Auth::SignedIn));
     assert_eq!(auth("antigravity", "agy-wrapper", &cli), None);
+    let work = dir.join("work");
+    let scoped = env(&dir, &[("GEMINI_HOME", work.to_str().unwrap())]);
+    assert_ne!(auth("antigravity", "agy", &scoped), Some(Auth::SignedIn));
+    let token = work.join("antigravity-cli/antigravity-oauth-token");
+    write(&token, "work-token");
+    assert_eq!(auth("antigravity", "agy", &scoped), Some(Auth::SignedIn));
+    let paths = super::auth_file_paths("antigravity", &scoped);
+    assert!(paths.contains(&token));
+    assert!(paths.iter().all(|path| path.starts_with(&work)));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
