@@ -786,7 +786,7 @@ impl Desktop for MacDesktop {
             needs_siblings: &|depth| self.opened_needs_siblings(depth),
             launch_list: &|titles| roles::launch_by_items(titles, denies, &|n| names.resolve(n)),
         };
-        self.elements.tree(&t.id(), window, extra, options, &blocked, &filter)
+        self.elements.tree(&t.id(), window, extra, options, denies, &blocked, &filter)
     }
 
     fn set_menu_guard(&self, guard: Arc<dyn MenuGuard>) {

@@ -1,5 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextBridge
+import CmuxNextDesignTokens
 import CmuxNextLayout
 import CmuxNextTabs
 import Testing
@@ -26,6 +28,24 @@ struct DockLastTabCloseTests {
                 "a sidebar workspace still closes with its last tab")
         #expect(TabCloseKind(panes: [(closing: true, empties: true)], home: docks(hidden: true).isDocked("ws-dock")) == .panes,
                 "a hidden dock's last tab (closed from the CLI) keeps the dock too")
+    }
+
+    // MARK: Dragging the dock's last tab away
+
+    @Test func draggingTheDocksLastTabAwayKeepsTheDockWorkspace() {
+        // Austin 2026-12-16: dragging Chief, the dock's only tab, out of the dock closed the dock's workspace, so the
+        // dock vanished (or kept a dead workspace and ⌥⌘B stopped opening it) instead of showing the empty Dock page.
+        var dock = TabDragContext(sourcePaneID: "pane-dock", sourcePaneTabCount: 1, sourceWorkspaceID: "ws-dock",
+                                  sourceWorkspaceTabCount: 1, draggedTabCount: 1)
+        #expect(dock.emptiesSourceWorkspace, "a sidebar workspace's last tab takes the workspace with it")
+        dock.sourceWorkspaceStays = true
+        #expect(!dock.emptiesSourceWorkspace, "the dock's workspace stays, emptied, on the empty Dock page")
+        #expect(dock.emptiesSourcePane, "its pane still goes with the tab")
+        let sidebar = TabDropProposal(kind: .newWorkspace(groupID: nil, index: 0), highlightFrame: .zero)
+        #expect(TabDragResolver.outcome(for: sidebar, insideWindow: true, screenPoint: .zero, context: dock)
+                == .newWorkspace(groupID: nil, index: 0), "into the sidebar: the tab makes a new workspace, the dock stays")
+        #expect(TabDragResolver.outcome(for: nil, insideWindow: false, screenPoint: .zero, context: dock)
+                == .tearOff(screenPoint: .zero), "out of the window: the tab tears off, the dock stays")
     }
 
     // MARK: A dock that closes returns to the stage
@@ -79,13 +99,22 @@ struct DockLastTabCloseTests {
         var opened: [String] = []
         page.configureChief(title: "Chief", conversation: { "conv_chief" }, open: { opened.append($0) })
         let chief = try #require(Self.all(NSButton.self, in: page).first { $0.title == "Chief" })
-        for width: CGFloat in [220, 360] {
+        // Austin 2026-12-16: New Chat and New Terminal in one row, Chief centered under them, all one width.
+        for width: CGFloat in [220, 360, 520, 900] {
             page.frame.size.width = width
             page.layoutSubtreeIfNeeded()
+            let chatFrame = page.convert(chat.bounds, from: chat), terminalFrame = page.convert(terminal.bounds, from: terminal)
+            let chiefFrame = page.convert(chief.bounds, from: chief)
             #expect(!chief.isHidden && chief.bounds.width > 0 && chief.bounds.width <= width)
-            #expect(chat.bounds.width == terminal.bounds.width && terminal.bounds.width == chief.bounds.width)
-            #expect(page.convert(chat.bounds, from: chat).minX == page.convert(chief.bounds, from: chief).minX)
-            #expect(!page.convert(chief.bounds, from: chief).intersects(page.convert(terminal.bounds, from: terminal)))
+            #expect(chat.bounds.width == terminal.bounds.width && terminal.bounds.width == chief.bounds.width, "width \(width)")
+            #expect(abs(chiefFrame.midX - page.bounds.midX) <= 1, "Chief is centered (width \(width))")
+            #expect(!chiefFrame.intersects(terminalFrame) && !chiefFrame.intersects(chatFrame))
+            if width >= 360 {
+                #expect(chatFrame.midY == terminalFrame.midY && chatFrame.maxX < terminalFrame.minX, "one row at width \(width)")
+                #expect(abs((chatFrame.minX + terminalFrame.maxX) / 2 - page.bounds.midX) <= 1, "the row is centered (width \(width))")
+            } else {
+                #expect(chatFrame.minX == chiefFrame.minX && terminalFrame.minX == chiefFrame.minX, "a narrow dock stacks all three")
+            }
         }
         chief.performClick(nil)
         #expect(opened == ["conv_chief"] && chats == 1 && terminals == 1)
