@@ -269,17 +269,17 @@ test("Antigravity's Add account signs in in place with Google, no terminal tab",
       accountSignInStart: async (...args) => {
         calls.push(["start", ...args]);
         return {
-          account: "antigravity",
+          account: "antigravity-2",
           loginId: "login-g",
           url: googleUrl,
           needsCode: true,
           expiresAtMs: Date.now() + 60_000,
-          added: false,
+          added: true,
         };
       },
       accountSignInFinish: async (...args) => {
         calls.push(["finish", ...args]);
-        return { signedIn: true, account: "antigravity" };
+        return { signedIn: true, account: "antigravity-2" };
       },
       accountSignInCancel: async (...args) => {
         calls.push(["cancel", ...args]);
@@ -288,7 +288,11 @@ test("Antigravity's Add account signs in in place with Google, no terminal tab",
     }),
     openURL: (url) => opened.push(url),
   });
-  const dialog = await render("antigravity", added, [], undefined, {
+  const ids: (string | undefined)[] = [];
+  const dialog = await render("antigravity", added, ["antigravity-login"], undefined, {
+    onAdded: (id) => {
+      ids.push(id);
+    },
     harnessName: "Antigravity",
     signIn,
     logIn: async () => (terminal.push("login"), "opened"),
@@ -300,7 +304,14 @@ test("Antigravity's Add account signs in in place with Google, no terminal tab",
   expect(opened).toEqual([googleUrl]);
   expect(terminal).toEqual([]);
   expect(added).toEqual([]);
-  expect(dialog.querySelector('[data-testid="add-account-signin"] input')).not.toBeNull();
+  const input = dialog.querySelector<HTMLInputElement>('[data-testid="add-account-signin"] input')!;
+  await typeInto(input, "auth-code");
+  await act(async () => {
+    input.closest("form")!.dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await settleReact();
+  expect(ids).toEqual(["antigravity-2"]);
+  expect(terminal).toEqual([]);
 });
 
 test("Copilot uses its product name and opens the terminal without adding an empty route", async () => {
@@ -559,7 +570,10 @@ for (const [family, text] of [
       onClose: () => events.push("close"),
     });
     await submit(sheet);
-    expect(events).toEqual([["tab.open", { kind: "terminal", text, cwd: "/work", run: true, keep: true, beside: true }], "close"]);
+    expect(events).toEqual([
+      ["tab.open", { kind: "terminal", text, cwd: "/work", run: true, keep: true, beside: true }],
+      "close",
+    ]);
     expect(added).toEqual([]);
   });
 }

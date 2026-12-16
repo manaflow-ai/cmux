@@ -11,11 +11,7 @@ pub(crate) const MAX_SHOWN_TITLE_BYTES: usize = 1024;
 
 /// `title` as it is kept: at most [`MAX_SHOWN_TITLE_BYTES`], none when empty.
 pub(crate) fn kept_shown_title(title: &str) -> Option<&str> {
-    let mut end = title.len().min(MAX_SHOWN_TITLE_BYTES);
-    while !title.is_char_boundary(end) {
-        end -= 1;
-    }
-    Some(&title[..end]).filter(|title| !title.is_empty())
+    title.get(..title.floor_char_boundary(MAX_SHOWN_TITLE_BYTES)).filter(|title| !title.is_empty())
 }
 
 impl WorkspaceRegistry {
@@ -44,5 +40,21 @@ impl WorkspaceRegistry {
             )
             .optional()?
             .flatten())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_SHOWN_TITLE_BYTES, kept_shown_title};
+
+    #[test]
+    fn kept_shown_title_cuts_at_a_character_and_drops_empty() {
+        assert_eq!(kept_shown_title(""), None);
+        assert_eq!(kept_shown_title("vim"), Some("vim"));
+        let ascii = "a".repeat(MAX_SHOWN_TITLE_BYTES + 5);
+        assert_eq!(kept_shown_title(&ascii).map(str::len), Some(MAX_SHOWN_TITLE_BYTES));
+        // A two-byte character straddles the limit: the cut falls before it.
+        let straddle = format!("{}é", "a".repeat(MAX_SHOWN_TITLE_BYTES - 1));
+        assert_eq!(kept_shown_title(&straddle).map(str::len), Some(MAX_SHOWN_TITLE_BYTES - 1));
     }
 }
