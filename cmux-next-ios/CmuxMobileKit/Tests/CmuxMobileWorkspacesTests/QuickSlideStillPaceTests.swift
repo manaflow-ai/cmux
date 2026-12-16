@@ -131,6 +131,16 @@ import UIKit
             tab.id == "streaming" ? AnyView(Card(counter: counter)) : AnyView(Card(counter: Counter()))
         }
         store.sync([tab, other], active: tab.id, layout: Self.layout, capturable: { _ in true }, make: make)
+        // PROBE: another suite holds the main run loop out of its default mode (a scroll's
+        // tracking mode) for 11 s; main-actor work still runs, a default-mode display link does not.
+        func holdTracking() {
+            let end = Date().addingTimeInterval(11)
+            let keep = Timer(timeInterval: 0.05, repeats: true) { _ in }
+            RunLoop.main.add(keep, forMode: .tracking)
+            while Date() < end { _ = RunLoop.main.run(mode: .tracking, before: end) }
+            keep.invalidate()
+        }
+        DispatchQueue.main.async { MainActor.assumeIsolated { holdTracking() } }
         try await frames(store, clock, seconds: 10, until: { store.stills[other.id] != nil })
         try #require(store.stills[other.id] != nil, "the other tab's still is drawn when it joins the pane (\(store.summary))")
         // Not the tab on screen, not even its first still: drawn as the chat opened, it stalled the open.
