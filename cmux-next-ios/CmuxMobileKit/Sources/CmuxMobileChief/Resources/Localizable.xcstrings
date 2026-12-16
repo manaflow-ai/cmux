@@ -1,6 +1,621 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Create": {
+      "comment": "ChiefHome.swift, CloudMachinesScreen.swift: confirm button that creates a new Chief or Cloud machine.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Create"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Erstellen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Créer"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Crear"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إنشاء"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "作成"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "생성"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "创建"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "建立"}}
+      }
+    },
+    "Couldn't load automations": {
+      "comment": "CloudAutomationsScreen.swift: title of the empty state when the Cloud automations failed to load.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't load automations"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Automatisierungen konnten nicht geladen werden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de charger les automatisations"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se han podido cargar las automatizaciones"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر تحميل الأتمتة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "オートメーションを読み込めませんでした"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "자동화를 불러올 수 없음"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法载入自动化"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法載入自動化"}}
+      }
+    },
+    "Delete": {
+      "comment": "CloudAutomationsScreen.swift, CloudMachinesScreen.swift: destructive swipe action and button that deletes an automation or snapshot.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Delete"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Löschen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Supprimer"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eliminar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "حذف"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "削除"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "삭제"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "删除"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "刪除"}}
+      }
+    },
+    "Run Now": {
+      "comment": "CloudAutomationsScreen.swift: button that runs the automation now.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Run Now"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Jetzt ausführen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Exécuter maintenant"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ejecutar ahora"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تشغيل الآن"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "今すぐ実行"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "지금 실행"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "立即运行"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "立即執行"}}
+      }
+    },
+    "Delete Automation": {
+      "comment": "CloudAutomationsScreen.swift: destructive button confirming an automation's deletion.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Delete Automation"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Automatisierung löschen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Supprimer l’automatisation"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eliminar automatización"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "حذف الأتمتة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "オートメーションを削除"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "자동화 삭제"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "删除自动化"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "刪除自動化"}}
+      }
+    },
+    "Schedule": {
+      "comment": "CloudAutomationsScreen.swift: row label for the automation's schedule.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Schedule"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zeitplan"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Programmation"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Programación"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الجدول الزمني"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "スケジュール"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "일정"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "计划"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "排程"}}
+      }
+    },
+    "Status": {
+      "comment": "CloudAutomationsScreen.swift, CloudMachinesScreen.swift: row label for an automation's or Cloud machine's status.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Status"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Status"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "État"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Estado"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الحالة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "状態"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "상태"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "状态"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "狀態"}}
+      }
+    },
+    "Next run": {
+      "comment": "CloudAutomationsScreen.swift: row label for the date of the automation's next run.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Next run"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nächste Ausführung"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Prochaine exécution"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Próxima ejecución"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "التشغيل التالي"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "次回の実行"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "다음 실행"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "下次运行"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "下次執行"}}
+      }
+    },
+    "New Cloud Machine": {
+      "comment": "CloudMachinesScreen.swift: toolbar and empty-state button that creates a new Cloud machine.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "New Cloud Machine"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Neue Cloud-Maschine"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Nouvelle machine cloud"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Nueva máquina en la nube"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جهاز سحابة جديد"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "新規クラウドマシン"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "새 클라우드 머신"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "新建云端机器"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "新增雲端機器"}}
+      }
+    },
+    "Couldn't load Cloud machines": {
+      "comment": "CloudMachinesScreen.swift: title of the empty state when the Cloud machines failed to load.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't load Cloud machines"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Cloud-Maschinen konnten nicht geladen werden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de charger les machines cloud"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se han podido cargar las máquinas en la nube"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر تحميل أجهزة السحابة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "クラウドマシンを読み込めませんでした"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "클라우드 머신을 불러올 수 없음"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法载入云端机器"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法載入雲端機器"}}
+      }
+    },
+    "Plan": {
+      "comment": "CloudMachinesScreen.swift: row label for the account's cmux Cloud plan.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Plan"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Tarif"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Forfait"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Plan"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الخطة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "プラン"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "요금제"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "方案"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "方案"}}
+      }
+    },
+    "Saved": {
+      "comment": "CloudMachinesScreen.swift: row label for how many saved (stopped) Cloud machines the plan holds, as \"N of M\".",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Saved"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gespeichert"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Enregistrées"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Guardadas"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "المحفوظة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "保存済み"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "저장됨"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已保存"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已儲存"}}
+      }
+    },
+    "Machine hours": {
+      "comment": "CloudMachinesScreen.swift: row label for the machine hours used this period.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Machine hours"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Maschinenstunden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Heures machine"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Horas de máquina"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ساعات الجهاز"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "マシン時間"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "머신 사용 시간"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "机器时数"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "機器時數"}}
+      }
+    },
+    "Pause": {
+      "comment": "CloudMachinesScreen.swift: swipe action and button that pauses a running Cloud machine.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Pause"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Pausieren"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Mettre en pause"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Pausar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إيقاف مؤقت"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "一時停止"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "일시 정지"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "暂停"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "暫停"}}
+      }
+    },
+    "Start": {
+      "comment": "CloudMachinesScreen.swift: swipe action and button that starts a paused Cloud machine.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Start"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Starten"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Démarrer"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Iniciar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "بدء"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "開始"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "시작"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "启动"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "啟動"}}
+      }
+    },
+    "No Cloud Machines": {
+      "comment": "CloudMachinesScreen.swift: title of the empty state when the account has no Cloud machines.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No Cloud Machines"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Keine Cloud-Maschinen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aucune machine cloud"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No hay máquinas en la nube"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا توجد أجهزة سحابة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "クラウドマシンはありません"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "클라우드 머신 없음"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "没有云端机器"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "沒有雲端機器"}}
+      }
+    },
+    "Delete Snapshot": {
+      "comment": "CloudMachinesScreen.swift: destructive button confirming a snapshot's deletion.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Delete Snapshot"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Snapshot löschen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Supprimer l’instantané"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eliminar instantánea"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "حذف اللقطة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "スナップショットを削除"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "스냅샷 삭제"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "删除快照"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "刪除快照"}}
+      }
+    },
+    "Restore as New Machine": {
+      "comment": "CloudMachinesScreen.swift: button on a snapshot that restores it as a new Cloud machine.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Restore as New Machine"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Als neue Maschine wiederherstellen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Restaurer en tant que nouvelle machine"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Restaurar como nueva máquina"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "استعادة كجهاز جديد"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "新規マシンとして復元"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "새 머신으로 복원"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "恢复为新机器"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "還原為新機器"}}
+      }
+    },
+    "Memory": {
+      "comment": "CloudMachinesScreen.swift: picker in the new Cloud machine form that chooses its memory size.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Memory"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Arbeitsspeicher"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Mémoire"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Memoria"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الذاكرة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "メモリ"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "메모리"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "内存"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "記憶體"}}
+      }
+    },
+    "Size": {
+      "comment": "CloudMachinesScreen.swift: row label for the Cloud machine's size.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Size"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Größe"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Taille"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tamaño"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الحجم"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "サイズ"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "크기"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "大小"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "大小"}}
+      }
+    },
+    "Cost": {
+      "comment": "CloudMachinesScreen.swift: row label for the Cloud machine's cost so far.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cost"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Kosten"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Coût"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Coste"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "التكلفة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "コスト"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "비용"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "费用"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "費用"}}
+      }
+    },
+    "Last active": {
+      "comment": "CloudMachinesScreen.swift: row label for when the Cloud machine was last active.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Last active"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zuletzt aktiv"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Dernière activité"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Última actividad"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "آخر نشاط"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最終アクティブ"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "마지막 활동"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "上次活跃"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "上次活動"}}
+      }
+    },
+    "Deleted automatically": {
+      "comment": "CloudMachinesScreen.swift: row label for the date the Cloud machine will be deleted automatically.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Deleted automatically"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Automatische Löschung"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Suppression automatique"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eliminación automática"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الحذف التلقائي"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "自動削除"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "자동 삭제"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "自动删除"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "自動刪除"}}
+      }
+    },
+    "Rename…": {
+      "comment": "CloudMachinesScreen.swift: button that opens the Cloud machine's rename alert.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Rename…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Umbenennen…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Renommer…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Renombrar…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إعادة تسمية…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "名称変更…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이름 변경…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "重新命名…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "重新命名…"}}
+      }
+    },
+    "Agent Chats": {
+      "comment": "CloudMachinesScreen.swift: button that opens the agent chats running on this Cloud machine.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Agent Chats"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Agent-Chats"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chats d’agent"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chats de agentes"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "محادثات الوكلاء"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "エージェントチャット"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "에이전트 채팅"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "代理聊天"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "代理程式聊天"}}
+      }
+    },
+    "Pause When Idle": {
+      "comment": "CloudMachinesScreen.swift: label of the picker that chooses how long an idle Cloud machine runs before it pauses.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Pause When Idle"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Bei Inaktivität pausieren"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Mettre en pause si inactive"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Pausar en inactividad"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إيقاف مؤقت عند الخمول"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "アイドル時に一時停止"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "유휴 시 일시 정지"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "空闲时暂停"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "閒置時暫停"}}
+      }
+    },
+    "Keep": {
+      "comment": "CloudMachinesScreen.swift: toggle that keeps the Cloud machine from being deleted automatically.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Keep"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Behalten"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Conserver"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Conservar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الاحتفاظ"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "保持"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "유지"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "保留"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "保留"}}
+      }
+    },
+    "Grow Memory": {
+      "comment": "CloudMachinesScreen.swift: label of the menu that raises the Cloud machine's memory.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Grow Memory"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Arbeitsspeicher erweitern"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Augmenter la mémoire"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Aumentar memoria"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "زيادة الذاكرة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "メモリを増やす"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "메모리 늘리기"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "增加内存"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "增加記憶體"}}
+      }
+    },
+    "Take Snapshot…": {
+      "comment": "CloudMachinesScreen.swift: button that opens the alert to name and take a snapshot of the Cloud machine.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Take Snapshot…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Snapshot erstellen…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Prendre un instantané…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Crear instantánea…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "التقاط لقطة…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "スナップショットを作成…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "스냅샷 찍기…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "创建快照…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "建立快照…"}}
+      }
+    },
+    "Archive and Delete…": {
+      "comment": "CloudMachinesScreen.swift: destructive button that asks to archive the Cloud machine and delete it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Archive and Delete…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Archivieren und löschen…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Archiver et supprimer…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Archivar y eliminar…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أرشفة وحذف…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "アーカイブして削除…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "보관 후 삭제…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "归档并删除…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "封存並刪除…"}}
+      }
+    },
+    "Delete Machine…": {
+      "comment": "CloudMachinesScreen.swift: destructive button that asks to delete the Cloud machine.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Delete Machine…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Maschine löschen…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Supprimer la machine…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eliminar máquina…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "حذف الجهاز…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "マシンを削除…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "머신 삭제…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "删除机器…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "刪除機器…"}}
+      }
+    },
+    "Connect GitHub": {
+      "comment": "GitHubConnect.swift: button that connects the account to GitHub.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Connect GitHub"}},
+        "de": {"stringUnit": {"state": "translated", "value": "GitHub verbinden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connecter GitHub"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Conectar GitHub"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ربط GitHub"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "GitHub を接続"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "GitHub 연결"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "连接 GitHub"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "連接 GitHub"}}
+      }
+    },
+    "Model": {
+      "comment": "ChiefSettingsView.swift: row label and picker for Chief's model.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Model"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Modell"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Modèle"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Modelo"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "النموذج"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "モデル"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "모델"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "模型"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "模型"}}
+      }
+    },
+    "Harness": {
+      "comment": "ChiefSettingsView.swift: picker for the harness Chief runs in (Claude, Codex).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Harness"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Harness"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Harnais"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Entorno"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "البيئة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ハーネス"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "하네스"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "运行框架"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "執行框架"}}
+      }
+    },
+    "Effort": {
+      "comment": "ChiefSettingsView.swift: picker for Chief's reasoning effort.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Effort"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Aufwand"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Effort"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Esfuerzo"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الجهد"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "推論レベル"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "추론 수준"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "推理强度"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "推理強度"}}
+      }
+    },
+    "Hide Alerts": {
+      "comment": "ChiefSettingsView.swift: toggle that mutes Chief's notifications.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Hide Alerts"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Hinweise ausblenden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Masquer les alertes"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ocultar alertas"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إخفاء التنبيهات"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "通知を非表示"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "알림 가리기"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "隐藏提醒"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "隱藏提示"}}
+      }
+    },
+    "Send Read Receipts": {
+      "comment": "ChiefSettingsView.swift: toggle that lets Chief see when you read its messages.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Send Read Receipts"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Lesebestätigungen senden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Envoyer les accusés de lecture"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Enviar confirmaciones de lectura"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إرسال إيصالات القراءة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "開封証明を送信"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "읽음 확인 보내기"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "发送已读回执"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "傳送已讀回條"}}
+      }
+    },
+    "Engine read": {
+      "comment": "ChiefSettingsView.swift: Diagnostics row label for whether reading Chief's engine report succeeded.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Engine read"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Engine-Abruf"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Lecture du moteur"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Lectura del motor"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "قراءة المحرك"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "エンジンの読み取り"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "엔진 읽기"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "引擎读取"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "引擎讀取"}}
+      }
+    },
+    "Report": {
+      "comment": "ChiefSettingsView.swift: Diagnostics row label for whether Chief's engine report is current.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Report"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Bericht"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Rapport"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Informe"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "التقرير"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "レポート"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "보고서"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "报告"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "報告"}}
+      }
+    },
+    "Last failed turn": {
+      "comment": "ChiefSettingsView.swift: Diagnostics row label for the last failed turn's error.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Last failed turn"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Letzter fehlgeschlagener Durchgang"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Dernier tour échoué"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Último turno fallido"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "آخر دور فاشل"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最後に失敗したターン"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "마지막으로 실패한 차례"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "上次失败的轮次"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "上次失敗的輪次"}}
+      }
+    },
+    "Save": {
+      "comment": "ChiefSettingsView.swift: button that saves the edited Chief setting.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Save"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Sichern"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Enregistrer"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Guardar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "حفظ"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "保存"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "저장"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "存储"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "儲存"}}
+      }
+    },
     "mobile.chief.aiConsent.agree": {
       "extractionState": "manual",
       "localizations": {
@@ -4149,6 +4764,246 @@
         "ko": {"stringUnit": {"state": "translated", "value": "변경 사항은 Mac과 모든 기기에 적용됩니다."}},
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "更改将应用于你的 Mac 和所有设备。"}},
         "zh-Hant": {"stringUnit": {"state": "translated", "value": "變更將套用至你的 Mac 和所有裝置。"}}
+      }
+    },
+    "mobile.chief.cloudMachines.renameConfirm": {
+      "comment": "CloudMachinesScreen.swift: \"Rename\" (keyed so its symbol does not collide with \"Rename…\").",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Umbenennen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renommer"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renombrar"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعادة تسمية"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名称変更"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이름 변경"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新命名"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新命名"
+          }
+        }
+      }
+    },
+    "mobile.chief.cloudMachines.snapshotConfirm": {
+      "comment": "CloudMachinesScreen.swift: \"Take Snapshot\" (keyed so its symbol does not collide with \"Take Snapshot…\").",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take Snapshot"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snapshot erstellen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prendre un instantané"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crear instantánea"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "التقاط لقطة"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スナップショットを作成"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스냅샷 찍기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建快照"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立快照"
+          }
+        }
+      }
+    },
+    "mobile.chief.cloudMachines.deleteConfirm": {
+      "comment": "CloudMachinesScreen.swift: \"Delete Machine\" (keyed so its symbol does not collide with \"Delete Machine…\").",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Machine"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maschine löschen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer la machine"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminar máquina"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حذف الجهاز"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マシンを削除"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "머신 삭제"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除机器"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除機器"
+          }
+        }
+      }
+    },
+    "mobile.chief.cloudMachines.archiveConfirm": {
+      "comment": "CloudMachinesScreen.swift: \"Archive and Delete\" (keyed so its symbol does not collide with \"Archive and Delete…\").",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive and Delete"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archivieren und löschen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archiver et supprimer"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archivar y eliminar"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أرشفة وحذف"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アーカイブして削除"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보관 후 삭제"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归档并删除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "封存並刪除"
+          }
+        }
       }
     }
   },

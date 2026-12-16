@@ -599,7 +599,7 @@ public struct AgentChatScreen: View {
                     .disabled(!AgentChatSurface.hasAgentEdits(store))
                 AgentParityMenuItems(store: store, surface: surface)
                 Button(String(localized: "Session Info", bundle: .module), systemImage: "info.circle") { surface.parityRoute = .sessionInfo }
-                Button(String(localized: "Copy…", bundle: .module), systemImage: "doc.on.doc") { surface.showCopyChoices = true }
+                Button(String(localized: "mobile.agentChat.menu.copyChoices", defaultValue: "Copy…", bundle: .module), systemImage: "doc.on.doc") { surface.showCopyChoices = true }
                 Button(String(localized: "Find in Chat…", bundle: .module), systemImage: "magnifyingglass") { surface.openFind() }
                     .disabled(store.turns.isEmpty)
                 Button(String(localized: "Jump to Turn…", bundle: .module), systemImage: "arrow.up.arrow.down") { surface.openTurnNavigator() }
