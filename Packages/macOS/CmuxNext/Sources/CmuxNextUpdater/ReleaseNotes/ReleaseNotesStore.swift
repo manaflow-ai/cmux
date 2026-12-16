@@ -290,3 +290,42 @@ nonisolated public struct ReleaseNotesIndexEntry: Codable, Equatable, Sendable {
         self.head = head
     }
 }
+
+/// In-memory cache of loaded update-span release notes, owned by ``UpdaterService`` so newly opened
+/// windows hydrate the sidebar's Updated card synchronously instead of flashing loading dots.
+@MainActor
+public final class UpdateSpanNotesCache {
+    nonisolated public struct Key: Hashable, Sendable {
+        public let notesBase: URL
+        public let cache: URL
+        public let publicKey: String
+        public let span: String
+
+        public init(store: ReleaseNotesStore, span: String) {
+            self.notesBase = store.notesBase
+            self.cache = store.cache
+            self.publicKey = store.publicKey
+            self.span = span
+        }
+    }
+
+    nonisolated public struct Entry: Sendable {
+        public let notes: [ReleaseNotes]
+        public let loadedAt: ContinuousClock.Instant
+
+        public init(notes: [ReleaseNotes], loadedAt: ContinuousClock.Instant = .now) {
+            self.notes = notes
+            self.loadedAt = loadedAt
+        }
+    }
+
+    private var entries: [Key: Entry] = [:]
+
+    public init() {}
+
+    public func entry(for key: Key) -> Entry? { entries[key] }
+
+    public func store(_ notes: [ReleaseNotes], for key: Key, at now: ContinuousClock.Instant = .now) {
+        entries[key] = Entry(notes: notes, loadedAt: now)
+    }
+}

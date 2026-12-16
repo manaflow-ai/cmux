@@ -4,6 +4,8 @@ import CmuxNextDesign
 @testable import CmuxNextSidebar
 @testable import CmuxNextUpdatedCard
 @testable import CmuxNextUpdater
+import CryptoKit
+import Foundation
 import Testing
 
 /// The sidebar's "Updated to Nightly" card is a native AppKit view (Leo 2026-12-08: "swift on the updated to in the
@@ -129,5 +131,98 @@ struct UpdatedCardNativeTests {
         #expect(unread.area == nil, "nothing the page would lead with: Maintenance and fixes, as the page says")
         #expect(UpdatedCardText.cardVersion("1.0.0-nightly.3845050428001") == "nightly 3845050")
         #expect(UpdatedCardText.cardVersion("1.2.3") == "1.2.3")
+    }
+
+    private actor FetchCounter {
+        private(set) var count = 0
+        func record() { count += 1 }
+    }
+
+    private nonisolated struct SignedFetcher: AppcastFetching {
+        let payloads: [String: Data]
+        let counter: FetchCounter
+
+        func fetch(_ url: URL) async throws -> Data {
+            await counter.record()
+            guard let data = payloads[url.lastPathComponent] else { throw URLError(.fileDoesNotExist) }
+            return data
+        }
+    }
+
+    /// A newly opened window's Updated card reuses the span notes already loaded in this process
+    /// synchronously on its first frame instead of flashing `"..."` and re-fetching the index.
+    @Test func aSecondWindowHydratesSpanNotesSynchronouslyWithoutLoadingDots() async throws {
+        let sharedCache = UpdateSpanNotesCache()
+
+        let key = Curve25519.Signing.PrivateKey()
+        let publicKey = key.publicKey.rawRepresentation.base64EncodedString()
+        func sign(_ data: Data) throws -> Data {
+            Data(try key.signature(for: data).base64EncodedString().utf8)
+        }
+
+        let cacheDir = FileManager.default.temporaryDirectory.appending(path: "cmux-span-cache-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let changelog = UpdateHighlights.Changelog(from: "1.0.0-nightly.100", to: "1.0.0-nightly.200")
+        let note = ReleaseNotes(version: 1, build: "200", shortVersion: "1.0.0-nightly.200", date: "2026-12-16",
+                                highlights: [], changes: ["Fix sidebar shift"],
+                                summary: [ReleaseNotes.SummaryLine(group: "fixed", title: "Fix sidebar shift")])
+        let indexJSON = try JSONEncoder().encode(["builds": [ReleaseNotesIndexEntry(build: "200", shortVersion: "1.0.0-nightly.200", date: "2026-12-16", highlights: 0)]])
+        let noteJSON = try JSONEncoder().encode(note)
+        let counter = FetchCounter()
+        let fetcher = SignedFetcher(payloads: [
+            "index.json": indexJSON,
+            "index.json.sig": try sign(indexJSON),
+            "200.json": noteJSON,
+            "200.json.sig": try sign(noteJSON),
+        ], counter: counter)
+        let store = try #require(ReleaseNotesStore(feedURL: "http://127.0.0.1/appcast.xml", cache: cacheDir, publicKey: publicKey, fetcher: fetcher))
+
+        let first = UpdateSpanNotes(cache: sharedCache)
+        await withCheckedContinuation { continuation in
+            first.load(changelog, from: store) { continuation.resume() }
+        }
+        #expect(first.loaded)
+        #expect(first.notes.count == 1)
+        let fetchesAfterFirst = await counter.count
+        #expect(fetchesAfterFirst > 0)
+
+        // Second window: hydrates synchronously from in-memory cache with zero extra fetches.
+        let second = UpdateSpanNotes(cache: sharedCache)
+        second.load(changelog, from: store) {}
+        #expect(second.loaded, "a second window must hydrate synchronously instead of flashing loading dots")
+        #expect(second.notes == first.notes)
+        #expect(await counter.count == fetchesAfterFirst)
+
+        // Empty span ("Maintenance and fixes") is also cached synchronously across windows.
+        let emptyCacheDir = FileManager.default.temporaryDirectory.appending(path: "cmux-span-empty-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: emptyCacheDir) }
+        let emptyIndexJSON = try JSONEncoder().encode(["builds": [ReleaseNotesIndexEntry]()])
+        let emptyCounter = FetchCounter()
+        let emptyFetcher = SignedFetcher(payloads: [
+            "index.json": emptyIndexJSON,
+            "index.json.sig": try sign(emptyIndexJSON),
+        ], counter: emptyCounter)
+        let emptyStore = try #require(ReleaseNotesStore(feedURL: "http://127.0.0.1/empty/appcast.xml", cache: emptyCacheDir, publicKey: publicKey, fetcher: emptyFetcher))
+
+        let firstEmpty = UpdateSpanNotes(cache: sharedCache)
+        await withCheckedContinuation { continuation in
+            firstEmpty.load(changelog, from: emptyStore) { continuation.resume() }
+        }
+        #expect(firstEmpty.loaded)
+        #expect(firstEmpty.notes.isEmpty)
+        let emptyFetches = await emptyCounter.count
+
+        let secondEmpty = UpdateSpanNotes(cache: sharedCache)
+        secondEmpty.load(changelog, from: emptyStore) {}
+        #expect(secondEmpty.loaded, "an empty span must hydrate synchronously to Maintenance and fixes without flashing loading dots")
+        #expect(secondEmpty.notes.isEmpty)
+        #expect(await emptyCounter.count == emptyFetches)
+
+        // Missing store marks loaded synchronously rather than showing loading dots for 1.5s.
+        let noStore = UpdateSpanNotes(cache: sharedCache)
+        noStore.load(changelog, from: nil) {}
+        #expect(noStore.loaded)
+        #expect(noStore.notes.isEmpty)
     }
 }
