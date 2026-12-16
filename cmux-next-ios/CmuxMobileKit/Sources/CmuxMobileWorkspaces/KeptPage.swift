@@ -272,4 +272,55 @@ public struct KeptPageParallax: ViewModifier {
         content.offset(x: direction == .rightToLeft ? -x : x)
     }
 }
+
+/// Hides a navigation stack's whole UIKit tree from accessibility (VoiceOver, and XCUITest's hit
+/// points) while `hidden`: placed in the stack's root page, it marks the stack's navigation
+/// controller's view. SwiftUI's `accessibilityHidden` on a `NavigationStack` does not reach the
+/// UIKit views the stack hosts: the list under a kept page and a kept page off screen stayed in
+/// the tree, and the list's bar, under the page's strip, took the strip's chips' hit points
+/// (ChatOpenStillUITests: "no tab chip t-claude").
+public struct StackAccessibilityHidden: UIViewControllerRepresentable {
+    let hidden: Bool
+
+    public init(_ hidden: Bool) { self.hidden = hidden }
+
+    public func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    public func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.hidden = hidden
+        controller.apply()
+    }
+
+    public final class Controller: UIViewController {
+        var hidden = false
+
+        override public func loadView() {
+            let view = UIView()
+            view.isUserInteractionEnabled = false
+            view.isAccessibilityElement = false
+            self.view = view
+        }
+
+        override public func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            apply()
+        }
+
+        override public func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            apply()
+        }
+
+        override public func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            apply()
+        }
+
+        func apply() {
+            // The probe lives in the stack's root page: the stack goes with it, so nothing is unmarked.
+            guard let stack = navigationController?.view else { return }
+            if stack.accessibilityElementsHidden != hidden { stack.accessibilityElementsHidden = hidden }
+        }
+    }
+}
 #endif

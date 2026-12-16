@@ -3,6 +3,7 @@ import XCTest
 /// A workspace page is kept built over the Workspaces list instead of pushed (`KeptPageControl`):
 /// shown again it only slides in. What a push gave it must still work:
 ///
+/// 0. The list under the page is out of reach, and the page's strip takes a tap.
 /// 1. Back goes to the list, its bar and tab bar back, the page off screen and out of VoiceOver's
 ///    reach.
 /// 2. The row opens the same page again, where it was left (its composer's draft still in it).
@@ -27,6 +28,11 @@ final class WorkspaceKeptPageUITests: XCTestCase {
         XCTAssertTrue(page.waitForExistence(timeout: 40), "the workspace opened")
         let field = app.descendants(matching: .any)["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 30), "its chat's composer is up")
+        // The list under the page is out of reach (VoiceOver, hit points), its UIKit views too: its bar,
+        // under the page's strip, took the strip's chips' hit points (ChatOpenStillUITests).
+        XCTAssertFalse(app.buttons["workspace.row.ws-cmux"].exists, "the list's rows under the page")
+        let chip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5) && chip.isHittable, "the strip's chip takes a tap\n\(app.debugDescription)")
 
         // A draft the kept page must still hold when it shows again.
         field.tap()
@@ -49,6 +55,7 @@ final class WorkspaceKeptPageUITests: XCTestCase {
         row.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 3), "the row shows the page again")
         XCTAssertFalse(list.exists, "over the list")
+        XCTAssertFalse(row.exists, "the list's rows are out of reach again")
         let again = app.descendants(matching: .any)["chat.composer.field"].firstMatch
         XCTAssertTrue(again.waitForExistence(timeout: 3))
         XCTAssertTrue(((again.value as? String) ?? "").contains("kept"), "its draft is still in its composer: \(String(describing: again.value))")
