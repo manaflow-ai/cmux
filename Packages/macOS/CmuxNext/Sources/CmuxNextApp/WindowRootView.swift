@@ -21,7 +21,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     private var mainPaneObservation: OwnedTask?
     let cornerFlush = CornerFlushChrome(frame: .zero)
     let sidebar: SidebarContainerView
-    var contentAreaMotionRoots = NSHashTable<LayoutRootView>.weakObjects()
+    let contentMotion = ContentAreaMotion()
     var sidebarSide: SidebarSide = .left { didSet { if sidebarSide != oldValue { applySidebarSide() } } }
     var sidePins: [SidebarSide: [NSLayoutConstraint]] = [:]
     private var placementObservation: OwnedTask?

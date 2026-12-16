@@ -58,6 +58,38 @@ class GlaedaLabelRatchet(unittest.TestCase):
         missing = sorted(BASELINE - live.live_set())
         self.assertEqual(missing, [], f"{GUARD} {missing}: a runs-on label with no live runner behind it")
 
+    def test_no_glaeda_label_in_workflow_dispatch_choices(self):
+        import yaml
+        workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+        hits = []
+        for wf in sorted(workflows.glob("*.y*ml")):
+            doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
+            on_block = doc.get("on") or doc.get(True) or {}
+            if not isinstance(on_block, dict):
+                continue
+            dispatch = on_block.get("workflow_dispatch")
+            if not isinstance(dispatch, dict):
+                continue
+            for inp_name, spec in (dispatch.get("inputs") or {}).items():
+                if not isinstance(spec, dict):
+                    continue
+                for opt in spec.get("options") or []:
+                    if isinstance(opt, str) and opt.startswith(PREFIX):
+                        hits.append(f"{wf.name} input {inp_name}: {opt!r}")
+        self.assertEqual(hits, [], f"{GUARD} workflow_dispatch choice names retired glaeda-* label(s): {hits}")
+
+    def test_no_glaeda_side_or_nightly_prefix_routing_in_workflows(self):
+        workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+        hits = []
+        for wf in sorted(workflows.glob("*.y*ml")):
+            for idx, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), 1):
+                stripped = line.lstrip()
+                if stripped.startswith("#"):
+                    continue
+                if "startsWith(" in line and ("'glaeda-side-'" in line or "'glaeda-nightly-'" in line):
+                    hits.append(f"{wf.name}:{idx}")
+        self.assertEqual(hits, [], f"{GUARD} workflow expression still routes on retired glaeda-side-/glaeda-nightly- prefix: {hits}")
+
     def test_the_ratchet_catches_a_new_name_and_a_moved_job(self):
         base = frozenset({"glaeda-old"})
         found = {"glaeda-old": {"a.yml j runs-on"}, "glaeda-new": {"b.yml k runs-on"}, "cmux-mac": {"c.yml m runs-on"}}
