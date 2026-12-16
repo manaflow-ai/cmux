@@ -60,7 +60,7 @@ struct ChoiceListPaletteOptionTests {
         #expect(Self.strings(developerTools.value) == ["media", "downloads"])
         let bookmarks = try #require(options.first { $0.title == "Bookmarks" })
         #expect(!bookmarks.isCurrent)
-        #expect(Self.strings(bookmarks.value) == ["media", "devTools", "favorites", "downloads"])
+        #expect(Self.strings(bookmarks.value) == ["media", "favorites", "downloads", "devTools"])
     }
 
     @Test func thePinnedTabBarButtonsToggleAndKeepTheirOrder() throws {
