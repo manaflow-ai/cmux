@@ -18,8 +18,20 @@ public struct SetupFlow: View {
     /// `intro` (the screenshot strip) opens setup whenever setup has anything else to
     /// ask; the last planned page ends it with the finale, then Home.
     /// `permissions` (T14 prototype) only with `devswitch.onboarding.permissions` on.
+    /// `linux`: Linux on this iPhone, right before Connect your Mac, only with
+    /// `devswitch.onboarding.ondeviceLinux` on (the host draws it, `LinuxPage`).
     public enum Step: String, Hashable, Sendable, CaseIterable {
-        case intro, team, pairMac, notifications, plan, createTeam, permissions
+        case intro, team, pairMac, notifications, plan, createTeam, permissions, linux
+    }
+
+    /// Linux on this iPhone, drawn by the host (CmuxMobileShell owns the workspace and the machine):
+    /// a real cmux workspace on a Linux running on the phone, before a Mac is connected.
+    public struct LinuxPage {
+        let view: @MainActor (_ next: @escaping () -> Void) -> AnyView
+
+        public init(view: @escaping @MainActor (_ next: @escaping () -> Void) -> AnyView) {
+            self.view = view
+        }
     }
 
     /// The billing page, drawn by the host (CmuxMobileShell owns billing): planned only for
@@ -60,6 +72,7 @@ public struct SetupFlow: View {
     /// focused Mac may be one that hasn't answered).
     let useAllowedMac: () -> Void
     let planPage: PlanPage?
+    let linuxPage: LinuxPage?
     @State private var path: [Step]
     /// `steps` as of the latest update. A page's `next` can run on a copy of
     /// this view from before the plan was fixed (the fleet's push probe: plan
@@ -84,9 +97,11 @@ public struct SetupFlow: View {
         askAgain: @escaping (String) -> Void = { _ in },
         useAllowedMac: @escaping () -> Void = {},
         planPage: PlanPage? = nil,
+        linuxPage: LinuxPage? = nil,
         finish: @escaping () -> Void
     ) {
         self.planPage = planPage
+        self.linuxPage = linuxPage
         self.steps = steps
         self.auth = auth
         self.store = store
@@ -134,7 +149,12 @@ public struct SetupFlow: View {
             // Here, in the stack's root page: the stack's own pages each avoid the keyboard.
             .ignoresSafeArea(steps.first == .intro ? .keyboard : [], edges: .bottom)
             .navigationDestination(for: Step.self) { step in
-                framed(step).safeAreaInset(edge: .bottom, spacing: 0) { accountFooter(on: step.rawValue) }
+                if step == .linux {
+                    // The terminal's composer is the page's bottom edge.
+                    framed(step)
+                } else {
+                    framed(step).safeAreaInset(edge: .bottom, spacing: 0) { accountFooter(on: step.rawValue) }
+                }
             }
         }
         .tint(theme.colors.label.color)
@@ -218,7 +238,16 @@ public struct SetupFlow: View {
 
     /// A page with setup's progress in the navigation bar's middle.
     /// One view tree whatever the plan says: the plan can change under a page that is up.
-    private func framed(_ step: Step) -> some View {
+    @ViewBuilder private func framed(_ step: Step) -> some View {
+        if step == .linux {
+            // The workspace's own bar (its tab strip) is the page's: no progress over it.
+            page(step)
+        } else {
+            progressFramed(step)
+        }
+    }
+
+    private func progressFramed(_ step: Step) -> some View {
         page(step)
             .toolbar {
                 ToolbarItem(placement: .principal) {
@@ -233,7 +262,7 @@ public struct SetupFlow: View {
     /// Where `step` stands among the planned pages the progress bar counts (Create your team
     /// counts as the space choice it was pushed from). Nil for a page the plan does not count.
     nonisolated static func progress(of step: Step, in steps: [Step]) -> (index: Int, count: Int)? {
-        let counted = steps.filter { $0 != .createTeam }
+        let counted = steps.filter { $0 != .createTeam && $0 != .linux }
         let shown = step == .createTeam ? .team : step
         guard let index = counted.firstIndex(of: shown) else { return nil }
         return (index, counted.count)
@@ -264,6 +293,8 @@ public struct SetupFlow: View {
             )) { _ in advance(from: .permissions) }
         case .plan:
             if let planPage { planPage.view { advance(from: .plan) } } else { Color.clear.onAppear { advance(from: .plan) } }
+        case .linux:
+            if let linuxPage { linuxPage.view { advance(from: .linux) } } else { Color.clear.onAppear { advance(from: .linux) } }
         }
     }
 
@@ -296,7 +327,7 @@ public struct SetupFlow: View {
     }
 
     /// Setup's pages in the order they can appear.
-    public nonisolated static let order: [Step] = [.intro, .team, .createTeam, .pairMac, .permissions, .notifications, .plan]
+    public nonisolated static let order: [Step] = [.intro, .team, .createTeam, .linux, .pairMac, .permissions, .notifications, .plan]
 
     /// Setup's plan for an account: the space choice when it has no team or
     /// several, Connect your Mac until a Mac in the space has allowed this
@@ -308,12 +339,16 @@ public struct SetupFlow: View {
     /// permissions page's variant (`devswitch.onboarding.permissions`, nil when
     /// off): after Connect your Mac, in place of the notifications page when the
     /// variant asks for notifications itself; never on its own either, so a
-    /// returning account still sees no setup.
+    /// returning account still sees no setup. `linux`: Linux on this iPhone right before Connect your Mac
+    /// (`devswitch.onboarding.ondeviceLinux`), only when Connect your Mac is planned.
     public nonisolated static func plan(teamCount: Int, macReady: Bool, asksNotifications: Bool, sellsPlans: Bool = false,
-                                        permissions: PermissionsOnboardingVariant? = nil) -> [Step] {
+                                        permissions: PermissionsOnboardingVariant? = nil, linux: Bool = false) -> [Step] {
         var core: [Step] = []
         if teamCount != 1 { core.append(.team) }
-        if !macReady { core.append(.pairMac) }
+        if !macReady {
+            if linux { core.append(.linux) }
+            core.append(.pairMac)
+        }
         if asksNotifications { core.append(.notifications) }
         guard !core.isEmpty else { return [] }
         if let permissions {
@@ -326,8 +361,8 @@ public struct SetupFlow: View {
     /// DEBUG captures of one page (`-cmux-mobile-setup-step NAME`): every page in setup's order, so Back walks
     /// them all. The plans page only for a build that sells plans, the permissions page only with its switch on
     /// (or when the capture asks for it by name), as in a real plan.
-    public nonisolated static func captureSteps(sellsPlans: Bool, permissions: Bool) -> [Step] {
-        order.filter { $0 != .createTeam && ($0 != .plan || sellsPlans) && ($0 != .permissions || permissions) }
+    public nonisolated static func captureSteps(sellsPlans: Bool, permissions: Bool, linux: Bool = false) -> [Step] {
+        order.filter { $0 != .createTeam && ($0 != .plan || sellsPlans) && ($0 != .permissions || permissions) && ($0 != .linux || linux) }
     }
 
     /// The stack that shows `step` with the planned pages before it under it
@@ -706,7 +741,6 @@ private struct PairMacStep: View {
     /// The ride and bloom are playing.
     @State private var riding = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(DevSwitch.ondeviceLinux.key) private var ondeviceLinuxSwitch = DevSwitch.ondeviceLinux.defaultValue
 
     var body: some View {
         // Read here, so the page follows each Mac's answer (live state is observable).
@@ -723,10 +757,6 @@ private struct PairMacStep: View {
             // One button for both states (D6): see `PairMacCallToAction`. Its
             // label and style change in place; nothing is inserted or removed,
             // so a press in flight when a Mac allows the phone still fires.
-            // Linux on this iPhone (DevSwitch `onboarding.ondeviceLinux`): try cmux before a Mac answers.
-            if !ready, OnDeviceLinuxLauncher.offers(ondeviceLinuxSwitch) {
-                OnDeviceLinuxOfferButton { OnDeviceLinuxLauncher.shared.open() }
-            }
             let cta = PairMacCallToAction(macReady: ready)
             Button { perform(cta.action) } label: {
                 Text(LocalizedStringKey(cta.title))

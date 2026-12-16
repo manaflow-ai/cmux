@@ -8,6 +8,8 @@ import CmuxMobileWorkspaces
 import Foundation
 import SwiftUI
 
+private let theme = CmuxMobileTheme.standard
+
 /// Linux on this iPhone (the `onboarding.ondeviceLinux` experiment), shown the way a Mac's workspace is: the
 /// app's own workspace page, with a terminal tab on the guest's console and an agent chat whose commands run
 /// in the guest. It has a store of its own (one device, "This iPhone", one workspace), so nothing of it mixes
@@ -91,25 +93,83 @@ final class OnDeviceLinuxSpace {
     }
 }
 
-/// The full-screen page: the workspace, and a Done that leaves it (the machine keeps running).
+/// The Linux workspace (terminal and Agent tabs) as the account signed in now; boots the machine when it
+/// shows. A navigation destination: setup's Linux page pushes it, Settings' entry wraps it in a stack.
+struct OnDeviceLinuxWorkspace: View {
+    let auth: CmuxMobileAuthModel
+    let accountStore: AppStore
+    private let space = OnDeviceLinuxSpace.shared
+
+    var body: some View {
+        WorkspaceScreen(store: space.store, workspaceID: OnDeviceLinuxSpace.workspaceID, terminal: space.terminal)
+            .environment(space.store)
+            .onAppear {
+                space.configure(auth: auth, teams: accountStore.teams.map(\.id).filter { !$0.isEmpty })
+                // Opening the page again retries a failed boot.
+                if case .failed = LinuxMachine.shared.phase { LinuxMachine.shared.restart() } else { LinuxMachine.shared.start() }
+            }
+            .accessibilityIdentifier("ondevice-linux.screen")
+    }
+}
+
+/// Setup's page before Connect your Mac (`SetupFlow.Step.linux`): the workspace as the page, under a
+/// short header that says what it is and moves on to Connect your Mac.
+struct OnboardingLinuxPage: View {
+    let auth: CmuxMobileAuthModel
+    let accountStore: AppStore
+    let next: () -> Void
+
+    var body: some View {
+        OnDeviceLinuxWorkspace(auth: auth, accountStore: accountStore)
+            .safeAreaInset(edge: .top, spacing: 0) { header }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Linux on this iPhone")
+                    .font(theme.type.rowTitle.weight(.semibold))
+                    .foregroundStyle(theme.colors.label)
+                Text("Try the terminal and the agent. With your Mac, cmux works like this.")
+                    .font(theme.type.meta)
+                    .foregroundStyle(theme.colors.label2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button(action: next) {
+                Text("Connect Mac")
+                    .font(theme.type.meta.weight(.semibold))
+                    .foregroundStyle(theme.colors.neutralOnAccent)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(theme.colors.neutralAccent.color, in: Capsule())
+            }
+            .accessibilityIdentifier("setup.linux.next")
+        }
+        .padding(.horizontal, theme.metrics.sideMargin)
+        .padding(.vertical, 10)
+        .background(theme.colors.bg.color)
+        .accessibilityIdentifier("setup.linux.header")
+    }
+}
+
+/// Settings > Developer > Switches' entry: the workspace full screen, with Done.
 struct OnDeviceLinuxScreen: View {
     let auth: CmuxMobileAuthModel
     let accountStore: AppStore
     @Environment(\.dismiss) private var dismiss
-    private let space = OnDeviceLinuxSpace.shared
 
     var body: some View {
         NavigationStack {
-            WorkspaceScreen(store: space.store, workspaceID: OnDeviceLinuxSpace.workspaceID, terminal: space.terminal)
+            OnDeviceLinuxWorkspace(auth: auth, accountStore: accountStore)
                 .navigationBarOwned(.visible)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Done") { dismiss() }
+                            .accessibilityIdentifier("ondevice-linux.done")
+                    }
+                }
         }
-        .environment(space.store)
-        .onAppear {
-            space.configure(auth: auth, teams: accountStore.teams.map(\.id).filter { !$0.isEmpty })
-            // Opening the page again retries a failed boot.
-            if case .failed = LinuxMachine.shared.phase { LinuxMachine.shared.restart() } else { LinuxMachine.shared.start() }
-        }
-        .accessibilityIdentifier("ondevice-linux.screen")
     }
 }
 #endif

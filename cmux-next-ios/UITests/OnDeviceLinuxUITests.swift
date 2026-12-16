@@ -1,10 +1,11 @@
 import UIKit
 import XCTest
 
-/// Linux on this iPhone (DevSwitch `onboarding.ondeviceLinux`): the workspace page opens over the app with a
-/// terminal tab on the guest's console. Linux boots in it (v86 in WebKit), a command typed in the composer
-/// runs in it, and the agent tab opens as a chat. Runs on the DEBUG mock account (the agent's model is
-/// then out of reach, which is its error state); each state is captured in light and dark.
+/// Linux on this iPhone (DevSwitch `onboarding.ondeviceLinux`): setup's page right before Connect your Mac is a
+/// real cmux workspace with a terminal tab on the guest's console. Linux boots in it (v86 in WebKit), a command
+/// typed in the composer runs in it, the agent tab is a chat, and the page moves on to Connect your Mac. Runs on
+/// the DEBUG mock account (the agent's model is then out of reach, which is its error state); each state is
+/// captured in light and dark.
 final class OnDeviceLinuxUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -39,6 +40,11 @@ final class OnDeviceLinuxUITests: XCTestCase {
                           "\(look): the command ran in the guest (screen: \(screen(app)))")
             XCTAssertTrue(screen(app).contains("Linux 6.8"), "\(look): uname names the guest's kernel")
             capture("command", look)
+            // The page's header moves on to Connect your Mac, setup's next page.
+            app.buttons["setup.linux.next"].tap()
+            XCTAssertTrue(app.buttons["setup.pair-mac.cta"].waitForExistence(timeout: 15),
+                          "\(look): Connect your Mac follows\n\(app.debugDescription)")
+            capture("connect-mac", look)
         }
     }
 
@@ -133,6 +139,8 @@ final class OnDeviceLinuxUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["ondevice-linux.screen"].waitForExistence(timeout: 30),
                       "Linux opens over Settings\n\(app.debugDescription)")
         XCTAssertTrue(waitForScreen(app, containing: "Linux on this iPhone", timeout: 180), "it boots (screen: \(screen(app)))")
+        app.buttons["ondevice-linux.done"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "Done goes back to Settings")
     }
 
     /// Taps a tab's chip where it shows (a narrow strip clips chips, and its New Tab button overlaps one).
@@ -189,10 +197,11 @@ final class OnDeviceLinuxUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
-                                "-cmuxMobile.setupComplete", "YES",
+                                // A first run, on setup's Linux page (the page before Connect your Mac).
+                                "-cmuxMobile.setupComplete", "NO", "-cmux-mobile-setup-step", "linux",
                                 "-cmuxMobile.settings.appearance", look,
                                 "-devswitch.onboarding.ondeviceLinux", "on",
-                                "-cmux-mobile-ondevice-linux-open", "-cmux-mobile-terminal-text-probe"] + extra
+                                "-cmux-mobile-terminal-text-probe"] + extra
         app.launch()
         return app
     }
