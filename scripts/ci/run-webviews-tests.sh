@@ -580,7 +580,7 @@ warm_transforms() {
 # no CSS minify): the shipped CSS lowers light-dark() and reorders rules, and the scans' baselines were
 # read from the dev server's. A build that fails or runs out of time leaves the dev servers, as before.
 # A later call (the serial phase, the retries) reuses the folder.
-gallery_stage_files='accentGlassInvariants|controlContrast|galleryControlSurfaces'
+gallery_stage_files='accentGlassInvariants|controlContrast|galleryControlSurfaces|galleryStageServer'
 gallery_stages() {
   local build="$results/gallery-build"
   if [ ! -e "$results/gallery-tried" ]; then

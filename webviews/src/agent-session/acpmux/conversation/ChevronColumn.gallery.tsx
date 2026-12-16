@@ -6,6 +6,8 @@ import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
 import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { ToolGroupRow } from "./ToolGroupRow";
 import { ToolRun } from "./ToolRun";
+import { ToolRow } from "./ToolRow";
+import { LOGIN_SCREENSHOT_PNG } from "../../../gallery/fixtures/toolImages";
 import { ThoughtRow } from "./ThoughtRow";
 import { CommandRow } from "./CommandRow";
 import { SessionStartNote } from "./SessionStartNote";
@@ -73,6 +75,22 @@ function ChevronColumnGallery() {
             }}
           />
         </Row>
+        <Row label="running">
+          <ToolRow
+            item={tool("Inspect page", "fetch", "in_progress", {
+              id: "chevron-running",
+              output: "Loading page",
+            })}
+          />
+        </Row>
+        <Row label="preview">
+          <ToolRow
+            item={tool("Capture page", "fetch", "completed", {
+              id: "chevron-preview",
+              images: [`data:image/png;base64,${LOGIN_SCREENSHOT_PNG}`],
+            })}
+          />
+        </Row>
         <Row label="group">
           <ToolGroupRow kind="commands" items={commandItems} disclosureKey="group" folded />
         </Row>
@@ -103,34 +121,69 @@ function ChevronColumnGallery() {
   );
 }
 
-const checkInlineCaret: Play = async (ctx) => {
-  const rows = [...ctx.document.querySelectorAll<HTMLElement>("[data-chevron-column] .chevron-column-gallery__row")];
-  await ctx.waitFor(() =>
-    rows.every((row) => row.querySelector(".cv-tool__chevron, .cv-agentmsg__toggle .cv-tool__chevron")),
-  );
-  for (const row of rows) {
-    const caret = row.querySelector<HTMLElement>(".cv-tool__chevron");
-    if (!caret) throw new Error(`Missing disclosure caret in ${row.dataset.label}`);
-    const label = row.querySelector<HTMLElement>(
-      ".cv-tool__text, .cv-command__text, .cv-thought__label, .cv-agentmsg__preview",
+const checkChevronColumns: Play = async (ctx) => {
+  const root = ctx.document.querySelector<HTMLElement>("[data-chevron-column]");
+  if (!root) throw new Error("Missing chevron column gallery");
+  await ctx.waitFor(() => root.querySelectorAll(".cv-tool__chevron").length > 0);
+  const chevrons = [...root.querySelectorAll<HTMLElement>(".cv-tool__chevron")];
+  const topLevelToolChevrons = chevrons.filter((caret) => {
+    const tool = caret.parentElement;
+    const container = tool?.parentElement;
+    const tools = container?.matches(".cv-tools")
+      ? container
+      : container?.matches(".cv-tool-with-visual")
+        ? container.parentElement
+        : null;
+    return (
+      caret.matches(".cv-tool__chevron") &&
+      tool?.matches(".cv-tool[data-tool-id]") === true &&
+      tools?.matches(".cv-tools") === true &&
+      tools.parentElement?.matches(".acpmux-row") === true
     );
-    if (!label) throw new Error(`Missing disclosure label in ${row.dataset.label}`);
-    const button = caret.closest<HTMLElement>("button");
+  });
+  if (!topLevelToolChevrons.length) throw new Error("Missing top-level tool disclosure caret");
+
+  for (const caret of topLevelToolChevrons) {
+    const row = caret.closest<HTMLElement>(".chevron-column-gallery__row");
+    const tool = caret.parentElement;
+    if (!row || !tool) throw new Error("Top-level tool caret is outside a gallery row");
+    const caretBox = caret.getBoundingClientRect();
+    const rowBox = row.getBoundingClientRect();
+    if (rowBox.right - caretBox.right < -0.5 || rowBox.right - caretBox.right > 1.5)
+      throw new Error(`${row.dataset.label} tool caret is not at the row edge`);
+    const meta = tool.querySelector<HTMLElement>(
+      ":scope > .cv-command__meta, :scope > .cv-tool__meta, :scope > .cv-tool__trail",
+    );
+    const thumbnail = row.querySelector(".cv-tool-visual");
+    if (thumbnail && meta && thumbnail.getBoundingClientRect().left < meta.getBoundingClientRect().right - 0.5)
+      throw new Error("Tool preview overlaps metadata");
+    const trailing = thumbnail ?? meta;
+    if (trailing) {
+      const gap = caretBox.left - trailing.getBoundingClientRect().right;
+      const token = Number.parseFloat(
+        ctx.document.defaultView?.getComputedStyle(caret).getPropertyValue("--cv-disclosure-gap") ?? "",
+      );
+      if (!Number.isFinite(token)) throw new Error(`Missing disclosure gap token in ${row.dataset.label}`);
+      if (gap < -0.5 || gap > token + 0.5)
+        throw new Error(`${row.dataset.label} trailing gap ${gap}px; expected <= ${token}px`);
+    }
+  }
+
+  for (const caret of chevrons.filter((each) => !topLevelToolChevrons.includes(each))) {
+    const row = caret.closest<HTMLElement>(".chevron-column-gallery__row");
+    const owner = caret.closest<HTMLElement>(".cv-tool, .cv-agentmsg__line");
+    const label =
+      owner?.querySelector<HTMLElement>(
+        ":scope > .cv-tool__text, :scope > .cv-command__text, :scope > .cv-thought__label, :scope > .cv-agentmsg__preview",
+      ) ?? row?.querySelector<HTMLElement>(".cv-agentmsg__preview");
+    if (!row || !label) throw new Error("Missing inline disclosure label");
     const token = Number.parseFloat(
-      ctx.document.defaultView?.getComputedStyle(button ?? caret).getPropertyValue("--cv-disclosure-gap") ?? "",
+      ctx.document.defaultView?.getComputedStyle(caret).getPropertyValue("--cv-disclosure-gap") ?? "",
     );
     if (!Number.isFinite(token)) throw new Error(`Missing disclosure gap token in ${row.dataset.label}`);
     const gap = caret.getBoundingClientRect().left - label.getBoundingClientRect().right;
     if (gap < -0.5 || gap > token + 0.5)
-      throw new Error(`${row.dataset.label} caret gap ${gap}px; expected <= ${token}px`);
-    const meta = row.querySelector<HTMLElement>(".cv-command__meta, .cv-tool__meta");
-    if (meta) {
-      const buttonBox = (button ?? row).getBoundingClientRect();
-      const caretBox = caret.getBoundingClientRect();
-      const metaBox = meta.getBoundingClientRect();
-      if (metaBox.left < caretBox.right - 0.5) throw new Error(`${row.dataset.label} status overlaps its caret`);
-      if (metaBox.right < buttonBox.right - 1) throw new Error(`${row.dataset.label} status is not trailing`);
-    }
+      throw new Error(`${row.dataset.label} inline caret gap ${gap}px; expected <= ${token}px`);
   }
 };
 
@@ -150,13 +203,13 @@ export default componentEntry<Record<string, never>>({
   variants: {
     light: {
       props: {},
-      note: "Light: every collapsible transcript row keeps its disclosure caret inline after the label.",
-      play: checkInlineCaret,
+      note: "Light: tool-call disclosure carets trail the row, while message carets stay after their labels.",
+      play: checkChevronColumns,
     },
     dark: {
       props: {},
-      note: "Dark: every collapsible transcript row keeps its disclosure caret inline after the label.",
-      play: checkInlineCaret,
+      note: "Dark: tool-call disclosure carets trail the row, while message carets stay after their labels.",
+      play: checkChevronColumns,
     },
   },
 });

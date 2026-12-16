@@ -4603,7 +4603,7 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
 .acpmux-row .cv-rotor:not(.is-open):dir(rtl) {
   transform: scaleX(-1);
 }
-/* A row's chevron right after its words, never at the line's end: one glyph size, its ink
+/* Message and chip controls keep their chevron right after their words: one glyph size, its ink
    --cv-chevron-gap after the last visible word (the row's flex gap and the glyph's own inset taken
    back). A cut label keeps it after the ellipsis: the chevron is the label's sibling and never
    shrinks, the label does. test/transcript-chevron-after-label.test.ts. */
@@ -4617,6 +4617,20 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
   height: var(--cv-chevron-glyph);
   justify-content: flex-start;
   margin-inline-start: calc(var(--cv-chevron-gap) - var(--grid-gap) - var(--cv-chevron-ink));
+}
+/* A top-level tool call keeps its disclosure at the trailing edge, after status and duration
+   metadata. Nested step rows stay inline with their labels, and message rows keep the chip grammar
+   above. A visual preview wrapper is part of the same top-level row boundary. */
+.acpmux-row > .cv-tools > .cv-tool[data-tool-id] > .cv-tool__chevron,
+.acpmux-row > .cv-tools > .cv-tool-with-visual > .cv-tool[data-tool-id] > .cv-tool__chevron {
+  order: 6;
+  justify-content: flex-end;
+  margin-inline-start: calc(var(--cv-disclosure-gap) - var(--cv-tool-gap));
+}
+/* Until a foreground call has elapsed time, the label takes the space the metadata would take. */
+.acpmux-row > .cv-tools > .cv-tool[data-tool-id] > .cv-tool__text:has(+ .cv-tool__chevron),
+.acpmux-row > .cv-tools > .cv-tool-with-visual > .cv-tool[data-tool-id] > .cv-tool__text:has(+ .cv-tool__chevron) {
+  margin-inline-end: auto;
 }
 /* A message line (SentMessageLine.tsx, AgentMessageRow.tsx; the whole line still toggles): the
    sentence takes its words' width, the chevron follows it,
@@ -4636,6 +4650,9 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
 .acpmux-row .cv-sent > .cv-sent__actions,
 .acpmux-row .cv-agentmsg__line > .cv-agentmsg__sentence > :is(.cv-sent-actions, .cv-received__hover) {
   order: 4;
+}
+.acpmux-row .cv-tool > :is(.cv-command__meta, .cv-tool__meta, .cv-tool__trail) ~ :is(.cv-command__meta, .cv-tool__meta, .cv-tool__trail) {
+  margin-inline-start: 0;
 }
 .acpmux-row .cv-tool > .cv-tool__trail {
   order: 5;

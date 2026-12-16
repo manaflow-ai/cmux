@@ -1,8 +1,8 @@
-// The one disclosure chevron every transcript row draws right after its label's words: "Worked for
-// 12s ›", "Working for 40s ›", a thought, a tool group ("Ran 2 commands ›"), a single call, a run of
-// messages. One glyph size and one gap after the words on every row (conversation.css
-// `.cv-disclosure-chevron`, --cv-chevron-gap), never parked at the line's far edge (Leo, 2026-11-25:
-// "chevron spacing bad"). test/transcript-chevron-after-label.test.ts measures the shipped rows.
+// Message, thought and inner tool rows draw their disclosure chevron after the visible label words.
+// A top-level tool row instead places the same glyph at the row edge, after its status and duration
+// metadata. Both use the shared disclosure gap and glyph tokens in conversation.css; the browser
+// geometry tests measure the two row grammars separately. This carries Leo's 2026-11-25 decision:
+// "chevron spacing bad".
 import { ChevronRight } from "./icons";
 
 export function DisclosureChevron({
