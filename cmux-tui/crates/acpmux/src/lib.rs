@@ -77,6 +77,7 @@ pub mod agent_login;
 pub mod agent_sandbox;
 pub mod agent_text;
 pub mod agent_tools;
+pub mod antigravity_transcript;
 pub mod artifact_store;
 mod artifacts_fs;
 pub mod artifacts_sync;
@@ -273,6 +274,9 @@ pub mod install_share;
 /// Bounded journal reads reduced once into timestamped replay states.
 pub mod journal_replay;
 pub(crate) mod kept_credential;
+/// A test run's own keyring for kept credentials (`tests/support/daemon_env.rs`).
+#[doc(hidden)]
+pub use kept_credential::{TEST_KEYRING_ENV, forget_test_keyring};
 pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;

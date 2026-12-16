@@ -3030,6 +3030,151 @@ public func FfiConverterTypeLinkObserver_lower(_ value: LinkObserver) -> UInt64 
 
 
 /**
+ * A `list-personal` reply followed by its change sets.
+ */
+public protocol PersonalRowsFollowerProtocol: AnyObject, Sendable {
+    
+    /**
+     * Takes one `personal-changed` event line.
+     */
+    func apply(event: Data)  -> PersonalRowsStep
+    
+    /**
+     * The `personal_revision` of the reply held.
+     */
+    func revision()  -> UInt64
+    
+}
+/**
+ * A `list-personal` reply followed by its change sets.
+ */
+open class PersonalRowsFollower: PersonalRowsFollowerProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_personalrowsfollower(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_personalrowsfollower(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Takes one `personal-changed` event line.
+     */
+open func apply(event: Data) -> PersonalRowsStep  {
+    return try!  FfiConverterTypePersonalRowsStep_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_personalrowsfollower_apply(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(event),$0
+    )
+})
+}
+    
+    /**
+     * The `personal_revision` of the reply held.
+     */
+open func revision() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_personalrowsfollower_revision(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePersonalRowsFollower: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = PersonalRowsFollower
+
+    public static func lift(_ handle: UInt64) throws -> PersonalRowsFollower {
+        return PersonalRowsFollower(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: PersonalRowsFollower) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PersonalRowsFollower {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: PersonalRowsFollower, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePersonalRowsFollower_lift(_ handle: UInt64) throws -> PersonalRowsFollower {
+    return try FfiConverterTypePersonalRowsFollower.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePersonalRowsFollower_lower(_ value: PersonalRowsFollower) -> UInt64 {
+    return FfiConverterTypePersonalRowsFollower.lower(value)
+}
+
+
+
+
+
+
+/**
  * The notes of one link's tunnel, in order.
  */
 public protocol RepairNotesProtocol: AnyObject, Sendable {
@@ -8902,6 +9047,95 @@ public func FfiConverterTypeOutboxRow_lower(_ value: OutboxRow) -> RustBuffer {
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * What a `personal-changed` event did to the reply held.
+ */
+
+public enum PersonalRowsStep: Equatable, Hashable {
+    
+    /**
+     * The change set is in: `reply` is the reply now, as `list-personal` would answer it.
+     */
+    case applied(reply: Data
+    )
+    /**
+     * Nothing changed: the event is at or below the revision held.
+     */
+    case held
+    /**
+     * The reply held may not be the Mac's: read `list-personal` again and make a new follower.
+     */
+    case reread
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PersonalRowsStep: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePersonalRowsStep: FfiConverterRustBuffer {
+    typealias SwiftType = PersonalRowsStep
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PersonalRowsStep {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .applied(reply: try FfiConverterData.read(from: &buf)
+        )
+        
+        case 2: return .held
+        
+        case 3: return .reread
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PersonalRowsStep, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .applied(reply):
+            writeInt(&buf, Int32(1))
+            FfiConverterData.write(reply, into: &buf)
+            
+        
+        case .held:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .reread:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePersonalRowsStep_lift(_ buf: RustBuffer) throws -> PersonalRowsStep {
+    return try FfiConverterTypePersonalRowsStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePersonalRowsStep_lower(_ value: PersonalRowsStep) -> RustBuffer {
+    return FfiConverterTypePersonalRowsStep.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * Whether a failure can pass by itself.
  */
 
@@ -9864,6 +10098,30 @@ fileprivate struct FfiConverterOptionTypeLinkObserver: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeLinkObserver.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypePersonalRowsFollower: FfiConverterRustBuffer {
+    typealias SwiftType = PersonalRowsFollower?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePersonalRowsFollower.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePersonalRowsFollower.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -10961,6 +11219,17 @@ public func linkOpenSide(url: String) -> LinkOpenSide  {
 })
 }
 /**
+ * The follower of `reply` (a whole `list-personal` reply), or nil when its rows are not ones a
+ * change set applies to: the phone then reads the reply again after each change, as before.
+ */
+public func personalRowsFollower(reply: Data) -> PersonalRowsFollower?  {
+    return try!  FfiConverterOptionTypePersonalRowsFollower.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_personal_rows_follower(
+        FfiConverterData.lower(reply),$0
+    )
+})
+}
+/**
  * The wait before resending a message whose attempt failed while the link
  * looked up (its reply was lost): 2, 4, 8, 16 s, then every 30 s.
  */
@@ -11149,6 +11418,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_link_open_side() != 2441) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_personal_rows_follower() != 15501) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_retry_delay_ms() != 29554) {
@@ -11371,6 +11643,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chieforder_overdue() != 50555) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_personalrowsfollower_apply() != 51575) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_personalrowsfollower_revision() != 19935) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_repairnotes_next() != 33909) {

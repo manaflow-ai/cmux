@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_rc_cut_own_commit.py"
+lane = "linux-guard"

@@ -613,15 +613,15 @@ extension SidebarListViewComponents {
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
         guard widthChanged else { return }
-        // Only the realized rows have views: visit those, never every row (a live resize runs this each frame).
         withRowGeometry {
             for (key, view) in rowViews {
                 guard let row = displayed.row(for: key) else { continue }
                 let target = frame(for: row)
                 listWork.laidOut()
                 view.targetSize = target.size
-                view.frame = target
+                view.setSidebarFrame(target, in: self)
             }
+            resizeGroupRowsAndLines()
         }
         decorations.frame = bounds
         // The stuck header (set home above) takes the new width at its stuck place.
