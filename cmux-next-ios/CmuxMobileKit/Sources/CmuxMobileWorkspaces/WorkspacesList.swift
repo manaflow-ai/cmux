@@ -387,11 +387,11 @@ public struct WorkspacesList: View {
         if let mac = scopedMac { return Self.scopedSubtitle(mac, name: displayName(mac), now: SurfaceMinuteClock.workspaces.now) }
         // Rows are the last known only while none of their Macs is live (a live Mac's rows are current).
         if case .content(refreshFailed: true) = launchState, let inbox, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
-            return store.isOffline ? "Offline · last known" : "Couldn't refresh · last known"
+            return store.isOffline ? ListText.offlineLastKnown : ListText.refreshFailedLastKnown
         }
         let waiting = inbox?.needsYouCount ?? 0
-        if waiting > 0 { return waiting == 1 ? "1 needs you" : "\(waiting) need you" }
-        if macs.count > 1 { return "\(macs.filter(\.isOnline).count) of \(macs.count) Macs online" }
+        if waiting > 0 { return ListText.needYou(waiting) }
+        if macs.count > 1 { return ListText.macsOnline(macs.filter(\.isOnline).count, of: macs.count) }
         return ""
     }
 
@@ -878,17 +878,17 @@ public struct WorkspacesList: View {
         if inbox.asleepNote == .overRows, pages.skip == 0 { add("asleep", [("asleep", .asleep(allOfflineNote(inbox, overRows: true)))]) }
         if !inbox.needsYou.isEmpty {
             let titled = pages.header(inbox.needsYou.count)
-            add("needs", (titled ? [("title.needs", .title("Needs You"))] : []) + rows(inbox.needsYou))
+            add("needs", (titled ? [("title.needs", .title(ListText.needsYouTitle))] : []) + rows(inbox.needsYou))
         }
         if !inbox.pinned.isEmpty {
             let titled = pages.header(inbox.pinned.count)
-            add("pinned", (titled ? [("title.pinned", .title("Pinned"))] : []) + rows(inbox.pinned))
+            add("pinned", (titled ? [("title.pinned", .title(ListText.pinnedTitle))] : []) + rows(inbox.pinned))
         }
         if !inbox.recent.isEmpty {
             var entries: [(String, WorkspacesListItem)] = []
             if pages.header(inbox.recent.count), !inbox.needsYou.isEmpty || !inbox.pinned.isEmpty || !inbox.folds.isEmpty {
                 // The Mac's sidebar order when the phone knows it, else newest first.
-                entries.append(("title.recent", .title(inbox.isMacOrder ? MobileNavigationText.workspaces : "Recent")))
+                entries.append(("title.recent", .title(inbox.isMacOrder ? MobileNavigationText.workspaces : ListText.recentTitle)))
             }
             var sections = WorkspaceListGrouping.arrange(inbox.recentSections, by: input.grouping)
             if inbox.isMacOrder {
@@ -2354,8 +2354,8 @@ struct StatusLine: View {
     private var tab: WorkspaceTab? { workspace.agentTab(for: status) }
     private var agentName: String? { tab?.agentName }
     private var task: String? { tab?.task }
-    private var waiting: String { tab?.waitingPhrase ?? "Needs you" }
-    private var working: String { agentName.map { "\($0) is working" } ?? "Working" }
+    private var waiting: String { tab?.waitingPhrase ?? ListText.needsYou }
+    private var working: String { agentName.map(ListText.agentWorking) ?? ListText.working }
 
     private func emphasis(_ word: String) -> Text {
         Text(word).foregroundStyle(theme.colors.label).fontWeight(.semibold)
@@ -2384,10 +2384,10 @@ struct StatusLine: View {
     static func words(_ workspace: Workspace, status: WorkspaceStatus, macName: String?) -> [String] {
         let tab = workspace.agentTab(for: status)
         switch status {
-        case .needsYou: return [tab?.waitingPhrase ?? "Needs you", tab?.task].compactMap(\.self)
-        case .working: return [tab.map { "\($0.agentName) is working" } ?? "Working", tab?.task].compactMap(\.self)
+        case .needsYou: return [tab?.waitingPhrase ?? ListText.needsYou, tab?.task].compactMap(\.self)
+        case .working: return [tab.map { ListText.agentWorking($0.agentName) } ?? ListText.working, tab?.task].compactMap(\.self)
         case .done: return [done, tab.map { "\($0.agentName)" }, tab?.task].compactMap(\.self)
-        case .creating: return ["Creating"]
+        case .creating: return [ListText.creating]
         case .idle:
             let idle = String(localized: "mobile.workspaces.idle", defaultValue: "idle", bundle: .module)
             return [idle, place(workspace, macName: macName)].filter { !$0.isEmpty }
