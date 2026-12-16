@@ -7,6 +7,7 @@
 // sent with (Leo, 2026-11-01: "oh i guess mp4 couldnt get sent"): a file that fails fails the
 // prompt's row, with the host's words.
 import type { ComposerAttachment } from "../attachments";
+import { translate } from "../i18n";
 
 /// What a stand-in became: its chip (the link to the file, under the stand-in's id), or why not.
 export type BehindSendResult = { chip: ComposerAttachment } | { error: string };
@@ -19,15 +20,22 @@ export function sendBehind(id: string, result: Promise<BehindSendResult>): void 
   waiting.set(id, result);
 }
 
-/// Whether `chip` is a stand-in still on its way (its file not yet a chip).
-export function isBehindSend(chip: Pick<ComposerAttachment, "id">): boolean {
-  return waiting.has(chip.id);
+/// A pending or failed file must pass through attachment settlement before it can go.
+export function isBehindSend(
+  chip: Pick<ComposerAttachment, "id"> & Partial<Pick<ComposerAttachment, "attachmentError" | "kind" | "path">>,
+): boolean {
+  return chip.attachmentError !== undefined || waiting.has(chip.id) || (chip.kind === "link" && !chip.path);
 }
 
 /// What stand-in `id` became, once it did; taken once. A chip that is no stand-in is itself.
 export async function settleBehindSend(chip: ComposerAttachment): Promise<BehindSendResult> {
+  if (chip.attachmentError !== undefined) return { error: chip.attachmentError };
   const result = waiting.get(chip.id);
-  if (!result) return { chip };
+  if (!result) {
+    // A restored draft may have only the stand-in's name. It still needs a real path.
+    if (chip.kind === "link" && !chip.path) return { error: translate("upload.notCompleted") };
+    return { chip };
+  }
   try {
     const settled = await result;
     // Its place in the prompt's text stays the stand-in's.

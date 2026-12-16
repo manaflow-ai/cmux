@@ -6,6 +6,7 @@
 // the order they were sent, each once acpmux took the one before. A refused one comes back to the
 // composer with every prompt behind it, so nothing is lost and nothing goes out of order.
 import type { ComposerAttachment } from "./attachments";
+import { isBehindSend, settleAllBehindSend } from "./composer/sendBehind";
 import { attachedImages, queuedInlineParts, sentRowContent } from "./direct";
 import type { SendGesture } from "./heldPrompt";
 import { carryInline, inlinePlainText, inlinePrompt } from "./inlinePrompt";
@@ -62,6 +63,8 @@ type Go = (
 
 export class StartingSends {
   private items: Item[] = [];
+  private restoring = false;
+  private unsaved: StartingSend[] = [];
   /// Rows a refusal gave back to the composer.
   private returned = new Set<string>();
   private tail: Promise<void> = Promise.resolve();
@@ -76,6 +79,11 @@ export class StartingSends {
     private readonly giveBack: (text: string, attachments: ComposerAttachment[], error?: unknown) => void,
     /// Where the pane is now: each prompt added keeps where it was sent.
     private readonly place: () => StartingPlace,
+    private readonly recovery?: {
+      started: () => { sessionId: string; visit: number } | undefined;
+      alreadyReturned: (error: unknown) => boolean;
+      saveDrafts: (rows: readonly StartingSend[]) => Promise<unknown>;
+    },
   ) {}
 
   /** The prompts waiting or going, oldest first. */
@@ -92,7 +100,7 @@ export class StartingSends {
   }
   /** Some prompt has not been taken yet: a prompt sent now waits behind it. */
   get busy(): boolean {
-    return this.items.length > 0;
+    return this.restoring || this.unsaved.length > 0 || this.items.length > 0;
   }
   /** Whether `id` names one of these rows rather than a prompt in acpmux's queue. */
   owns(id: string): boolean {
@@ -191,6 +199,36 @@ export class StartingSends {
     return true;
   }
 
+  /** Draft storage was unavailable. Return the batch once, only in its own chat. */
+  restoreHere() {
+    if (!this.unsaved.length) return;
+    const here = startingIn(this.unsaved, this.place(), this.recovery?.started());
+    this.unsaved = this.unsaved.filter((row) => !here.includes(row));
+    for (const row of [...here].reverse()) this.giveBack(row.text, row.attachments);
+  }
+
+  private async saveAway(rows: readonly StartingSend[]) {
+    // Save each destination separately. A failed read in one chat must neither
+    // duplicate the others nor reject the queue tail and block every later send.
+    const groups = new Map<string | undefined, StartingSend[]>();
+    for (const row of rows) {
+      const chat = row.sentIn.chat;
+      const group = groups.get(chat) ?? [];
+      group.push(row);
+      groups.set(chat, group);
+    }
+    await Promise.all(
+      [...groups.values()].map(async (group) => {
+        try {
+          await this.recovery?.saveDrafts(group);
+        } catch {
+          this.unsaved.push(...group);
+          this.restoreHere();
+        }
+      }),
+    );
+  }
+
   private async run(item: Item, go: Go) {
     // Removed, or given back with a refused prompt before it.
     if (!this.items.includes(item)) return;
@@ -202,12 +240,41 @@ export class StartingSends {
       };
       await go(item.text, item.attachments, item.gesture, steered, item.id);
     } catch (error) {
-      // This prompt and every one behind it come back; the composer puts each before what it
-      // holds, so the last goes back first and they read in the order they were sent.
-      const back = this.items.splice(this.items.indexOf(item));
+      // Remove the refused batch from the queue, but keep the page alive until the
+      // completed files and words are back in a composer or saved together.
+      const index = this.items.indexOf(item);
+      const back = this.rows.slice(index);
+      this.items.splice(index);
       for (const each of back) this.returned.add(each.id);
+      this.restoring = true;
       this.emit();
-      for (const each of back.reverse()) this.giveBack(each.text, each.attachments, each === item ? error : undefined);
+      try {
+        if (this.recovery?.alreadyReturned(error)) back.shift();
+        const firstStart = this.recovery?.started();
+        for (const each of back) {
+          if (!each.attachments.some(isBehindSend)) continue;
+          const settled = await settleAllBehindSend(each.attachments);
+          const ready = new Map(settled.attachments.map((chip) => [chip.id, chip]));
+          each.attachments = each.attachments.map(
+            (chip) => ready.get(chip.id) ?? { ...chip, attachmentError: settled.error },
+          );
+        }
+        // The person may have moved while a later prompt was still attaching.
+        // Match a new chat to the session it acquired, even if another start followed.
+        const started = this.recovery?.started();
+        for (const each of back) {
+          if (each.sentIn.chat) continue;
+          const owner = firstStart?.visit === each.sentIn.visit ? firstStart : started;
+          if (owner?.visit === each.sentIn.visit) each.sentIn = { ...each.sentIn, chat: owner.sessionId };
+        }
+        const here = this.recovery ? startingIn(back, this.place(), started) : back;
+        // Composer restore prepends. Draft storage takes the whole batch oldest first.
+        for (const each of [...here].reverse())
+          this.giveBack(each.text, each.attachments, each.id === item.id ? error : undefined);
+        if (here.length !== back.length) await this.saveAway(back.filter((each) => !here.includes(each)));
+      } finally {
+        this.restoring = false;
+      }
       return;
     }
     this.items.splice(this.items.indexOf(item), 1);

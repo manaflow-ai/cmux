@@ -12,11 +12,14 @@ export function readOnlyHarness(family: unknown): boolean {
 /** Serializes a no-project recovery and invalidates stale completions when the pane changes. */
 export class FolderContinuation {
   private generation = 0;
-  private pending = false;
+  private pending?: { generation: number; session: Promise<string | undefined> };
   invalidate(): void {
     this.generation += 1;
   }
-  async run(actions: {
+  pendingSession(): Promise<string | undefined> | undefined {
+    return this.pending?.generation === this.generation ? this.pending.session : undefined;
+  }
+  run(actions: {
     start(): Promise<string | undefined>;
     current(): boolean;
     copyText(sessionId: string): void;
@@ -24,11 +27,10 @@ export class FolderContinuation {
     clearFolder(): void;
     /// Ends a session this run started but no longer owns, so none runs with no tab.
     discard?(sessionId: string): void;
-  }): Promise<void> {
-    if (this.pending) return;
-    this.pending = true;
+  }): Promise<string | undefined> {
+    if (this.pending) return Promise.resolve(undefined);
     const generation = this.generation;
-    try {
+    const session = (async () => {
       const sessionId = await actions.start();
       if (!sessionId) return;
       if (generation !== this.generation || !actions.current()) {
@@ -37,10 +39,12 @@ export class FolderContinuation {
       }
       // Copy only. The source draft, attachments, and pending reads remain owned by their chat.
       actions.copyText(sessionId);
-      if ((await actions.select(sessionId)) && generation === this.generation && actions.current())
+      if ((await actions.select(sessionId)) && generation === this.generation && actions.current()) {
         actions.clearFolder();
-    } finally {
-      this.pending = false;
-    }
+        return sessionId;
+      }
+    })().finally(() => (this.pending = undefined));
+    this.pending = { generation, session };
+    return session;
   }
 }

@@ -1969,6 +1969,7 @@ export function paneSnapshotEffect({
         let unhold: (() => void) | undefined;
         const movedOn = heldStartStop(client);
         const started = client.startedSession;
+        const paneStart = !started && client.pendingPaneStart?.() ? client.ensureSession() : undefined;
         // The agent this send starts, read before another chat can be selected.
         const startHarness = client.shownSession()?.harness ?? client.startHarness;
         // A chat already open answers now: no await stands between the click and the prompt's row,
@@ -1976,8 +1977,8 @@ export function paneSnapshotEffect({
         // React's render of the click (the composer clearing, ~50 ms) run before the row was drawn.
         const sessionId =
           started ??
-          (await untilHostAnswers(() => client.ensureSession(), {
-            stop: () => movedOn() || !ownsSession(),
+          (await untilHostAnswers(() => paneStart ?? client.ensureSession(), {
+            stop: () => paneStart !== undefined || movedOn() || !ownsSession(),
             waiting: () => {
               unhold ??= sendsHeldForHost.hold();
             },
@@ -3278,6 +3279,7 @@ export function paneSnapshotEffect({
         return withSendPromptAgain(target, rowId, readSendAgain(), translate);
       });
       // The harness switch runs on this client; one waiting on a connection runs now.
+      client.pendingPaneStart = () => folderContinuation.pendingSession() ?? harnessSwitch.pendingShownStart();
       switchPort = {
         turnRunning: () => client.turnRunning(),
         shown: () => client.shownSession(),

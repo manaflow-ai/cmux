@@ -7906,14 +7906,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (subagentComposer.current) subagentComposer.current.quoteReply(markdown);
     else quoteIntoComposer(composerHandle, heldQuotes, markdown);
   }, []);
+  /// Puts held prompts back where they were typed (set below).
+  const giveBackTrustHeld = useRef(
+    async (
+      _entries: readonly TrustHeldPrompt[],
+      _behind?: boolean,
+      _closing?: boolean | "elsewhere",
+      _until?: number,
+    ): Promise<ComposerAttachment[]> => [],
+  );
   const [startingSends] = useState(
     () =>
       new StartingSends(
         setStartingRows,
         (text, attachments, error) => {
-          // A prompt kept as its own failed row or in the transcript stays there; one a harness switch
-          // handed back is already in the composer.
-          if (keptInChat(error) || (error as { handedBack?: unknown } | null)?.handedBack === true) return;
           noteStartRefused(error);
           if (composerHandle.current) composerHandle.current.restore(text, attachments);
           else heldBack.current = [...(heldBack.current ?? []), { text, attachments }];
@@ -7922,8 +7928,31 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           chat: sessionIdRef.current || undefined,
           visit: directClient.current?.selectionToken ?? 0,
         }),
+        {
+          started: () => directClient.current?.startedChat,
+          // A failed row or a prompt already handed back by a harness switch stays there.
+          alreadyReturned: (error) =>
+            keptInChat(error) || (error as { handedBack?: unknown } | null)?.handedBack === true,
+          saveDrafts: (rows) =>
+            giveBackTrustHeld.current(
+              rows.map(({ id, text, attachments, sentIn, at }) => ({
+                id,
+                text,
+                attachments,
+                chat: sentIn.chat,
+                cwd: undefined,
+                ticket: Promise.resolve(undefined),
+                at,
+              })),
+              false,
+              "elsewhere",
+            ),
+        },
       ),
   );
+  useEffect(() => {
+    startingSends.restoreHere();
+  }, [startingSends, snapshot.sessionId]);
   // Leo 2026-10-21 (P0): a pending folder trust question never blocks sending or steering. A prompt
   // sent while trust holds prompts (question open, or Not now) waits in the pane and goes, in order,
   // after Trust (trustHeld.ts). acpmux lets a chat whose agent already runs take prompts while the
@@ -7954,15 +7983,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // can still name the original checkout.
   const worktreeSetupFolder = freshChat && !snapshot.sessionId ? (projectDraft ?? trustHeldCwd) : trustHeldCwd;
   const worktreeSetupHere = useWorktreeSetupStart(worktreeSetupFolder) !== undefined;
-  /// Puts held prompts back where they were typed (set below).
-  const giveBackTrustHeld = useRef(
-    async (
-      _entries: readonly TrustHeldPrompt[],
-      _behind?: boolean,
-      _closing?: boolean,
-      _until?: number,
-    ): Promise<ComposerAttachment[]> => [],
-  );
   const trustHeld = useTrustHeldPrompts({
     chat: snapshot.sessionId,
     cwd: trustHeldCwd,
@@ -8129,6 +8149,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// every one when the page quits. A new chat's with no composer showing go into the host's draft of
   /// that tab (`chat.unsentDraft`), and their chips are answered (for the wake state). `behind`: after
   /// what the composer or draft holds. `closing`: the page goes (tab closed), its composer with it.
+  /// "elsewhere" saves a different visit directly, even when another new chat is showing.
   giveBackTrustHeld.current = async (
     entries,
     behind = false,
@@ -8141,7 +8162,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (!entries.length) return [];
     const composer = closing ? undefined : composerHandle.current;
     // The chips the shown chat's composer keeps, which its kept chips are now (keptAttachments.ts).
-    const shownChips = closing ? (composerHandle.current?.wakeState().attachments ?? []) : undefined;
+    const shownChips = closing === true ? (composerHandle.current?.wakeState().attachments ?? []) : undefined;
     const where = whereHeldGoes(entries, snapshot.sessionId, Boolean(composer));
     const writes: Promise<unknown>[] = [];
     // `restore` puts what comes back first: the last goes in first so they read in order;
@@ -8158,7 +8179,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     }
     // The next composer gets them only while the new chat shows, joining its typed text the host keeps.
     // With another chat shown they stay in the host's draft of the new chat's tab (`newChatDraft`).
-    const shownHere = snapshot.sessionId === undefined ? where.later : [];
+    const shownHere = closing !== "elsewhere" && snapshot.sessionId === undefined ? where.later : [];
     if (shownHere.length) {
       heldBack.current = [
         ...(heldBack.current ?? []),
@@ -8206,9 +8227,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         if (chips.length) {
           // A closing page writes the shown chat's at once: it may be gone before a read answers.
           const kept = shownChips && chat === snapshot.sessionId ? shownChips : await keptAttachments.read(chat);
-          await keptAttachments
-            .write(chat, [...chips, ...kept.filter((chip) => !chips.some((back) => back.id === chip.id))])
-            .catch(() => undefined);
+          const write = keptAttachments.write(chat, [
+            ...chips,
+            ...kept.filter((chip) => !chips.some((back) => back.id === chip.id)),
+          ]);
+          // A starting send can keep the whole batch in memory until its chat returns.
+          // Never write its words alone after the attachment store refused the chips.
+          if (closing === "elsewhere") await write;
+          else await write.catch(() => undefined);
         }
         writePersistedDraft(chat, (behind ? [draft, ...text] : [...text, draft]).filter(Boolean).join("\n\n"));
       }),

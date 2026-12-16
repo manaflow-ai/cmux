@@ -40,6 +40,8 @@ export type ComposerAttachment = {
   pageCount?: number;
   /** A shell mode command's chip (shell/shellRuns.ts): text is the run's output, filled when the prompt goes. */
   shellRun?: string;
+  /** A failed file stays unsendable across reloads until removed or replaced in Edit. */
+  attachmentError?: string;
   /** A link's local file or folder (Attach files or folders): the agent reads it there. */
   path?: string;
   /** A file the host saved for the agent because the composer could not attach it; its chip says it goes as a path. */

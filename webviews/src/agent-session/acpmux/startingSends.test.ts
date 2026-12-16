@@ -2,6 +2,7 @@
 // order once the chat takes the one before (startingSends.ts).
 import { expect, test } from "bun:test";
 import { inlineToken, type ComposerAttachment } from "./attachments";
+import { sendBehind, type BehindSendResult } from "./composer/sendBehind";
 import { LIVE_THINKING, turnView } from "./conversation/turns";
 import { inlinePrompt } from "./inlinePrompt";
 import { emptySnapshot } from "./snapshotCache";
@@ -89,6 +90,30 @@ test("a refused prompt comes back with every prompt behind it, in the order they
   h.sends.add("again", [], h.go);
   await h.settle();
   expect(h.sent).toEqual(["first", "again"]);
+});
+
+test("a refused start gives back the actual file that was still attaching at Send", async () => {
+  const file = Promise.withResolvers<BehindSendResult>();
+  const refused = Promise.withResolvers<ComposerAttachment[]>();
+  const standIn: ComposerAttachment = {
+    id: "later-file",
+    kind: "link",
+    name: "notes.txt",
+    mimeType: "text/plain",
+    size: 12,
+  };
+  const chip = { ...standIn, path: "/tmp/notes.txt" };
+  sendBehind(standIn.id, file.promise);
+  const sends = new StartingSends(
+    () => undefined,
+    (_text, attachments) => refused.resolve(attachments),
+    () => ({ visit: 1 }),
+  );
+  const start = gate();
+  sends.add("read the attachment", [standIn], () => start.promise);
+  start.refuse(new Error("start refused"));
+  file.resolve({ chip });
+  expect(await refused.promise).toEqual([chip]);
 });
 
 test("a waiting prompt can be removed or edited until it goes, never once it went", async () => {

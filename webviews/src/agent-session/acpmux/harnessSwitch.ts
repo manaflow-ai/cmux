@@ -381,6 +381,12 @@ export class HarnessSwitch {
   };
   readonly view = (): SwitchView => this.current;
 
+  /// The session a visible switch is opening, after attach and its queued picks.
+  pendingShownStart(): Promise<string | undefined> | undefined {
+    const intent = this.intent;
+    if (intent?.shown && intent.running && intent.phase !== "failed") return intent.done.promise;
+  }
+
   /// Drops a live model or config pick once nothing is left to draw: the session reports the picked
   /// value, or the agent answered and the session reports a value other than the one the pick left
   /// (changed elsewhere: another window, CLI, peer, restart), or the pane shows another chat. A pick
