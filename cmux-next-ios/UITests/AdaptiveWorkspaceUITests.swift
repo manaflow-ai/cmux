@@ -79,6 +79,8 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
                 ready(toggle)
                 ready(teams)
                 let window = app.windows.firstMatch.frame
+                let shot = XCUIScreen.main.screenshot().image.size
+                print("ROTATION-DIAG asked=\(orientation.rawValue) device=\(device.orientation.rawValue) window=\(window) appFrame=\(app.frame) screenshot=\(shot) os=\(UIDevice.current.systemVersion)")
                 XCTAssertEqual(window.width > window.height, orientation.isLandscape)
                 XCTAssertTrue(workspace.exists)
                 capture(orientation.isLandscape ? "landscape" : "portrait")
