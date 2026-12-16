@@ -2963,12 +2963,7 @@ async fn dispatch_method(
             Ok(serde_json::from_str(&crate::schema::SCHEMA.inflate()).unwrap_or(Value::Null))
         }
         // Read-only and the same for every origin, like `_acpmux/schema`.
-        method::API_LIST => Ok(crate::api::list()),
-        method::API_DESCRIBE => crate::api::describe(&params),
-        method::API_LLMS => Ok(crate::api::llms()),
-        // `_acpmux/protocol` remains as the old discovery name for one
-        // compatibility window, with the versioned list as its answer.
-        method::MUX_PROTOCOL => Ok(crate::api::list()),
+        method::MUX_PROTOCOL => Ok(crate::protocol::served().clone()),
         // A pure function of the ids asked, the same for every origin (`requests/signature.rs`).
         method::SESSION_SIGNATURE => signature::handle(params),
         // Read on request from the OS, nothing kept (`requests/session_resources.rs`).

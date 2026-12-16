@@ -19,6 +19,10 @@ const API_REGISTRY: &str = include_str!("../../../spec/api-registry.json");
 const SURFACE_ID: &str = "acpmux";
 const SURFACE_PROTOCOL: &str = "ACP JSON-RPC";
 
+pub const API_LIST: &str = "api.list";
+pub const API_DESCRIBE: &str = "api.describe";
+pub const API_LLMS: &str = "api.llms";
+
 fn registry_name() -> Value {
     serde_json::from_str::<Value>(API_REGISTRY)
         .ok()
@@ -91,6 +95,17 @@ pub fn list() -> Value {
             reply
         })
         .clone()
+}
+
+/// Dispatch the versioned discovery operations without adding their handlers to the
+/// monolithic request matcher.
+pub fn dispatch(name: &str, params: &Value) -> Result<Value, RpcError> {
+    match name {
+        API_LIST => Ok(list()),
+        API_DESCRIBE => describe(params),
+        API_LLMS => Ok(llms()),
+        other => Err(RpcError::method_not_found(other)),
+    }
 }
 
 fn method_with_aliases(method: &Value) -> Value {

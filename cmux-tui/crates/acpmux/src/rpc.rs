@@ -876,9 +876,6 @@ pub mod method {
     /// cheap model, sent the question; answers with its session id at once.
     pub const MUX_BTW: &str = "_acpmux/btw";
     pub const MUX_SCHEMA: &str = "_acpmux/schema";
-    pub const API_LIST: &str = "api.list";
-    pub const API_DESCRIBE: &str = "api.describe";
-    pub const API_LLMS: &str = "api.llms";
     /// The protocol IR this daemon was built with (`protocol::ir()`).
     pub const MUX_PROTOCOL: &str = "_acpmux/protocol";
     pub const MUX_EXPORT: &str = "_acpmux/export";

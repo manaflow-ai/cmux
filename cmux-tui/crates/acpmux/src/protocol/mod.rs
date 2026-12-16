@@ -668,9 +668,9 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_WEB_TOKEN_ROTATE, Request),
         untyped(method::MUX_RELOAD_CONFIG, Request),
         untyped(method::MUX_SCHEMA, Request),
-        untyped(method::API_LIST, Request),
-        untyped(method::API_DESCRIBE, Request),
-        untyped(method::API_LLMS, Request),
+        untyped(crate::api::API_LIST, Request),
+        untyped(crate::api::API_DESCRIBE, Request),
+        untyped(crate::api::API_LLMS, Request),
         // The result is this IR document (`ir()`), left open: its own
         // schema would describe itself.
         request::<ProtocolParams, Value>(method::MUX_PROTOCOL),
