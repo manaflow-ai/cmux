@@ -51,12 +51,12 @@ impl EarlyOptions {
 /// SIGKILL to a probe's process group (its agent leads one, `agent/command.rs`) when the probe
 /// is dropped before it ended its agent itself.
 #[cfg(unix)]
-pub(super) struct EndGroupOnDrop(pub(super) Option<i32>);
+pub(in crate::hub) struct EndGroupOnDrop(pub(in crate::hub) Option<i32>);
 
 #[cfg(unix)]
 impl EndGroupOnDrop {
     /// The probe ended its agent: nothing is left to signal, and the group id may be reused.
-    pub(super) fn disarm(&mut self) {
+    pub(in crate::hub) fn disarm(&mut self) {
         self.0 = None;
     }
 }
@@ -99,7 +99,119 @@ pub(super) fn apply_openrouter_route_env(
     }
 }
 
-#[cfg(test)]
+/// Returns the active added Antigravity account home (`GEMINI_HOME`) that a model probe should
+/// query when the profile itself does not pin `GEMINI_HOME`: the explicit family/global default
+/// subscription route if enabled, else the first enabled signed-in Antigravity subscription route
+/// when the native `~/.gemini` store has no OAuth token or API key on file.
+pub(super) fn active_antigravity_account_home(
+    dir: Option<&std::path::Path>,
+    state: &std::path::Path,
+    env: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    if env.get("GEMINI_HOME").is_some_and(|v| !v.is_empty()) {
+        return None;
+    }
+    let bindings = crate::routes::bindings(state);
+    if let Some(id) = bindings.families.get("antigravity").or(bindings.global.as_ref())
+        && let Ok(route) = crate::routes::find(dir, id)
+        && !route.file.disabled
+        && route.file.kind == crate::routes::RouteKind::DirectSubscription
+        && route.serves("antigravity")
+        && let Some(home) = route.file.account_home.filter(|h| !h.is_empty())
+    {
+        return Some(home);
+    }
+    let native_env = crate::login_env::effective_for(Some("antigravity"), env);
+    let has_native_key = native_env.get("GEMINI_API_KEY").is_some_and(|v| !v.trim().is_empty());
+    if has_native_key || crate::server::accounts::antigravity_login(None).signed_in {
+        return None;
+    }
+    let order = |id: &str| {
+        bindings.connection_order.iter().position(|entry| entry == id).unwrap_or(usize::MAX)
+    };
+    let mut candidates: Vec<(usize, String, String)> = crate::routes::load(dir)
+        .0
+        .into_iter()
+        .filter(|route| {
+            !route.file.disabled
+                && route.file.kind == crate::routes::RouteKind::DirectSubscription
+                && route.serves("antigravity")
+        })
+        .filter_map(|route| {
+            let home = route.file.account_home.filter(|h| !h.is_empty())?;
+            crate::server::accounts::antigravity_login(Some(std::path::Path::new(&home)))
+                .signed_in
+                .then(|| (order(&route.id), route.id, home))
+        })
+        .collect();
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    candidates.into_iter().next().map(|(_, _, home)| home)
+}
+
+/// Applies the active Antigravity account home to `env` (`GEMINI_HOME`) for fingerprinting and
+/// probe setup without creating directories.
+pub(super) fn apply_antigravity_route_env(
+    dir: Option<&std::path::Path>,
+    state: &std::path::Path,
+    env: &mut std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    let store = active_antigravity_account_home(dir, state, env)?;
+    env.insert("GEMINI_HOME".into(), store.clone());
+    Some(store)
+}
+
+/// Shapes a probe's spawn environment for an added Antigravity account home, matching
+/// `hub/spawn.rs`: private `HOME` (so `agy` never reads the person's macOS keychain instead of
+/// `--gemini-dir`) and cleared machine-wide Gemini API keys.
+pub(super) fn apply_antigravity_spawn_env(
+    store: &std::path::Path,
+    env: &mut std::collections::BTreeMap<String, String>,
+) {
+    if let Ok(private) = crate::agent_login::antigravity_home::private_home(store) {
+        env.insert("HOME".into(), private.display().to_string());
+    }
+    let (name, value) = crate::agent_login::antigravity_home::FILE_TOKENS;
+    env.insert(name.into(), value.into());
+    env.insert("GEMINI_API_KEY".into(), String::new());
+    env.insert("GOOGLE_API_KEY".into(), String::new());
+}
+
+/// Applies route-backed probe environment overrides (`openrouter` API key or added `antigravity`
+/// account home + private `HOME`) before spawning a probe child.
+pub(super) fn apply_probe_route_env(
+    family: &str,
+    dir: Option<&std::path::Path>,
+    state: &std::path::Path,
+    env: &mut std::collections::BTreeMap<String, String>,
+) {
+    match family {
+        "openrouter" => apply_openrouter_route_env(dir, state, env),
+        "antigravity" => {
+            if let Some(store) = apply_antigravity_route_env(dir, state, env) {
+                apply_antigravity_spawn_env(std::path::Path::new(&store), env);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Computes a harness's auth-file fingerprint for model probing, applying the active Antigravity
+/// account route (`GEMINI_HOME`) when `family == "antigravity"`.
+pub(super) fn probe_auth_fingerprint(
+    family: &str,
+    dir: Option<&std::path::Path>,
+    state: &std::path::Path,
+    env: &std::collections::BTreeMap<String, String>,
+) -> Option<crate::harness_health::agent_files::AuthFingerprint> {
+    if family == "antigravity" {
+        let mut scoped = env.clone();
+        apply_antigravity_route_env(dir, state, &mut scoped);
+        return crate::harness_health::agent_files::auth_fingerprint(family, &scoped);
+    }
+    crate::harness_health::agent_files::auth_fingerprint(family, env)
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -149,10 +261,65 @@ mod tests {
         std::fs::write(routes_dir.join("openrouter-models.toml"), toml).unwrap();
         let mut env = std::collections::BTreeMap::new();
         apply_openrouter_route_env(Some(&routes_dir), root.path(), &mut env);
+        let profile: crate::config::HarnessProfile = serde_json::from_value(json!({
+            "argv": ["opencode", "acp"],
+            "family": "openrouter",
+            "env": env,
+        }))
+        .unwrap();
+        let cmd =
+            crate::agent::harness_command("openrouter", &profile, root.path(), None, None).unwrap();
+        let resolved: std::collections::BTreeMap<_, _> =
+            crate::agent::command_env(&cmd).into_iter().collect();
         assert_eq!(
-            env.get("OPENROUTER_API_KEY").map(String::as_str),
+            resolved.get("OPENROUTER_API_KEY").map(String::as_str),
             Some("sk-or-v1-test"),
             "probe must inject OPENROUTER_API_KEY from the saved Models connection route"
         );
+    }
+
+    #[test]
+    fn antigravity_probe_uses_bound_account_home_and_passes_gemini_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let routes_dir = root.path().join("routes");
+        let state_dir = root.path().join("state");
+        let account_home = root.path().join("antigravity-2");
+        std::fs::create_dir_all(&routes_dir).unwrap();
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(account_home.join("antigravity-cli")).unwrap();
+        std::fs::write(
+            account_home.join("antigravity-cli/antigravity-oauth-token"),
+            r#"{"token":{"access_token":"x"},"id_token_email":"second@example.com"}"#,
+        )
+        .unwrap();
+        let toml = format!(
+            "kind = \"direct-subscription\"\nfamilies = [\"antigravity\"]\nname = \"Antigravity 2\"\naccount_home = \"{}\"\n",
+            account_home.display()
+        );
+        std::fs::write(routes_dir.join("antigravity-2.toml"), toml).unwrap();
+        crate::routes::update_bindings(&state_dir, |b| {
+            b.families.insert("antigravity".into(), "antigravity-2".into());
+        })
+        .unwrap();
+
+        let mut env = std::collections::BTreeMap::new();
+        let store = apply_antigravity_route_env(Some(&routes_dir), &state_dir, &mut env);
+        assert_eq!(store.as_deref(), Some(account_home.to_string_lossy().as_ref()));
+        assert_eq!(
+            env.get("GEMINI_HOME").map(String::as_str),
+            Some(account_home.to_string_lossy().as_ref())
+        );
+
+        let profile: crate::config::HarnessProfile = serde_json::from_value(json!({
+            "argv": ["agy", "acp"],
+            "family": "antigravity",
+            "env": env,
+        }))
+        .unwrap();
+        let cmd = crate::agent::harness_command("antigravity", &profile, root.path(), None, None)
+            .unwrap();
+        let argv: Vec<String> =
+            cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(argv, vec!["acp", "--gemini-dir", account_home.to_string_lossy().as_ref()]);
     }
 }

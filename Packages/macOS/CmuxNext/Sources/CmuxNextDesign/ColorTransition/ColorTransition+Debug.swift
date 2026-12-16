@@ -37,7 +37,7 @@ extension ColorTransition {
                 "glassOverlayOpacity": overlayOpacity, "blending": blending ? "true" : "false",
                 "seconds": String(current.seconds), "picture": material.shownPictureID]
             // A live wallpaper's run state, rate, scale, frames and GPU time (the wallpaper-cost bench).
-            .merging(material.liveView.debugState) { own, _ in own }
+            .merging(material.liveDebugState) { own, _ in own }
     }
 
     @MainActor

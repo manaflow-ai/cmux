@@ -69,7 +69,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_login_cache  # noqa: E402
 import codex_chatgpt_import  # noqa: E402
 import proof_model_stub  # noqa: E402
-from app_launch_env import launch_env  # noqa: E402
+from app_launch_env import launch_env, own_chief_args, scratch_chief_home  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
 
 parser = argparse.ArgumentParser()
@@ -172,6 +172,8 @@ ENV.pop("CODEX_AUTH_JSON", None)
 CODEX_IMPORT = None
 # A Claude chat's own fresh acpmux home (the app's and this proof's CLI calls), removed in finish() after the quit.
 CLAUDE_ACP_HOME = None
+# The launched app's own Chief home (app_launch_env.own_chief_args), removed in finish() after the quit.
+CHIEF_HOME = None
 # --model-stub: the runner's stub the app's daemon checks the made-up Claude login against; stopped in finish().
 CHECK_STUB = None
 # The cached login entries this run stored, removed in finish().
@@ -455,6 +457,8 @@ def finish(result: str) -> None:
     if CLAUDE_ACP_HOME:
         # After the quit, as the Codex import's home: the run's acpmux home leaves the runner.
         shutil.rmtree(CLAUDE_ACP_HOME, ignore_errors=True)
+    if CHIEF_HOME:
+        shutil.rmtree(CHIEF_HOME, ignore_errors=True)
     if FOLDER_PROOF_DIR:
         shutil.rmtree(FOLDER_PROOF_DIR, ignore_errors=True)
     if CONFIG_DIR:
@@ -1184,6 +1188,10 @@ launch.extend(["--env", f"CMUX_NEXT_SOCKET_PATH={SOCKET_PATH}"])
 # instance.lock); a second launch hands off to the copy already running on the Mac and exits before it binds
 # this socket, so `app identify` never reached it (kinds run 45821171663, job 139987363954). Opt out, as a test run.
 launch.extend(["--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"])
+# Never the runner account's Chief: its home and ~/.acpmux would start the account's Chief turns on a CI Mac
+# (app_launch_env.own_chief_args).
+CHIEF_HOME = scratch_chief_home()
+launch.extend(own_chief_args(CHIEF_HOME))
 # A Codex chat starts only on a Cloud-serving Codex connection ("No Cloud connection serves codex yet", runs
 # 45999014551 and 46040021553). Import the agent account's Codex login as a chatgpt-plan connection into a fresh
 # acpmux home before the launch, and run the app (and this proof's CLI calls) on that home.

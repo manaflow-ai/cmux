@@ -2029,6 +2029,12 @@ bound to loopback, so its bounds are written here.
   read. There is no authentication beyond the above: anyone on the same private network can read
   the numbers and start the bench while the monitor is on. That is the reason it is off by default
   and absent from Release, TestFlight and App Store builds.
+- **Share Recording.** The same page's Share Recording row hands the monitor's measurements (what
+  `/api/samples` answers: samples, events and the causes of main-thread holds, each a stack of
+  function names) to the system's share sheet as a JSON file, written to the app's temporary
+  folder when the person shares it. It goes where the person sends it and nowhere else; nothing
+  is uploaded. It holds no message text, no account and no token: the numbers and the names of
+  functions only, as the dashboard shows them.
 
 ## Notification replies: the mailbox, sealed pushes and terminal input (`feat-cmux-next-ios-push-fallback`)
 

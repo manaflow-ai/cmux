@@ -397,9 +397,15 @@ mod tests {
         assert!(with.has_harness("claude-sr2-pipe"));
         let all = [here.clone(), without.clone(), with];
         let pick = |machines: &[Machine]| {
-            pick_harness("web", machines, Family::Claude, Some("claude-sr2-pipe"), None)
-                .unwrap()
-                .target
+            pick_harness(
+                "web",
+                machines,
+                Family::Claude,
+                Some("claude-sr2-pipe"),
+                None,
+            )
+            .unwrap()
+            .target
         };
         assert_eq!(pick(&all), Target::Peer("mini".into()));
         assert_eq!(pick(&[here, without]), Target::Here);

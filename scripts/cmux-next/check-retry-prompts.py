@@ -84,6 +84,9 @@ RETRY_WORDS = re.compile(
     # "then", "or", "and", "to" or "please" ("Retry", "Reload Page", "then retry the reset"); not a noun in a
     # setting's name ("hook retry max_attempts") or a log's ("reconnect checkpoint").
     r"|(?:^|[.;:!?\u2014(]\s*|\b(?:then|or|and|to|please)\s+)(?:re-?try|reload|reconnect)\b"
+    # Not the start of a file or identifier name ("(reload-log-path.sh did not answer)", "reconnect_state"):
+    # the word goes on with a hyphen, underscore or dot and more letters.
+    r"(?![-_.]\w)"
 )
 # Progress notices, diagnostic labels and configuration names use the same words. Remove only
 # the descriptive phrase so that another sentence can still ask the person to retry.

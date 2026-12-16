@@ -11,16 +11,18 @@
 //! it for this install's own bound machine only. A grow goes over `cloud.machine.resize` as the
 //! machine's creator: the same plan and spending-cap limits as `machine.chief_resize`.
 //!
-//! A shrink restarts the machine's processes (the backend gives a running VM no fewer vCPUs, less
-//! memory or a smaller disk; the smaller machine is a new VM with the folders copied over). So:
+//! A shrink is a move (the backend gives a running VM no fewer vCPUs, less memory or a smaller
+//! disk; the smaller machine is a new VM with the folders projected and replicated). The request
+//! carries the current bind epoch and a stable intent key so a retry resumes the same move. So:
 //! - with no `apply`, a shrink answers `confirm_restart` and changes nothing: the agent tells the
-//!   person this chat's processes restart, then asks again with `apply: "now"`, or with
-//!   `apply: "pause"` to shrink at the machine's next pause, when nothing runs;
+//!   person this chat's processes move, then asks again with `apply: "now"`, or with
+//!   `apply: "pause"` to move at the machine's next pause, when nothing runs;
 //! - before any shrink is sent, the machine's own use is read here ([`Usage::read`]): memory in
 //!   use plus [`MEMORY_HEADROOM`] and disk in use plus [`DISK_HEADROOM`] must fit the target, else
 //!   a plain refusal names both numbers and nothing is sent.
 
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use super::github::refusal;
 use super::sender::{Answer, OpRequest};
@@ -109,6 +111,29 @@ pub struct ResizeAsk {
     pub disk_gib: Option<u64>,
     pub apply: Option<Apply>,
     pub why: String,
+}
+
+/// The durable identity attached to a resize. The platform uses the epoch as a fence and the key
+/// for idempotent retries. The target shape is deliberately left in the request's existing fields
+/// so grow requests keep their wire shape and the platform can classify a shrink from the current
+/// machine record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResizeIntent {
+    pub key: String,
+    pub from_epoch: u64,
+}
+
+/// Build the same intent for the same machine, epoch and ask. Usage is excluded because a retry
+/// may observe a different reading while it is still the same requested move.
+pub fn intent_for(ask: &ResizeAsk, machine: &str, from_epoch: u64) -> ResizeIntent {
+    let fingerprint = format!(
+        "machine={machine}\0epoch={from_epoch}\0size={:?}\0vcpu={:?}\0mem={:?}\0disk={:?}\0apply={:?}\0for={}",
+        ask.size, ask.vcpu, ask.mem_gib, ask.disk_gib, ask.apply, ask.why
+    );
+    ResizeIntent {
+        key: format!("machine-resize-{from_epoch}-{:x}", Sha256::digest(fingerprint.as_bytes())),
+        from_epoch,
+    }
 }
 
 fn int_in(value: &Value, name: &str, lo: u64, hi: u64) -> Result<Option<u64>, String> {
@@ -244,6 +269,17 @@ copy needs {}. Delete what is not needed, or pick a larger disk.",
 
 /// The op for `machine`, the machine this install speaks for, with what it uses now.
 pub fn request(ask: &ResizeAsk, machine: &str, usage: Option<Usage>) -> OpRequest {
+    request_with_epoch(ask, machine, usage, 0)
+}
+
+/// The op with the bound machine's epoch. A zero epoch is retained for callers that build a
+/// request without a bound client, such as the pure request tests.
+pub fn request_with_epoch(
+    ask: &ResizeAsk,
+    machine: &str,
+    usage: Option<Usage>,
+    from_epoch: u64,
+) -> OpRequest {
     let mut params = Map::new();
     params.insert("machine".into(), json!(machine));
     if let Some(name) = ask.size {
@@ -264,6 +300,8 @@ pub fn request(ask: &ResizeAsk, machine: &str, usage: Option<Usage>) -> OpReques
             json!({"memory_mb": u.mem_used_mb, "disk_mb": u.disk_used_mb}),
         );
     }
+    let intent = intent_for(ask, machine, from_epoch);
+    params.insert("intent".into(), json!({"key": intent.key, "from_epoch": intent.from_epoch}));
     OpRequest { op: OP, params: Value::Object(params), reason: "machine.resize".to_owned() }
 }
 

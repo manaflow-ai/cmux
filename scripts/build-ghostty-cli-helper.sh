@@ -347,6 +347,20 @@ if [[ ! -f "$GHOSTTY_DIR/build.zig" ]]; then
   exit 1
 fi
 
+# On an upstream RC push the private seed is the only reusable release input.
+# A capable host builds both slices afresh on drift. Other nightlies, old hosts
+# and local builds retain the original helper cache and its contents.
+if [[ "$UNIVERSAL" == true && "$CACHE_ONLY" == false && "$OUTPUT_PATH" == nightly-helper/ghostty &&
+      "${GITHUB_JOB:-}" == build-nightly-ghostty-cli-helper && "${GITHUB_EVENT_NAME:-}" == push &&
+      "${GITHUB_REPOSITORY:-}" == manaflow-ai/cmux && "${GITHUB_REF:-}" == refs/heads/rc/* ]]; then
+  if python3 -I "$SCRIPT_DIR/cmux-next/release_ghostty_stage.py" nightly; then
+    chmod +x "$OUTPUT_PATH"
+    exit 0
+  elif [[ "$?" == 1 ]]; then
+    CMUX_DISABLE_GHOSTTY_HELPER_CACHE=1
+  fi
+fi
+
 # Every Ghostty package comes from our mirror before Zig builds, under
 # zig-fetch-all.sh's bounded retries, never from a live fetch inside the build.
 # The nightly-next run 45594076083 built the helper on a cold package cache
@@ -372,6 +386,7 @@ prefetch_ghostty_packages() {
   echo "warning: Ghostty Zig package prefetch failed; the build fetches what it lacks" >&2
 }
 
+USED_CACHED_SLICE=false
 build_helper() {
   local prefix="$1"
   local target="${2:-}"
@@ -401,6 +416,7 @@ build_helper() {
     cache_dir="$CACHE_ROOT/$cache_key"
     if ghostty_cache_install_if_valid \
       "$cache_dir/ghostty" "$cache_dir/manifest" "$cache_metadata" "$prefix"; then
+      USED_CACHED_SLICE=true
       return 0
     fi
   fi
@@ -483,3 +499,10 @@ else
 fi
 
 chmod +x "$OUTPUT_PATH"
+
+# A local cache manifest is not provenance for a stable release. Only the exact
+# fresh universal build may be attested by the RC job before its strip step.
+if [[ "$UNIVERSAL" == true && "$USED_CACHED_SLICE" == false && "$OUTPUT_PATH" == nightly-helper/ghostty &&
+      "${GITHUB_JOB:-}" == build-nightly-ghostty-cli-helper && -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "fresh_universal=true" >> "$GITHUB_OUTPUT"
+fi

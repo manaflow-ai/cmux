@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_cmux_tui_adopt_offline_sign.py"
+lane = "linux-guard"
