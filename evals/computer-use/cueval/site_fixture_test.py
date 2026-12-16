@@ -102,7 +102,7 @@ class Packs(unittest.TestCase):
     def test_the_same_id_in_two_folders_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             a, b = make_pack(os.path.join(d, "a")), make_pack(os.path.join(d, "b"))
-            with mock.patch.dict(os.environ, {tasksmod.TASK_DIRS_ENV: os.pathsep.join([a, b])}),, \
+            with mock.patch.dict(os.environ, {tasksmod.TASK_DIRS_ENV: os.pathsep.join([a, b])}), \
                     self.assertRaises(SystemExit):
                 tasksmod.load_tasks(split="all")
 
