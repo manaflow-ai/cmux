@@ -617,7 +617,7 @@ private struct PaletteResultRow: View {
     var body: some View {
         Button(action: pick) {
             HStack(spacing: 14) {
-                Image(systemName: command.systemImage)
+                Image(symbol: command.systemImage)
                     .font(.system(size: 17))
                     .frame(width: 26)
                     .foregroundStyle(command.isDestructive ? Color.red : theme.colors.label2.color)
@@ -686,7 +686,7 @@ private struct PaletteTile: View {
     var body: some View {
         Button(action: pick) {
             VStack(spacing: 6) {
-                Image(systemName: command.systemImage)
+                Image(symbol: command.systemImage)
                     .font(.system(size: 24))
                     .foregroundStyle(theme.colors.label.color)
                     .frame(width: 62, height: 62)
@@ -714,7 +714,7 @@ private struct PaletteBigTile: View {
     var body: some View {
         Button(action: pick) {
             VStack(alignment: .leading, spacing: 14) {
-                Image(systemName: command.systemImage).font(.system(size: 20))
+                Image(symbol: command.systemImage).font(.system(size: 20))
                 Text(command.title.replacingOccurrences(of: "…", with: ""))
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(2)

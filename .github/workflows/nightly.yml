@@ -146,7 +146,7 @@ on:
         default: false
         type: boolean
       rc_dry:
-        description: "Empty: normal. intel: unsigned Intel RC dry run. prepare:<40-hex SHA>: sign, notarize and verify this rc/vX.Y.Z tip without publishing. Select variants below."
+        description: "Empty: normal. intel: unsigned Intel RC dry run. prepare:<40-hex SHA>: sign, notarize and verify this rc/vX.Y.Z tip without publishing. Requires arm64, x86_64, universal or all."
         required: false
         default: ''
         type: string
@@ -435,6 +435,8 @@ jobs:
               or not re.fullmatch(r"refs/heads/rc/v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?", os.environ["GITHUB_REF"])
               or inputs.pop("rc_dry") != "prepare:" + sha):
               raise SystemExit("Expected prepare:<exact SHA of the selected RC version branch>")
+          if inputs.get("variants") not in ("arm64", "x86_64", "universal", "all"):
+              raise SystemExit("Select arm64, x86_64, universal or all for RC preparation")
           defaults = {"probe_mode": "off", "notary_test_import_part": "none", "cache_backend": "default"}
           for name, value in inputs.items():
               if name not in ("force", "variants") and value not in (None, "", False, defaults.get(name)):
@@ -579,6 +581,7 @@ jobs:
           FAST_BUILD: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.fast == 'true' && 'true' || 'false' }}
           BUILD_ONLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_only == 'true' && 'true' || 'false' }}
           RC_DRY: ${{ !steps.prepare.outputs.pin && inputs.rc_dry || '' }}
+          RC_PREPARE_SHA: ${{ steps.prepare.outputs.pin }}
           RC_VARIANTS: ${{ inputs.variants }}
           SEED_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_only && 'true' || 'false' }}
           COLD_CACHE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.cold_cache == 'true' && 'true' || 'false' }}
@@ -938,11 +941,17 @@ jobs:
           path: &same-path-59 ~/Library/Caches/cmux/ghostty-cli-helper
           key: ${{ steps.helper-cache-key.outputs.key }}
       - name: Build Ghostty CLI helper
+        id: rc-helper
         if: *same-if-9
         env: &helper-cache-env
           HELPER_CACHE_HIT: ${{ steps.helper-cache.outputs.cache-hit }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/helper-build.sh
+      - name: Stage the unstripped RC helper
+        if: steps.rc-helper.outputs.fresh_universal == 'true' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/rc/') && needs.resolve-nightly-cmux-tui-client.outputs.build_sha == github.sha
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/stage-rc-ghostty
       - name: Strip the Ghostty CLI helper
         if: inputs.nightly_next_unsigned_run == '' && env.NIGHTLY_FAST_BUILD != 'true' && needs.resolve-nightly-ghostty-cli-helper.outputs.hit != 'true'
         run: strip -S -x nightly-helper/ghostty
@@ -2087,7 +2096,7 @@ jobs:
           CMUX_TUI_BUILD_COMMIT: *build-sha
         run: bash scripts/ci/nightly-steps/app-bundle-fast-cmux-tui-client.sh
       - name: Upload dSYMs to Sentry
-        if: &same-if-44 inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.track != 'nightly-next'
+        if: &same-if-44 needs.decide.outputs.rc_prepare == '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.track != 'nightly-next'
         continue-on-error: true
         env: &sentry-env
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -2316,7 +2325,7 @@ jobs:
   # Why: jobs/attest-nightly-remote-daemon.md
   attest-nightly-remote-daemon:
     needs: [decide, build-nightly-app, build-nightly-remote-daemon, nightly-next-one]
-    if: "!cancelled() && needs.decide.result == 'success' && (needs.build-nightly-app.result == 'success' && needs.build-nightly-remote-daemon.result == 'success' || needs.nightly-next-one.result == 'success' && needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.left != 'true') && inputs.nightly_next_unsigned_run == ''"
+    if: "!cancelled() && needs.decide.outputs.rc_prepare == '' && needs.decide.result == 'success' && (needs.build-nightly-app.result == 'success' && needs.build-nightly-remote-daemon.result == 'success' || needs.nightly-next-one.result == 'success' && needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.left != 'true') && inputs.nightly_next_unsigned_run == ''"
     runs-on: &shared-runs-on-9 ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     permissions:
       contents: read
@@ -2535,10 +2544,21 @@ jobs:
           NIGHTLY_FEEDS: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.one_job == 'true' && needs.decide.outputs.feeds || '' }}
           GH_TOKEN: ${{ steps.choose-read-token.outputs.token || github.token }}  # compare: is the build commit an ancestor of the published source
           RC_PIN: ${{ needs.decide.outputs.rc_prepare }}
+          RC_SELECTION: ${{ inputs.variants }}
+          RC_MATRIX: ${{ needs.decide.outputs.variants }}
         run: |
           if [[ -n "$RC_PIN" && "${SOURCE_COMMIT:-$TIP_SHA}" != "$RC_PIN" ]]; then
             echo "Resolved build differs from the pinned RC" >&2
             exit 1
+          fi
+          if [[ -n "$RC_PIN" ]]; then
+            python3 - <<'PYTHON'
+          import json, os
+          choice = os.environ["RC_SELECTION"]
+          expected = ["arm64", "universal", "x86_64"] if choice == "all" else [choice]
+          if sorted(json.loads(os.environ["RC_MATRIX"])) != expected:
+              raise SystemExit("The decision helper did not select the requested RC variants")
+          PYTHON
           fi
           bash scripts/ci/nightly-steps/resolve-choose-build-commit.sh
       - name: Pack the build source for later jobs
@@ -3235,6 +3255,9 @@ jobs:
     if: "!cancelled() && needs.decide.outputs.rc_dry_run != 'true' && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && (needs.prepare-nightly-variant.result == 'success' || (needs.decide.outputs.track == 'rc' && needs.decide.outputs.optional_variants == '' && needs.prepare-nightly-variant-primary.result == 'success' && needs.prepare-nightly-variant.result == 'skipped')) && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.build_only != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && (needs.decide.outputs.manual_source_admission != 'true' || needs.admit-manual-nightly-next-source.result == 'success' && needs.admit-manual-nightly-next-source.outputs.attempt != '' && needs.admit-manual-nightly-next-source.outputs.published != 'true')"
     outputs:
       already_published: ${{ steps.manual-source-fence.outputs.published }}
+      arm64: ${{ steps.rc-dmg-alias.outputs.arm64 }}
+      x86_64: ${{ steps.rc-dmg-alias.outputs.x86_64 }}
+      universal: ${{ steps.rc-dmg-alias.outputs.universal }}
       notary_pending: ${{ !contains(needs.decide.outputs.optional_variants, matrix.variant) && steps.notarize-nightly.outputs.submission_pending || '' }}
       stapled_app_fallback_id: ${{ !contains(needs.decide.outputs.optional_variants, matrix.variant) && steps.notarize-nightly.outputs.stapled_app_fallback == 'true' && steps.notarize-nightly.outputs.stapled_app_pending_id || '' }}
     permissions:
@@ -3623,7 +3646,9 @@ jobs:
       - name: Check RC DMG aliases before deduplicating upload
         id: rc-dmg-alias
         if: needs.decide.outputs.track == 'rc' && (needs.decide.outputs.rc_prepare || vars.CMUX_RC_SINGLE_DMG_HANDOFF == '1') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true'
-        run: bash .nightly-signing-control/scripts/nightly/rc-dmg-alias.sh check . "$CHANNEL_DMG_PREFIX" "$NIGHTLY_VARIANT" "$NIGHTLY_BUILD"
+        run: |
+          bash .nightly-signing-control/scripts/nightly/rc-dmg-alias.sh check . "$CHANNEL_DMG_PREFIX" "$NIGHTLY_VARIANT" "$NIGHTLY_BUILD"
+          echo "$NIGHTLY_VARIANT=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Upload nightly variant artifacts
         id: upload-nightly-variant-artifacts
         continue-on-error: true
@@ -3631,7 +3656,7 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: &rc-variant-upload
-          name: &variant-artifact cmux-nightly-variant-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
+          name: cmux-nightly-variant-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
           compression-level: 0
           path: |
             ${{ needs.decide.outputs.dmg_prefix }}-*.dmg
@@ -3828,7 +3853,7 @@ jobs:
         if: success() && !env.LEFT_SLOT
         uses: *a-upload
         with:
-          name: cmux-nightly-signed-verified-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
+          name: cmux-nightly-signed-verified-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}-{2}', github.sha, needs.build-sign-notarize-nightly.outputs[matrix.variant], github.run_attempt) || '' }}
           path: signed-verified/signed-verified-${{ matrix.variant }}
           if-no-files-found: error
           retention-days: 3  # retention-class: report
@@ -3882,7 +3907,7 @@ jobs:
         timeout-minutes: *ranged-download-timeout
         uses: *a-github-script
         env:
-          ARTIFACT: *variant-artifact
+          ARTIFACT: &verified-variant cmux-nightly-variant-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}', github.sha, needs.build-sign-notarize-nightly.outputs[matrix.variant]) || '' }}
           FETCH_DEST: final-dmg
           FETCH_BUDGET: *rc-ranged-download-budget
           FETCH_TOOLING: .publish-tooling/
@@ -3891,7 +3916,7 @@ jobs:
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && steps.fetch-final-dmg.outcome != 'success'
         uses: *a-download
         with:
-          name: *variant-artifact
+          name: *verified-variant
           path: final-dmg
       - name: Restore RC DMG alias for verification
         if: needs.decide.outputs.track == 'rc' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true'
@@ -3942,7 +3967,7 @@ jobs:
         if: *shared-if-12
         uses: *a-upload
         with:
-          name: cmux-nightly-tested-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
+          name: &tested-variant cmux-nightly-tested-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}-{2}', github.sha, needs.build-sign-notarize-nightly.outputs[matrix.variant], github.run_attempt) || '' }}
           overwrite: true
           path: tested/tested-${{ matrix.variant }}.sha256
           if-no-files-found: error
@@ -3951,7 +3976,7 @@ jobs:
         if: "!cancelled() && steps.upload-tested-dmg-digests.outcome == 'failure' && (needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true')"
         uses: *a-upload
         with:
-          name: cmux-nightly-tested-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
+          name: *tested-variant
           path: tested/tested-${{ matrix.variant }}.sha256
           if-no-files-found: error
           retention-days: 3  # retention-class: report
@@ -5755,7 +5780,7 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    needs: [published-build, nightly-next-variant-from-r2]
+    needs: [decide, published-build, nightly-next-variant-from-r2]
     if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true'
     permissions:
       contents: read
@@ -5812,7 +5837,7 @@ jobs:
         with:
           run-id: *same-run-id-5
           github-token: *same-github-token-6
-          name: *variant-artifact
+          name: cmux-nightly-variant-${{ matrix.variant }}${{ needs.published-build.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
           path: ${{ runner.temp }}/nightly-delta/input
       - name: Build the deltas without the key
         env:
@@ -5860,7 +5885,7 @@ jobs:
   # Why: jobs/generate-nightly-deltas.md
   generate-nightly-deltas:
     environment: *release-environment
-    needs: [resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas, nightly-next-variant-from-r2]
+    needs: [decide, resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas, nightly-next-variant-from-r2]
     if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true' && needs.build-nightly-deltas.outputs.skip != 'true'
     permissions:
       contents: read
@@ -5900,7 +5925,7 @@ jobs:
         with: &generate-deltas-variant-download
           run-id: *same-run-id-5
           github-token: *same-github-token-6
-          name: *variant-artifact
+          name: cmux-nightly-variant-${{ matrix.variant }}${{ needs.published-build.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
           path: nightly-delta/input
       - name: Empty the variant download directory before the retry
         if: "!cancelled() && steps.variant-download.outcome == 'failure'"
@@ -8244,6 +8269,7 @@ jobs:
       one_pkg: ${{ steps.record.outputs.one_pkg }}
       publish_attempt: ${{ steps.record.outputs.publish_attempt }}
       run_tail: ${{ steps.record.outputs.cross_run == 'true' || steps.record.outputs.track != 'nightly-next' || github.event_name != 'push' && inputs.nightly_next_loop_retry == '' }}
+      rc_prepare: ${{ needs.decide.outputs.rc_prepare }}
     env:
       GH_TOKEN_SPARES: *pool-spares-r1
       SOURCE: ${{ inputs.nightly_next_post_publish }}
