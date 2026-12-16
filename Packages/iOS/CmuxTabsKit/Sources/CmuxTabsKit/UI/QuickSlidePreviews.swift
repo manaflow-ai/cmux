@@ -115,6 +115,7 @@ import SwiftUI
     /// `notifications` is the keyboard's center; a test passes its own, so another test's keyboard
     /// shown on the shared center (a terminal's, with no hide after it) holds none of these stills.
     init(notifications center: NotificationCenter = .default, clock: (@MainActor () -> CFTimeInterval)? = nil) {
+        LinkTarget.stalledUntil = CACurrentMediaTime() + 11 // PROBE
         notifications = center
         self.clock = clock
         keyboardWatch = [
@@ -501,6 +502,11 @@ struct QuickSlideScreenAnchor: UIViewRepresentable {
 @MainActor private final class LinkTarget: NSObject {
     let step: @MainActor () -> Bool
     init(step: @escaping @MainActor () -> Bool) { self.step = step }
-    @objc func frame(_ link: CADisplayLink) { if !step() { link.invalidate() } }
+    // PROBE (not for merge): a loaded host; the link's frames reach no store for 11 s after it is made.
+    static var stalledUntil: CFTimeInterval = 0
+    @objc func frame(_ link: CADisplayLink) {
+        if CACurrentMediaTime() < Self.stalledUntil { return }
+        if !step() { link.invalidate() }
+    }
 }
 #endif
