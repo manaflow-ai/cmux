@@ -9,7 +9,8 @@ import Foundation
 /// Defaults (launch arguments): `cmux-mobile-video-kbps` the link's speed in kbit/s (4000, a relayed
 /// link); `cmux-mobile-video-drop-at-bytes` drop the link once that many bytes were served;
 /// `cmux-mobile-video-drop-seconds` for that long (0: for good).
-public enum StreamingVideoDemo {
+public struct StreamingVideoDemo {
+    public init() {}
     public static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("-cmux-mobile-video-stream-demo") }
 
     public static var bytesPerSecond: Int {
