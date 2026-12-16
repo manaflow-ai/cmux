@@ -86,10 +86,18 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
                 return
             }
             pendingAnimated = animated
-            DispatchQueue.main.async { [weak self] in
+            let run = { [weak self] in
                 guard let self, let animated = self.pendingAnimated else { return }
                 self.pendingAnimated = nil
                 self.apply(animated: animated)
+            }
+            // An animated move (a push or pop that hides or shows the bar) lands a frame after the
+            // update: the push's own frame builds the page, and the bar's glass animation (about
+            // 30 ms on an iPhone 17 Pro simulator) took that same frame past 100 ms.
+            if animated, view.window != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60, execute: run)
+            } else {
+                DispatchQueue.main.async(execute: run)
             }
         }
 
