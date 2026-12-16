@@ -91,8 +91,14 @@ public final class LocalhostForwarder {
         guard port != 0 else { throw .unavailable("port 0") }
         let forward: Forward
         if let existing = forwards[port] {
+            if existing.isUp {
+                // A live listener owns the port until its tab releases it. A second Mac
+                // must wait for that release instead of silently changing the destination
+                // for connections that are already using the listener.
+                guard existing.macID == macID else { throw .superseded }
+                return
+            }
             existing.macID = macID
-            if existing.isUp { return }
             forward = existing
         } else {
             forward = Forward(macID: macID)

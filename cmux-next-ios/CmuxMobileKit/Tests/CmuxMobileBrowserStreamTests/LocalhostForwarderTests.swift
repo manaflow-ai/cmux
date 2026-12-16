@@ -295,7 +295,9 @@ final class OpenLog: @unchecked Sendable {
         #expect(await fetch(port)?.body == "mac-a")
 
         // A second tab must not silently move this listener to another Mac.
-        try await forwarder.forward(port: port, macID: "mac-b")
+        await #expect(throws: LocalhostForwarder.Failure.superseded) {
+            try await forwarder.forward(port: port, macID: "mac-b")
+        }
         #expect(await fetch(port)?.body == "mac-a")
         #expect(log.all.allSatisfy { $0.macID == "mac-a" }, "the live listener was retargeted: \(log.all)")
         forwarder.retain(ports: [])
