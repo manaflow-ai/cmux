@@ -512,6 +512,11 @@ jobs:
               git reset -q --hard HEAD
             fi
           fi
+      # The sparse checkout has no .github/actions, so the lay action is called by sha (RFD 0284).
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        with:
+          path: scripts/ci
       - name: Mint the CI pool's tokens
         continue-on-error: true
         timeout-minutes: 1
