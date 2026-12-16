@@ -197,15 +197,19 @@ jobs:
           merge_base=""
           for deepen in 100 400 1600 6400; do
             merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
-            if ! [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]]; then
-            # Last resort, the shared deepening script (64, 512, 4096, then whole). A merge base still out of
-            # reach fails this step as infra (::error::), never as the PR's NEEDS_FIX.
-            (
-              n="${GIT_CONFIG_COUNT:-0}"
-              export GIT_CONFIG_COUNT="$((n + 1))" "GIT_CONFIG_KEY_$n=http.https://github.com/.extraheader" "GIT_CONFIG_VALUE_$n=$auth"
-              cd pr-head && bash ../base/scripts/cmux-next/fetch-pr-history.sh "$HEAD_SHA" "$BASE_SHA" "$HEAD_SHA" pr-head
-            ) || { echo "::error::infra: could not fetch ${HEAD_SHA} back to its merge base with ${BASE_SHA}; not a finding of this PR"; exit 1; }
-            merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA")"
+            [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] && break
+            fetch --deepen="$deepen" pr-head "$BASE_SHA" "$HEAD_SHA"
+          done
+          merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
+          if ! [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]]; then
+              # Last resort, the shared deepening script (64, 512, 4096, then whole). A merge base still out of
+              # reach fails this step as infra (::error::), never as the PR's NEEDS_FIX.
+              (
+                n="${GIT_CONFIG_COUNT:-0}"
+                export GIT_CONFIG_COUNT="$((n + 1))" "GIT_CONFIG_KEY_$n=http.https://github.com/.extraheader" "GIT_CONFIG_VALUE_$n=$auth"
+                cd pr-head && bash ../base/scripts/cmux-next/fetch-pr-history.sh "$HEAD_SHA" "$BASE_SHA" "$HEAD_SHA" pr-head
+              ) || { echo "::error::infra: could not fetch ${HEAD_SHA} back to its merge base with ${BASE_SHA}; not a finding of this PR"; exit 1; }
+              merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA")"
           fi
           echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"
           git -C pr-head diff --name-only --diff-filter=ACMRT "$merge_base" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
