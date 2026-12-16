@@ -6,15 +6,14 @@ FEAT-CMUX-NEXT AS NORMAL!??!?!" Fixes merge only into feat-cmux-next, and the re
 """
 from __future__ import annotations
 
-import importlib.util
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("cmux_release", ROOT / "scripts/cmux_release.py")
-cli = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(cli)
+sys.path.insert(0, str(ROOT / "scripts"))
+import cmux_release as cli  # noqa: E402
 SHA = "a" * 40
 
 
