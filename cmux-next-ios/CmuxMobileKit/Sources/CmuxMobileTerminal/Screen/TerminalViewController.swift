@@ -2219,9 +2219,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// for then are a replay of every row from the terminal's end, of which the mirror keeps
     /// the newest again: the rows it had, none older, and the reader's rows gone when they
     /// were near the top. So none are asked for while it is full.
-    /// Kept with the columns it was full at (how many rows fit goes with them) and its rows
-    /// then (a clear leaves far fewer: `scrollbarReported`).
-    private var mirrorFull: (columns: Int, rows: Int)?
+    /// Kept with the columns it was full at (how many rows fit goes with them), its rows
+    /// then (a clear leaves far fewer: `scrollbarReported`), and, known from a fetch alone,
+    /// the history rows that fetch asked for: a mirror that comes to hold them was not full.
+    private var mirrorFull: (columns: Int, rows: Int, asked: Int?)?
     private var mirrorIsFull: Bool {
         guard let full = mirrorFull else { return false }
         return full.columns == surface.grid.columns
@@ -2237,9 +2238,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         max(0, scrollbar.total - (feedHostRows ?? surface.grid.rows))
     }
 
-    private func mirrorFilled(_ how: @autoclosure () -> String) {
+    private func mirrorFilled(_ how: @autoclosure () -> String, asked: Int? = nil) {
         let known = mirrorIsFull
-        mirrorFull = (surface.grid.columns, scrollbar.total)
+        mirrorFull = (surface.grid.columns, scrollbar.total, asked)
         guard !known else { return }
         let reason = how(), total = scrollbar.total, omitted = model.session.historyRowsOmitted
         sizingLog.notice("the mirror is full at \(total, privacy: .public) rows (\(reason, privacy: .public)): no older rows are asked for (\(omitted, privacy: .public) older on the Mac)")
@@ -2249,16 +2250,18 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The replay of an older-rows fetch is in and its rows are counted: did the mirror keep
     /// the rows it brought? The Mac left rows out above the replay (`historyRowsOmitted`), so
     /// the replay held as many as were asked for (`historyRowsAsked`). A mirror that holds
-    /// under half of the ones that were new to it pruned them as it parsed: it is full.
-    /// (Half: a row count read a batch early, or a screen the replay did not fill, is not a
-    /// prune; a fetch that was partly kept is followed by one that is not.)
+    /// under three quarters of the ones that were new to it pruned them as it parsed: it is
+    /// full. (A quarter's slack: a screen the replay did not fill is not a prune. A fetch
+    /// that went over the limit by less is followed by one more, which is not kept at all.
+    /// A row count read before the replay's own report is put right by that report:
+    /// `scrollbarReported`.)
     private func judgeOlderFetch() {
         guard let fetch = olderFetch, fetch.parsed, !replayGate.isReplaying else { return }
         olderFetch = nil
         guard !model.isTUI, model.session.historyRowsOmitted > 0, let asked = model.session.historyRowsAsked else { return }
         let brought = asked - fetch.rowsBefore, kept = mirrorHistoryRows - fetch.rowsBefore
-        guard brought > 0, kept * 2 < brought else { return }
-        mirrorFilled("it kept \(kept) of the \(brought) older rows a fetch brought")
+        guard brought > 0, kept * 4 < brought * 3 else { return }
+        mirrorFilled("it kept \(kept) of the \(brought) older rows a fetch brought", asked: asked)
     }
 
     /// Asks the session for older rows for a place still to be put back; true when it did.
@@ -2771,8 +2774,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                     mirrorFilled("the rows under the page were pruned for newer ones")
                 }
             }
-            // A clear: the mirror holds a fraction of the rows it was full at.
-            if let full = mirrorFull, total * 2 < full.rows { mirrorFull = nil }
+            // A clear: the mirror holds a fraction of the rows it was full at. Or it was not
+            // full: it holds the rows the fetch that said so asked for (their count came late).
+            if let full = mirrorFull, total * 2 < full.rows || mirrorHistoryRows >= (full.asked ?? .max) {
+                mirrorFull = nil
+                probeNote("the mirror is not full: \(total) rows (full at \(full.rows), a fetch asked for \(full.asked ?? -1))")
+            }
         }
         reportColumns = surface.grid.columns
         let restoring = readingMarkAwaitsReport
