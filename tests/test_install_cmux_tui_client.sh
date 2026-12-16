@@ -29,6 +29,10 @@ if [ "$(basename "$0")" = acpmux ]; then
   printf '%s\n' 'acpmux 0.1.0 (test)'
   exit 0
 fi
+if [ "$1" = --version ] && [ -n "${TEST_PUBLISHER:-}" ]; then
+  echo "cmux 2.0.0 ($TEST_PUBLISHER; ghostty 75b1fa096ece582a98cc4e8b2dbc32beb3d8281b)"
+  exit 0
+fi
 [ "$1" = remote-probe ] && [ "$2" = --json ] || exit 64
 if [ "${FAKE_SSH_MACOS_FROM_CLIENT:-0}" = 1 ]; then
   printf '%s\n' '{"app":"cmux-tui","capabilities":["wireguard-hub","test-capability","ssh-payload-download","ssh-payload-macos-from-client"]}'
@@ -143,6 +147,11 @@ if [[ "\$url" == */cmux-tui-attestations/* ]]; then
 fi
 printf 'curl %s\n' "\$url" >> "$EVENTS"
 if [[ -n "\${FAKE_CURL_ARGS_LOG:-}" ]]; then printf '%s\n' "\$args" >> "\$FAKE_CURL_ARGS_LOG"; fi
+if [[ -n "\${TEST_PUBLISHER:-}" && "\$url" == */\$TEST_PUBLISHER/* ]]; then
+  [[ "\$url" == */manifest.json && -f "$SERVE/producer.json" ]] || exit 22
+  cp "$SERVE/producer.json" "\$out"
+  exit 0
+fi
 if [[ "\${FAKE_CURL_FAIL_MANIFEST:-0}" == 1 && "\$url" == */manifest.json ]]; then
   printf 'incomplete manifest\n' > "\$out"
   exit 22
@@ -178,6 +187,7 @@ printf 'gh %s\n' "\$*" >> "$EVENTS"
 if [[ " \$* " == *" --bundle "* ]]; then exit "\${FAKE_GH_BUNDLE_EXIT:-0}"; fi
 # FAKE_GH_RATE_LIMITED_FILE holds how many more calls answer like an exhausted
 # GitHub API installation quota (nightly run 37526635018) before gh recovers.
+if [[ "\${FAIL_PRODUCER_ATTESTATION:-}" == 1 && "\$*" == *"--source-digest \$TEST_PUBLISHER"* ]]; then exit 1; fi
 if [ -n "\${FAKE_GH_RATE_LIMITED_FILE:-}" ]; then
   left="\$(cat "\$FAKE_GH_RATE_LIMITED_FILE")"
   if [ "\$left" -gt 0 ]; then
@@ -261,6 +271,63 @@ grep -q -- '--continue-at -' "$FAKE_CURL_ARGS_LOG"
 manifest_args="$(sed -n '1p' "$FAKE_CURL_ARGS_LOG")"
 [[ "$manifest_args" != *'--continue-at -'* ]]
 echo "PASS: manifest is atomic and slices are resumable within a bounded budget"
+
+# RC5 reused an older build without adoptedFrom. The binary's version is
+# only a lookup hint. Require its own attested digest for this slice and tree.
+release_commit=e177736817b563d96c31b1abbbaea68df956332e
+publisher=edc33293b4f8fae5f737580335ed9d7dc7d54364
+tree=57966ccfbcb0f8bae25e16679a094e51ccbbea50
+release_app="$TEST_DIR/Release.app"
+stamp="$release_app/Contents/Resources/bin/cmux-tui.version"
+release_install() {
+  FAKE_SSH_MACOS_FROM_CLIENT=1 install_remote "$release_app" \
+    --manifest-url "https://files.example.test/cmux-tui/$release_commit/$1" \
+    --expected-commit "$release_commit" --release-tree-key "$tree" --arch "$2" \
+    --require-acpmux --require-capability wireguard-hub > "$TEST_DIR/release.log" 2>&1
+}
+(
+  export TEST_PUBLISHER="$publisher" TEST_TREE="$tree"
+  # Only the tree lookup is simulated. The real installer, version writer,
+  # SHA checks, and per-commit gh verification calls run against fixtures.
+  cat > "$FAKEBIN/python3" <<'PY'
+#!/bin/bash
+if [[ "$1" == */cmux_tui_tree_key.py && "${@: -1}" == "$TEST_PUBLISHER" ]]; then
+  echo "$TEST_TREE"
+  exit
+fi
+exec "$REAL_PYTHON" "$@"
+PY
+  chmod +x "$FAKEBIN/python3"
+  export REAL_PYTHON="$(command -v python3)"
+  cp "$SERVE/manifest.json" "$TEST_DIR/primary.json"
+  printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s","cmux-tui-x86_64-apple-darwin":"%s"}}\n' \
+    "$release_commit" "$ARM_SHA" "$X64_SHA" > "$SERVE/manifest.json"
+  sed 's/"binaries"/"adoptedFrom":{"commit":"'"$publisher"'","treeKey":"'"$tree"'"},"binaries"/' \
+    "$SERVE/manifest.json" > "$SERVE/manifest-universal.json"
+  release_install manifest-universal.json universal || { cat "$TEST_DIR/release.log" >&2; exit 1; }
+  grep -Fx "url=https://files.cmux.com/cmux-tui/$release_commit/manifest-universal.json" "$stamp"
+  grep -Fx "adopted_from=$publisher" "$stamp"
+  ! grep -q '/manifest.json$' "$EVENTS" || exit 1
+  TEST_TREE="$release_commit" release_install manifest.json arm64 && exit 1
+  release_install manifest.json arm64 && exit 1
+  printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s"}}\n' \
+    "$publisher" "$ARM_SHA" > "$SERVE/producer.json"
+  TEST_TREE="$release_commit" release_install manifest.json arm64 && exit 1
+  FAIL_PRODUCER_ATTESTATION=1 release_install manifest.json arm64 && exit 1
+  release_install manifest.json arm64 || { cat "$TEST_DIR/release.log" >&2; exit 1; }
+  grep -q "gh attestation verify .* --source-digest $publisher " "$EVENTS"
+  grep -Fx "commit=$release_commit" "$stamp"
+  grep -Fx "producer_arm64=$publisher" "$stamp"
+  # ARM evidence cannot authorize an Intel or universal client.
+  release_install manifest.json x86_64 && exit 1
+  release_install manifest.json universal && exit 1
+  sed "s/$ARM_SHA/$(printf '0%.0s' {1..64})/" "$SERVE/producer.json" > "$SERVE/bad.json"
+  mv "$SERVE/bad.json" "$SERVE/producer.json"
+  release_install manifest.json arm64 && exit 1
+  mv "$TEST_DIR/primary.json" "$SERVE/manifest.json"
+  rm -f "$SERVE/manifest-universal.json" "$SERVE/producer.json" "$FAKEBIN/python3"
+)
+echo "PASS: release reuse requires per-slice producer proof or explicit verified adoption"
 
 # A rejected range must delete the stale partial before the final retry. The
 # fake server checks both the resume flag and that the second attempt starts
