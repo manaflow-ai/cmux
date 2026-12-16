@@ -1210,16 +1210,16 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // attach, so a transient one (the grid's zoom animation measured 44
         // and 43 rows for a 42-row page) is held like any other. Sent at once,
         // the attach carried it and the settled size followed: two resets
-        // and replays for one tab open (termqa D9).
+        // and replays for one tab open (termqa D9). The first size as well:
+        // the session starts with it (`startSession`).
         switch resizeSettle.measured(.init(columns: columns, rows: rows)) {
-        case .sendNow(let size):
-            sendResize(size, why: "first")
         case .wait:
             settleTask?.cancel()
             settleTask = Task { @MainActor [weak self] in
                 try? await ContinuousClock().sleep(for: TerminalResizeSettle.settle)
                 guard let self, !Task.isCancelled, let size = self.resizeSettle.settled() else { return }
-                self.sendResize(size, why: "settled")
+                self.sendResize(size, why: self.started ? "settled" : "first")
+                self.startSession()
             }
         case .nothing:
             if resizeSettle.pending == nil { settleTask?.cancel() }
@@ -1650,12 +1650,19 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if coverLayout.topInset != chromeTop { coverLayout.topInset = chromeTop }
         keyboardDock.refresh()
         measured("layout-terminal") { layoutTerminal() }
-        if !started, surface.surface != nil, cell.height > 0 {
-            started = true
-            model.session.start { [weak self] event in
-                guard let self else { return }
-                self.measured("session-event") { self.sessionEvent(event) }
-            }
+        startSession()
+    }
+
+    /// The session starts once the page has a surface, and with the size the page settled on:
+    /// its attach carries that size, and a session attached ahead of its page is adopted
+    /// with it, so the Mac's PTY is sized once for an open. Not while a first size is still
+    /// settling (`measuredGrid`): that one is the chrome's first pass, not the page's.
+    private func startSession() {
+        guard !started, surface.surface != nil, cell.height > 0, resizeSettle.pending == nil else { return }
+        started = true
+        model.session.start { [weak self] event in
+            guard let self else { return }
+            self.measured("session-event") { self.sessionEvent(event) }
         }
     }
 
