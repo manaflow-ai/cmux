@@ -32,6 +32,10 @@ final class OnDeviceLinuxUITests: XCTestCase {
             if waitForScreen(app, containing: "Linux version", timeout: 60) { capture("booting", look) }
             XCTAssertTrue(waitForScreen(app, containing: "Linux on this iPhone", timeout: 180),
                           "\(look): the shell's welcome (screen: \(screen(app)))")
+            // Setup's own bar: what the page is and the way on, under the workspace.
+            XCTAssertTrue(app.buttons["setup.linux.next"].isHittable, "\(look): Connect Mac shows\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons["tabs.strip.chip.ondevice-linux-agent"].isHittable,
+                          "\(look): the tab strip shows in the bar's row\n\(app.debugDescription)")
             capture("ready", look)
             composer.tap()
             composer.typeText("uname -sr; echo \"answer: $((6*7))\"; ls /bin | wc -l")
@@ -40,8 +44,13 @@ final class OnDeviceLinuxUITests: XCTestCase {
                           "\(look): the command ran in the guest (screen: \(screen(app)))")
             XCTAssertTrue(screen(app).contains("Linux 6.8"), "\(look): uname names the guest's kernel")
             capture("command", look)
-            // The page's header moves on to Connect your Mac, setup's next page.
-            app.buttons["setup.linux.next"].tap()
+            // The bar steps aside for the keyboard and comes back with it down; Connect Mac moves on
+            // to Connect your Mac, setup's next page.
+            XCTAssertFalse(app.buttons["setup.linux.next"].exists, "\(look): the bar gives the keyboard its room")
+            app.buttons["terminal.key.keyboard"].tap()
+            let next = app.buttons["setup.linux.next"]
+            XCTAssertTrue(next.waitForExistence(timeout: 10), "\(look): Connect Mac is back\n\(app.debugDescription)")
+            next.tap()
             XCTAssertTrue(app.buttons["setup.pair-mac.cta"].waitForExistence(timeout: 15),
                           "\(look): Connect your Mac follows\n\(app.debugDescription)")
             capture("connect-mac", look)

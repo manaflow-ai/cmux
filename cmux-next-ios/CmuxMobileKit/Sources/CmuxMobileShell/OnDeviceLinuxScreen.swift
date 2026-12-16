@@ -7,6 +7,7 @@ import CmuxMobileSandbox
 import CmuxMobileWorkspaces
 import Foundation
 import SwiftUI
+import UIKit
 
 private let theme = CmuxMobileTheme.standard
 
@@ -118,13 +119,25 @@ struct OnboardingLinuxPage: View {
     let auth: CmuxMobileAuthModel
     let accountStore: AppStore
     let next: () -> Void
+    @State private var keyboardUp = false
 
     var body: some View {
         OnDeviceLinuxWorkspace(auth: auth, accountStore: accountStore)
-            .safeAreaInset(edge: .top, spacing: 0) { header }
+            // At the bottom, where every setup page has its Continue: the workspace measures its tab
+            // strip's row (the navigation bar's) from the top safe area, so a top inset moved the strip
+            // under it. It steps aside while the keyboard is up, so the composer sits on the keyboard.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !keyboardUp { footer }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                keyboardUp = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                keyboardUp = false
+            }
     }
 
-    private var header: some View {
+    private var footer: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Linux on this iPhone")
@@ -135,6 +148,8 @@ struct OnboardingLinuxPage: View {
                     .foregroundStyle(theme.colors.label2)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("setup.linux.header")
             Spacer(minLength: 8)
             Button(action: next) {
                 Text("Connect Mac")
@@ -148,8 +163,7 @@ struct OnboardingLinuxPage: View {
         }
         .padding(.horizontal, theme.metrics.sideMargin)
         .padding(.vertical, 10)
-        .background(theme.colors.bg.color)
-        .accessibilityIdentifier("setup.linux.header")
+        .background(theme.colors.bg.color.ignoresSafeArea(edges: .bottom))
     }
 }
 
