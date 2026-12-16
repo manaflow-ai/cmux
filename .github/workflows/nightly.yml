@@ -3650,7 +3650,7 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: &rc-variant-upload
-          name: &variant-artifact cmux-nightly-variant-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
+          name: cmux-nightly-variant-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
           compression-level: 0
           path: |
             ${{ needs.decide.outputs.dmg_prefix }}-*.dmg
