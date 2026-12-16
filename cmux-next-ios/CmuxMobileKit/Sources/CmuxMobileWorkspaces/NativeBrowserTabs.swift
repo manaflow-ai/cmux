@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileBrowserStream
 import CmuxMobileModel
 import Foundation
@@ -283,11 +284,11 @@ public final class NativeBrowserTabs {
             ? macForwardsLocalhost(macID) != false
             : macForwardsPrivateHost(macID)
         guard allowed else {
-            return .macOnly(detail: String(localized: "Update cmux on the Mac to open its localhost pages on this iPhone. The mirrored page can show it now."))
+            return .macOnly(detail: String(localized: "Update cmux on the Mac to open its localhost pages on this \(CmuxMobileDevice.name). The mirrored page can show it now."))
         }
         let machine = target.host == nil ? machineOfTab(key) : nil
         if machine != nil, !macForwardsMachines(macID) {
-            return .macOnly(detail: String(localized: "Update cmux on the Mac to open its Cloud machines' localhost pages on this iPhone. The mirrored page can show it now."))
+            return .macOnly(detail: String(localized: "Update cmux on the Mac to open its Cloud machines' localhost pages on this \(CmuxMobileDevice.name). The mirrored page can show it now."))
         }
         // Not known yet (a page restored at launch, before the Mac's link answered): it tries,
         // and the Mac's host answers for itself.
@@ -301,7 +302,7 @@ public final class NativeBrowserTabs {
                 && entries[other]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.forwardingTarget) == target
         }
         if owner && shownThere {
-            return .macOnly(detail: String(localized: "Another Mac's tab on this iPhone shows \(target.host ?? "localhost"):\(target.port). Mirror this one, or close that tab first."))
+            return .macOnly(detail: String(localized: "Another Mac's tab on this \(CmuxMobileDevice.name) shows \(target.host ?? "localhost"):\(target.port). Mirror this one, or close that tab first."))
         }
         return .forwarded
     }
@@ -325,9 +326,9 @@ public final class NativeBrowserTabs {
             tabTargets[key, default: []].insert(target)
             return .forwarded
         } catch .portInUse {
-            return .macOnly(detail: String(localized: "Another app on this iPhone uses port \(target.port), so the mirrored page has to show it."))
+            return .macOnly(detail: String(localized: "Another app on this \(CmuxMobileDevice.name) uses port \(target.port), so the mirrored page has to show it."))
         } catch .targetInUse {
-            return .macOnly(detail: String(localized: "Another Mac's tab on this iPhone uses port \(target.port) for a different host, so the mirrored page has to show it."))
+            return .macOnly(detail: String(localized: "Another Mac's tab on this \(CmuxMobileDevice.name) uses port \(target.port) for a different host, so the mirrored page has to show it."))
         } catch {
             return .macOnly(detail: nil)
         }

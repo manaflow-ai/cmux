@@ -267,8 +267,14 @@ export function wheelTarget(event: Pick<WheelEvent, "composedPath" | "deltaX" | 
 
 const installed = new WeakSet<Document>();
 
-/** The user's last wheel, key or button in a document: time (ms, `now()`), target, `path` (composed, innermost first), and `key` for a key. */
-export type UserInput = { at: number; target: EventTarget | null; path?: readonly EventTarget[]; key?: string };
+/** The user's last wheel, key or button in a document: time (ms, `now()`), target, `path` (composed, innermost first), event `type`, and `key` for a key. */
+export type UserInput = {
+  at: number;
+  target: EventTarget | null;
+  path?: readonly EventTarget[];
+  type?: string;
+  key?: string;
+};
 
 /** The user's last input in each document. */
 const lastUserInput = new WeakMap<Document, UserInput>();
@@ -280,6 +286,9 @@ const lastScrolled = new WeakMap<Document, Element>();
 export function lastScrolledElement(document: Document): Element | null {
   return lastScrolled.get(document) ?? null;
 }
+
+/** Keys that explicitly page or jump a text input's scroll position (never ordinary typing). */
+const EXPLICIT_SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End"]);
 
 /** Keys that scroll the page wherever focus is (outside a text field). "Spacebar" is an older engine's " ". */
 const SCROLLING_KEYS = new Set([
@@ -330,6 +339,15 @@ export function isUserScroll(element: Element, lastInput: UserInput | undefined,
   // outlived the motion by SCROLLING_HIDE_MS and the thumb faded in on a field a rounding pixel over its box (Leo,
   // 2026-12-08: "the scroll thumb flickers intermittently").
   if (element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE)) return false;
+  // Scroll-only thumb fields (the annotation comment input: Leo, 2026-12-15) never flash a thumb
+  // on mount, focus, hover, click or typing auto-scroll; only an explicit scroll inside the field
+  // (wheel/trackpad or PageUp/PageDown/Home/End) reveals it.
+  if (element.hasAttribute(SCROLL_ONLY_THUMB_ATTRIBUTE)) {
+    if (lastInput === undefined || now - lastInput.at > SCROLLING_HIDE_MS) return false;
+    if (!reaches(lastInput, element)) return false;
+    if (lastInput.type === "wheel") return true;
+    return lastInput.type === "keydown" && lastInput.key !== undefined && EXPLICIT_SCROLL_KEYS.has(lastInput.key);
+  }
   if (lastInput !== undefined && now - lastInput.at <= SCROLLING_HIDE_MS) return reaches(lastInput, element);
   return !element.hasAttribute(SHOWN_SCROLLER_ATTRIBUTE) && !element.hasAttribute(MINIMAL_SCROLLER_ATTRIBUTE);
 }
@@ -380,6 +398,7 @@ export function installScrollingMarks(document: Document, timers: ScrollTimers =
       at: now(),
       target: event.target,
       path: event.composedPath?.(),
+      type: event.type,
       key: event.type === "keydown" ? (event as KeyboardEvent).key : undefined,
     });
   for (const type of ["wheel", "keydown", "pointerdown"])
@@ -1115,6 +1134,42 @@ export const MINIMAL_SCROLLER_CSS = `
 }
 `;
 
+/** On a compact scrollable input (the annotation comment textarea) whose thumb must never flash on mount, focus, hover, resize or typing, and only appears while actively scrolling inside it. See `SCROLL_ONLY_THUMB_CSS`. */
+export const SCROLL_ONLY_THUMB_ATTRIBUTE = "data-cmux-scroll-only-thumb";
+
+/**
+ * Scroll-only thumb styling across both macOS overlay and legacy scrollbar modes (Leo, 2026-12-15:
+ * "remove the thumb from flashing in/appearing whatsoever bc it just appears for such a short stint
+ * that it's meaningless!!! only when someone's SCROLLING inside it or something should it maybe
+ * appear"). Defining `::-webkit-scrollbar` suppresses OS native overlay flashes during auto-grow or
+ * caret scrolling while keeping the thumb transparent until `SCROLLING_ATTRIBUTE` (or thumb drag).
+ */
+export const SCROLL_ONLY_THUMB_CSS = `
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}] {
+  --cmux-scroll-only-thumb: transparent;
+}
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}][${SCROLLING_ATTRIBUTE}] {
+  --cmux-scroll-only-thumb: color-mix(in srgb, var(--cmux-text, var(--agent-text, currentColor)) 38%, transparent);
+}
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}]::-webkit-scrollbar {
+  width: var(--cmux-scroller-size, 8px);
+  height: var(--cmux-scroller-size, 8px);
+  background: transparent;
+}
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}]::-webkit-scrollbar-track,
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}]::-webkit-scrollbar-corner {
+  background: transparent;
+}
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}]::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--cmux-scroller-size, 8px);
+  background: var(--cmux-scroll-only-thumb) padding-box;
+}
+:root [${SCROLL_ONLY_THUMB_ATTRIBUTE}]::-webkit-scrollbar-thumb:active {
+  background: color-mix(in srgb, var(--cmux-text, var(--agent-text, currentColor)) 55%, transparent) padding-box;
+}
+`;
+
 /** On a scroller whose track stops short of its ends: `--cmux-inset-scroller-start` below the top (clear of a sticky header) and `--cmux-inset-scroller-end` above the bottom (clear of a rounded corner; the edited-files card). Only a drawn scrollbar has a track ("Show scroll bars: Always", `data-scrollers="legacy"`); WebKit's overlay one keeps its own. */
 export const INSET_SCROLLER_ATTRIBUTE = "data-cmux-inset-scroller";
 
@@ -1134,6 +1189,7 @@ export function installScrollers(document: Document, timers: ScrollTimers = defa
       SCROLLER_ROOT_CSS +
       CARD_SCROLLER_CSS +
       MINIMAL_SCROLLER_CSS +
+      SCROLL_ONLY_THUMB_CSS +
       INSET_SCROLLER_CSS +
       MONACO_SCROLLER_CSS +
       RESIZE_HANDLE_CSS;

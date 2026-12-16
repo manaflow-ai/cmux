@@ -1032,6 +1032,89 @@ class Fetch(unittest.TestCase):
         self.assertIn("steps.history-restore.outcome == 'success'", record[:record.index("run: |")])
 
 
+SHA = "a1" * 20
+
+
+def verdict_zip(*shards, sha=SHA) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for shard, files in shards:
+            archive.writestr(f"early-verdict-{shard}.json", json.dumps({"sha": sha, "files": files, "results": {}}))
+        archive.writestr("notes.txt", "ignored")
+    return out.getvalue()
+
+
+class FetchVerdict(unittest.TestCase):
+    """react-apps-base-check reads the base's verdict (webviews-base-verdict.yml) instead of replaying a red base."""
+
+    def serve(self, listings, zips, runs=()):
+        calls = []
+        listings = list(listings)
+        runs = list(runs)
+
+        def get(url, token):
+            calls.append(url)
+            if "/actions/artifacts?" in url:
+                return 200, {}, listings.pop(0) if len(listings) > 1 else listings[0]
+            if "/actions/workflows/webviews-base-verdict.yml/runs?" in url:
+                status = runs.pop(0) if runs else "completed"
+                return 200, {}, json.dumps({"workflow_runs": [{"status": status}]}).encode()
+            for id, body in zips.items():
+                if url == f"https://api.example/artifacts/{id}/zip":
+                    return 302, {"Location": f"https://blob.example/{id}"}, b""
+                if url == f"https://blob.example/{id}":
+                    return 200, {}, body
+            return 404, {}, b""
+        return get, calls
+
+    def verdict(self, id, created="2026-12-09T10:00:00Z", **kw):
+        return item(id, created, name=history.verdict_name(SHA), **kw)
+
+    def test_the_shards_land_where_early_known_reads(self):
+        get, calls = self.serve([listed(self.verdict(1))], {1: verdict_zip((1, ["a.test.ts"]), (2, ["b.test.ts"]))})
+        with tempfile.TemporaryDirectory() as tmp:
+            written, said = history.fetch_verdict("o/r", SHA, Path(tmp), "tok", get=get)
+            self.assertEqual(written, 2, said)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["early-verdict-1.json", "early-verdict-2.json"])
+            early = [json.loads(p.read_text()) for p in sorted(Path(tmp).glob("early-*.json"))]
+        self.assertEqual([e["files"] for e in early], [["a.test.ts"], ["b.test.ts"]])
+        self.assertIn(f"name={history.verdict_name(SHA)}", calls[0])
+
+    def test_another_commits_shards_and_forks_are_not_read(self):
+        get, _ = self.serve([listed(self.verdict(1, head_repo=9))], {})
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(history.fetch_verdict("o/r", SHA, Path(tmp), None, get=get)[0], 0)
+        get, _ = self.serve([listed(self.verdict(2))], {2: verdict_zip((1, ["a.test.ts"]), sha="b2" * 20)})
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(history.fetch_verdict("o/r", SHA, Path(tmp), None, get=get)[0], 0)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+        self.assertEqual(history.fetch_verdict("o/r", "HEAD", Path("/nonexistent"), None, get=get)[0], 0)
+
+    def test_an_unfinished_verdict_run_is_waited_on(self):
+        get, calls = self.serve([listed(), listed(self.verdict(3))], {3: verdict_zip((1, ["a.test.ts"]))},
+                                runs=["in_progress"])
+        slept = []
+        with tempfile.TemporaryDirectory() as tmp:
+            written, said = history.fetch_verdict("o/r", SHA, Path(tmp), None, wait=600, get=get,
+                                                  sleep=slept.append, clock=lambda: 0.0)
+        self.assertEqual(written, 1, said)
+        self.assertEqual(slept, [history.VERDICT_POLL_S])
+
+    def test_no_run_or_no_wait_answers_at_once(self):
+        get, calls = self.serve([listed()], {}, runs=["completed"])
+        slept = []
+        with tempfile.TemporaryDirectory() as tmp:
+            written, said = history.fetch_verdict("o/r", SHA, Path(tmp), None, wait=600, get=get, sleep=slept.append)
+        self.assertEqual((written, slept), (0, []))
+        self.assertIn("no webviews-base-verdict-", said)
+        clock = iter([0.0, 601.0, 601.0])
+        get, _ = self.serve([listed()], {}, runs=["in_progress"] * 5)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(history.fetch_verdict("o/r", SHA, Path(tmp), None, wait=600, get=get, sleep=slept.append,
+                                                   clock=lambda: next(clock))[0], 0)
+        self.assertEqual(slept, [])
+
+
 class PassedBefore(unittest.TestCase):
     """A newer head's shard reads the files its previous head passed (ci-web.yml reuses those its change cannot reach)."""
 
