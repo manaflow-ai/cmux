@@ -9,18 +9,17 @@
     {
       "compat": "cmux-tui/spec/api-compat.json",
       "counts": {
-        "commands": 319,
+        "commands": 323,
         "events": 103
       },
       "daemon": "cmux-tui daemon (Mac, Linux, and the session host on every Cloud machine)",
-      "digest": "fnv1a64:146ff1737b96cc36",
-      "gap": "identify {\"revisions\": true} reports the revision range and capability names, not schemas",
+      "digest": "fnv1a64:b689b548cc5724fa",
       "id": "mux",
       "lists": {
         "commands": "/commands",
         "events": "/events"
       },
-      "served_by": null,
+      "served_by": "api-describe, describe-api, api-list, api-llms (section mux; capabilities api-describe-v1, api-list-v1)",
       "spec": "cmux-tui/spec/sdk-schema.json",
       "transport": "unix socket, JSON lines (private mux protocol)"
     },
@@ -32,13 +31,12 @@
       },
       "daemon": "cmux-tui daemon (public cmux.protocol/2 boundary for the CLI and SDKs)",
       "digest": "fnv1a64:3ed011822fb7a03f",
-      "gap": "only settings.schema is served; operations are not",
       "id": "resource-api-v2",
       "lists": {
         "errors": "/errors",
         "operations": "/operations"
       },
-      "served_by": null,
+      "served_by": "api-describe, describe-api, api-list, api-llms on the daemon socket (section resource-api-v2)",
       "spec": "cmux-tui/spec/resource-operations-v2.json",
       "transport": "unix socket, cmux.protocol/2 envelopes"
     },
