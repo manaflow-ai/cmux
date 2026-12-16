@@ -863,6 +863,18 @@ jobs:
       contents: read
       id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
 
+  cmux-next-app-stall-bench:
+    name: cmux-next app stall bench
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-app-stall-bench.yml') }}
+    uses: ./.github/workflows/cmux-next-app-stall-bench.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-cmux-next-app-stall-bench-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
+
   cmux-next-ui-shells:
     name: ui shells build
     needs: route
