@@ -222,6 +222,15 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         #expect(!native.isNative(tab: "s9", macID: "mac-studio"))
     }
 
+    @Test func sameSurfaceIDOnAnotherMacDoesNotRetainAClosedPage() {
+        let native = NativeBrowserTabs.unsaved()
+        native.open(tab: "s1", macID: "mac-a", at: URL(string: "https://a.example"))
+        native.open(tab: "s1", macID: "mac-b", at: URL(string: "https://b.example"))
+        native.retain(tabsByMac: ["mac-a": ["s1"], "mac-b": []])
+        #expect(native.isNative(tab: "s1", macID: "mac-a"))
+        #expect(!native.isNative(tab: "s1", macID: "mac-b"))
+    }
+
     /// A Mac page only the mirror can show has no Open on iPhone row to refuse with a toast.
     @Test func theMacsLocalhostStaysMirrored() async throws {
         let (source, _, _) = try await linked(at: "http://localhost:3000/", native: NativeBrowserTabs.unsaved())

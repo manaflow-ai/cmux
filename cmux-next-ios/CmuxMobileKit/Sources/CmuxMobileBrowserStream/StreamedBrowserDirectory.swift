@@ -47,6 +47,7 @@ public final class StreamedBrowserDirectory {
     public var missingGrace: Duration = .seconds(10)
     private var missingSince: [String: ContinuousClock.Instant] = [:]
     private var lastRetained: Set<String> = []
+    private var lastRetainedByMac: [String: Set<String>]?
     private var recheck: Task<Void, Never>?
     private var appActive = true
 
@@ -136,6 +137,8 @@ public final class StreamedBrowserDirectory {
     /// Hears the tabs the Macs list (``retain(tabs:)``) and placeholder tabs that
     /// became real (``rename(tab:to:)``): pages opened on the iPhone follow them.
     public var tabsRetained: (@MainActor (Set<String>) -> Void)?
+    /// Hears each Mac's tab list separately. Surface ids repeat across Macs.
+    public var tabsRetainedByMac: (@MainActor ([String: Set<String>]) -> Void)?
     public var tabRenamed: (@MainActor (_ old: String, _ new: String) -> Void)?
     /// Hears one Mac's browser tabs each time it lists its workspaces: a tab new since
     /// the last list opens where Settings → Browser → Open New Pages says.
@@ -256,7 +259,21 @@ public final class StreamedBrowserDirectory {
     /// a redial never opens it again (transport-verify-20261019.md defect 7).
     public func retain(tabs: Set<String>) {
         tabsRetained?(tabs)
+        lastRetainedByMac = nil
         lastRetained = tabs
+        retainModels(tabs: tabs)
+    }
+
+    /// Retains native pages using the Mac that owns each surface id.
+    public func retain(tabsByMac: [String: Set<String>]) {
+        tabsRetainedByMac?(tabsByMac)
+        lastRetainedByMac = tabsByMac
+        let tabs = tabsByMac.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        lastRetained = tabs
+        retainModels(tabs: tabs)
+    }
+
+    private func retainModels(tabs: Set<String>) {
         // A reconnect can publish a workspace with tabs missing for a few seconds (the Mac's
         // list comes back in pieces): closing the model then drops its select-menu sheet and JS
         // alert. A tab goes only once it stays missing for ``missingGrace``.
@@ -285,7 +302,8 @@ public final class StreamedBrowserDirectory {
         recheck = Task { [weak self] in
             try? await Task.sleep(for: self?.missingGrace ?? .seconds(10))
             guard !Task.isCancelled, let self else { return }
-            retain(tabs: lastRetained)
+            if let lastRetainedByMac { retain(tabsByMac: lastRetainedByMac) }
+            else { retain(tabs: lastRetained) }
         }
         for key in stills.keys where !tabs.contains(Self.parts(key).tab) { stills.removeValue(forKey: key) }
     }

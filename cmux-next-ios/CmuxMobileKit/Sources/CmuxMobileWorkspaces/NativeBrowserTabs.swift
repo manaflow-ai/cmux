@@ -506,6 +506,17 @@ public final class NativeBrowserTabs {
         for key in Array(nativeKeys) where !tabs.contains(Self.tab(ofKey: key)) { forget(key) }
     }
 
+    /// The Macs' tab lists keyed by owner. Surface ids repeat across Macs.
+    public func retain(tabsByMac: [String: Set<String>]) {
+        for key in Array(nativeKeys) {
+            guard let macID = Self.macID(ofKey: key), let tabs = tabsByMac[macID] else {
+                if Self.macID(ofKey: key) != nil { forget(key) }
+                continue
+            }
+            if !tabs.contains(Self.tab(ofKey: key)) { forget(key) }
+        }
+    }
+
     /// A new workspace's placeholder tab became the Mac's real tab.
     public func rename(tab old: String, to new: String) {
         guard old != new else { return }
