@@ -715,9 +715,8 @@ fn a_gone_directory_is_not_resumed_and_a_failed_resume_is_not_retried() {
     fs::remove_dir_all(&gone).unwrap();
     kill_pane_shell_and_host(&harness, &pane.terminal_id);
     let second = wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
-    let surface = new_surface_of(&harness, &pane.terminal_id);
     std::thread::sleep(Duration::from_secs(2));
-    let text = screen(&harness, surface);
+    let text = pane_screen(&harness, &pane.terminal_id);
     let after = text.rsplit_once("session restored").map(|(_, tail)| tail).unwrap_or_default();
     assert!(!after.contains("resumed-7577:[once]"), "a gone directory resumed: {text}");
     kill_pane_shell_and_host(&harness, &pane.terminal_id);
@@ -781,10 +780,15 @@ fn with_program_resume_off_nothing_runs() {
     wait_records(&harness, &pane.terminal_id, "resumable did not report", |held| held.len() == 1);
     kill_pane_shell_and_host(&harness, &pane.terminal_id);
     wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
-    let surface = new_surface_of(&harness, &pane.terminal_id);
-    wait_for_screen(&harness.socket, surface, "resume with resumable off-case");
+    // Through the pane's current surface on every read: the shell's exit and
+    // the host's loss each respawn it with a new surface.
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(10));
+    while !pane_screen(&harness, &pane.terminal_id).contains("resume with resumable off-case") {
+        assert!(Instant::now() < deadline, "the restore did not say it skipped the resume");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     std::thread::sleep(Duration::from_secs(1));
-    let text = screen(&harness, surface);
+    let text = pane_screen(&harness, &pane.terminal_id);
     let after = text.rsplit_once("session restored").map(|(_, tail)| tail).unwrap_or_default();
     assert!(!after.contains("resumed-7577:[off-case]"), "it ran: {text}");
 }
@@ -959,7 +963,7 @@ fn neovim_reports_resumes_after_a_crash_and_clears_on_quit() {
         eprintln!("skipped: this test needs Neovim (0.9 or later) on PATH");
         return;
     }
-    let harness = resume_harness("osc7577-nvim", None, None);
+    let mut harness = resume_harness("osc7577-nvim", None, None);
     let pane = new_pane(&harness, "nvim");
     let work = fs::canonicalize(&harness.dir).unwrap().join("project");
     fs::create_dir_all(&work).unwrap();
@@ -995,7 +999,17 @@ fn neovim_reports_resumes_after_a_crash_and_clears_on_quit() {
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    kill_pane_shell_and_host(&harness, &pane.terminal_id);
+    // The whole crash: the daemon and every host die, a new daemon restores.
+    // One restore: killing only the pane's shell and host respawns it twice,
+    // and a second respawn before the slow-starting Neovim reports takes its
+    // resume as failed (dropped, never retried, as the specification asks).
+    let hosts = load_terminal_host_records(&harness.host_root()).unwrap_or_default();
+    harness.sigkill();
+    for (_, record) in &hosts {
+        // SAFETY: each record PID is a terminal host this harness started.
+        unsafe { libc::kill(record.host_pid as libc::pid_t, libc::SIGKILL) };
+    }
+    harness.restart();
     wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
     // The resumed Neovim reports again, for its own new pid and the same
     // session file.
