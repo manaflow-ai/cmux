@@ -18,13 +18,14 @@ const HOST_WORDS = "The cmux router isn't available on devbox-3. Pick another ag
 
 describe("startFailureView: a missing agent", () => {
   test("names the agent, never the code, with the host's words under Details", () => {
+    // An agent added by hand: cmux knows no installer for it (Pi has one since #81187).
     const view = startFailureView(t, {
-      harness: "pi",
-      name: "Pi",
+      harness: "my-acp-agent",
+      name: "My Agent",
       error: "devbox-3 refused to start the agent chat (agent_session.harness_missing).",
       code: HARNESS_MISSING,
     });
-    expect(view.sentence).toBe('switch.notInstalled{"agent":"Pi"}');
+    expect(view.sentence).toBe('switch.notInstalled{"agent":"My Agent"}');
     expect(view.sentence).not.toContain("agent_session");
     expect(view.detail).toContain("agent_session.harness_missing");
     expect(view.notInstalled).toBe(true);

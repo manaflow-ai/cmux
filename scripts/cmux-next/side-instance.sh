@@ -201,6 +201,15 @@ if [[ "$cmd" != list ]]; then
   name="${1:-}"; [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || die "NAME must be lower case letters, digits and dashes"
   shift
 fi
+# A warm slot whose app sits on another volume (an AWS Mac's /Volumes/ephemeral0) keeps its copy under the slot's own
+# side root (loop.py side_root: ~/Library/Caches/cmux-warm/slot-X/side-root), and a call without CMUX_SIDE_ROOT
+# answered "no side instance warm-b" (2026-12-16). With no root given and no copy of that name in the default root,
+# a slot's side root that holds it is the root.
+if [[ -z "${CMUX_SIDE_ROOT:-}" && -n "$name" && ! -e "$root/$name/.side-instance" ]]; then
+  for slot_root in "$HOME"/Library/Caches/cmux-warm/slot-*/side-root; do
+    if [[ -f "$slot_root/$name/.side-instance" ]]; then root="$(cd "$slot_root" && pwd -P)"; break; fi
+  done
+fi
 dir="$root/$name"
 marker="$dir/.side-instance"
 
@@ -261,6 +270,11 @@ cli_env() {
   local tag
   tag="$("$buddy" -c "Print :LSEnvironment:CMUX_TAG" "$copy/Contents/Info.plist" 2>/dev/null || true)"
   if [[ -n "$tag" ]]; then printf 'export CMUX_TAG=%q\n' "$tag"; else echo "unset CMUX_TAG"; fi
+  # A --neutral-shell copy is under capture (a look, a readback): its CLI says so too, so a prompt it sends names no
+  # machine (acpmux cli/sender.rs under_capture) and the transcript shows no "via CLI on <worker>" in the shots.
+  local capture
+  capture="$("$buddy" -c "Print :LSEnvironment:CMUX_CAPTURE_SHELL_HOME" "$copy/Contents/Info.plist" 2>/dev/null || true)"
+  if [[ -n "$capture" ]]; then printf 'export CMUX_CAPTURE_SHELL_HOME=%q\n' "$capture"; else echo "unset CMUX_CAPTURE_SHELL_HOME"; fi
   # --fresh: the copy's daemons run with HOME=NAME/home (their sockets are scoped by it), while the app keeps its
   # acpmux home under the account's (Swift reads the account's home, never HOME): the CLI gets both.
   if grep -qx 'fresh=1' "$marker"; then

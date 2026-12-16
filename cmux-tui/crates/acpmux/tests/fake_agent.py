@@ -168,6 +168,7 @@ import hashlib
 import json
 import sys
 import os
+import json
 import threading
 import time
 
@@ -469,7 +470,51 @@ def prompt_text(params):
     # Who wrote it (hub/prompt_attribution.rs): fixtures match the prompt, opt in to the marks.
     if os.environ.get("FAKE_ECHO_ATTRIBUTION") != "1":
         blocks = [unwrapped(b) for b in blocks if not is_attribution(b)]
-    return "".join(b.get("text", "") for b in blocks)
+    return unwrap_product_wrappers("".join(b.get("text", "") for b in blocks))
+
+
+def product_wrapper_markers():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt_wrappers.json")
+    try:
+        with open(path) as f:
+            return tuple(json.load(f))
+    except (OSError, ValueError):
+        return ("[cmux agent message", "<cross-session-message", "[inbox digest]", "[inbox]",
+                "[notice from ", "From another agent (")
+
+
+def unwrap_product_wrappers(text):
+    """Return fixture words after removing the product's delivery envelopes."""
+    markers = product_wrapper_markers()
+    starts = lambda marker: any(stripped.startswith(marker) for marker in markers if marker == marker)
+    for _ in range(8):
+        stripped = text.strip()
+        if starts("[cmux agent message"):
+            start = stripped.find("\n---\n")
+            end = stripped.find("\n--- end of message", start + 5)
+            if start >= 0 and end >= 0:
+                text = stripped[start + len("\n---\n"):end]
+                continue
+        if starts("<cross-session-message"):
+            start = stripped.find(">")
+            end = stripped.find("</cross-session-message>", start + 1)
+            if start >= 0 and end >= 0:
+                text = stripped[start + 1:end]
+                continue
+        if starts("From another agent ("):
+            text = stripped.split("\n", 1)[1] if "\n" in stripped else ""
+            continue
+        if starts("[notice from ") or starts("[inbox]"):
+            text = stripped.split("\n", 1)[1] if "\n" in stripped else ""
+            continue
+        if starts("[inbox digest]"):
+            lines = stripped.splitlines()
+            nested = next((i for i, line in enumerate(lines[1:], 1)
+                           if any(line.startswith(marker) for marker in markers)), None)
+            text = "\n".join(lines[nested:] if nested is not None else lines[1:])
+            continue
+        return text
+    return text
 
 
 def unwrapped(block):

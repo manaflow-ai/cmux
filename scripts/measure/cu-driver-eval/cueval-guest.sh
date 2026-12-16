@@ -150,6 +150,13 @@ fi
 export PATH="$app/Contents/Resources/bin:/opt/homebrew/bin:$PATH" CUEVAL_CMUX_BIN="$cli" CUEVAL_CMUX_TAG=nightly
 export CUEVAL_CMUX_CU_COMMAND="$cu_command" CUEVAL_CLAUDE=/opt/homebrew/bin/claude
 
+note "safari-windows"
+# A web fixture's page must open in a window of its own (multi-agent runs two forms side by side); Safari's
+# default opens a second page as a tab of the first window. TabCreationPolicy 0 is "Never" (always windows).
+safari_pref="$HOME/Library/Containers/com.apple.Safari/Data/Library/Preferences/com.apple.Safari"
+defaults write "$safari_pref" TabCreationPolicy -int 0 2>/dev/null || defaults write com.apple.Safari TabCreationPolicy -int 0 || true
+echo "safari TabCreationPolicy=$(defaults read "$safari_pref" TabCreationPolicy 2>/dev/null || defaults read com.apple.Safari TabCreationPolicy 2>/dev/null || echo unset)"
+
 note "tiers"
 # No model: the tool tier (each tool against the fixtures, the agent cursor on screen) and the multi-agent
 # tier (two scripted agents, leases off and on, parallel-no-thrash). A failing case is a result, not a stop.

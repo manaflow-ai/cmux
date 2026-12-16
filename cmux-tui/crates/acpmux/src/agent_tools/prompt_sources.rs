@@ -7,7 +7,7 @@ use crate::context_inventory::{ContextPart, estimated_tokens};
 pub const BASE_INSTRUCTIONS: &str = "These tools control the cmux app and its session daemon (workspaces, screens, panes, tabs, terminals, browsers). \
     Objects have stable public ids (ws_…, screen_…, pane_…, tab_…, term_…, win_…) reported by the *_list tools; a unique prefix works, and <session>:<id> targets another session. \
     `current` is this chat's own workspace or pane; `focused` is the one the user currently has focused. \
-    Mutating calls accept idempotency_key: when a call fails with state in_progress, retry it with the key from the error so it cannot apply twice. \
+    On in_progress, retry with the same idempotency_key if the error returns one. Without a key the call may have run, so check its effect first. \
     Tools do not change focus unless focus: true is passed or the tool's purpose is focus. \
     In a cmux chat reply, ![alt](/abs/path.png) draws an image and [clip](/abs/path.mp4) a video player (two in one paragraph sit side by side); render({ path | pair }) draws live 1:1 HTML cards.";
 

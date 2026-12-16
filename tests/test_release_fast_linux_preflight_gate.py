@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 import urllib.error
 
@@ -422,6 +426,237 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
         self.assertEqual(uni_attempts, 2)
         self.assertEqual(sleeps, [preflight.DEFAULT_RETRY_BACKOFF_SECONDS])
 
+
+    def test_exports_manifest_universal_json_when_primary_manifest_is_arm64_only_rc3_replay(self) -> None:
+        # Replays RC3 (#49818697523): write-once manifest.json is arm64-only while
+        # manifest-universal.json holds all 7/7 aarch64 + 7/7 x86_64 binaries.
+        docs = {
+            f"http://127.0.0.1/cmux-tui/{COMMIT}/manifest.json": {
+                "commit": COMMIT,
+                "binaries": _binaries_for("aarch64-apple-darwin"),
+            },
+            f"http://127.0.0.1/cmux-tui/{COMMIT}/manifest-universal.json": {
+                "commit": COMMIT,
+                "binaries": _binaries_for("aarch64-apple-darwin", "x86_64-apple-darwin"),
+            },
+        }
+        result = preflight.run_preflight(
+            commit=COMMIT,
+            key=KEY,
+            variants_raw="arm64 x86_64 universal",
+            event_name="workflow_dispatch",
+            prepare_tag="v2.0.0",
+            base_url="http://127.0.0.1/cmux-tui",
+            fetcher=lambda url, _t: docs[url],
+            clock=FakeClock([0.0, 0.1, 0.2, 0.3]),
+        )
+        self.assertEqual(result.status, "PASS")
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(result.commit, COMMIT)
+        self.assertEqual(result.manifest, "manifest-universal.json")
+        self.assertEqual(result.to_dict()["manifest"], "manifest-universal.json")
+
+        # Verify main() writes manifest=manifest-universal.json to GITHUB_OUTPUT.
+        with tempfile.TemporaryDirectory() as tmp:
+            gh_out = Path(tmp) / "gh-out.txt"
+            gh_out.write_text("", encoding="utf-8")
+            old_out = os.environ.get("GITHUB_OUTPUT")
+            orig_run = preflight.run_preflight
+            try:
+                os.environ["GITHUB_OUTPUT"] = str(gh_out)
+                preflight.run_preflight = lambda **kw: orig_run(fetcher=lambda url, _t: docs[url], **kw)
+                rc = preflight.main([
+                    "--commit", COMMIT,
+                    "--key", KEY,
+                    "--variants", "x86_64",
+                    "--event-name", "workflow_dispatch",
+                    "--prepare-tag", "v2.0.0",
+                    "--base-url", "http://127.0.0.1/cmux-tui",
+                ])
+            finally:
+                preflight.run_preflight = orig_run
+                if old_out is None:
+                    os.environ.pop("GITHUB_OUTPUT", None)
+                else:
+                    os.environ["GITHUB_OUTPUT"] = old_out
+            self.assertEqual(rc, 0)
+            outputs = dict(line.split("=", 1) for line in gh_out.read_text().splitlines() if "=" in line)
+            self.assertEqual(outputs.get("commit"), COMMIT)
+            self.assertEqual(outputs.get("manifest"), "manifest-universal.json")
+
+    def test_exports_manifest_universal_json_when_following_universal_json_pointer(self) -> None:
+        docs = {
+            f"http://127.0.0.1/cmux-tui/{COMMIT}/manifest.json": {
+                "commit": COMMIT,
+                "binaries": _binaries_for("aarch64-apple-darwin"),
+            },
+            f"http://127.0.0.1/cmux-tui/tree/{KEY}/universal.json": {
+                "key": KEY,
+                "commit": UNIVERSAL_COMMIT,
+                "manifest": "manifest-universal.json",
+                "binaries": {
+                    "cmux-tui-aarch64-apple-darwin": hashlib.sha256(b"arm").hexdigest(),
+                    "cmux-tui-x86_64-apple-darwin": hashlib.sha256(b"x64").hexdigest(),
+                },
+            },
+            f"http://127.0.0.1/cmux-tui/{UNIVERSAL_COMMIT}/manifest-universal.json": {
+                "commit": UNIVERSAL_COMMIT,
+                "binaries": _binaries_for("aarch64-apple-darwin", "x86_64-apple-darwin"),
+            },
+        }
+
+        def fetch(url: str, _t: float) -> dict:
+            if url not in docs:
+                raise OSError("404 not found")
+            return docs[url]
+
+        result = preflight.run_preflight(
+            commit=COMMIT,
+            key=KEY,
+            variants_raw="arm64 x86_64 universal",
+            event_name="push",
+            base_url="http://127.0.0.1/cmux-tui",
+            fetcher=fetch,
+            clock=FakeClock([0.0, 0.1, 0.2, 0.3, 0.4, 0.5]),
+        )
+        self.assertEqual(result.status, "PASS")
+        self.assertEqual(result.commit, UNIVERSAL_COMMIT)
+        self.assertEqual(result.manifest, "manifest-universal.json")
+
+    def test_release_workflow_wires_resolved_manifest_name_and_replays_rc3_install_step(self) -> None:
+        doc = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+        jobs = doc["jobs"]
+        resolve_job = jobs["resolve-release-cmux-tui-client"]
+        self.assertEqual(
+            resolve_job["outputs"].get("manifest"),
+            "${{ steps.preflight-slices.outputs.manifest || 'manifest.json' }}",
+        )
+
+        for sign_job in ("build-sign-notarize", "build-sign-notarize-blacksmith"):
+            step = next(
+                s for s in jobs[sign_job]["steps"]
+                if s.get("name") == "Install universal Ghostty CLI helper"
+            )
+            self.assertEqual(
+                step["env"].get("CMUX_TUI_CLIENT_MANIFEST"),
+                "${{ needs.resolve-release-cmux-tui-client.outputs.manifest }}",
+            )
+            steps = jobs[sign_job]["steps"]
+            build = next(s for s in steps if s.get("name") == "Build app (Release)")
+            self.assertLess(steps.index(step), steps.index(build))
+            run_script = step["run"]
+            self.assertIn('--release-tree-key "$CMUX_TUI_CLIENT_KEY"', run_script)
+            self.assertIn("manifest-universal.json", run_script)
+            self.assertIn("https://files.cmux.com/cmux-tui/${cmux_tui_commit}/${cmux_tui_manifest}", run_script)
+
+        # Replay the exact shell step from build-sign-notarize with mocked tools.
+        install_step = next(
+            s for s in jobs["build-sign-notarize"]["steps"]
+            if s.get("name") == "Install universal Ghostty CLI helper"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            (root / "scripts" / "cmux-next").mkdir(parents=True)
+            args_log = root / "install-args.txt"
+            gh_env = root / "gh-env.txt"
+            gh_env.write_text("", encoding="utf-8")
+
+            # Fake scripts invoked around install-cmux-tui-client.sh
+            for rel in (
+                "scripts/install-prebuilt-ghostty-cli-helper.sh",
+                "scripts/cmux-next/write-cmux-tui-version.sh",
+                "scripts/thin-app-bundle.sh",
+                "scripts/cmux-next/check-daemon-capabilities.sh",
+            ):
+                p = root / rel
+                p.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+                p.chmod(0o755)
+            installer = root / "scripts/install-cmux-tui-client.sh"
+            installer.write_text(
+                "#!/bin/bash\nprintf '%s\n' \"$@\" > " + repr(str(args_log)) + "\n",
+                encoding="utf-8",
+            )
+            installer.chmod(0o755)
+
+            arm_only_json = json.dumps({"commit": COMMIT, "binaries": {"cmux-tui-aarch64-apple-darwin": "1" * 64}})
+            univ_json = json.dumps({
+                "commit": COMMIT,
+                "binaries": {
+                    "cmux-tui-aarch64-apple-darwin": "1" * 64,
+                    "cmux-tui-x86_64-apple-darwin": "2" * 64,
+                },
+            })
+            fake_curl = fake_bin / "curl"
+            fake_curl.write_text(
+                "#!/bin/bash\n"
+                "url=\"${@: -1}\"\n"
+                "if [[ \"$url\" == */manifest.json ]]; then\n"
+                f"  printf '%s' {arm_only_json!r}\n"
+                "  exit 0\n"
+                "fi\n"
+                "if [[ \"$url\" == */manifest-universal.json && \"${SERVE_UNIVERSAL:-1}\" == 1 ]]; then\n"
+                f"  printf '%s' {univ_json!r}\n"
+                "  exit 0\n"
+                "fi\n"
+                "exit 22\n",
+                encoding="utf-8",
+            )
+            fake_curl.chmod(0o755)
+
+            base_env = {
+                **os.environ,
+                "PATH": f"{fake_bin}:{os.environ['PATH']}",
+                "GITHUB_ENV": str(gh_env),
+                "RUNNER_TEMP": str(root),
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+                "PREPARE_TAG": "v2.0.0",
+                "RELEASE_VARIANT": "x86_64",
+                "CMUX_TUI_CLIENT_COMMIT": COMMIT,
+                "CMUX_TUI_CLIENT_KEY": KEY,
+                "CMUX_TUI_CLIENT_MANIFEST": "manifest-universal.json",
+                "SERVE_UNIVERSAL": "1",
+            }
+            # (a) Explicit manifest-universal.json succeeds on x86_64.
+            res = subprocess.run(["/bin/bash", "-e", "-c", install_step["run"]], cwd=root, env=base_env, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn(f"https://files.cmux.com/cmux-tui/{COMMIT}/manifest-universal.json", args_log.read_text().splitlines())
+
+            # (b) Defense-in-depth: manifest.json arm64-only falls back to manifest-universal.json.
+            args_log.unlink()
+            res_fb = subprocess.run(
+                ["/bin/bash", "-e", "-c", install_step["run"]],
+                cwd=root,
+                env={**base_env, "CMUX_TUI_CLIENT_MANIFEST": "manifest.json"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_fb.returncode, 0, res_fb.stdout + res_fb.stderr)
+            self.assertIn(f"https://files.cmux.com/cmux-tui/{COMMIT}/manifest-universal.json", args_log.read_text().splitlines())
+
+            # (c) Invalid manifest name fails closed before curl or installer.
+            args_log.unlink()
+            res_bad = subprocess.run(
+                ["/bin/bash", "-e", "-c", install_step["run"]],
+                cwd=root,
+                env={**base_env, "CMUX_TUI_CLIENT_MANIFEST": "../evil.json"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res_bad.returncode, 0)
+            self.assertFalse(args_log.exists())
+
+            # (d) Missing x86_64 in both manifest.json and manifest-universal.json fails closed.
+            res_miss = subprocess.run(
+                ["/bin/bash", "-e", "-c", install_step["run"]],
+                cwd=root,
+                env={**base_env, "CMUX_TUI_CLIENT_MANIFEST": "manifest.json", "SERVE_UNIVERSAL": "0"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res_miss.returncode, 0)
+            self.assertFalse(args_log.exists())
 
 if __name__ == "__main__":
     unittest.main()
