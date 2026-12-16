@@ -313,13 +313,11 @@ fn caller(global: &GlobalArgs) -> Caller<CliDaemon> {
     Caller::new(CliDaemon { global: global.clone() }, key, "cmux CLI".into()).detached()
 }
 
-/// One tool call from this process, then the session idles (its cursor hides; its element ids
-/// and last looks stay for the next call).
+/// One tool call from this process. The worker auto-hides a detached CLI session's cursor after
+/// `DETACHED_CURSOR_IDLE` (keeping its element ids and last looks until `DETACHED_IDLE`), instead
+/// of immediately sending `session/idle` and wiping the cursor before its animation can render.
 fn call_once(global: &GlobalArgs, tool: &str, args: &Value) -> Outcome {
-    let caller = caller(global);
-    let outcome = caller.call(tool, args, &new_call_id());
-    caller.idle();
-    outcome
+    caller(global).call(tool, args, &new_call_id())
 }
 
 fn with_machine(mut args: Value, machine: Option<&str>) -> Value {
