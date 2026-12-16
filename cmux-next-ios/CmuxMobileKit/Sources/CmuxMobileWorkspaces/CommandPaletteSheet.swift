@@ -42,7 +42,7 @@ struct CommandPaletteSheet: View {
             .onSubmit(of: .search) {
                 if let first = rows.first(where: \.isEnabled) { source.pick(first) }
             }
-            .navigationTitle(scope == .tabs ? "Search Tabs" : "Command Palette")
+            .navigationTitle(scope == .tabs ? String(localized: "mobile.workspaces.searchTabs.title", defaultValue: "Search Tabs", bundle: .module) : String(localized: "Command Palette", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

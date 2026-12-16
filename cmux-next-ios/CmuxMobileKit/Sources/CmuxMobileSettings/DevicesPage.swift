@@ -127,9 +127,9 @@ struct DevicesPage: View {
                     }
                     .onDelete { offsets in pendingRemoval = offsets.first.map { phones[$0] } }
                 } header: {
-                    Text(CmuxMobileDevice.isPad ? "Mobile Devices" : "Phones")
+                    (CmuxMobileDevice.isPad ? Text("Mobile Devices", bundle: .module) : Text("Phones", bundle: .module))
                 } footer: {
-                    Text(directory != nil ? String(localized: "mobile.devices.phonesFooter", defaultValue: "Remove this iPhone with the button below.", bundle: .module) : "Sign out to remove this \(CmuxMobileDevice.name).")
+                    Text(directory != nil ? String(localized: "mobile.devices.phonesFooter", defaultValue: "Remove this iPhone with the button below.", bundle: .module) : String(localized: "Sign out to remove this \(CmuxMobileDevice.name).", bundle: .module))
                 }
             }
             if directory != nil {
@@ -225,7 +225,7 @@ struct DevicesPage: View {
             }
             // No long-press menu in Settings for v1 (UnfinishedFeature.longPressMenus); the swipe stays.
             .modifier(DeviceRemoveMenu(shows: UnfinishedFeature.longPressMenus.isEnabled() && canRemove(device),
-                                       title: device.kind == .mac ? "Remove Mac" : "Remove iPhone") {
+                                       title: device.kind == .mac ? String(localized: "Remove Mac", bundle: .module) : String(localized: "Remove iPhone", bundle: .module)) {
                 pendingRemoval = device
             })
     }
@@ -369,7 +369,9 @@ struct DevicesPage: View {
 /// UnfinishedFeature.longPressMenus): no menu at all while it is off.
 private struct DeviceRemoveMenu: ViewModifier {
     let shows: Bool
-    let title: LocalizedStringKey
+    /// Already looked up in this module's catalog: a `LocalizedStringKey` here resolved in the app's
+    /// bundle, which has no catalog, so a German phone read "Remove iPhone".
+    let title: String
     let remove: () -> Void
 
     func body(content: Content) -> some View {

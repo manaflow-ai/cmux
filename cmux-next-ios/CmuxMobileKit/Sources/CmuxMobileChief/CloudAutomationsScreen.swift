@@ -63,7 +63,7 @@ public struct CloudAutomationsScreen: View {
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(String(localized: "Delete", bundle: .module), systemImage: "trash", role: .destructive) { deleting = row }
                                 .disabled(!model.canAct)
-                            Button(row.enabled ? "Pause" : "Resume", systemImage: row.enabled ? "pause" : "play") {
+                            Button(row.enabled ? String(localized: "Pause", bundle: .module) : String(localized: "Resume", bundle: .module), systemImage: row.enabled ? "pause" : "play") {
                                 Task { await model.setEnabled(row, !row.enabled) }
                             }
                             .tint(.orange)
@@ -144,7 +144,7 @@ struct CloudAutomationActions: View {
     @ViewBuilder private var buttons: some View {
         Button(String(localized: "Run Now", bundle: .module), systemImage: "play.circle") { Task { await model.runNow(row) } }
             .accessibilityIdentifier("automations.run")
-        Button(row.enabled ? "Pause" : "Resume", systemImage: row.enabled ? "pause.circle" : "play") {
+        Button(row.enabled ? String(localized: "Pause", bundle: .module) : String(localized: "Resume", bundle: .module), systemImage: row.enabled ? "pause.circle" : "play") {
             Task { await model.setEnabled(row, !row.enabled) }
         }
         .accessibilityIdentifier("automations.toggle")

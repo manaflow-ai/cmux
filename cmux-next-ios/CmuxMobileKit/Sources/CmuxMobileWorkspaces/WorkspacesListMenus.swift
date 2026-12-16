@@ -91,7 +91,7 @@ extension WorkspacesList {
     private func arrangeMenu(_ ws: Workspace, inbox: WorkspaceInbox) -> UIMenu {
         let order = inbox.macOrder(of: ws)
         var items: [UIMenuElement] = [
-            action(ws.isPinned ? "Unpin Workspace" : "Pin Workspace", ws.isPinned ? "pin.slash" : "pin") {
+            action(ws.isPinned ? String(localized: "Unpin Workspace", bundle: .module) : String(localized: "Pin Workspace", bundle: .module), ws.isPinned ? "pin.slash" : "pin") {
                 theme.haptics.selection()
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setPinned(ws, !ws.isPinned) }
             },
@@ -253,7 +253,7 @@ extension WorkspacesList {
         var editItems: [UIMenuElement] = [
             action("Rename Group…", "pencil.line") { startRenameGroup(group, macID: macID) },
             UIMenu(title: "Set Workspace Group Color…", image: UIImage(systemName: "paintpalette"), children: colors),
-            action(group.isCollapsed ? "Expand Workspace Group" : "Collapse Workspace Group",
+            action(group.isCollapsed ? String(localized: "Expand Workspace Group", bundle: .module) : String(localized: "Collapse Workspace Group", bundle: .module),
                    group.isCollapsed ? "chevron.down" : "chevron.right") {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setGroupCollapsed(group, on: macID, !group.isCollapsed) }
             },

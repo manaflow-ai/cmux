@@ -459,7 +459,9 @@ struct CheckpointsScreen: View {
                     .foregroundStyle(.secondary)
                     .frame(width: Self.column.mark)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(checkpoint.caption ?? "\(checkpoint.isBeforeTurn ? "Before" : "After") “\(checkpoint.title)”").font(.body).lineLimit(2)
+                    Text(checkpoint.caption ?? (checkpoint.isBeforeTurn
+                        ? String(localized: "mobile.agentChat.checkpoint.before", defaultValue: "Before “\(checkpoint.title)”", bundle: .module)
+                        : String(localized: "mobile.agentChat.checkpoint.after", defaultValue: "After “\(checkpoint.title)”", bundle: .module))).font(.body).lineLimit(2)
                     // Branch and head on one line, count and age on the next (one line truncated the age).
                     HStack(spacing: 4) {
                         if let branch = checkpoint.branch { Text(branch).font(.footnote.monospaced()).lineLimit(1).truncationMode(.middle) }

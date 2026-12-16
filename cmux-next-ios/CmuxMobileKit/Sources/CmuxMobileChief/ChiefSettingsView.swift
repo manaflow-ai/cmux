@@ -451,7 +451,7 @@ public struct ChiefSettingsView: View {
         Section {
             DisclosureGroup(String(localized: "mobile.chief.diagnostics", defaultValue: "Diagnostics", bundle: .module)) {
                 LabeledContent(String(localized: "Engine read", bundle: .module), value: session.engineError.map { String(describing: $0) } ?? "OK")
-                LabeledContent(String(localized: "Report", bundle: .module), value: session.engineReportIsCurrent ? "Current" : (report == nil ? "None" : "Kept from earlier"))
+                LabeledContent(String(localized: "Report", bundle: .module), value: session.engineReportIsCurrent ? String(localized: "Current", bundle: .module) : (report == nil ? String(localized: "None", bundle: .module) : String(localized: "Kept from earlier", bundle: .module)))
                 if let failure = session.lastTurnFailure {
                     LabeledContent(String(localized: "Last failed turn", bundle: .module), value: failure.detail)
                 }

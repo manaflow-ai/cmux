@@ -20,7 +20,7 @@ enum PromptFold {
     /// A count of lines that folds.
     static func isLong(_ lineCount: CGFloat) -> Bool { lineCount > CGFloat(lines) }
 
-    static func label(open: Bool) -> String { open ? "Show less" : "Show more" }
+    static func label(open: Bool) -> String { open ? String(localized: "Show less", bundle: .module) : String(localized: "Show more", bundle: .module) }
 
     /// Where `text`, laid out `width` wide, starts its line after the first ``lines`` (a UTF-16
     /// offset into `text`), or nil when it fits in them.

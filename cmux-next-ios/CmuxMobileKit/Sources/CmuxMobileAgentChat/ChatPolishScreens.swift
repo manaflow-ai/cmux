@@ -131,7 +131,7 @@ struct SessionInfoScreen: View {
                 switch permissions {
                 case .loading: CmuxSpinner()
                 case .failed: Text("Unknown", bundle: .module)
-                case .loaded(let state): Text(state.allowedForChat ? "On" : "Off")
+                case .loaded(let state): Text(state.allowedForChat ? String(localized: "On", bundle: .module) : String(localized: "Off", bundle: .module))
                 }
             }
             .accessibilityIdentifier("chat.info.allowForChat")
@@ -691,7 +691,7 @@ struct ChatReplayControls: View {
                 Spacer()
                 Button(String(localized: "Previous tool call", bundle: .module), systemImage: "backward.end") { player.previousToolCall() }
                     .labelStyle(.iconOnly)
-                Button(player.playing ? "Pause" : "Play", systemImage: player.playing ? "pause.fill" : "play.fill") { player.toggle() }
+                Button(player.playing ? String(localized: "Pause", bundle: .module) : String(localized: "Play", bundle: .module), systemImage: player.playing ? "pause.fill" : "play.fill") { player.toggle() }
                     .labelStyle(.iconOnly)
                     .font(.title2)
                     .accessibilityIdentifier("chat.replay.play")

@@ -32,9 +32,6 @@ BARE = (
     # An English plural built in code (`\(n == 1 ? "file" : "files")`): no catalog can translate it, and
     # other languages' plural forms are not one/other. Use a plural catalog entry ("%lld files changed").
     re.compile(r'== 1 \? "[A-Za-z ]+" : "[A-Za-z ]+"'),
-    # A VoiceOver value picked between two English words (`open ? "Expanded" : "Collapsed"`): a String,
-    # never looked up, so a German phone heard "Collapsed" on every "Worked for" fold.
-    re.compile(r'\.accessibilityValue\([^)\n]*\? "[A-Z][A-Za-z ]*" : "[A-Z][A-Za-z ]*"'),
 )
 
 # Dialog, field, page and empty-state titles: a literal is a LocalizedStringKey looked up in Bundle.main, so a
@@ -53,6 +50,15 @@ DIALOG = re.compile(
 # labels below), which no person hears.
 ASSIGNED = re.compile(r'(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\.accessibilityLabel = "([A-Z](?:[^"\\]|\\.)*)"')
 TEST_HOOK_LABELS = {"Bar trace", "Edge probe"}
+
+
+# The same two English words handed to a title, button, menu item or VoiceOver modifier
+# (`Button(ws.isPinned ? "Unpin Workspace" : "Pin Workspace")`, `title: queueing ? "Turn Off…" : "Turn On…"`):
+# a String is never looked up, and a LocalizedStringKey resolves in the app's bundle, which has no catalog.
+# A German phone heard "Collapsed" on every "Worked for" fold and read "Pin Workspace".
+# Debug-only files, labs and demos, `Text(verbatim:)` and the agents' names are not user copy.
+TERNARY = re.compile(r'(?:\bText|\bButton|\bLabel|\baction|navigationTitle|accessibility(?:Label|Hint|Value)|\btitle:)\(?[^\n]*?\? \(?"[A-Z][A-Za-z ]*" : "[A-Z][A-Za-z ]*"')
+TERNARY_EXEMPT = ("verbatim:", '"Codex" : "Claude"')
 
 
 def assigned_labels(text: str) -> list[str]:
@@ -74,12 +80,14 @@ def debug_only(text: str) -> bool:
     return False
 
 
-def bare_lookups(text: str) -> list[str]:
-    """Every literal lookup in `text` that names no bundle."""
+def bare_lookups(text: str, lab: bool = False) -> list[str]:
+    """Every literal lookup in `text` that names no bundle (`lab`: a lab or demo screen's file)."""
     found = [match.group(0) for pattern in BARE for match in pattern.finditer(text)]
     found += assigned_labels(text)
     if not debug_only(text):
         found += [match.group(0) for match in DIALOG.finditer(text)]
+        if not lab:
+            found += [m.group(0) for m in TERNARY.finditer(text) if not any(x in m.group(0) for x in TERNARY_EXEMPT)]
     return found
 
 
@@ -91,7 +99,7 @@ def findings(sources: Path) -> list[str]:
             continue
         for path in sorted(module.rglob("*.swift")):
             text = path.read_text(encoding="utf-8")
-            for lookup in bare_lookups(text):
+            for lookup in bare_lookups(text, lab=any(word in path.stem for word in ("Lab", "Demo", "Gallery"))):
                 line = text[: text.index(lookup)].count("\n") + 1
                 out.append(f"{path.relative_to(ROOT)}:{line}: {lookup}")
     return out
@@ -125,6 +133,12 @@ def test_patterns() -> None:
     assert bare_lookups('Text("\\(n) \\(n == 1 ? "file" : "files") changed")') != []
     assert bare_lookups('.accessibilityValue(line.empty ? "" : (line.open ? "Expanded" : "Collapsed"))') != []
     assert bare_lookups('.accessibilityValue(ChatSpokenCounts.disclosure(open: line.open))') == []
+    assert bare_lookups('Button(ws.isPinned ? "Unpin Workspace" : "Pin Workspace") {') != []
+    assert bare_lookups('TabsKitMenuItem(title: tab.isPinned ? "Unpin Tab" : "Pin Tab", systemImage: "pin")') != []
+    assert bare_lookups('Image(systemName: ws.isPinned ? "pin.slash" : "pin")') == []
+    assert bare_lookups('Text(verbatim: isMock ? "Mock" : "None")') == []
+    assert bare_lookups('title: harness == "codex" ? "Codex" : "Claude"') == []
+    assert bare_lookups('Button(on ? "Pause" : "Resume")', lab=True) == []
     assert bare_lookups('Text("\\(n) files changed", bundle: .module)') == []
     assert bare_lookups('.alert("Rename Workspace", isPresented: $x)') == ['.alert("Rename Workspace"']
     assert bare_lookups('.navigationTitle("Panes")') == ['.navigationTitle("Panes"']

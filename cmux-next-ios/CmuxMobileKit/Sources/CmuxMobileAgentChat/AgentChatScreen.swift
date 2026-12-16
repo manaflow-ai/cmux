@@ -1485,7 +1485,7 @@ struct SentAttachments: View {
         .accessibilityLabel(Text(attachment.video.map { "Video, \(attachment.name), \(AgentVideo.length($0.durationMs))" }
             ?? "Image, \(attachment.name)"))
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint(attachment.video == nil ? "Opens full screen" : "Plays full screen")
+        .accessibilityHint(attachment.video == nil ? String(localized: "Opens full screen", bundle: .module) : String(localized: "Plays full screen", bundle: .module))
         .accessibilityIdentifier(attachment.video == nil ? "attachment.sentImage" : "attachment.sentVideo")
     }
 }

@@ -496,7 +496,7 @@ struct ChatComposer: View {
         .menuOrder(.fixed)
         // Nothing to open until the Mac answered.
         .disabled(store.newChatPickerLoading)
-        .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : "Mode")
+        .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? String(localized: "Model", bundle: .module) : String(localized: "Mode", bundle: .module))
         .accessibilityValue(store.newChatPickerLoading ? Text("Loading", bundle: .module)
             : Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
                 .compactMap { $0 }.joined(separator: ", ")))
@@ -578,7 +578,7 @@ struct ChatComposer: View {
         if let agentSwitch {
             let own = store.newChatHarness ?? store.summary.harness
             let others = agentSwitch.agents.filter { $0.id != own }
-            let title = agentSwitch.opensNewChat ? "New Chat With" : "Other Agents"
+            let title = agentSwitch.opensNewChat ? String(localized: "New Chat With", bundle: .module) : String(localized: "Other Agents", bundle: .module)
             if !others.isEmpty {
                 Section(title) {
                     ForEach(others) { agent in otherAgentRow(agent, agentSwitch) }
@@ -710,7 +710,7 @@ struct ChatComposer: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.cmuxPressFillInLabel)
-        .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
+        .accessibilityLabel(active ? String(localized: "End Voice Mode", bundle: .module) : String(localized: "Voice Mode", bundle: .module))
         .accessibilityIdentifier("agentChat.composer.voice")
     }
 
@@ -758,7 +758,7 @@ struct ChatComposer: View {
                 Button(String(localized: "Steer Now (Interrupt)", bundle: .module), systemImage: "arrow.uturn.right") { send(steer: true) }
             }
         }
-        .accessibilityLabel(state == .stop ? "Stop" : "Send")
+        .accessibilityLabel(state == .stop ? String(localized: "Stop", bundle: .module) : String(localized: "Send", bundle: .module))
         .accessibilityIdentifier("agentChat.composer.send")
         .accessibilityValue(state == .waiting ? (store.uploads.isUploading ? Text("Waiting for attachments to upload", bundle: .module)
                                                  : Text("An attachment didn't upload", bundle: .module)) : Text("", bundle: .module))
