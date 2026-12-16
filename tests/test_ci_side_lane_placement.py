@@ -2295,3 +2295,32 @@ class AppFfiBuildPlacement(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlainSideLabelSpill(unittest.TestCase):
+    """cmux-next.yml hands the placement the plain pool label (SIDE_LABEL=mac-std, RFD 0185). With every owned Mac
+    busy and Blacksmith macOS on, the jobs take Blacksmith at once: the cascade used to skip a label that did not
+    start with glaeda-side-, so they queued on mac-std (run 49894951019, 2026-12-16, mac queue p95 27 min)."""
+
+    def place(self, runners):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out"
+            live = {placement.cascade.LARGE: 0, placement.cascade.SMALL: 0}
+            with mock.patch.object(placement.pool, "GitHub") as github, \
+                    mock.patch.object(placement.cascade, "read", return_value=(live, dict(live), None)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                github.return_value.runners.return_value = runners
+                placement.main(env(SIDE_LABEL="mac-std", CI_BLACKSMITH_MACOS="on", ROUTE_TOKEN="t",
+                                   GITHUB_REPOSITORY="manaflow-ai/cmux", GITHUB_OUTPUT=str(output)))
+            return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def test_every_owned_mac_busy_sends_the_jobs_to_blacksmith(self):
+        busy = [runner(f"mini-{host}-glaeda-4", busy=True, labels=("mac-std",)) for host in "abc"]
+        lines = self.place(busy)
+        spilled = lines["blacksmith_12_jobs"] + lines["blacksmith_6_jobs"]
+        self.assertIn(" cmux-scheme-compile ", spilled)
+
+    def test_an_idle_owned_mac_keeps_its_job(self):
+        idle = [runner("mini-a-glaeda-4", labels=("mac-std",))]
+        lines = self.place(idle)
+        self.assertNotEqual(lines["owned_jobs"].strip(), "")

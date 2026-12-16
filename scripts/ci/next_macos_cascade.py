@@ -134,6 +134,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import json
+import re
 import time
 import sys
 import urllib.error
@@ -894,12 +895,16 @@ def bot_rerun(env: Mapping[str, str]) -> bool:
             and (env.get("GITHUB_TRIGGERING_ACTOR") or "").strip() in RESCUE_ACTORS)
 
 
+# The plain pool names (RFD 0185) cmux-next.yml passes as SIDE_LABEL: side runners carry the pool label itself.
+PLAIN_SIDE_LABEL = re.compile(r"mac-(?:xl|std|light)")
+
+
 def skipped(env: Mapping[str, str]) -> str:
     """Why this run places nothing on Blacksmith before reading anything, or ""."""
     label = (env.get("SIDE_LABEL") or "").strip()
     if (env.get("GITHUB_RUN_ATTEMPT") or "").strip() not in ("", "1") and not bot_rerun(env):
         return "a person re-run keeps its own route"
-    if not label.startswith("glaeda-side-"):
+    if not label.startswith("glaeda-side-") and not PLAIN_SIDE_LABEL.fullmatch(label):
         return f"`{label or 'no label'}` is not an owned side label"
     return ""
 

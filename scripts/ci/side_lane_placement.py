@@ -168,6 +168,16 @@ def _cascade():
 cascade = _cascade()
 
 
+# cmux-next.yml hands the placement the plain pool label (`mac-std`, RFD 0185), not `glaeda-side-...`. Leo, 2026-12-15:
+# "IT'S NOT PAID BECAUSE WE'RE SPONSORED BY BLACKSMITH ... THERE'S NO REASON TO TURN IT OFF." Run 49894951019
+# (2026-12-16 20:17Z, CI_BLACKSMITH_MACOS on) read `mac-std` as no owned side label, so the cascade placed nothing and
+# every Mac job queued on the full owned pool (queue p95 27 min, oldest 95).
+def owned_side_label(label: str) -> bool:
+    """Whether `label` is an owned side label the cascade places for: a glaeda-side-* pool label or a plain pool name."""
+    return bool(cascade.PLAIN_SIDE_LABEL.fullmatch(label or "")) or (
+        (label or "").startswith(pool.SIDE_PREFIX) and pool.persistent(label))
+
+
 def compatible_labels(label: str) -> tuple[str, ...]:
     """`label`, then the same label on each wider class: every label whose runners can run its jobs.
 
@@ -205,7 +215,7 @@ def side_route(label: str, runners: Sequence[Mapping[str, Any]] | None, want: in
     runners while 51 std side runners sat idle; the light jobs could have run
     on any of them.
     """
-    if runners is None or not label.startswith(pool.SIDE_PREFIX) or not pool.persistent(label):
+    if runners is None or not owned_side_label(label):
         return ""
     best, room = "", (0, 0)
     for candidate in compatible_labels(label):
@@ -664,7 +674,7 @@ def decide(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | None,
     attempt = (env.get("GITHUB_RUN_ATTEMPT") or "").strip()
     if attempt not in ("", "1") and not cascade.bot_rerun(env):
         return (), (), f"attempt {attempt} keeps its own route"
-    if not label.startswith(pool.SIDE_PREFIX) or not pool.persistent(label):
+    if not owned_side_label(label):
         return (), (), f"`{label or 'no label'}` is not an owned side label"
     if runners is None:
         return (), (), f"owned runners could not be read live; the jobs keep `{label}`"
@@ -1236,7 +1246,7 @@ def rerun_main(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | No
         env = without_cascade(env, "release-compile")
         jobs = tuple(job for job in jobs if job != "release-compile")
     label = (env.get("SIDE_LABEL") or "").strip()
-    if runners is None or not label.startswith(pool.SIDE_PREFIX) or not pool.persistent(label):
+    if runners is None or not owned_side_label(label):
         owned: tuple[str, ...] = ()
         why = f"owned runners could not be read live, or `{label}` is not an owned side label"
     else:
