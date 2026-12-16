@@ -269,7 +269,7 @@ pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
         max_tokens,
         can_edit_overrides: true,
         overrides: ContextOverrideView {
-            default_text: (family_for_folder(cfg, &meta.harness) != "antigravity")
+            default_text: (!crate::agent_tools::CONCURRENT_WORK_RULE.is_empty())
                 .then(|| crate::agent_tools::CONCURRENT_WORK_RULE.into()),
             user,
             project,

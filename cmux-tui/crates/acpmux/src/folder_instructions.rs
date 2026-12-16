@@ -58,7 +58,9 @@ const CANDIDATES: &[&str] =
 /// not listed reads none, so any candidate is carried to it.
 fn native(family: &str) -> &'static [&'static str] {
     match family {
-        "claude" => &["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
+        // Claude Code reads CLAUDE.md and falls back to AGENTS.md when no CLAUDE.md exists
+        // (Project instructions = claude-md-or-agents-md).
+        "claude" => &["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"],
         "codex" => &["AGENTS.md", "AGENTS.override.md"],
         "gemini" => &["GEMINI.md"],
         // opencode reads AGENTS.md, and CLAUDE.md when there is none.

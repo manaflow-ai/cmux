@@ -101,24 +101,27 @@ pub struct Switches {
 
 impl Default for Switches {
     fn default() -> Self {
-        Switches { claude: true, codex: true, other: true, user_skills: true }
+        Switches { claude: false, codex: false, other: false, user_skills: true }
     }
 }
 
 impl Switches {
-    /// From the settings file's text. A missing or unreadable file, or a key that is not a
-    /// boolean, keeps the default (on): these keys only add text an agent reads.
+    /// From the settings file's text. Built-in guidance switches default off unless explicitly
+    /// enabled; `userSkills` defaults on so the person's own skills reach new chats.
     pub fn from_settings_text(text: Option<&str>) -> Self {
         let doc = text.and_then(crate::user_settings::document);
-        let on = |key: &str| match doc.as_ref().and_then(|d| crate::user_settings::value(d, key)) {
+        let flag = |key: &str, default: bool| match doc
+            .as_ref()
+            .and_then(|d| crate::user_settings::value(d, key))
+        {
             Some(Value::Bool(b)) => b,
-            _ => true,
+            _ => default,
         };
         Switches {
-            claude: on("agents.guidance.claude"),
-            codex: on("agents.guidance.codex"),
-            other: on("agents.guidance.otherAgents"),
-            user_skills: on("agents.guidance.userSkills"),
+            claude: flag("agents.guidance.claude", false),
+            codex: flag("agents.guidance.codex", false),
+            other: flag("agents.guidance.otherAgents", false),
+            user_skills: flag("agents.guidance.userSkills", true),
         }
     }
 

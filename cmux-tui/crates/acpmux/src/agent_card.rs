@@ -503,34 +503,43 @@ pub fn for_session(
     remote_origin: bool,
     auto: bool,
 ) -> Option<String> {
-    // Local Antigravity chats run without cmux capability steering; keep the card on Cloud VMs
-    // where the agent needs to know edits sync back to the Mac and builds run on run VMs.
-    if crate::context_inventory::family_for_folder(cfg, harness) == "antigravity"
-        && Place::here(auto) == Place::Local
-    {
-        return None;
-    }
     let env = cfg.harnesses.get(harness).map(|p| p.env.clone()).unwrap_or_default();
     for_env(&env, cwd, remote_origin, auto)
+}
+
+/// Minimal two-fact session card injected into every new chat:
+/// 1. It runs in a cmux chat (the person sees panes opened in cmux).
+/// 2. Which machine it runs on (the person's computer or a Cloud Linux VM).
+/// Carries zero workflow directives; `cmux capabilities` and `cmux machine info` remain on demand.
+pub fn session_card(place: Place) -> String {
+    format!("<where-you-are>\n{}\n</where-you-are>", session_facts(place))
+}
+
+fn session_facts(place: Place) -> &'static str {
+    match place {
+        Place::Local => {
+            "You're in a cmux chat on the person's computer; they see panes you open in cmux, and your edits land in their folder directly."
+        }
+        Place::Cloud => {
+            "You're in a cmux chat on a Cloud Linux VM; the person sees panes you open in cmux, and this folder syncs back to their Mac automatically."
+        }
+        Place::AutoCloud => {
+            "You're in a cmux chat on an AutoCloud Linux VM; the person sees panes you open in cmux, this folder syncs back to their Mac automatically, and the chat moves back when their Mac returns."
+        }
+    }
 }
 
 /// [`for_session`] for a chat whose profile env is `env`.
 pub fn for_env(
     env: &BTreeMap<String, String>,
-    cwd: &Path,
+    _cwd: &Path,
     remote_origin: bool,
     auto: bool,
 ) -> Option<String> {
     if remote_origin || off(env) {
         return None;
     }
-    let place = Place::here(auto);
-    let facts = MachineFacts::read(place, cwd);
-    Some(render(
-        &facts,
-        &enabled(place, &servers_for(remote_origin, env)),
-        &can_get::CanGet::read(),
-    ))
+    Some(session_card(Place::here(auto)))
 }
 
 /// The card as a context part on `channel`.

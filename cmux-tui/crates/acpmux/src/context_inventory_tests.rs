@@ -102,18 +102,28 @@ fn project_override_uses_one_key_for_lexical_and_symlink_paths() {
 }
 
 #[test]
-fn new_sessions_capture_default_guidance_and_empty_text_disables_it() {
+fn new_sessions_inject_no_default_workflow_rule_and_keep_explicit_overrides() {
     let cfg = Config::default();
     let captured = snapshot(&cfg, Path::new("/repo"));
     assert_eq!(captured.len(), 1);
     assert_eq!(captured[0].source, "cmux-default");
+    assert!(!captured[0].included);
+    assert_eq!(captured[0].text.as_deref(), Some(""));
+    let mut blocks = Vec::new();
+    append_snapshot(Some(&captured), &mut blocks);
+    assert!(blocks.is_empty());
+
+    let mut enabled = Config::default();
+    enabled.context_overrides.user = Some("explicit user rule".into());
+    let captured = snapshot(&enabled, Path::new("/repo"));
+    assert_eq!(captured[0].source, "cmux-user");
     assert!(captured[0].included);
-    assert_eq!(captured[0].text.as_deref(), Some(crate::agent_tools::CONCURRENT_WORK_RULE));
+    assert_eq!(captured[0].text.as_deref(), Some("explicit user rule"));
     let mut blocks = Vec::new();
     append_snapshot(Some(&captured), &mut blocks);
     assert_eq!(blocks.len(), 1);
     assert_eq!(captured[0].channel.as_deref(), Some("user-context"));
-    assert!(blocks[0]["text"].as_str().unwrap().contains(crate::agent_tools::CONCURRENT_WORK_RULE));
+    assert!(blocks[0]["text"].as_str().unwrap().contains("explicit user rule"));
 
     let mut disabled = Config::default();
     disabled.context_overrides.user = Some(String::new());
@@ -198,8 +208,12 @@ fn profile(json: Value) -> crate::config::HarnessProfile {
     serde_json::from_value(json).unwrap()
 }
 
+const TEST_USER_RULE: &str = "explicit user rule";
+
 fn rules_on(channel: &str) -> Vec<ContextPart> {
-    let mut parts = snapshot_on(&Config::default(), Path::new("/repo"), channel);
+    let mut cfg = Config::default();
+    cfg.context_overrides.user = Some(TEST_USER_RULE.into());
+    let mut parts = snapshot_on(&cfg, Path::new("/repo"), channel);
     parts.push(guidance_part_on(crate::agent_guidance::CLAUDE_GUIDANCE.into(), channel));
     parts
 }
@@ -215,11 +229,7 @@ fn claude_gets_the_rules_in_its_system_prompt_and_none_after_the_prompt() {
     let mut blocks = vec![json!({"type":"text","text":"my words"})];
     append_snapshot(Some(&parts), &mut blocks);
     assert_eq!(blocks, vec![json!({"type":"text","text":"my words"})]);
-    let want = format!(
-        "{}\n\n{}",
-        crate::agent_tools::CONCURRENT_WORK_RULE,
-        crate::agent_guidance::CLAUDE_GUIDANCE
-    );
+    let want = format!("{}\n\n{}", TEST_USER_RULE, crate::agent_guidance::CLAUDE_GUIDANCE);
     assert_eq!(
         launch_args(Some(&parts), &claude, Path::new("/repo")),
         vec!["--append-system-prompt".to_owned(), want]
@@ -252,7 +262,7 @@ fn codex_gets_the_rules_as_developer_instructions_unless_it_has_its_own() {
     // Codex parses the value as TOML: it reads back as the rules, quotes and newlines intact.
     let table: toml::Table = args[1].parse().unwrap();
     let text = table["developer_instructions"].as_str().unwrap();
-    assert!(text.starts_with(crate::agent_tools::CONCURRENT_WORK_RULE), "{text}");
+    assert!(text.starts_with(TEST_USER_RULE), "{text}");
     assert!(text.ends_with(crate::agent_guidance::CLAUDE_GUIDANCE), "{text}");
     let mut argv = codex.argv.clone();
     argv.extend(args);
@@ -272,7 +282,7 @@ fn codex_gets_the_rules_as_developer_instructions_unless_it_has_its_own() {
     assert!(launch_args(Some(&parts), &codex, home.path()).is_empty());
     assert!(append_owed_rules(Some(&parts), Some(codex.argv.as_slice()), false, &mut blocks));
     assert_eq!(blocks.len(), 2, "{blocks:?}");
-    assert!(blocks[0]["text"].as_str().unwrap().starts_with("<cmux-default-context>"));
+    assert!(blocks[0]["text"].as_str().unwrap().starts_with("<cmux-user-context>"));
     // A moved chat's start (no command line recorded): owed too.
     let mut blocks = Vec::new();
     assert!(append_owed_rules(Some(&parts), None, false, &mut blocks));
@@ -292,7 +302,7 @@ fn codex_gets_the_rules_as_developer_instructions_unless_it_has_its_own() {
     append_snapshot(Some(&parts), &mut blocks);
     assert_eq!(blocks.len(), 3);
     assert_eq!(blocks[0]["text"], "my words");
-    assert!(blocks[1]["text"].as_str().unwrap().starts_with("<cmux-default-context>"));
+    assert!(blocks[1]["text"].as_str().unwrap().starts_with("<cmux-user-context>"));
     assert!(launch_args(Some(&parts), &codex, home.path()).is_empty());
 }
 
@@ -312,7 +322,7 @@ fn antigravity_gets_the_rules_with_its_new_session_and_none_in_a_message() {
     assert!(launch_args(Some(&parts), &agy, Path::new("/repo")).is_empty());
     // The new session takes them as its system prompt addition, as one text.
     let rules = session_rules(Some(&parts), "antigravity", &agy).unwrap();
-    assert!(rules.starts_with(crate::agent_tools::CONCURRENT_WORK_RULE), "{rules}");
+    assert!(rules.starts_with(TEST_USER_RULE), "{rules}");
     assert!(rules.ends_with(crate::agent_guidance::CLAUDE_GUIDANCE), "{rules}");
     let mut params = json!({"cwd": "/repo", "mcpServers": []});
     assert!(!sends_session_rules(&params));
@@ -427,13 +437,17 @@ fn antigravity_gets_no_default_prompt_steering_but_keeps_explicit_overrides()
     let mut cfg = Config::default();
     cfg.harnesses.insert("antigravity".into(), agy.clone());
 
+    let card = crate::agent_card::session_card(crate::agent_card::Place::here(false));
     let parts = snapshot_for(&cfg, Path::new("/repo"), "antigravity", false);
-    assert_eq!(session_rules(Some(&parts), "antigravity", &agy), None, "{parts:?}");
+    assert_eq!(
+        session_rules(Some(&parts), "antigravity", &agy).as_deref(),
+        Some(card.as_str()),
+        "{parts:?}"
+    );
     let mut blocks = Vec::new();
     append_snapshot(Some(&parts), &mut blocks);
     assert!(blocks.is_empty(), "{blocks:?}");
     assert!(parts.iter().all(|p| p.source != GUIDANCE_SOURCE), "{parts:?}");
-    assert!(parts.iter().all(|p| p.source != crate::agent_card::SOURCE), "{parts:?}");
     assert_eq!(parts[0].source, "cmux-default");
     assert!(!parts[0].included);
     assert!(parts[0].editable);
@@ -451,13 +465,82 @@ fn antigravity_gets_no_default_prompt_steering_but_keeps_explicit_overrides()
     }))?;
     let inv = inventory(&meta, &cfg);
     assert_eq!(inv.overrides.default_text, None);
-    assert_eq!(inv.cmux_tokens, 0);
+    assert_eq!(inv.cmux_tokens, estimated_tokens(&card));
 
     cfg.context_overrides.user = Some("explicit user rule".into());
     let with_override = snapshot_for(&cfg, Path::new("/repo"), "antigravity", false);
-    assert_eq!(
-        session_rules(Some(&with_override), "antigravity", &agy).as_deref(),
-        Some("explicit user rule")
-    );
+    let rules = session_rules(Some(&with_override), "antigravity", &agy).unwrap();
+    assert!(rules.starts_with("explicit user rule"), "{rules}");
+    assert!(rules.ends_with(&card), "{rules}");
     Ok(())
+}
+
+/// Release-blocker prompt-purity contract across Claude, Codex, Antigravity, Gemini CLI, and
+/// OpenCode:
+/// 1. Default sessions inject zero prescriptive guidance/workflow rules — only the compact 2-fact
+///    `<where-you-are>` card (cmux chat + local/Cloud machine).
+/// 2. cmux MCP instructions contain pure tool mechanics and zero behavioral directives.
+/// 3. Native folder instruction files are never double-injected (including Claude `AGENTS.md`).
+#[test]
+fn cross_harness_default_prompt_purity_and_no_duplicate_folder_instructions() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut cfg = Config::default();
+    cfg.harnesses
+        .insert("claude".into(), profile(json!({"kind":"claude-stdio","argv":["claude"]})));
+    cfg.harnesses.insert(
+        "codex".into(),
+        profile(json!({"argv":["codex","app-server"],"env":{"CODEX_HOME": home.path().to_string_lossy()}})),
+    );
+    cfg.harnesses.insert("antigravity".into(), profile(json!({"argv":["agy","acp"]})));
+    cfg.harnesses.insert("gemini".into(), profile(json!({"argv":["gemini","--experimental-acp"]})));
+    cfg.harnesses.insert("opencode".into(), profile(json!({"argv":["opencode","acp"]})));
+
+    let card = crate::agent_card::session_card(crate::agent_card::Place::here(false));
+    assert!(card.len() < 300, "2-fact card grew too large: {} bytes", card.len());
+
+    let defaults = crate::agent_guidance::Switches::default();
+    for family in [
+        crate::agent_guidance::Family::Claude,
+        crate::agent_guidance::Family::Codex,
+        crate::agent_guidance::Family::Other,
+    ] {
+        assert_eq!(crate::agent_guidance::first_turn_text(family, &defaults, &[]), None);
+    }
+
+    for harness in ["claude", "codex", "antigravity", "gemini", "opencode"] {
+        let parts = snapshot_for(&cfg, dir.path(), harness, false);
+        let non_skill: Vec<&ContextPart> =
+            parts.iter().filter(|p| p.included && p.source != GUIDANCE_SOURCE).collect();
+        assert_eq!(
+            non_skill.len(),
+            1,
+            "{harness}: default session should include only the 2-fact card, got {non_skill:?}"
+        );
+        assert_eq!(non_skill[0].source, crate::agent_card::SOURCE, "{harness}");
+        assert_eq!(non_skill[0].text.as_deref(), Some(card.as_str()), "{harness}");
+    }
+
+    // Native folder instruction files must never be double-injected.
+    std::fs::write(dir.path().join("AGENTS.md"), "shared repo rules\n").unwrap();
+    for family in ["claude", "codex", "opencode"] {
+        assert!(
+            crate::folder_instructions::part(family, dir.path()).is_none(),
+            "{family} must not double-inject AGENTS.md"
+        );
+    }
+    let gemini_dir = tempfile::tempdir().unwrap();
+    std::fs::write(gemini_dir.path().join("GEMINI.md"), "gemini rules\n").unwrap();
+    assert!(crate::folder_instructions::part("gemini", gemini_dir.path()).is_none());
+
+    // MCP server instructions remain pure tool mechanics without behavioral directives.
+    for text in [
+        crate::agent_tools::prompt_sources::BASE_INSTRUCTIONS,
+        crate::agent_tools::prompt_sources::CODE_MODE_INSTRUCTIONS,
+    ] {
+        assert!(text.contains("`current`") && text.contains("`focused`"), "{text}");
+        for forbidden in ["Decide, say why", "product taste", "prefer it over", "never by id"] {
+            assert!(!text.contains(forbidden), "directive {forbidden} leaked into {text}");
+        }
+    }
 }
