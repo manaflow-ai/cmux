@@ -182,8 +182,9 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
 #[test]
 fn every_harness_gets_the_card_with_this_machines_numbers() {
     let home = tempfile::tempdir().unwrap();
-    let vcpus = std::thread::available_parallelism().unwrap().get();
-    let want = format!("This machine now: {vcpus} vCPU");
+    let want = session_card(Place::here(false));
+    assert!(want.len() < 300, "minimal 2-fact card must stay compact: {} bytes", want.len());
+    assert!(want.contains("cmux chat") && want.contains("panes"), "{want}");
     let mut cfg = crate::config::Config::default();
     let claude = profile(json!({"kind":"claude-stdio","argv":["claude"]}));
     let codex = profile(json!({"argv":["codex","app-server"],
@@ -201,8 +202,7 @@ fn every_harness_gets_the_card_with_this_machines_numbers() {
         let parts = snapshot_for(&cfg, cwd, harness, false);
         let card = parts.iter().find(|p| p.source == SOURCE).unwrap_or_else(|| panic!("{harness}"));
         assert_eq!(card.channel.as_deref(), Some(channel), "{harness}");
-        assert!(card.text.as_deref().unwrap().contains(&want), "{harness}");
-        // The card is the last rule, so its numbers end the rules text.
+        assert_eq!(card.text.as_deref(), Some(want.as_str()), "{harness}");
         assert_eq!(parts.last().unwrap().source, SOURCE, "{harness}");
         match launch {
             Some(p) => {
@@ -236,16 +236,17 @@ fn the_switch_turns_the_card_off_for_a_profile() {
 /// on; a chat captured without a card gets none.
 #[test]
 fn a_spawn_refreshes_stale_numbers_on_the_same_channel() {
-    let stale = render(&facts(Place::Cloud), &[], &no_forks());
+    let stale = session_card(Place::Cloud);
     let mut parts = vec![part_on(stale.clone(), DEVELOPER_INSTRUCTIONS)];
     let env = BTreeMap::new();
-    assert!(refresh(&mut parts, &env, Path::new("/"), false));
-    let text = parts[0].text.as_deref().unwrap();
-    assert_ne!(text, stale);
-    let vcpus = std::thread::available_parallelism().unwrap().get();
-    assert!(text.contains(&format!("This machine now: {vcpus} vCPU")), "{text}");
+    let expected = session_card(Place::here(false));
+    if stale != expected {
+        assert!(refresh(&mut parts, &env, Path::new("/"), false));
+        let text = parts[0].text.as_deref().unwrap();
+        assert_eq!(text, expected);
+    }
     assert_eq!(parts[0].channel.as_deref(), Some(DEVELOPER_INSTRUCTIONS));
-    assert!(!refresh(&mut parts, &env, Path::new("/"), false), "unchanged numbers: no rewrite");
+    assert!(!refresh(&mut parts, &env, Path::new("/"), false), "unchanged place: no rewrite");
     let mut none: Vec<ContextPart> = Vec::new();
     assert!(!refresh(&mut none, &env, Path::new("/"), false));
 }

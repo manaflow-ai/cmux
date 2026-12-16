@@ -7,7 +7,7 @@ fn skill(root: &Path, dir: &str, text: &str) {
 
 #[test]
 fn families_get_their_own_guidance() {
-    let on = Switches::default();
+    let on = Switches { claude: true, codex: true, other: true, user_skills: true };
     // Claude Code: the rules a cut skill listing would hide, then the skill for the rest.
     let claude = first_turn_text(Family::Claude, &on, &[]).unwrap();
     assert!(claude.contains("cmux:cmux-chat") && claude.contains("first reads"), "{claude}");
@@ -48,15 +48,20 @@ fn families_get_their_own_guidance() {
 }
 
 #[test]
-fn switches_turn_off_per_family_and_default_on() {
-    assert_eq!(Switches::from_settings_text(None), Switches::default());
-    assert_eq!(Switches::from_settings_text(Some("not json")), Switches::default());
+fn switches_default_off_for_builtin_guidance_and_on_for_user_skills() {
+    let defaults = Switches::default();
+    assert!(!defaults.claude && !defaults.codex && !defaults.other && defaults.user_skills);
+    assert_eq!(Switches::from_settings_text(None), defaults);
+    assert_eq!(Switches::from_settings_text(Some("not json")), defaults);
+    assert_eq!(first_turn_text(Family::Claude, &defaults, &[]), None);
+    assert_eq!(first_turn_text(Family::Codex, &defaults, &[]), None);
+    assert_eq!(first_turn_text(Family::Other, &defaults, &[]), None);
     let sw = Switches::from_settings_text(Some(
-        r#"{"agents": {"guidance": {"codex": false}}, "agents.guidance.userSkills": false}"#,
+        r#"{"agents": {"guidance": {"codex": true}}, "agents.guidance.userSkills": false}"#,
     ));
-    assert!(sw.claude && !sw.codex && sw.other && !sw.user_skills);
-    assert_eq!(first_turn_text(Family::Codex, &sw, &[]), None);
-    assert!(first_turn_text(Family::Other, &sw, &[]).is_some());
+    assert!(!sw.claude && sw.codex && !sw.other && !sw.user_skills);
+    assert!(first_turn_text(Family::Codex, &sw, &[]).is_some());
+    assert_eq!(first_turn_text(Family::Other, &sw, &[]), None);
 }
 
 #[test]
@@ -74,13 +79,13 @@ fn user_skills_are_read_validated_and_indexed_for_codex_only() {
     assert_eq!(skills.len(), 1, "{skills:?}");
     assert_eq!(skills[0].description, "Ship the app to staging.");
 
-    let on = Switches::default();
+    let on = Switches { claude: true, codex: true, other: true, user_skills: true };
     let codex = first_turn_text(Family::Codex, &on, &skills).unwrap();
     assert!(codex.contains("- deploy: Ship the app to staging. ("), "{codex}");
     assert!(codex.contains("deploy/SKILL.md"), "{codex}");
     let claude = first_turn_text(Family::Claude, &on, &skills).unwrap();
     assert!(!claude.contains("Ship the app"), "Claude gets them as a plugin: {claude}");
-    let off = Switches { codex: false, ..on };
+    let off = Switches::default();
     let only_index = first_turn_text(Family::Codex, &off, &skills).unwrap();
     assert!(only_index.starts_with("The person's own skills"), "{only_index}");
 }
@@ -173,4 +178,13 @@ fn user_plugin_copies_regular_files_once_per_content() {
     .unwrap();
     assert_eq!(manifest["name"], USER_PLUGIN_NAME);
     assert_eq!(materialize_user_plugin(state.path(), &skills).unwrap().unwrap(), dir);
+}
+
+#[test]
+fn antigravity_receives_no_cmux_guidance_or_skill_index() -> Result<(), serde_json::Error> {
+    let mut cfg = crate::config::Config::default();
+    cfg.harnesses
+        .insert("antigravity".into(), serde_json::from_value(json!({"argv": ["agy", "acp"]}))?);
+    assert_eq!(for_session(&cfg, "antigravity", false), None);
+    Ok(())
 }
