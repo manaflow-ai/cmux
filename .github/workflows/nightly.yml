@@ -7011,7 +7011,7 @@ jobs:
           set -eo pipefail
           mkdir -p prepared-app-handoff
           compressor=(gzip -1)
-          if command -v pigz >/dev/null 2>&1; then compressor=(pigz -p 4 -6); fi
+          if command -v pigz >/dev/null 2>&1; then compressor=(pigz -p 8 -1); fi
           tar -C "$(dirname "$CHANNEL_APP_PATH")" -cf - "$(basename "$CHANNEL_APP_PATH")" |
             "${compressor[@]}" > prepared-app-handoff/cmux-prepared-app.tar.gz
       - name: Record unsigned app digest for signer shadow
@@ -7028,7 +7028,7 @@ jobs:
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           ref: ${{ github.sha }}
-          mode: sync
+          mode: start
       - name: Probe the cmux NEXT App ID and profile (read-only)
         if: needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT
         continue-on-error: true
@@ -7041,6 +7041,43 @@ jobs:
           python3 scripts/ci/asc_developer_id_app.py check \
             --bundle-id com.cmuxterm.app.next --name "cmux NEXT" --profile-name "cmux NEXT Developer ID" \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # Only a failed-job retry retains the first attempt's resolved build.
+      - name: Download the encrypted Nightly checkpoint
+        id: checkpoint-download
+        if: >-
+          github.run_attempt > 1 && env.NIGHTLY_BUILD == format('{0}01', github.run_id) &&
+          github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.track == 'nightly-next' &&
+          needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' &&
+          steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: *a-download
+        with:
+          name: &signed-checkpoint-name nightly-sealed-arm64-${{ github.run_id }}-1
+          path: &signed-checkpoint-dir ${{ runner.temp }}/nightly-checkpoint-${{ github.run_attempt }}
+      - name: Authenticate the notarized Nightly checkpoint
+        id: checkpoint
+        if: steps.checkpoint-download.outcome == 'success' && !env.LEFT_SLOT
+        timeout-minutes: 10
+        env: &signed-checkpoint-env
+          CHECKPOINT_KEY: ${{ secrets.NIGHTLY_DMG_CHECKPOINT_KEY }}
+          BUILD_SHA: *build-sha
+          PREBUILD_SHA256: *builder-digest
+          CHECKPOINT_CEF: ${{ vars.CMUX_NEXT_CEF_ON_DEMAND == '1' }}
+          CHECKPOINT_LANGUAGES: ${{ (vars.CMUX_NEXT_LANGUAGE_PACKS || '1') != '0' }}
+          CHECKPOINT_TOOLS: ${{ vars.CMUX_NEXT_TOOL_PACKS || 'default' }}
+        run: node "$PUBLISH_TOOLING/nightly/signed-checkpoint.cjs" restore
+      - name: Join the Chromium fetch on checkpoint recovery
+        if: steps.checkpoint.outputs.restored == 'true' && !env.LEFT_SLOT
+        run: bash scripts/ci/nightly-steps/sign-fetch-published-chromium.sh join "$RUNNER_TEMP/cef-reuse"
+      - name: Finish signer shadow upload before signing
+        if: *same-if-40
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/nightly-sign-shadow
+        with:
+          mode: join
       - *x61
       - *x62
       - *x64
