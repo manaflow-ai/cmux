@@ -137,6 +137,7 @@ public final class RemoteLayerPanes {
     /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, live_fences, pin_top, budget_ms, frame_waits, live_pacing}`. The
     /// reply is the tab's state with the pane's `screen_rect`.
     public func debug(_ params: [String: Any]) -> [String: Any] {
+        if ["approve", "card"].contains(params["op"] as? String) { return debugTestApproval(params) }  // campaign only
         guard let session = (params["tab"] as? String).flatMap({ sessions[$0] }) ?? (sessions.count == 1 ? sessions.first?.value : nil) else {
             return ["error": "pass tab (one of \(sessions.keys.sorted()))"]
         }

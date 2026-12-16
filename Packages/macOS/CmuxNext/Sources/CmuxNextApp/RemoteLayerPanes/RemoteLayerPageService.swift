@@ -21,8 +21,11 @@ final class RemoteLayerPageService: InternalPageProvider {
 
     init(services: AppServices) {
         self.services = services
-        panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .keychain(bundleID: Bundle.main.bundleIdentifier ?? "", login: services.loginKeychain)),
-                                 ownCode: .of(.main))
+        var storage = RemoteLayerHelperApprovals.Storage.keychain(bundleID: Bundle.main.bundleIdentifier ?? "", login: services.loginKeychain)
+        #if DEBUG
+        if RemoteLayerPanes.testApprovalsEnabled { storage = .memory() }  // campaign only: a test harness's approvals
+        #endif
+        panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: storage), ownCode: .of(.main))
         panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
         panes.prompt.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
         panes.prompt.anchor = { [weak services] in services?.windows.active?.window ?? services?.windows.controllers.first?.window }
