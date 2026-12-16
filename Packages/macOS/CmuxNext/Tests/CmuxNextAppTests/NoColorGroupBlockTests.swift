@@ -28,7 +28,7 @@ import Testing
     }
 
     /// An ungrouped row, an open group with no color (its second member selected), a collapsed one, and a blue group.
-    static func sidebar() -> (SidebarView, NSWindow) {
+    static func sidebar(background: SidebarGroupBackgroundStyle = .auto) -> (SidebarView, NSWindow) {
         _ = NSApplication.shared
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
         let plain = SidebarGroup(id: open, name: "No color", custom: GroupTint.noneWire,
@@ -40,6 +40,7 @@ import Testing
             SidebarSection(kind: .machine(machine), nodes: [.workspace(SidebarWorkspace(id: loose, title: "scratch")),
                                                             .group(plain), .group(shut), .group(blue)]),
         ], activeWorkspaceID: members[1])
+        model.groupHeaderDetails = GroupHeaderDetails(background: background)
         let sidebar = SidebarView(model: model, design: DesignSettings())
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 260, height: 600), styleMask: [.borderless],
                               backing: .buffered, defer: false)
@@ -81,6 +82,51 @@ import Testing
             #expect(block.frame == CGRect(x: header.minX, y: header.minY, width: max(header.maxX, last.maxX) - header.minX,
                                           height: last.maxY - header.minY), "block \(block.frame), header \(header), last \(last)")
             #expect(first.minX == scratch.minX, "members keep the ungrouped rows' left edge: no indent")
+        }
+    }
+
+    /// A sidebar drag changes the list's width without reloading its rows. A block left at the old width draws a
+    /// second rounded edge inside the wider header. A finishing fold must not put that edge back.
+    @Test(arguments: [SidebarGroupBackgroundStyle.auto, .card])
+    func groupEdgesFollowTheHeaderDuringLiveResize(_ background: SidebarGroupBackgroundStyle) throws {
+        try Self.withLook(.glass) {
+            let (sidebar, window) = Self.sidebar(background: background)
+            defer { window.close() }
+            let list = sidebar.list
+            let reloads = list.reloads
+            let outset = background.drawsCard ? SidebarStyle.groupRailReach : 0
+            let openBlock = try Self.lineView(sidebar, Self.open)
+            openBlock.updateLayer()
+            for width in [CGFloat(224), 360, 224] {
+                let reads = list.insetReads
+                list.setFrameSize(NSSize(width: width, height: list.frame.height))
+                #expect(list.insetReads - reads <= 1)
+                #expect(list.reloads == reloads)
+                for id in [Self.open, Self.folded, Self.colored] {
+                    let header = try #require(list.rowViews[.group(id)]).frame
+                    let view = try Self.lineView(sidebar, id)
+                    let stored = try #require(list.groupLineViews.lines.first { $0.group == id })
+                    #expect(stored.frame == view.frame)
+                    if id == Self.colored && !background.drawsCard {
+                        #expect(view.frame.width == SidebarStyle.groupBarWidth)
+                        continue
+                    }
+                    #expect(view.isBlock)
+                    #expect(view.frame.minX == header.minX - outset)
+                    #expect(view.frame.maxX == header.maxX + outset)
+                }
+                list.groupLineViews.land()
+                let header = try #require(list.rowViews[.group(Self.open)]).frame
+                #expect(openBlock.frame.width == header.width + 2 * outset)
+                if !background.drawsCard {
+                    openBlock.layoutSubtreeIfNeeded()
+                    #expect(!openBlock.rim.isHidden)
+                    #expect(openBlock.rim.frame == openBlock.bounds)
+                    let stroke = try #require(openBlock.rim.gradient.mask as? CAShapeLayer)
+                    let path = try #require(stroke.path)
+                    #expect(abs(path.boundingBoxOfPath.width - header.width) < 2)
+                }
+            }
         }
     }
 
