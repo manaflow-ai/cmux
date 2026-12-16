@@ -16895,6 +16895,32 @@ func (value *ListNotificationsOptions) UnmarshalJSON(data []byte) error {
 
 // ListPersonalRequest is the exact list-personal wire payload.
 type ListPersonalRequest struct {
+	Known Presence[ListPersonalKnown] `json:"-"`
+}
+
+func (value ListPersonalRequest) MarshalJSON() ([]byte, error) {
+	type wire ListPersonalRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Known.IsAbsent() {
+		delete(object, "known")
+	} else if value.Known.IsNull() {
+		object["known"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Known.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListPersonalRequest.Known: %w", err)
+		}
+		object["known"] = encodedField
+	}
+	return json.Marshal(object)
 }
 
 func (value *ListPersonalRequest) UnmarshalJSON(data []byte) error {
@@ -16902,17 +16928,65 @@ func (value *ListPersonalRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ListPersonalRequest: expected object")
 	}
 	var fields struct {
+		Known Presence[ListPersonalKnown] `json:"known"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ListPersonalRequest: %w", err)
 	}
 	type wire ListPersonalRequest
 	var decoded wire
+	decoded.Known = fields.Known
 	*value = ListPersonalRequest(decoded)
 	return nil
 }
 
 type ListPersonalResult = JSONValue
+
+type ListPersonalOptions struct {
+	Known Presence[ListPersonalKnown] `json:"-"`
+}
+
+func (value ListPersonalOptions) MarshalJSON() ([]byte, error) {
+	type wire ListPersonalOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Known.IsAbsent() {
+		delete(object, "known")
+	} else if value.Known.IsNull() {
+		object["known"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Known.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListPersonalOptions.Known: %w", err)
+		}
+		object["known"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *ListPersonalOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ListPersonalOptions: expected object")
+	}
+	var fields struct {
+		Known Presence[ListPersonalKnown] `json:"known"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ListPersonalOptions: %w", err)
+	}
+	type wire ListPersonalOptions
+	var decoded wire
+	decoded.Known = fields.Known
+	*value = ListPersonalOptions(decoded)
+	return nil
+}
 
 // ListSavedScreenGroupsRequest is the exact list-saved-screen-groups wire payload.
 type ListSavedScreenGroupsRequest struct {
@@ -40626,9 +40700,14 @@ func (c *Client) ListNotifications(ctx context.Context, options ListNotification
 }
 
 // ListPersonal sends list-personal. Protocol v12; authority control.
-func (c *Client) ListPersonal(ctx context.Context) (ListPersonalResult, error) {
+func (c *Client) ListPersonal(ctx context.Context, options ListPersonalOptions) (ListPersonalResult, error) {
 	var result ListPersonalResult
-	err := c.requestGenerated(ctx, commandMetadata["list-personal"], "list-personal", nil, &result)
+	params, err := commandMap(options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode list-personal parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["list-personal"], "list-personal", params, &result)
 	return result, err
 }
 

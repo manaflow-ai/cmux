@@ -784,6 +784,11 @@ export type ListAgentsResult = {
   "agents": Array<AgentRecord>;
 };
 
+export type ListPersonalKnown = {
+  "personal_revision"?: (bigint) | null;
+  "registry_id"?: (string) | null;
+};
+
 export type ListTerminalsResult = {
   "generation": string;
   "registry_id": string;

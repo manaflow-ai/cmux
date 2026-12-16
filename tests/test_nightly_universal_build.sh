@@ -1598,13 +1598,16 @@ legacy_feed "$legacy_dir/next.xml" 3851000000001 3850073942601
 # cx-x7hwx class guard: notarize-nightly-dmg.sh runs the bundle notice check,
 # which reads ghostty-next/build.zig.zon. Every job that calls it must
 # initialize that submodule first (run 38669958906 lost an accepted submission
-# without it). A signer with no checkout instead downloads the signer kit,
-# whose pack step reads ghostty-next into .signer/license-source-facts.env
+# without it). The split signer receives those facts from its resolver
+# instead, and a signer with no checkout downloads the signer kit, whose pack
+# step reads ghostty-next into .signer/license-source-facts.env
 # (2026-12-14-signer-license-facts.md); that pack step is checked below.
 notary_guard="$(awk '
   /^  [a-z0-9-]+:$/ { job=$1; seen_init=0; next }
   /init-submodule\.sh ghostty-next/ && !/^ *#/ { seen_init=1 }
   index($0, "name: Download the signer\047s scripts") { seen_init=1 }
+  job=="resolve-nightly-cmux-tui-client:" && seen_init && /verify-app-bundle-licenses.sh --source-facts/ { facts=1 }
+  job=="build-sign-notarize-nightly:" && facts && /WANT_SHA256: .*needs.resolve-nightly-cmux-tui-client.outputs.signing_inputs_sha256/ { seen_init=1 }
   /scripts\/ci\/notarize-nightly-dmg\.sh/ && !/^ *#/ { if (!seen_init) print job }
 ' "$WORKFLOW_FILE" | sort -u)"
 if [ -n "$notary_guard" ]; then
