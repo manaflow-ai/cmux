@@ -928,6 +928,38 @@ def check_pbxproj(repo: Path, scripts_root: Path, changed: list[str]) -> dict[st
     }
 
 
+def registry_validator_errors(stderr: str) -> list[str]:
+    """The "  - ..." items under the validator's "validation failed:" line, continuation lines joined."""
+    items: list[str] = []
+    inside = False
+    for raw in stderr.splitlines():
+        if "validation failed:" in raw:
+            inside = True
+            continue
+        if not inside or not raw.strip():
+            continue
+        if raw.startswith("  - "):
+            items.append(raw[4:].strip())
+        elif items:
+            items[-1] += " " + raw.strip()
+    return items
+
+
+def _non_warning_lines(stdout: str) -> list[str]:
+    lines: list[str] = []
+    in_warning = False
+    for raw in stdout.splitlines():
+        if raw.startswith("warning:") or raw.startswith("::warning"):
+            in_warning = True
+            continue
+        if in_warning and (raw.startswith(" ") or not raw.strip()):
+            continue
+        in_warning = False
+        if raw.strip():
+            lines.append(raw)
+    return lines
+
+
 def check_test_registry(repo: Path, scripts_root: Path, changed: list[str], base: str = "") -> dict[str, Any]:
     start = _now_ms()
     relevant = [
@@ -951,32 +983,28 @@ def check_test_registry(repo: Path, scripts_root: Path, changed: list[str], base
     if code == 0:
         return {"name": "test-registry", "status": "pass", "duration_ms": _now_ms() - start, "diagnostics": []}
 
-    combined = (out + "\n" + err).strip()
+    # The validator prints every warning to stdout ("warning: ..." plus indented lines) and exits 0 on
+    # warnings alone; a non-zero exit means errors, which it prints to stderr under "validation
+    # failed:" as "  - ..." items. Report those items only: scanning stdout+stderr for keywords made
+    # each line of the base's ~200 unregistered-test warnings an error, the 15-diagnostic cap filled
+    # with them, and the pull request's own error never showed (cmux#82820, check run 153130516000).
+    errors = registry_validator_errors(err)
+    if not errors:
+        # No itemized errors (a traceback, an option error): show stderr's last lines, else stdout's
+        # lines that are not warnings, so a failure is never reported empty.
+        tail = [ln.strip() for ln in err.splitlines() if ln.strip()][-3:]
+        if not tail:
+            tail = [ln.strip() for ln in _non_warning_lines(out)][-3:]
+        errors = [" ".join(tail) or "test execution registry check failed"]
     diagnostics: list[dict[str, Any]] = []
-    for raw in combined.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        file_hit = next((p for p in relevant if p in line), relevant[0])
-        if any(k in line.lower() for k in ("missing", "error", "mismatch", "duplicate", "invalid", "unregistered", "test_")):
-            diagnostics.append({
-                "check": "test-registry",
-                "severity": "error",
-                "file": file_hit,
-                "line": 1,
-                "message": line[:300],
-                "fix_hint": "Register the test lane in tests/test-execution.d/<area>.toml (`python3 scripts/ci/validate_test_execution_registry.py --write`).",
-                "autofixable": False,
-            })
-    if not diagnostics:
-        first = next((ln.strip() for ln in combined.splitlines() if ln.strip()), "test execution registry check failed")
+    for message in errors:
         diagnostics.append({
             "check": "test-registry",
             "severity": "error",
-            "file": relevant[0],
+            "file": next((p for p in relevant if p in message), relevant[0]),
             "line": 1,
-            "message": first[:300],
-            "fix_hint": "Update tests/test-execution.d/<area>.toml to match workflow test lanes.",
+            "message": message[:300],
+            "fix_hint": "Fix the registry as the message says (`python3 scripts/ci/test_execution_registry.py fix --base <merge base>`, or `python3 scripts/ci/validate_test_execution_registry.py --write`).",
             "autofixable": False,
         })
     return {
