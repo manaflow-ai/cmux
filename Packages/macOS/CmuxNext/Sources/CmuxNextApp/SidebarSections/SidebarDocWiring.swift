@@ -32,7 +32,7 @@ extension SidebarDocument {
             switch services?.settings?.snapshot.newWorkspacePlacement ?? CmuxConfigSnapshot.newWorkspacePlacementDefault {
             case .top: .first
             case .bottom: .last
-            case .afterCurrent: services?.windows.active.flatMap { $0.state.page == nil ? $0.state.workspaceID : nil }.map(SidebarDocSections.NewRowsPlace.below) ?? .first
+            case .afterCurrent: services?.windows.active.flatMap { $0.state.page == nil ? $0.state.sidebarWorkspace(members: services?.windows.registry.members(of: $0.state.id) ?? []) : nil }.map(SidebarDocSections.NewRowsPlace.below) ?? .first
             }
         }
         store.onRefused = { [weak services] in services?.registry.refuse($0) }

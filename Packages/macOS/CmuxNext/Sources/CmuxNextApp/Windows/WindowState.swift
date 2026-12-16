@@ -43,7 +43,10 @@ final class WindowState: CloseSelectionWindow {
     @ObservationIgnored var onDockedChange: (() -> Void)?
     var dockedWorkspaceIDs: Set<String> { LayoutTunables.dockedWorkspaces.value ? trackedDockedIDs : [] }
     var isFocusedOnDock: Bool { workspaceID.map(dockedWorkspaceIDs.contains) == true }
-    func sidebarWorkspace(members: @autoclosure () -> [String]) -> String? { WindowDocks.sidebarWorkspace(docked: dockedWorkspaceIDs, focused: workspaceID, stage: stageWorkspaceID, recency: workspaceRecency, listed: members()) }
+    func sidebarWorkspace(members: @autoclosure () -> [String]) -> String? {
+        guard let id = workspaceID else { return nil }; let docked = dockedWorkspaceIDs
+        return docked.contains(id) ? WindowDocks.sidebarWorkspace(docked: docked, focused: id, stage: stageWorkspaceID, recency: workspaceRecency, listed: members()) : id
+    }
     private func syncDockedIDs() { let next = docks.workspaceIDs.union(pendingDockIDs); guard trackedDockedIDs != next else { return }; trackedDockedIDs = next; onDockedChange?() }
     /// The workspace the frame's stage shows (W5): `workspaceID` unless that one is docked. Persisted.
     var stageWorkspaceID: String?

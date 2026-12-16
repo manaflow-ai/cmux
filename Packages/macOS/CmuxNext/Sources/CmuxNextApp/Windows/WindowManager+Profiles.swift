@@ -111,9 +111,7 @@ extension WindowManager {
     /// closed window, or not placed yet), in daemon order.
     func adoptableWorkspaces(in profile: ProfileID, for windowID: String) -> [String] {
         let value = registry.value
-        var shownElsewhere = Set(value.openWindows.filter { window in
-            window.id != windowID && states[window.id]?.profileID == profile
-        }.flatMap(\.workspaceIDs))
+        var shownElsewhere = Set(value.openWindows.filter { $0.id != windowID && states[$0.id]?.profileID == profile }.flatMap(\.workspaceIDs))
         for window in value.openWindows where window.id != windowID { shownElsewhere.formUnion(states[window.id]?.dockedWorkspaceIDs ?? []) }
         let machines = services.machines
         return machines.daemons.flatMap { WindowProfiles.workspaces(of: $0, in: profile, machines: machines) }
@@ -169,7 +167,7 @@ extension WindowManager {
         // A window already on the space keeps its selection; else the space's last shown workspace.
         var preferred: [String: [String]] = [:]
         if state.profileID != profile, mayShow {
-            let candidates = Set(moving + WindowProfiles.visible(value.window(state.id)?.workspaceIDs ?? [], profile: profile, machines: machines))
+            let candidates = Set(moving + WindowProfiles.visible(value.window(state.id)?.workspaceIDs ?? [], profile: profile, machines: machines).filter { !state.dockedWorkspaceIDs.contains($0) })
             preferred[state.id] = lastShown(in: profile, recency: value.recency, here: state).filter(candidates.contains)
             state.enterProfile(profile)
         }
@@ -227,7 +225,7 @@ extension WindowManager {
     /// The workspaces `profile` last showed, best first: shown by a window on it (front first), then remembered.
     private func lastShown(in profile: ProfileID, recency: [String], here state: WindowState) -> [String] {
         let others = recency.filter { $0 != state.id }.compactMap { states[$0] }
-        let showing = others.filter { $0.profileID == profile && registry.value.window($0.id)?.isOpen == true }.compactMap(\.workspaceID)
+        let showing = others.filter { $0.profileID == profile && registry.value.window($0.id)?.isOpen == true }.compactMap { WindowDocks.rememberedWorkspace(docked: $0.dockedWorkspaceIDs, focused: $0.workspaceID, stage: $0.stageWorkspaceID) }
         let remembered = ([state] + others).compactMap { $0.profileWorkspaces[profile] }
         return showing + remembered
     }

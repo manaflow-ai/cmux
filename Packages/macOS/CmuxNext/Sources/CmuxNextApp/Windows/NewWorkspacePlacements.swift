@@ -15,7 +15,7 @@ enum NewWorkspacePlacements {
     static func rule(for windowID: String?, in windows: WindowManager) -> NewWorkspaceDefaultSlot {
         let placement = windows.services.settings?.snapshot.newWorkspacePlacement ?? CmuxConfigSnapshot.newWorkspacePlacementDefault
         let window = windowID ?? windows.registry.value.mostRecentOpen()
-        let current = window.flatMap { windows.states[$0] }.flatMap { $0.page == nil ? $0.workspaceID : nil }
+        let current = window.flatMap { windows.states[$0] }.flatMap { $0.page == nil ? $0.sidebarWorkspace(members: windows.registry.members(of: $0.id)) : nil }
         let model = window.flatMap { windows.controller(for: $0)?.sidebar.model }
         let currentMachine = current.flatMap { id in
             model.map { shownInBand(id, layout: $0.layout, room: $0.activeProfileID?.rawValue,
@@ -38,6 +38,7 @@ enum NewWorkspacePlacements {
     /// Whether window `windowID` lists workspace `id` once its rows catch up: no other window owns it and the
     /// window's space shows it. A cold Cmd-N waits only for such a row.
     static func lists(_ id: String, in windowID: String, windows: WindowManager) -> Bool {
+        if windows.states[windowID]?.dockedWorkspaceIDs.contains(id) == true { return false }
         if let owner = windows.registry.value.owner(of: id), owner != windowID, !windows.registry.value.isGuest(id, in: windowID) { return false }
         guard let profile = windows.controller(for: windowID)?.state.profileID else { return true }
         let machines = windows.services.machines

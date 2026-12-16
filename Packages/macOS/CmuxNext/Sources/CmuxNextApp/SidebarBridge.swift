@@ -206,7 +206,8 @@ final class SidebarBridge {
         model.spaceSections = { [weak windowState, spaceCache] key in
             guard let windowState else { return [] }
             return spaceCache.sections(for: key) {
-                Self.sections(machines, doc: services.sidebarDoc, members: registry.members(of: windowState.id).filter { !windowState.dockedWorkspaceIDs.contains($0) }, profile: ProfileID(rawValue: key.rawValue),
+                let docked = windowState.dockedWorkspaceIDs
+                return Self.sections(machines, doc: services.sidebarDoc, members: registry.members(of: windowState.id).filter { !docked.contains($0) }, profile: ProfileID(rawValue: key.rawValue),
                               selection: windowState.selection,
                               newTabPages: Self.newTabPages(agentTabs, in: machines.local.store), muted: notifications.preferences.mutedWorkspaces,
                               top: SidebarTopProjection.make(layout, machines: machines, room: key.rawValue), pageFace: services.sidebarPageFace,

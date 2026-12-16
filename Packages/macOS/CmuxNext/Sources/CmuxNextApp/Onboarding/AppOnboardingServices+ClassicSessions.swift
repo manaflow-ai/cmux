@@ -281,7 +281,7 @@ extension AppOnboardingServices {
         defer { run.outcome.summary.merge(summary); run.unreachable.formUnion(unreachable) }
         let quiet = ActionRunScope(origin: .user, allowsViewChange: false), key = WorkspaceKey.generate()
         if let controller = services.windows.controller(for: target) { controller.frameDockWhenReported(key.rawValue, at: .right, hidden: true) }
-        else { services.windows.states[target]?.pendingDockIDs.insert(key.rawValue) }
+        else { services.windows.state(for: target).pendingDockIDs.insert(key.rawValue) }
         let made: String?; var resumes: [SurfaceID: ClassicSessionAgent] = [:]
         do {
             made = try await ActionRunScope.$current.withValue(quiet) { // concurrency-allow: binds quiet claim inside this run's task
@@ -297,9 +297,11 @@ extension AppOnboardingServices {
         }
         guard let made else { services.windows.controller(for: target)?.dockState.cancelReservation(key.rawValue); services.windows.states[target]?.pendingDockIDs.remove(key.rawValue); return }
         if let controller = services.windows.controller(for: target) {
-            controller.frameDockWhenReported(made, at: .right, hidden: true)
+            if !controller.state.docks.isDocked(made) && controller.dockState.pending[made] == nil { controller.frameDockWhenReported(made, at: .right, hidden: true) }
+            if made != key.rawValue { controller.dockState.cancelReservation(key.rawValue) }
+            if controller.dockState.pending[key.rawValue] == nil { controller.state.pendingDockIDs.remove(key.rawValue) }
         } else if let state = services.windows.states[target] {
-            state.docks.dock(made, at: .right, hidden: true); state.pendingDockIDs.remove(key.rawValue)
+            if !state.docks.isDocked(made) { state.docks.dock(made, at: .right, hidden: true) }; state.pendingDockIDs.remove(key.rawValue)
             services.windows.recordSaver.stateDidChange(state)
         }
         try await client.record(.workspace(key: saved.key, stage: .done, nextWorkspace: made, resumes: resumes))

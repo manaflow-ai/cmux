@@ -78,18 +78,19 @@ extension WindowManager {
             let room = state.profileID
             // Read again after each space the window enters: entering a space sets its guests (`spaceDidChange`).
             func members() -> [String] { registry.value.window(window.id)?.workspaceIDs ?? window.workspaceIDs }
+            let docked = state.dockedWorkspaceIDs
             // Its room was deleted (here or by another client); cached rooms can lag.
             if home.personal.isLoaded, !home.isProvisional, home.profile(state.profileID) == nil {
-                state.enterProfile(WindowProfiles.fallback(for: state, members: members(), machines: machines) ?? .defaultProfile)
+                state.enterProfile(WindowProfiles.fallback(for: state, members: members().filter { !docked.contains($0) }, machines: machines) ?? .defaultProfile)
             }
-            let docked = state.dockedWorkspaceIDs
             let allVisible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, registry: registry, keeping: !spacesShown ? state.workspaceID.flatMap { pinSelections[$0]?.window == window.id ? $0 : nil } : nil)
-            var visible = allVisible.filter { !docked.contains($0) || $0 == state.workspaceID }
+            var visible = allVisible.filter { !docked.contains($0) }
             if visible.isEmpty, !claims.pending.values.contains(window.id),
                let fallback = WindowProfiles.fallback(for: state, members: members().filter { !docked.contains($0) }, machines: machines) {
                 state.enterProfile(fallback)
                 visible = WindowProfiles.shown(members(), profile: fallback, machines: machines, registry: registry).filter { !docked.contains($0) }
             }
+            if let focused = state.workspaceID, docked.contains(focused), members().contains(focused), !ClosingWorkspaces.shared.ids.contains(focused) { visible.append(focused) }
             if visible.isEmpty { visible = allVisible }
             // A room change shows the workspace last shown in that room. A top page over a workspace that left stays up (a chat Bring Back took).
             var wanted = preferred[window.id] ?? [], gone = state.workspaceID.map { !visible.contains($0) } ?? false

@@ -214,8 +214,8 @@ extension SidebarBridge {
     func resync() {
         guard let state else { return }
         model.ungroupedFirst = !services.sidebarDoc.isActive && !usesMixedOrder
-        let shownAt = services.sidebarDoc.store?.shownChanges
-        var sections = Self.sections(services.machines, doc: services.sidebarDoc, members: services.windows.registry.members(of: state.id), profile: state.profileID,
+        let shownAt = services.sidebarDoc.store?.shownChanges, docked = state.dockedWorkspaceIDs
+        var sections = Self.sections(services.machines, doc: services.sidebarDoc, members: services.windows.registry.members(of: state.id).filter { !docked.contains($0) }, profile: state.profileID,
                                      selection: state.selection,
                                      newTabPages: Self.newTabPages(services.agentTabs, in: services.machines.local.store), muted: services.notifications.preferences.mutedWorkspaces,
                                      harnessIcons: { [weak services] in services?.harnessIconLookup ?? .none })

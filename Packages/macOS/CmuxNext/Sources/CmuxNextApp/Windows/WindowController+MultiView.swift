@@ -52,18 +52,15 @@ extension WindowController {
             state.docks = docks; state.stageWorkspaceID = docks.isEmpty ? nil : stage
             services.windows.recordSaver.stateDidChange(state)
         }
+        let dockedChanged = nextDockState.lastSyncedDockedIDs != state.trackedDockedIDs
+        if dockedChanged { nextDockState.lastSyncedDockedIDs = state.trackedDockedIDs }
         dockState = nextDockState
+        if dockedChanged { sidebar.sameTurn.syncNow(rows: true) }
         let set = multi ? state.viewSet.flatMap { stage.map($0.contains) == true ? $0 : nil }?
             .pruned { $0 == stage || alive($0) }
             .flatMap { $0.ids.count > 1 ? $0 : nil } : nil
-        if state.viewSet != set {
-            state.viewSet = set
-            services.windows.recordSaver.stateDidChange(state)
-        }
-        guard set != nil || !docks.visible.isEmpty || panel != nil else {
-            clearArrangement()
-            return setOnScreen([shown])
-        }
+        if state.viewSet != set { state.viewSet = set; services.windows.recordSaver.stateDidChange(state) }
+        guard set != nil || (!docks.visible.isEmpty && stage != nil) || panel != nil else { clearArrangement(); return setOnScreen([shown]) }
         let stageIDs = set?.ids ?? stage.map { [$0] } ?? []
         var views: [String: NSView] = [shown: content.contentView]
         for id in stageIDs + docks.visible.map(\.workspace) where id != shown {
@@ -287,7 +284,7 @@ extension WindowController: WindowDockFrame {
         let plan = edge == .right ? await DockSidebarSeed.plan(browsers: browsers, work: services.work, log: { daemon.logger.error("dock.json: \($0, privacy: .public)") }) : DockSidebarSeed.Plan()
         if plan.broken { registry.refuse(RefusalStrings.dockConfigBroken) }
         if edge == .right, plan.opensEmptyPage { // the empty Dock page, no tab
-            ActionRunScope.$current.withValue(quiet) { services.windows.claimNew(workspaceID: key.rawValue, window: state.id) }
+            ActionRunScope.$current.withValueInTask(quiet) { services.windows.claimNew(workspaceID: key.rawValue, window: state.id) }
             do { try await DockSidebarSeed.createEmpty(key, on: daemon, home: services.machines.local, room: state.profileID) } catch { dockState.cancelReservation(key.rawValue); _ = services.windows.createFailed(key.rawValue, error); return nil }
             frameClaim(key.rawValue); return key.rawValue
         }

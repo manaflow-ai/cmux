@@ -311,11 +311,13 @@ struct RightDockToggleTests {
             #expect(!f.model.allWorkspaces.map(\.id.rawValue).contains("k0"), "open right dock should not list in left sidebar")
             #expect(f.model.allWorkspaces.map(\.id.rawValue) == ["k1", "k2", "k3"])
 
-            // Cmd-Opt-B hides the right dock; it must stay absent from the left sidebar.
+            // Cmd-Opt-B hides the right dock; it must stay absent from the left sidebar (including after resync).
             #expect(registry.perform("window.toggleDockRight", invocation: ActionInvocation(origin: .user)))
             f.frame()
             #expect(f.state.docks.dock(at: .right)?.hidden == true)
             #expect(!f.model.allWorkspaces.map(\.id.rawValue).contains("k0"), "hidden right dock should stay out of left sidebar")
+            f.controller.sidebar.resync()
+            #expect(!f.model.allWorkspaces.map(\.id.rawValue).contains("k0"), "sidebar resync should not re-add docked workspace")
             #expect(f.services.autoArchiveShownWorkspaces().contains("k0"), "hidden dock stays protected from auto-archive")
 
             // Cmd-Opt-B opens it again; still absent from the left sidebar.
@@ -355,12 +357,15 @@ struct RightDockToggleTests {
             f.frame()
             #expect(f.state.workspaceID == "k0")
             #expect(f.model.selectedItem == .workspace(WorkspaceID("k1")), "focusing the dock should keep stage selected in sidebar")
-            #expect(f.state.lastUsedWorkspace != "k0")
+            #expect(f.services.autoArchiveShownWorkspaces().contains("k1"), "stage stays protected from auto-archive while dock has focus")
+            #expect(NewWorkspacePlacements.rule(for: f.state.id, in: f.services.windows).current == "k1", "Cmd-N anchor should be stage k1, not the focused dock")
+            #expect(!NewWorkspacePlacements.lists("k0", in: f.state.id, windows: f.services.windows), "docked workspace should not block new-workspace anchor wait")
 
-            // Stepping forward from the focused Dock steps from stage k1 -> k2.
+            // Stepping forward from the focused Dock steps from stage k1 -> k2, and lastUsed skips the Dock (k2 -> k1).
             SidebarNavigation.step(by: 1, f.services)
             f.frame()
             #expect(f.state.workspaceID == "k2")
+            #expect(f.state.lastUsedWorkspace == "k1", "lastUsedWorkspace should skip docked k0 and return prior stage k1")
             #expect(f.shown == ["k0", "k2"])
 
             // Focus the Dock again, then activate the already-highlighted stage row k2 to return focus.
@@ -413,7 +418,7 @@ struct RightDockToggleTests {
             f.controller.toggleDock(.right, cwd: nil)
             f.frame()
             #expect(f.state.workspaceID == "k1")
-            f.services.windows.transition { $0.remove(["k1"]) }
+            f.services.windows.transition { $0.reconcile(live: ["k0", "k2", "k3"], dead: ["k1"], fallbackWindow: f.state.id) }
             f.frame()
             #expect(f.state.workspaceID != "k0", "selection repair should skip a hidden docked workspace when free workspaces exist")
             #expect(f.state.workspaceID == "k2" || f.state.workspaceID == "k3")
@@ -438,11 +443,15 @@ struct RightDockToggleTests {
             #expect(!services.windows.registry.value.isGuest("k0", in: there.state.id), "docked workspace leaked as a guest into another window")
             #expect(services.windows.registry.value.isGuest("k1", in: there.state.id))
 
-            // Switching `here` to room1 and focusing its Dock (whose workspace lives in room0) keeps `here` on room1.
+            // Switching `here` to room1 and focusing its Dock (whose workspace lives in room0) keeps `here` on room1,
+            // and a subsequent reconcile keeps focus in the Dock instead of stealing it back to room1's stage.
             services.windows.switchProfile(GatherWindowsTests.rooms[1], in: here.state)
             #expect(here.state.profileID == GatherWindowsTests.rooms[1])
             services.windows.select("k0", in: here.state)
             #expect(here.state.profileID == GatherWindowsTests.rooms[1], "focusing the dock switched the window's space")
+            services.windows.reconcileMembership()
+            #expect(here.state.workspaceID == "k0", "reconcile stole focus out of cross-space dock")
+            #expect(here.state.profileID == GatherWindowsTests.rooms[1])
 
             // Undocking k0 returns it to `there`'s shared guests.
             #expect(here.undockWorkspace("k0", show: false))

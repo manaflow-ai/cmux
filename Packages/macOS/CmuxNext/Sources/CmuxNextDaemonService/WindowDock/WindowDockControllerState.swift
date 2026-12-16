@@ -19,6 +19,7 @@ public struct WindowDockControllerState {
     public var pending: [String: Pending] = [:]
     public var creating: [DockEdge: Bool] = [:]
     public var lastArrangedShownID: String?
+    public var lastSyncedDockedIDs: Set<String> = []
 
     public init() {}
 
@@ -47,7 +48,7 @@ public struct WindowDockControllerState {
     /// Completes empty-edge creation for `edge`, registering `id` at the final desired visibility or clearing stale
     /// pending entries on failure (`id == nil`).
     public mutating func finishCreation(at edge: DockEdge, workspace id: String?) {
-        let hidden = creating.removeValue(forKey: edge) ?? false
+        guard let hidden = creating.removeValue(forKey: edge) else { return }
         if let id {
             pending[id] = Pending(edge: edge, hidden: hidden)
         } else {
@@ -69,6 +70,7 @@ public struct WindowDockControllerState {
     public mutating func drain(into docks: inout WindowDocks, docking: Bool, alive: (String) -> Bool) {
         for (id, item) in pending where alive(id) {
             pending[id] = nil
+            creating[item.edge] = nil
             if docking { docks.dock(id, at: item.edge, hidden: item.hidden) }
         }
     }
