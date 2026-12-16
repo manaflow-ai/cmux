@@ -350,48 +350,7 @@ struct Pending {
     /// Requests whose client cancelled them (`request_cancel.rs`): their answers, which may
     /// still come, are dropped on purpose and logged, never taken as orphans.
     cancelled: crate::request_cancel::Cancelled,
-    order: AnswerOrder,
-}
-
-#[derive(Default)]
-struct AnswerOrder {
-    answered: u64,
-    places: HashMap<String, u64>,
-}
-
-const ORDER_PLACES_CAP: usize = 256;
-
-impl Pending {
-    /// The waiter of answer `id`; None when nobody waits, and a cancelled request's late answer
-    /// is then dropped and logged.
-    fn take(&mut self, id: &Id) -> Option<oneshot::Sender<Result<Value, RpcError>>> {
-        let k = key(id);
-        let tx = self.answered(&k);
-        if tx.is_none() {
-            self.cancelled.take_late(&k, "agent");
-        }
-        tx
-    }
-
-    fn answered(&mut self, k: &str) -> Option<oneshot::Sender<Result<Value, RpcError>>> {
-        let tx = self.map.remove(k)?;
-        self.order.answered += 1;
-        if let Some(place) = self.order.places.get_mut(k) {
-            *place = self.order.answered;
-        }
-        Some(tx)
-    }
-
-    fn ask_place(&mut self, k: &str) {
-        if self.order.places.len() >= ORDER_PLACES_CAP {
-            self.order.places.clear();
-        }
-        self.order.places.insert(k.to_owned(), 0);
-    }
-
-    fn take_place(&mut self, k: &str) -> u64 {
-        self.order.places.remove(k).unwrap_or(0)
-    }
+    order: requests::AnswerOrder,
 }
 
 /// Where a cancelled request's `$/cancel_request` goes: the ACP agent's stdin, or its host.

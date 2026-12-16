@@ -2,6 +2,47 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(super) struct AnswerOrder {
+    answered: u64,
+    places: HashMap<String, u64>,
+}
+
+const ORDER_PLACES_CAP: usize = 256;
+
+impl Pending {
+    /// The waiter of answer `id`; None when nobody waits, and a cancelled request's late answer
+    /// is then dropped and logged.
+    pub(super) fn take(&mut self, id: &Id) -> Option<oneshot::Sender<Result<Value, RpcError>>> {
+        let k = key(id);
+        let tx = self.answered(&k);
+        if tx.is_none() {
+            self.cancelled.take_late(&k, "agent");
+        }
+        tx
+    }
+
+    pub(super) fn answered(&mut self, k: &str) -> Option<oneshot::Sender<Result<Value, RpcError>>> {
+        let tx = self.map.remove(k)?;
+        self.order.answered += 1;
+        if let Some(place) = self.order.places.get_mut(k) {
+            *place = self.order.answered;
+        }
+        Some(tx)
+    }
+
+    pub(super) fn ask_place(&mut self, k: &str) {
+        if self.order.places.len() >= ORDER_PLACES_CAP {
+            self.order.places.clear();
+        }
+        self.order.places.insert(k.to_owned(), 0);
+    }
+
+    pub(super) fn take_place(&mut self, k: &str) -> u64 {
+        self.order.places.remove(k).unwrap_or(0)
+    }
+}
+
 impl ChildAgent {
     /// Send a request and wait for its response.
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
