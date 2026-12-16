@@ -1,28 +1,28 @@
-import AppKit
-import CmuxNextDesign
-import CmuxNextLayout
+public import AppKit
+public import CmuxNextDesign
 
 /// The model changes immediately. Only the window's presentation keeps a closing Dock mounted.
 @MainActor
-final class RightDockMotion {
+public final class RightDockMotion {
+    public init() {}
     private var previous: WindowDocks.Dock?
     private var fraction: CGFloat = 0
     private var start: CGFloat = 0
     private var target: CGFloat = 0
     private weak var host: MainPaneCardView?
-    lazy var animation = TimedProgress { [weak self] progress in
+    public private(set) lazy var animation = TimedProgress { [weak self] progress in
         guard let self, let host = self.host else { return }
         fraction = start + (target - start) * CGFloat(progress)
         host.arrangeContent?(host.bounds)
     }
 
-    func reset() {
+    public func reset() {
         animation.stop()
         previous = nil
         fraction = 0
     }
 
-    func update(_ docks: inout WindowDocks, creating: String?, in root: WindowRootView, settled: @escaping @MainActor () -> Void) {
+    public func update(_ docks: inout WindowDocks, creating: String?, in host: MainPaneCardView, settled: @escaping @MainActor () -> Void) {
         guard let dock = docks.dock(at: .right) else { return reset() }
         defer { previous = dock }
         let end: CGFloat = dock.hidden ? 0 : 1
@@ -30,7 +30,6 @@ final class RightDockMotion {
         if !same || previous?.hidden != dock.hidden {
             animation.stop()
             if !same { fraction = 0 }
-            let host = root.contentHost
             let duration = Motion.sidebar.duration(dock.hidden ? .disappear : .appear, in: host.window)
             // Restores, replacements and moves land directly. A newly created Dock sidebar slides in.
             guard (same || creating == dock.workspace), fraction != end,
@@ -49,7 +48,7 @@ final class RightDockMotion {
 
     /// Translate the full-width Dock. Interpolate the remaining edges between the two actual
     /// layouts, including the opposite dock's width cap and the top and bottom corner owners.
-    func placement(_ docks: WindowDocks, geometry: WindowFrameGeometry, in area: CGRect) -> WindowFrameGeometry.Placement {
+    public func placement(_ docks: WindowDocks, geometry: WindowFrameGeometry, in area: CGRect) -> WindowFrameGeometry.Placement {
         var shown = geometry.place(docks, in: area)
         guard animation.isRunning, fraction < 1 else { return shown }
         var closed = docks

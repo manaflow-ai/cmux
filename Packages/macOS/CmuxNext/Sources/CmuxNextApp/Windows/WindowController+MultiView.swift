@@ -68,7 +68,7 @@ extension WindowController {
         }
         // Keep the persisted visibility and focus authoritative throughout the slide.
         let motion = root.rightDockMotion
-        motion.update(&docks, creating: creatingRight, in: root) { [weak self] in self?.arrangeOnScreen() }
+        motion.update(&docks, creating: creatingRight, in: root.contentHost) { [weak self] in self?.arrangeOnScreen() }
         root.syncRightDockMotion()
         guard set != nil || !docks.visible.isEmpty || panel != nil else {
             clearArrangement(keepDockState: true)
@@ -232,18 +232,6 @@ extension WindowController {
         let controller = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state, parked: true, parentThemeScope: themeScope)
         park(controller)
         return controller
-    }
-
-    func keepsWorkspaceViewVisible(_ view: NSView) -> Bool {
-        guard content != nil else { return false }
-        if let right = state.docks.dock(at: .right), right.hidden,
-           parked[right.workspace]?.contentView === view, !view.isHidden, view.superview === root.contentHost { return true }
-        let visibleDocks = LayoutTunables.dockedWorkspaces.value ? state.docks.visible : []
-        let multiIDs = SidebarTunables.multiViewOn ? (state.viewSet?.ids ?? []) : []
-        guard !visibleDocks.isEmpty || !multiIDs.isEmpty else { return false }
-        var kept = Set(visibleDocks.map(\.workspace) + multiIDs)
-        if !visibleDocks.isEmpty, let stage = state.stageWorkspaceID { kept.insert(stage) }
-        return kept.contains { id in parked[id]?.contentView === view || (content?.workspace.id == id && content?.contentView === view) }
     }
 
     /// One workspace fills the content area again: the others leave the screen (the one a page covers stays for the
