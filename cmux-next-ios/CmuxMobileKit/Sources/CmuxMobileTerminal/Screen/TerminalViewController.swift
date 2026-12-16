@@ -363,8 +363,20 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var probeTopRow: String {
         guard !model.isTUI, cell.height > 0, document != nil else { return "-" }
         let row = originRow + Int(ceil(max(0, scrollView.contentOffset.y + scrollView.contentInset.top) / cell.height))
-        let text = rowReader.text(TerminalAbsoluteRow(row)) ?? "?"
+        let text = probeRows(near: row)(row) ?? "?"
         return "top row \(row) '\(text.trimmingCharacters(in: .whitespaces).prefix(24))'"
+    }
+
+    /// A row's text for the probe. Rows near the end are addressed from the end, by the
+    /// scrollbar's last report, and read as a row further down once output is parsed after it
+    /// (the same row read twice a millisecond apart gave two lines): those are read from the
+    /// whole screen, which numbers every row from the first.
+    private func probeRows(near row: Int) -> (Int) -> String? {
+        if row + 2 * TerminalReadingMark.length + 12 > scrollbar.total - surface.grid.rows, let screen = surface.screenRows() {
+            return { $0 >= 0 && $0 < screen.count ? screen.rows[$0] : nil }
+        }
+        let reader = rowReader
+        return { $0 >= 0 ? reader.text(TerminalAbsoluteRow($0)) : nil }
     }
 
     /// The rows a rebuild put the reader back on (the mark's rows at its anchor) and the row
@@ -377,7 +389,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard let placed = probePlaced else { return "" }
         probePlaced = nil
         guard placed.head.contains(where: { !$0.isEmpty }) else { return "; place check: blank rows" }
-        let reader = rowReader
+        let rowText = probeRows(near: placed.row)
         func trimmed(_ text: String) -> String {
             var text = Substring(text)
             while let last = text.last, last == " " || last == "\n" || last == "\r" || last == "\t" { text = text.dropLast() }
@@ -389,12 +401,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             for shift in distance == 0 ? [0] : [-distance, distance] {
                 var same = true
                 for (index, expected) in placed.head.enumerated() {
-                    guard let text = reader.text(TerminalAbsoluteRow(placed.row + shift + index)) else {
+                    guard let text = rowText(placed.row + shift + index) else {
                         unread += 1
                         same = false
                         break
                     }
-                    if trimmed(text) != expected {
+                    if trimmed(text) != trimmed(expected) {
                         same = false
                         break
                     }
