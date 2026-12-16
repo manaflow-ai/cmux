@@ -47,9 +47,11 @@ impl Stamp {
     /// each) back to back, a pass that freed nothing each time.
     fn spacing(&self, spacing: u64) -> u64 {
         match (self.finished_ms, self.freed) {
-            (Some(end), Some(0)) => spacing
-                .max(end.saturating_sub(self.started_ms).saturating_mul(IDLE_PASS_FACTOR))
-                .min(IDLE_PASS_SPACING_MAX_MS),
+            (Some(end), Some(0)) => spacing.max(
+                end.saturating_sub(self.started_ms)
+                    .saturating_mul(IDLE_PASS_FACTOR)
+                    .min(IDLE_PASS_SPACING_MAX_MS),
+            ),
             _ => spacing,
         }
     }
