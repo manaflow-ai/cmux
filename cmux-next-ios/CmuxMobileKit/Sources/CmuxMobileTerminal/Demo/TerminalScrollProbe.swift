@@ -171,6 +171,9 @@ public final class TerminalScrollProbe {
     /// Frames in which a following page was more than 20 rows above the newest row.
     private var followLagLog: [String] = []
     private var misplacedLog: [String] = []
+    /// The frames before a misplaced one, as the screen accounted for them, and whether the last one was misplaced.
+    private var recentTexts: [String] = []
+    private var lastMisplaced = false
     private var blankLog: [String] = []
     private var hitchLog: [String] = []
     /// The frames before and after a blank one, as the screen described them (`Sample.note`).
@@ -511,6 +514,8 @@ public final class TerminalScrollProbe {
         }
         lastTopRow = topRow
         lastFrame = frameText
+        recentTexts.append(frameText)
+        if recentTexts.count > 4 { recentTexts.removeFirst() }
         if let lastOffsetY { bucket.pageRowsPerFrameMax = max(bucket.pageRowsPerFrameMax, Double(abs(sample.offsetY - lastOffsetY) / sample.cellHeight)) }
         lastOffsetY = sample.offsetY
         // Rows that have been above the Mac's screen for a while: a frame rendered a moment
@@ -537,13 +542,18 @@ public final class TerminalScrollProbe {
                 }
             }
             bucket.compared += compared
-            if compared >= 4, differs * 10 > compared * 3 {
+            let misplaced = compared >= 4 && differs * 10 > compared * 3
+            if misplaced {
                 bucket.misplaced += 1
-                if misplacedLog.count < 12 {
-                    misplacedLog.append(String(format: "%@ top=%d rows=%d..<%d differs=%d/%d off=%.1f", key, sample.presentedTop,
-                                               rows.lowerBound, rows.upperBound, differs, compared, sample.offsetY))
+                if misplacedLog.count < 24 {
+                    // With how the screen placed it, and the frames before the first of a run.
+                    let before = lastMisplaced ? "" : " after: " + recentTexts.dropLast().joined(separator: " / ")
+                    misplacedLog.append(String(format: "%@ top=%d rows=%d..<%d differs=%d/%d off=%.1f%@ %@%@", key, sample.presentedTop,
+                                               rows.lowerBound, rows.upperBound, differs, compared, sample.offsetY,
+                                               sample.displaced ? " off its rows" : "", sample.note, before))
                 }
             }
+            lastMisplaced = misplaced
         }
         // A reader's rows: the first legible row keeps its place on screen.
         if sample.phase == .reading {
