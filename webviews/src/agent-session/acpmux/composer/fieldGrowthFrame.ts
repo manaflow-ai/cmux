@@ -77,7 +77,16 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
     /// The growth that waits is done without the frame: its rise started in the key's own task.
     /// The frame still comes, so a resize held meanwhile replays there.
     drop(growth: Growth) {
-      if (pending === growth) pending = undefined;
+      if (pending !== growth) return;
+      pending = undefined;
+      // A compositor rise can claim its growth in the microtask before the scheduled frame. When
+      // no ResizeObserver callback was held with it, there is no work left for that frame or its
+      // task hop. Cancelling that empty callback keeps the normal AnchoredList path off the loaded
+      // page's frame budget. A held resize keeps the callback so it can replay after paint.
+      if (!dirty && scheduled && !running) {
+        scheduled = false;
+        scheduleToken += 1;
+      }
     },
     holdResize() {
       if (!scheduled && !releaseScheduled && !running) return false;

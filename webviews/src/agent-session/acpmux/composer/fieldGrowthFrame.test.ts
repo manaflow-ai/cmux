@@ -156,3 +156,17 @@ test("a dropped growth leaves the frame to a held resize, and later growths do n
   nextTask();
   expect(events).toEqual(["resize"]);
 });
+
+test("a dropped growth without a held resize cancels the empty frame", () => {
+  const events: string[] = [];
+  const controller = deferFieldGrowth(
+    () => events.push("growth"),
+    () => events.push("resize"),
+  );
+  const one = growth(1);
+  controller.schedule(one);
+  controller.drop(one);
+  nextFrame();
+  nextTask();
+  expect(events).toEqual([]);
+});
