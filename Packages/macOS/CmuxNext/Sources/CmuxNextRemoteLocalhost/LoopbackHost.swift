@@ -20,6 +20,27 @@ public struct LoopbackHost: Sendable, Equatable {
         self.init(host)
     }
 
+    /// True when the host is an unspecified bind address (`0.0.0.0`, `::`, `[::]`, `::ffff:0.0.0.0`)
+    /// that dev servers like Vite, Next.js, Rails, FastAPI, or Python print in terminal output.
+    public var isUnspecifiedBindHost: Bool {
+        if host == "0.0.0.0" || host == "::" || host == "[::]" { return true }
+        let stripped = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
+        if let v6 = IPv6Address(stripped) {
+            return v6 == .any || v6.asIPv4 == .any
+        }
+        return false
+    }
+
+    /// Rewrites unspecified bind hosts (`0.0.0.0`, `[::]`, `::ffff:0.0.0.0`) on http(s) URLs to
+    /// `localhost` while preserving scheme, port, path, query, and fragment. Every other URL returns unchanged.
+    public static func normalizedRemoteClickURL(_ url: URL) -> URL {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let literal = LoopbackHost(url: url), literal.isUnspecifiedBindHost,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        components.host = "localhost"
+        return components.url ?? url
+    }
+
     /// True when the host goes to the tab's machine.
     public var isLoopback: Bool {
         guard !host.isEmpty, host.utf8.count <= 255 else { return false }

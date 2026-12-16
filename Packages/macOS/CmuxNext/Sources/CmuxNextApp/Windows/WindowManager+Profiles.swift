@@ -46,13 +46,13 @@ extension WindowManager {
         // the window never makes a new one beside them. They are listed once the window is in the space (`spaceDidChange`).
         if visible.isEmpty { visible = sharedWorkspaces(in: profile, for: state.id, registry: registry.value) }
         guard !visible.isEmpty else {
-            // Nothing to show there yet: the window enters the profile with
-            // a new workspace (no empty window, REWRITE.md round 1). It is
-            // claimed in this turn, so the window waits there for it (#31502)
-            // and the switch shows it as soon as the daemon mirrors it.
+            // Nothing to show there yet: the window enters the profile with a new workspace on the space's computer
+            // (no empty window, REWRITE.md round 1; a Remote Space whose host connects waits for it, `RemoteSpaceWindows`).
+            // It is claimed in this turn, so the window waits there for it (#31502) and the switch shows it once mirrored.
             state.enterProfile(profile)
             recordSaver.stateDidChange(state)
-            let create = startWorkspace(WorkspaceSpawn(newTabPage: opensNewTabPage), into: state.id)
+            guard let daemon = services.remoteSpaces.coordinator.daemonOrWait(for: profile, windowID: state.id) else { return }
+            let create = startWorkspace(WorkspaceSpawn(newTabPage: opensNewTabPage), on: daemon, into: state.id)
             Task { _ = try? await create() } // a failure releases the claim (`createFailed`)
             return
         }

@@ -384,7 +384,7 @@ public final class RemoteLocalhostService {
     func client(for daemon: DaemonService) -> LoopbackForwardClient {
         let key = ObjectIdentifier(daemon)
         if let client = clients[key] { return client }
-        let client = LoopbackForwardClient { [weak daemon] in
+        let client = LoopbackForwardClient(epoch: { [weak daemon] in await MainActor.run { daemon?.store.connectionEpoch ?? 0 } }) { [weak daemon] in
             guard let daemon else { throw DaemonError.notConnected }
             return try await daemon.endpoint()
         }

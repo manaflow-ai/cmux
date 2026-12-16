@@ -8,8 +8,8 @@ extension SidebarMapping {
     /// `hiding` (incognito spaces in a normal window) are left out.
     public static func spaces(_ store: DaemonStore, image: (String) -> SidebarFavicon?, hiding: Set<String> = []) -> [SidebarProfile] {
         store.profiles.filter { !hiding.contains($0.id.rawValue) }.sorted { $0.index < $1.index }.map { profile in
-            SidebarProfile(id: SidebarProfileKey(profile.id.rawValue), name: profile.name,
-                           color: profile.color.flatMap(GroupColor.init(rawValue:)), icon: profile.icon,
+            SidebarProfile(id: SidebarProfileKey(profile.id.rawValue), name: profile.name, color: profile.color.flatMap(GroupColor.init(rawValue:)),
+                           icon: profile.icon ?? (profile.defaultSessionID.map { !$0.isEmpty && $0 != store.registryID } == true ? "desktopcomputer" : nil),
                            image: profile.icon.flatMap(image))
         }
     }

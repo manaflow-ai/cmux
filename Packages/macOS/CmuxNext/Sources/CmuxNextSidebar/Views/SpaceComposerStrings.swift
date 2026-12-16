@@ -8,6 +8,11 @@ extension Strings {
     }
     static var spaceComposerNamePlaceholder: String { String(localized: "sidebar.spaceComposer.namePlaceholder", defaultValue: "Space name", bundle: .localizedModule) }
     static var spaceComposerIcon: String { String(localized: "sidebar.spaceComposer.icon", defaultValue: "Choose Icon", bundle: .localizedModule) }
+    static var spaceComposerComputer: String { String(localized: "sidebar.spaceComposer.computer", defaultValue: "Computer", bundle: .localizedModule) }
+    static var spaceComposerThisMac: String { String(localized: "sidebar.spaceComposer.computer.thisMac", defaultValue: "This Mac", bundle: .localizedModule) }
+    static var spaceComposerAddRemoteHost: String { String(localized: "sidebar.spaceComposer.computer.addRemoteHost", defaultValue: "Add Remote Host…", bundle: .localizedModule) }
+    static var spaceComposerRemoteHostLabel: String { String(localized: "sidebar.spaceComposer.computer.remoteHost", defaultValue: "Remote Host", bundle: .localizedModule) }
+    static var spaceComposerRemoteHostPlaceholder: String { String(localized: "sidebar.spaceComposer.computer.remoteHostPlaceholder", defaultValue: "ssh://user@host", bundle: .localizedModule) }
     static var spaceComposerBrowserProfile: String { String(localized: "sidebar.spaceComposer.browserProfile", defaultValue: "Profile", bundle: .localizedModule) }
     static var spaceComposerTheme: String { String(localized: "sidebar.spaceComposer.theme", defaultValue: "Theme", bundle: .localizedModule) }
     static var spaceComposerBackground: String {

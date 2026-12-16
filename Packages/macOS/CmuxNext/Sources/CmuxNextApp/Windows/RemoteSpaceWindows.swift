@@ -1,0 +1,39 @@
+import CmuxNextDaemon
+import Foundation
+
+/// The window side of a Remote Space (``RemoteSpaceCoordinator``): shows the space once its computer
+/// connects, and drops the empty local workspace the Create a Space page made before the person
+/// picked a remote computer.
+@MainActor
+struct RemoteSpaceWindows {
+    unowned let windows: WindowManager
+
+    /// Brings a Remote Space online once its computer connects and its binding is saved: the window showing
+    /// `space` takes the space's workspaces no other window showing it holds (never another space's), selects
+    /// one on that computer, or makes the first one on `daemon`.
+    func showReady(space: ProfileID, daemon: DaemonService, preferredWindowID: String?) {
+        let windowState = preferredWindowID.flatMap { windows.states[$0] }.flatMap { $0.profileID == space ? $0 : nil }
+            ?? windows.states.values.first { $0.profileID == space }
+        guard let windowState else { return }
+        let adoptable = windows.adoptableWorkspaces(in: space, for: windowState.id)
+        if !adoptable.isEmpty { windows.transition { $0.move(adoptable, to: windowState.id) } }
+        let visible = WindowProfiles.visible(windows.registry.members(of: windowState.id), profile: space, machines: windows.services.machines)
+        if let pick = visible.first(where: { daemon.store.workspace(id: $0) != nil }) {
+            windows.select(pick, in: windowState)
+            return
+        }
+        let create = windows.startWorkspace(WorkspaceSpawn(profile: space, newTabPage: false), on: daemon, into: windowState.id)
+        Task { _ = try? await create() } // a failure releases the claim (`createFailed`)
+    }
+
+    /// Closes an untouched provisional local workspace created while the Create a Space page was open,
+    /// after the person bound that space to a remote computer.
+    func closeTemporaryLocalWorkspace(_ id: String) {
+        guard let (workspace, daemon) = windows.services.machines.workspace(id: id), daemon.isLocal, let key = workspace.key else { return }
+        let tabs = workspace.allTabs
+        guard tabs.count <= 1, tabs.allSatisfy({ windows.services.agentTabs.isNewTabPage($0.id) }) else { return }
+        daemon.send("close-workspace") { connection in
+            try await WorkspaceClose.close(key, terminals: [], on: connection)
+        }
+    }
+}

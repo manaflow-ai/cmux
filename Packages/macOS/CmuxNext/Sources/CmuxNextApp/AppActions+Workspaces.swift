@@ -142,16 +142,16 @@ extension AppActions {
         let sourceID = invocation.target.flatMap { $0.kind == .window ? $0.id : nil }
         let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
         let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
-        // `machine` (App machine id; the CLI's `--session`): born on that
-        // session's daemon (plans/cmux-next/data-model.md 1.3).
-        let daemon = (invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue).flatMap(services.machines.daemon(machine:))
+        // `machine` (App machine id; the CLI's `--session`), else a Remote Space's computer: born on
+        // that session's daemon (plans/cmux-next/data-model.md 1.3; `RemoteSpaceWiring.newWorkspaceTarget`).
+        let (daemon, remoteSpace) = services.remoteSpaces.newWorkspaceTarget(machine: invocation["machine"], space: spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, windowID: windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id))
         let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
         // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
         let decision = NewWorkspaceDecision(spawn, facts: NewWorkspaceDecision.Facts(
             origin: invocation.origin.rawValue, runOrigin: ActionRunScope.current?.origin.rawValue,
             focus: invocation["focus"]?.boolValue, activate: invocation["activate"]?.boolValue,
-            hasMachine: invocation["machine"] != nil, machineConnected: daemon?.connection != nil,
-            inheritsWindowCwd: NewTerminalStart.inherits(.window), focusedOnHome: focused?.daemon === services.daemon,
+            hasMachine: invocation["machine"] != nil || (remoteSpace && daemon == nil), machineConnected: daemon?.connection != nil,
+            inheritsWindowCwd: NewTerminalStart.inherits(.window), focusedOnHome: focused?.daemon === (daemon ?? services.daemon),
             hasOpenWindow: hasOpenWindow, sourceWindow: sourceWindow?.state.id,
             targetWindow: pick,
             tabs: NewWorkspaceDecision.TabFacts(services.agentTabs, on: daemon ?? services.daemon)))
