@@ -10,7 +10,7 @@ use crate::config::HarnessProfile;
 /// (`permissions.defaultMode` in its settings.json, `harness_config::claude_default_mode`), else
 /// [`OWN_MODE`]. The skip flag is the profile pinning its mode (`hub/start_mode.rs`
 /// `profile_sets_mode`), so acpmux sets no start mode over it; spawned with `--permission-mode
-/// auto` beside it, a `claude-sr2` chat ran in Auto though the composer named Bypass permissions.
+/// auto` beside it, such a profile's chat ran in Auto though the composer named Bypass permissions.
 /// A `--permission-mode` the argv pins still wins (`spawn_mode`).
 ///
 /// acpmux always passes `--permission-mode`, and Claude Code says of its saved choice "Command
