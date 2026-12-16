@@ -175,7 +175,8 @@ fn keep_transcript(session_dir: &Path, store: &Path, sid: &str) -> io::Result<()
         return if first.is_empty() { Ok(()) } else { replace(&kept, &live) };
     }
     // Claude started its file again: what it holds came after the kept lines.
-    let mut whole = OpenOptions::new().append(true).open(&kept)?;
+    // The kept file is under the home: through `home_fs`, never by path.
+    let mut whole = crate::home_fs::OpenOptions::new().append(true).open(&kept)?;
     if !ends_with_newline(&kept)? {
         io::Write::write_all(&mut whole, b"\n")?;
     }
@@ -193,7 +194,7 @@ fn keep_transcript(session_dir: &Path, store: &Path, sid: &str) -> io::Result<()
     // Claude's name deleted again meanwhile: the kept file, which a start puts back.
     let mut whole = match OpenOptions::new().append(true).open(&live) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            OpenOptions::new().append(true).open(&kept)?
+            crate::home_fs::OpenOptions::new().append(true).open(&kept)?
         }
         other => other?,
     };
