@@ -172,6 +172,7 @@ fn transcript_key(source: &Source) -> Option<ChatKey> {
     let harness = match source.family.as_str() {
         "claude" => AdapterKind::ClaudeCode,
         "codex" => AdapterKind::Codex,
+        "antigravity" => AdapterKind::Antigravity,
         _ => return None,
     };
     Some(ChatKey { harness, session_id: source.agent_session_id.clone() })
@@ -220,6 +221,10 @@ pub(crate) struct UsageCache {
     /// How long each pass's read takes on top of its own (a slow reader's stub).
     #[cfg(test)]
     read_delay_ms: std::sync::atomic::AtomicU64,
+    /// The pass clock's fixed time, none (0) for the wall clock: a test that injects stats
+    /// keeps a pass from coming due however slow its host runs ([`Hub::usage_pass_now`]).
+    #[cfg(test)]
+    pass_clock_ms: std::sync::atomic::AtomicU64,
 }
 
 impl Default for UsageCache {
@@ -245,6 +250,8 @@ impl Default for UsageCache {
             sources_read: Default::default(),
             #[cfg(test)]
             read_delay_ms: Default::default(),
+            #[cfg(test)]
+            pass_clock_ms: Default::default(),
         }
     }
 }
@@ -297,23 +304,13 @@ pub(super) fn sweep_saved(dir: &Path, listed: &HashSet<&str>) -> usize {
     gone
 }
 
-/// Drops the trackers and stats ids of chats not in `sources` (a whole pass's chats): closed a
-/// day ago or purged. A chat still listed keeps what the last pass found until a pass finds more.
-/// Returns the chats whose stats went. A set of the listed ids: one lookup per chat, where a
-/// walk of every source per chat cost N x N (~9 million compares with 3,000 chats).
-/// The harness whose transcripts a chat of `family` writes: Claude Code's for `claude` and a
-/// profile named for a Claude Code wrapper (`claude-sr2`, `claude-sr2-pipe` declare
-/// `family = "claude-sr2"` and run Claude Code, which writes its own transcript), Codex's for
-/// `codex` and a profile named for a Codex wrapper (`codex-review-box` declares
-/// `family = "codex-review-box"` and runs Codex in a box); None for any other family, whose
-/// usage nothing here reads. Before this, a `claude-sr2` chat had no `usageStats`, so its
-/// machine read as unmetered, and so did a `codex-review-box` reviewer's.
+/// The harness whose transcripts a chat of `family` writes: `claude`, `codex`, or `antigravity`
+/// (including prefixed wrapper profiles); None otherwise.
 pub(super) fn transcript_family(family: &str) -> Option<&'static str> {
-    match family {
-        f if f == "codex" || f.starts_with("codex-") || f.starts_with("codex_") => Some("codex"),
-        f if f == "claude" || f.starts_with("claude-") || f.starts_with("claude_") => {
-            Some("claude")
-        }
+    match family.split(['-', '_']).next().unwrap_or(family) {
+        "codex" => Some("codex"),
+        "claude" => Some("claude"),
+        "antigravity" | "agy" => Some("antigravity"),
         _ => None,
     }
 }
@@ -528,7 +525,10 @@ impl Hub {
                 ChatChange::Upsert { chat } => chat.entry.key(),
                 ChatChange::Removed { key } => key.clone(),
             };
-            if matches!(key.harness, AdapterKind::ClaudeCode | AdapterKind::Codex) {
+            if matches!(
+                key.harness,
+                AdapterKind::ClaudeCode | AdapterKind::Codex | AdapterKind::Antigravity
+            ) {
                 stats.invalidate(UsageTag::Transcript(key));
                 any = true;
             }
@@ -539,11 +539,23 @@ impl Hub {
         }
     }
 
+    /// When a pass would start now: the wall clock, or a test's fixed one.
+    fn usage_pass_now(&self) -> u64 {
+        #[cfg(test)]
+        {
+            let fixed = self.usage_stats.pass_clock_ms.load(Ordering::SeqCst);
+            if fixed != 0 {
+                return fixed;
+            }
+        }
+        crate::store::now_ms()
+    }
+
     /// Reads every chat's usage, after the pass that runs if one does, unless one started in
     /// the last few seconds and no turn ended since.
     pub(crate) async fn refresh_usage_stats(&self) {
         let mut last = self.usage_stats.pass.lock().await;
-        let now = crate::store::now_ms();
+        let now = self.usage_pass_now();
         let dirty = self.usage_stats.dirty.swap(false, Ordering::SeqCst);
         if !dirty && now.saturating_sub(*last) < REFRESH_EVERY_MS {
             return;
@@ -987,6 +999,13 @@ impl Hub {
 
 #[cfg(test)]
 impl Hub {
+    /// Fixes the pass clock at now: after the first pass, no pass comes due by time alone,
+    /// however long the test's host takes; a turn's end ([`Self::usage_pass_due_for_test`])
+    /// still runs one.
+    pub(crate) fn fix_usage_pass_clock_for_test(&self) {
+        self.usage_stats.pass_clock_ms.store(crate::store::now_ms(), Ordering::SeqCst);
+    }
+
     /// The next read runs a pass however soon, as after a turn's end.
     pub(crate) fn usage_pass_due_for_test(&self) {
         self.usage_stats.dirty.store(true, Ordering::SeqCst);

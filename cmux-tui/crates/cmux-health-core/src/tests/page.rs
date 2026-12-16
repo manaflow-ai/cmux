@@ -596,3 +596,38 @@ fn a_page_that_misses_the_last_probe_too_is_reloaded() {
         vec![(ReloadPage, 1)]
     );
 }
+
+/// A DEV build under load, 2026-12-14: the Settings page kept for its next open (KeptPage) moves out of
+/// its tab into the window's off-screen parking within one turn. Its view leaves the window and comes
+/// back, so the host reports it hidden, then shown, but WebKit sees it stay in a window: its document
+/// sees no show and, at rest, beats no more. The show had ended its rest, so its silence was timed and
+/// it was probed every 10 s for as long as it lived ("Not answering for 10 s"), answering each probe.
+/// Its answer puts it back at rest: one probe, then nothing.
+#[test]
+fn a_resting_page_shown_with_no_beat_rests_again_once_it_answers_its_probe() {
+    let mut h = model();
+    register(&mut h, ID, Kind::Page, "Settings", 0);
+    h.beat(ID, 0);
+    h.rest(ID, 2_000);
+    h.visibility(ID, false, 3_000);
+    h.visibility(ID, true, 3_000);
+    let probe = ticks(&mut h, 13_000);
+    assert_eq!(
+        probe.iter().map(|a| (a.action, a.attempt)).collect::<Vec<_>>(),
+        vec![(RepairAction::ProbePage, 0)],
+        "the show times it: one probe"
+    );
+    let sent = probe[0].token;
+    h.repair_result(ID, RepairAction::ProbePage, Some(sent), true, 13_050);
+    assert_eq!(part(&h, ID), None, "its answer ends the episode");
+    assert_eq!(h.next_tick_ms(), None, "the answer puts the rested page back at rest");
+    let mut t = 14_000;
+    while t < 600_000 {
+        assert!(ticks(&mut h, t).is_empty(), "no probe of a live page at rest at {t}");
+        t += 1_000;
+    }
+
+    // A beat ends the rest for good: a page that beat and then went silent is timed and probed again.
+    h.beat(ID, 600_000);
+    assert_eq!(h.next_tick_ms(), Some(605_000));
+}

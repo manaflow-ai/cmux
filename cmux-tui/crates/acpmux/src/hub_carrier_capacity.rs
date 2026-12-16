@@ -22,7 +22,11 @@ impl CircuitLane {
 
     /// A relay refusal must not put a bulk broker transfer back on the ping circuit.
     pub(super) fn can_borrow_cheap(self, service: CircuitService) -> bool {
-        self == Self::Bulk && !matches!(service, CircuitService::LaneGhBroker)
+        self == Self::Bulk
+            && !matches!(
+                service,
+                CircuitService::LaneGhBroker | CircuitService::LaneGhBrokerResume { .. }
+            )
     }
 }
 

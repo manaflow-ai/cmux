@@ -65,7 +65,7 @@ fn team_signed_completion_envelope_arms_ratchet_and_refuses_unsigned_downgrade()
     assert!(fetch_team_signed_completion(&base, tree, state.path(), &keys, &partners).is_err());
 
     // 2. Wrong purpose is refused.
-    let mut wrong = completion.clone();
+    let mut wrong = completion;
     wrong["purpose"] = json!("cmux-mac-live-update");
     fs::write(&signed_path, sign_env(&serde_json::to_vec(&wrong).unwrap(), true)).unwrap();
     assert!(fetch_team_signed_completion(&base, tree, state.path(), &keys, &partners).is_err());

@@ -555,8 +555,7 @@ fn last_move_record(events: &[Value]) -> Option<String> {
     events
         .iter()
         .filter_map(|e| e["kind"].as_str())
-        .filter(|k| matches!(*k, "transfer_out" | "transfer_aborted" | "transferred"))
-        .last()
+        .rfind(|k| matches!(*k, "transfer_out" | "transfer_aborted" | "transferred"))
         .map(str::to_owned)
 }
 
@@ -846,7 +845,7 @@ fn run_case(step: &str, kill: &str, seed: u64) -> (Outcome, Trace) {
         }
     }
     // The work: where the chat runs, else the Mac's folder, else nowhere.
-    let live_dir = if on_vm { synced.clone() } else { repo.clone() };
+    let live_dir = if on_vm { synced } else { repo.clone() };
     for (what, rel, want) in [
         ("uncommitted edit", "src/lib.txt", UNCOMMITTED),
         ("untracked file", "notes.txt", "untracked\n"),

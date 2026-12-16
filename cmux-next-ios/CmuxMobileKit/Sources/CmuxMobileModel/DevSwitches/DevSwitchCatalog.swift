@@ -58,12 +58,17 @@ extension DevSwitches {
         .workspacesKnob,
         .conversationKnob,
         .tabsPageMenu,
+        .chatJumpTop,
         .debugCaretTrace,
         .chatIndicator,
         .tabsHiddenPause,
         .workspacesDeflate,
         .workspacesOmitEmpty,
         .workspacesSlim,
+        .chatPagesAhead,
         .terminalDeflateStream,
+        .chatStackStill,
+        .composeIcons,
+        .composeGlyphs,
     ]
 }

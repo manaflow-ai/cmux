@@ -97,13 +97,11 @@ pub(super) fn draw_question_card(
     let prompt = item["prompt"].as_str().unwrap_or("");
     let last = area.y + area.height.saturating_sub(2);
     let prompt_lines = wrap_text(prompt, inner_w);
-    let mut y = area.y + 2;
-    for line in &prompt_lines {
+    for (y, line) in (area.y + 2..).zip(&prompt_lines) {
         if y >= last {
             break;
         }
         buf.set_stringn(x, y, line, inner_w, Style::default());
-        y += 1;
     }
     let first_option = area.y + 2 + prompt_lines.len().max(1) as u16;
     let multi = item["multiSelect"].as_bool().unwrap_or(false);

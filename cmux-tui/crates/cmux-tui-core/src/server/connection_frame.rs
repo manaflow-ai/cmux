@@ -381,9 +381,10 @@ fn handle_request_uncounted(
             limit: None,
             after: None,
             since: None,
-            snapshot: None
+            snapshot: None,
+            have: None
         }
-    ) && writer.row_shape() == super::tree_json::RowShape::Full
+    ) && writer.row_shape() == tree_json::RowShape::Full
         && reads_the_built_tree(mux, client)
     {
         // The readers of one build share its tree's text (tree_reply_text.rs). A `known` or

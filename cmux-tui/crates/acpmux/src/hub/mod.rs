@@ -17,6 +17,9 @@ mod construct;
 mod event_append;
 mod event_reads;
 mod install;
+mod prompt_while_asking;
+#[cfg(test)]
+mod prompt_while_asking_tests;
 mod resolve_here;
 mod status_write;
 // A create with no room here starts on the peer placement picks.
@@ -105,6 +108,7 @@ mod cold_segments;
 mod launch_read_bench_tests;
 mod live_rows;
 // A wake onto a cold, large chat: one batch on an interval, compacted first.
+mod claude_keep;
 pub(crate) mod cold_wake;
 mod complete;
 pub mod composers;
@@ -120,6 +124,7 @@ pub(crate) mod dispatch;
 pub(crate) mod draft_attachments;
 mod drafts;
 mod live_chat;
+mod mcp_swap;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -139,6 +144,7 @@ mod fork;
 mod fork_at;
 pub(crate) mod fork_before;
 pub(crate) mod fork_cancel;
+mod fork_helpers;
 mod fork_model;
 mod fork_own_process;
 mod fork_replay;
@@ -270,6 +276,8 @@ mod mesh_book;
 mod mesh_rows;
 mod message_events;
 mod message_key;
+mod meta_effort;
+mod meta_fast;
 mod meta_save;
 mod model_alias;
 pub(crate) mod model_availability;
@@ -280,6 +288,7 @@ mod model_probe;
 mod models_view;
 mod muse_effort;
 mod outside_hooks;
+mod probe_retry;
 mod turn_terminal;
 use message_key::message_key;
 mod fork_lineage;
@@ -367,7 +376,7 @@ pub(crate) mod prefetch;
 pub mod presence;
 /// `presence.live` followed into the presence table (RFD 0141 Live opt-in, off by default).
 pub(crate) mod presence_setting;
-mod processes;
+pub(crate) mod processes;
 mod profile_respawn;
 #[cfg(test)]
 mod prompt_accept_tests;
@@ -536,7 +545,9 @@ mod transfer_cut;
 mod transfer_guard;
 mod transfer_hub_precopy;
 mod transfer_in;
+pub mod transfer_move_out;
 mod transfer_out;
+mod transfer_own_login;
 pub mod transfer_park;
 pub mod transfer_pull;
 mod transfer_secrets;
@@ -668,6 +679,7 @@ pub(crate) use seen::{Look, reader_of};
 pub use session::{Session, live_tags};
 pub use session_lifecycle::LifecycleRequest;
 pub use subagent_transcript::FEATURE as SUBAGENT_TRANSCRIPT_FEATURE;
+pub use subagent_transcript::TOOL_USE_FEATURE as SUBAGENT_TRANSCRIPT_TOOL_USE_FEATURE;
 pub use tool_start::{ToolStart, tool_start};
 pub use transcript_offload::TranscriptOffloadRequest;
 pub(crate) use transfer_out::TOOL_IN_FLIGHT;
@@ -788,10 +800,7 @@ use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc, oneshot};
 
 pub use crate::build_info::VERSION;
 
-/// How long a session's harness may sit unused (no turn, nothing queued, no
-/// question waiting, no activity) before it hibernates: it exits and the
-/// session resumes on its next prompt (`idle.rs`).
-pub const IDLE_CHILD: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+pub use idle::IDLE_CHILD;
 
 /// Events the hub's background readers missed because they fell behind its event ring
 /// ([`Hub::lagged_reader`]), since the daemon started.
@@ -1075,6 +1084,8 @@ pub struct Hub {
     pub(super) mailbox: Mailbox,
     /// The forum log (`forum.rs`, `hub/forum.rs`).
     pub(super) forum: std::sync::OnceLock<crate::forum::Forum>,
+    /// Persistent session-scoped artifacts (`artifact_store.rs`).
+    pub(super) artifacts: std::sync::OnceLock<crate::artifact_store::ArtifactStore>,
     /// The team's hosted forum, set up from the env on first use (`hub/forum_hosted.rs`).
     pub(super) forum_hosted: std::sync::OnceLock<forum_hosted::Slot>,
     pub(super) sessions: StdMutex<HashMap<String, Arc<Session>>>,
@@ -1108,6 +1119,9 @@ pub struct Hub {
     /// Closed rows built anew because their cached bytes were missing or stale (tests).
     #[cfg(test)]
     pub(super) closed_summary_builds: AtomicU64,
+    /// Tests that model a cmux Cloud VM receiving a moved chat (`Hub::cloud_target`).
+    #[cfg(test)]
+    pub(super) cloud_vm_for_test: std::sync::atomic::AtomicBool,
     /// Closed rows parsed back from their cached bytes (tests).
     #[cfg(test)]
     pub(super) closed_summary_parses: AtomicU64,
@@ -1287,10 +1301,8 @@ pub struct Hub {
     pub(super) acp_ages: StdMutex<live_ages::LiveAges>,
     /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
     pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
-    /// The binary each ACP probe last ran (`probe_one_at`), for a harness it left with no list: an
-    /// `agy` older than 1.5.0 has no `agy acp`, so its probe fails and records no fingerprint with a
-    /// list. Updating it then probes again at once (`changed_acp_fingerprints`), not 15 min later.
-    pub(super) probed_binaries: StdMutex<HashMap<String, crate::live_models::CacheKey>>,
+    /// What each ACP probe last ran and saw, for a harness it left with no list (`probe_stamps.rs`).
+    pub(in crate::hub) probe_stamps: model_probe::probe_stamps::ProbeStamps,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,
@@ -1379,9 +1391,10 @@ pub struct Hub {
     pub(super) ends_moved: Notify,
     /// `npx -y PACKAGE` launches resolved to their bin: (npx, package) to path.
     pub(super) launchers: StdMutex<HashMap<(String, String), String>>,
-    /// Harnesses whose last model probe failed, with the reason; reported in
-    /// `_acpmux/models` and `_acpmux/harnesses` (`probeError`).
-    pub probe_errors: StdMutex<HashMap<String, String>>,
+    /// Each harness's probe state behind one lock (`hub/probe_retry.rs`): failed probes retried
+    /// before the reason stands (`probeError` in `_acpmux/models` and `_acpmux/harnesses`), the
+    /// harness checking meanwhile, and chat-start refusals confirmed until an answer.
+    pub(super) probe_state: StdMutex<probe_retry::ProbeState>,
     /// Lifecycle timers (the idle harness exit) run on this clock.
     pub(super) clock: StdMutex<Arc<dyn crate::clock::Clock>>,
     /// A session harness unused for this long exits (`idle.rs`); None: never.
@@ -1633,6 +1646,9 @@ pub struct Hub {
     /// Active outbox attempts share a budget across replay, retries and reconnects. Waiters
     /// park before taking the journal lock or starting a blocking SSH carrier.
     pub(crate) outbox_attempts: tokio::sync::Semaphore,
+    /// The inbox reader's [`inbox::reader::SLOTS`] read slots (`inbox_reader.rs`): this hub's
+    /// alone, so two hubs (or two tests) never queue behind each other's reads.
+    pub(super) inbox_reads: tokio::sync::Semaphore,
     /// Per host, how long no ssh carry goes to it after one was not taken
     /// (`server/ssh_carry.rs`): this daemon's alone, so two hubs (or two tests) never share it.
     pub(crate) ssh_carry_cooldown: std::sync::Mutex<crate::server::ssh_carry::Cooldown>,
@@ -1696,4 +1712,19 @@ pub(super) struct SummaryStamp {
     children: u64,
 }
 
+// Streaming changes only a live chat's own uncached row; closed rows keep their bytes.
+// Read after the metadata update: a later close's `status` record marks them stale.
 pub(crate) use crate::protocol::merge_mux_meta;
+
+impl Hub {
+    /// Persistent session-scoped artifact store (in-memory until [`Self::open_artifacts`] is called).
+    pub fn artifacts(&self) -> &crate::artifact_store::ArtifactStore {
+        self.artifacts.get_or_init(crate::artifact_store::ArtifactStore::memory)
+    }
+
+    /// Open the persistent artifact store under `root` (`<ACPMUX_HOME>/artifacts`). Call once before serving.
+    pub fn open_artifacts(&self, root: &std::path::Path) -> anyhow::Result<()> {
+        let store = crate::artifact_store::ArtifactStore::open(root)?;
+        self.artifacts.set(store).map_err(|_| anyhow::anyhow!("the artifact store is already open"))
+    }
+}

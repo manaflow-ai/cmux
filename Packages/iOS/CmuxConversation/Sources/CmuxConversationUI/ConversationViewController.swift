@@ -48,6 +48,9 @@ public final class ConversationViewController: UIViewController {
     /// scheduled message sent now. False holds the send; `retry` sends it after all.
     /// Chief asks for AI sharing consent here (App Review 5.1.2(i), ChiefAIConsent).
     public var sendGate: ((_ retry: @escaping () -> Void) -> Bool)?
+    /// A send the store has no room for (``ConversationStore/sendRefusal(mediaBytes:)``): the
+    /// message stays in the composer (a recording in its review) and the host says why.
+    public var onSendRefused: ((ConversationSendRefusal) -> Void)?
     /// Room a host keeps under the header for its own pinned row (Chief's
     /// question bar, upstream request U8), as Messages pins a business
     /// chat's request under its navigation bar: the transcript starts this
@@ -129,8 +132,8 @@ public final class ConversationViewController: UIViewController {
 
     let layout = ConversationTranscriptLayout()
     private(set) lazy var collectionView = TranscriptCollectionView(frame: .zero, collectionViewLayout: layout)
-    /// The transcript's own scroll indicator: the reader's place in the whole conversation,
-    /// not in the window of rows held (`ConversationViewController+ScrollKnob`).
+    /// The transcript's own scroll indicator: the reader's place in the conversation reached
+    /// since it opened, not in the window of rows held (`ConversationViewController+ScrollKnob`).
     let scrollKnob = ConversationScrollKnobState()
     let header = ConversationHeaderView()
     /// The header's bottom: 92 pt below the safe top, or the compact bar's
@@ -307,6 +310,8 @@ public final class ConversationViewController: UIViewController {
     /// The docked keyboard's top edge (or the bottom safe-area edge): the
     /// composer's base line hangs from it (see `MobileKeyboardDock`).
     private(set) var keyboardDock: MobileKeyboardDock!
+    /// A pull down on the composer bar takes the keyboard with the finger (`MobileComposerPull`).
+    var composerPull: MobileComposerPull?
     /// Height of the docked keyboard when fully shown, from its notifications.
     var dockedKeyboardHeight: CGFloat = 0
     /// Top edge of the keyboard's latest end frame, in view coordinates.
@@ -594,7 +599,6 @@ public final class ConversationViewController: UIViewController {
         super.viewWillDisappear(animated)
         isOnScreen = false
         store.endVisit()
-        saveScrollKnob()
         #if DEBUG
         scrollProbe?.stop()
         scrollProbe = nil
@@ -621,7 +625,10 @@ public final class ConversationViewController: UIViewController {
         composer.keyboardSideInset = systemMinimumLayoutMargins.leading
         // As in Messages, a transcript drag takes the keyboard once the finger
         // reaches the field's top edge.
-        view.keyboardLayoutGuide.keyboardDismissPadding = ConversationKeyboardPinGeometry.dismissPadding(fieldHeight: composer.fieldHeight)
+        // A pull on the bar holds its own padding until the finger lets go (`MobileComposerPull`).
+        if composerPull?.isPulling != true {
+            view.keyboardLayoutGuide.keyboardDismissPadding = ConversationKeyboardPinGeometry.dismissPadding(fieldHeight: composer.fieldHeight)
+        }
         followKeyboardProgress()
         let headerHeight = header.heightBelowSafeTop
         if headerBottom.constant != headerHeight {
@@ -783,9 +790,12 @@ public final class ConversationViewController: UIViewController {
 
     /// The finger's location while it drags the transcript over a shown
     /// keyboard (an interactive dismissal moves the keyboard with it).
+    /// A pull on the composer bar counts the same (`MobileComposerPull`).
     private var keyboardDragLocation: CGFloat? {
-        guard collectionView.isTracking, keyboardEndTop < view.bounds.maxY - view.safeAreaInsets.bottom - 0.5 else { return nil }
-        return collectionView.panGestureRecognizer.location(in: view).y
+        let pull = composerPull.flatMap { $0.isPulling ? $0.pan : nil }
+        guard pull != nil || collectionView.isTracking,
+              keyboardEndTop < view.bounds.maxY - view.safeAreaInsets.bottom - 0.5 else { return nil }
+        return (pull ?? collectionView.panGestureRecognizer).location(in: view).y
     }
 
     /// Applies the keyboard's position to the composer in the same layout
@@ -988,17 +998,9 @@ public final class ConversationViewController: UIViewController {
     /// keyboard left while the field stayed first responder, so tapping the
     /// field showed its edit menu instead of bringing the keyboard back.
     private func layoutRidingKeyboardAnimation() {
-        let remaining = UIView.inheritedAnimationDuration
-        guard remaining > 0 else {
-            view.layoutIfNeeded()
-            return
-        }
-        // Reduce Motion keeps this: it only ever rides the system keyboard's
-        // own animation (remaining > 0), which Reduce Motion doesn't remove;
-        // landing early would part the composer from the keyboard.
-        UIView.animate(withDuration: remaining, delay: 0, options: [.beginFromCurrentState]) {
-            self.view.layoutIfNeeded()
-        }
+        // Rides the system keyboard's own animation; a let-go UIKit finishes in a
+        // few frames gets a short ease instead of a cut (`MobileKeyboardRelease`).
+        MobileKeyboardRelease.ride { self.view.layoutIfNeeded() }
     }
 
     var bottomOffset: CGPoint {
@@ -2074,7 +2076,7 @@ public final class ConversationViewController: UIViewController {
     /// avatar to the message's (mass 2, stiffness 370, damping 40) while the
     /// message's own avatar stays hidden, so the sender never doubles or fades.
     private func flyTypingAvatar(from start: CGRect, initials: String, to cell: MessageCell) {
-        guard !cell.avatar.isHidden, let indexPath = collectionView.indexPath(for: cell),
+        guard cell.avatarIfLoaded?.isHidden == false, let indexPath = collectionView.indexPath(for: cell),
               let rowFrame = layout.frame(at: indexPath.item) else { return }
         // Reduce Motion: no flying copy; the message's own avatar shows in place.
         guard !UIView.reducesMotion else { return }

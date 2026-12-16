@@ -212,8 +212,7 @@ final class AppRunMarker {
         fatalSignalDescriptor = -1
         if descriptor >= 0 { close(descriptor) }
         UncaughtExceptionRecorder.uninstall()
-        unlink(exceptionFile.path)
-        file.close()
+        file.close(alsoRemoving: [exceptionFile]) // unlinked on the writer queue: a stalled disk held main 40 s (#85350)
     }
 
     /// Encodes the marker (about 120 bytes, up to about 2 KB with a `CrashContext`) and hands it to the background

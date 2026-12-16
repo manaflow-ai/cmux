@@ -33,7 +33,7 @@
 //! task's own group and every process that left it: what still runs under this runner, and what
 //! carries the task's [`TASK_MARK`] in its environment, so a process whose parent exited is found
 //! too. GNU `timeout` (setpgid) and a shell with job control move their children out of the group,
-//! and a group signal alone left those running (a `glaeda-gh wait; gh ...` loop polled GitHub
+//! and a group signal alone left those running (a `cmux-gh wait; gh ...` loop polled GitHub
 //! after its bg_stop). Each such process is known by pid and start time, so a reused pid is
 //! never signalled. Only the runner signals the group, and only before it reaps the leader, so the
 //! group id is still the task's. SIGHUP is ignored. The runner learns the leader's exit with

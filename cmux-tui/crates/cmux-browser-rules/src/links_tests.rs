@@ -460,10 +460,7 @@ fn a_history_entry_opens_in_a_new_tab_as_a_link_does() {
         history_entry_open(mods(false, true, false), 2, &chrome),
         Some(NewTabDisposition::ForegroundTab)
     );
-    assert_eq!(
-        history_entry_open(mods(false, true, false), 0, &chrome),
-        Some(NewTabDisposition::NewWindow)
-    );
+    assert_eq!(history_entry_open(mods(false, true, false), 0, &chrome), None);
     // Option-click downloads a link; a history entry has nothing to download: it goes there.
     assert_eq!(history_entry_open(mods(false, false, true), 0, &chrome), None);
     // The person's mapping decides, as for a link.

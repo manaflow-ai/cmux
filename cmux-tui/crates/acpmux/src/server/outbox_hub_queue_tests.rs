@@ -264,8 +264,9 @@ async fn quick_wait_ends_when_no_attempt_slot_is_free() {
     let fresh = hub.outbox.add(fresh).unwrap();
     resume(&hub, vec![fresh]);
     let asked = tokio::time::Instant::now();
-    let status =
+    let (status, settled) =
         outbox_status(&hub, "fresh", &json!({"waitMs": 500, "firstAttempt": true})).await.unwrap();
+    assert!(!settled);
     assert_eq!(asked.elapsed(), Duration::ZERO, "the quick wait ran: {status}");
     assert_eq!(status["status"], json!("queued"), "{status}");
 
@@ -273,6 +274,28 @@ async fn quick_wait_ends_when_no_attempt_slot_is_free() {
     let asked = tokio::time::Instant::now();
     let _ = outbox_status(&hub, "fresh", &json!({"waitMs": 500})).await.unwrap();
     assert_eq!(asked.elapsed(), Duration::from_millis(500));
+}
+
+/// A single status observation contains the receipt and the settled flag, while internal
+/// mesh receipts continue to require the mesh-authorized lookup.
+#[tokio::test]
+async fn outbox_status_observes_one_compact_receipt_and_hides_mesh_bookkeeping() {
+    let (hub, _) = setup(StubHub::default());
+    let mut d = super::retry_delay_tests::delivery(crate::store::now_ms(), false);
+    d.id = "status-snapshot".into();
+    d.state = State::Delivered;
+    d.accepted = Some(json!({"sessionId": "receiver", "relayDeliveryId": "mesh:receipt"}));
+    let expected = d.status();
+    hub.outbox.add(d).unwrap();
+
+    let (reply, settled) = outbox_status(&hub, "status-snapshot", &json!({})).await.unwrap();
+    assert!(settled);
+    assert_eq!(reply, expected);
+    assert!(reply.get("request").is_none());
+    assert!(reply.get("proof").is_none());
+
+    assert!(hub.outbox.record_team_receipt("receipt", "team", Some("sender")));
+    assert!(outbox_status(&hub, "mesh:receipt", &json!({})).await.is_err());
 }
 
 /// A stalled book makes every active attempt call block_in_place. With a small blocking
