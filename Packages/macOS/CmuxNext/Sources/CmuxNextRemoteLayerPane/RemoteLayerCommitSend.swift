@@ -36,7 +36,10 @@ final class RemoteLayerCommitSend {
     private var heldSince: UInt64 = 0
 
     /// `geometry` waits for the current transaction's commit; false when it cannot (no phase hook) and must go now.
-    func hold(_ geometry: RemoteLayerMessage.Geometry, now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Bool {
+    /// `opened` runs when this is the commit's first step, once its handler is in (commit fences make the commit's fence
+    /// there, inside the transaction it holds).
+    func hold(_ geometry: RemoteLayerMessage.Geometry, now: UInt64 = DispatchTime.now().uptimeNanoseconds,
+              opened: () -> Void = {}) -> Bool {
         // A commit that never came for the one held (a transaction that never committed): it goes, and this one waits
         // for a commit of its own.
         if held != nil, now > heldSince + 100_000_000 { flush() }
@@ -51,6 +54,7 @@ final class RemoteLayerCommitSend {
             MainActor.assumeIsolated { self?.flush(fromCommit: true) }
         }) else { return false }
         held = geometry
+        opened()
         return true
     }
 

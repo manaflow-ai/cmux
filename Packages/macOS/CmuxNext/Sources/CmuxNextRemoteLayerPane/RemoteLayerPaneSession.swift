@@ -253,15 +253,27 @@ public final class RemoteLayerPaneSession {
     /// Sends the pane's new place and size. A new size of a running helper that takes fences goes with one, from
     /// `source` (the pane's window context), to draw by `deadline`: the window's frame with that size then shows
     /// together with the helper's picture of it (``RemoteLayerPaneFences``); not in a window's `liveResize`.
-    func sendGeometry(_ geometry: RemoteLayerMessage.Geometry, sizeChanged: Bool, deadline: UInt64? = nil, liveResize: Bool = false, fenceSource: @autoclosure () -> (any RemoteLayerFenceSource)?) {
+    /// `commitFence`: with commit fences on, the fence made at the first step of the commit this size goes from
+    /// (``makeCommitFence(fenceSource:)``); released unsent when the size goes without a fence.
+    func sendGeometry(_ geometry: RemoteLayerMessage.Geometry, sizeChanged: Bool, deadline: UInt64? = nil, liveResize: Bool = false,
+                      commitFence: RemoteLayerMadeFence? = nil, fenceSource: @autoclosure () -> (any RemoteLayerFenceSource)?) {
         pictures.forget()
         guard helloSent, let channel else { return sendHelloIfReady() }
         var geometry = geometry
-        if sizeChanged, phase == .running, contextID != 0, let fence = resizing.fence(from: fenceSource(), deadline: deadline ?? DispatchTime.now().uptimeNanoseconds + 16_000_000, liveResize: liveResize) {
+        if sizeChanged, phase == .running, contextID != 0,
+           let fence = resizing.fence(from: fenceSource(), deadline: deadline ?? DispatchTime.now().uptimeNanoseconds + 16_000_000, liveResize: liveResize,
+                                      made: commitFence) {
             geometry.fence = fence
             view.expectPicture(width: geometry.width, height: geometry.height, fence: fence)
         } else if sizeChanged { view.fenceReleased(nil) }
         channel.send(.geometry(geometry))
+    }
+
+    /// With commit fences on: the fence for the commit a live resize step opens, made now, inside its transaction, from
+    /// `fenceSource` (the pane's window context). Nil when off, or when the helper is not up to take one.
+    func makeCommitFence(fenceSource: @autoclosure () -> (any RemoteLayerFenceSource)?) -> RemoteLayerMadeFence? {
+        guard helloSent, channel != nil, phase == .running, contextID != 0 else { return nil }
+        return resizing.makeCommitFence(from: fenceSource())
     }
 
     /// The first message, once the view knows its place and look.

@@ -135,7 +135,8 @@ public final class RemoteLayerPanes {
     #if DEBUG
     /// `debug.remote_layer {tab?, op}`: `kill`, `stop`, `cont`, `start`, `ax`, `press {id}`, `input {event, ...}`,
     /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, live_fences, pin_top, budget_ms, frame_waits, live_pacing,
-    /// live_commit_send, commit_phase}`. The reply is the tab's state with the pane's `screen_rect`.
+    /// live_commit_send, commit_phase, commit_fence, commit_fence_skip_late}`. The reply is the tab's state with the pane's
+    /// `screen_rect`.
     public func debug(_ params: [String: Any]) -> [String: Any] {
         guard let session = (params["tab"] as? String).flatMap({ sessions[$0] }) ?? (sessions.count == 1 ? sessions.first?.value : nil) else {
             return ["error": "pass tab (one of \(sessions.keys.sorted()))"]
@@ -173,6 +174,10 @@ public final class RemoteLayerPanes {
             if let phase = (params["commit_phase"] as? NSNumber)?.intValue, phase == 1 || phase == 2 {
                 session.view.commitSend.phase = UInt32(phase)
             }
+            // true, with live_commit_send: each commit's size goes with a fence made at its first step (fencesCommits).
+            if let fences = params["commit_fence"] as? Bool { session.resizing.fencesCommits = fences }
+            // true: a commit within the time to composite of its vsync goes without its fence.
+            if let skips = params["commit_fence_skip_late"] as? Bool { session.resizing.commitFencesSkipLate = skips }
         case "sweep":
             let seconds = (params["seconds"] as? NSNumber)?.doubleValue ?? 6, period = (params["period"] as? NSNumber)?.doubleValue ?? 2
             if let error = session.view.debugSweep(seconds: seconds, period: period) { return ["error": error] }

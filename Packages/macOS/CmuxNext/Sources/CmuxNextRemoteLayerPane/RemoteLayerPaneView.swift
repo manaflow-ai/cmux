@@ -37,6 +37,8 @@ public final class RemoteLayerPaneView: NSView {
     private(set) lazy var sizePacer = RemoteLayerLiveSizePacer(view: self) { [weak self] geometry in self?.sendGeometry(geometry) }
     /// With commit sends on (`debug.remote_layer`), in a live resize a size goes when cmux's window commits it.
     private(set) lazy var commitSend = RemoteLayerCommitSend { [weak self] geometry in self?.sendGeometry(geometry, fromCommit: true) }
+    /// With commit fences on too: the fence of the commit ``commitSend`` holds a size for, made at its first step.
+    private var commitFence: RemoteLayerMadeFence?
     /// The size of the picture the helper last drew (``RemoteLayerMessage/Resized``), or of the one it is about to draw
     /// in step with a fenced resize. Its top-left corner sits at the pane's top left whatever its size, so a picture of
     /// the old size, while the helper catches up, keeps the view's content where it was instead of moving it.
@@ -246,17 +248,27 @@ public final class RemoteLayerPaneView: NSView {
 
     /// Sends `geometry` to the helper (now, or at a refresh of a live resize: ``RemoteLayerLiveSizePacer``).
     /// With commit sends on, a live resize's size waits for the window's commit of this step (``RemoteLayerCommitSend``).
+    /// With commit fences on, the commit's fence is made at its first step and goes with its newest size, from the
+    /// commit (``RemoteLayerPaneResizing/fencesCommits``).
     private func sendGeometry(_ geometry: RemoteLayerMessage.Geometry, fromCommit: Bool = false) {
-        if inLiveResize, !fromCommit, commitSend.sends, commitSend.hold(geometry) { return }
+        let root = root
+        if inLiveResize, !fromCommit, commitSend.sends, commitSend.hold(geometry, opened: {
+            // Inside the transaction the commit sends: Core Animation makes no fence in the commit itself.
+            commitFence = session?.makeCommitFence(fenceSource: RemoteLayerCoreAnimationContext(layer: root))
+        }) { return }
+        // A commit fence goes with this size or not at all: one left unsent is released here, which lets its commit go.
+        var made = fromCommit ? commitFence : nil
+        if fromCommit { commitFence = nil }
         guard geometry != lastGeometry else { return }
         let sizeChanged = geometry.width != lastGeometry?.width || geometry.height != lastGeometry?.height
         lastGeometry = geometry
-        let root = root
         // The helper draws a new size in step by the vsync this frame of cmux's makes.
         let screen = window?.screen
-        let deadline = RemoteLayerPaneFences.vsyncDeadline(now: DispatchTime.now().uptimeNanoseconds, last: screen?.lastDisplayUpdateTimestamp ?? 0,
-                                                           period: screen?.displayUpdateGranularity ?? 0)
-        session?.sendGeometry(geometry, sizeChanged: sizeChanged, deadline: deadline, liveResize: inLiveResize,
+        let now = DispatchTime.now().uptimeNanoseconds
+        let period = screen?.displayUpdateGranularity ?? 0
+        let deadline = RemoteLayerPaneFences.vsyncDeadline(now: now, last: screen?.lastDisplayUpdateTimestamp ?? 0, period: period)
+        if made != nil, session?.resizing.skipsLateCommitFence(deadline: deadline, now: now, period: period) == true { made = nil }
+        session?.sendGeometry(geometry, sizeChanged: sizeChanged, deadline: deadline, liveResize: inLiveResize, commitFence: made,
                               fenceSource: RemoteLayerCoreAnimationContext(layer: root))
     }
 
