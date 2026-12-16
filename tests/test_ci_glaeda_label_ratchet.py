@@ -141,5 +141,33 @@ class GlaedaLabelRatchetMain(unittest.TestCase):
             )
 
 
+class GlaedaRepoVariableDetector(unittest.TestCase):
+    """The live side of the ratchet: ci-repo-variables.yml runs check_repo_variables.py every 15 minutes on toJSON(vars)."""
+
+    @staticmethod
+    def check(variables):
+        import json
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import check_repo_variables as crv
+        return crv.glaeda_variable_problems({crv.ALL_VARIABLES_ENV: json.dumps(variables)})
+
+    def test_a_glaeda_label_in_a_variable_turns_red(self):
+        found = self.check({"CI_NIGHTLY_TRUSTED_RUNNER": "cmux-runner-cmux15-glaeda",
+                            "CI_OWNED_POOL_SLOTS": "glaeda-std-xcode-27.2=2", "CI_FLEET_GATES": '{"glaeda-class-std":1}'})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("CI_OWNED_POOL_SLOTS", found[0])
+
+    def test_runner_and_host_names_and_plain_words_are_not_labels(self):
+        self.assertEqual(self.check({"CI_SEED_KEEP_LOCAL_RUNNERS": "cmux15-glaeda cmux15-glaeda-1",
+                                     "CI_SEED_TRUSTED_POOL": "mac-trusted-std", "GLAEDA_ROUTE_APP_ID": "5067688",
+                                     "CI_FLEET_GATES": '{"glaeda-class-std":1}'}), [])
+
+    def test_a_plain_baseline_variable_asks_to_leave_the_baseline(self):
+        found = self.check({"CI_FLEET_GATES": '{"mac-std":1}'})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("GLAEDA_VARIABLE_BASELINE", found[0])
+
+
 if __name__ == "__main__":
     unittest.main()
