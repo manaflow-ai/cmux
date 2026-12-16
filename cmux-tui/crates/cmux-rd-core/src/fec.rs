@@ -24,6 +24,10 @@ struct Tables {
     log: [u8; 256],
 }
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "compile-time GF(2^8) table initialization over fixed [u8; 512]/[u8; 256] arrays with loop bounds i < 255 and j < 512"
+)]
 const fn tables() -> Tables {
     let mut exp = [0u8; 512];
     let mut log = [0u8; 256];
@@ -57,6 +61,10 @@ struct NibbleTables {
     hi: [[u8; 16]; 256],
 }
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "u8 indices into 256-entry log table and sum of two < 255 logs into 512-entry exp table are always in bounds"
+)]
 const fn mul_const(t: &Tables, a: u8, b: u8) -> u8 {
     if a == 0 || b == 0 {
         return 0;
@@ -64,6 +72,10 @@ const fn mul_const(t: &Tables, a: u8, b: u8) -> u8 {
     t.exp[t.log[a as usize] as usize + t.log[b as usize] as usize]
 }
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "compile-time initialization over fixed [[u8; 16]; 256] arrays with loop bounds c < 256 and x < 16"
+)]
 const fn nibble_tables() -> NibbleTables {
     let t = tables();
     let mut lo = [[0u8; 16]; 256];
@@ -84,6 +96,10 @@ const fn nibble_tables() -> NibbleTables {
 static NIBBLE: NibbleTables = nibble_tables();
 
 #[inline(always)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "u8 indices into 256-entry log table and sum of two < 255 logs into 512-entry exp table are always in bounds"
+)]
 fn mul(a: u8, b: u8) -> u8 {
     if a == 0 || b == 0 {
         return 0;
@@ -92,6 +108,10 @@ fn mul(a: u8, b: u8) -> u8 {
 }
 
 #[inline(always)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "u8 index into 256-entry log table and 255 - log <= 255 into 512-entry exp table are always in bounds"
+)]
 fn inv(a: u8) -> u8 {
     debug_assert!(a != 0);
     T.exp[255 - T.log[a as usize] as usize]
@@ -106,6 +126,10 @@ fn cauchy(i: usize, j: usize, m: usize) -> u8 {
 
 /// Computes `dst[i] ^= src[i]` across equally long slices.
 #[inline]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "caller guarantees dst.len() == src.len() and loop condition bounds at < len"
+)]
 fn xor_slice(dst: &mut [u8], src: &[u8]) {
     debug_assert_eq!(dst.len(), src.len());
     let len = dst.len();
@@ -147,6 +171,10 @@ fn xor_slice(dst: &mut [u8], src: &[u8]) {
 
 #[cfg(target_arch = "aarch64")]
 #[inline]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "caller guarantees dst.len() == src.len(), at < len, and 4-bit nibble indices are < 16"
+)]
 fn gf_mul_add_neon(dst: &mut [u8], src: &[u8], lo_tbl: &[u8; 16], hi_tbl: &[u8; 16]) {
     use std::arch::aarch64::{
         vandq_u8, vdupq_n_u8, veorq_u8, vld1q_u8, vqtbl1q_u8, vshrq_n_u8, vst1q_u8,
@@ -194,6 +222,10 @@ fn gf_mul_add_neon(dst: &mut [u8], src: &[u8], lo_tbl: &[u8; 16], hi_tbl: &[u8; 
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "caller guarantees dst.len() == src.len() and at <= len before tail delegation"
+)]
 unsafe fn gf_mul_add_avx2(dst: &mut [u8], src: &[u8], lo_tbl: &[u8; 16], hi_tbl: &[u8; 16]) {
     use std::arch::x86_64::{
         __m128i, __m256i, _mm_loadu_si128, _mm256_and_si256, _mm256_broadcastsi128_si256,
@@ -226,6 +258,10 @@ unsafe fn gf_mul_add_avx2(dst: &mut [u8], src: &[u8], lo_tbl: &[u8; 16], hi_tbl:
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "ssse3")]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "caller guarantees dst.len() == src.len(), at < len, and 4-bit nibble indices are < 16"
+)]
 unsafe fn gf_mul_add_ssse3(dst: &mut [u8], src: &[u8], lo_tbl: &[u8; 16], hi_tbl: &[u8; 16]) {
     use std::arch::x86_64::{
         __m128i, _mm_and_si128, _mm_loadu_si128, _mm_set1_epi8, _mm_shuffle_epi8, _mm_srli_epi16,
@@ -258,6 +294,10 @@ unsafe fn gf_mul_add_ssse3(dst: &mut [u8], src: &[u8], lo_tbl: &[u8; 16], hi_tbl
 
 /// Computes `dst[i] ^= mul(coeff, src[i])` for all `i in 0..dst.len()`.
 #[inline]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "u8 coeff indexes 256-entry NIBBLE tables and 4-bit nibbles index 16-entry rows"
+)]
 fn gf_mul_add(dst: &mut [u8], src: &[u8], coeff: u8) {
     debug_assert_eq!(dst.len(), src.len());
     if coeff == 0 || dst.is_empty() {
@@ -299,6 +339,10 @@ fn gf_mul_add(dst: &mut [u8], src: &[u8], coeff: u8) {
 
 /// Computes `dst[i] = mul(coeff, dst[i])` in place.
 #[inline]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "u8 coeff indexes 256-entry NIBBLE tables, 4-bit nibbles index 16-entry rows, and at < len"
+)]
 fn gf_scale_in_place(dst: &mut [u8], coeff: u8) {
     if coeff == 1 || dst.is_empty() {
         return;
@@ -358,6 +402,10 @@ pub enum FecError {
 }
 
 /// Computes `m` parity shards for equally long data shards.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "k == 0 returns BlockSize above, so data[0] is guaranteed in bounds"
+)]
 pub fn encode(data: &[&[u8]], m: usize) -> Result<Vec<Vec<u8>>, FecError> {
     let k = data.len();
     if k == 0 || k + m > MAX_SHARDS {
@@ -392,6 +440,10 @@ pub fn encode(data: &[&[u8]], m: usize) -> Result<Vec<Vec<u8>>, FecError> {
 /// Rebuilds missing data shards in place. `shards` holds `k` data shards
 /// followed by `m` parity shards; `None` marks a lost shard. On success every
 /// data shard is `Some`.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "bounds k <= n <= MAX_SHARDS, r <= k, and used_parity_len == r are validated before every index"
+)]
 pub fn reconstruct(shards: &mut [Option<Vec<u8>>], k: usize) -> Result<(), FecError> {
     let n = shards.len();
     if k == 0 || k > n {
@@ -655,6 +707,10 @@ pub fn reconstruct_blocks(
 }
 
 /// Gauss-Jordan inversion of a flat `r x r` matrix over GF(2^8) into `out` (also flat `r x r`).
+#[allow(
+    clippy::indexing_slicing,
+    reason = "caller allocates matrix and out with exact length r * r; all row/col indices are < r"
+)]
 fn invert_flat(matrix: &mut [u8], out: &mut [u8], r: usize) -> bool {
     out.fill(0);
     for i in 0..r {
