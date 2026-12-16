@@ -708,7 +708,7 @@ struct AgentChatRow: View {
 
     private var subtitle: String {
         var parts: [String] = []
-        if chat.status == "waiting" { parts.append("Needs you") } else if chat.status == "running" { parts.append("Working") }
+        if chat.status == "waiting" { parts.append(ListText.needsYou) } else if chat.status == "running" { parts.append(ListText.working) }
         parts.append(Self.folder(chat.cwd))
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
