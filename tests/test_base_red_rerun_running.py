@@ -23,8 +23,9 @@ import base_red_excuse as excuse  # noqa: E402
 from test_base_red_excuse import HEAD, REPO, SupersededRunGitHub, failed_job, head_run  # noqa: E402
 
 
-def attempt(job: dict, number: int, **changed) -> dict:
-    return {**job, "run_attempt": number, **changed}
+def attempt(api_record: dict, number: int, **changed) -> dict:
+    """A GitHub REST job record (`failed_job`) at run attempt `number`: an API response, not a workflow job."""
+    return {**api_record, "run_attempt": number, **changed}
 
 
 class RerunStillRunning(unittest.TestCase):

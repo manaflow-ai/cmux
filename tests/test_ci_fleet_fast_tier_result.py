@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_step_text import step_run  # noqa: E402
 SPEC = importlib.util.spec_from_file_location("fleet_fast_tier_result", ROOT / "scripts/ci/fleet_fast_tier_result.py")
@@ -177,14 +179,13 @@ class Main(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def setUp(self):
-        import yaml
-        self.wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())
-        self.jobs = self.wf["jobs"]
+        self.wf = workflow_jobs.document(ROOT / ".github/workflows/cmux-next.yml")
+        self.jobs = workflow_jobs.jobs(self.wf)
 
     def test_fast_tier_fleet_runs_on_linux_and_reads_the_verdict(self):
         job = self.jobs["fast-tier-fleet"]
         self.assertEqual(job["name"], "cmux-next fast tier (build fleet)")
-        self.assertEqual(job["runs-on"], "cmux-linux")
+        self.assertEqual(workflow_jobs.runs_on(job), "cmux-linux")
         self.assertIn("verdict", job["outputs"])
         text = "\n".join(step_run(s) for s in job["steps"])
         self.assertIn("fleet_fast_tier_result.py", text)
@@ -195,7 +196,7 @@ class Workflow(unittest.TestCase):
         self.assertNotEqual(job["name"], "cmux-next fast tier (build fleet)")
         self.assertIn("fast-tier-fleet", job["needs"])
         self.assertIn("needs.fast-tier-fleet.outputs.verdict == 'unavailable'", job["if"])
-        self.assertIn("mac-gateway", str(job["runs-on"]))
+        self.assertIn("mac-gateway", workflow_jobs.runs_on(job))
         text = "\n".join(step_run(s) for s in job["steps"])
         self.assertIn("::warning title=mac fallback::", text)
         self.assertIn("verdict", job["outputs"])

@@ -2053,10 +2053,9 @@ class PortableUnitTests(unittest.TestCase):
                 self.assertFalse(condition(jobs["build"]["if"], context, failed=True, cancelled=True))
 
     def test_same_locked_suites_run_on_linux_and_leave_the_mac(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
-        job = jobs["portable-tests"]
+        job = workflow_jobs.jobs(WORKFLOW)["portable-tests"]
         for attempt in (1, 3):
-            runner = evaluate(job["runs-on"], {"github": {"repository_owner": "manaflow-ai",
+            runner = evaluate(workflow_jobs.runs_on(job), {"github": {"repository_owner": "manaflow-ai",
                                                         "run_attempt": attempt}})
             self.assertIn(runner, ("cmux-linux", "cmux-need-xl"))
         self.assertFalse(job.get("continue-on-error", False))

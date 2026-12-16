@@ -30,6 +30,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 from owned_linux_spill import KEEP_ENVIRONMENT, KEEP_SECRET  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 OVERFLOW_VAR = "vars.CI_OVERFLOW_LINUX"
 GATE_VAR = "vars.CI_GATE_LINUX"  # the Namespace switch: hosted too
@@ -95,7 +97,7 @@ def secret_held(workflow: dict, job: dict) -> str | None:
     text = json.dumps(job)
     if found := SECRET_READ.search(text):
         return found.group(0)
-    if job.get("secrets") == "inherit":
+    if workflow_jobs.resolve(job).inherits_secrets:
         return "secrets: inherit"
     if APP_TOKEN_MINT in text:
         return "an App token mint"
@@ -110,11 +112,16 @@ def kept_secret(workflow: dict, job: dict) -> str | None:
     text = json.dumps(job)
     if found := KEEP_SECRET.search(text):
         return found.group(0)
-    environment = job.get("environment")
-    name = environment.get("name") if isinstance(environment, dict) else environment
+    name = (workflow_jobs.environment_spec(job) or {}).get("name")
     if isinstance(name, str) and KEEP_ENVIRONMENT.search(name):
         return f"environment {name}"
     return None
+
+
+def one_runs_on(job: object) -> str | None:
+    """The job's runs-on when it names one label or expression; None for a call with none or a list of labels."""
+    items = workflow_jobs.runs_on_items(job) if isinstance(job, dict) else []
+    return items[0] if len(items) == 1 and isinstance(items[0], str) else None
 
 
 def foreign_runners(runs_on: str) -> list[str]:
@@ -143,7 +150,7 @@ def jobs() -> list[tuple[str, str, str, str | None]]:
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         for name, job in (workflow.get("jobs") or {}).items():
-            runs_on = job.get("runs-on") if isinstance(job, dict) else None
+            runs_on = one_runs_on(job)
             if isinstance(runs_on, str):
                 found.append((path.name, name, runs_on, secret_held(workflow, job)))
     return found
@@ -157,7 +164,7 @@ def secret_free_gate_candidates() -> list[tuple[str, str, str]]:
         if outsider_target(workflow):
             continue
         for name, job in (workflow.get("jobs") or {}).items():
-            runs_on = job.get("runs-on") if isinstance(job, dict) else None
+            runs_on = one_runs_on(job)
             if isinstance(runs_on, str) and secret_held(workflow, job) is None:
                 found.append((path.name, name, runs_on))
     return found
@@ -174,7 +181,7 @@ class OverflowHoldsNoSecretTests(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
             for name, job in (workflow.get("jobs") or {}).items():
-                runs_on = job.get("runs-on") if isinstance(job, dict) else None
+                runs_on = one_runs_on(job)
                 if isinstance(runs_on, str) and _overflows(runs_on) and (kept := kept_secret(workflow, job)):
                     bad.append(f"{path.name}: {name} holds {kept}")
         self.assertEqual(bad, [], "a job that can overflow off our runners holds a release, signing or deploy "

@@ -11,12 +11,15 @@ scripts/cmux-next/base-autofix-repair.sh and left feat-cmux-next red. Tools come
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 NEED_SECRET = re.compile(r"(?<![\w-])cmux-need-secret(?![\w-])")
 DOCKER = re.compile(r"(?m)^[^#\n]*\b(?:docker|podman) (?:run|pull|build|buildx|compose|exec|create|load|image|login)\b")
@@ -28,7 +31,7 @@ def docker_users() -> list[str]:
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         for name, job in (document.get("jobs") or {}).items():
-            if not isinstance(job, dict) or not NEED_SECRET.search(yaml.safe_dump(job.get("runs-on", ""))):
+            if not isinstance(job, dict) or not NEED_SECRET.search(workflow_jobs.runs_on(job)):
                 continue
             key = f"{path.name}#{name}"
             if job.get("container") or job.get("services"):

@@ -20,6 +20,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
+
 SPEC = importlib.util.spec_from_file_location("build_result", ROOT / "scripts" / "ci" / "build_result.py")
 build_result = importlib.util.module_from_spec(SPEC)
 sys.modules["build_result"] = build_result
@@ -228,9 +231,8 @@ JOBS = {
 
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
-        self.jobs = {name: dict(job, steps=[step for step in job["steps"]
-                                          if step.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"])
-                     for name, job in yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"].items()}
+        self.jobs = {name: workflow_jobs.copy_job(job, {"steps": workflow_jobs.without_ci_infra_overlay(job["steps"])})
+                     for name, job in workflow_jobs.jobs(WORKFLOW).items()}
         # RFD 0284's lay step is not one of a job's own
         self.steps = self.jobs["build"]["steps"]
         self.names = [step.get("name") for step in self.steps]

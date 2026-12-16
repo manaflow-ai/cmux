@@ -69,8 +69,8 @@ def findings() -> list[str]:
     for workflow, refs in NIGHTLY_RUNS.items():
         jobs = _document(workflow).get("jobs") or {}
         for (name, job), ref in itertools.product(jobs.items(), refs):
-            if not isinstance(job, dict) or "runs-on" not in job:
-                continue
+            if not isinstance(job, dict):
+                continue  # a job with no runs-on (a reusable-workflow call) has no cells below
             for cell in _runs_on_cells(job):
                 for context in contexts(workflow, ref):
                     try:
