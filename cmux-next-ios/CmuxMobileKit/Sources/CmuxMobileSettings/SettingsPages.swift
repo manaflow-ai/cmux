@@ -703,7 +703,7 @@ struct TransportPage: View {
                     .font(theme.type.rowTitle)
                     .foregroundStyle(theme.colors.label)
                 Spacer(minLength: 8)
-                Text(tailscaleUp ? "Connected" : "Not connected")
+                (tailscaleUp ? Text("Connected", bundle: .module) : Text("Not connected", bundle: .module))
                     .font(theme.type.rowTitle)
                     .foregroundStyle(tailscaleUp ? theme.colors.label2 : theme.colors.danger)
             }

@@ -141,7 +141,7 @@ struct AgentIncomingCard: View {
                 headerLine(chevron: allOpen).contentShape(.rect)
             }
             .buttonStyle(.cmuxPressLine)
-            .accessibilityHint(allOpen ? "Closes every message" : "Opens every message")
+            .accessibilityHint(allOpen ? String(localized: "Closes every message", bundle: .module) : String(localized: "Opens every message", bundle: .module))
         } else {
             headerLine(chevron: nil)
         }
@@ -210,7 +210,7 @@ struct AgentIncomingCard: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.cmuxPressLine)
-            .accessibilityHint(isOpen ? "Closes the message" : "Opens the message")
+            .accessibilityHint(isOpen ? String(localized: "Closes the message", bundle: .module) : String(localized: "Opens the message", bundle: .module))
             if isOpen {
                 if ChatNativeMarkdownBody.draws(message.text) {
                     ChatNativeMarkdownBody(text: message.text)

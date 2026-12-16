@@ -49,5 +49,9 @@ import Testing
         #expect(de("mobile.agentChat.session.started") == "Sitzung gestartet am %@")
         #expect(de("mobile.agentChat.ax.collapsed") == "Reduziert")
         #expect(String.localizedStringWithFormat(de("%lld tool calls"), 3) == "3 Toolaufrufe")
+        // Labels picked by a ternary of two English literals (`bookmarkedOnly ? "…" : "Previous Turn"`).
+        #expect(de("Previous Turn") == "Vorheriger Durchgang")
+        #expect(de("Voice Mode") == "Sprachmodus")
+        #expect(de("Show more") == "Mehr anzeigen")
     }
 }

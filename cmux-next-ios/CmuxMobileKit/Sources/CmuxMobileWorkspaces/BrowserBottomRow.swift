@@ -220,7 +220,7 @@ struct BrowserBottomRow: View {
                 }
                 .buttonStyle(.cmuxPressGlass)
                 // retry-prompt-ok: the browser's Reload control, not a failure prompt; a reload re-runs the page on the Mac
-                .accessibilityLabel(loading ? "Stop" : "Reload")
+                .accessibilityLabel(loading ? String(localized: "Stop", bundle: .module) : String(localized: "Reload", bundle: .module))
                 .accessibilityIdentifier("browser.reload")
                 .opacity(dim)
                 .frame(maxWidth: .infinity, alignment: .trailing)

@@ -95,7 +95,7 @@ struct ChiefContextRow: View {
                 .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in
                     new && CmuxMobileTheme.standard.haptics.isEnabled
                 }
-                .accessibilityLabel(copied ? "Copied" : "Copy context")
+                .accessibilityLabel(copied ? String(localized: "Copied", bundle: .module) : String(localized: "Copy context", bundle: .module))
             }
             .padding(.vertical, -10)
             if open {

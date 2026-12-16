@@ -413,7 +413,7 @@ struct ChatTurnBar: View {
                 Image(systemName: "chevron.up").frame(width: 32, height: 32)
             }
             .disabled(turns.isEmpty)
-            .accessibilityLabel(navigator.bookmarkedOnly ? "Previous Bookmarked Prompt" : "Previous Turn")
+            .accessibilityLabel(navigator.bookmarkedOnly ? String(localized: "Previous Bookmarked Prompt", bundle: .module) : String(localized: "Previous Turn", bundle: .module))
             .accessibilityIdentifier("chat.turns.previous")
             Button {
                 navigator.step(forward: true, store: store, surface: surface)
@@ -421,7 +421,7 @@ struct ChatTurnBar: View {
                 Image(systemName: "chevron.down").frame(width: 32, height: 32)
             }
             .disabled(turns.isEmpty)
-            .accessibilityLabel(navigator.bookmarkedOnly ? "Next Bookmarked Prompt" : "Next Turn")
+            .accessibilityLabel(navigator.bookmarkedOnly ? String(localized: "Next Bookmarked Prompt", bundle: .module) : String(localized: "Next Turn", bundle: .module))
             .accessibilityIdentifier("chat.turns.next")
             Button(String(localized: "Done", bundle: .module)) { surface.turnNavigator = nil }
                 .fontWeight(.semibold)
@@ -457,17 +457,17 @@ struct ChatPolishMenuButtons: View {
         if let turn = store.turns.first(where: { $0.id == turnID }) {
             if prompt != nil {
                 if store.canBookmark(turn) {
-                    Button(store.isBookmarked(turn) ? "Remove Bookmark" : "Bookmark",
+                    Button(store.isBookmarked(turn) ? String(localized: "Remove Bookmark", bundle: .module) : String(localized: "Bookmark", bundle: .module),
                            systemImage: store.isBookmarked(turn) ? "bookmark.slash" : "bookmark") { store.toggleBookmark(turn) }
                 }
             } else if store.canPin(turn) {
-                Button(store.isPinned(turn) ? "Unpin" : "Pin", systemImage: store.isPinned(turn) ? "pin.slash" : "pin") { store.togglePin(turn) }
+                Button(store.isPinned(turn) ? String(localized: "Unpin", bundle: .module) : String(localized: "Pin", bundle: .module), systemImage: store.isPinned(turn) ? "pin.slash" : "pin") { store.togglePin(turn) }
             }
             let text = prompt ?? turn.answerMarkdown
             if !text.isEmpty {
                 let id = ChatReadAloud.id(chat: store.summary.id, turn: turnID, prompt: prompt != nil)
                 let reading = ChatReadAloud.shared.isReading(id)
-                Button(reading ? "Stop Reading" : "Read Aloud", systemImage: reading ? "stop.circle" : "speaker.wave.2") {
+                Button(reading ? String(localized: "Stop Reading", bundle: .module) : String(localized: "Read Aloud", bundle: .module), systemImage: reading ? "stop.circle" : "speaker.wave.2") {
                     ChatReadAloud.shared.toggle(id, markdown: text)
                 }
             }

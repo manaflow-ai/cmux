@@ -1318,7 +1318,7 @@ public struct WorkspacesList: View {
                 .accessibilityLabel(Text("\(displayName(fold.mac)) · \(detail)", bundle: .module))
                 Spacer(minLength: 8)
                 if fold.reason != .offline {
-                    if reconnect != nil { Text(fold.reason == .notConnected ? "Connect" : "Retry") }
+                    if reconnect != nil { Text(fold.reason == .notConnected ? String(localized: "Connect", bundle: .module) : String(localized: "Retry", bundle: .module)) }
                 } else if !fold.isForcedOpen {
                     Text("\(fold.workspaces.count)", bundle: .module)
                         .monospacedDigit()
@@ -1698,7 +1698,7 @@ struct WorkspaceListRow: View, Equatable {
         .accessibilityActions {
             if model.canManage {
                 if model.canArrange {
-                    Button(ws.isPinned ? "Unpin Workspace" : "Pin Workspace") { host.creator.setPinned(current(), !ws.isPinned) }
+                    Button(ws.isPinned ? String(localized: "Unpin Workspace", bundle: .module) : String(localized: "Pin Workspace", bundle: .module)) { host.creator.setPinned(current(), !ws.isPinned) }
                     if model.canMoveUp {
                         Button(String(localized: "Move Workspace Up", bundle: .module)) {
                             let ws = current()

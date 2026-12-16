@@ -172,7 +172,7 @@ struct PanesScreen: View {
         }
         Section {
             if screen.panes.count > 1 {
-                Button(pane.isZoomed ? "Unzoom Pane" : "Zoom Pane",
+                Button(pane.isZoomed ? String(localized: "Unzoom Pane", bundle: .module) : String(localized: "Zoom Pane", bundle: .module),
                        systemImage: pane.isZoomed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
                     Task { await source.toggleZoom(pane) }
                 }

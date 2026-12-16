@@ -365,7 +365,7 @@ struct DiffSnippet: View {
     private func pendingCard(path: String, added: Bool) -> some View {
         HStack(spacing: 6) {
             Image(systemName: added ? "doc.badge.plus" : "pencil").font(.system(size: 13))
-            Text(added ? "Created" : "Edited").font(.footnote.weight(.medium))
+            Text(added ? String(localized: "Created", bundle: .module) : String(localized: "Edited", bundle: .module)).font(.footnote.weight(.medium))
             Text((path as NSString).lastPathComponent).font(.footnote.monospaced().weight(.medium)).foregroundStyle(.primary).lineLimit(1)
             Spacer(minLength: 4)
             CmuxSpinner(role: .thinking).controlSize(.mini)
@@ -394,7 +394,7 @@ struct DiffSnippet: View {
                 HStack(spacing: 6) {
                     Image(systemName: call.isRunning ? "pencil" : (file.status == .added ? "doc.badge.plus" : "pencil"))
                         .font(.system(size: 13))
-                    Text(file.status == .added ? "Created" : "Edited").font(.footnote.weight(.medium))
+                    Text(file.status == .added ? String(localized: "Created", bundle: .module) : String(localized: "Edited", bundle: .module)).font(.footnote.weight(.medium))
                     Text(file.fileName).font(.footnote.monospaced().weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                     DiffCounts(additions: file.additions, deletions: file.deletions)
                     Spacer(minLength: 4)

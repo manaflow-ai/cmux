@@ -145,7 +145,7 @@ extension WorkspaceTabsSource {
         return [
             TabsKitMenuItem(id: "Rename Tab…", title: String(localized: "Rename Tab…", bundle: .module), systemImage: "pencil") { [weak self] in self?.startRename(tab.id) },
         ] + clear + [
-            TabsKitMenuItem(title: tab.isPinned ? "Unpin Tab" : "Pin Tab", systemImage: tab.isPinned ? "pin.slash" : "pin") { [weak self] in
+            TabsKitMenuItem(title: tab.isPinned ? String(localized: "Unpin Tab", bundle: .module) : String(localized: "Pin Tab", bundle: .module), systemImage: tab.isPinned ? "pin.slash" : "pin") { [weak self] in
                 Task { await self?.setPinned(tab.id, !tab.isPinned) }
             },
             TabsKitMenuItem(id: "Duplicate Tab", title: String(localized: "Duplicate Tab", bundle: .module), systemImage: "plus.square.on.square") { [weak self] in
@@ -225,7 +225,7 @@ extension WorkspaceTabsSource {
     /// as on the Mac (Settings → Composer shows it too).
     static func queueingItem(_ defaults: UserDefaults = .standard) -> TabsKitMenuItem {
         let queueing = !CmuxMobilePreferences.steersFollowUps(defaults)
-        return TabsKitMenuItem(id: "chat.toggleQueueing", title: queueing ? "Turn Off Prompt Queueing" : "Turn On Prompt Queueing",
+        return TabsKitMenuItem(id: "chat.toggleQueueing", title: queueing ? String(localized: "Turn Off Prompt Queueing", bundle: .module) : String(localized: "Turn On Prompt Queueing", bundle: .module),
                                systemImage: queueing ? "tray.full" : "tray") {
             CmuxMobilePreferences.setQueueing(!queueing, defaults)
             CmuxMobileTheme.standard.haptics.selection()

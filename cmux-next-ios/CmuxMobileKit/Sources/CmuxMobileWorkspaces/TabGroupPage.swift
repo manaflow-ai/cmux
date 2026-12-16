@@ -35,7 +35,7 @@ struct TabGroupPage: View {
                 if await source.groupStaysGone(groupID) { dismiss() }
             }
             .alert(String(localized: "Rename Tab Group", bundle: .module), isPresented: $renaming) {
-                TextField(group?.name.isEmpty == false ? group?.name ?? "Name" : "Name", text: $name)
+                TextField(group?.name.isEmpty == false ? group?.name ?? "" : String(localized: "Name", bundle: .module), text: $name)
                     // Names are code-like: no autocorrect, no capitals (full verify D5).
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)

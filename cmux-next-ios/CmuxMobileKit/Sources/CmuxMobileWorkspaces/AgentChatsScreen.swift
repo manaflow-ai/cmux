@@ -430,7 +430,7 @@ struct AgentChatsScreen: View {
     var body: some View {
         @Bindable var model = model
         content
-            .navigationTitle(model.scope == .archived ? "Archived Chats" : "Agent Chats")
+            .navigationTitle(model.scope == .archived ? String(localized: "Archived Chats", bundle: .module) : String(localized: "Agent Chats", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarOwned(.visible)
             .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: String(localized: "Search chats", bundle: .module))
@@ -625,7 +625,7 @@ struct AgentChatsList: View {
     }
 
     private func archiveButton(_ chat: AgentChatListing) -> some View {
-        Button(chat.archived ? "Unarchive" : "Archive", systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox") {
+        Button(chat.archived ? String(localized: "Unarchive", bundle: .module) : String(localized: "Archive", bundle: .module), systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox") {
             Task { await model.setArchived(chat, !chat.archived) }
         }
     }

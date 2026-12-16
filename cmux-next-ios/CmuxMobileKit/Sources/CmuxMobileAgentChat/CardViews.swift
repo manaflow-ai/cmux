@@ -451,7 +451,7 @@ struct FailureCard: View {
                 .tint(.secondary)
             }
             HStack(spacing: 8) {
-                Button(leadsWithContinue ? "Continue" : "Retry", action: retry)
+                Button(leadsWithContinue ? String(localized: "Continue", bundle: .module) : String(localized: "Retry", bundle: .module), action: retry)
                     .buttonStyle(CmuxMobileCapsuleButtonStyle(.primary, size: .large))
                     .disabled(!canRetry)
                     .accessibilityIdentifier("agentChat.failure.lead")

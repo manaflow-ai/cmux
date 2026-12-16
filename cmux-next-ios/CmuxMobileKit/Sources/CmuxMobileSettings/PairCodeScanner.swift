@@ -31,7 +31,7 @@ struct PairCodeScannerSheet: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(invite == nil ? "Cancel" : "Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(invite == nil ? String(localized: "Cancel", bundle: .module) : String(localized: "Done", bundle: .module)) { dismiss() } }
             }
         }
         .task {

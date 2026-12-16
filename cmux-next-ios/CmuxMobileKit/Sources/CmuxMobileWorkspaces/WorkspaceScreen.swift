@@ -59,7 +59,7 @@ public struct WorkspaceSplitDetail {
 
     /// The sidebar toggle's symbol: the Mac's, mirrored for right-to-left.
     static let toggleSymbol = "sidebar.leading"
-    var toggleLabel: String { listShown.wrappedValue ? "Hide Workspaces" : "Show Workspaces" }
+    var toggleLabel: String { listShown.wrappedValue ? String(localized: "Hide Workspaces", bundle: .module) : String(localized: "Show Workspaces", bundle: .module) }
 }
 
 /// A workspace: its tabs in the Safari-style TabsKit chrome, opened where

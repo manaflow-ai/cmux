@@ -100,7 +100,7 @@ struct AgentChooser: View {
                     }
                 }
                 Spacer()
-                Text(harness.canStart ? (harness.isDefault ? "Default" : "Ready") : "Unavailable")
+                Text(harness.canStart ? (harness.isDefault ? String(localized: "Default", bundle: .module) : String(localized: "Ready", bundle: .module)) : String(localized: "Unavailable", bundle: .module))
                     .font(theme.type.meta)
                     .foregroundStyle(theme.colors.label2.color)
                 if harness.id == harnessID {

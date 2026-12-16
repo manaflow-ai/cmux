@@ -230,7 +230,7 @@ extension WorkspaceTabsSource {
         let faces = pairFaces(tab, in: workspace)
         guard faces.offered else { return [] }
         let other: TabFace = face(of: tab, faces: faces) == .chat ? .terminal : .chat
-        return [TabsKitMenuItem(id: "tab.toggleTerminalChat", title: other == .chat ? "Show Chat" : "Show Terminal",
+        return [TabsKitMenuItem(id: "tab.toggleTerminalChat", title: other == .chat ? String(localized: "Show Chat", bundle: .module) : String(localized: "Show Terminal", bundle: .module),
                                 systemImage: other == .chat ? "bubble.left" : "terminal") { [weak self] in
             self?.swapTerminalChat(tab.id, to: other)
         }]
