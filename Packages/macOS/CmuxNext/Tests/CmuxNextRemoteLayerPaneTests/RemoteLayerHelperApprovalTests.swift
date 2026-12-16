@@ -154,7 +154,10 @@ nonisolated struct RemoteLayerHelperApprovalTests {
             _ = try await launcher.start(.launch(path: Self.signed, arguments: ["30"]))
         }
         let entry = try await approvals.add(Self.code(Self.signed).signer, name: "sleep")
-        let handle = try await launcher.start(.launch(path: Self.signed, arguments: ["30"]))
+        // Apple's code is sealed, except on a Mac with System Integrity Protection off, where no process is and the
+        // start takes the person's word (RemoteLayerSealedHelperTests).
+        let once = try RemoteLayerSealedHelperTests.thisMacSealsProcesses() ? nil : Self.code(Self.signed).signer
+        let handle = try await launcher.start(.launch(path: Self.signed, arguments: ["30"]), once: once)
         defer {
             Darwin.close(handle.fd)
             Darwin.kill(handle.pid, SIGKILL)

@@ -20,6 +20,10 @@ nonisolated struct RemoteLayerSealedHelperTests {
         #expect(!RemoteLayerCode.seals(status: 0x2200_2301))  // CS_REQUIRE_LV without the hardened runtime
         #expect(!RemoteLayerCode.seals(status: 0x2201_1315))  // a debugger may attach (CS_GET_TASK_ALLOW)
         #expect(!RemoteLayerCode.seals(status: 0x3201_1311))  // one has (CS_DEBUGGED)
+        // A Mac with System Integrity Protection off (a fleet EC2 Mac, macOS 27.0.1, 2026-12-16): the kernel holds no
+        // process to library validation, Apple's own included, so none is sealed.
+        #expect(!RemoteLayerCode.seals(status: 0x2601_0801))  // Apple's /bin/sleep
+        #expect(!RemoteLayerCode.seals(status: 0x2201_0001))  // signed ad hoc with --options runtime
     }
 
     /// A file's signature says what its process will be, so a helper that would be refused is not started at all.
@@ -43,10 +47,12 @@ nonisolated struct RemoteLayerSealedHelperTests {
         #expect(!(try RemoteLayerCode.file(plain).get().sealed))
         #expect(!(try RemoteLayerCode.file(lax).get().sealed))
         #expect(try RemoteLayerCode.file("/bin/sleep").get().sealed)
+        // Its process is sealed only where this Mac holds processes to library validation (not with SIP off).
+        let enforced = try Self.thisMacSealsProcesses()
         for (path, expected) in [(sealed, true), (plain, false), (lax, false)] {
             let running = try await Self.listen(path)
             defer { running.stop() }
-            #expect(try RemoteLayerOwnCodeFilesTests.listener(running.socket).sealed == expected)
+            #expect(try RemoteLayerOwnCodeFilesTests.listener(running.socket).sealed == (expected && enforced))
         }
     }
 
@@ -81,15 +87,34 @@ nonisolated struct RemoteLayerSealedHelperTests {
         let attached = try await launcher.start(.attach(socket: socket), once: signer)
         Darwin.close(attached.fd)
 
-        // Sealed: no word needed.
+        // Sealed: no word needed. With System Integrity Protection off the kernel holds no process to library
+        // validation, so a helper sealed by its signature is still asked about there.
         let sealed = try Self.helper("sealed", options: ["--options", "runtime"])
         await approvals.add(try RemoteLayerCode.file(sealed).get().signer, name: "sealed")
-        let sealedHandle = try await launcher.start(.launch(path: sealed, arguments: [socket + ".sealed"]))
-        defer {
-            Self.end(sealedHandle)
-            unlink(socket + ".sealed")
+        let sealedSocket = socket + ".sealed"
+        defer { unlink(sealedSocket) }
+        if try Self.thisMacSealsProcesses() {
+            let sealedHandle = try await launcher.start(.launch(path: sealed, arguments: [sealedSocket]))
+            defer { Self.end(sealedHandle) }
+            #expect(sealedHandle.preview == nil)
+        } else {
+            try await Self.expectNotSealed { _ = try await launcher.start(.launch(path: sealed, arguments: [sealedSocket])) }
         }
-        #expect(sealedHandle.preview == nil)
+    }
+
+    /// Whether this Mac's kernel holds processes to library validation, read from Apple's own `/bin/sleep` running:
+    /// not with System Integrity Protection off (the fleet's EC2 Macs), where no process is sealed
+    /// (``theKernelsStatusWordSaysWhetherAProcessIsSealed()``) and every added helper is asked about at each start.
+    static func thisMacSealsProcesses() throws -> Bool {
+        let sleep = Process()
+        sleep.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        sleep.arguments = ["30"]
+        try sleep.run()
+        defer {
+            sleep.terminate()
+            sleep.waitUntilExit()
+        }
+        return try RemoteLayerCode.process(sleep.processIdentifier).get().sealed
     }
 
     @Test func aRefusalForCodeThatIsNotSealedIsABlockThePaneShows() throws {
