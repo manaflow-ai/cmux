@@ -96,6 +96,7 @@ for t in \
   tests/test_ci_nightly_tree_wait_follows_owner.py \
   tests/test_ci_no_bare_urlopen.py \
   tests/test_ci_no_github_token_polling.py \
+  tests/test_ci_no_load_wording.py \
   tests/test_ci_no_provider_named_runs_on.py \
   tests/test_ci_no_run_scoped_cache_keys.py \
   tests/test_ci_overflow_holds_no_secret.py \

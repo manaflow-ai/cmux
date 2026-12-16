@@ -1023,8 +1023,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_no_load_wording.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_no_load_wording.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_no_provider_named_runs_on.py"
