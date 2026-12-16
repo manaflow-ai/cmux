@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49917029437",
+  "recorded_at": "2026-12-16T22:18:50Z",
+  "reason": "cmux-tui 927681352c40 changes the image's cmux-tui (pinned 2477915ecbf7)",
+  "dry_run": false,
+  "cmux_tui": "927681352c4061430910c67a00fa0614a862c521",
+  "fixes": [
+    {
+      "sha": "0dd4b6d89d13553510a0ff2d59279c572799276e",
+      "mergedAt": "2026-12-16T13:29:57-08:00",
+      "subject": "cmux-tui: publish describe-api registry surface (#85881)"
+    },
+    {
+      "sha": "b913baef0044fb13e269c7b0a8bd579ab5c44f3f",
+      "mergedAt": "2026-12-16T13:17:04-08:00",
+      "subject": "worktree-care tests: remove their short /tmp scratch folders on drop (#85882)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T22:18:50Z",
+    "snapshot_id": "sh-fad9d0f862584074be851264740c18da",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49917029437): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ed8677b04d64a22248f793cb489820dc0ad37c0c",
+    "image": "cloud-native-auto-92768135-49917029437-1",
+    "revision": "ci-49917029437-1",
+    "at": "2026-12-16T22:18:50Z"
+  },
+  "rolled_back": false
+}
