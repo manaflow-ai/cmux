@@ -247,18 +247,26 @@ def store_put(environ, key: str, body: bytes, content_type: str) -> None:
                         "--cache-control", "no-cache"], check=True, timeout=TIMEOUT)
 
 
+def workflow_attempt(environ, run_id: str) -> int | None:
+    """Join to the prebuild observation only when Actions confirms the run identity."""
+    attempt = environ.get("GITHUB_RUN_ATTEMPT", "")
+    if (re.fullmatch(r"[1-9][0-9]{0,19}", run_id) and re.fullmatch(r"[1-9][0-9]{0,8}", attempt)
+            and environ.get("GITHUB_RUN_ID") == run_id):
+        return int(attempt)
+    return None
+
+
 def record_attempt(environ, base: str, row: dict) -> None:
     """Retain the first comparison per Actions attempt, even after a later rerun replaces compare/<run>."""
-    attempt = environ.get("GITHUB_RUN_ATTEMPT", "")
     run_id = row["run_id"]
-    if not (re.fullmatch(r"[1-9][0-9]{0,19}", run_id) and re.fullmatch(r"[1-9][0-9]{0,8}", attempt)
-            and environ.get("GITHUB_RUN_ID") == run_id):
+    attempt = workflow_attempt(environ, run_id)
+    if attempt is None:
         return
     # Reuse the manifest writer's prefix guard and conditional create. Only
     # the existing shadow outputs above are required from this job.
     from app_build_manifest import put_if_absent
     key = f"{base}attempts/{run_id}/{attempt}.json"
-    body = (json.dumps(dict(row, run_attempt=int(attempt)), sort_keys=True) + "\n").encode()
+    body = (json.dumps(dict(row, run_attempt=attempt), sort_keys=True) + "\n").encode()
     outcome = put_if_absent(key, body, {k: environ[k] for k in ("NIGHTLY_NEXT_R2_BUCKET", "R2_ENDPOINT")})
     log(f"attempt {key}: {outcome}")
 
@@ -282,6 +290,9 @@ def run(environ, dry_run: bool) -> dict:
     run_id = environ.get("RUN_ID", "") or "local"
     row = compare(shadow, real, head, run_id, dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     row["comparison_target"] = "publication" if published else "current_feed"
+    attempt = workflow_attempt(environ, run_id)
+    if attempt is not None:
+        row["run_attempt"] = attempt
     row["plan"] = release_plan(head, digest(head), shadow, real)
     log(json.dumps(row, sort_keys=True))
     if dry_run:

@@ -119,6 +119,10 @@ fi
 # One log receipt before the build, even if later steps fail or skip.
 # Keep unvalidated values out of JSON. This record never controls the job.
 if [[ "${GITHUB_REF:-}" == refs/heads/nightly-next && "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+  identity=
+  if [[ "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,19}$ && "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]{0,8}$ ]]; then
+    printf -v identity '"run_id":"%s","run_attempt":%s,' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+  fi
   prior=null
   requested=null
   previous=null
@@ -132,8 +136,8 @@ if [[ "${GITHUB_REF:-}" == refs/heads/nightly-next && "$head_sha" =~ ^[0-9a-f]{4
       next=check_published_artifact
     fi
   fi
-  printf 'nightly-input-plan: {"schema":1,"mode":"observe","head":"%s","app_input_digest":%s,"published_sha":%s,"published_digest":%s,"next":"%s","skip_unchanged":%s}\n' \
-    "$head_sha" "$requested" "$prior" "$previous" "$next" "$skip"
+  printf 'nightly-input-plan: {"schema":1,"mode":"observe",%s"head":"%s","app_input_digest":%s,"published_sha":%s,"published_digest":%s,"next":"%s","skip_unchanged":%s}\n' \
+    "$identity" "$head_sha" "$requested" "$prior" "$previous" "$next" "$skip"
 fi
 echo "app_input_digest=$digest would_reuse=$reuse skip_unchanged=$skip (${SECONDS} s)"
 exit 0
