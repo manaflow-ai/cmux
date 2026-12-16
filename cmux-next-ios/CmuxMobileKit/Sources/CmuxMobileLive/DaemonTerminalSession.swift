@@ -153,6 +153,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// Rows of the Mac's history older than the mirror's oldest row (the
     /// last `vt-state`'s `history_rows_omitted`; 0: the mirror has them all).
     public private(set) var historyRowsOmitted = 0
+    public var historyRowsAsked: Int? { tailReplay ? historyAllowance : nil }
     /// The attach a ``loadOlderHistory()`` replaces, while the new one is out.
     private var replacing: DaemonClient?
     /// Rows of history the first attach asks for: none, the screen alone.
