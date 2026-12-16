@@ -243,7 +243,7 @@ class ApplyWebTest(unittest.TestCase):
             ran = []
 
             def run(argv, **_kw):
-                ran.append([Path(argv[0]).name, *argv[1:3]])
+                ran.append([Path(argv[1]).name, *argv[2:4]] if argv[0] == "bash" else argv)
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
             with unittest.mock.patch.object(hv, "published_web_key", return_value=self.KEY), \
