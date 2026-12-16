@@ -109,7 +109,9 @@ for sha in "$cu_fast" "$cu_rewrite" "$chief_desktop" "$cu_cli"; do [[ -z "$sha" 
 [[ "$drivers" =~ ^[a-z0-9.,-]*$ ]] || { echo "cu-driver-bench.sh: drivers= is a comma list of names" >&2; exit 2; }
 [[ -z "$base_url" || "$base_url" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || { echo "cu-driver-bench.sh: base_url=http://HOST[:PORT]" >&2; exit 2; }
 # The guest reaches the route through a TCP forward to a plain http:// URL on its own loopback.
-[[ ( "$suite" != route && "$suite" != bench-v2 && "$suite" != arena && "$suite" != cueval ) || "$base_url" =~ ^http://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || { echo "cu-driver-bench.sh: suite=$suite needs base_url=http://HOST[:PORT]" >&2; exit 2; }
+# suite=cueval with no base_url runs only the no-model tiers: the daily eval's agent tier is done by a helper
+# that drives the held guest itself (hold_s=), so it needs no model route.
+[[ ( "$suite" != route && "$suite" != bench-v2 && "$suite" != arena && "$suite" != cueval ) || ( "$suite" == cueval && -z "$base_url" ) || "$base_url" =~ ^http://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || { echo "cu-driver-bench.sh: suite=$suite needs base_url=http://HOST[:PORT]" >&2; exit 2; }
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 here="$root/scripts/measure/cu-driver-eval"
@@ -464,7 +466,7 @@ f.setdefault(sys.argv[2], {})[sys.argv[3]] = value
 print(json.dumps(f))' "$facts" "$@")
 }
 
-if [[ "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite" == cueval ]]; then
+if [[ "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || ( "$suite" == cueval && -n "$base_url" ) ]]; then
   note "STAGE route"
   # The guest's 127.0.0.1:4016 becomes the route, through this worker. Only this ssh is killed on exit.
   route_hostport=${base_url#http://}
@@ -565,7 +567,7 @@ arena_budget=$(( started_at + budget_s - 300 - 600 - $(date +%s) ))
 runner="" cueval_paths=()
 if [[ "$suite" == cueval ]]; then
   agent_tier=1
-  [[ -n "${route_blocked:-}" ]] && agent_tier=0
+  [[ -n "${route_blocked:-}" || -z "$base_url" ]] && agent_tier=0
   eval_args=$(printf ' %q' "trials=$reps" "tasks=$arena_tasks" ${cu_cli:+"cu_cli=$cu_cli"} "agent=$agent_tier")
   runner="CU_EVAL_RUNNER=scripts/measure/cu-driver-eval/cueval-guest.sh "
   cueval_paths=(evals/computer-use cmux-tui/crates/cmux-computer-use/src/policy.rs)
