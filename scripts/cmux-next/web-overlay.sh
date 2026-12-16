@@ -946,14 +946,15 @@ PY
       echo "web-overlay.sh status: no answer in ${deadline}s; it was waiting on: $(cat "$step_file" 2>/dev/null)" >&2
       # The stuck step's processes first, then the signal: bash runs the USR1 trap once its
       # foreground child is gone, and that trap's exit stops this watchdog.
-      me=$BASHPID  # this watchdog's pid; inside the $(...) below BASHPID would be that subshell's
+      me="$(cat "$step_file.watchdog" 2>/dev/null)"  # this watchdog's pid, which the main shell wrote
       for child in $(ps -A -o pid=,ppid= 2>/dev/null | awk -v p="$main" -v me="$me" '$2 == p && $1 != me { print $1 }'); do
         stop_tree "$child"
       done
       kill -USR1 "$main" 2>/dev/null || true
     ) >/dev/null &
     watchdog=$!
-    trap 'stop_tree "$watchdog"; rm -f "$step_file"' EXIT
+    echo "$watchdog" >"$step_file.watchdog"
+    trap 'stop_tree "$watchdog"; rm -f "$step_file" "$step_file.watchdog"' EXIT
     # `cmux live status` reads the setting itself, from the app it was pointed at (--app-socket),
     # and passes it in CMUX_LIVE_WEB_RELOAD; run by hand, this asks the target app's CLI.
     setting="${CMUX_LIVE_WEB_RELOAD:-}"
