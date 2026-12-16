@@ -3,9 +3,8 @@
     python3 cmux-next-ios/Symbols/workspaces-symbols.py [--preview DIR]
 
 Each glyph has an outline and a `.fill` twin, the pair a tab bar swaps between unselected and selected, as
-SF Symbols' own `x` / `x.fill`. They are drawn on buddy's 24-unit grid (`buddy-template.py`): 15 units are
-74 pt, the Regular-M cap height, so they sit on the same baseline and optical size as the SF Symbols beside
-them in the bar. Strokes are 1.55 units, about SF Regular's line weight at that size. One color (a
+SF Symbols' own `x` / `x.fill`. They are drawn on buddy's 24-unit grid (`buddy-template.py`), 1.3 times its scale (below), so they have
+the optical size of the SF Symbols beside them in the bar. Strokes are 1.25 units, about SF Regular's line weight at that size. One color (a
 template): the bar tints them. `--preview DIR` also writes a plain SVG of each, for a quick look.
 
 - `cmux.workspaces.stack`: two terminal windows, the front one with a prompt (`>_`): many workspaces.
@@ -17,15 +16,18 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
-S = 74 / 15  # grid unit -> template points
-X0, Y0 = 1330.0, 1053.77  # template position of grid (2, 4.5): the glyph's left edge and cap line
-GX, GY = 2.0, 4.5
-W = 1.55  # stroke
+# SF Symbols' window glyphs (gearshape, square.stack.3d.up) reach past the cap height on both sides: drawn at
+# buddy's cap-height scale these read about a quarter smaller than their neighbours in the bar (measured on
+# iPhone 17 Pro, 2026-12-16), so they are 1.3 times that, centered on the cap height's middle.
+S = 74 / 15 * 1.3  # grid unit -> template points
+X0, CY = 1330.0, (1055.54 + 1126) / 2  # the glyph's left edge; the cap height's middle (grid y 12)
+GX, GY = 2.0, 12.0
+W = 1.25  # stroke: about 8 template points, SF Regular's line at this size
 K = 0.5523  # cubic quarter-circle constant
 
 
 def p(x, y):
-    return f"{X0 + (x - GX) * S:.3f} {Y0 + (y - GY) * S:.3f}"
+    return f"{X0 + (x - GX) * S:.3f} {CY + (y - GY) * S:.3f}"
 
 
 def rrect(x0, y0, x1, y1, r, cw=True):
@@ -206,7 +208,7 @@ def main(argv):
             if preview:
                 preview.mkdir(parents=True, exist_ok=True)
                 (preview / f"{name}.svg").write_text(
-                    f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{left - 10:.1f} 1040 {right - left + 20:.1f} 100" '
+                    f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{left - 10:.1f} 1030 {right - left + 20:.1f} 125" '
                     f'width="{4 * (right - left + 20):.0f}" height="400"><rect width="9999" height="9999" x="0" y="0" fill="white"/>'
                     f'<path d="{d}" fill="black" fill-rule="nonzero"/></svg>')
             print(folder.relative_to(ROOT.parent.parent))
