@@ -45,6 +45,8 @@ def write(path, text):
     path.write_text(text)
 
 
+@unittest.skipUnless((ROOT / "cmux-tui/Cargo.toml").is_file(),
+                     "the joined workspace is absent from the infra-only mirror")
 class FFIRepoCase(unittest.TestCase):
     """A landed repository, a step's checkout of it and a worker cache (no tests of its own)."""
 
