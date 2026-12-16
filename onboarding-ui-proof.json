@@ -1,0 +1,11 @@
+{
+  "steps": [
+    {
+      "cmux": ["action", "run", "home.makeItYours"],
+      "name": "Open Make cmux Yours onboarding",
+      "record": true
+    },
+    {"wait": 4, "name": "Wait for onboarding to render"},
+    {"shot": "onboarding-make-it-yours"}
+  ]
+}

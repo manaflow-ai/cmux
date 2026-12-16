@@ -160,8 +160,6 @@ test("renders MobileQR with cmux.com/ios caption and App Store QR target", async
   expect(qr.root.querySelector<HTMLImageElement>(".imm-mobile-phone-img")).not.toBeNull();
   await act(async () => qr.root.querySelector<HTMLButtonElement>(".imm-primary-full")?.click());
   expect(qr.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);
-
-
 });
 
 test("does not offer GitHub Copilot in the Agents stage", async () => {
