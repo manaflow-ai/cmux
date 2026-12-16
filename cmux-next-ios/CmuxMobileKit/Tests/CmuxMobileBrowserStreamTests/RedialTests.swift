@@ -154,6 +154,33 @@ final class FakeOpener: BrowserStreamOpening, @unchecked Sendable {
     /// Live check (switch row): a browser workspace made on the phone opens
     /// its page under the placeholder tab id; the Mac's real tab id must take
     /// it over, or the redial reopens a new blank host for the real id.
+    @Test func droppingOneMacKeepsTheOtherMacsFrozenFrame() async throws {
+        let directory = StreamedBrowserDirectory()
+        let macA = FakeOpener()
+        let macB = FakeOpener()
+        directory.macOpener = { id in id == "mac-a" ? macA : macB }
+        let a = try #require(directory.model(tab: "s1", url: nil, macID: "mac-a"))
+        let b = try #require(directory.model(tab: "s1", url: nil, macID: "mac-b"))
+        await show(a, on: macA)
+        await show(b, on: macB)
+
+        let units = try DecoderTests.encode(frames: 1, width: 32, height: 32)
+        for (opener, model) in [(macA, a), (macB, b)] {
+            opener.sink("s1")?.browserFrame(BrowserStreamFrame(stream: 0, frame: 0, keyframe: true,
+                                                                  accessUnit: units[0], captureMicros: 0,
+                                                                  receivedMicros: 0, ageMicros: nil))
+            await until { model.meter.frames == 1 }
+            model.setVisible(false)
+            model.takeSnapshot()
+            await until { model.snapshot != nil }
+        }
+        directory.reset()
+        directory.drop(tab: "s1", macID: "mac-a")
+
+        let restored = try #require(directory.model(tab: "s1", url: nil, macID: "mac-b"))
+        #expect(restored.snapshot != nil, "dropping Mac A must not discard Mac B's retained frame")
+    }
+
     @Test func aPlaceholderTabsPageMovesToTheRealTab() async throws {
         let directory = StreamedBrowserDirectory()
         let first = FakeOpener()
