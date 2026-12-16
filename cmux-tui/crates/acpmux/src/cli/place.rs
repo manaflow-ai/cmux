@@ -83,11 +83,13 @@ pub fn here_is_interactive() -> bool {
     )
 }
 
-/// The agent a placement is for (`resolve`): `new`'s `-m` spec and `--preset`.
+/// The agent a placement is for (`resolve`): `new`'s `-m` spec and `--preset`, and the repo its
+/// lane works in (`--repo`), whose ready warm lane slots draw it (`placement::place_ranked`).
 #[derive(Clone, Copy, Default)]
 pub struct Agent<'a> {
     pub model: Option<&'a str>,
     pub preset: Option<&'a str>,
+    pub repo: Option<&'a str>,
 }
 
 impl Agent<'_> {
@@ -99,6 +101,9 @@ impl Agent<'_> {
         }
         if let Some(p) = self.preset.filter(|p| !p.is_empty()) {
             params.set("preset", json!(p));
+        }
+        if let Some(r) = self.repo.filter(|r| !r.trim().is_empty()) {
+            params.set("repo", json!(r));
         }
     }
 }

@@ -18,6 +18,11 @@ pub struct NewArgs {
     /// `local` keeps it on this machine. `--host` still works.
     #[arg(long = "machine", alias = "host", value_name = "MACHINE")]
     pub host: Option<String>,
+    /// The repo the lane works in (`cmux`, `manaflow-ai/cmux-infra`). With --machine auto, a
+    /// machine holding a ready warm lane slot of it goes first among those with room under their
+    /// cap, so the lane's `wt new` takes a ready checkout in seconds (`acpmux machine pick --repo`).
+    #[arg(long, value_name = "REPO")]
+    pub repo: Option<String>,
     /// Start on a --machine reserved for someone (acpmux's `reservations.json`), which is
     /// refused without it. Pass it only once the holder has said yes.
     #[arg(long)]

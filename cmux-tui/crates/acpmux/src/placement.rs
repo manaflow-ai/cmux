@@ -56,6 +56,7 @@ pub mod exec_conformance_report;
 pub mod exec_conformance_tree;
 pub mod exec_router;
 pub mod fork_merge;
+pub mod lane_slots;
 pub mod local_share;
 pub(crate) mod move_targets;
 pub mod placement_hold;
@@ -1013,6 +1014,9 @@ struct Weighed {
     auto_cloud: Value,
     /// This machine's AutoCloud local share (`local_share.rs`): its row's `share`, a room term.
     share: Option<local_share::Budget>,
+    /// Ready warm lane slots of the placed lane's repo (`lane_slots.rs`), counted only for a
+    /// host that takes the work; `None` with no repo asked or no reading of its slots.
+    slots: Option<u64>,
 }
 
 impl Weighed {
@@ -1071,6 +1075,7 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
         ram_free: None,
         auto_cloud: h.get("autoCloud").cloned().unwrap_or(Value::Null),
         share: None,
+        slots: None,
     };
     let Some(lanes) = lanes else {
         w.refused = Some("not a lane host (no lanes entry in fleet-registry.json)".into());
@@ -1191,6 +1196,22 @@ pub fn place_demoting(
     registry: Option<&Value>,
     work: Work,
 ) -> Value {
+    place_ranked(candidates, demoted, registry, work, None)
+}
+
+/// [`place_demoting`] for a lane of `repo` (`OWNER/NAME` or its short name): among hosts that
+/// stand the same against their lane cap and refusal record, one holding a ready warm lane slot
+/// of `repo` (`lane_slots.rs`, its reading's `laneSlots`) goes first, ahead of the tier and the
+/// room count, so the lane's `wt new` takes a ready checkout (13.5 s against 59.7 s). A host
+/// whose slots are unknown counts as none. `None`: no repo, so slots weigh nothing.
+pub fn place_ranked(
+    candidates: &[Candidate],
+    demoted: &[(String, String)],
+    registry: Option<&Value>,
+    work: Work,
+    repo: Option<&str>,
+) -> Value {
+    let repo = repo.map(lane_slots::repo_key).filter(|r| !r.is_empty());
     let hosts = lane_hosts(registry);
     let lanes_of = |name: &str| -> Option<Lanes> {
         let Some(hosts) = &hosts else { return Some(Lanes::default()) };
@@ -1201,6 +1222,18 @@ pub fn place_demoting(
     for w in weighed.iter_mut() {
         let name = canonical(&w.name);
         w.demoted = demoted.iter().find(|(n, _)| canonical(n) == name).map(|(_, l)| l.clone());
+    }
+    if let Some(repo) = &repo {
+        for (w, c) in weighed.iter_mut().zip(candidates) {
+            if w.refused.is_some() || w.unknown {
+                continue;
+            }
+            w.slots = lane_slots::ready(&c.health, repo);
+            if let Some(n) = w.slots.filter(|n| *n > 0) {
+                let s = if n == 1 { "" } else { "s" };
+                w.why.push_str(&format!(", {n} ready {repo} lane slot{s}"));
+            }
+        }
     }
     if work == Work::Build {
         // A build host counts only with a reading that shows room: one whose
@@ -1267,7 +1300,8 @@ pub fn place_demoting(
     // Lanes against the cap first, in lane_admission's pick order: under `max_lanes` (or no cap
     // configured), then past it on headroom, then a cap with no live count read, then full. An
     // unread host stands between the last two (`under_cap` and the order above).
-    // Then a recent remote-chain refusal (`place_demoting`), then the tier, room, rank and load.
+    // Then a recent remote-chain refusal (`place_demoting`), then a ready lane slot of the lane's
+    // repo (`place_ranked`), then the tier, room, rank and load.
     let cap_rank = |w: &Weighed| match w.cap {
         CapState::Under | CapState::NoCap | CapState::Unknown => 0,
         CapState::Headroom => 1,
@@ -1277,9 +1311,11 @@ pub fn place_demoting(
     order.sort_by(|a, b| {
         let room = |w: &Weighed| w.room.unwrap_or(-1.0);
         let best = |w: &Weighed| w.tier.as_ref().map_or(usize::MAX, |t| t.0);
+        let slot = |w: &Weighed| w.slots.is_some_and(|n| n > 0);
         cap_rank(a)
             .cmp(&cap_rank(b))
             .then(a.demoted.is_some().cmp(&b.demoted.is_some()))
+            .then(slot(b).cmp(&slot(a)))
             .then(best(a).cmp(&best(b)))
             .then(room(b).total_cmp(&room(a)))
             // With no room, the host least far past its limits first: one 32 sessions over its
@@ -1321,6 +1357,9 @@ pub fn place_demoting(
         "localOver": local_over,
         "work": work.as_str(),
         "tier": pick.and_then(|w| w.tier.as_ref()).map(|(at, of)| json!({"index": at.saturating_add(1), "of": of})),
+        // The lane's repo as the slots name it (null: none asked), and the pick's ready slots of it.
+        "repo": repo,
+        "laneSlots": pick.and_then(|w| w.slots),
         "hosts": weighed.iter().zip(costs).map(|(w, cost)| json!({
             "name": w.name,
             "local": w.local,
@@ -1344,6 +1383,8 @@ pub fn place_demoting(
             "demoted": w.demoted,
             // This machine's AutoCloud local share; null when off or another host.
             "share": w.share.as_ref().map(local_share::Budget::to_json),
+            // Ready warm lane slots of the asked repo (`place_ranked`); null when not weighed.
+            "laneSlots": w.slots,
         })).collect::<Vec<_>>(),
     })
 }

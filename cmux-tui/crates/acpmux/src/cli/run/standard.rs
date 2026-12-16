@@ -372,6 +372,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                             crate::cli::place::Agent {
                                 model: args.model.as_deref(),
                                 preset: args.preset.as_deref(),
+                                repo: args.repo.as_deref(),
                             },
                         ),
                     )
@@ -603,6 +604,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                                 crate::cli::place::Agent {
                                     model: args.model.as_deref(),
                                     preset: args.preset.as_deref(),
+                                    repo: args.repo.as_deref(),
                                 },
                             ),
                         )

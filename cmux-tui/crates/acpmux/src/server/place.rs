@@ -20,8 +20,10 @@ use serde_json::{Value, json};
 mod hub_health;
 
 /// `{"work": "agent"|"build", "harness": id, "offInteractive": bool, "outdatedOk": bool,
-/// "skip": [host]}` →
-/// `placement::place_demoting`'s verdict. With `offInteractive` (a command-line `new` on a machine a
+/// "skip": [host], "repo": REPO}` →
+/// `placement::place_ranked`'s verdict. `repo` (the lane's, `OWNER/NAME` or its short name): a
+/// host holding a ready warm lane slot of it goes first among hosts that stand the same against
+/// their cap (`placement/lane_slots.rs`). With `offInteractive` (a command-line `new` on a machine a
 /// person works at, `cli/place.rs`), the machines the registry marks interactive
 /// (`placement::interactive`), this one included, are not candidates. With `outdatedOk` (a
 /// `session move`, which reaches the peer's own daemon over ssh), a peer whose only fault is a
@@ -58,7 +60,9 @@ pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
         candidates = off_interactive_hosts(candidates, registry.as_ref());
         down.retain(|(name, _)| !crate::placement::interactive(registry.as_ref(), name));
     }
-    let verdict = crate::placement::place_demoting(&candidates, &demoted, registry.as_ref(), work);
+    let repo = params.get("repo").and_then(Value::as_str).filter(|r| !r.trim().is_empty());
+    let verdict =
+        crate::placement::place_ranked(&candidates, &demoted, registry.as_ref(), work, repo);
     let verdict = with_outdated(crate::placement::with_down(verdict, &down), &outdated);
     crate::shadow_admission::with_shadow("place", verdict, &candidates)
 }

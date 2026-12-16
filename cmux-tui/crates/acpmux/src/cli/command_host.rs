@@ -49,6 +49,10 @@ pub enum PeerCmd {
         /// the pick, as `new --machine auto` leaves out a machine whose remote chain refused it.
         #[arg(long, value_name = "MACHINE")]
         skip: Vec<String>,
+        /// For a lane of this repo (`cmux`, `manaflow-ai/cmux-infra`): a machine holding a ready
+        /// warm lane slot of it goes first among those with room under their cap.
+        #[arg(long, value_name = "REPO")]
+        repo: Option<String>,
     },
     /// The lane hosts as one cell (RFD 0181): each one's live sessions against its lane cap,
     /// the hosts past it, and the ones fleet-registry.json keeps work off (held or stopped)

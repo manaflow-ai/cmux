@@ -606,7 +606,8 @@ fn machine_is_canonical_and_old_spellings_parse_the_same() {
                 argv.push("--build");
             }
             match Cli::try_parse_from(&argv).map(|cli| cli.command) {
-                Ok(Some(Command::Host(PeerCmd::Place { build, skip }))) => {
+                Ok(Some(Command::Host(PeerCmd::Place { build, skip, repo }))) => {
+                    assert!(repo.is_none(), "{argv:?}");
                     assert_eq!(build, want_build, "{argv:?}");
                     assert!(skip.is_empty(), "{argv:?}");
                 }
@@ -617,6 +618,14 @@ fn machine_is_canonical_and_old_spellings_parse_the_same() {
         let argv = ["acpmux", word, "pick", "--skip", "a", "--skip", "b"];
         match Cli::try_parse_from(argv).map(|cli| cli.command) {
             Ok(Some(Command::Host(PeerCmd::Place { skip, .. }))) => assert_eq!(skip, ["a", "b"]),
+            _ => panic!("{argv:?} is not machine pick"),
+        }
+        // `--repo` asks for a machine with a ready warm lane slot of that repo.
+        let argv = ["acpmux", word, "pick", "--repo", "manaflow-ai/cmux"];
+        match Cli::try_parse_from(argv).map(|cli| cli.command) {
+            Ok(Some(Command::Host(PeerCmd::Place { repo, .. }))) => {
+                assert_eq!(repo.as_deref(), Some("manaflow-ai/cmux"))
+            }
             _ => panic!("{argv:?} is not machine pick"),
         }
         let argv = ["acpmux", word, "status"];
