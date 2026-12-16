@@ -11,6 +11,7 @@ use acpmux::artifact_store::{
     ArtifactKind, ArtifactStore, CreateArtifactInput, ListArtifactsFilter, UpdateArtifactInput,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use cmux_action_catalog::deep_link::artifact_web_link;
 use serde_json::json;
 
 use super::{GlobalArgs, OutputMode};
@@ -418,7 +419,9 @@ fn execute(global: &GlobalArgs, action: Action) -> i32 {
         Action::Create { input, .. } => match store.create(input) {
             Ok(record) => {
                 if matches!(global.output, OutputMode::Json) {
-                    print_json(&json!({ "ok": true, "artifact": record }));
+                    print_json(
+                        &json!({ "ok": true, "artifact": record, "link": artifact_web_link(&record.id) }),
+                    );
                 } else {
                     println!(
                         "{}  v{}  {}  {} ({} bytes)",
@@ -428,6 +431,7 @@ fn execute(global: &GlobalArgs, action: Action) -> i32 {
                         record.title,
                         record.size_bytes
                     );
+                    print_link(&record.id);
                 }
                 0
             }
@@ -436,7 +440,9 @@ fn execute(global: &GlobalArgs, action: Action) -> i32 {
         Action::Update { input, .. } => match store.update(input) {
             Ok(record) => {
                 if matches!(global.output, OutputMode::Json) {
-                    print_json(&json!({ "ok": true, "artifact": record }));
+                    print_json(
+                        &json!({ "ok": true, "artifact": record, "link": artifact_web_link(&record.id) }),
+                    );
                 } else {
                     println!(
                         "{}  v{}  {}  {} ({} bytes)",
@@ -446,6 +452,7 @@ fn execute(global: &GlobalArgs, action: Action) -> i32 {
                         record.title,
                         record.size_bytes
                     );
+                    print_link(&record.id);
                 }
                 0
             }
@@ -536,6 +543,11 @@ fn execute(global: &GlobalArgs, action: Action) -> i32 {
                 id,
                 version.map(|v| v.to_string()).unwrap_or_else(|| "latest".into())
             ));
+            // A directory, so the export is `ID-vN.<ext>` (`.md`, `.html`) and opens as its kind;
+            // a missing one made it an extensionless file.
+            if let Err(err) = std::fs::create_dir_all(&preview_dir) {
+                return failure(global, "artifact.open_failed", &format!("{err:#}"), 1);
+            }
             match store.export(&id, &preview_dir, version) {
                 Ok(result) => {
                     if matches!(global.output, OutputMode::Json) {
@@ -567,6 +579,13 @@ fn execute(global: &GlobalArgs, action: Action) -> i32 {
             }
             Err(err) => failure(global, "artifact.delete_failed", &format!("{err:#}"), 1),
         },
+    }
+}
+
+/// The link to the artifact: a GitHub PR body or a browser carries it, and cmux opens it.
+fn print_link(id: &str) {
+    if let Some(link) = artifact_web_link(id) {
+        println!("{link}");
     }
 }
 
