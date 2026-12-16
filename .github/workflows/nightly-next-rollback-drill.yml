@@ -38,6 +38,11 @@ name: nightly-next rollback drill
 # dispatcher's publish landing between them replaces the receipt the first is bound to (2026-12-16: a
 # cron publish landed 09:49Z over a dispatched drill's, whose pull then failed at the receipt stamp).
 on:
+  # A push of this file to feat-cmux-next registers its dispatch there (else gh workflow run answers 404);
+  # every job runs only on nightly-next, so the push itself runs nothing.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/nightly-next-rollback-drill.yml]
   workflow_dispatch:
     inputs:
       step:
