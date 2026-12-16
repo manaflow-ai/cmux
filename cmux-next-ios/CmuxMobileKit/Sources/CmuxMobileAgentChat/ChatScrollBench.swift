@@ -77,6 +77,9 @@ final class ChatScrollBench: NSObject {
     /// Posted (DEBUG) by the `open` pass to the app's shell (`ChatBenchLaunch`): `userInfo["leave"]` true goes
     /// back to the Workspaces list, false opens a stress chat again (`["chat"]`: which of the seeded chats).
     public static let reopenNotification = Notification.Name("cmux.chatbench.reopen")
+    /// A kept workspace page slid over the list again (object: its navigation controller): its transcript
+    /// never appears to UIKit, so the `open` pass binds to it on this.
+    public static let pageShownNotification = Notification.Name("cmux.chatbench.pageShown")
 
     static var isRequested: Bool { ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH"] == "1" }
 
@@ -334,6 +337,8 @@ final class ChatScrollBench: NSObject {
         /// The `open` pass: from the open asked to its rows standing in place, frames on screen without them,
         /// and how far a row moved on screen after it first stood.
         var openMs: Double?, openBlankFrames = 0, openShift = 0.0, openShiftFrames = 0, openChat = 0
+        /// The leave before it (the pop to the list): its worst frame and frames over 100 ms.
+        var leaveWorstMs = 0.0, leaveOver100 = 0
         /// The open's largest move: which row, from where to where in the band, how long after the rows
         /// stood, and whether the list's content height or offset changed with it (a row resized, or the
         /// list scrolled) so a shift can be told from a measuring slip (verifier 001, P4).
@@ -923,6 +928,9 @@ final class ChatScrollBench: NSObject {
             NotificationCenter.default.post(name: Self.reopenNotification, object: nil, userInfo: ["leave": true])
             return
         case .leaving:
+            let leaveMs = interval * 1000
+            stats.leaveWorstMs = max(stats.leaveWorstMs, leaveMs)
+            if leaveMs > 100 { stats.leaveOver100 += 1 }
             // The list shows for a moment, as a person's back and tap take.
             guard now - openLeftAt >= 0.7 else { return }
             openPhase = .opening
@@ -2016,6 +2024,7 @@ final class ChatScrollBench: NSObject {
             line["open"] = ["ms": stats.openMs.map { num($0, 0) } ?? NSNull(), "blankFrames": stats.openBlankFrames,
                             "shiftPt": num(stats.openShift, 1), "shiftFrames": stats.openShiftFrames, "chat": chat,
                             "memMB": num(stats.memMaxMB, 0),
+                            "leaveWorstMs": num(stats.leaveWorstMs, 1), "leaveOver100": stats.leaveOver100,
                             "shiftRow": stats.openShiftRow, "shiftFrom": num(stats.openShiftFrom, 1), "shiftTo": num(stats.openShiftTo, 1),
                             "shiftAtMs": num(stats.openShiftAtMs, 0), "shiftContentDelta": num(stats.openShiftHeight, 1),
                             "shiftOffsetDelta": num(stats.openShiftOffset, 1), "shiftRowsMoved": stats.openShiftRows] as [String: Any]
@@ -2134,6 +2143,9 @@ final class ChatScrollBench: NSObject {
                 totals["openShiftPt"] = num(most("open", "shiftPt"), 1)
                 totals["openShiftFrames"] = sum("open", "shiftFrames")
                 totals["openOpened"] = values("open", "ms").count
+                // The leaves to the list before each open (the pop).
+                totals["leaveOver100"] = sum("open", "leaveOver100")
+                totals["leaveWorstMs"] = num(most("open", "leaveWorstMs"), 1)
             }
             if name == "toptap" {
                 // Each tap: whether it came to rest on the list's first row, and the times the rows turned back.

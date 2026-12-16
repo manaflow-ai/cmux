@@ -86,6 +86,12 @@ struct WorkspacesScreen: View {
     /// The list's refresh over its rows has run the quiet bound: "Updating…" in the top toast,
     /// when no connection banner applies (``WorkspacesList/updatingNotice``).
     @State private var listUpdating = false
+    /// Workspace pages kept built (`keptLayer`), the newest last.
+    @State private var kept: [Workspace] = []
+    /// The `workspacePage` each kept page was built for: a page kept off screen keeps its identity.
+    @State private var builtAt: [String: Int] = [:]
+    /// The kept page's back swipe.
+    @State private var keptDrag = KeptPageDrag()
     @Environment(\.scenePhase) private var scenePhase
 
     private struct CloseNoticeClock: Equatable {
@@ -173,21 +179,92 @@ struct WorkspacesScreen: View {
         // Read here, not only in the destination: a new value re-runs this body, so the page
         // that is up gets its new identity even when the path's value stayed the same.
         let page = shell.workspacePage
-        let path = Binding(get: { shell.workspacesPath }, set: { shell.workspacesStackWrote($0) })
-        return NavigationStack(path: path) {
-            list(selected: nil) { shell.workspacesPath.append($0) }
-                .navigationDestination(for: Workspace.self) { ws in
-                    workspace(ws, splitDetail: nil)
-                        // Built again when a link or notification shows a workspace over it (`navigate`, `.workspaces`).
-                        .id("\(ws.id)#\(page)")
-                        .background(StackPageAppearance { shell.workspacesStackShowed(ws.id) })
+        let path = Binding(get: { Self.keepsPages ? [] : shell.workspacesPath }, set: { if !Self.keepsPages { shell.workspacesStackWrote($0) } })
+        // The open workspace's page is a kept page over the list (`keptLayer`), never pushed: pages
+        // pushed over it go in its own stack.
+        let keptTop = Self.keepsPages ? shell.workspacesPath.first : nil
+        return GeometryReader { proxy in
+            ZStack {
+                NavigationStack(path: path) {
+                    list(selected: nil) { shell.workspacesPath.append($0) }
+                        .navigationDestination(for: Workspace.self) { ws in
+                            workspace(ws, splitDetail: nil)
+                                // Built again when a link or notification shows a workspace over it (`navigate`, `.workspaces`).
+                                .id("\(ws.id)#\(page)")
+                                .background(StackPageAppearance { shell.workspacesStackShowed(ws.id) })
+                        }
+                        .toolbar {
+                            // WorkspacesList owns the title and the Mac chip row.
+                            SidebarToolbarItem(sidebar: shell.sidebar)
+                        }
+                        .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
+                        .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
                 }
-                .toolbar {
-                    // WorkspacesList owns the title and the Mac chip row.
-                    SidebarToolbarItem(sidebar: shell.sidebar)
+                .modifier(KeptPageParallax(covered: keptTop != nil, width: proxy.size.width, drag: keptDrag))
+                .accessibilityHidden(keptTop != nil)
+                if Self.keepsPages { keptLayer(top: keptTop, page: page, width: proxy.size.width) }
+            }
+            .animation(theme.motion.smooth.animation.unlessReduceMotion, value: keptTop?.id)
+        }
+        .onChange(of: keptTop.map { "\($0.id)#\(page)" }, initial: true) { _, _ in
+            // The page shown stays built when it is left, the newest last: shown again, it only slides in.
+            guard let keptTop else { return }
+            builtAt[keptTop.id] = page
+            kept.removeAll { $0.id == keptTop.id }
+            kept.append(keptTop)
+            if kept.count > Self.keptLimit { kept.removeFirst(kept.count - Self.keptLimit) }
+            shell.workspacesStackShowed(keptTop.id)
+        }
+        // Another team's pages are not kept (its workspaces left the list).
+        .onChange(of: shell.store.activeTeam?.id) { _, _ in kept.removeAll { $0.id != keptTop?.id } }
+    }
+
+    /// Workspace pages stay built over the list (`kept`) instead of being pushed: a push builds the page
+    /// inside its first frame (120 to 230 ms on an iPhone 17 Pro simulator, the chat bench's `open` pass,
+    /// 2026-12-16), a kept page shown again only slides in. `CMUX_MOBILE_KEPT_PAGES=0` pushes them (A/B).
+    static let keepsPages = ProcessInfo.processInfo.environment["CMUX_MOBILE_KEPT_PAGES"] != "0"
+    /// The pages kept: the one up and the one left before it (a page holds its tabs and transcripts).
+    static let keptLimit = 2
+
+    private func keptLayer(top: Workspace?, page: Int, width: CGFloat) -> some View {
+        // Kept pages whose workspace closed are let go; the page up handles its own close.
+        var pages = kept.filter { $0.id != top?.id && shell.store.workspace(id: $0.id) != nil }
+        // A page not built yet is built off screen first and slides in on the next update, as a push
+        // lays its page out before moving it: built in place under the slide, a loading transcript's
+        // rows moved 36 to 45 pt after they first stood (the chat bench's cold opens).
+        let showing = top.flatMap { top in kept.contains(where: { $0.id == top.id }) ? top : nil }
+        if let top { pages.append(top) }
+        return ZStack {
+            ForEach(pages, id: \.id) { ws in
+                let up = ws.id == showing?.id
+                keptPage(ws, up: up)
+                    .id("\(ws.id)#\(up ? page : builtAt[ws.id] ?? page)")
+                    .modifier(KeptPageSlide(shown: up, width: width, drag: keptDrag))
+                    .allowsHitTesting(up)
+                    .accessibilityHidden(!up)
+                    .zIndex(ws.id == top?.id ? 1 : 0)
+            }
+        }
+        .animation(theme.motion.smooth.animation.unlessReduceMotion, value: showing?.id)
+    }
+
+    /// A kept page: its own stack, holding what is pushed over it (`workspacesPath` past its first).
+    private func keptPage(_ ws: Workspace, up: Bool) -> some View {
+        let over = Binding(get: { up ? Array(shell.workspacesPath.dropFirst()) : [] },
+                           set: { if up { shell.workspacesStackWrote([shell.workspacesPath.first ?? ws] + $0) } })
+        let control = KeptPageControl(shown: up, close: {
+            guard shell.workspacesPath.first?.id == ws.id else { return }
+            withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { shell.workspacesPath = [] }
+        }, drag: keptDrag)
+        return NavigationStack(path: over) {
+            workspace(ws, splitDetail: nil, kept: control)
+                #if DEBUG
+                .background(KeptPageShownProbe(shown: up))
+                #endif
+                .navigationDestination(for: Workspace.self) { pushed in
+                    workspace(pushed, splitDetail: nil)
+                        .background(StackPageAppearance { shell.workspacesStackShowed(pushed.id) })
                 }
-                .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
-                .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
         }
     }
 
@@ -290,10 +367,10 @@ struct WorkspacesScreen: View {
     }
 
     /// A workspace's page: pushed (`splitDetail` nil) or beside the list.
-    private func workspace(_ ws: Workspace, splitDetail: WorkspaceSplitDetail?) -> some View {
+    private func workspace(_ ws: Workspace, splitDetail: WorkspaceSplitDetail?, kept: KeptPageControl? = nil) -> some View {
         WorkspaceScreen(store: shell.store, workspaceID: ws.id, terminal: shell.terminalTabs, creator: shell.creator,
                         openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing,
-                        splitDetail: splitDetail)
+                        splitDetail: splitDetail, kept: kept)
     }
 
     private static var initialColumns: NavigationSplitViewVisibility {
@@ -313,5 +390,20 @@ struct WorkspacesScreen: View {
         #endif
     }
 }
+
+#if DEBUG
+/// The chat bench's `open` pass binds to a transcript as it appears; a kept page shown again never
+/// appears to UIKit, so it says so here (the transcript in its stack rebinds).
+struct KeptPageShownProbe: UIViewControllerRepresentable {
+    let shown: Bool
+    final class Controller: UIViewController { var shown = false }
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        defer { controller.shown = shown }
+        guard shown, !controller.shown, let stack = controller.navigationController else { return }
+        NotificationCenter.default.post(name: Notification.Name("cmux.chatbench.pageShown"), object: stack)
+    }
+}
+#endif
 
 #endif

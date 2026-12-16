@@ -100,11 +100,14 @@ public struct WorkspaceScreen: View {
     private let openWorkspace: (@MainActor (Workspace) -> Void)?
     /// Set when the page is a split view's detail, the list beside it; nil when pushed.
     private let splitDetail: WorkspaceSplitDetail?
+    /// Set when the page is kept built over the list rather than pushed (``KeptPageControl``).
+    private let kept: KeptPageControl?
 
     public init(store: AppStore, workspaceID: String, terminal: any TerminalTabContent = PlaceholderTerminalTabContent(),
                 creator: WorkspaceCreator? = nil, startsInGrid: Bool = false,
                 openWorkspace: (@MainActor (Workspace) -> Void)? = nil, screenSharing: ScreenSharingService? = nil,
-                splitDetail: WorkspaceSplitDetail? = nil) {
+                splitDetail: WorkspaceSplitDetail? = nil, kept: KeptPageControl? = nil) {
+        self.kept = kept
         makeSource = {
             let source = WorkspaceTabsSource(store: store, workspaceID: workspaceID, terminal: terminal, creator: creator)
             source.offersScreenSharing = screenSharing != nil
@@ -202,10 +205,11 @@ public struct WorkspaceScreen: View {
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .navigationBarOwned(hostBar ? .visible : .hidden)
-            .modifier(WorkspaceHostBar(source: source, shown: hostBar, splitDetail: splitDetail,
+            .modifier(WorkspaceHostBar(source: source, shown: hostBar, splitDetail: splitDetail, close: kept?.close,
                                        stripOwnsButtons: stripOwnsButtons, showsGrid: $showsGrid, requestsCloseAll: $requestsCloseAll))
             // The back swipe: from the leading edge only, ahead of the page's own drags there.
             .background(WorkspaceBackSwipe())
+            .modifier(KeptPageHooks(kept: kept, source: source))
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
             .modifier(WorkspacePages(source: source))
             // The command palette's overlay styles and their ways in (Command Palette Style).
@@ -224,7 +228,11 @@ public struct WorkspaceScreen: View {
                     // screen holds its `holder`, which holds the source: the closed page's
                     // source, its tabs and their views were never freed.
                     let dismiss = dismiss
-                    source.exit = { dismiss() }
+                    if let close = kept?.close {
+                        source.exit = close
+                    } else {
+                        source.exit = { dismiss() }
+                    }
                     source.listBeside = nil
                 }
                 source.openWorkspace = openWorkspace
@@ -461,6 +469,8 @@ struct WorkspaceHostBar: ViewModifier {
     let shown: Bool
     /// Beside the list (iPhone Duo's inner display): no Back, the sidebar toggle in its place.
     var splitDetail: WorkspaceSplitDetail? = nil
+    /// A kept page (`WorkspaceScreen.close`) is its own stack's root: Back is drawn here, the system's look.
+    var close: (@MainActor () -> Void)? = nil
     var stripOwnsButtons = false
     @Binding var showsGrid: Bool
     @Binding var requestsCloseAll: Bool
@@ -496,6 +506,12 @@ struct WorkspaceHostBar: ViewModifier {
                                 Label(splitDetail.toggleLabel, systemImage: WorkspaceSplitDetail.toggleSymbol)
                             }
                             .accessibilityIdentifier("workspace.sidebarToggle")
+                        }
+                    }
+                    if let close, splitDetail == nil, !(showsGrid && source.isSelectingTabs) {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Workspaces", systemImage: "chevron.backward") { close() }
+                                .accessibilityIdentifier("workspace.back")
                         }
                     }
                     if showTitle {
