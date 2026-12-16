@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49704542336",
+  "recorded_at": "2026-12-16T02:56:33Z",
+  "reason": "cmux-tui 34e096502733 changes the image's cmux-tui (pinned 003a71493eac)",
+  "dry_run": false,
+  "cmux_tui": "34e096502733b080727c94b248faab5324bd3bad",
+  "fixes": [
+    {
+      "sha": "963337a8aada091ecb4877544cadda647073551c",
+      "mergedAt": "2026-12-16T02:19:20Z",
+      "subject": "acpmux probe: a run's sign-in refusal ends in the step its model list lands (#85063)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T02:56:33Z",
+    "snapshot_id": "sh-a4db59da3b1c4a60bc32e44b173ed855",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49704542336): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6f668047b3d0ad18ce93c26f20010e20b35faea1",
+    "image": "cloud-native-auto-34e09650-49704542336-1",
+    "revision": "ci-49704542336-1",
+    "at": "2026-12-16T02:56:33Z"
+  },
+  "rolled_back": false
+}
