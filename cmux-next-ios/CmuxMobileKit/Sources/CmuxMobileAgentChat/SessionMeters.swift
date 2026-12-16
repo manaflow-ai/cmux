@@ -22,8 +22,12 @@ public struct ContextUsage: Hashable, Sendable {
     /// Nearly full: the ring turns to the warning tint (80 % and up).
     public var isNearlyFull: Bool { fraction >= 0.8 }
 
-    /// "48K of 200K tokens".
-    public var tokensLabel: String { "\(Self.compact(used)) of \(Self.compact(size)) tokens" }
+    /// "48K of 200K tokens", from the AgentChat catalog: it was an English String, so a German phone read
+    /// "48K of 200K tokens" in the meter's popover and heard it from VoiceOver.
+    public var tokensLabel: String {
+        let usedText = Self.compact(used), sizeText = Self.compact(size)
+        return String(localized: "mobile.agentChat.context.tokens", defaultValue: "\(usedText) of \(sizeText) tokens", bundle: .module)
+    }
 
     /// Rounded first, then the unit and decimals picked from the rounded value: picking them on the raw
     /// value printed 9,960 as "10.0K" and 999,600 as "1000K".
