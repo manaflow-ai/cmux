@@ -1001,6 +1001,9 @@ inputs = [
   "scripts/cmux-next/test-shim-webstore-cpp.sh",
   "scripts/cmux-next/test-shim-cookie-import-cpp.sh",
   "scripts/cmux-next/test-shim-frame-identifier-cpp.sh",
+  "scripts/cmux-next/test-passkey-config-cache-cpp.sh",
+  "Packages/macOS/CmuxNext/CEFShim/src/passkey_config_cache.h",
+  "Packages/macOS/CmuxNext/CEFShim/tests/passkey_config_cache_test.cpp",
   "scripts/cmux-next/lib/cxx.sh",
   "tests/test_cmux_next_shim_cpp_linux.py",
 ]
@@ -1026,6 +1029,7 @@ rc=0
 ./scripts/cmux-next/test-shim-webstore-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-cookie-import-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-frame-identifier-cpp.sh || rc=1
+./scripts/cmux-next/test-passkey-config-cache-cpp.sh || rc=1
 exit "$rc"
 '''
 
