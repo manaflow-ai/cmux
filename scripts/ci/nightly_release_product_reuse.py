@@ -132,15 +132,21 @@ def _open_tar_stream(archive: Path):
         stderr=subprocess.PIPE,
     )
     assert proc.stdout is not None
+    aborted = False
     try:
         yield proc.stdout
+    except BaseException:
+        aborted = True
+        if proc.poll() is None:
+            proc.kill()
+        raise
     finally:
         proc.stdout.close()
-        stderr = proc.stderr.read().decode("utf-8", errors="replace").strip() if proc.stderr else ""
+        stderr = "" if aborted else (proc.stderr.read().decode("utf-8", errors="replace").strip() if proc.stderr else "")
         if proc.stderr:
             proc.stderr.close()
         code = proc.wait()
-        if code != 0:
+        if not aborted and code != 0:
             raise OSError(f"zstd decompress failed (exit {code}): {stderr}")
 
 
@@ -200,8 +206,10 @@ def prescan(archive: Path) -> None:
     memory or disk exhaustion."""
     entries = 0
     expanded = 0
+    codec = _archive_codec(archive)
     try:
         with _open_tar_stream(archive) as stream:
+            file_size = os.fstat(stream.fileno()).st_size if codec == "tar" and stream.seekable() else None
             while True:
                 header = stream.read(512)
                 if len(header) < 512:
@@ -225,11 +233,17 @@ def prescan(archive: Path) -> None:
                 if expanded > MAX_EXPANDED_BYTES:
                     raise reuse.Miss(f"the archive unpacks to more than {MAX_EXPANDED_BYTES} bytes")
                 left = (size + 511) // 512 * 512
-                while left:
-                    chunk = stream.read(min(left, 1 << 20))
-                    if not chunk:
+                if file_size is not None:
+                    pos = stream.tell()
+                    if pos + left > file_size:
                         raise reuse.Miss("the archive ends inside a member")
-                    left -= len(chunk)
+                    stream.seek(left, os.SEEK_CUR)
+                else:
+                    while left:
+                        chunk = stream.read(min(left, 1 << 20))
+                        if not chunk:
+                            raise reuse.Miss("the archive ends inside a member")
+                        left -= len(chunk)
     except (OSError, EOFError) as error:
         raise reuse.Miss(f"the archive is not a readable gzip tar: {error}") from error
 
@@ -348,21 +362,31 @@ def unpack(archive: Path, products: Path) -> None:
     # a compile would then merge into it.
     staging = Path(tempfile.mkdtemp(prefix=f".{products.name}.unpack-", dir=products.parent))
     try:
-        prescan(archive)
         codec = _archive_codec(archive)
         if codec == "gz":
+            prescan(archive)
             with tarfile.open(archive, "r:gz") as source:
                 extract(source, safe_members(source), staging)
         elif codec == "tar":
+            prescan(archive)
             with tarfile.open(archive, "r:") as source:
                 extract(source, safe_members(source), staging)
         else:
-            # Stream through zstd into a temp uncompressed tar so extract() can seek freely
-            # (files/directories first, symlinks second) with identical security guarantees.
+            # Decompress .tar.zst once under a strict byte cap, then seek-prescan and extract.
             raw_tar = staging.parent / f".{staging.name}.tar"
+            max_raw_bytes = MAX_EXPANDED_BYTES + (MAX_MEMBERS * 2 * 1024)
             try:
+                written = 0
                 with _open_tar_stream(archive) as stream, raw_tar.open("wb") as sink:
-                    shutil.copyfileobj(stream, sink, length=1 << 20)
+                    while True:
+                        chunk = stream.read(1 << 20)
+                        if not chunk:
+                            break
+                        written += len(chunk)
+                        if written > max_raw_bytes:
+                            raise reuse.Miss(f"the archive unpacks to more than {MAX_EXPANDED_BYTES} bytes")
+                        sink.write(chunk)
+                prescan(raw_tar)
                 with tarfile.open(raw_tar, "r:") as source:
                     extract(source, safe_members(source), staging)
             finally:

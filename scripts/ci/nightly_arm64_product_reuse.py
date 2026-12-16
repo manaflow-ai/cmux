@@ -251,12 +251,134 @@ def try_record(api: reuse.Api, item: dict, key: str, source: str, env: dict[str,
             raise reuse.Miss(f"product and record disagree on workflow run {field}")
     bundle = scratch / f"product-{artifacts[0].get('id')}.zip"
     api.download(artifacts[0]["archive_download_url"], bundle)
+    handoff = None
     if manifest["producer_job"] != "build-nightly-app":
-        check_handoff(read_handoff(bundle), manifest)
-    return restore(bundle, manifest, out_dir, products, env)
+        handoff = read_handoff(bundle)
+        check_handoff(handoff, manifest)
+    return restore(bundle, manifest, out_dir, products, env, handoff=handoff, api=api)
 
 
-def restore(bundle: Path, manifest: dict, out_dir: Path, products: Path, env: dict[str, str]) -> dict[str, str]:
+def _fetch_basis_via_api(api: reuse.Api, basis: dict, env: dict[str, str], scratch: Path) -> Path:
+    basis_run_id = str(basis.get("run_id", "")).strip()
+    basis_artifact = str(basis.get("artifact", "")).strip()
+    expected_sha = str(basis.get("archive_sha256", "")).lower()
+    if not basis_run_id.isdigit() or not basis_artifact or not prebuild.HEX64_RE.fullmatch(expected_sha):
+        raise reuse.Miss("invalid delta basis metadata in Nightly handoff")
+    query = urllib.parse.urlencode({"name": basis_artifact, "per_page": 10})
+    artifacts = [
+        a for a in api.json(f"actions/runs/{basis_run_id}/artifacts?{query}").get("artifacts", [])
+        if a.get("name") == basis_artifact and not a.get("expired")
+    ]
+    if len(artifacts) != 1:
+        raise reuse.Miss(f"basis run {basis_run_id} has no unexpired {basis_artifact}")
+    basis_run = artifacts[0].get("workflow_run") or {}
+    repo_id = env.get("GITHUB_REPOSITORY_ID", "").strip()
+    if repo_id and (
+        str(basis_run.get("repository_id")) != repo_id
+        or basis_run.get("repository_id") != basis_run.get("head_repository_id")
+    ):
+        raise reuse.Miss("delta basis artifact does not belong to this repository")
+    if basis_run.get("head_branch") and basis_run.get("head_branch") != PRODUCER_BRANCH:
+        raise reuse.Miss(f"delta basis branch {basis_run.get('head_branch')!r} is not {PRODUCER_BRANCH}")
+    zip_path = scratch / f"basis-{artifacts[0].get('id', basis_run_id)}.zip"
+    api.download(artifacts[0]["archive_download_url"], zip_path)
+    out_archive = scratch / prebuild.ARCHIVE_NAME
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            members = [info for info in zf.infolist() if info.filename == prebuild.ARCHIVE_NAME]
+            if len(members) != 1:
+                raise reuse.Miss(f"basis artifact {basis_artifact} lacks {prebuild.ARCHIVE_NAME}")
+            with zf.open(members[0]) as src, out_archive.open("wb") as sink:
+                while chunk := src.read(1 << 20):
+                    sink.write(chunk)
+    except (zipfile.BadZipFile, OSError) as error:
+        raise reuse.Miss(f"unreadable delta basis artifact: {error}") from error
+    finally:
+        zip_path.unlink(missing_ok=True)
+    actual = reuse.sha256_file(out_archive)
+    if actual != expected_sha:
+        out_archive.unlink(missing_ok=True)
+        raise reuse.Miss(f"delta basis archive sha256 {actual} does not match expected {expected_sha}")
+    return out_archive
+
+
+def _unpack_arm64_archive(archive: Path, staged: Path, work: Path, env: dict[str, str],
+                          handoff: dict | None, api: reuse.Api | None) -> None:
+    fmt = (handoff or {}).get("format") or ""
+    if fmt == prebuild.HANDOFF_FORMAT_ZSTD_FULL:
+        prebuild.unpack_verified_handoff(
+            archive, handoff, staged, workdir=work, cache=prebuild.BasisCache.from_env(env)
+        )
+        return
+    if fmt != prebuild.HANDOFF_FORMAT_ZSTD_PATCH:
+        nightly_pack.unpack(archive, staged)
+        return
+
+    import zstd_bundle_delta as delta_mod
+
+    problems = prebuild._format_problems(handoff, nightly_pack.MAX_EXPANDED_BYTES)
+    if problems:
+        raise reuse.Miss("invalid zstd delta handoff: " + "; ".join(problems))
+    target_sha = str(handoff["target_tar_sha256"]).lower()
+    target_bytes = int(handoff["target_tar_bytes"])
+    basis = handoff["basis"]
+    basis_sha = str(basis["tar_sha256"]).lower()
+    basis_bytes = int(basis["tar_bytes"])
+    cache = prebuild.BasisCache.from_env(env)
+    reconstructed = work / "reconstructed.tar"
+    applied = None
+    cached = cache.get(basis_sha, basis_bytes) if cache is not None else None
+    if cached is not None:
+        basis_tar, _ = cached
+        try:
+            applied = delta_mod.apply_delta(
+                basis_tar, archive, reconstructed,
+                expected_sha256=target_sha, expected_bytes=target_bytes,
+            )
+        except (delta_mod.DeltaError, OSError):
+            if cache is not None:
+                cache.evict(basis_sha)
+            applied = None
+    if applied is None:
+        if api is None:
+            raise reuse.Miss("delta handoff requires a cached basis or GitHub API client to fetch its basis")
+        basis_scratch = work / "basis"
+        basis_scratch.mkdir()
+        basis_archive = _fetch_basis_via_api(api, basis, env, basis_scratch)
+        basis_tar = basis_scratch / "basis.tar"
+        try:
+            prebuild._extract_basis_tar(basis_archive, basis_tar, basis_sha, basis_bytes)
+            delta_mod.apply_delta(
+                basis_tar, archive, reconstructed,
+                expected_sha256=target_sha, expected_bytes=target_bytes,
+            )
+        except (delta_mod.DeltaError, OSError) as error:
+            raise reuse.Miss(f"reconstructing RC arm64 delta handoff failed: {error}") from error
+        if cache is not None:
+            cache.put(
+                basis_tar,
+                {
+                    "tar_sha256": basis_sha,
+                    "tar_bytes": basis_bytes,
+                    "archive_sha256": str(basis["archive_sha256"]).lower(),
+                    "archive_bytes": int(basis.get("archive_bytes") or basis_archive.stat().st_size),
+                    "run_id": str(basis["run_id"]),
+                    "run_attempt": str(basis.get("run_attempt") or "1"),
+                    "artifact": str(basis["artifact"]),
+                    "source_sha": str(basis.get("source_sha") or ""),
+                    "contract": str(basis.get("contract") or prebuild.NIGHTLY_PRODUCT_CONTRACT),
+                    "ref": str(basis.get("ref") or ""),
+                    "repository": env.get("GITHUB_REPOSITORY", "").strip(),
+                    "created_epoch": time.time(),
+                    "confirmed": True,
+                },
+                move=True,
+            )
+    nightly_pack.unpack(reconstructed, staged)
+
+
+def restore(bundle: Path, manifest: dict, out_dir: Path, products: Path, env: dict[str, str],
+            *, handoff: dict | None = None, api: reuse.Api | None = None) -> dict[str, str]:
     products.parent.mkdir(parents=True, exist_ok=True)
     archive = reuse.extract_verified(bundle, manifest, out_dir)
     bundle.unlink()
@@ -264,7 +386,7 @@ def restore(bundle: Path, manifest: dict, out_dir: Path, products: Path, env: di
         # Admit a thin ARM executable before the build switches to Intel only.
         with tempfile.TemporaryDirectory(dir=products.parent) as work:
             staged = Path(work) / "products"
-            nightly_pack.unpack(archive, staged)
+            _unpack_arm64_archive(archive, staged, Path(work), env, handoff, api)
             main = staged / "cmux.app/Contents/MacOS/cmux"
             if (not merger.is_macho_magic(main)
                     or merger.lipo_archs(env.get("CMUX_LIPO_TOOL", "lipo"), main) != ["arm64"]):
@@ -338,7 +460,7 @@ def try_handoff(api: reuse.Api, key: str, source: str, env: dict[str, str], out_
     if len(uploads) != 1 or not (job["started_at"] <= uploads[0]["started_at"] <= artifact["created_at"]
                                   <= uploads[0]["completed_at"] <= job["completed_at"]):
         raise reuse.Miss("prebuild does not match the recorded compile upload")
-    return restore(bundle, manifest, out_dir, products, env)
+    return restore(bundle, manifest, out_dir, products, env, handoff=handoff, api=api)
 
 
 def lookup(api: reuse.Api, key: str, source: str, env: dict[str, str], out_dir: Path, products: Path) -> dict[str, str]:

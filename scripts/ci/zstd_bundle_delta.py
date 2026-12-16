@@ -4,7 +4,7 @@
 Consecutive nightly-next unsigned app handoffs share >90% of their bytes (the ~270 MB Chromium
 framework, bundled helpers, webviews, and unchanged frameworks). Packing a deterministic PAX tar
 and compressing against the previous build's tar with `zstd --patch-from --long=31 -T0` cuts
-transfer size >10x compared to reshipping a full `.tar.gz` while proving byte-for-byte integrity
+transfer size >7-10x compared to reshipping a full `.tar.gz` while proving byte-for-byte integrity
 via exact SHA-256 verification and `nightly_release_product_reuse.unpack()`'s safety checks.
 
 Usage:
@@ -60,6 +60,31 @@ class ApplyResult:
     elapsed_seconds: float
 
 
+class _HashingWriter:
+    """Wrap a binary file handle so SHA-256 and byte count are computed in one streaming write pass."""
+
+    def __init__(self, stream) -> None:
+        self._stream = stream
+        self._hasher = hashlib.sha256()
+        self.written = 0
+
+    def write(self, data: bytes | bytearray | memoryview) -> int:
+        view = memoryview(data)
+        self._hasher.update(view)
+        count = self._stream.write(view)
+        self.written += count
+        return count
+
+    def tell(self) -> int:
+        return self.written
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def hexdigest(self) -> str:
+        return self._hasher.hexdigest()
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -98,7 +123,8 @@ def write_deterministic_tar(products: Path, out_tar: Path) -> str:
     """Pack `cmux.app` and sibling `*.dSYM` trees into an uncompressed deterministic PAX tar.
 
     Deterministic entry ordering keeps unchanged files aligned across consecutive builds so
-    `zstd --patch-from` matches them with minimal overhead. Returns the tar's SHA-256 hex digest.
+    `zstd --patch-from` matches them with minimal overhead. Computes SHA-256 in-flight during
+    the single write pass and returns the tar's SHA-256 hex digest.
     """
     app = products / nightly.APP
     if not app.is_dir() or app.is_symlink():
@@ -110,15 +136,152 @@ def write_deterministic_tar(products: Path, out_tar: Path) -> str:
     out_tar.parent.mkdir(parents=True, exist_ok=True)
     partial = out_tar.with_name(f".{out_tar.name}.partial.{os.getpid()}")
     try:
-        with tarfile.open(partial, "w", format=tarfile.PAX_FORMAT) as archive:
-            archive.inodes = nightly._ForgetInodes()
-            for member in members:
-                _sorted_tar_add(archive, products, member)
-        digest = sha256_file(partial)
+        with partial.open("wb") as raw_handle:
+            writer = _HashingWriter(raw_handle)
+            with tarfile.open(fileobj=writer, mode="w", format=tarfile.PAX_FORMAT) as archive:
+                archive.inodes = nightly._ForgetInodes()
+                for member in members:
+                    _sorted_tar_add(archive, products, member)
+            writer.flush()
+            digest = writer.hexdigest()
         partial.replace(out_tar)
         return digest
     finally:
         partial.unlink(missing_ok=True)
+
+
+def compress_tar_zst(
+    raw_tar: Path,
+    out_zst: Path,
+    *,
+    level: int = DEFAULT_LEVEL,
+    threads: int = 0,
+) -> tuple[int, str]:
+    """Compress an uncompressed tar with multi-threaded zstd. Returns (bytes, sha256)."""
+    if not raw_tar.is_file():
+        raise DeltaError(f"tar not found: {raw_tar}")
+    if not 1 <= level <= 19:
+        raise DeltaError(f"invalid zstd level {level} (expected 1..19)")
+    zstd = find_zstd()
+    out_zst.parent.mkdir(parents=True, exist_ok=True)
+    partial = out_zst.with_name(f".{out_zst.name}.partial.{os.getpid()}")
+    try:
+        cmd = [
+            zstd,
+            f"-{level}",
+            f"-T{threads}",
+            "--force",
+            "-q",
+            str(raw_tar),
+            "-o",
+            str(partial),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            raise DeltaError(f"zstd compress failed (exit {proc.returncode}): {proc.stderr.strip()}")
+        size = partial.stat().st_size
+        digest = sha256_file(partial)
+        partial.replace(out_zst)
+        return size, digest
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def _stream_zstd_decompress(
+    cmd: list[str],
+    out_tar: Path,
+    *,
+    label: str,
+    expected_sha256: str | None = None,
+    expected_bytes: int | None = None,
+    max_output_bytes: int = MAX_PATCH_OUTPUT_BYTES,
+) -> ApplyResult:
+    """Stream zstd decompression to `out_tar`, enforcing byte cap and SHA-256 in one pass."""
+    out_tar.parent.mkdir(parents=True, exist_ok=True)
+    partial = out_tar.with_name(f".{out_tar.name}.partial.{os.getpid()}")
+    started = time.monotonic()
+    effective_cap = max_output_bytes
+    if expected_bytes is not None:
+        if expected_bytes <= 0 or expected_bytes > max_output_bytes:
+            raise DeltaError(
+                f"expected reconstructed tar size {expected_bytes} is outside 1..{max_output_bytes}"
+            )
+        effective_cap = expected_bytes
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdout is not None and proc.stderr is not None
+    hasher = hashlib.sha256()
+    written = 0
+    try:
+        with partial.open("wb") as sink:
+            while True:
+                chunk = proc.stdout.read(1 << 20)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > effective_cap:
+                    proc.kill()
+                    proc.stdout.close()
+                    proc.stderr.close()
+                    proc.wait()
+                    raise DeltaError(
+                        f"reconstructed tar exceeds bound {effective_cap} bytes (stopped at {written})"
+                    )
+                hasher.update(chunk)
+                sink.write(chunk)
+        proc.stdout.close()
+        stderr = proc.stderr.read().decode("utf-8", errors="replace").strip()
+        proc.stderr.close()
+        code = proc.wait()
+        if code != 0:
+            raise DeltaError(f"{label} failed (exit {code}): {stderr}")
+        if expected_bytes is not None and written != expected_bytes:
+            raise DeltaError(
+                f"reconstructed tar size {written} does not match expected {expected_bytes}"
+            )
+        actual_sha = hasher.hexdigest()
+        if expected_sha256 is not None and actual_sha != expected_sha256.lower():
+            raise DeltaError(
+                f"reconstructed tar sha256 {actual_sha} does not match expected {expected_sha256.lower()}"
+            )
+        elapsed = time.monotonic() - started
+        partial.replace(out_tar)
+        return ApplyResult(
+            output_path=out_tar,
+            output_bytes=written,
+            output_sha256=actual_sha,
+            elapsed_seconds=elapsed,
+        )
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        raise
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def decompress_tar_zst(
+    zst_path: Path,
+    out_tar: Path,
+    *,
+    expected_sha256: str | None = None,
+    expected_bytes: int | None = None,
+    threads: int = 0,
+    max_output_bytes: int = MAX_PATCH_OUTPUT_BYTES,
+) -> ApplyResult:
+    """Decompress a `.tar.zst` archive to `out_tar` in one bounded, SHA-256-verified pass."""
+    if not zst_path.is_file():
+        raise DeltaError(f"zstd archive not found: {zst_path}")
+    zstd = find_zstd()
+    cmd = [zstd, "-d", f"-T{threads}", "-q", "-c", str(zst_path)]
+    return _stream_zstd_decompress(
+        cmd,
+        out_tar,
+        label="zstd decompress",
+        expected_sha256=expected_sha256,
+        expected_bytes=expected_bytes,
+        max_output_bytes=max_output_bytes,
+    )
 
 
 def create_delta(
@@ -129,6 +292,8 @@ def create_delta(
     level: int = DEFAULT_LEVEL,
     long_window: int = DEFAULT_LONG_WINDOW,
     threads: int = 0,
+    old_sha256: str | None = None,
+    new_sha256: str | None = None,
 ) -> DeltaResult:
     """Create a `zstd --patch-from` binary delta from `old_tar` to `new_tar`."""
     if not old_tar.is_file():
@@ -168,8 +333,8 @@ def create_delta(
             old_bytes=old_tar.stat().st_size,
             new_bytes=new_tar.stat().st_size,
             delta_bytes=delta_bytes,
-            old_sha256=sha256_file(old_tar),
-            new_sha256=sha256_file(new_tar),
+            old_sha256=old_sha256.lower() if old_sha256 else sha256_file(old_tar),
+            new_sha256=new_sha256.lower() if new_sha256 else sha256_file(new_tar),
             delta_sha256=delta_sha,
             elapsed_seconds=elapsed,
         )
@@ -183,6 +348,7 @@ def apply_delta(
     out_tar: Path,
     *,
     expected_sha256: str | None = None,
+    expected_bytes: int | None = None,
     long_window: int = DEFAULT_LONG_WINDOW,
     threads: int = 0,
     max_output_bytes: int = MAX_PATCH_OUTPUT_BYTES,
@@ -192,44 +358,27 @@ def apply_delta(
         raise DeltaError(f"base tar not found: {old_tar}")
     if not delta.is_file():
         raise DeltaError(f"delta not found: {delta}")
+    if not 10 <= long_window <= 31:
+        raise DeltaError(f"invalid zstd long window {long_window} (expected 10..31)")
     zstd = find_zstd()
-    out_tar.parent.mkdir(parents=True, exist_ok=True)
-    partial = out_tar.with_name(f".{out_tar.name}.partial.{os.getpid()}")
-    started = time.monotonic()
-    try:
-        cmd = [
-            zstd,
-            "-d",
-            f"-T{threads}",
-            f"--long={long_window}",
-            f"--patch-from={old_tar}",
-            "--force",
-            "-q",
-            str(delta),
-            "-o",
-            str(partial),
-        ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode != 0:
-            raise DeltaError(f"zstd --patch-from apply failed (exit {proc.returncode}): {proc.stderr.strip()}")
-        size = partial.stat().st_size
-        if size > max_output_bytes:
-            raise DeltaError(f"reconstructed tar is {size} bytes, exceeding bound {max_output_bytes}")
-        actual_sha = sha256_file(partial)
-        if expected_sha256 is not None and actual_sha != expected_sha256.lower():
-            raise DeltaError(
-                f"reconstructed tar sha256 {actual_sha} does not match expected {expected_sha256.lower()}"
-            )
-        elapsed = time.monotonic() - started
-        partial.replace(out_tar)
-        return ApplyResult(
-            output_path=out_tar,
-            output_bytes=size,
-            output_sha256=actual_sha,
-            elapsed_seconds=elapsed,
-        )
-    finally:
-        partial.unlink(missing_ok=True)
+    cmd = [
+        zstd,
+        "-d",
+        f"-T{threads}",
+        f"--long={long_window}",
+        f"--patch-from={old_tar}",
+        "-q",
+        "-c",
+        str(delta),
+    ]
+    return _stream_zstd_decompress(
+        cmd,
+        out_tar,
+        label="zstd --patch-from apply",
+        expected_sha256=expected_sha256,
+        expected_bytes=expected_bytes,
+        max_output_bytes=max_output_bytes,
+    )
 
 
 def pack_products_delta(
@@ -245,9 +394,17 @@ def pack_products_delta(
         tmp = Path(raw)
         old_tar = tmp / "old.tar"
         new_tar = tmp / "new.tar"
-        write_deterministic_tar(old_products, old_tar)
-        write_deterministic_tar(new_products, new_tar)
-        return create_delta(old_tar, new_tar, out_delta, level=level, long_window=long_window)
+        old_sha = write_deterministic_tar(old_products, old_tar)
+        new_sha = write_deterministic_tar(new_products, new_tar)
+        return create_delta(
+            old_tar,
+            new_tar,
+            out_delta,
+            level=level,
+            long_window=long_window,
+            old_sha256=old_sha,
+            new_sha256=new_sha,
+        )
 
 
 def apply_products_delta(
@@ -256,6 +413,7 @@ def apply_products_delta(
     out_products: Path,
     *,
     expected_sha256: str | None = None,
+    expected_bytes: int | None = None,
     long_window: int = DEFAULT_LONG_WINDOW,
 ) -> ApplyResult:
     """Apply a product delta to `old_products` and safely unpack into `out_products`."""
@@ -269,6 +427,7 @@ def apply_products_delta(
             delta,
             new_tar,
             expected_sha256=expected_sha256,
+            expected_bytes=expected_bytes,
             long_window=long_window,
         )
         nightly.unpack(new_tar, out_products)
@@ -291,6 +450,7 @@ def main(argv: list[str] | None = None) -> int:
     p_apply.add_argument("--delta", type=Path, required=True)
     p_apply.add_argument("--out", type=Path, required=True)
     p_apply.add_argument("--expected-sha256")
+    p_apply.add_argument("--expected-bytes", type=int)
     p_apply.add_argument("--long", dest="long_window", type=int, default=DEFAULT_LONG_WINDOW)
 
     p_pack = sub.add_parser("pack-products")
@@ -305,6 +465,7 @@ def main(argv: list[str] | None = None) -> int:
     p_apply_p.add_argument("--delta", type=Path, required=True)
     p_apply_p.add_argument("--out-products", type=Path, required=True)
     p_apply_p.add_argument("--expected-sha256")
+    p_apply_p.add_argument("--expected-bytes", type=int)
     p_apply_p.add_argument("--long", dest="long_window", type=int, default=DEFAULT_LONG_WINDOW)
 
     args = parser.parse_args(argv)
@@ -324,7 +485,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "apply":
             res = apply_delta(
                 args.old_tar, args.delta, args.out,
-                expected_sha256=args.expected_sha256, long_window=args.long_window,
+                expected_sha256=args.expected_sha256,
+                expected_bytes=args.expected_bytes,
+                long_window=args.long_window,
             )
             print(json.dumps({
                 "output": str(res.output_path),
@@ -349,7 +512,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "apply-products":
             res = apply_products_delta(
                 args.old_products, args.delta, args.out_products,
-                expected_sha256=args.expected_sha256, long_window=args.long_window,
+                expected_sha256=args.expected_sha256,
+                expected_bytes=args.expected_bytes,
+                long_window=args.long_window,
             )
             print(json.dumps({
                 "output_products": str(args.out_products),
