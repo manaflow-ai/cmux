@@ -16,11 +16,23 @@
     },
     renderer: function (t) { return '<div class="math-block">' + tex(t.text, true) + '</div>'; }
   };
+  // The native detector's rule (CmuxMobileMarkdown MarkdownInlineMath.isTex): a `$...$` span without a backslash is
+  // a formula only when it reads like one, not like a shell command (`$PWD; F=a/b/c`, `$HOME/x`, `a && b`).
+  function isTex(span) {
+    if (span.indexOf('\\') >= 0) return true;
+    if (span.length > 80) return false;
+    if (/[;"`]|&&|\|\|/.test(span)) return false;
+    if ((span.match(/\//g) || []).length >= 2) return false;
+    return !/^[A-Z_]{3}/.test(span);
+  }
   var mathInline = {
     name: 'mathInline', level: 'inline',
     start: function (src) { var m = src.match(/\$|\\\(/); return m ? m.index : undefined; },
     tokenizer: function (src) {
-      var m = /^\$(?!\s)([^$\n]+?)(?<!\s)\$(?![\w$])/.exec(src) || /^\\\(([\s\S]+?)\\\)/.exec(src);
+      var d = /^\$(?!\s)([^$\n]+?)(?<!\s)\$(?![\w$({])/.exec(src);
+      if (d && isTex(d[1])) return { type: 'mathInline', raw: d[0], text: d[1] };
+      if (d || src[0] === '$') return;
+      var m = /^\\\(([\s\S]+?)\\\)/.exec(src);
       if (m) return { type: 'mathInline', raw: m[0], text: m[1] };
     },
     renderer: function (t) { return tex(t.text, false); }
