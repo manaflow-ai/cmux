@@ -254,7 +254,7 @@ struct ChiefPhonePage: View {
                                 if model.actionProblem == nil { draft = "" }
                             }
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.cmuxPressFill)
                         .fontWeight(.semibold)
                         .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || model.busy != nil)
                         .accessibilityIdentifier("settings.chiefPhone.verify")
