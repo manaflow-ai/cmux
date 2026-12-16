@@ -149,7 +149,6 @@ HOOK_NAMED = frozenset({
     "cmux-next-tab-switch.yml#frames",
     "cmux-next-tip-test-compile.yml#compile",
     "cmux-next.yml#app-compile-fleet",
-    "cu-driver-eval.yml#eval",
     "fleet-compile-check.yml#compile-check",
     "fleet-rd-host-macos.yml#check",
     "fleet-test-compile.yml#compile",
