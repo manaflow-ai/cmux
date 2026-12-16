@@ -18,8 +18,11 @@ public enum WindowStepLayout {
     /// Whether steps defer (the launch's `CMUX_NEXT_LIVE_RESIZE_LAYOUT`; tests set it).
     public static var isOn = ProcessInfo.processInfo.environment["CMUX_NEXT_LIVE_RESIZE_LAYOUT"] != "each_step"
 
-    /// The window whose live resize step runs now (nil: none; held only for the step's `setFrame`).
+    /// The window whose live resize step runs now (nil: none; held only for the step's `setFrame`), and the event it
+    /// handles: a step is open only while that event is (an exception AppKit caught inside `setFrame` skips the step's
+    /// end; the next event's step ends it, and its views lay out again).
     private static var stepping: NSWindow?
+    private static var steppingEvent: NSEvent?
     /// The views that skipped their layout in the running step, marked again when it ends.
     private static var deferred: [Weak] = []
 
@@ -28,20 +31,29 @@ public enum WindowStepLayout {
     /// Runs `setFrame`, a live resize step of `window`, with the layout of the views that defer left to the display
     /// cycle; out of a live resize, inside another step, or with deferral off, only runs it.
     public static func step(_ window: NSWindow, _ setFrame: () -> Void) {
+        if stepping != nil, !isCurrent { endStep() }
         guard isOn, stepping == nil, window.inLiveResize else { return setFrame() }
         stepping = window
+        steppingEvent = NSApplication.shared.currentEvent
         setFrame()
-        stepping = nil
-        let views = deferred
-        deferred.removeAll(keepingCapacity: true)
-        for entry in views { entry.view?.needsLayout = true }
+        endStep()
     }
 
     /// True when `view` lays out inside its window's live resize step: it skips this layout and lays out again in the
     /// display cycle (``step(_:_:)``). Call at the top of `layout()`, after `super.layout()`.
     public static func defers(_ view: NSView) -> Bool {
-        guard let stepping, view.window === stepping else { return false }
+        guard let stepping, view.window === stepping, isCurrent else { return false }
         if !deferred.contains(where: { $0.view === view }) { deferred.append(Weak(view: view)) }
         return true
+    }
+
+    private static var isCurrent: Bool { NSApplication.shared.currentEvent === steppingEvent }
+
+    private static func endStep() {
+        stepping = nil
+        steppingEvent = nil
+        let views = deferred
+        deferred.removeAll(keepingCapacity: true)
+        for entry in views { entry.view?.needsLayout = true }
     }
 }
