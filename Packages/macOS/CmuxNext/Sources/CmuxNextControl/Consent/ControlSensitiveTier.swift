@@ -100,8 +100,9 @@ public struct ControlSensitiveTier: Sendable {
         "updates.web.pieces.check", "updates.web.rollback", "updates.web.status",
     ]
 
-    /// Method families reviewed as a whole: performance probes and DEBUG-only diagnostics (release builds serve no
-    /// `debug.*` method), and the any-content panes' own methods, which ask the person on their own card.
+    /// Method families reviewed as a whole: performance probes; diagnostics (`debug.*`: most are DEBUG-only, and the
+    /// few a release build serves (health, queue, hangs, feed, bookmarks, server reach, action budget) run no command
+    /// and read no secret or page); and the any-content panes' own methods, which ask the person on their own card.
     public static let reviewedPrefixes = ["debug.", "perf.", "remoteLayer."]
 
     /// Whether `method` was looked at: in the tier, or reviewed and left out of it.
