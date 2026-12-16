@@ -3,6 +3,18 @@
  * The driver owns list membership and continuation. The document keeps one row map keyed by
  * origin/chat id and each sid keeps only membership keys into that map. Rows are never trimmed by
  * insertion order here; a driver over-limit is reported as an error.
+ *
+ * Incremental view maintenance (DBSP-style ΔInput -> ΔView):
+ * - A reverse membership index (`rowViews: Map<key, view | Set<view>>`, inline for the common
+ *   single-holder case) routes each row mutation directly to the exact slots and questions holding
+ *   that key in O(fanout(key)), instead of scanning all sids and slots. Removing the last view for
+ *   a key deletes it from both `rowViews` and `rows`, keeping memory strictly O(N) with zero leaks.
+ * - Each slot and question maintains an `IncrementalOrderedView` over its sorted entries with
+ *   coalesced algebraic deltas (`pendingDelta`: +1 upsert / -1 remove). Settling a single-row
+ *   update or small batch patches the sorted view in O(log N) comparisons (or O(|Δ| log |Δ| + N)
+ *   two-pointer merge without re-comparing unchanged rows). Large bulk deltas invalidate into the
+ *   fast bulk-sort path in O(1) without allocating delta maps or secondary lookup maps, ensuring
+ *   zero regression cliff on bulk loads or reconnects.
  */
 
 export type SessionListRow = { sessionId: string; [key: string]: unknown };
@@ -94,12 +106,478 @@ function normalizeRow(value: SessionListRow): SessionListRow | null {
   return id ? (typeof value.sessionId === "string" ? value : { ...value, sessionId: id }) : null;
 }
 
+type OrderedEntry = {
+  key: string;
+  row: SessionListRow;
+  activity: number;
+  origin: string;
+  id: string;
+  /** Monotonic membership insertion order so equal (activity, origin, id) ties match stable Map iteration. */
+  seq: number;
+};
+
+function compareOrderFields(
+  aActivity: number,
+  aOrigin: string,
+  aId: string,
+  bActivity: number,
+  bOrigin: string,
+  bId: string,
+): number {
+  return (
+    bActivity - aActivity ||
+    (aOrigin === bOrigin ? 0 : aOrigin.localeCompare(bOrigin)) ||
+    (aId === bId ? 0 : aId.localeCompare(bId))
+  );
+}
+
+function compareEntries(a: OrderedEntry, b: OrderedEntry): number {
+  return compareOrderFields(a.activity, a.origin, a.id, b.activity, b.origin, b.id) || a.seq - b.seq;
+}
+
+function compareEntriesLoose(a: OrderedEntry, b: OrderedEntry): number {
+  return compareOrderFields(a.activity, a.origin, a.id, b.activity, b.origin, b.id);
+}
+
+function lowerBound(entries: readonly OrderedEntry[], target: OrderedEntry, low = 0, high = entries.length): number {
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (compareEntries(entries[mid]!, target) < 0) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+function findEntryIndex(entries: readonly OrderedEntry[], target: OrderedEntry): number {
+  const index = lowerBound(entries, target);
+  if (index < entries.length && entries[index]!.key === target.key) return index;
+  // Defensive fallback in case locale collation shifts; never triggers on normal total-order inputs.
+  for (let i = 0; i < entries.length; i += 1) {
+    if (entries[i]!.key === target.key) return i;
+  }
+  return -1;
+}
+
+function makeEntry(key: string, row: SessionListRow, seq: number): OrderedEntry {
+  const order = sessionListOrder(row);
+  return { key, row, activity: order[0], origin: order[1], id: order[2], seq };
+}
+
+interface RowRegistry {
+  readonly rows: Map<string, SessionListRow>;
+  attach(key: string, view: IncrementalOrderedView): void;
+  detach(key: string, view: IncrementalOrderedView): void;
+  notifyOthersUpdated(key: string, source: IncrementalOrderedView, touched?: Set<string>): void;
+}
+
+/** Incrementally maintained ordered projection of a single slot or question. */
+class IncrementalOrderedView {
+  readonly owner: SidList;
+  readonly kind: "slot" | "question";
+  name: string;
+  private memberSeq = new Map<string, number>();
+  private nextSeq = 0;
+  private entries: OrderedEntry[] = [];
+  /** Mutable row mirror built lazily on the first incremental settle (never allocated during bulk rebuilds). */
+  private rows: SessionListRow[] | undefined;
+  /** Key -> materialized entry, built lazily on the first incremental settle (never allocated during bulk rebuilds). */
+  private byKey: Map<string, OrderedEntry> | undefined;
+  /** Coalesced algebraic delta since the last `settle()` (+1 upsert / -1 remove). */
+  private pendingDelta = new Map<string, "upsert" | "remove">();
+  private materialized = false;
+  private hasNonFinite = false;
+  private frozen: readonly SessionListRow[] = EMPTY_ROWS;
+
+  constructor(owner: SidList, kind: "slot" | "question", name: string) {
+    this.owner = owner;
+    this.kind = kind;
+    this.name = name;
+  }
+
+  get size(): number {
+    return this.memberSeq.size;
+  }
+
+  has(key: string): boolean {
+    return this.memberSeq.has(key);
+  }
+
+  keys(): IterableIterator<string> {
+    return this.memberSeq.keys();
+  }
+
+  /** Threshold above which a delta batch switches to direct bulk rebuild to avoid any O(N) delta-map overhead. */
+  private bulkThreshold(): number {
+    return Math.max(32, this.entries.length >>> 3);
+  }
+
+  /** Drops incremental caches so the next `settle()` runs one direct bulk rebuild (O(1)). */
+  invalidateForBulk(): void {
+    if (!this.materialized) return;
+    this.materialized = false;
+    this.pendingDelta.clear();
+    this.byKey = undefined;
+    this.rows = undefined;
+  }
+
+  /** Pre-checks whether an incoming batch exceeds the incremental delta budget and invalidates early. */
+  prepareBatch(changeCount: number): void {
+    if (this.materialized && (this.hasNonFinite || this.pendingDelta.size + changeCount > this.bulkThreshold())) {
+      this.invalidateForBulk();
+    }
+  }
+
+  /** Adds `key` if absent (assigning a monotonic insertion seq) and records a +1 delta. Returns true if newly added. */
+  addOrUpdate(key: string): boolean {
+    const added = !this.memberSeq.has(key);
+    if (added) this.memberSeq.set(key, ++this.nextSeq);
+    if (this.materialized) {
+      this.pendingDelta.set(key, "upsert");
+      if (this.pendingDelta.size > this.bulkThreshold()) this.invalidateForBulk();
+    }
+    return added;
+  }
+
+  /** Records that an existing member's row payload changed in the shared `rows` table. */
+  markUpdated(key: string): void {
+    if (this.materialized && this.memberSeq.has(key)) {
+      this.pendingDelta.set(key, "upsert");
+      if (this.pendingDelta.size > this.bulkThreshold()) this.invalidateForBulk();
+    }
+  }
+
+  /** Removes `key` if present and records a -1 delta (cancelling +1 if not yet materialized). Returns true if removed. */
+  remove(key: string): boolean {
+    if (!this.memberSeq.delete(key)) return false;
+    if (this.materialized) {
+      if (this.byKey) {
+        if (this.byKey.has(key)) this.pendingDelta.set(key, "remove");
+        else this.pendingDelta.delete(key);
+      } else {
+        this.pendingDelta.set(key, "remove");
+      }
+      if (this.pendingDelta.size > this.bulkThreshold()) this.invalidateForBulk();
+    }
+    return true;
+  }
+
+  /** Replaces all members with `keys` in iteration order (used by `applyPage`). */
+  replaceAll(keys: Iterable<string>): void {
+    this.memberSeq.clear();
+    this.nextSeq = 0;
+    for (const key of keys) {
+      if (!this.memberSeq.has(key)) this.memberSeq.set(key, ++this.nextSeq);
+    }
+    this.entries = [];
+    this.rows = undefined;
+    this.byKey = undefined;
+    this.pendingDelta.clear();
+    this.materialized = false;
+    this.hasNonFinite = false;
+  }
+
+  clear(): void {
+    this.memberSeq.clear();
+    this.nextSeq = 0;
+    this.entries = [];
+    this.rows = undefined;
+    this.byKey = undefined;
+    this.pendingDelta.clear();
+    this.materialized = false;
+    this.hasNonFinite = false;
+    this.frozen = EMPTY_ROWS;
+  }
+
+  /** Lazily initializes incremental lookup structures on the first incremental settle after a bulk build. */
+  private ensureIncrementalState(): { byKey: Map<string, OrderedEntry>; rows: SessionListRow[] } {
+    if (!this.byKey) {
+      const byKey = new Map<string, OrderedEntry>();
+      const entries = this.entries;
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]!;
+        byKey.set(entry.key, entry);
+      }
+      this.byKey = byKey;
+    }
+    if (!this.rows) {
+      const entries = this.entries;
+      const rows = new Array<SessionListRow>(entries.length);
+      for (let i = 0; i < entries.length; i += 1) rows[i] = entries[i]!.row;
+      this.rows = rows;
+    }
+    return { byKey: this.byKey, rows: this.rows };
+  }
+
+  /** Materializes the coalesced delta into a frozen newest-first snapshot. */
+  settle(storeRows: ReadonlyMap<string, SessionListRow>): readonly SessionListRow[] {
+    if (this.memberSeq.size === 0) {
+      if (this.entries.length > 0 || !this.materialized) {
+        this.entries = [];
+        this.rows = undefined;
+        this.byKey = undefined;
+        this.pendingDelta.clear();
+        this.hasNonFinite = false;
+        this.materialized = true;
+        this.frozen = EMPTY_ROWS;
+      } else {
+        this.pendingDelta.clear();
+      }
+      return this.frozen;
+    }
+
+    if (!this.materialized) return this.bulkRebuild(storeRows);
+    const deltaSize = this.pendingDelta.size;
+    if (deltaSize === 0) return this.frozen;
+
+    if (this.hasNonFinite || deltaSize > this.bulkThreshold()) {
+      return this.bulkRebuild(storeRows);
+    }
+
+    if (deltaSize === 1) {
+      const first = this.pendingDelta.entries().next().value as [string, "upsert" | "remove"];
+      this.pendingDelta.clear();
+      return this.applySingleDelta(first[0], first[1], storeRows);
+    }
+
+    return this.applySmallBatchDelta(storeRows);
+  }
+
+  private applySingleDelta(
+    key: string,
+    op: "upsert" | "remove",
+    storeRows: ReadonlyMap<string, SessionListRow>,
+  ): readonly SessionListRow[] {
+    const { byKey, rows } = this.ensureIncrementalState();
+    const oldEntry = byKey.get(key);
+    const seq = this.memberSeq.get(key);
+    const row = op === "upsert" && seq !== undefined ? storeRows.get(key) : undefined;
+
+    // Retraction (-1) only.
+    if (row === undefined || seq === undefined) {
+      if (!oldEntry) return this.frozen;
+      const oldIdx = findEntryIndex(this.entries, oldEntry);
+      if (oldIdx < 0) return this.bulkRebuild(storeRows);
+      const last = this.entries.length - 1;
+      if (oldIdx < last) {
+        this.entries.copyWithin(oldIdx, oldIdx + 1);
+        rows.copyWithin(oldIdx, oldIdx + 1);
+      }
+      this.entries.pop();
+      rows.pop();
+      byKey.delete(key);
+      this.frozen = rows.length === 0 ? EMPTY_ROWS : Object.freeze(rows.slice());
+      return this.frozen;
+    }
+
+    const nextEntry = makeEntry(key, row, seq);
+    if (!Number.isFinite(nextEntry.activity)) {
+      this.hasNonFinite = true;
+      return this.bulkRebuild(storeRows);
+    }
+
+    // Pure insertion (+1).
+    if (!oldEntry) {
+      const insertIdx = lowerBound(this.entries, nextEntry);
+      const prevLen = this.entries.length;
+      this.entries.push(nextEntry);
+      rows.push(row);
+      if (insertIdx < prevLen) {
+        this.entries.copyWithin(insertIdx + 1, insertIdx, prevLen);
+        rows.copyWithin(insertIdx + 1, insertIdx, prevLen);
+        this.entries[insertIdx] = nextEntry;
+        rows[insertIdx] = row;
+      }
+      byKey.set(key, nextEntry);
+      this.frozen = Object.freeze(rows.slice());
+      return this.frozen;
+    }
+
+    // Replacement (-1 old, +1 new).
+    const oldIdx = findEntryIndex(this.entries, oldEntry);
+    if (oldIdx < 0) return this.bulkRebuild(storeRows);
+    const cmp = compareEntries(nextEntry, oldEntry);
+    if (cmp === 0) {
+      // Same exact order key (e.g. status, title, unread, or doing update): O(1) slot patch.
+      this.entries[oldIdx] = nextEntry;
+      rows[oldIdx] = row;
+    } else if (cmp < 0) {
+      // Moved toward index 0 (newer activity).
+      const targetIdx =
+        oldIdx === 0 || compareEntries(this.entries[oldIdx - 1]!, nextEntry) < 0
+          ? oldIdx
+          : lowerBound(this.entries, nextEntry, 0, oldIdx);
+      if (targetIdx < oldIdx) {
+        this.entries.copyWithin(targetIdx + 1, targetIdx, oldIdx);
+        rows.copyWithin(targetIdx + 1, targetIdx, oldIdx);
+      }
+      this.entries[targetIdx] = nextEntry;
+      rows[targetIdx] = row;
+    } else {
+      // Moved toward the tail (older activity).
+      const len = this.entries.length;
+      const targetIdx =
+        oldIdx + 1 === len || compareEntries(nextEntry, this.entries[oldIdx + 1]!) < 0
+          ? oldIdx
+          : lowerBound(this.entries, nextEntry, oldIdx + 1, len) - 1;
+      if (targetIdx > oldIdx) {
+        this.entries.copyWithin(oldIdx, oldIdx + 1, targetIdx + 1);
+        rows.copyWithin(oldIdx, oldIdx + 1, targetIdx + 1);
+      }
+      this.entries[targetIdx] = nextEntry;
+      rows[targetIdx] = row;
+    }
+    byKey.set(key, nextEntry);
+    this.frozen = Object.freeze(rows.slice());
+    return this.frozen;
+  }
+
+  private applySmallBatchDelta(storeRows: ReadonlyMap<string, SessionListRow>): readonly SessionListRow[] {
+    const { byKey, rows } = this.ensureIncrementalState();
+    const retracted = new Set<string>();
+    const inserted: OrderedEntry[] = [];
+    let allRankPreserving = true;
+    let sawNonFinite = false;
+    let removedExisting = 0;
+
+    for (const [key, op] of this.pendingDelta) {
+      retracted.add(key);
+      const oldEntry = byKey.get(key);
+      if (oldEntry) removedExisting += 1;
+      if (op === "remove") {
+        allRankPreserving = false;
+        continue;
+      }
+      const seq = this.memberSeq.get(key);
+      const row = seq !== undefined ? storeRows.get(key) : undefined;
+      if (row === undefined || seq === undefined) {
+        allRankPreserving = false;
+        continue;
+      }
+      const nextEntry = makeEntry(key, row, seq);
+      if (!Number.isFinite(nextEntry.activity)) sawNonFinite = true;
+      if (!oldEntry || compareEntries(nextEntry, oldEntry) !== 0) {
+        allRankPreserving = false;
+      }
+      inserted.push(nextEntry);
+    }
+    this.pendingDelta.clear();
+
+    if (sawNonFinite) {
+      this.hasNonFinite = true;
+      return this.bulkRebuild(storeRows);
+    }
+
+    // All deltas are rank-preserving value updates on existing keys: patch in place with O(|Δ| log N) lookups.
+    if (allRankPreserving) {
+      for (const nextEntry of inserted) {
+        const oldEntry = byKey.get(nextEntry.key)!;
+        const oldIdx = findEntryIndex(this.entries, oldEntry);
+        if (oldIdx < 0) return this.bulkRebuild(storeRows);
+        this.entries[oldIdx] = nextEntry;
+        rows[oldIdx] = nextEntry.row;
+        byKey.set(nextEntry.key, nextEntry);
+      }
+      this.frozen = Object.freeze(rows.slice());
+      return this.frozen;
+    }
+
+    // DBSP two-pointer merge: sort only the |Δ| inserted entries (O(|Δ| log |Δ|)), then merge with the
+    // already-sorted unchanged entries (O(N)) without re-comparing any pair of unchanged rows.
+    for (const key of retracted) byKey.delete(key);
+    inserted.sort(compareEntries);
+    for (const entry of inserted) byKey.set(entry.key, entry);
+
+    const oldEntries = this.entries;
+    const oldLen = oldEntries.length;
+    const insLen = inserted.length;
+    const finalLen = oldLen - removedExisting + insLen;
+    const nextEntries = new Array<OrderedEntry>(finalLen);
+    const nextRows = new Array<SessionListRow>(finalLen);
+    let i = 0;
+    let j = 0;
+    let w = 0;
+    while (i < oldLen && j < insLen) {
+      const oldEntry = oldEntries[i]!;
+      if (retracted.has(oldEntry.key)) {
+        i += 1;
+        continue;
+      }
+      const insEntry = inserted[j]!;
+      if (compareEntries(oldEntry, insEntry) <= 0) {
+        nextEntries[w] = oldEntry;
+        nextRows[w] = oldEntry.row;
+        w += 1;
+        i += 1;
+      } else {
+        nextEntries[w] = insEntry;
+        nextRows[w] = insEntry.row;
+        w += 1;
+        j += 1;
+      }
+    }
+    while (i < oldLen) {
+      const oldEntry = oldEntries[i]!;
+      if (!retracted.has(oldEntry.key)) {
+        nextEntries[w] = oldEntry;
+        nextRows[w] = oldEntry.row;
+        w += 1;
+      }
+      i += 1;
+    }
+    while (j < insLen) {
+      const insEntry = inserted[j]!;
+      nextEntries[w] = insEntry;
+      nextRows[w] = insEntry.row;
+      w += 1;
+      j += 1;
+    }
+    if (w !== finalLen) {
+      nextEntries.length = w;
+      nextRows.length = w;
+    }
+
+    this.entries = nextEntries;
+    this.rows = nextRows;
+    this.frozen = w === 0 ? EMPTY_ROWS : Object.freeze(nextRows.slice());
+    return this.frozen;
+  }
+
+  private bulkRebuild(storeRows: ReadonlyMap<string, SessionListRow>): readonly SessionListRow[] {
+    const entries = new Array<OrderedEntry>(this.memberSeq.size);
+    let count = 0;
+    let sawNonFinite = false;
+    for (const [key, seq] of this.memberSeq) {
+      const row = storeRows.get(key);
+      if (!row) continue;
+      const entry = makeEntry(key, row, seq);
+      if (!Number.isFinite(entry.activity)) sawNonFinite = true;
+      entries[count] = entry;
+      count += 1;
+    }
+    if (count !== entries.length) entries.length = count;
+    entries.sort(sawNonFinite ? compareEntriesLoose : compareEntries);
+    const frozenRows = new Array<SessionListRow>(count);
+    for (let i = 0; i < count; i += 1) {
+      frozenRows[i] = entries[i]!.row;
+    }
+    this.entries = entries;
+    this.rows = undefined;
+    this.byKey = undefined;
+    this.pendingDelta.clear();
+    this.hasNonFinite = sawNonFinite;
+    this.materialized = true;
+    this.frozen = count === 0 ? EMPTY_ROWS : Object.freeze(frozenRows);
+    return this.frozen;
+  }
+}
+
 class SidList {
   readonly sid: string;
-  private slots = new Map<string, Map<string, undefined>>();
+  private slots = new Map<string, IncrementalOrderedView>();
   private slotComplete = new Map<string, boolean>();
   private questions = new Map<string, SessionListQuestion>();
   private questionOrder = new Map<string, number>();
+  private questionViews = new Map<string, IncrementalOrderedView>();
   private origins = new Map<string, SessionListOrigin>();
   private snapshot: SessionListSnapshot;
   private changed = false;
@@ -111,12 +589,10 @@ class SidList {
   private off: string | undefined;
   private error: string | undefined;
   private pendingPages = new Map<string, Extract<SessionListChange, { kind: "page" }>>();
-  private questionRows = new Map<string, Set<string>>();
 
   constructor(
     sid: string,
-    private readonly rows: Map<string, SessionListRow>,
-    private readonly holders: Map<string, number>,
+    private readonly registry: RowRegistry,
     private readonly nextQuestionOrder: () => number,
   ) {
     this.sid = sid;
@@ -135,13 +611,27 @@ class SidList {
     return this.snapshot;
   }
 
+  markViewDirty(view: IncrementalOrderedView): void {
+    this.changed = true;
+    if (view.kind === "slot") this.dirtySlots.add(view.name);
+    else this.dirtyQuestions.add(view.name);
+  }
+
   questionAsked(id: string, kind: string): void {
-    const active = [...this.questions.values()].filter((question) => question.state === "pending").length;
+    let active = 0;
+    for (const question of this.questions.values()) {
+      if (question.state === "pending") active += 1;
+    }
     if (active >= LIST_MAX_QUESTIONS) throw new Error("list.busy");
     if (this.questions.size >= LIST_MAX_QUESTIONS) {
-      const evict = [...this.questionOrder.entries()]
-        .filter(([questionId]) => this.questions.get(questionId)?.state !== "pending")
-        .sort((a, b) => a[1] - b[1])[0]?.[0];
+      let evict: string | undefined;
+      let evictOrder = Number.POSITIVE_INFINITY;
+      for (const [questionId, order] of this.questionOrder) {
+        if (this.questions.get(questionId)?.state !== "pending" && order < evictOrder) {
+          evictOrder = order;
+          evict = questionId;
+        }
+      }
       if (evict) {
         this.releaseQuestionRows(evict);
         this.questions.delete(evict);
@@ -174,6 +664,12 @@ class SidList {
       this.questionOrder.set(to, this.questionOrder.get(from) ?? this.nextQuestionOrder());
       this.questionOrder.delete(from);
       this.questions.set(to, { ...question, id: to });
+      const view = this.questionViews.get(from);
+      if (view) {
+        this.questionViews.delete(from);
+        view.name = to;
+        this.questionViews.set(to, view);
+      }
       this.dirtyQuestions.add(from);
       this.dirtyQuestions.add(to);
     }
@@ -204,17 +700,18 @@ class SidList {
   }
 
   private releaseQuestionRows(id: string): void {
-    const keys = this.questionRows.get(id);
-    if (!keys) return;
-    this.releaseKeys(keys);
-    this.questionRows.delete(id);
+    const view = this.questionViews.get(id);
+    if (!view) return;
+    for (const key of view.keys()) this.registry.detach(key, view);
+    view.clear();
+    this.questionViews.delete(id);
   }
 
-  apply(change: SessionListChange): void {
+  apply(change: SessionListChange, touched?: Set<string>): void {
     if (change.sid && change.sid !== this.sid) return;
     switch (change.kind) {
       case "rows":
-        this.applyRows(change);
+        this.applyRows(change, touched);
         return;
       case "page": {
         if (change.rows.length > LIST_MAX_ROWS) {
@@ -230,7 +727,7 @@ class SidList {
           this.pendingPages.set(change.id, change);
           return;
         }
-        this.applyPage(change);
+        this.applyPage(change, touched);
         return;
       }
       case "origin":
@@ -259,69 +756,87 @@ class SidList {
     }
   }
 
-  private applyRows(change: Extract<SessionListChange, { kind: "rows" }>): void {
+  private applyRows(change: Extract<SessionListChange, { kind: "rows" }>, touched?: Set<string>): void {
     this.dirtySlots.add(change.slot);
-    const slot = this.slots.get(change.slot) ?? new Map<string, undefined>();
-    const removals = change.remove.map(refOf).filter((key) => slot.has(key));
-    const additions = change.upserts
-      .map(normalizeRow)
-      .filter((row): row is SessionListRow => row !== null)
-      .map(keyOf)
-      .filter((key) => !slot.has(key));
-    for (const key of [...removals, ...additions]) this.markKey(key);
-    if (change.slot !== "live" && slot.size - removals.length + additions.length > LIST_MAX_ROWS) {
-      this.error = "list.rows";
-      this.changed = true;
-      return;
-    }
-    for (const key of removals) {
-      slot.delete(key);
-      const count = (this.holders.get(key) ?? 1) - 1;
-      if (count > 0) this.holders.set(key, count);
-      else {
-        this.holders.delete(key);
-        this.rows.delete(key);
+    let slot = this.slots.get(change.slot);
+    const slotExisted = slot !== undefined;
+    if (!slot) slot = new IncrementalOrderedView(this, "slot", change.slot);
+
+    if (change.slot !== "live") {
+      let removalCount = 0;
+      for (const ref of change.remove) {
+        if (slot.has(refOf(ref))) removalCount += 1;
+      }
+      let additionCount = 0;
+      for (const raw of change.upserts) {
+        const row = normalizeRow(raw);
+        if (row && !slot.has(keyOf(row))) additionCount += 1;
+      }
+      if (slot.size - removalCount + additionCount > LIST_MAX_ROWS) {
+        this.error = "list.rows";
+        this.changed = true;
+        return;
       }
     }
+
+    slot.prepareBatch(change.upserts.length + change.remove.length);
+
+    for (const ref of change.remove) {
+      const key = refOf(ref);
+      if (slot.remove(key)) {
+        this.registry.detach(key, slot);
+      }
+    }
+
     for (const raw of change.upserts) {
       const row = normalizeRow(raw);
       if (!row) continue;
       const key = keyOf(row);
-      this.markKey(key);
-      this.rows.set(key, row);
-      if (!slot.has(key)) {
-        slot.set(key, undefined);
-        this.holders.set(key, (this.holders.get(key) ?? 0) + 1);
-      }
+      this.registry.rows.set(key, row);
+      const added = slot.addOrUpdate(key);
+      if (added) this.registry.attach(key, slot);
+      // Route Δkey directly to all other slots/questions/sids holding this key via reverse index.
+      this.registry.notifyOthersUpdated(key, slot, touched);
     }
-    this.slots.set(change.slot, slot);
+
+    if (!slotExisted) this.slots.set(change.slot, slot);
     this.slotComplete.set(change.slot, change.complete);
     this.ready = true;
     this.changed = true;
   }
 
-  private applyPage(change: Extract<SessionListChange, { kind: "page" }>): void {
+  private applyPage(change: Extract<SessionListChange, { kind: "page" }>, touched?: Set<string>): void {
     const question = this.questions.get(change.id);
     if (!question) return;
-    const rows = Object.freeze(
-      change.rows.flatMap((row) => {
-        const normalized = normalizeRow(row);
-        return normalized ? [normalized] : [];
-      }),
-    );
-    const previous = this.questionRows.get(change.id);
-    this.dirtyQuestions.add(change.id);
-    if (previous) for (const key of previous) this.markKey(key);
-    if (previous) this.releaseKeys(previous);
-    const keys = new Set<string>();
+    const normalizedRows: SessionListRow[] = [];
+    for (const raw of change.rows) {
+      const normalized = normalizeRow(raw);
+      if (normalized) normalizedRows.push(normalized);
+    }
+    const rows = Object.freeze(normalizedRows);
+
+    const existing = this.questionViews.get(change.id);
+    if (existing) {
+      for (const key of existing.keys()) this.registry.detach(key, existing);
+    }
+    const view = existing ?? new IncrementalOrderedView(this, "question", change.id);
+    const nextKeys: string[] = [];
+    const seen = new Set<string>();
     for (const row of rows) {
       const key = keyOf(row);
-      this.markKey(key);
-      this.rows.set(key, row);
-      keys.add(key);
-      this.holders.set(key, (this.holders.get(key) ?? 0) + 1);
+      this.registry.rows.set(key, row);
+      if (!seen.has(key)) {
+        seen.add(key);
+        nextKeys.push(key);
+      }
     }
-    this.questionRows.set(change.id, keys);
+    view.replaceAll(nextKeys);
+    for (const key of nextKeys) {
+      this.registry.attach(key, view);
+      this.registry.notifyOthersUpdated(key, view, touched);
+    }
+    this.questionViews.set(change.id, view);
+    this.dirtyQuestions.add(change.id);
     this.questions.set(change.id, {
       id: change.id,
       kind: question.kind,
@@ -346,38 +861,25 @@ class SidList {
   }
 
   close(): void {
-    for (const slot of this.slots.values())
-      for (const key of slot.keys()) {
-        const count = (this.holders.get(key) ?? 1) - 1;
-        if (count > 0) this.holders.set(key, count);
-        else {
-          this.holders.delete(key);
-          this.rows.delete(key);
-        }
-      }
+    for (const view of this.slots.values()) {
+      for (const key of view.keys()) this.registry.detach(key, view);
+      view.clear();
+    }
     this.slots.clear();
     this.slotComplete.clear();
-    for (const keys of this.questionRows.values()) this.releaseKeys(keys);
+    for (const view of this.questionViews.values()) {
+      for (const key of view.keys()) this.registry.detach(key, view);
+      view.clear();
+    }
     this.questions.clear();
     this.questionOrder.clear();
-    this.questionRows.clear();
+    this.questionViews.clear();
     this.origins.clear();
     this.pendingPages.clear();
     this.error = undefined;
     this.dirtyAll = true;
     this.snapshot = this.build();
     this.changed = false;
-  }
-
-  /// Compute each row's order once for this projection, retaining the original row objects.
-  private projectRows(keys: Iterable<string>): readonly SessionListRow[] {
-    const entries: { row: SessionListRow; order: ReturnType<typeof sessionListOrder> }[] = [];
-    for (const key of keys) {
-      const row = this.rows.get(key);
-      if (row) entries.push({ row, order: sessionListOrder(row) });
-    }
-    entries.sort((a, b) => compareOrder(a.order, b.order));
-    return Object.freeze(entries.map(({ row }) => row));
   }
 
   private build(): SessionListSnapshot {
@@ -388,13 +890,13 @@ class SidList {
     if (slots && slotComplete) {
       const slotNames = this.dirtyAll ? this.slots.keys() : this.dirtySlots;
       for (const name of slotNames) {
-        const keys = this.slots.get(name);
-        if (!keys) {
+        const view = this.slots.get(name);
+        if (!view) {
           slots.delete(name);
           slotComplete.delete(name);
           continue;
         }
-        slots.set(name, this.projectRows(keys.keys()));
+        slots.set(name, view.settle(this.registry.rows));
         slotComplete.set(name, this.slotComplete.get(name) ?? false);
       }
     }
@@ -408,9 +910,10 @@ class SidList {
           questions.delete(id);
           continue;
         }
+        const view = this.questionViews.get(id);
         questions.set(id, {
           ...question,
-          rows: this.projectRows(this.questionRows.get(id) ?? []),
+          rows: view ? view.settle(this.registry.rows) : EMPTY_ROWS,
         });
       }
     }
@@ -430,42 +933,6 @@ class SidList {
       ...(this.error ? { error: this.error } : {}),
     };
   }
-
-  holds(key: string): boolean {
-    return (
-      [...this.slots.values()].some((slot) => slot.has(key)) ||
-      [...this.questionRows.values()].some((rows) => rows.has(key))
-    );
-  }
-
-  refresh(keys?: readonly string[]): void {
-    this.changed = true;
-    if (!keys) {
-      this.dirtyAll = true;
-      return;
-    }
-    for (const key of keys) this.markKey(key);
-  }
-
-  private markKey(key: string): void {
-    for (const [name, slot] of this.slots) if (slot.has(key)) this.dirtySlots.add(name);
-    for (const [id, rows] of this.questionRows) if (rows.has(key)) this.dirtyQuestions.add(id);
-  }
-
-  private releaseKeys(keys: ReadonlySet<string>): void {
-    for (const key of keys) {
-      const count = (this.holders.get(key) ?? 1) - 1;
-      if (count > 0) this.holders.set(key, count);
-      else {
-        this.holders.delete(key);
-        this.rows.delete(key);
-      }
-    }
-  }
-}
-
-function compareOrder(a: [number, string, string], b: [number, string, string]): number {
-  return b[0] - a[0] || a[1].localeCompare(b[1]) || a[2].localeCompare(b[2]);
 }
 
 type Listener = (snapshot: SessionListSnapshot) => void;
@@ -474,11 +941,64 @@ export class SessionListStore {
   private sids = new Map<string, SidList>();
   private listeners = new Map<string, Set<Listener>>();
   private rows = new Map<string, SessionListRow>();
-  private holders = new Map<string, number>();
+  /** DBSP reverse-membership index: row key -> single view (inline) or Set of views holding it. */
+  private rowViews = new Map<string, IncrementalOrderedView | Set<IncrementalOrderedView>>();
   private questionOrder = 0;
 
+  private readonly registry: RowRegistry = {
+    rows: this.rows,
+    attach: (key, view) => {
+      const existing = this.rowViews.get(key);
+      if (!existing) {
+        this.rowViews.set(key, view);
+        return;
+      }
+      if (existing === view) return;
+      if (existing instanceof Set) {
+        existing.add(view);
+      } else {
+        this.rowViews.set(key, new Set([existing, view]));
+      }
+    },
+    detach: (key, view) => {
+      const existing = this.rowViews.get(key);
+      if (!existing) return;
+      if (existing === view) {
+        this.rowViews.delete(key);
+        this.rows.delete(key);
+        return;
+      }
+      if (existing instanceof Set) {
+        existing.delete(view);
+        if (existing.size === 0) {
+          this.rowViews.delete(key);
+          this.rows.delete(key);
+        } else if (existing.size === 1) {
+          const only = existing.values().next().value as IncrementalOrderedView;
+          this.rowViews.set(key, only);
+        }
+      }
+    },
+    notifyOthersUpdated: (key, source, touched) => {
+      const existing = this.rowViews.get(key);
+      if (!existing || existing === source) return;
+      if (existing instanceof Set) {
+        for (const view of existing) {
+          if (view === source) continue;
+          view.markUpdated(key);
+          view.owner.markViewDirty(view);
+          touched?.add(view.owner.sid);
+        }
+      } else {
+        existing.markUpdated(key);
+        existing.owner.markViewDirty(existing);
+        touched?.add(existing.owner.sid);
+      }
+    },
+  };
+
   open(sid: string): void {
-    if (!this.sids.has(sid)) this.sids.set(sid, new SidList(sid, this.rows, this.holders, () => ++this.questionOrder));
+    if (!this.sids.has(sid)) this.sids.set(sid, new SidList(sid, this.registry, () => ++this.questionOrder));
   }
 
   close(sid: string): void {
@@ -515,32 +1035,8 @@ export class SessionListStore {
     if (change.sid) {
       const list = this.sids.get(change.sid);
       if (!list) return [];
-      list.apply(change);
       const touched = new Set([change.sid]);
-      if (change.kind === "rows") {
-        const keys = [
-          ...change.upserts
-            .map((row) => normalizeRow(row))
-            .filter((row): row is SessionListRow => row !== null)
-            .map(keyOf),
-          ...change.remove.map(refOf),
-        ];
-        for (const [sid, other] of this.sids) {
-          if (sid !== change.sid && keys.some((key) => other.holds(key))) {
-            other.refresh(keys);
-            touched.add(sid);
-          }
-        }
-      }
-      if (change.kind === "page") {
-        const keys = change.rows.map((row) => keyOf(row));
-        for (const [sid, other] of this.sids) {
-          if (sid !== change.sid && keys.some((key) => other.holds(key))) {
-            other.refresh(keys);
-            touched.add(sid);
-          }
-        }
-      }
+      list.apply(change, touched);
       return [...touched];
     }
     const touched: string[] = [];

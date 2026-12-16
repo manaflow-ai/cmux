@@ -2133,7 +2133,7 @@ class SpreadFirstAdmission(unittest.TestCase):
         self.assertEqual(pool.runner_member("cmux7s-glaeda"), "cmux7s")
         self.assertEqual(pool.runner_member("cmux7s-glaeda-2"), "cmux7s")
         self.assertEqual(pool.runner_member("mini-a-glaeda-12"), "mini-a")
-        for name in ("", "cmux15", "glaeda", "-glaeda", "cmux7s-glaeda-x"):
+        for name in ("", "blacksmith-6vcpu-macos-26", "glaeda", "-glaeda", "cmux7s-glaeda-x"):
             self.assertEqual(pool.runner_member(name), "", name)
 
     def test_spreads_to_an_empty_mini(self):
@@ -2229,8 +2229,8 @@ class SpreadFirstAdmission(unittest.TestCase):
         self.assertEqual(spread(runners)[0], "glaeda-runner-mini-b-glaeda")
         self.assertEqual(spread(runners[:1]), ("", False))
         # A runner named outside glaeda's scheme has no known mini.
-        stray = {"name": "cmux15", "status": "online", "busy": False,
-                 "labels": [{"name": ROOT_MINI}, {"name": "glaeda-runner-cmux15"}]}
+        stray = {"name": "blacksmith-6vcpu-macos-26", "status": "online", "busy": False,
+                 "labels": [{"name": ROOT_MINI}, {"name": "glaeda-runner-blacksmith-6vcpu-macos-26"}]}
         self.assertEqual(spread([stray]), ("", False))
 
 

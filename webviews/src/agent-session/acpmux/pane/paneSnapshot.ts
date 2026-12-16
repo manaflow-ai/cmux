@@ -321,7 +321,7 @@ export type PaneSnapshotArgs = {
   showCheckpoint: React.RefObject<() => void>;
   setContinuing: React.Dispatch<React.SetStateAction<boolean>>;
   transcriptInView: React.RefObject<(() => readonly string[] | null) | undefined>;
-  revealRef: React.RefObject<(value: string) => undefined>;
+  revealRef: React.RefObject<(value: string, chat?: string) => undefined>;
   startFolderRef: React.RefObject<string | undefined>;
   peerTrustStarted: React.RefObject<(() => void) | undefined>;
   trustRefused: React.RefObject<((error: unknown, again?: () => void, declined?: () => void) => boolean) | undefined>;
@@ -1347,7 +1347,7 @@ export function paneSnapshotEffect({
       if (subagentReveal !== undefined) {
         const agent = revealedSubagent(subagentReveal);
         if (agent !== undefined && typeof host.subagentTone === "number") pinAgentTone(agent, host.subagentTone);
-        revealRef.current(subagentReveal);
+        revealRef.current(subagentReveal, host.sessionId || undefined);
       }
       acpmuxPerf.markAgent("handshakeReady");
       acpmuxPerf.markLaunch("handshakeReady");

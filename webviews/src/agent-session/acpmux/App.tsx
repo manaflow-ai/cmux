@@ -350,7 +350,6 @@ import { transcriptBackground, type TranscriptBackground } from "./summary/sessi
 import { openSourceFile } from "./session-info/sourcesSectionModel";
 import { openSessionInfoUrl } from "./session-info/sessionInfoLinks";
 import { useSessionInfo } from "./session-info/useSessionInfo";
-import { HybridChip } from "./hybrid/HybridMounts";
 import { useSessionInfoCloud } from "./hybrid/useSessionInfoCloud";
 import {
   type BackgroundCommand,
@@ -760,7 +759,7 @@ import { answerBlock, restartOwner, restartReaches } from "./subagents/restart";
 import { bridgedWatch } from "./watchBannerModel";
 import { type SubagentRows, runningGroups, subagentsIn } from "./subagents/subagentRows";
 import { foldOwnLog, subagentPaneView, useOwnLog, needsOwnLog, type OwnLogRecord } from "./subagents/subagentOwnLog";
-import { keptPaneSubagent } from "./subagents/subagentPaneKeep";
+import { keptPaneSubagent, paneSubagentShowsUnder } from "./subagents/subagentPaneKeep";
 import { lastReply as lastSubagentReply, SubagentReplyContext } from "./subagents/wholeReport";
 import { knownMark } from "../shared/AgentMark";
 import { useSenderIconLook } from "./subagents/senderIconLook";
@@ -863,7 +862,6 @@ import { callNative } from "./callNative";
 import { nativeUnsentPrompts } from "./unsentPrompts";
 import { OfflineSends, lostToLink, untilLinked, withOfflineSends, type OfflineSend } from "./offlineSends";
 import { evacuateActions } from "./place/usePlace";
-import { ComputerStatusLine, PlaceChip } from "./place/PlaceMounts";
 import { awaitsProjectPreview, takeProjectPreview } from "./newtab/newProject";
 import {
   chatSnapshotAnswered,
@@ -1994,7 +1992,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // l10n-allow: a bug message for a caller, never shown
     throw new Error("not ready");
   });
-  const reveal = (value: string) => {
+  /// `chat`: the chat the host opened this pane for, when the reveal came with it (the handshake's,
+  /// an adoption's). A subagent reveal shows only under that chat (subagents/subagentPaneKeep.ts).
+  const reveal = (value: string, chat?: string) => {
     // Another pane's Needs you asked about one of this chat's asks (needsYou/askReveal.ts): this pane
     // scrolls to the asking turn and starts the side chat once it shows that chat. A refusal shows as the composer's does.
     const asked = revealedAsk(value);
@@ -2038,6 +2038,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     subagentPane.current = true;
     setOwnSubagentPane(true);
     setRequestedSubagent(agent);
+    if (chat) paneSubagentHome.current = chat;
   };
   const revealRef = useRef(reveal);
   revealRef.current = reveal;
@@ -2262,7 +2263,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (harness: string, login: string) => {
       healthStale.current = true;
       followLogin(harness);
-      return callNative("tab.open", loginTerminal(login, cwdRef.current)).then(() => true, () => false);
+      return callNative("tab.open", loginTerminal(login, cwdRef.current)).then(
+        () => true,
+        () => false,
+      );
     },
     [followLogin],
   );
@@ -3685,7 +3689,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // refused or timed-out attach: the chat goes away and comes back). It shows again in the render
     // that shows its chat (below) and waits on it meanwhile; only another chat shows that chat.
     const keptSubagent = ownSubagentPane
-      ? keptPaneSubagent(subagentView ?? requestedSubagent, paneSubagentHome.current, shownSessionId)
+      ? keptPaneSubagent(
+          subagentView ?? requestedSubagent,
+          paneSubagentHome.current,
+          shownSessionId,
+          subagentView === undefined,
+        )
       : requestedSubagent;
     if (keptSubagent !== requestedSubagent) setRequestedSubagent(keptSubagent);
     const kept = shownSessionId === undefined ? undefined : chatFolds.get(shownSessionId);
@@ -3739,7 +3748,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }
   // After the reset above: a pane opened on a subagent shows it in the render that first shows its
   // chat, not an effect later, so no frame draws the chat's rows first.
-  if (requestedSubagent && shownSessionId && subagentChat === shownSessionId) {
+  // A pane opened on a subagent shows it only under the chat it was opened for, never under a chat the
+  // page showed before switching to it.
+  if (
+    requestedSubagent &&
+    shownSessionId &&
+    subagentChat === shownSessionId &&
+    (!ownSubagentPane || paneSubagentShowsUnder(paneSubagentHome.current, shownSessionId))
+  ) {
     setSubagentView(requestedSubagent);
     setRequestedSubagent(undefined);
     if (ownSubagentPane) paneSubagentHome.current = shownSessionId;
@@ -8637,7 +8653,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // for (newtab/adoption.ts `adoptionPlan`): with the tail from its adopt event, the switch below
     // draws it in this turn.
     const plan = adoptionPlan(adoption);
-    if (plan.revealsFirst && revealTurn) revealRef.current(revealTurn);
+    if (plan.revealsFirst && revealTurn) revealRef.current(revealTurn, sessionId);
     const revealAfter = plan.revealsFirst ? undefined : revealTurn;
     // Where the reader left this chat, before rows draw, as a tab opened on it reads it: from the
     // adopt event when the host supplied it (no round trip on the click path), else asked.
@@ -8699,7 +8715,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     ).then((anchor) => {
       if (directClient.current?.selectedSession === pending.sessionId) setScrollAnchor(anchor);
     });
-    if (pending.revealTurn) revealRef.current(pending.revealTurn);
+    if (pending.revealTurn) revealRef.current(pending.revealTurn, pending.sessionId);
   };
   const adoptSession = useCallback(
     (adoption: SessionAdoption) => {
@@ -12550,23 +12566,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setTakenOverAt(Date.now());
     composerHandle.current?.focus();
   };
-  // A started chat's Local, Cloud, Auto chips beside the picker (not in the floating chat), memoized per chat: inline in drawPaneComposer it was a new `placeControl` every render, so each streamed chunk redrew the composer (composer-typing L1/L3: 190 renders per 500 keys). A move checks what it would strand at click time, via refs.
-  const placeSession = quick ? undefined : snapshot.sessionId;
-  const placeControl = useMemo(() => {
-    // A Cloud v2 chat runs on its machine: no Local, Cloud, Auto chips under its composer.
-    if (!placeSession || cloudV2Placed) return undefined;
-    const claims = () => ({
-      queued: snapshotRef.current?.queue.length ?? 0,
-      hasDraft: (composerHandle.current?.draftText() ?? "").trim() !== "",
-    });
-    return (
-      <>
-        <PlaceChip session={placeSession} say={notices.transient} claims={claims} />
-        <HybridChip session={placeSession} say={notices.transient} claims={claims} />
-        <ComputerStatusLine session={placeSession} say={notices.transient} claims={claims} />
-      </>
-    );
-  }, [placeSession, cloudV2Placed, notices.transient]);
   const composer = drawPaneComposer({
     held,
     cloudLast,
@@ -12606,7 +12605,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     switchFailedByItself: switchFailedByItself !== undefined,
     switchStillTrying,
     composerHandle,
-    placeControl,
     healthStale,
     connectMachine,
     chooseWorkspaceFolder,
@@ -12803,7 +12801,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     offloads,
     offloadReasons,
     moveTargets,
-    moveChatToMachine,
     refreshTabState,
     canMove,
     newTabProjects,

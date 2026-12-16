@@ -25,7 +25,7 @@ RULES = (
         pack="webviews",
         severity="error",
         title="Synchronous layout read or flushSync inside scroll/wheel handler",
-        hint="Defer layout measurements and React flushes into requestAnimationFrame instead of running them synchronously in scroll/wheel listeners.",
+        hint="Never flushSync in a scroll/wheel handler, and never read layout after writing the DOM in one (a forced reflow): do the reads first, or move the writes into requestAnimationFrame. A read with no write before it is not flagged: layout is clean when the scroll event runs (p50 0.015 ms in Chromium), and only a read at the event is exact for an at-bottom test (cmux#84305).",
     ),
     RuleSpec(
         id="per-item-resize-observer",
@@ -66,6 +66,26 @@ HOT_LAYOUT_OR_FLUSH_RE = re.compile(
     r"|\.(?:offsetTop|offsetLeft|offsetWidth|offsetHeight|scrollHeight|scrollWidth|clientHeight|clientWidth)\b"
 )
 RAF_CALL_RE = re.compile(r"\brequestAnimationFrame\s*\(")
+FLUSH_SYNC_RE = re.compile(r"\bflushSync\s*\(")
+# A DOM write that dirties style or layout, so that a later layout read in the same handler forces a reflow.
+DOM_WRITE_RE = re.compile(
+    r"\.style\b\s*[.\[=](?!=)|\.(?:scrollTop|scrollLeft|textContent|innerHTML|innerText|className|hidden)\s*=(?!=)"
+    r"|\.dataset\.[A-Za-z_$][\w$]*\s*=(?!=)|\.classList\.(?:add|remove|toggle|replace)\s*\("
+    r"|\.(?:setAttribute|removeAttribute|toggleAttribute|appendChild|insertBefore|replaceChildren|append|prepend"
+    r"|before|after|remove|scrollTo|scrollBy|scrollIntoView)\s*\("
+)
+
+
+def _hot_hit(sync_body: str):
+    """The match to report in a handler body that runs synchronously: a flushSync, or a layout read after a DOM write."""
+    flush = FLUSH_SYNC_RE.search(sync_body)
+    write = DOM_WRITE_RE.search(sync_body)
+    read = None
+    if write:
+        read = next((m for m in HOT_LAYOUT_OR_FLUSH_RE.finditer(sync_body, write.end())
+                     if not m.group(0).startswith("flushSync")), None)
+    hits = [m for m in (flush, read) if m]
+    return min(hits, key=lambda m: m.start()) if hits else None
 
 RESIZE_OBSERVER_NEW_RE = re.compile(r"\bnew\s+(?:[A-Za-z_$][\w$]*\.)*ResizeObserver\s*\(")
 SHARED_RO_ALLOW_FRAGMENTS = (
@@ -123,7 +143,7 @@ def _scan_scroll_hot(rel: str, raw: str, masked: str) -> list[Finding]:
                 continue
             body = masked[brace_idx : end_idx + 1]
             sync_body = _strip_raf_blocks(body)
-            hit = HOT_LAYOUT_OR_FLUSH_RE.search(sync_body)
+            hit = _hot_hit(sync_body)
             if hit:
                 ln = line_number_at(masked, brace_idx + hit.start())
                 if ln not in seen_lines:
@@ -136,7 +156,7 @@ def _scan_scroll_hot(rel: str, raw: str, masked: str) -> list[Finding]:
                         severity=spec.severity,
                         file=rel,
                         line=ln,
-                        message=f"Synchronous `{tok}` inside scroll/wheel listener without requestAnimationFrame batching",
+                        message=f"`{tok}` inside a scroll/wheel listener" + ("" if tok == "flushSync" else ", after a DOM write: a forced reflow"),
                         hint=spec.hint,
                     ))
 
@@ -150,7 +170,7 @@ def _scan_scroll_hot(rel: str, raw: str, masked: str) -> list[Finding]:
             if "=>" not in prop_body and "function" not in prop_body:
                 continue
             sync_body = _strip_raf_blocks(prop_body)
-            hit = HOT_LAYOUT_OR_FLUSH_RE.search(sync_body)
+            hit = _hot_hit(sync_body)
             if hit:
                 ln = line_number_at(masked, outer_open + hit.start())
                 if ln not in seen_lines:
@@ -163,7 +183,7 @@ def _scan_scroll_hot(rel: str, raw: str, masked: str) -> list[Finding]:
                         severity=spec.severity,
                         file=rel,
                         line=ln,
-                        message=f"Synchronous `{tok}` inside inline JSX onScroll/onWheel handler",
+                        message=f"`{tok}` inside an inline JSX onScroll/onWheel handler" + ("" if tok == "flushSync" else ", after a DOM write: a forced reflow"),
                         hint=spec.hint,
                     ))
 

@@ -200,7 +200,6 @@
 {"file":"agent-session/acpmux/harnessStatus.css","kind":"own-shell","count":1}
 {"file":"agent-session/acpmux/HarnessStatusCard.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/HarnessUpdates.tsx","kind":"raw-button","count":3}
-{"file":"agent-session/acpmux/HarnessUpdates.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/header/ChatHeaderStatus.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/header/ChatHeaderTools.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/header/header.css","kind":"own-shell","count":2}
@@ -278,8 +277,6 @@
 {"file":"agent-session/acpmux/place/EvacuateControl.tsx","kind":"raw-button","count":4}
 {"file":"agent-session/acpmux/place/EvacuateControl.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/place/MoveProgress.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/place/PlaceControl.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/place/PlaceControl.tsx","kind":"title-attribute","count":3}
 {"file":"agent-session/acpmux/planBuild/PlanBuildCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/PlanUsageCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/PlanUsageCard.tsx","kind":"title-attribute","count":1}
