@@ -22,6 +22,7 @@ dependencies = [
  "backtrace",
  "base64",
  "blake2",
+ "blake3",
  "bytes",
  "chrono",
  "chrono-tz",
