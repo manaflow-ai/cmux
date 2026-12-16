@@ -380,11 +380,22 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
     }
 
     public var systemImage: String {
-        switch kind {
+        if let mark = Self.agentMark(harness), kind == .agent || kind == .terminal { return mark }
+        return switch kind {
         case .terminal: "apple.terminal"
         case .browser: "globe"
         case .simulator: "iphone"
-        case .agent: "sparkle"
+        case .agent: "cmux.buddy"
         }
+    }
+
+    /// The custom symbol of an agent with its own mark (`Symbols/Symbols.xcassets`, from CmuxAgentBrands):
+    /// a tab running Claude Code or Codex shows its logo (Aziz, 2026-12-15), any other agent buddy.
+    /// A profile id draws its family's mark (`claude-sr2` → Claude).
+    public static func agentMark(_ harness: String?) -> String? {
+        guard let harness = harness?.trimmingCharacters(in: .whitespaces).lowercased() else { return nil }
+        if harness.hasPrefix("claude") { return "cmux.agent.claude" }
+        if harness.hasPrefix("codex") { return "cmux.agent.codex" }
+        return nil
     }
 }

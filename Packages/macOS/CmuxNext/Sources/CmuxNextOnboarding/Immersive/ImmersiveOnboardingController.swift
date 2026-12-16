@@ -205,7 +205,7 @@ public final class ImmersiveOnboardingController {
         host.onNewMessageSpotlight = { [weak self] circle in
             guard let self, self.isPresented, self.state.stage == .tour, self.state.tourBeat == .jumpBack, self.state.isBeat4WorkspaceRevealed else { return }
             Task { [weak self] in // task-owner: transient Beat 4 spotlight wait; exits once spotlight hides.
-                if let circle, let mask = self?.spotlightMaskView { await mask.presentAndWaitNewMessageSpotlight(circle) { [weak self] in self?.state.sound.play(.spotlightFocus) } }
+                if let circle, let mask = self?.spotlightMaskView { await mask.presentAndWaitNewMessageSpotlight(circle) }
                 guard let self, self.isPresented, self.state.stage == .tour, self.state.tourBeat == .jumpBack else { return }
                 self.state.completeJumpBackSpotlight()
             }
