@@ -286,5 +286,11 @@ CMUX_ACTION_EXPORTS_REGEN_PRODUCT=CmuxNextActionsTests REGEN_SWIFT_STATUS=23 \
 [[ "$retry_status" -eq 23 ]] || fail "the retry hid the Swift test failure"
 printf '%s\n' 1 test --build-system swiftbuild --test-product CmuxNextActionsTests \
   --skip-build --filter ActionSurfaceParityTests | diff -u - "$tmp/swift-args"
+# The job's SDK major picks the product when the caller names none: 27 scopes it, 26 keeps the old command.
+(unset CMUX_ACTION_EXPORTS_REGEN_PRODUCT; CMUX_CI_REQUIRED_MACOS_SDK_MAJOR=27 bash "$regenerate" "$pkg") > "$tmp/swift-args"
+printf '%s\n' 1 test --build-system swiftbuild --test-product CmuxNextActionsTests \
+  --skip-build --filter ActionSurfaceParityTests | diff -u - "$tmp/swift-args"
+(unset CMUX_ACTION_EXPORTS_REGEN_PRODUCT; CMUX_CI_REQUIRED_MACOS_SDK_MAJOR=26 bash "$regenerate" "$pkg") > "$tmp/swift-args"
+printf '%s\n' 1 test --skip-build --filter ActionSurfaceParityTests | diff -u - "$tmp/swift-args"
 unset -f swift
 echo "judge-action-exports: ok"
