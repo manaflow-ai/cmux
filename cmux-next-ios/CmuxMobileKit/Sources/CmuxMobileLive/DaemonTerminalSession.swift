@@ -961,10 +961,22 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// terminal's end, which moved on by every row written since this attach: the fetch asks
     /// for the rows held and ``historyChunkRows`` more, so it always reaches above them.
     @discardableResult
-    public func loadOlderHistory(holding held: Int) -> Bool {
+    public func loadOlderHistory(holding held: Int) -> Bool { loadOlderHistory(holding: held, wanting: 0) }
+
+    /// The most chunks one fetch asks for (a replay holds every row asked for, so far).
+    static let maxFetchChunks = 3
+
+    /// `more`: rows the reader's gesture takes the page above the oldest row held before this
+    /// fetch is in. The fetch brings them in one replay, in whole ``historyChunkRows`` (at most
+    /// ``maxFetchChunks``): one chunk at a time, a reader flicking up was at the oldest row
+    /// again before the next chunk came.
+    @discardableResult
+    public func loadOlderHistory(holding held: Int, wanting more: Int) -> Bool {
         guard attached, !attaching, replacing == nil, tailReplay, historyRowsOmitted > 0,
               let allowance = historyAllowance, inputInFlight == 0, let client else { return false }
-        historyAllowance = historyRowsOmitted <= Self.historyChunkRows ? nil : max(allowance, held) + Self.historyChunkRows
+        let chunks = min(Self.maxFetchChunks, max(1, (more + Self.historyChunkRows - 1) / Self.historyChunkRows))
+        let rows = chunks * Self.historyChunkRows
+        historyAllowance = historyRowsOmitted <= rows ? nil : max(allowance, held) + rows
         log.notice("surface \(self.surface, privacy: .public): older history asked (\(self.historyRowsOmitted, privacy: .public) rows on the Mac, next allowance \(self.historyAllowance.map(String.init) ?? "all", privacy: .public))")
         replacing = client
         Task { await attach() }
