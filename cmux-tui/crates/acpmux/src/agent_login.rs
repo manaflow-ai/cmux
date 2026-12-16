@@ -1335,10 +1335,10 @@ pub async fn start_in_flow(
         // agy keeps a Google sign-in in the person's keychain whatever `--gemini-dir` says: an
         // added account signs in from a private home, so its token lands in its own store
         // (antigravity_home.rs) and the default login's is never replaced.
-        let private = antigravity_home::private_home(&store).map_err(|e| {
+        let env = antigravity_home::account_env(&store).map_err(|e| {
             LoginError::new(reason::FAILED, format!("make the account's private home: {e}"))
         })?;
-        cmd.env("HOME", private);
+        cmd.envs(env);
     }
     if agent == Agent::Claude {
         let shim = folder.browser_shim().map_err(|e| {
