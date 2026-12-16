@@ -439,15 +439,12 @@ function PulledSubagentTranscript({
   const transcript = useSubagentTranscript(paneId, sessionId, agentId, agent, read, connection);
   const rows = useMemo(() => (transcript.rows ?? []).filter((row) => row.kind !== "notice"), [transcript.rows]);
   const notice = transcript.rows?.find((row) => row.kind === "notice")?.text;
-  const loader = useRef(transcript.loadOlder);
-  loader.current = transcript.loadOlder;
-  const loadOlder = useCallback(() => loader.current(), []);
   return (
     <SubagentTranscript
       rows={rows}
       running={running}
       notice={notice}
-      onLoadOlder={transcript.canLoadOlder ? loadOlder : undefined}
+      onLoadOlder={transcript.canLoadOlder ? transcript.loadOlder : undefined}
     />
   );
 }

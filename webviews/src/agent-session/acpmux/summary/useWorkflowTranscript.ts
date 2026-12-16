@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useAutoRetry } from "../autoRetry";
 import { useT } from "../i18n";
 import type { AcpmuxRow } from "../model";
@@ -101,28 +101,20 @@ export function useSubagentTranscript(
 ) {
   const t = useT();
   const [revision, redraw] = useReducer((n: number) => n + 1, 0);
-  const readRef = useRef(read);
-  readRef.current = read;
   const request = useMemo<SubagentTranscriptRequest | undefined>(
     () => (paneId && sessionId && agentId && read ? { sessionId, agentId } : undefined),
     [paneId, sessionId, agentId, read],
   );
   const [active, setActive] = useState<WorkflowTranscript>();
   useEffect(() => {
-    if (!request || !paneId) {
+    if (!request || !paneId || !read) {
       setActive(undefined);
       return;
     }
-    const next = new WorkflowTranscript(
-      request,
-      // l10n-allow: internal transport error; the transcript surface renders its own localized state.
-      (params) => readRef.current?.(params) ?? Promise.reject(new Error("Not connected")),
-      redraw,
-      paneId,
-    );
+    const next = new WorkflowTranscript(request, (params) => read(params), redraw, paneId);
     setActive(next);
     return () => next.dispose();
-  }, [request, paneId]);
+  }, [request, paneId, read]);
   const reader = active?.request === request ? active : undefined;
   useEffect(() => {
     void reader?.refresh();
@@ -162,11 +154,12 @@ export function useSubagentTranscript(
         : []),
     ];
   }, [reader, paneId, request, t, revision, stillTrying]);
+  const loadOlder = useCallback(() => reader?.loadOlder() ?? Promise.resolve(), [reader]);
   return {
     rows,
     loading: reader?.loading ?? false,
     canLoadOlder: reader?.canLoadOlder ?? false,
     historyFrom: reader?.historyFrom,
-    loadOlder: () => reader?.loadOlder() ?? Promise.resolve(),
+    loadOlder,
   };
 }
