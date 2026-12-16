@@ -516,9 +516,6 @@
     "nightly-close-failure-issue.yml#close-nightly-failure-issue": {
       "class": "apple-signing-release"
     },
-    "nightly-classic-handoff.yml#nightly-handoff-gate": {
-      "class": "apple-signing-release"
-    },
     "nightly.yml#supersede-queued-nightly-next": {
       "class": "apple-signing-release"
     },
@@ -582,16 +579,15 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
+    "rc-rosetta-smoke.yml#launch": "macos-runtime-tests",
     "relay-tls.yml#system-keychain": {
       "class": "macos-runtime-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "release.yml#build-ghostty-cli-helper": {
-      "class": "apple-app-build",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
+    "release.yml#build-ghostty-cli-helper": "apple-app-build",
     "release.yml#build-sign-notarize": "apple-signing-release",
     "release.yml#build-sign-notarize-blacksmith": "apple-signing-release",
+    "release.yml#build-universal": "apple-app-build",
     "reload-build.yml#build": "apple-app-build",
     "remote-daemon.yml#remote-daemon-macos-tests": "macos-runtime-tests",
     "resume-nightly-notarization.yml#resume": {
@@ -657,6 +653,7 @@
     "nightly.yml#prepare-live-code-variant": {
       "class": "apple-app-build"
     },
+    "nightly.yml#signer-shadow-compare": "apple-signing-release",
     "nightly.yml#sign-live-code-variant": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
@@ -729,7 +726,6 @@
       "class": "apple-signing-release"
     },
     "nightly.yml#nightly-next-deltas-prebuild": "apple-app-build",
-    "nightly.yml#nightly-next-deltas-publish": "portable-checks",
     "nightly.yml#nightly-next-deltas": {
       "class": "apple-signing-release"
     },
