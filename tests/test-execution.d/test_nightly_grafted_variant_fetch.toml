@@ -1,4 +1,4 @@
 [[test]]
 path = "tests/test_nightly_grafted_variant_fetch.py"
 lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_grafted_variant_fetch.py"
+reason = "Checks the signer's grafted-variant fast path (parallel ranges, then the unchanged download) in nightly.yml against the transport helper; only an edit to sign-live-code-variant's download steps or scripts/ci/parallel_artifact_download.py can break it, and the nightly itself exercises it. Run it by hand then: python3 tests/test_nightly_grafted_variant_fetch.py"
