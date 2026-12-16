@@ -2036,7 +2036,8 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
     return results
 
 
-def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, engine: str):
+def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, engine: str,
+                     flow_fake=None):
     """Use the capture kit's preflight inside this copy, never the worker account's home.
 
     Launch Services does not inherit the caller's HOME. Return the exact environment to give both `open --env`
@@ -2050,7 +2051,9 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     files = root / "kit"
     files.mkdir(exist_ok=True)
     fake = kit._load("hot_verify_fake_harness", kit_path / "fake_harness.py")
-    spec = fake.normalize(data.get("fakeHarness"))
+    # The steps file's fakeHarness, else the look flow's (look_flow.py: a flow's chat runs on the test agent).
+    wanted = data.get("fakeHarness") if isinstance(data, dict) and data.get("fakeHarness") else flow_fake
+    spec = fake.normalize(wanted)
     if spec is not None:
         # The head's test agent speaks the same protocol as the daemon under test. Its data files are versioned
         # alongside it; fake.prepare rejects missing required siblings rather than running a real harness.
@@ -4084,7 +4087,15 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             side.run("remove", timeout=300)
         side.run(*side_make_args(app), timeout=600)
         if kit is not None:
-            step_env, prepared = prepare_kit_home(kit, home_state, repo, planned["head"], side, engine)
+            step_env, prepared = prepare_kit_home(
+                kit,
+                home_state,
+                repo,
+                planned["head"],
+                side,
+                engine,
+                flow_fake=None if args.state else (flow or {}).get("fakeHarness"),
+            )
             side.remember(capture_kit=str(Path(kit.__file__).parent))
             receipt["preparation"] = prepared.notes
         set_browser_engine(Path(side.env()["CMUX_NEXT_CONFIG_FILE"]), engine)
