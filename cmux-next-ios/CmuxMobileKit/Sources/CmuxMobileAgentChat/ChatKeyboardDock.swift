@@ -330,6 +330,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// snapped instead of animating).
     /// `store`: the store the transcript shows. A different store (the tab's
     /// session was replaced) sets the roots again.
+    /// A kept transcript under a new page (``ChatTranscriptKeeper``): its empty state, dock and jump
+    /// button are the new page's views, with the new page's state.
+    func rehost(empty: AnyView, dock: AnyView?, jump: AnyView?) {
+        emptyHost.rootView = empty
+        if let dock { dockHost?.rootView = Self.measuring(dock, alignment: .bottom) { _ in } }
+        if let jump { jumpHost?.rootView = jump }
+    }
+
     func update(store: AgentChatStore, empty: AnyView, dock: AnyView?, jump: AnyView?) {
         let identity = ObjectIdentifier(store)
         if let shown = shownIdentity, shown != identity {
@@ -2758,6 +2766,36 @@ private final class DockPanDelegate: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
+/// The transcripts of a workspace kept warm between pushes (`KeptPages` in CmuxMobileWorkspaces):
+/// a chat's `ChatTranscriptController` outlives its page, so the next push of the workspace takes it
+/// as it was left instead of building the collection view, its rows and their heights in the push's
+/// first frame. Owned by the workspace's source; a surface points to it weakly, so the controller
+/// (which holds the surface) makes no cycle.
+@MainActor
+public final class ChatTranscriptKeeper {
+    private var kept: [ObjectIdentifier: ChatTranscriptController] = [:]
+    public init() {}
+
+    /// The surface's kept transcript, when no page shows it now.
+    func take(_ surface: AgentChatSurface, placement: ChatDockPlacement) -> ChatTranscriptController? {
+        guard let controller = kept[ObjectIdentifier(surface)], controller.placement == placement,
+              controller.parent == nil, controller.view.window == nil else { return nil }
+        return controller
+    }
+
+    func keep(_ controller: ChatTranscriptController) {
+        kept[ObjectIdentifier(controller.surface)] = controller
+    }
+
+    /// Lets go of every transcript but the surfaces' given (a closed tab's chat goes).
+    public func keepOnly(_ surfaces: [AgentChatSurface]) {
+        let ids = Set(surfaces.map(ObjectIdentifier.init))
+        kept = kept.filter { ids.contains($0.key) }
+    }
+
+    var count: Int { kept.count }
+}
+
 /// SwiftUI wrapper for `ChatTranscriptController`.
 struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
     let placement: ChatDockPlacement
@@ -2778,7 +2816,21 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
     let jump: AnyView?
 
     func makeUIViewController(context: Context) -> ChatTranscriptController {
+        // A workspace pushed again a moment after it was left (``ChatTranscriptKeeper``): its chat's
+        // transcript comes back as it was left, its collection view, rows and heights already built.
+        if let kept = surface.transcriptKeeper?.take(surface, placement: placement) {
+            kept.topInset = topInset
+            kept.sideInsets = sideInsets(context)
+            kept.chromeBottom = chromeBottom
+            kept.onUserScroll = onUserScroll
+            kept.isEmpty = isEmpty
+            kept.rehost(empty: empty, dock: dock, jump: jump)
+            kept.update(store: store, empty: empty, dock: dock, jump: jump)
+            configureRows(kept.rowContext)
+            return kept
+        }
         let controller = ChatTranscriptController(placement: placement, surface: surface, store: store, empty: empty, dock: dock, jump: jump)
+        surface.transcriptKeeper?.keep(controller)
         controller.topInset = topInset
         controller.sideInsets = sideInsets(context)
         controller.chromeBottom = chromeBottom

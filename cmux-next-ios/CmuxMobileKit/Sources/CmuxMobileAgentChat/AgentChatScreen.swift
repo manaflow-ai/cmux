@@ -81,6 +81,9 @@ public final class AgentChatSurface {
     }
     /// Told when the draft changes: a workspace tab keeps it on disk (`ComposerDraftStore`).
     @ObservationIgnored public var onTextChange: (@MainActor (String) -> Void)?
+    /// Where this chat's transcript waits between pages of a workspace kept warm
+    /// (``ChatTranscriptKeeper``); nil: each page builds its own.
+    @ObservationIgnored public weak var transcriptKeeper: ChatTranscriptKeeper?
     /// The transcript holds its rows as they are (the page is shown as a
     /// small card on the tab grid): streamed changes wait and apply in one
     /// reload when this goes back to false, or on `refreshHeldTranscript()`.

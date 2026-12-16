@@ -118,6 +118,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let listBeside { listBeside(request) } else { exitAsked() }
     }
     @ObservationIgnored var surfaces: [String: AgentChatSurface] = [:]
+    /// Set while this source is kept warm between pushes (``KeptPages``): its chats' transcripts
+    /// stay built for the next page (``ChatTranscriptKeeper``).
+    @ObservationIgnored var transcriptKeeper: ChatTranscriptKeeper?
+    func keepsTranscripts() { transcriptKeeper = ChatTranscriptKeeper() }
     /// Each chat tab's composer draft, kept across rebuilds and launches (nil: not kept).
     @ObservationIgnored var drafts: ComposerDraftStore? = .shared
     /// Toggle Terminal and Chat (WorkspaceTabsSource+TerminalChat.swift): the face each paired tab
@@ -1276,6 +1280,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             newChat: { [weak self] start in self?.startAgentChat(start) },
             agents: { [weak self] in self?.agentChoices() ?? AsyncStream { $0.finish() } }
         )
+        surface.transcriptKeeper = transcriptKeeper
         surfaces[id] = surface
         return surface
     }
@@ -1733,6 +1738,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// shows in place, as a new screen of this workspace would have opened on it, then the page is on
     /// screen again.
     public func shownAgain() {
+        // A closed tab's kept transcript goes.
+        transcriptKeeper?.keepOnly(Array(surfaces.values))
         if let requested = store.requestedTabByWorkspace[store.resolvedWorkspaceID(workspaceID)] { showLinkedTab(requested) }
         opened()
     }

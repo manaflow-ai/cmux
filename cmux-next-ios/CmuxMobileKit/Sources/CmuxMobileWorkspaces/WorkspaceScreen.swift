@@ -115,7 +115,11 @@ public struct WorkspaceScreen: View {
         // the tabs' views it built (``KeptPages``).
         makeSource = {
             guard let kept else { return build() }
-            return kept.page(workspaceID, generation: keptGeneration, reusable: \.reusableWhenKept, make: build).page
+            return kept.page(workspaceID, generation: keptGeneration, reusable: \.reusableWhenKept) {
+                let source = build()
+                source.keepsTranscripts()
+                return source
+            }.page
         }
         _showsGrid = State(initialValue: startsInGrid)
         self.openWorkspace = openWorkspace
