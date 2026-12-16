@@ -213,18 +213,22 @@ pub fn waits_for_load(overloaded: bool, used_fraction: f64) -> bool {
     overloaded && used_fraction < 0.90
 }
 
-/// What a running automatic pass asks before each worktree it reads: whether it gives way to
-/// the host now. `None` outside an automatic pass (a clean someone asked for never waits).
+/// What a running automatic pass asks before each git it runs: whether it gives way to the host
+/// now. `None` outside an automatic pass (a clean someone asked for never waits).
 type GiveWay = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
 static GIVE_WAY: std::sync::Mutex<Option<GiveWay>> = std::sync::Mutex::new(None);
+/// Milliseconds the running pass has given way so far.
+static GIVEN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// How long a pass that gives way sleeps before it asks again.
 const GIVE_WAY_NAP: std::time::Duration = std::time::Duration::from_secs(5);
+/// The most one pass gives way in all; past it, it reads on (and holds no clean back forever).
+pub const GIVE_WAY_MAX: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
-/// While held, every worktree read of the pass first waits while `gives_way` says so (never
-/// past the pass's deadline). [`waits_for_load`] gated only a pass's start: one started on a
-/// quiet host kept reading every worktree for hours while the load climbed past the cores,
-/// git the host's top system-time user, and it freed nothing.
+/// While held, every git the pass runs first waits while `gives_way` says so, up to
+/// [`GIVE_WAY_MAX`] in all. [`waits_for_load`] gated only a pass's start: one started on a quiet
+/// host kept reading every worktree for hours while the load climbed past the cores, git the
+/// host's top system-time user, and it freed nothing.
 #[must_use = "the pass stops giving way when the guard is dropped"]
 pub struct GivingWay(());
 
@@ -236,22 +240,32 @@ impl Drop for GivingWay {
 
 /// Makes the pass now running give way while `gives_way` is true; ends when the guard drops.
 pub fn give_way_while(gives_way: impl Fn() -> bool + Send + Sync + 'static) -> GivingWay {
+    GIVEN_MS.store(0, std::sync::atomic::Ordering::Relaxed);
     *GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
         Some(std::sync::Arc::new(gives_way));
     GivingWay(())
 }
 
-/// Waits while the running pass gives way, never past `deadline`. Returns how many naps it took.
-pub(crate) fn give_way(deadline: std::time::Instant) -> u32 {
+/// Waits while the running pass gives way, within what is left of [`GIVE_WAY_MAX`]. Returns how
+/// many naps it took.
+pub(crate) fn give_way() -> u32 {
+    give_way_up_to(GIVE_WAY_MAX)
+}
+
+fn give_way_up_to(max: std::time::Duration) -> u32 {
+    use std::sync::atomic::Ordering::Relaxed;
     let gives_way = GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let Some(gives_way) = gives_way else { return 0 };
+    let max_ms = u64::try_from(max.as_millis()).unwrap_or(u64::MAX);
     let mut naps = 0;
     loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() || !gives_way() {
+        let left = max_ms.saturating_sub(GIVEN_MS.load(Relaxed));
+        if left == 0 || !gives_way() {
             return naps;
         }
-        std::thread::sleep(GIVE_WAY_NAP.min(left));
+        let nap = GIVE_WAY_NAP.min(std::time::Duration::from_millis(left));
+        std::thread::sleep(nap);
+        GIVEN_MS.fetch_add(u64::try_from(nap.as_millis()).unwrap_or(u64::MAX), Relaxed);
         naps += 1;
     }
 }
