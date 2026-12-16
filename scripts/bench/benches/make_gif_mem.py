@@ -21,6 +21,7 @@ from pathlib import Path
 from benchlib.bench import Bench, BenchError, Context
 
 HARNESS = "scripts/measure/make-gif-mem.sh"
+REPORT = ".build/make-gif-mem/report.txt"
 NUMBER = re.compile(r"^make-gif-(peak-footprint-bytes|max-rss-bytes|seconds|gif-bytes) (\d+)$", re.M)
 CHECK = re.compile(r"^make-gif-mem: frames=(\d+) ", re.M)
 MB = 1 << 20
@@ -40,9 +41,9 @@ class MakeGifMem(Bench):
         sha = ctx.build.get("sha")
         if not sha:
             raise BenchError("make-gif-mem needs --build SHA: the make-gif.swift it measures is the commit's")
-        # One process's own footprint, which neighbours do not change: a light step, not a whole quiet host.
-        result = ctx.fleet_step(self.harness, [ctx.arg("seconds", "60") or "60"], step_class="light",
-                                labels=(), measurement=False, ref=sha, timeout=1800)
+        # An isolated step on a display worker, where looks make their GIFs, so neighbours do not skew the peak.
+        result = ctx.fleet_step(self.harness, [ctx.arg("seconds", "60") or "60"], REPORT, step_class="isolated",
+                                labels=(), measurement=False, ref=sha, timeout=1800, display=True)
         if result.exit_code:
             raise BenchError(f"make-gif-mem failed on fleet job {result.job_id}: {result.log_path}")
         ctx.host.update({"role": "fleet", "name": result.worker})
