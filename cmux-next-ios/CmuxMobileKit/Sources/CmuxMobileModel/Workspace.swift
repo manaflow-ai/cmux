@@ -337,9 +337,9 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
     /// "<Agent> is asking permission", "<Agent> has a question", else "<Agent> is waiting".
     public var waitingPhrase: String {
         switch waitingFor {
-        case .permission: String(localized: "mobile.agent.askingPermission \(agentName)", bundle: .module)
-        case .question: String(localized: "mobile.agent.hasQuestion \(agentName)", bundle: .module)
-        case nil: String(localized: "mobile.agent.waiting \(agentName)", bundle: .module)
+        case .permission: String(localized: "mobile.agent.askingPermission", defaultValue: "\(agentName) is asking permission", bundle: .module)
+        case .question: String(localized: "mobile.agent.hasQuestion", defaultValue: "\(agentName) has a question", bundle: .module)
+        case nil: String(localized: "mobile.agent.waiting", defaultValue: "\(agentName) is waiting", bundle: .module)
         }
     }
 
