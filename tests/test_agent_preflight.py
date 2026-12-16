@@ -473,6 +473,40 @@ class AgentPreflightWorkflowContractTests(unittest.TestCase):
         self.assertEqual(check["env"]["MERGE_BASE"], "${{ steps.head.outputs.merge_base }}")
         self.assertIn('--base "$MERGE_BASE"', check["run"])
 
+    def _sparse_paths(self, changed: list[str]) -> list[str]:
+        """The paths the head checkout step's sparse list gives for these changed paths (its bash run)."""
+        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        steps = {step.get("name"): step for step in doc["jobs"]["preflight"]["steps"]}
+        run = steps["Checkout PR head read-only for diff and parity inspection"]["run"]
+        block = re.search(r"sparse-checkout init --no-cone\n(.*?\} \| awk [^\n]*?> \"\$RUNNER_TEMP/preflight-sparse\.txt\")", run, re.S)
+        self.assertIsNotNone(block, "the sparse list block of the head checkout step")
+        tmp = Path(tempfile.mkdtemp(prefix="agent-preflight-sparse-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "changed-paths.txt").write_text("".join(f"{p}\n" for p in changed), encoding="utf-8")
+        subprocess.run(["bash", "-euo", "pipefail", "-c", block.group(1)], env={**os.environ, "RUNNER_TEMP": str(tmp)}, check=True)
+        return (tmp / "preflight-sparse.txt").read_text(encoding="utf-8").split()
+
+    def test_the_acpmux_protocol_check_gets_every_input_it_reads(self) -> None:
+        # check-swift-acpmux-protocol.py scans every Swift source of the app and renders the pane policy;
+        # a sparse tree without them names nothing, so each allowlist entry read as "no longer named" and
+        # a spec-only change failed acpmux-protocol with an empty list.
+        for changed in (
+            ["cmux-tui/crates/acpmux/spec/acpmux-protocol.json"],
+            ["cmux-tui/crates/cmux-agent-pane-policy/policy.json"],
+            ["scripts/ci/swift-acpmux-protocol-allowlist.txt"],
+            ["Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods.swift"],
+        ):
+            paths = self._sparse_paths(changed)
+            for need in (
+                "/Packages/macOS/CmuxNext/Sources/",
+                "/cmux-tui/crates/cmux-agent-pane-policy/policy.json",
+                "/scripts/cmux-next/gen-agent-pane-policy-swift.py",
+                "/scripts/ci/swift-acpmux-protocol-allowlist.txt",
+            ):
+                self.assertIn(need, paths, changed)
+        # A change the check does not run for keeps the checkout small.
+        self.assertNotIn("/Packages/macOS/CmuxNext/Sources/", self._sparse_paths(["README.md"]))
+
     def test_workflow_permissions_timeout_and_zero_comment_policy(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
         doc = yaml.safe_load(text)
