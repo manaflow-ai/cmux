@@ -82,6 +82,9 @@ html.cmux-immersive #root {
     inset 0 0 0 1px color-mix(in srgb, white 22%, transparent),
     0 10px 28px color-mix(in srgb, black 28%, transparent);
   --imm-plan-cta-shadow: 0 2px 10px color-mix(in srgb, black 25%, transparent);
+  --imm-mobile-min-h: 472px;
+  --imm-mobile-left-pad: 28px 32px 24px;
+  --imm-mobile-phone-tuck: -28px;
   --imm-ease-sheet: var(--cmux-ease-settle, cubic-bezier(0.16, 1, 0.3, 1));
   --imm-gap-3: 3px;
   --imm-gap-5: 5px;
@@ -3051,19 +3054,158 @@ html.cmux-immersive cmux-live-note {
   z-index: 14;
 }
 
-.imm-qr-box {
+/* Stage 7: Get cmux on your phone (Quiet Split: dark glass card, hero QR left, cropped live iPhone right) */
+.imm-glass-card.imm-mobile-card {
+  width: min(708px, calc(100vw - 48px));
+  min-height: var(--imm-mobile-min-h);
+  padding: 0;
+  gap: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.24fr) minmax(248px, 0.76fr);
+  overflow: hidden;
+}
+
+.imm-mobile-left {
+  padding: var(--imm-mobile-left-pad);
+  display: flex;
   flex-direction: column;
-  justify-content: center;
+  align-items: center;
+  text-align: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.imm-mobile-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
   gap: 8px;
-  padding: 16px;
+}
+
+.imm-card-icon.imm-mobile-icon {
+  width: 36px;
+  height: var(--imm-h-36);
+  border-radius: var(--imm-rad-9);
+  outline: 1px solid var(--imm-hairline);
+  outline-offset: -1px;
+}
+
+.imm-card-title.imm-mobile-title {
+  line-height: 1.18;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.imm-card-sub.imm-mobile-sub {
+  line-height: 1.44;
+  max-width: 36ch;
+  text-wrap: balance;
+}
+
+.imm-mobile-qr-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.imm-mobile-qr-plate {
+  background: var(--imm-white);
+  border-radius: 16px; /* radius-allow: approved full-screen onboarding QR container */
+  padding: 0;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  outline: 1px solid color-mix(in srgb, black 10%, transparent);
+  outline-offset: -1px;
+  filter: drop-shadow(0 14px 32px color-mix(in srgb, black 44%, transparent));
 }
 
 .imm-qr-img {
-  width: 176px;
+  width: 204px;
+  height: auto;
   aspect-ratio: 1;
-  border-radius: 8px;
   image-rendering: pixelated;
   display: block;
+}
+
+.imm-mobile-copy-btn {
+  position: relative;
+  border: none;
+  background: transparent;
+  padding: 4px 0;
+  color: var(--imm-ink-56);
+  font-size: 12px;
+  font-weight: var(--weight-medium, 500);
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--imm-gap-5);
+  min-width: 112px;
+  white-space: nowrap;
+  transition: color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.imm-mobile-copy-btn::before {
+  content: "";
+  position: absolute;
+  inset: var(--imm-inset-hit);
+}
+
+.imm-mobile-copy-btn .imm-row-detail {
+  margin-top: 0;
+  font-size: inherit;
+  color: inherit;
+}
+
+.imm-mobile-copy-btn[data-copied="true"] {
+  color: var(--imm-ink-94);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .imm-mobile-copy-btn:hover {
+    color: var(--imm-ink-94);
+  }
+}
+
+.imm-mobile-right {
+  position: relative;
+  background: var(--imm-fill-025);
+  border-left: 0.5px solid var(--imm-stroke-08);
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  overflow: hidden;
+  padding: 24px 24px 0;
+}
+
+.imm-mobile-phone-mask {
+  width: 214px;
+  margin-bottom: var(--imm-mobile-phone-tuck);
+  mask-image: linear-gradient(to bottom, black 62%, color-mix(in srgb, black 66%, transparent) 78%, transparent 94%);
+  -webkit-mask-image: linear-gradient(to bottom, black 62%, color-mix(in srgb, black 66%, transparent) 78%, transparent 94%);
+}
+
+.imm-mobile-phone-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  opacity: 0.9;
+  pointer-events: none;
+  filter: drop-shadow(0 20px 36px color-mix(in srgb, black 50%, transparent));
+}
+
+@media (max-width: 780px) {
+  .imm-glass-card.imm-mobile-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .imm-mobile-right {
+    display: none;
+  }
 }
 
 /* Stage 8: Studio Plans Showcase (3 monochrome dark-glass cards + Cloud highlights + Free footer) */
@@ -3334,6 +3476,7 @@ html.cmux-immersive cmux-live-note {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .imm-mobile-copy-btn,
   .imm-plan-tier,
   .imm-plan-cta-btn,
   .imm-plans-free-btn,
