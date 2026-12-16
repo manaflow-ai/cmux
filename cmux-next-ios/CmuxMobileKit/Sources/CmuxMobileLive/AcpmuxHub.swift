@@ -181,7 +181,18 @@ public final class AcpmuxHub {
     /// `AcpmuxHub+ListFollow.swift`): the next connection's watch follows from it instead of reading
     /// the list again. Nil until a list is read to its end from a Mac that follows, and while one
     /// is being read.
-    @ObservationIgnored var listCursor: AcpmuxListCursor?
+    @ObservationIgnored var listCursor: AcpmuxListCursor? {
+        didSet { listCursorChanged(from: oldValue) }
+    }
+    /// Where this hub's list is kept across relaunches (`AcpmuxHub+ListDisk.swift`); nil: nowhere.
+    @ObservationIgnored var listKeeper: ListKeeper?
+    /// The read of the copy kept on disk, until it lands: the first bind waits for it.
+    @ObservationIgnored var listRestoring: Task<Void, Never>?
+    /// The position being set is the one read from disk: not a new one to write.
+    @ObservationIgnored var restoringList = false
+    /// The rows of the copy kept on disk, until the Mac answers this run's first watch: a follow
+    /// takes them into `sessions`, a list lets them go.
+    @ObservationIgnored var restoredRows: [AcpmuxSession]?
     /// Names the list this hub keeps to the Mac's phone host (``followParams(_:)``).
     @ObservationIgnored var listHolder = UUID().uuidString
     /// The position of the first page of the list being read on this connection: ``listCursor``
@@ -337,6 +348,9 @@ public final class AcpmuxHub {
     /// `gate` says this phone's own check of the Mac passed; when it fails the channel just closes.
     public func bind(_ channel: (any LinkChannel)?, requestTimeout: Duration = .seconds(20),
                      until gate: (@Sendable () async -> Bool)? = nil) async {
+        // The list kept by the last run is read first (a launch's first bind only): the watch
+        // below follows from its position.
+        if channel != nil, let restoring = listRestoring { await restoring.value }
         pumpTask?.cancel()
         restOfList?.cancel()
         restOfList = nil
@@ -428,6 +442,8 @@ public final class AcpmuxHub {
             // A follow: the rows changed and gone since the position held, and nothing else read.
             var followed: (rows: Int, gone: Int)?
             if let keeps = followKeeps, AcpmuxListFollow(page) != nil {
+                // The rows the last run kept are what this follow continues.
+                takeRestoredRows()
                 if listWhole != keeps.whole { listWhole = keeps.whole }
                 if missingIDs != keeps.missing { missingIDs = keeps.missing }
                 switch try await readFollow(page, on: connection, told: { [weak self] in self?.toldSinceWatch ?? [] },
@@ -439,6 +455,8 @@ public final class AcpmuxHub {
                 guard !(await connection.isClosed), self.connection === connection else { return }
             }
             followKeeps = nil
+            // The Mac answered its list: the rows the last run kept are not this list's.
+            restoredRows = nil
             var first: (rows: [JSONValue], cursor: String?) = ([], nil)
             var firstIDs: Set<String> = []
             if followed == nil {
@@ -979,6 +997,25 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     public var awaitsFirstPrompt: Bool { hub?.firstPromptsInFlight.contains(sessionID) == true }
     /// The hub's link to the Mac is down (it is reconnecting): observed through `isReady`.
     public var isOffline: Bool { hub?.isReady != true }
+    /// Sends a composer attachment into the session's folder as it is added (the chip's ring),
+    /// waiting for the Mac's link when it is coming back; ``promptBlocks`` then links the path.
+    public var attachmentUploader: AttachmentUploads.Uploader? {
+        let cwd = baseDirectory
+        let macName = summary.macName
+        return { [weak hub] payload, name, progress in
+            guard let hub, await hub.waitUntilReady(timeout: .seconds(120), clock: ContinuousClock()),
+                  let link = hub.macLink else {
+                throw LinkUpload.Failure(code: "offline", message: "Connect to \(macName) to send \(name).")
+            }
+            try Task.checkCancellation()
+            let resume = LinkUpload.Resume { [weak hub] in
+                guard let hub, await hub.waitUntilReady(timeout: .seconds(120), clock: ContinuousClock()) else { return nil }
+                return await hub.macLink
+            }
+            return try await Self.upload(payload, name: name, cwd: cwd, link: link, macName: macName, resume: resume,
+                                         progress: progress)
+        }
+    }
     private var attaching = false
     /// Records that arrive while attaching are applied after the attach page.
     private var held: [JSONValue] = []
@@ -1832,8 +1869,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let inline = Self.inlineDocuments(attachments)
         for attachment in attachments where attachment.imageMIMEType == nil && !inline.contains(attachment.id) {
             let payload: LinkUpload.Payload
-            if attachment.data == nil, attachment.fileURL == nil, let path = attachment.macPath {
-                // A recorded video (Retry of an earlier prompt) is on the Mac already: its link goes again.
+            if let path = attachment.macPath {
+                // On the Mac already: uploaded as the composer took it (``AttachmentUploads``), or a
+                // recorded video (Retry of an earlier prompt). Its link goes, not its bytes again.
                 uploaded[attachment.id] = path
                 continue
             }
@@ -1874,11 +1912,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// Uploads into the session's folder; a folder the Mac won't write to
     /// (not one of its tabs' folders) falls back to its uploads folder.
     static func upload(_ payload: LinkUpload.Payload, name: String, cwd: String?, link: any MacLink, macName: String,
-                       resume: LinkUpload.Resume? = nil) async throws -> String {
+                       resume: LinkUpload.Resume? = nil, progress: LinkUpload.OnProgress? = nil) async throws -> String {
         do {
-            return try await LinkUpload.upload(payload, name: name, cwd: LinkUpload.folder(cwd), over: link, resume: resume)
+            return try await LinkUpload.upload(payload, name: name, cwd: LinkUpload.folder(cwd), over: link, resume: resume,
+                                               progress: progress)
         } catch let failure as LinkUpload.Failure where failure.code == "forbidden" || failure.code == "not_found" {
-            return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume)
+            return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume, progress: progress)
         } catch let failure as LinkUpload.Failure {
             throw AgentFeatureUnavailable("Couldn't send \(name) to \(macName): \(failure.message)")
         }
