@@ -837,12 +837,13 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// Asks the Mac where the terminal is by its durable id and follows it: a daemon that
     /// restarted numbers its surfaces again, and the old number may now name another terminal.
     private func place(of terminalID: String, on client: DaemonClient) async throws -> Placed {
-        try await place(of: ["terminal_id": terminalID], on: client)
+        try await place(terminalID: terminalID, tabResourceID: nil, on: client)
     }
 
-    /// ``place(of:on:)`` by what `named` says (``resolveParams(terminalID:tabResourceID:)``): the
-    /// terminal's id, or the tab's when the Mac's list names no terminal for it.
-    private func place(of named: [String: Any], on client: DaemonClient) async throws -> Placed {
+    /// ``place(of:on:)`` by the terminal's id, or by the tab's when the Mac's list names no
+    /// terminal for it (``resolveParams(terminalID:tabResourceID:)``).
+    private func place(terminalID: String?, tabResourceID: String?, on client: DaemonClient) async throws -> Placed {
+        guard let named = Self.resolveParams(terminalID: terminalID, tabResourceID: tabResourceID) else { return .cannotSay }
         let reply = try await client.request("resolve-terminal", params: named)
         guard self.client === client else { return .ended }
         switch Self.resolved(reply) {
@@ -1046,11 +1047,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     if let run = Self.generation(in: reply) { generation = run }
                     confirmed = true
                 }
-            } else if let named = Self.resolveParams(terminalID: terminalID, tabResourceID: tabResourceID), everAttached || attachRetries > 0 {
+            } else if terminalID != nil || tabResourceID != nil, everAttached || attachRetries > 0 {
                 // By the terminal's id, else by the tab (a list that names no terminal; a daemon
                 // without `terminal-by-tab-v1` refuses the field: the Mac cannot say, attach by number).
                 asked = true
-                switch try await place(of: named, on: client) {
+                switch try await place(terminalID: terminalID, tabResourceID: tabResourceID, on: client) {
                 case .ended: return
                 case .confirmed: confirmed = true
                 case .cannotSay: break

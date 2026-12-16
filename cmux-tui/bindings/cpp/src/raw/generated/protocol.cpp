@@ -45763,6 +45763,21 @@ Result<Json> Codec<PersonalChangedEvent>::encode(const PersonalChangedEvent& val
     auto encoded_personal_revision = encode_value(value.personal_revision);
     if (!encoded_personal_revision) return std::move(encoded_personal_revision).error();
     object.emplace("personal_revision", std::move(encoded_personal_revision).value());
+    if (value.pins) {
+        auto encoded = encode_value(*value.pins);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("pins", std::move(encoded).value());
+    }
+    if (value.previous_revision) {
+        auto encoded = encode_value(*value.previous_revision);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("previous_revision", std::move(encoded).value());
+    }
+    if (value.workspaces) {
+        auto encoded = encode_value(*value.workspaces);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("workspaces", std::move(encoded).value());
+    }
     return Json(std::move(object));
 }
 
@@ -45778,6 +45793,30 @@ Result<PersonalChangedEvent> Codec<PersonalChangedEvent>::decode(const Json& val
         auto decoded = decode_value<std::uint64_t>(*field_personal_revision);
         if (!decoded) return std::move(decoded).error();
         result.personal_revision = std::move(decoded).value();
+    }
+    const Json* field_pins = value.find("pins");
+    if (field_pins) {
+        if (field_pins->is_null()) {
+            return make_error(ErrorCode::decode, "field 'pins' must not be null");
+        }
+        auto decoded = decode_value<JsonValue>(*field_pins);
+        if (!decoded) return std::move(decoded).error();
+        result.pins = std::move(decoded).value();
+    }
+    const Json* field_previous_revision = value.find("previous_revision");
+    if (field_previous_revision) {
+        auto decoded = decode_value<std::uint64_t>(*field_previous_revision);
+        if (!decoded) return std::move(decoded).error();
+        result.previous_revision = std::move(decoded).value();
+    }
+    const Json* field_workspaces = value.find("workspaces");
+    if (field_workspaces) {
+        if (field_workspaces->is_null()) {
+            return make_error(ErrorCode::decode, "field 'workspaces' must not be null");
+        }
+        auto decoded = decode_value<JsonValue>(*field_workspaces);
+        if (!decoded) return std::move(decoded).error();
+        result.workspaces = std::move(decoded).value();
     }
     const Json* field_event = value.find("event");
     if (!field_event) {
