@@ -45,7 +45,7 @@ pub struct Paths {
 }
 
 pub fn paths(home: &Path) -> Paths {
-    let dir = cmux_git::worktree_root_path(home)
+    let dir = cmux_git::worktree_root::worktree_root_path(home)
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| home.to_path_buf());
