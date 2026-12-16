@@ -72,7 +72,6 @@ mod bookmarks;
 mod bounded;
 mod bridge;
 mod btw;
-mod bundled_models;
 mod caller_registry;
 pub(crate) mod cancel;
 mod capacity_retry;

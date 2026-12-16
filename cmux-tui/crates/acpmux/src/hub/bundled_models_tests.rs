@@ -1,7 +1,8 @@
 //! The list acpmux ships for Antigravity (`bundled_models.rs`), served at a cold start until
 //! `agy acp` answers once.
 
-use super::*;
+// `model_probe`'s scope: the probe's own methods (`remember_models_from`) are its module's.
+use super::super::*;
 use crate::config::StoreMode;
 
 const BUNDLED: [&str; 8] = [

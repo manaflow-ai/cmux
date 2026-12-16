@@ -259,8 +259,7 @@ impl Hub {
                     .get(name)
                     .filter(|entry| entry.profile == AcpCache::profile_key(profile))
                     .map(|entry| entry.list.clone());
-                let list =
-                    kept.or_else(|| super::bundled_models::bundled_acp_list(name, profile))?;
+                let list = kept.or_else(|| bundled::bundled_acp_list(name, profile))?;
                 Some((name.clone(), list))
             })
             .collect();
@@ -990,6 +989,8 @@ pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
 
+#[path = "bundled_models.rs"]
+mod bundled;
 #[path = "probe_early_options.rs"]
 mod early_options;
 #[path = "model_probe_efforts.rs"]
@@ -999,9 +1000,6 @@ mod errors;
 #[path = "probe_stamps.rs"]
 pub(super) mod probe_stamps;
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "bundled_models_tests.rs"]
-mod bundled_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_parity_tests.rs"]
 mod parity_tests;

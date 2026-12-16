@@ -1,4 +1,4 @@
-//! Part of `Hub`; see `hub/mod.rs`. The model lists acpmux ships for agents whose own list
+//! Part of `model_probe.rs`. The model lists acpmux ships for agents whose own list
 //! arrives late: shown at once, before this machine's agent has answered once.
 //!
 //! Antigravity's `agy acp` names its models only in a live `session/new`, and its probe can wait
@@ -70,3 +70,7 @@ pub(super) fn bundled_acp_list(name: &str, profile: &HarnessProfile) -> Option<A
         ..Default::default()
     })
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "bundled_models_tests.rs"]
+mod tests;
