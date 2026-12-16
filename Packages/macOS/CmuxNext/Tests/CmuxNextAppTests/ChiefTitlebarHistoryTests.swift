@@ -37,6 +37,28 @@ struct ChiefTitlebarHistoryTests {
         try await Task.sleep(for: .seconds(LocationTrail.defaultCoalesceInterval + 0.25))
     }
 
+    /// Clicks `workspace`'s row and lets the trail learn of it only as the app's settles do: first the pane before
+    /// it names its tab, then the same focus once it does (no programmatic focus), and waits until it is the trail's
+    /// current step.
+    private static func clickAsTheAppSettles(_ workspace: WorkspaceModel, in window: WindowController,
+                                             _ services: AppServices) async throws {
+        SidebarNavigation.activate(.workspace(WorkspaceID(workspace.id)), in: window, services)
+        try await PasswordManagerRouteTests.until({ window.content?.workspace === workspace && window.focus.state.pane != nil },
+                                                  report: { "the window never showed \(workspace.id): shows \(String(describing: window.state.workspaceID))" })
+        let observer = try #require(window.focus.settledObserver, "the window has no settle observer")
+        var settle = window.focus.state
+        let paneKey = try #require(settle.pane, "no focused pane")
+        let index = try #require(settle.topology.panes.firstIndex { $0.id == paneKey }, "the topology has no focused pane")
+        let tab = try #require(settle.topology.panes[index].selected ?? settle.topology.panes[index].tabs.first?.id, "the pane has no tab")
+        settle.topology.panes[index].selected = nil
+        observer(settle)
+        settle.topology.panes[index].selected = tab
+        observer(settle)
+        try await PasswordManagerRouteTests.until({ services.locationTrail.trail.current?.location.workspace == workspace.id },
+                                                  report: { "\(workspace.id) is not the trail's current step: \(Self.steps(services))" })
+        try await Task.sleep(for: .seconds(LocationTrail.defaultCoalesceInterval + 0.25))
+    }
+
     /// Presses the titlebar arrow as a click does, after checking it is enabled, and waits for `expected`.
     private static func press(_ direction: LocationTrailDirection, in window: WindowController, expect expected: String,
                               _ services: AppServices, _ label: String) async throws {
@@ -85,6 +107,40 @@ struct ChiefTitlebarHistoryTests {
             #expect(services.locationTrail.trail.entries.count == count, "the arrows added steps: \(Self.steps(services))")
             #expect(!window.root.toolbarBand.historyButton(.forward).isEnabled, "Forward is still enabled back on the Chief")
             #expect(window.root.toolbarBand.historyButton(.back).isEnabled, "Back is disabled back on the Chief")
+        }
+    }
+
+    /// Leo: "Back didn't work". The live trail after alpha, beta and the Chief listed beta only, so a walk of two
+    /// Back steps was unproven: here each click reaches the trail only through the app's settle pair (the pane before
+    /// it names its tab, then once it does), and Back twice from the Chief lands on alpha.
+    @Test func backTwiceFromTheChiefLandsOnTheFirstOfTwoSidebarClicks() async throws {
+        try await PasswordManagerRouteTests.withApp { services, connection in
+            let keyWindow = services.keyWindowSource
+            defer { services.keyWindowSource = keyWindow }
+            let (window, home) = try await HomeSplitKeysTests.showHome(services, connection)
+            services.keyWindowSource = { [weak window] in window?.window }
+            window.focus.send(.windowKey(true))
+            try await PasswordManagerRouteTests.until({ window.focus.state.windowKey }, report: { "the window's focus never took the key" })
+
+            let alpha = try await MoveToNewWindowTests.newWorkspace(services)
+            let beta = try await MoveToNewWindowTests.newWorkspace(services)
+            try await Self.clickAsTheAppSettles(alpha, in: window, services)
+            try await Self.clickAsTheAppSettles(beta, in: window, services)
+
+            let chief = try #require(SidebarNavigation.selectedItem(page: nil, workspace: home.id, layout: window.sidebar.model.layout,
+                                                                    room: window.state.profileID.rawValue, home: home.id),
+                                     "the sidebar has no Chief row")
+            SidebarNavigation.activate(chief, in: window, services)
+            try await PasswordManagerRouteTests.until({
+                window.state.workspaceID == home.id && services.locationTrail.trail.current?.location.workspace == home.id
+            }, report: { "the Chief's row click is not a trail step: \(Self.steps(services))" })
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(services.locationTrail.trail.entries.suffix(3).map(\.location.workspace) == [alpha.id, beta.id, home.id],
+                    "\(Self.steps(services))")
+
+            try await Self.press(.back, in: window, expect: beta.id, services, "Back from the Chief")
+            try await Self.press(.back, in: window, expect: alpha.id, services, "Back again")
+            #expect(services.locationTrail.trail.current?.location.workspace == alpha.id, "\(Self.steps(services))")
         }
     }
 
