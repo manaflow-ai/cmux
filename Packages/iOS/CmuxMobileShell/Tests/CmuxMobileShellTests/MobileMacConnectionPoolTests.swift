@@ -5763,7 +5763,11 @@ import Testing
         #expect(shell.foregroundMacDeviceIDForTesting() == "mac-after-rename")
     }
 
-    @Test func sameMacRedialWaitsForLeaseHandoffButNotPhysicalClose()
+    // No wall-clock waits inside: the close gate stays held until the end, so a redial that waited for the physical
+    // close never completes and the time limit fails it (cmux run 49755983845: a 3 s count wait and a 200 ms completion
+    // deadline failed on an oversubscribed mini).
+    @Test(.timeLimit(.minutes(1)))
+    func sameMacRedialWaitsForLeaseHandoffButNotPhysicalClose()
         async throws {
         let router = LivenessHostRouter()
         let closeGate = LivenessTransportCloseGate()
@@ -5793,22 +5797,12 @@ import Testing
             )
         }
         #expect(await closeGate.waitUntilCloseStarted())
-        #expect(await router.waitForCount(
+        await router.waitUntilRequested(
             of: "workspace.list",
             atLeast: initialWorkspaceRequests + 1
-        ))
-        let completion = await MobileShellComposite.raceAgainstDeadline(
-            nanoseconds: 200_000_000
-        ) {
-            do {
-                _ = try await redial.value
-                return true
-            } catch {
-                return false
-            }
-        }
-
-        #expect(completion.value == true)
+        )
+        // Completes while the close gate is still held: the redial does not wait for the physical close.
+        _ = try await redial.value
         #expect(shell.connectionState == .connected)
         #expect(shell.remoteClient !== originalClient)
         await closeGate.release()

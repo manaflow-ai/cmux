@@ -24,7 +24,7 @@ permissions:
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else printf ''%s\n'' ''unset BASH_ENV; case " ${NODE_OPTIONS-} " in *" --import=data:text/javascript,"*api-call-log*) read -r -a _w <<<"$NODE_OPTIONS"; _k=; for _x in "${_w[@]}"; do case $_x in --import=data:text/javascript,*api-call-log*) ;; *) _k="${_k:+$_k }$_x" ;; esac; done; if [ -n "$_k" ]; then export NODE_OPTIONS="$_k"; else unset NODE_OPTIONS; fi; unset _w _k _x ;; esac'' > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
   # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
   NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
@@ -93,6 +93,26 @@ jobs:
       - name: A red runner guard check cannot skip or excuse another
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_ci_guard_check_isolation.py
+
+      # Leo, 2026-12-15: "accelerate our checks to fail fast and loud". A pipe without pipefail or an
+      # unannotated `|| true` on real work hides a failure (cmux#84498: the UI proof stale sweep crashed for a week
+      # behind `| tee`). Only what the change adds fails; the backlog never does
+      # (cmuxterm-hq docs/handbook/pipeline-hides-failure.md).
+      - name: Validate no new pipeline that hides a failure (pipeline-masks-failure)
+        if: ${{ matrix.group == 'preflight' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          python3 -I tests/test_ci_pipeline_masks_failure.py
+          if [ -n "${BASE_SHA:-}" ]; then
+            if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+              git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"
+            fi
+            python3 -I scripts/lint-pipeline-masks-failure.py --base "$BASE_SHA"
+          else
+            echo "No base revision for this event; pipeline-masks-failure diff skipped."
+          fi
 
       - name: Validate macOS runner guards
         if: ${{ matrix.group == 'preflight' }}
@@ -1241,6 +1261,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_owned_pool_rescue.py
 
+      - name: Validate workflow wakes gate credentialed no-op jobs
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_need_secret_noop_gate.py
+
       - name: Validate every bot re-run actor routes like the rescue
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_rerun_bot_actors.py
@@ -1303,6 +1327,10 @@ jobs:
       - name: Validate runner label policy
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_runner_label_policy.py
+
+      - name: Validate glaeda-* -> mac-* runner-label deprecation ratchet
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_glaeda_label_ratchet.py
 
       - name: Validate side-lane runs-on reads the capability label array
         if: ${{ matrix.group == 'ci' }}
@@ -1531,6 +1559,14 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_media_lint.py
 
+      - name: Validate read-only Nightly and RC candidate planning
+        if: ${{ matrix.group == 'release-tooling' }}
+        run: python3 -IB tests/test_prepare_candidate_plan.py
+
+      - name: Validate read-only Release and RC pre-flight manifest verifier
+        if: ${{ matrix.group == 'release-tooling' }}
+        run: python3 -IB tests/test_release_preflight_manifest.py
+
       - name: Validate nightly prune Python compatibility
         if: ${{ matrix.group == 'release-tooling' }}
         run: |
@@ -1558,6 +1594,9 @@ jobs:
         run: |
           python3 tests/test_ci_release_per_arch_stable.py
           python3 tests/test_compose_stable_appcast.py
+          python3 -IB tests/test_stable_candidate_preview.py
+          python3 -IB tests/test_public_release_publish.py
+          python3 -IB tests/test_public_release_feeds.py
 
       - name: Validate Homebrew cask macOS dependency syntax
         if: ${{ matrix.group == 'release-notary' }}
@@ -1761,6 +1800,10 @@ jobs:
         if: ${{ matrix.group == 'release-ios' }}
         run: python3 tests/test_asc_assign_internal_beta_ready.py
 
+      - name: Validate iOS App Store distribution certificate guard
+        if: ${{ matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_appstore_distribution_certificate.py
+
       - name: Validate iOS App Store lane identity
         if: ${{ matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_appstore_lane_identity.py
@@ -1902,6 +1945,7 @@ jobs:
           python3 tests/test_nightly_publication_marker.py
           python3 tests/test_publication_guard_release_read.py
           python3 tests/test_nightly_resume_tracks.py
+          python3 tests/test_nightly_sealed_checkpoint_rerun.py
 
       - name: Validate the nightly-next canary runs the installed app
         if: ${{ matrix.group == 'release-notary' }}

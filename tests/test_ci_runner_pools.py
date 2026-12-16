@@ -392,11 +392,40 @@ class Evidence(unittest.TestCase):
                      if runner_pools.X64_UBUNTU.match(label) and not runner_pools.TIER_LINUX.match(label)}
         # CI_OVERFLOW_LINUX routes to Namespace 4x8 separately from the typed pools.
         reachable.add("nscloud-ubuntu-24.04-amd64-4x8")
-        # The Namespace macOS member of cmux-need-mac26-12c has probe health too.
+        # A Namespace macOS pool member, if one is added back, has probe health too.
         reachable |= {label for spec in pools.values() for label in runner_pools.allowed(spec, pools)
                       if runner_pools.NAMESPACE_MACOS.match(label)}
         self.assertEqual(set(switch.HEALTH_LABELS), reachable)
         self.assertEqual(switch.HEALTH_LABELS[:len(switch.PROBE_LABELS)], switch.PROBE_LABELS)
+
+    def test_no_macos_pool_member_lacks_the_pinned_xcode(self) -> None:
+        # 2026-12-15: cmux#83851 made nscloud-macos-tahoe-arm64-12x28 a member of cmux-need-mac26-12c. Its jobs
+        # started, so health read "started" and the writer pointed the pool there, but the image carries Xcode
+        # 26.3 at most while scripts/ci/xcode-pins.txt pins macOS 26 to 27.2: every job (the overflow probe's
+        # leg on main included, run 49496545215) failed at "Select Xcode" with xcode-pin-missing. Starting is
+        # not serving: a macOS member must carry the Xcode its macOS major is pinned to.
+        # The newest Xcode each Namespace macOS image carries, as its runner reported it (run 49496545215,
+        # job 152375902574). Raise a line only from a job log that shows the newer Xcode installed.
+        image_xcode_max = {"tahoe": (26, 3)}
+        image_macos_major = {"tahoe": 26}
+        pins = {}
+        for line in (ROOT / "scripts/ci/xcode-pins.txt").read_text().splitlines():
+            fields = line.split("#", 1)[0].split()
+            if len(fields) == 2:
+                pins[int(fields[0])] = tuple(int(part) for part in fields[1].split("."))
+        pools = runner_pools.load_pools()
+        unfit = []
+        for name, spec in sorted(pools.items()):
+            for label in runner_pools.allowed(spec, pools):
+                found = re.match(r"^nscloud-macos-([a-z0-9]+)-arm64-", str(label))
+                if not found:
+                    continue
+                release = found.group(1)
+                self.assertIn(release, image_xcode_max, f"{name}: {label}: record its image's newest Xcode first")
+                pin = pins[image_macos_major[release]]
+                if image_xcode_max[release] < pin:
+                    unfit.append(f"{name}: {label} carries Xcode {image_xcode_max[release]} < pin {pin}")
+        self.assertEqual(unfit, [])
 
     def test_the_recorded_snapshot_marks_nothing(self) -> None:
         dead, started, _ = runner_pools.label_evidence(None, RECORDED, now=NOW)

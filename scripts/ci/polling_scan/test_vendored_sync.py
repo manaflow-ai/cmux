@@ -33,7 +33,7 @@ class VendoredSync(unittest.TestCase):
 
 
 class LocalRetryScope(unittest.TestCase):
-    def test_rollback_dispatch_uses_budget_wait_without_local_retry(self):
+    def test_rollback_drill_has_no_local_retry_loop(self):
         import yaml
 
         path = ".github/workflows/nightly-next-rollback-drill.yml"
@@ -42,11 +42,8 @@ class LocalRetryScope(unittest.TestCase):
         self.assertEqual([e["match"] for e in entries if e["path"] == path], [])
         text = (HERE.parents[2] / path).read_text()
         self.assertEqual(sum(line.strip() == header for line in text.splitlines()), 0)
-        job = yaml.safe_load(text)["jobs"]["start"]
-        self.assertLessEqual(job["timeout-minutes"], 70)
-        dispatches = [s["run"] for s in job["steps"] if s.get("name") == "Dispatch the step on nightly-next"]
-        self.assertEqual(len(dispatches), 1)
-        self.assertIn("gh workflow run nightly-next-rollback-drill.yml", dispatches[0])
+        # The workflow's own cron and `start` dispatcher are gone (one dispatcher: the fleet probe).
+        self.assertNotIn("start", yaml.safe_load(text)["jobs"])
 
 
 if __name__ == "__main__":

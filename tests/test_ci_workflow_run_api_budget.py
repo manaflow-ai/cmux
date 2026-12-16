@@ -698,7 +698,7 @@ class CmuxBotTokenWorkflowShape(unittest.TestCase):
 
 
 # Records each call with the token it used. FAIL_READ_TOKEN refuses every call made with that
-# token; MISSING_LABELS fails --add-label until a label was created.
+# token; MISSING_LABELS fails the label POST with gh's 404 line until a label was created.
 FAKE_RISK_GH = textwrap.dedent("""\
     #!/usr/bin/env python3
     import json, os, sys
@@ -712,6 +712,7 @@ FAKE_RISK_GH = textwrap.dedent("""\
         print(os.environ.get("CURRENT_LABELS", ""))
     elif (sys.argv[1:4] == ["api", "-X", "POST"] and sys.argv[4].endswith("/labels") and os.environ.get("MISSING_LABELS")
           and not any(c["args"][:2] == ["label", "create"] for c in calls)):
+        sys.stderr.write("gh: Not Found (HTTP 404)\\n")
         sys.exit(1)
     """)
 

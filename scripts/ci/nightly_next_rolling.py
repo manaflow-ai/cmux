@@ -119,6 +119,7 @@ Writes go=true|false, fast_pass=true|false and reason=... to $GITHUB_OUTPUT when
 from __future__ import annotations
 
 import argparse
+from typing import NamedTuple
 import datetime as dt
 import importlib.util
 import json
@@ -155,7 +156,7 @@ CADENCE_MINUTES = 10.0
 PROMOTION_MINUTES = watch.PROMOTION_MINUTES
 PROMOTION_TITLE = watch.PROMOTION_TITLE
 # nightly.yml's run-name for a promotion: the requested commit, behind its "dry-run:" and "tick:" prefixes.
-PROMOTION_SHA = re.compile(r"^Promote nightly-next to (?:(?:dry-run|tick):)*([0-9a-fA-F]{40})$")
+PROMOTION_SHA = re.compile(r"^Promote nightly-next to (?:(?:dry-run|tick|workflow-only):)*([0-9a-fA-F]{40})$")
 # A nightly run outlives its timeouts by less than this; an older one is not building.
 RUN_LOOKBACK = dt.timedelta(hours=3)
 # oldest_after's answer when the gap to the tip cannot be read.
@@ -209,6 +210,91 @@ SIGNER_BUILD_MINUTES = 2 * SIGNER_STAGGER_MINUTES
 # PROMOTION_RACE_MINUTES so two signer picks never read the same free Mac. On 2026-12-08 3fc62c3a passed its golden
 # compile at 10:03Z and started at 10:40Z while repeat builds of 29ebc387 held the slots and the cadence ran.
 OVERLAP_SPACING_MINUTES = 3.0
+
+# Workflow and release-tooling-only deploys (Leo, 2026-12-15, cmux#84998: "What? But I don't want that. Why doesn't
+# it like I merge and it just updates ASAP" / "Why do we even care about build slots for this? And why are all three
+# occupied?"): when every file changed between nightly-next's head and the feat-cmux-next tip is workflow or
+# release-tooling configuration (plus optional CI tests/docs, zero app source changes), advancing nightly-next needs
+# no Nightly app-build slot (NIGHTLY_SKIP_UNCHANGED_APP=on skips the app compile when app inputs did not change).
+# Strict fail-closed allowlist: any path outside these sets, any submodule/gitlink move (mode 160000), an empty
+# diff, or an unreadable git range keeps workflow_only=False so normal app commits and mixed commits still respect
+# the 3-slot concurrency limit.
+WORKFLOW_ONLY_PRIMARY_PREFIXES = (
+    ".github/",
+    "scripts/release/",
+    "scripts/ci/",
+    "scripts/cmux-next/tests/",
+)
+WORKFLOW_ONLY_PRIMARY_FILES = frozenset({
+    "scripts/prepare_candidate_plan.py",
+    "scripts/stable_candidate_publish.py",
+    "scripts/release_preflight_manifest.py",
+    "scripts/cmux-next/request-nightly-next.sh",
+    "scripts/cmux-next/continue-nightly-next.sh",
+    "scripts/cmux-next/release-notes.py",
+    "scripts/cmux-next/fetch-release-notes-span.sh",
+})
+WORKFLOW_ONLY_SUPPORTING_PREFIXES = (
+    "tests/",
+    "docs/ci/",
+    "docs/release/",
+)
+
+
+class WorkflowOnlyVerdict(NamedTuple):
+    workflow_only: bool
+    reason: str
+    files: int = 0
+
+
+def is_workflow_only_primary(path: str) -> bool:
+    return path in WORKFLOW_ONLY_PRIMARY_FILES or path.startswith(WORKFLOW_ONLY_PRIMARY_PREFIXES)
+
+
+def is_workflow_only_supporting(path: str) -> bool:
+    return path.startswith(WORKFLOW_ONLY_SUPPORTING_PREFIXES)
+
+
+def classify_workflow_only(raw_modes: list[tuple[str, str, str]]) -> WorkflowOnlyVerdict:
+    """Classify git diff --no-renames --raw entries as workflow/release-tooling-only (fail closed)."""
+    if not raw_modes:
+        return WorkflowOnlyVerdict(False, "no changed files in range")
+    primary = 0
+    for old_mode, new_mode, path in raw_modes:
+        if old_mode == "160000" or new_mode == "160000":
+            return WorkflowOnlyVerdict(False, f"{path} is a submodule change", len(raw_modes))
+        if is_workflow_only_primary(path):
+            primary += 1
+        elif not is_workflow_only_supporting(path):
+            return WorkflowOnlyVerdict(False, f"{path} is outside workflow/release tooling", len(raw_modes))
+    if primary == 0:
+        return WorkflowOnlyVerdict(False, "no workflow or release-tooling file changed", len(raw_modes))
+    return WorkflowOnlyVerdict(
+        True,
+        f"{len(raw_modes)} file(s), all workflow/release tooling (0 app source changes)",
+        len(raw_modes),
+    )
+
+
+def evaluate_workflow_only(base: str, tip: str, git=None) -> WorkflowOnlyVerdict:
+    """Classify base..tip from the local git checkout; any error fails closed to workflow_only=False."""
+    def run(*args: str) -> str:
+        if git is not None:
+            return git(*args)
+        return subprocess.run(["git", *args], check=True, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=60).stdout
+
+    try:
+        run("merge-base", "--is-ancestor", base, tip)
+        raw_modes: list[tuple[str, str, str]] = []
+        fields = run("diff", "--no-renames", "--raw", "-z", base, tip).split("\0")
+        for meta, path in zip(fields[0::2], fields[1::2]):
+            modes = meta.lstrip(":").split()
+            if len(modes) >= 2 and path:
+                raw_modes.append((modes[0], modes[1], path))
+    except (OSError, subprocess.SubprocessError) as error:
+        return WorkflowOnlyVerdict(False, f"could not read {base[:12]}..{tip[:12]} ({type(error).__name__})")
+    return classify_workflow_only(raw_modes)
 
 
 def signer_stagger(slots: int) -> float:
@@ -396,7 +482,8 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
            starts: list[dict] | None = None, slots: int = SLOTS,
            cadence_minutes: float = CADENCE_MINUTES,
            published: frozenset[str] | set[str] = frozenset(),
-           diverged=None, hold_only: bool = False) -> tuple[bool, str]:
+           diverged=None, hold_only: bool = False,
+           workflow_only: bool = False, workflow_only_reason: str = "") -> tuple[bool, str]:
     """(promote now, why). published: heads (lowercase) a completed nightly-next run of any event already
     published (superseded_pending). head: nightly-next's commit; head_runs: nightly.yml runs on nightly-next
     for it; promotions: recent nightly.yml workflow_dispatch runs on main; oldest_waiting: the
@@ -422,6 +509,18 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
         return True, "nightly-next is unreadable; asking as before"
     if diverged is not None:
         promotions = [run for run in promotions if not refused_as_diverged(run, head, diverged)]
+    if workflow_only and oldest_waiting is not None:
+        for run in promotions:
+            if not (run.get("display_title") or "").startswith(PROMOTION_TITLE) or run.get("status") == "completed":
+                continue
+            try:
+                age = (now - watch.parse_time(run["created_at"])).total_seconds() / 60
+            except (KeyError, TypeError, ValueError):
+                continue
+            if age < promotion_minutes:
+                return False, f"promotion run {run.get('html_url', run.get('id'))} is moving nightly-next"
+        detail = f" ({workflow_only_reason})" if workflow_only_reason else ""
+        return True, f"workflow-only deploy{detail}; bypassing {slots}-slot app-build limit and promoting immediately"
     every_open = {run.get("id") for run in [*head_runs, *(starts or [])]
                   if run.get("status") != "completed" and watch.holds_push_group(run)}
     timed_starts = [run for run in starts or [] if oldest_waiting is None or not retry_of(run, head)]
@@ -809,7 +908,8 @@ def production_api(path: str):
 def evaluate(now: dt.datetime, repo: str, tip: str, api=gh_api,
              window_minutes: float = WINDOW_MINUTES, ls_remote=None, local_gap=None,
              slots: int = SLOTS, cadence_minutes: float = CADENCE_MINUTES,
-             fast_pass=None, diverged=None, hold_only: bool = False) -> tuple[bool, str]:
+             fast_pass=None, diverged=None, hold_only: bool = False,
+             workflow_only=None) -> tuple[bool, str]:
     """Read the head with `ls_remote` (main passes git ls-remote) and then the API, the rest
     through the API (the job's token), and decide. The gap to the tip comes from `local_gap`
     (main passes git_oldest_after, the tick's checkout) when it can answer, else the compare API.
@@ -853,11 +953,29 @@ def evaluate(now: dt.datetime, repo: str, tip: str, api=gh_api,
             print(f"{error}; reading the gap to the tip through the compare API")
     if local == (None,):
         return False, f"nightly-next ({head[:12]}) already has the tip {tip[:12]}; nothing waits to be promoted"
+    wf = _workflow_only_verdict(head, tip, local, workflow_only)
+    if wf.workflow_only:
+        return _evaluate_runs(now, repo, tip, head, local, api, window_minutes, slots, cadence_minutes,
+                              diverged=diverged, hold_only=hold_only,
+                              workflow_only=True, workflow_only_reason=wf.reason)
     # The fast pass: a safe fix waits a shorter even cadence; everything else below is unchanged.
     cadence_minutes, prefix = _fast_cadence(head, tip, local, fast_pass, cadence_minutes)
     go, reason = _evaluate_runs(now, repo, tip, head, local, api, window_minutes, slots, cadence_minutes,
                                 diverged=diverged, hold_only=hold_only)
     return go, prefix + reason
+
+
+def _workflow_only_verdict(head: str, tip: str, local, workflow_only) -> WorkflowOnlyVerdict:
+    """Classify head..tip as workflow/release-tooling-only when the checkout holds the gap; fail closed."""
+    if workflow_only is None or local is None:
+        return WorkflowOnlyVerdict(False, "not checked")
+    try:
+        verdict = workflow_only(head, tip)
+    except Exception as error:  # noqa: BLE001 - fail closed to normal app-build slot rules
+        print(f"workflow-only: no: could not classify {head[:12]}..{tip[:12]} ({error!r})")
+        return WorkflowOnlyVerdict(False, f"could not classify ({error!r})")
+    print(f"workflow-only: {'yes' if verdict.workflow_only else 'no'}: {verdict.reason}")
+    return verdict
 
 
 def _fast_cadence(head: str, tip: str, local, fast_pass, cadence_minutes: float) -> tuple[float, str]:
@@ -877,10 +995,26 @@ def _fast_cadence(head: str, tip: str, local, fast_pass, cadence_minutes: float)
 
 
 def _evaluate_runs(now, repo, tip, head, local, api, window_minutes, slots, cadence_minutes,
-                   diverged=None, hold_only: bool = False) -> tuple[bool, str]:
+                   diverged=None, hold_only: bool = False,
+                   workflow_only: bool = False, workflow_only_reason: str = "") -> tuple[bool, str]:
     """evaluate's reads of the running builds and its decision, once nightly-next's head is known."""
+    base = f"repos/{repo}/actions/workflows/nightly.yml/runs?"
+    if workflow_only:
+        try:
+            promotions = api(base + urllib.parse.urlencode(
+                {"branch": "main", "event": "workflow_dispatch", "per_page": 10}))["workflow_runs"]
+        except Exception as error:  # noqa: BLE001
+            detail = f" ({workflow_only_reason})" if workflow_only_reason else ""
+            why = (f"workflow-only deploy{detail}; could not read promotions ({error!r}); "
+                   "promoting immediately without waiting for app-build slots")
+            print(f"::warning title=nightly-next rolling rule::{why}")
+            return True, why
+        gap_val = local[0] if local is not None else oldest_after(api, repo, head, tip)
+        return decide(now, head=head, head_runs=[], jobs_of=lambda _run: [], promotions=promotions,
+                      oldest_waiting=gap_val, window_minutes=window_minutes, starts=[], slots=slots,
+                      cadence_minutes=cadence_minutes, published=frozenset(), diverged=diverged,
+                      hold_only=hold_only, workflow_only=True, workflow_only_reason=workflow_only_reason)
     try:
-        base = f"repos/{repo}/actions/workflows/nightly.yml/runs?"
         # One listing of nightly-next's recent runs, kept to the push group's (pushes and the loop's
         # retry dispatches, watch.holds_push_group): its head's runs, and the newest start.
         listed = api(base + urllib.parse.urlencode({"branch": "nightly-next", "per_page": 50}))["workflow_runs"]
@@ -956,13 +1090,15 @@ def main(argv: list[str]) -> int:
                           window_minutes=args.window_minutes,
                           ls_remote=watch.ls_remote_sha, local_gap=git_oldest_after, slots=slots,
                           cadence_minutes=args.cadence_minutes, fast_pass=fast_pass_rule.evaluate,
-                          diverged=git_diverged, hold_only=args.hold_only)
+                          diverged=git_diverged, hold_only=args.hold_only,
+                          workflow_only=evaluate_workflow_only)
     print(f"rolling rule: {'promote' if go else 'wait'}: {reason}")
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         fast = "true" if reason.startswith("fast pass (") else "false"
+        wf_flag = "true" if reason.startswith("workflow-only deploy") else "false"
         with open(output, "a", encoding="utf-8") as handle:
-            handle.write(f"go={'true' if go else 'false'}\nfast_pass={fast}\nreason={reason}\n")
+            handle.write(f"go={'true' if go else 'false'}\nfast_pass={fast}\nworkflow_only={wf_flag}\nreason={reason}\n")
     return 0
 
 

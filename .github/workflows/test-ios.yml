@@ -106,7 +106,7 @@ permissions:
 # R2 cache URL must be declared here or every R2 restore reports a miss.
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else printf ''%s\n'' ''unset BASH_ENV; case " ${NODE_OPTIONS-} " in *" --import=data:text/javascript,"*api-call-log*) read -r -a _w <<<"$NODE_OPTIONS"; _k=; for _x in "${_w[@]}"; do case $_x in --import=data:text/javascript,*api-call-log*) ;; *) _k="${_k:+$_k }$_x" ;; esac; done; if [ -n "$_k" ]; then export NODE_OPTIONS="$_k"; else unset NODE_OPTIONS; fi; unset _w _k _x ;; esac'' > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
   # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
   NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
@@ -568,6 +568,30 @@ jobs:
         continue-on-error: true
         run: python3 scripts/ci/owned_spm_scratch.py link "$GITHUB_WORKSPACE"
 
+      # Dependency resolution is not a test: a cold clone of swift-nio (87k
+      # objects) over a slow github.com route went quiet for 180 s inside the
+      # test hang watchdog and failed CmuxMobileShell with "no test was in
+      # flight" (cmux#84777, run 49606010912, 2026-12-15). Resolve here, with
+      # retries and its own step timeout, so the watchdog only times tests.
+      # A failure here is not fatal: the test step then resolves as before.
+      - name: Resolve Swift package dependencies
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          packages=(Packages/Shared/CMUXMobileCore Packages/Shared/CmuxSyncStore Packages/iOS/CmuxMobilePairedMac Packages/iOS/CmuxMobileChanges Packages/iOS/CmuxMobileBilling Packages/iOS/CmuxMobileShell Packages/iOS/CmuxMobileShellModel)
+          if [ -n "${FOCUSED_SWIFT_PACKAGE:-}" ]; then
+            packages=("$(printf '%s\n' "${packages[@]}" | awk -v n="/$FOCUSED_SWIFT_PACKAGE" 'substr($0, length($0) - length(n) + 1) == n')")
+          fi
+          for dir in "${packages[@]}"; do
+            [ -n "$dir" ] || continue
+            for attempt in 1 2 3; do
+              if swift package --package-path "$dir" resolve; then break; fi
+              [ "$attempt" -lt 3 ] || { echo "::warning::swift package resolve failed for $dir after 3 attempts"; break; }
+              sleep $((attempt * 5))
+            done
+          done
+
       - name: Run CMUXMobileCore package tests
         if: ${{ inputs.swift_package == '' || inputs.swift_package == 'CMUXMobileCore' }}
         run: |
@@ -802,8 +826,22 @@ jobs:
         run: |
           set -euo pipefail
           echo "IOS_SPM_CACHE=$PWD/.ci-ios-source-packages" >> "$GITHUB_ENV"
-          # Not restored or saved: ensure-ghosttykit.sh unpacks and locks
-          # here, so a reused runner keeps nothing in ~/.cache.
+          # ensure-ghosttykit.sh unpacks and locks here. Entries are keyed by the
+          # ghostty SHA and build flavor, so an owned Mac keeps them across jobs:
+          # a job there downloads the xcframework from github.com only once per
+          # ghostty SHA. Fleet connects to github.com took 4-13 s on 2026-12-15
+          # and a re-download took 7 minutes (cmux#84777, run 49606010912).
+          # Elsewhere the runner is fresh, so the cache stays under RUNNER_TEMP.
+          case "${RUNNER_NAME:-}" in
+            *-glaeda|*-glaeda-[0-9]*)
+              kept=/Users/Shared/cmux-build-fleet/ci-ios-ghosttykit
+              if mkdir -p "$kept" 2>/dev/null && [ -w "$kept" ]; then
+                # Drop keys created over 14 days ago; a live one is downloaded again once.
+                find "$kept" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null || true
+                echo "CMUX_GHOSTTYKIT_CACHE_DIR=$kept" >> "$GITHUB_ENV"
+                exit 0
+              fi ;;
+          esac
           echo "CMUX_GHOSTTYKIT_CACHE_DIR=$RUNNER_TEMP/cmux-ghosttykit-cache" >> "$GITHUB_ENV"
 
       - name: Reuse this owned Mac's iOS build state

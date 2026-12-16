@@ -835,5 +835,72 @@ class IOSProductTransportTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [output])
 
 
+class SlowFlowTests(unittest.TestCase):
+    """A shaped flow is redialled with its bytes kept, and never outlives the budget in one read."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="cmux-parallel-slow-")
+        self.addCleanup(self.temp.cleanup)
+        self.target = Path(self.temp.name) / "out.bin"
+
+    def test_slow_range_is_redialled_from_where_it_stopped(self):
+        payload = os.urandom(8192)
+        starts = []
+
+        def fetch(url, start, end, fd, budget):
+            starts.append(start)
+            if len(starts) == 1:
+                os.pwrite(fd, payload[start:start + 1000], start)
+                error = transport.SlowRange("slow")
+                error.resume_at = start + 1000
+                raise error
+            os.pwrite(fd, payload[start:end + 1], start)
+
+        with mock.patch.object(transport.time, "sleep") as sleep:
+            transport.download_ranges(lambda: "https://blob.example/x", self.target, len(payload),
+                                      connections=1, chunk_bytes=len(payload), fetch=fetch)
+        self.assertEqual(starts, [0, 1000])
+        sleep.assert_not_called()
+        self.assertEqual(self.target.read_bytes(), payload)
+
+    def test_fetch_reads_per_receive_and_drops_a_trickling_flow(self):
+        clock = [0.0]
+
+        class Trickle:
+            status = 206
+            headers = {"Content-Range": "bytes 0-1048575/1048576"}
+
+            def read1(self, n):
+                clock[0] += 10.0  # one small receive every ten seconds
+                return b"x" * min(n, 1024)
+
+            def read(self, n=-1):
+                raise AssertionError("a blocking read() would outlive the budget")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        class Budget:
+            def check(self):
+                pass
+
+            def remaining(self):
+                return 600.0
+
+            def progress(self, count):
+                pass
+
+        fd = os.open(self.target, os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, fd)
+        with mock.patch.object(transport.urllib.request, "urlopen", return_value=Trickle()), \
+                mock.patch.object(transport.time, "monotonic", side_effect=lambda: clock[0]):
+            with self.assertRaises(transport.SlowRange) as raised:
+                transport._fetch_range("https://blob.example/x", 0, 1048575, fd, Budget())
+        self.assertEqual(raised.exception.resume_at, 2048)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, buffer=True)
