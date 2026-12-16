@@ -48,6 +48,11 @@
 # engines the arena assembles (arms=, cu_fast=, cu_rewrite=), with no model and no route: reps=
 # rounds of every op against Calculator.
 #
+# suite=pull stops after the image stage: it fetches the pinned Lume and pulls the pinned image into this
+# worker's Lume home when the checked base is missing (vm.json image.pull_s; 0 when the base was already
+# there), then exits 0 with no VM booted. A lane host that runs suite=cueval pre-pulls with it off the
+# eval's clock (cmux-infra tools/cu_eval_daily.py prepull): a cold pull took 4692 s on 2026-12-16.
+#
 # suite=cueval base_url=... runs the CU hill-climb suite (evals/computer-use, its macOS prereg: 20 tasks
 # x reps=3 trials, arm cmux-cu, claude opus) against the newest NEXT Nightly installed in the guest
 # (cu-driver-eval/cueval-guest.sh); arena_tasks=a,b or another reps= runs it unregistered. The
@@ -83,7 +88,7 @@ for arg in "$@"; do
     *) echo "cu-driver-bench.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
-[[ "$suite" == probe || "$suite" == input-ab || "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite" == latency || "$suite" == cueval ]] || { echo "cu-driver-bench.sh: suite= is probe, input-ab, route, bench-v2, arena, latency or cueval" >&2; exit 2; }
+[[ "$suite" == probe || "$suite" == input-ab || "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite" == latency || "$suite" == cueval || "$suite" == pull ]] || { echo "cu-driver-bench.sh: suite= is probe, input-ab, route, bench-v2, arena, latency, cueval or pull" >&2; exit 2; }
 [[ "$arms" =~ ^[a-z0-9.,-]*$ && "$arena_tasks" =~ ^[a-z0-9,-]*$ && "$harness" =~ ^[a-z0-9.,:-]*$ ]] || { echo "cu-driver-bench.sh: arms=, arena_tasks= and harness= are comma lists" >&2; exit 2; }
 for sha in "$cu_fast" "$cu_rewrite" "$chief_desktop" "$cu_cli"; do [[ -z "$sha" || "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "cu-driver-bench.sh: an engine commit is a full sha" >&2; exit 2; }; done
 [[ -z "$cu_cli" || "$suite" == cueval ]] || { echo "cu-driver-bench.sh: cu_cli= is for suite=cueval" >&2; exit 2; }
@@ -187,17 +192,6 @@ image_name=$(pin image name)
 image_tag=$(pin image tag)
 image_digest=$(pin image digest)
 base="cu-bench-base-${image_tag//./-}"
-# The tag must still name the pinned digest; a moved tag is refused, never pulled.
-token=$(curl -fsSL "https://ghcr.io/token?scope=repository:$image_name:pull" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["token"])') ||
-  { finish "could not get a ghcr.io pull token for $image_name"; exit 4; }
-accept="application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json"
-accept+=",application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json"
-live=$(curl -fsSI -H "Authorization: Bearer $token" -H "Accept: $accept" \
-  "https://ghcr.io/v2/$image_name/manifests/$image_tag" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}')
-if [[ "$live" != "$image_digest" ]]; then
-  finish "ghcr.io/$image_name:$image_tag is ${live:-unreadable}, not the pinned $image_digest"
-  exit 4
-fi
 # A pull that was cut short leaves a base Lume still calls provisioning: delete it and pull again.
 base_status=$(lume get "$base" -f json 2>/dev/null | python3 -I -c '
 import json, sys
@@ -214,7 +208,21 @@ if [[ -n "$base_status" && ( "$base_status" != stopped || "$(cat "$base_digest_f
   lume delete "$base" --force >/dev/null 2>&1 || true
   base_status=""
 fi
+pull_s=0
 if [[ -z "$base_status" ]]; then
+  # The tag must still name the pinned digest; a moved tag is refused, never pulled. Only a pull asks
+  # ghcr.io: a base with its checked digest file already holds the pin, and a run that asked anyway was
+  # blocked by one failed TLS connect on 2026-12-16 with the base on disk.
+  token=$(curl -fsSL --retry 3 --retry-all-errors "https://ghcr.io/token?scope=repository:$image_name:pull" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["token"])') ||
+    { finish "could not get a ghcr.io pull token for $image_name"; exit 4; }
+  accept="application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json"
+  accept+=",application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json"
+  live=$(curl -fsSI --retry 3 --retry-all-errors -H "Authorization: Bearer $token" -H "Accept: $accept" \
+    "https://ghcr.io/v2/$image_name/manifests/$image_tag" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}')
+  if [[ "$live" != "$image_digest" ]]; then
+    finish "ghcr.io/$image_name:$image_tag is ${live:-unreadable}, not the pinned $image_digest"
+    exit 4
+  fi
   rm -f "$base_digest_file"
   rm -rf "$lume_home/tmp/"* # a cut-short pull's scratch; this folder is only this script's
   started=$(date +%s)
@@ -230,7 +238,17 @@ if [[ -z "$base_status" ]]; then
     exit 4
   fi
   echo "$image_digest" >"$base_digest_file"
-  note "pulled $image_digest in $(( $(date +%s) - started )) s"
+  pull_s=$(( $(date +%s) - started ))
+  note "pulled $image_digest in $pull_s s"
+  # The pull is setup, not the run: budget_s counts from here, so a cold pull (4692 s on 2026-12-16)
+  # never eats the trials' time.
+  started_at=$(( started_at + pull_s ))
+fi
+if [[ "$suite" == pull ]]; then
+  facts=$(python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); d["image"] = {"digest": sys.argv[2], "pull_s": int(sys.argv[3])}; print(json.dumps(d))' "$facts" "$image_digest" "$pull_s")
+  note "base $base holds $image_digest (pull_s $pull_s)"
+  finish
+  exit 0
 fi
 
 note "STAGE boot"
@@ -298,8 +316,14 @@ printf "git=%s\n" "$(git --version 2>&1 | head -1)"
 printf "free=%s\n" "$(df -h / | tail -1 | awk "{print \$4}")"
 printf "console_user=%s\n" "$(stat -f %Su /dev/console)"
 '
-probe_status=0
-lume ssh "$vm" -t 120 "$probe" >"$out/guest.txt" 2>"$out/guest.err" || probe_status=$?
+# The image logs lume in on its own, a little after ssh answers: a probe that ran first saw root at the
+# login window and blocked a full run (2026-12-16). Probe again, up to 120 s, until the session is up.
+for attempt in $(seq 1 12); do
+  probe_status=0
+  lume ssh "$vm" -t 120 "$probe" >"$out/guest.txt" 2>"$out/guest.err" || probe_status=$?
+  [[ $probe_status != 0 ]] || grep -q '^console_user=lume$' "$out/guest.txt" && break
+  (( attempt < 12 )) && sleep 10
+done
 cat "$out/guest.txt"
 facts=$(python3 -I - "$out/guest.txt" "$(sw_vers -productVersion)" "$(scutil --get ComputerName 2>/dev/null || hostname)" "$image_name:$image_tag" "$image_digest" "$lume_sum" "$(git rev-parse HEAD)" "$facts" <<'EOF'
 import json, sys
