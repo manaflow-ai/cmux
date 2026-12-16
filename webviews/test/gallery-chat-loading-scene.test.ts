@@ -23,7 +23,11 @@ test.each([
     acpmux("composer.gallery.ts"),
   ]);
   expect(unloaded).toEqual([]);
-  const { ranked } = touchedEntries(entries, [`webviews/src/agent-session/acpmux/${file}`]);
+  // No host stylesheets: the ranking under test is the entry's own covers, and deriving the pane's sheets
+  // bundles the whole pane (seconds), which is the host-stylesheet tier's business, not this.
+  const { ranked } = touchedEntries(entries, [`webviews/src/agent-session/acpmux/${file}`], {
+    paneStylesheets: () => [],
+  });
   expect(ranked[0]).toMatchObject({ id: "agent-pane.chat-loading", tier: 0, why: "own" });
 });
 
