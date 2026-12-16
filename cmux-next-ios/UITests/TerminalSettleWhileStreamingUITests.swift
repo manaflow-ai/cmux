@@ -41,14 +41,24 @@ final class TerminalSettleWhileStreamingUITests: XCTestCase {
         try flingAcrossARebuild(linkMs: 250, name: "fling-slow-link")
     }
 
+    /// The terminal reports its row count from its renderer's thread, in no order with the replay's
+    /// batches: a count taken inside the replay can be the first one heard after its last batch.
+    /// Here every replay's is (the bench hands the screen the count of its first 7/8). A reader
+    /// flung up from the newest rows is on rows that count leaves out: placed by it, the page went
+    /// 247 rows further up mid-deceleration. The rows wait for the replay's own count.
     @MainActor
-    private func flingAcrossARebuild(linkMs: Int, name: String) throws {
+    func testAFlingGoesOnWhenARowCountFromInsideTheReplayIsHeardLast() throws {
+        try flingAcrossARebuild(linkMs: 90, name: "fling-mid-replay-count", extra: ["-CmuxMobileFloodBenchMidReplayReport"])
+    }
+
+    @MainActor
+    private func flingAcrossARebuild(linkMs: Int, name: String, extra: [String] = []) throws {
         let app = XCUIApplication()
         app.launchArguments += [
             "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "mark", "-CmuxMobileFloodBenchSeconds", "20",
             "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "9000", "-CmuxMobileFloodBenchLinkMs", "\(linkMs)",
             "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentHz", "30", "-CmuxMobileFloodBenchScrollTrackTop",
-        ]
+        ] + extra
         app.launch()
         defer { app.terminate() }
         let phase = app.staticTexts["flood-bench.phase"]
@@ -70,6 +80,9 @@ final class TerminalSettleWhileStreamingUITests: XCTestCase {
         XCTAssertEqual(scroll["unexpectedSteps"] as? Int, 0, "a flick brought no older rows, or left the page elsewhere than on its rows: \(scroll["steps"] ?? "-")")
         let fling = scroll["fling"] as? [String: Any] ?? [:]
         XCTAssertGreaterThanOrEqual(fling["rebuildsCrossed"] as? Int ?? 0, 2, "older rows placed while the page decelerated: \(fling); \(timeline)")
+        if !extra.isEmpty {
+            XCTAssertGreaterThanOrEqual(timeline.filter { $0.contains("bench: a report from inside the replay") }.count, 2, "the bench handed no count from inside a replay: \(timeline)")
+        }
         XCTAssertEqual(fling["backFrames"] as? Int, 0, "the rows went back the way they came mid-fling (at most \(fling["backMaxPt"] ?? "-") pt): \(fling["log"] ?? "-")")
         XCTAssertEqual(fling["jumpFrames"] as? Int, 0, "the rows jumped mid-fling (at most \(fling["jumpMaxPt"] ?? "-") pt over a decelerating page's move): \(fling["log"] ?? "-")")
         XCTAssertEqual(fling["endJumps"] as? Int, 0, "the page rested elsewhere than where its fling ended (at most \(fling["endJumpMaxPt"] ?? "-") pt): \(fling["log"] ?? "-")")

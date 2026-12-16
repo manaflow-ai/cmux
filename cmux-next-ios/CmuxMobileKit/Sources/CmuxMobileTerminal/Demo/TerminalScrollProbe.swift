@@ -173,6 +173,10 @@ public final class TerminalScrollProbe {
     /// `-CmuxMobileFloodBenchScrollTrackTop`: the screen reads the line at the top of the page on
     /// every frame of a deceleration (`Sample.topLine`).
     public var tracksTop = false
+    /// `-CmuxMobileFloodBenchMidReplayReport`: once a replay's last batch is parsed the screen
+    /// hears a row count taken inside the replay before the replay's own. Ghostty reports from its
+    /// renderer's thread, in no order with the feed's batches: seen once in thirty rebuilds.
+    public var midReplayReports = false
 
     /// Decelerations as a person sees them, by the numbered line at the top of the page.
     private struct Fling {

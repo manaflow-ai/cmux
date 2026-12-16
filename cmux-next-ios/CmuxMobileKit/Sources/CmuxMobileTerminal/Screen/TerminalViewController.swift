@@ -2521,6 +2521,16 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             }
             if rebuildAwaitsReport || readingMarkAwaitsReport { armReportFallback() }
             probeNote(String(format: "replay laid out: state=%@ off=%.0f of %.0f, %d rows, restore %@; %@", String(describing: scroll.state), scrollView.contentOffset.y, maxOffsetY, scrollbar.total, readingMarkAwaitsReport ? "at the next report" : "none", probeTopRow))
+            #if DEBUG
+            // The bench's (`midReplayReports`): the count of the replay's first 7/8, heard now. Not once
+            // a report counts every row the terminal holds: the replay's own is in then.
+            if rebuildAwaitsReport, let rebuild, TerminalScrollProbe.shared?.midReplayReports == true,
+               let rows = surface.screenRows()?.count, rows > scrollbar.total, rows > rebuild.total {
+                let part = max(scrollbar.total, rebuild.total + (rows - rebuild.total) * 7 / 8)
+                probeNote("bench: a report from inside the replay, \(part) of \(rows) rows")
+                scrollbarReported(total: part, offset: max(0, part - scrollbar.visible), visible: scrollbar.visible)
+            }
+            #endif
             // The mirror was reset and replayed: an open find searches the new rows.
             finder.rowsReplaced()
         }
