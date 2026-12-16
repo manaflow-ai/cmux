@@ -110,6 +110,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
+            .github/actions/ci-infra-lay
             scripts/cmux-next/agent_preflight.py
             scripts/cmux-next/arch-ratchet.py
             scripts/cmux-next/arch_counts.py
@@ -144,9 +145,13 @@ jobs:
       # here), so its registry validator kept a base-tree read that took 83-99 s in this job's blobless clone, past
       # the test-registry check's 30 s bound, and failed every PR touching a workflow or test (cmux-infra#9139 fixed
       # it there). Lay ci-stable's copy over base/scripts/ci like every other job that runs these scripts.
+      # Use the local base sparse-checkout copy instead of a remote manaflow-ai/cmux@... action ref: a remote
+      # ref makes Set up job download a full monorepo tarball (33-55 s on every PR; runs 49699852961, 49702189094,
+      # 49702202337).
       - name: Lay ci-stable scripts/ci over the base scripts (RFD 0284)
+        if: ${{ github.event.pull_request.base.ref != 'main' }}
         timeout-minutes: 2
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        uses: ./base/.github/actions/ci-infra-lay
         with:
           path: base/scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
