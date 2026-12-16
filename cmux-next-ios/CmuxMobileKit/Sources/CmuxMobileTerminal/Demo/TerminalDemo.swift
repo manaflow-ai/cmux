@@ -24,8 +24,10 @@ public struct TerminalDemoRoot: View {
                 accent: "blue")), keep: false)
         }
         let session: any TerminalSession = TerminalHostGridDemoSession.requestedSpec
-            .flatMap(TerminalHostGridDemoSession.init(spec:)) ?? MockTerminalSession(macResize: Self.macResize,
-                                                                           rowCodes: CommandLine.arguments.contains("-CmuxMobileTerminalDemoRowCodes"))
+            .flatMap(TerminalHostGridDemoSession.init(spec:)) ?? MockTerminalSession(
+            // `-CmuxMobileTerminalDemoNoIntro`: only the login line and a prompt (nothing referenced yet).
+            playsIntro: !CommandLine.arguments.contains("-CmuxMobileTerminalDemoNoIntro"), macResize: Self.macResize,
+            rowCodes: CommandLine.arguments.contains("-CmuxMobileTerminalDemoRowCodes"))
         let model = TerminalModel(session: session, artifactSource: MockArtifactSource(), title: "zsh — cmux-next")
         _model = State(initialValue: model)
         _host = State(initialValue: TerminalTabHost(model: model))
@@ -163,6 +165,12 @@ final class TerminalDemoDriver {
         if selected.contains("historyfling") { await historyFling() }
         if selected.contains("photos") { await photoLibrary(keyboard: false) }
         if selected.contains("photoskb") { await photoLibrary(keyboard: true) }
+        // Files and Links opened over the page and left open, for UI tests to measure.
+        if selected.contains("filesopen") {
+            model.showArtifacts = true
+            await wait(1.5)
+            model.demoNote = "files open"
+        }
         mark("end")
         if let log = model.controller?.presentLog, !log.isEmpty,
            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
