@@ -67,8 +67,8 @@ final class RemoteLayerCommitSend {
     }
 
     /// QuartzCore's commit phases (`CATransactionPhase`: pre-layout 0, pre-commit 1, post-commit 2).
-    static let preCommit: UInt32 = 1
-    static let postCommit: UInt32 = 2
+    nonisolated static let preCommit: UInt32 = 1
+    nonisolated static let postCommit: UInt32 = 2
 
     /// `+[CATransaction addCommitHandler:forPhase:]` on the current transaction.
     static func addCommitHandler(phase: UInt32, _ handler: @escaping @convention(block) () -> Void) -> Bool {
