@@ -46,12 +46,13 @@ for (const [font, expected] of [
   [
     20,
     [
-      // The short prompt is three lines at 320 px since #75544 replaced pretext's glyph widths with the
-      // character-count estimate (model.ts textHeight): its 42 characters overrun a 20 px line's count.
-      // TanStack Virtual measures the drawn row, so only the first placement differs, by one line.
-      [117.5, FOLDED, 117.5],
-      [52.5, 345, 52.5],
-      [52.5, 182.5, 52.5],
+      // Since #75544 replaced pretext's glyph widths with the character-count estimate (model.ts
+      // textHeight), a character is wider at a larger font (FALLBACK_CHAR_WIDTH scaled by the line
+      // height), so at font 20 each prompt estimates a line or more past what pretext measured.
+      // TanStack Virtual measures the drawn row: only the first placement uses these.
+      [117.5, FOLDED, 150],
+      [85, 507.5, 85],
+      [52.5, 280, 52.5],
     ],
   ],
 ] as const) {
