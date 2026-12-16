@@ -74,39 +74,7 @@ struct AgentTabContent {
         AgentReplySites(services: services).wire(view.model.replyLinks)
         return .agent(view)
     }
-
-    /// Defers a cold visible workspace's first agent page until its first frame has committed.
-    /// `isParked` is also true for sidebar companions, so the current workspace and its
-    /// off-screen state identify the one cold switch that is actually becoming visible.
-    private func deferColdVisiblePage(_ key: String, chat: String, machine: String?, pane: PaneController) -> Bool {
-        guard let workspace = pane.workspace,
-              workspace.state.workspaceID == workspace.workspace.id,
-              !workspace.isOffScreen,
-              !workspace.state.isOnScreenBeside(workspace.workspace.id),
-              workspace.isParked,
-              pane.services.agentTabs.existingView(chat, machine: machine) == nil else { return false }
-        let scoped = pane.services.agentTabs.tabKey(chat, machine: machine)
-        guard pane.services.agentTabs.launchDeferred.insert(scoped).inserted else { return true }
-
-        @MainActor func showAfterVisibleFrame() {
-            guard let workspace = pane.workspace,
-                  workspace.state.workspaceID == workspace.workspace.id,
-                  !workspace.isOffScreen,
-                  !workspace.state.isOnScreenBeside(workspace.workspace.id) else {
-                pane.services.agentTabs.launchDeferred.remove(scoped)
-                return
-            }
-            guard workspace.isParked else {
-                pane.services.agentTabs.launchDeferred.remove(scoped)
-                if pane.currentTabKey == key { pane.showSelected() }
-                return
-            }
-            AfterFrameCommit().run { showAfterVisibleFrame() }
-        }
-        AfterFrameCommit().run { showAfterVisibleFrame() }
-        return true
-    }
-
+    private func deferColdVisiblePage(_ key: String, chat: String, machine: String?, pane: PaneController) -> Bool { let tabs = pane.services.agentTabs, scoped = tabs.tabKey(chat, machine: machine); return DeferredVisiblePage.schedule(key: scoped, isVisible: { [weak pane] in guard let workspace = pane?.workspace else { return false }; return workspace.state.workspaceID == workspace.workspace.id && !workspace.isOffScreen && !workspace.state.isOnScreenBeside(workspace.workspace.id) && workspace.isParked && tabs.existingView(chat, machine: machine) == nil }, isParked: { [weak pane] in pane?.workspace?.isParked == true }, insert: { tabs.launchDeferred.insert($0).inserted }, remove: { tabs.launchDeferred.remove($0) }) { [weak pane] in if pane?.currentTabKey == key { pane?.showSelected() } } }
     /// The tab's page from the last quit, under the pane until `view`'s
     /// live page paints (`AgentPaneLaunchImages`): a relaunch never shows
     /// an empty agent pane. The image is the pane's first frame, so the
