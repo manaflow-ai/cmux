@@ -10,7 +10,8 @@
     "CmuxMobileAgentChatTests/StreamingVideoRegistryTests",
     "CmuxMobileAgentChatTests/StreamingVideoBufferTests",
     "CmuxMobileAgentChatTests/StreamingVideoPolicyTests",
-    "CmuxMobileAgentChatTests/LinkFileVideoStreamTests"
+    "CmuxMobileAgentChatTests/LinkFileVideoStreamTests",
+    "CmuxMobileAgentChatTests/SeekChaserTests"
   ],
   "ui": [
     "VideoStreamingUITests"
