@@ -4,8 +4,10 @@
 set -euo pipefail
 d="$(mktemp -d "$RUNNER_TEMP/signing-inputs.XXXXXX")"
 t="$d/inputs.tar"
+depth=()
+[[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=1)
 for rev in "$BUILD_SHA" "$GITHUB_SHA"; do
-  git cat-file -e "$rev^{commit}" 2>/dev/null || bash scripts/ci/nightly-steps/net-retry.sh -- git fetch --no-tags --no-recurse-submodules --depth=1 origin "$rev"
+  git cat-file -e "$rev^{commit}" 2>/dev/null || bash scripts/ci/nightly-steps/net-retry.sh -- git fetch --no-tags --no-recurse-submodules ${depth[@]+"${depth[@]}"} origin "$rev"
 done
 # Why: docs/ci/nightly-workflow-notes.md#note-56
 orig="$(git rev-parse HEAD)"
