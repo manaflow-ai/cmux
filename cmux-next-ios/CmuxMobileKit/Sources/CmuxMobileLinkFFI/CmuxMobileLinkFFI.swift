@@ -4099,6 +4099,226 @@ public func FfiConverterTypeTerminalPrediction_lower(_ value: TerminalPrediction
 
 
 /**
+ * One terminal's hidden replay hold.
+ */
+public protocol TerminalReclaimEngineProtocol: AnyObject, Sendable {
+    
+    /**
+     * The retained events, in order.
+     */
+    func held()  -> [TerminalReclaimEvent]?
+    
+    /**
+     * Whether events are currently retained.
+     */
+    func isHolding()  -> Bool
+    
+    /**
+     * Releases retained events, optionally superseding them from a grid.
+     */
+    func release(grid: TerminalReclaimGrid?)  -> [TerminalReclaimEvent]
+    
+    /**
+     * Starts a new stream replay while retaining the current held grid.
+     */
+    func restart(alternate: Bool) 
+    
+    /**
+     * The alternate-screen state last shown to the terminal surface.
+     */
+    func shownAlternate()  -> Bool
+    
+    /**
+     * Feeds one session event and returns events to show immediately.
+     */
+    func take(event: TerminalReclaimEvent, claims: Bool, phoneGrid: TerminalReclaimGrid?, alternate: Bool)  -> [TerminalReclaimEvent]
+    
+}
+/**
+ * One terminal's hidden replay hold.
+ */
+open class TerminalReclaimEngine: TerminalReclaimEngineProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_terminalreclaimengine(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_terminalreclaimengine_new($0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_terminalreclaimengine(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The retained events, in order.
+     */
+open func held() -> [TerminalReclaimEvent]?  {
+    return try!  FfiConverterOptionSequenceTypeTerminalReclaimEvent.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_terminalreclaimengine_held(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Whether events are currently retained.
+     */
+open func isHolding() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_terminalreclaimengine_is_holding(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Releases retained events, optionally superseding them from a grid.
+     */
+open func release(grid: TerminalReclaimGrid?) -> [TerminalReclaimEvent]  {
+    return try!  FfiConverterSequenceTypeTerminalReclaimEvent.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_terminalreclaimengine_release(
+            self.uniffiCloneHandle(),
+        FfiConverterOptionTypeTerminalReclaimGrid.lower(grid),$0
+    )
+})
+}
+    
+    /**
+     * Starts a new stream replay while retaining the current held grid.
+     */
+open func restart(alternate: Bool)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_terminalreclaimengine_restart(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(alternate),$0
+    )
+}
+}
+    
+    /**
+     * The alternate-screen state last shown to the terminal surface.
+     */
+open func shownAlternate() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_terminalreclaimengine_shown_alternate(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Feeds one session event and returns events to show immediately.
+     */
+open func take(event: TerminalReclaimEvent, claims: Bool, phoneGrid: TerminalReclaimGrid?, alternate: Bool) -> [TerminalReclaimEvent]  {
+    return try!  FfiConverterSequenceTypeTerminalReclaimEvent.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_terminalreclaimengine_take(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeTerminalReclaimEvent_lower(event),
+        FfiConverterBool.lower(claims),
+        FfiConverterOptionTypeTerminalReclaimGrid.lower(phoneGrid),
+        FfiConverterBool.lower(alternate),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalReclaimEngine: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = TerminalReclaimEngine
+
+    public static func lift(_ handle: UInt64) throws -> TerminalReclaimEngine {
+        return TerminalReclaimEngine(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: TerminalReclaimEngine) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalReclaimEngine {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: TerminalReclaimEngine, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalReclaimEngine_lift(_ handle: UInt64) throws -> TerminalReclaimEngine {
+    return try FfiConverterTypeTerminalReclaimEngine.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalReclaimEngine_lower(_ value: TerminalReclaimEngine) -> UInt64 {
+    return FfiConverterTypeTerminalReclaimEngine.lower(value)
+}
+
+
+
+
+
+
+/**
  * One account's Workspaces list. See the module docs for which thread calls
  * what.
  */
@@ -7800,6 +8020,63 @@ public func FfiConverterTypeTerminalChatPairing_lower(_ value: TerminalChatPairi
 
 
 /**
+ * A terminal grid, columns by rows.
+ */
+public struct TerminalReclaimGrid: Equatable, Hashable {
+    public var columns: Int32
+    public var rows: Int32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(columns: Int32, rows: Int32) {
+        self.columns = columns
+        self.rows = rows
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalReclaimGrid: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalReclaimGrid: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalReclaimGrid {
+        return
+            try TerminalReclaimGrid(
+                columns: FfiConverterInt32.read(from: &buf), 
+                rows: FfiConverterInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalReclaimGrid, into buf: inout [UInt8]) {
+        FfiConverterInt32.write(value.columns, into: &buf)
+        FfiConverterInt32.write(value.rows, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalReclaimGrid_lift(_ buf: RustBuffer) throws -> TerminalReclaimGrid {
+    return try FfiConverterTypeTerminalReclaimGrid.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalReclaimGrid_lower(_ value: TerminalReclaimGrid) -> RustBuffer {
+    return FfiConverterTypeTerminalReclaimGrid.lower(value)
+}
+
+
+/**
  * One step of a dial, `millis` after `connect` was called.
  */
 public struct TimingMark: Equatable, Hashable {
@@ -9669,6 +9946,92 @@ public func FfiConverterTypeTerminalChatSwap_lower(_ value: TerminalChatSwap) ->
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * An event retained while a hidden terminal reclaims its grid.
+ */
+
+public enum TerminalReclaimEvent: Equatable, Hashable {
+    
+    case output(data: Data
+    )
+    case alternateScreen(on: Bool
+    )
+    case hostGrid(grid: TerminalReclaimGrid
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TerminalReclaimEvent: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalReclaimEvent: FfiConverterRustBuffer {
+    typealias SwiftType = TerminalReclaimEvent
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalReclaimEvent {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .output(data: try FfiConverterData.read(from: &buf)
+        )
+        
+        case 2: return .alternateScreen(on: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 3: return .hostGrid(grid: try FfiConverterTypeTerminalReclaimGrid.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TerminalReclaimEvent, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .output(data):
+            writeInt(&buf, Int32(1))
+            FfiConverterData.write(data, into: &buf)
+            
+        
+        case let .alternateScreen(on):
+            writeInt(&buf, Int32(2))
+            FfiConverterBool.write(on, into: &buf)
+            
+        
+        case let .hostGrid(grid):
+            writeInt(&buf, Int32(3))
+            FfiConverterTypeTerminalReclaimGrid.write(grid, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalReclaimEvent_lift(_ buf: RustBuffer) throws -> TerminalReclaimEvent {
+    return try FfiConverterTypeTerminalReclaimEvent.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalReclaimEvent_lower(_ value: TerminalReclaimEvent) -> RustBuffer {
+    return FfiConverterTypeTerminalReclaimEvent.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * Settings → Connection → Transport.
  */
 
@@ -10322,6 +10685,30 @@ fileprivate struct FfiConverterOptionTypeRepairLine: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeTerminalReclaimGrid: FfiConverterRustBuffer {
+    typealias SwiftType = TerminalReclaimGrid?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTerminalReclaimGrid.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTerminalReclaimGrid.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeLinkCandidateKind: FfiConverterRustBuffer {
     typealias SwiftType = LinkCandidateKind?
 
@@ -10410,6 +10797,30 @@ fileprivate struct FfiConverterOptionSequenceTypeKeychainLeftover: FfiConverterR
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterSequenceTypeKeychainLeftover.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionSequenceTypeTerminalReclaimEvent: FfiConverterRustBuffer {
+    typealias SwiftType = [TerminalReclaimEvent]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypeTerminalReclaimEvent.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypeTerminalReclaimEvent.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -10885,6 +11296,31 @@ fileprivate struct FfiConverterSequenceTypeTimingMark: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeTimingMark.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeTerminalReclaimEvent: FfiConverterRustBuffer {
+    typealias SwiftType = [TerminalReclaimEvent]
+
+    public static func write(_ value: [TerminalReclaimEvent], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeTerminalReclaimEvent.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [TerminalReclaimEvent] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [TerminalReclaimEvent]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeTerminalReclaimEvent.read(from: &buf))
         }
         return seq
     }
@@ -11723,6 +12159,24 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalprediction_tick() != 43253) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalreclaimengine_held() != 20352) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalreclaimengine_is_holding() != 13277) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalreclaimengine_release() != 13149) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalreclaimengine_restart() != 24935) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalreclaimengine_shown_alternate() != 1789) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalreclaimengine_take() != 3617) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_apply_doc_batch() != 56771) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11790,6 +12244,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_terminalprediction_new() != 21303) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_terminalreclaimengine_new() != 24897) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_workspacesliststore_in_memory() != 41348) {
