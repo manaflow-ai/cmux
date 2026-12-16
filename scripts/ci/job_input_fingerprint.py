@@ -123,6 +123,8 @@ SWIFT_TEST = (
     "scripts/ci/cargo-mem-env.sh", "scripts/ci/cargo-mem-jobs.sh", "scripts/ci/cargo-giant-lock.sh",
     # Select Xcode sets the job's deadline (#68281) that the main-thread-heavy suites stop before.
     "scripts/ci/job_deadline.sh",
+    # Select Xcode runs the console check and the prep that wraps it (run 49857419664).
+    "scripts/ci/swift-test-prep.sh", "scripts/ci/require-console-user.sh",
     # The Swift test wrapper and shards use these to bound processes and verify execution.
     "scripts/ci/run_with_timeout.py", "scripts/ci/require_swift_test_execution.py", "scripts/ci/ci_process_tree.py",
     # The fleet step and the package, control and main-thread-heavy suite steps source it for their
