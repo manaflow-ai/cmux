@@ -877,7 +877,7 @@ class ReleaseWebBundleCacheTests(unittest.TestCase):
         self.assertLess(key_idx, r2_idx)
         self.assertLess(r2_idx, provide_idx)
         r2_step = steps[r2_idx]
-        self.assertEqual(r2_step["uses"], "./.github/actions/cache-restore")
+        self.assertEqual(r2_step["uses"], "./.github/actions/cache-restore-r2")
         self.assertEqual(r2_step["with"]["backend"], "r2")
         self.assertIn("cmux-next-web-bundles-v1-", r2_step["with"]["key"])
         provide_run = steps[provide_idx]["run"]
