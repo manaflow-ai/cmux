@@ -258,7 +258,8 @@ private final class ProofHog: @unchecked Sendable {
         #expect(collector.posts == 1, "a sample is posted while the sampler runs")
         // Proof only: the interleaving of the CI flake, forced. The first post's answer is back
         // (inFlight is 0) and shutdown()'s block has not run on the queue when sample() runs.
-        try await Task.sleep(for: .milliseconds(500))
+        // 2.5 s: past the first failure's 2 s back-off too, whichever way the first post ended.
+        try await Task.sleep(for: .milliseconds(2_500))
         core.queue.suspend()
         core.shutdown()
         core.sample()
