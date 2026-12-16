@@ -648,7 +648,9 @@ for line in sys.stdin:
     assert!(started >= window, "the queued probe started inside the hung one's window");
     answer.expect("the queued probe answers");
     assert!(
-        hub.model_lists.acp_list("fast").is_some_and(|l| l.models.iter().any(|(id, _)| id == "m-fast")),
+        hub.model_lists
+            .acp_list("fast")
+            .is_some_and(|l| l.models.iter().any(|(id, _)| id == "m-fast")),
         "the queued probe's list is kept"
     );
     assert!(!hung.is_finished(), "the hung probe still waits, without the slot");
