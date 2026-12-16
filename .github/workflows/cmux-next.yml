@@ -3948,6 +3948,19 @@ jobs:
         shell: bash
         run: echo "CMUX_TEST_REQUIRE_GUI=1" >> "$GITHUB_ENV"
 
+      # Run 49857419664 (tip suite) took mac-std on a Mac at the login window with no console user: 35 suites that
+      # need a screen (Sidebar*, NewTab*, ... `window.screen != nil`) failed after a 90 min build, test and
+      # heavy-suite run. No screen is a fact about the runner, not about the code: say so in the first minute.
+      - name: Require a console user (the suites draw windows)
+        shell: bash
+        run: |
+          user="$(python3 -I scripts/cmux-next/bench_launch.py console-user 2>/dev/null || true)"
+          if [ -z "$user" ]; then
+            echo "::error title=no console user::runner ${CMUX_NEXT_RUNNER:-$RUNNER_NAME} is at the login window; this job's suites need a screen (window.screen != nil). Run it on a gui-session-v1 runner."
+            exit 1
+          fi
+          echo "console user: $user"
+
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh && bash scripts/ci/job_deadline.sh --set 175
 
