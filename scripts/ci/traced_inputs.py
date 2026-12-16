@@ -10,11 +10,21 @@ Manifest entry kinds (paths relative to the repository root):
   F  a file opened for reading or executed       -> keyed on its git blob id and mode
   N  a directory whose entries were listed       -> keyed on the names and types of its entries (not their contents)
   E  a path stat'ed, probed or opened and absent -> keyed on what is there: blob mode, tree, or nothing
+  M  a directory listed only by Python's import system to look modules up -> keyed on the names and types of its
+     entries that could be one of the modules looked up (`import_tails`), not on the rest
 Reads of paths the job itself wrote and git does not track are outputs, not inputs. Reads under `.git/` and git
 subprocesses are classified by command: `ls-files` keys on the whole path list (`L`), anything that reads history
 or the commit itself makes the job unkeyable by tree. A connect() to a non-local address, and a read of an
 untracked file the job did not write, are recorded as risks: shadow mode reports them, and `key` refuses with
 --strict.
+
+Python imports: the import system lists every sys.path directory once (FileFinder's cache) and then answers each
+lookup from that list, so a test's own folder is listed by every test that imports anything, and a new file there
+would move every key. `trace` puts a sitecustomize on PYTHONPATH (IMPORT_HOOK) that marks, with a stat of a path that
+does not exist, each module name PathFinder looks up and each listing the import system makes. A directory whose
+every opening in a process is such a listing is keyed on the entries that could be one of the names looked up
+(STEM or STEM.SUFFIX). Where anything else opened it, or a process ran without the hook (`python -I`, `-E`, `-S`,
+another language), it stays N.
 
 Shadow mode (nothing is skipped): `shadow` keys this run with the previous run's manifest, finds the receipt a
 reusing scheduler would have used, and reports `would_reuse`; the run then executes in full and its own fresh
@@ -46,7 +56,9 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
 
-VERSION = 1
+VERSION = 2
+KINDS = "FNEM"
+RANK = {"E": 0, "M": 1, "N": 2, "F": 3}
 SYSCALLS = "%file,getdents64,connect"
 WRITE_FLAGS = ("O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND", "O_TMPFILE")
 MUTATING = {"unlink", "unlinkat", "rename", "renameat", "renameat2", "mkdir", "mkdirat", "rmdir", "symlink",
@@ -67,6 +79,71 @@ IGNORED_UNTRACKED = re.compile(r"(^|/)(__pycache__/.*|[^/]*\.pyc|\.pytest_cache/
 # A cached import: DIR/__pycache__/STEM.TAG[.opt-N].pyc, or DIR/STEM.pyc beside it. Python only stats the source and
 # loads the cache when the cache is current, so the source never shows as read. The cache stands for the source.
 PYC = re.compile(r"^(?P<dir>(?:.*/)?)(?:__pycache__/(?P<stem>[^/.]+)\.[^/.]+(?:\.opt-\d+)?|(?P<legacy>[^/.]+))\.pyc$")
+
+
+# The stat marks IMPORT_HOOK leaves: MARK/i/<module name looked up> and MARK/l/<directory listed, %-quoted>.
+MARK_DIR = ".traced-inputs-mark"
+IMPORT_HOOK = r"""
+# traced_inputs.py: mark the module lookups and directory listings of Python's import system (see that script).
+import os as _o, sys as _s
+
+
+def _traced_inputs_hook():
+    m = _o.environ.get("TRACED_INPUTS_MARK")
+    if not m:
+        return
+
+    def mark(kind, value):
+        try:
+            _o.stat(m + "/" + kind + "/" + value)
+        except (OSError, ValueError):
+            pass
+
+    import importlib.machinery as im
+    orig = im.PathFinder.find_spec.__func__
+
+    def find_spec(cls, fullname, path=None, target=None):
+        mark("i", str(fullname))
+        return orig(cls, fullname, path, target)
+
+    im.PathFinder.find_spec = classmethod(find_spec)
+
+    def hook(event, args):
+        if event == "os.listdir":
+            try:
+                if _s._getframe(1).f_code.co_name != "_fill_cache":
+                    return
+                d = args[0] if args and args[0] not in (None, "", b"") else _o.getcwd()
+                d = _o.path.abspath(_o.fsdecode(d))
+                mark("l", d.replace("%", "%25").replace("/", "%2F"))
+            except Exception:
+                pass
+
+    _s.addaudithook(hook)
+    # Then the sitecustomize this one shadows, if any, as Python would have run it.
+    here = _o.path.dirname(_o.path.abspath(__file__))
+    spec = im.PathFinder.find_spec("sitecustomize", [p for p in _s.path if _o.path.abspath(p or ".") != here])
+    if spec is not None and spec.loader is not None:
+        spec.loader.exec_module(_s.modules[__name__])
+
+
+_traced_inputs_hook()
+"""
+
+
+def import_hook_env(tmp: Path, env: dict[str, str]) -> dict[str, str]:
+    """ENV with IMPORT_HOOK's sitecustomize first on PYTHONPATH and its mark directory (which never exists) set."""
+    hook = tmp / "import-hook"
+    hook.mkdir(exist_ok=True)
+    (hook / "sitecustomize.py").write_text(IMPORT_HOOK)
+    path = env.get("PYTHONPATH")
+    return {**env, "PYTHONPATH": str(hook) + (os.pathsep + path if path else ""),
+            "TRACED_INPUTS_MARK": str(tmp / MARK_DIR)}
+
+
+def import_tail_matches(name: str, tails: set[str]) -> bool:
+    """NAME (a directory entry) could be a module or package whose last name part is in TAILS: STEM or STEM.SUFFIX."""
+    return name.split(".", 1)[0] in tails
 
 
 def pyc_source(p: str, prefix: str | None = None) -> str | None:
@@ -142,6 +219,10 @@ class Trace:
         self.by_pid: dict[str, set[str]] = {}  # pid file -> every path it touched (to find who read .git)
         self.pid = ""
         self.cwd: dict[str, str] = {}  # pid file -> its working directory (strace -y decorates AT_FDCWD)
+        self.listed_by: dict[str, set[str]] = {}  # directory -> pid files that read its entries
+        self.opened: dict[tuple[str, str], int] = {}  # (pid file, path) -> successful opens, any flags
+        self.import_names: dict[str, set[str]] = {}  # pid file -> module names its import system looked up
+        self.import_listings: dict[tuple[str, str], int] = {}  # (pid file, directory) -> import-system listings
 
     def feed(self, line: str) -> None:
         m = LINE.match(line)
@@ -156,7 +237,9 @@ class Trace:
         if call == "getdents64" or call == "getdents":
             d = DECOR.match(args[0]) if args else None
             if d:
-                self.listed.add(unescape(d.group("path")))
+                path = unescape(d.group("path"))
+                self.listed.add(path)
+                self.listed_by.setdefault(path, set()).add(self.pid)
             return
         if call == "connect":
             if ok or "EINPROGRESS" in ret:
@@ -179,9 +262,21 @@ class Trace:
                 paths.append(resolve(args[i - 1] if i and DECOR.match(args[i - 1] or "") else None, unescape(q.group(1))))
         if not paths:
             return
+        mark = f"/{MARK_DIR}/"
+        if mark in paths[0]:
+            kind, _, value = paths[0].split(mark, 1)[1].partition("/")
+            if kind == "i":
+                self.import_names.setdefault(self.pid, set()).add(value)
+            elif kind == "l":
+                key = (self.pid, value.replace("%2F", "/").replace("%25", "%"))
+                self.import_listings[key] = self.import_listings.get(key, 0) + 1
+            return
         self.by_pid.setdefault(self.pid, set()).update(paths)
         if call in OPENS:
             flags = args[2] if call != "open" and len(args) > 2 else (args[1] if len(args) > 1 else "")
+            if ok:
+                key = (self.pid, paths[0])
+                self.opened[key] = self.opened.get(key, 0) + 1
             if any(f in flags for f in WRITE_FLAGS):
                 self.written.add(paths[0])
             elif ok and "O_DIRECTORY" not in flags:
@@ -306,7 +401,7 @@ def build_manifest(tr: Trace, root: Path, rev: str, command: list[str]) -> dict:
             kind = "E"  # key on its absence at REV; the risk list names it
         if not tracked and r in written:
             return
-        rank = {"E": 0, "N": 1, "F": 2}
+        rank = RANK
         if idx.get(r, ("", "", ""))[1] == "tree" and kind == "F":
             kind = "N"
         if rank[kind] >= rank.get(entries.get(r, "E"), 0) or r not in entries:
@@ -314,10 +409,11 @@ def build_manifest(tr: Trace, root: Path, rev: str, command: list[str]) -> dict:
                 return
             entries[r] = kind
 
+    import_only, tails = import_listed(tr)
     for p in tr.probed:
         add("E", p)
     for p in tr.listed:
-        add("N", p)
+        add("M" if p in import_only else "N", p)
     for p in tr.reads:
         add("F", p)
     git_class = None
@@ -351,8 +447,37 @@ def build_manifest(tr: Trace, root: Path, rev: str, command: list[str]) -> dict:
         "git_paths": sorted(git_paths)[:200],
         "risks": {"untracked_reads": sorted(untracked)[:500], "network": sorted(tr.connects)},
         "outside": dict(sorted(outside.items(), key=lambda kv: -kv[1])[:40]),
-        "counts": {k: sum(1 for v in entries.values() if v == k) for k in "FNE"},
+        "import_tails": sorted(tails) if "M" in entries.values() else [],
+        "counts": {k: sum(1 for v in entries.values() if v == k) for k in KINDS},
     }
+
+
+def import_listed(tr: Trace) -> tuple[set[str], set[str]]:
+    """(directories whose every opening, in every process that read their entries, was a listing by Python's import
+    system; the last name part of every module any hooked process looked up). Paths compare after realpath: the
+    listing's fd is the kernel's path, the hook's mark and the open are the process's own spelling."""
+    real: dict[str, str] = {}
+
+    def rp(path: str) -> str:
+        if path not in real:
+            real[path] = os.path.realpath(path)
+        return real[path]
+
+    listings: dict[tuple[str, str], int] = {}
+    for (pid, d), n in tr.import_listings.items():
+        listings[(pid, rp(d))] = listings.get((pid, rp(d)), 0) + n
+    if not listings:
+        return set(), set()
+    names = {os.path.basename(rp(d)) for d in tr.listed_by}
+    opens: dict[tuple[str, str], int] = {}
+    for (pid, path), n in tr.opened.items():
+        if os.path.basename(path) in names or os.path.basename(rp(path)) in names:
+            opens[(pid, rp(path))] = opens.get((pid, rp(path)), 0) + n
+    only = {d for d, pids in tr.listed_by.items()
+            if all(listings.get((pid, rp(d)), 0) > 0 and opens.get((pid, rp(d)), 0) == listings[(pid, rp(d))]
+                   for pid in pids)}
+    tails = {name.rpartition(".")[2] for ns in tr.import_names.values() for name in ns}
+    return only, tails
 
 
 def cmd_trace(a: argparse.Namespace) -> int:
@@ -361,12 +486,13 @@ def cmd_trace(a: argparse.Namespace) -> int:
         return 127
     root = Path(a.root).resolve()
     with tempfile.TemporaryDirectory(prefix="traced-inputs-") as tmp:
-        raw = Path(a.raw) if a.raw else Path(tmp)
+        raw = Path(a.raw) if a.raw else Path(tmp) / "raw"  # tmp also holds the import hook
         raw.mkdir(parents=True, exist_ok=True)
         # One file per process (-ff): a pid's reads stay with its own execve, so we know which process asked git.
         n = sum(1 for _ in raw.glob("t.*"))
         st = subprocess.run(["strace", "-f", "-ff", "--seccomp-bpf", "-qq", "-y", "-s", "4096", "-e", f"trace={SYSCALLS}",
-                             "-e", "signal=none", "-o", str(raw / f"t{n:03d}" if n else raw / "t"), *a.cmd])
+                             "-e", "signal=none", "-o", str(raw / f"t{n:03d}" if n else raw / "t"), *a.cmd],
+                            env=import_hook_env(Path(tmp), dict(os.environ)))
         man = manifest_from_raw(raw, root, a.rev, a.cmd)
     man["exit"] = st.returncode
     write_manifest(man, Path(a.out), a.append)
@@ -439,7 +565,8 @@ def cmd_trace_job(a: argparse.Namespace) -> int:
             t0 = time.monotonic()
             st = subprocess.run(["strace", "-f", "-ff", "--seccomp-bpf", "-qq", "-y", "-s", "4096", "-e",
                                  f"trace={SYSCALLS}", "-e", "signal=none", "-o", str(raw / "t"), "bash", "--noprofile",
-                                 "--norc", "-eo", "pipefail", str(sh)], cwd=root, env={**os.environ, **env},
+                                 "--norc", "-eo", "pipefail", str(sh)], cwd=root,
+                                env=import_hook_env(Path(tmp), {**os.environ, **env}),
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             man = manifest_from_raw(raw, root, a.rev, [name])
             man["exit"] = st.returncode
@@ -480,7 +607,7 @@ def write_manifest(man: dict, out: Path, append: bool) -> None:
     """Write MAN; with append, merge it into the manifest already at OUT (one step of a multi-step job each)."""
     if append and out.exists():
         old = json.loads(out.read_text())
-        rank = {"E": 0, "N": 1, "F": 2}
+        rank = RANK
         for p, k in old["entries"].items():
             if rank[k] > rank.get(man["entries"].get(p, "E"), -1) or p not in man["entries"]:
                 man["entries"][p] = k
@@ -493,20 +620,22 @@ def write_manifest(man: dict, out: Path, append: bool) -> None:
             man["risks"][r] = sorted(set(old["risks"][r]) | set(man["risks"][r]))[:500]
         man["command"] = old["command"] + [man["command"]] if isinstance(old["command"][0], list) else [old["command"], man["command"]]
         man["exit"] = max(old.get("exit", 0), man.get("exit", 0))
-        man["counts"] = {k: sum(1 for v in man["entries"].values() if v == k) for k in "FNE"}
+        man["import_tails"] = sorted(set(old.get("import_tails", [])) | set(man.get("import_tails", [])))
+        man["counts"] = {k: sum(1 for v in man["entries"].values() if v == k) for k in KINDS}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(man, indent=1) + "\n")
 
 
 def states(man: dict, root: Path, rev: str, idx: dict | None = None) -> list[tuple[str, str, str]]:
     idx = idx if idx is not None else tree_index(root, rev)
-    children: dict[str, list[str]] | None = None
+    children: dict[str, list[tuple[str, str]]] | None = None
+    tails = set(man.get("import_tails", []))
     out = []
     for path, kind in man["entries"].items():
         mode, typ, oid = idx.get(path, ("", "absent", ""))
         if kind == "F":
             st = f"{mode} {typ} {oid}" if typ != "tree" else "tree"
-        elif kind == "N":
+        elif kind in ("N", "M"):
             if typ != "tree":
                 st = typ
             else:
@@ -515,8 +644,10 @@ def states(man: dict, root: Path, rev: str, idx: dict | None = None) -> list[tup
                     for p, (_m, t, _o) in idx.items():
                         if p:
                             parent, _, name = p.rpartition("/")
-                            children.setdefault(parent, []).append(f"{t[0]}:{name}")
-                st = hashlib.sha256("\n".join(sorted(children.get(path, []))).encode("utf-8", "surrogateescape")).hexdigest()
+                            children.setdefault(parent, []).append((name, f"{t[0]}:{name}"))
+                rows = [row for name, row in children.get(path, [])
+                        if kind == "N" or import_tail_matches(name, tails)]
+                st = hashlib.sha256("\n".join(sorted(rows)).encode("utf-8", "surrogateescape")).hexdigest()
         else:
             st = typ if typ != "blob" else f"blob {mode}"
         out.append((kind, path, st))
@@ -554,7 +685,7 @@ def cmd_entries(a: argparse.Namespace) -> int:
     return 0
 
 
-ROW_KIND = {"F": "blob", "E": "blob", "N": "names", "T": "tree"}
+ROW_KIND = {"F": "blob", "E": "blob", "N": "names", "M": "names", "T": "tree"}  # M exports as all its names
 
 
 def compact(entries: dict[str, str], idx: dict[str, tuple[str, str, str]]) -> dict[str, str]:
@@ -594,7 +725,7 @@ def export_rows(man: dict, pinned: list[str], idx: dict | None = None) -> list[s
     rows = []
     for path, kind in man["entries"].items():
         if not path:
-            if kind == "N":  # the root listed: `REV:` is its tree, keyed on its names
+            if kind in ("N", "M"):  # the root listed: `REV:` is its tree, keyed on its names
                 rows.append("* names .")
             continue  # the root stat'ed or opened: it always exists, so it keys nothing
         if not listable(path):
@@ -656,13 +787,14 @@ def cmd_audit(a: argparse.Namespace) -> int:
 
     missed = []
     for path, kind in man["entries"].items():
-        if under_tree(path) or (not path and kind != "N"):  # the root always exists: only its listing keys
+        if under_tree(path) or (not path and kind not in ("N", "M")):  # the root always exists: only a listing keys
             continue
         have = covered.get(path)
         # names covers a listing, blob covers a file read or an absent probe; a blob row on a directory is its tree.
         # exists covers a probe, and a read of a path that is a directory (states() keys both as its type); it
         # never covers a listing, and it keys a file on its blob id, so it covers a file read too.
-        if have is None or (kind == "N" and have not in ("names", "blob")) or (kind != "N" and have == "names"):
+        listing = kind in ("N", "M")
+        if have is None or (listing and have not in ("names", "blob")) or (not listing and have == "names"):
             missed.append(f"{kind} {path}")
     out = {"missed": len(missed), "examples": missed[:30], "git": man.get("git"),
            "untracked_reads": man["risks"]["untracked_reads"][:10], "network": man["risks"]["network"][:10]}
