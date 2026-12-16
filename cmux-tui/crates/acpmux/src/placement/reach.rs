@@ -72,12 +72,17 @@ const REFUSED_KIND: &str = "refused";
 pub fn refused_start(error: &crate::rpc::RpcError) -> Option<String> {
     // A refusal of the request itself (a harness or preset no one by that name, bad preset args)
     // is the caller's mistake on any host: the host stays in the pick. A host names it with
-    // [`crate::rpc::BAD_REQUEST`]; one from before that reason is read by its message.
+    // [`crate::rpc::BAD_REQUEST`]; one from before that reason is read by its message
+    // (`hub/resolve.rs`: an unknown harness or preset, preset args, a preset a remote start
+    // never takes).
     // 2026-12-16: one start that asked for `gpt-6.2-sol` as a harness took the only lane host
     // under its cap out of the pick for ten minutes, and every placement went to a host far past
     // its cap as the overloaded fallback.
     let said = error.message.trim_start();
-    if ["unknown harness ", "unknown preset "].iter().any(|p| said.starts_with(p)) {
+    let remote_preset = "a remote-origin session never starts with";
+    if ["unknown harness ", "unknown preset ", "args: "].iter().any(|p| said.starts_with(p))
+        || (said.starts_with("preset ") && said.contains(remote_preset))
+    {
         return None;
     }
     let reason = error.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str);

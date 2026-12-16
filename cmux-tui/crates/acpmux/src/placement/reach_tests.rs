@@ -163,6 +163,10 @@ fn a_refusal_of_the_request_is_the_callers_not_the_hosts() {
         assert_eq!(refused_start(&old_host(text)), None, "{name:?}");
     }
     assert_eq!(refused_start(&old_host("unknown preset \"p\"; presets: none".into())), None);
+    let remote_preset = "preset \"p\" carries harness args or a system prompt, which a remote-origin session never starts with (remote chains build their settings from scratch)";
+    assert_eq!(refused_start(&old_host(remote_preset.into())), None);
+    let args = "args: only Claude Code harnesses take preset args; this harness takes none";
+    assert_eq!(refused_start(&old_host(args.into())), None);
     let named = RpcError::invalid_params("preset \"p\" carries harness args")
         .with_data(json!({"reason": crate::rpc::BAD_REQUEST}));
     assert_eq!(refused_start(&named), None);
