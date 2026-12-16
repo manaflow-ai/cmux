@@ -1,0 +1,12 @@
+{
+  "steps": [
+    {"action": "newTab"},
+    {"wait": 2},
+    {"click": {"element": {"role": "AXButton", "label": "Model"}}},
+    {"wait": 2},
+    {"look": {"element": {"role": "AXTextField", "labelContains": "Type to search models"}, "timeout": 10}},
+    {"type": {"element": {"role": "AXTextField", "labelContains": "Type to search models"}, "text": "codex"}},
+    {"wait": 2},
+    {"shot": "model-picker-search"}
+  ]
+}

@@ -1,0 +1,28 @@
+ci-step phase: workspace 1.6s
+ci-step source src: https://github.com/manaflow-ai/cmuxterm-hq.git at 334924dd2445ab0dcd83518f68b30b298204a895 (1773861 bytes, from the controller)
+ci-step phase: checkout 1.3s
+ci-step phase: toolchain 0.0s
+ci-step phase: inputs and tools 0.0s
+ci-step hv-83003-038b202ced4e-49852013342-1: build-fleet/pr_capture/fleet-step-hot-verify.sh checked against the reviewed branches by the controller
+ci-step phase: reviewed-script check 0.0s
+ci-step phase: infra overlay 0.0s
+ci-step Xcode (CMUX_CI_XCODE_APP unset: the host's, xcode-select -p=/Applications/Xcode_27.2.app/Contents/Developer):
+Xcode 27.2
+Build version 27B52
+ci-step phase: xcode 0.1s
+console-hygiene: {"action": "summary", "hidden": 0, "left": 0, "mode": "answer", "pressed": 0, "seconds": 0.0}
+ci-step: gui-instance slot overmac-01: overmacd lease om5c9a72fe8aac (HOME /Users/Shared/cmux-overmac/leases/om5c9a72fe8aac/home, ceiling plain dir (CMUX_OVERMAC_HOME_QUOTA_GB=0))
+ci-step hv-83003-038b202ced4e-49852013342-1: gui-session-v1 step in cmux's console session, gui-instance slot overmac-01 (overmacd /var/run/cmux-overmac/overmacd.sock)
+ci-step phase: session 0.3s
+ci-step setup: 3.2s before the script (workspace 1.6s, checkout 1.3s)
+ci-step hv-83003-038b202ced4e-49852013342-1: build-fleet/pr_capture/fleet-step-hot-verify.sh zeNrk1l2LnUdyAOD_8oLvZqz67uoBEYQT45tcOZCQD0xVV7Vm8IxGOXNGsWP835cjr9nxXq1gEQu660P3eavpeqiqX46Hx-rj5rh9PF9_6NPd_vm4Op7WbT_EcYNXx_vTceMMwFfHbUcdNwewJwGtLmnN2aNptEXD7E0DcgAamMdxddw_Pv543JxPz311fLirfvz9x9M5zn3cvHu-v7863t29vT3f_3zcHPdx7qfzcXW8e3y3Pt7qw_XH4Ncvg17LdCVAZqFrPK6Oin54fPfD022c-rj55Xj_nPd3T7e_B7uND33c_Ncvx499CbJPjw_XO81zTtSAURNSPUxIa4uuCLbpG3ikHlfH8-n-cpPz-f3TzatXsNCGNlRvq8ZIDoWQxlFLTe3rE3297h-fa9_HqZ_Oj6d421-vx4dX6-H5p-t9332-jtP5bsc6P736y4ono3aEc7pSQHTKdjARFeUawiNldnBVYM2tVu3FxXOEKOs__cf1m4f_v35z__bxdHe-fXj95t-_l-vv_vXNN9fff_eG1P77GYDst1PfnLr63fku7l8LWgKOle4mTL4FYQpNcUZwiK_oWwIyJLSv6Nt4Pj9-Rd8-8WX9f0_yw6n_97mfzi8__s9x7te__-ff0FRZ__PlgX_56f3dqZ9euwnAy43v796-6_quo_r09Pr28en817txfj716-mQe5u0Dvcp1rjYhmhnNkGC19Acg7eFCrGO0UxFhoUTmveF-G2Q2nFztLObVavQNnX33qClTGhowmtxjuZUFDUwNGrPtbvQNjDrhflDP2Sfjps_Q7z-CPG3fJ-f745fr_5Ab5WlhVLgkmEhq6VFZi-BGeo0BvvcEJ-P3qyxin1mka-YRsGwYg1CSOVBI3Y246zec0IVTg_KNcyTKWx8SfR8FGxKZZvqLvvyOKYNxDtlZglpjIUBtsOtGSoKNEdPqeUbXtJz2SkD5tgDp1XPJS3DO2vwEkPTWOYyd6DELo_IHc6VZmO11qfTa3Sl5bWExdFlQNtYUMHDzGiNKIn9Gen1WF3umRO2s29tthW1B6Uij3Y23bWpfdOemEZRPG1OyrFtxZdET2POVKq5Y6XLpGYrJhlDOgfZph4g8wLPU-bANF65k6FyxaSX9GpsbYwAwTFhosquqIzBq2XGlsvzEts0wb0nzbVUyfZs5-zIT6anvBi5yKF4GS2HRg1NlsW9AWGv4Uz5-ejh6mQIaAMRMZPJrL6rswKVd6q0kpED7bRNobbKNhDhmNL8RdGjnENyUeYeoJR70-DaVhxDmSSjvHXZ4gGU3Lllt-DaonvWeEnPdkvNnNi5C3BmseraM2qOqgs_uJTODImm_K1kVcekdGfZ-5PpBZLXZV7aThGXvpsFmSaxvDnmBpP0OT5jw21dMGklgoBrNa3QpuGTN62G3Xtvw0aXpBDaIrhKh3mEEawviZ65LTZWwYEsbAiuDROxOTSNlGAsYveVQzpcRHzLLJ1zBi19SQ-Ehbg2IUK2LG-KdnFIGMNrlIev3gCXJFiN7HazjTJrJ-On02ueMMIhnBdxxqKIOXBLoGJK0NBc0P756IUADqSFuDdIMEY21pwgWg0jbFWoKc9lXL6spxpWYFSIzfyiGi717MnCsGuoXfKGpDwvHZYHj1ZEAhHlEbM0K2zwiEKphOz9h6q32aTQoEW27tlrjB3ohlSXbMCcMk0XC4BMZBQHsGxBbHd2-GR6A32tyrjUThAALoStlXhRJ0IMl2ae9PnoKdJstwSZokOAFlssjKWlu2ZzleoSYOzYGONSF1WqnCrFqP-h6dnflx5uyb2Dpm1GHTKcQiBCeXA3uZt2as9pABO4JnIUarEZIKS8pDckQWdM8bBa4rGlkxJFIVao5JzTu3wnYe-9gpD3QAcd5Gj-yfQutxuuDrtRP05TC3SBLWmn2DYTldU_I72h0AMXMfteJO4iHDjSYGltmxCRIDTCqS9z8Vg4VIBBh7Lv-SXRo95lHXPZWFQraC6dhNQh zsxG26UpPUWcChXFZdAlltlZB9kt6tEs5qWokIvXMlImFH9sLpHmLLlEQU-8aCYLLtoBoMFL4-hvo_c-vv_5pAI2ZMbk at 334924dd2445ab0dcd83518f68b30b298204a895 nofile=65536
+hot-verify-run: steps-miss-change: the look did not drive the changed webview paths: the capture ran only the default steps (new-tab, settings); add a look flow or pass --state
+hot-verify-run: nightly build=4985169715201
+hot-verify-run: packed 1116160 bytes for the step's artifact (look exit 0)
+hot-verify-run: [cmux-ci look: steps-miss-change] the look did not drive the changed webview paths: the capture ran only the default steps (new-tab, settings); add a look flow or pass --state
+ci-step: stopped 3 process(es) that outlived the step:
+  69846 /Library/Application Support/cmux-build-worker/work/steps/1e56d0e1e789e8f2703c5a68/src
+  69872 git -C /Users/Shared/cmux-build-fleet/cache/hot-verify/slot/overmac-01/cmux repack -d -q --geometric=2 GOMODCACHE=/Users/Shared/cmux-build-fleet/cache/go-mod CM
+  69875 /opt/homebrew/opt/git/libexec/git-core/git pack-objects --quiet --delta-base-offset --honor-pack-keep .git/objects/pack/.tmp-69872-pack --stdin-packs BUILD_JOBS
+ci-step hv-83003-038b202ced4e-49852013342-1 exited 1
+ci-step hv-83003-038b202ced4e-49852013342-1 failed-step artifact out.tar: sha256:599a3d3960c4a8e67279dbf7420e6ec986203d5e275a08622124c307e9d6f601 (cmux-ci artifact 1e56d0e1e789e8f2703c5a68 OUTPUT --failed)
