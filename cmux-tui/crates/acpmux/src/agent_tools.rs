@@ -1423,16 +1423,17 @@ fn resolve_servers(inputs: &Inputs) -> AgentTools {
             env: vec![],
         });
     }
-    // `agents.guidance.claude` off leaves `cmux-chat` out of the plugin, not only the pointer.
-    let chat_skill = crate::agent_guidance::Switches::current().claude;
-    let plugin_dir =
-        match materialize(&inputs.state_dir, |skill| chat_skill || skill != "cmux-chat") {
-            Ok(dir) => Some(dir),
-            Err(e) => {
-                tracing::warn!("agent tools: the skills plugin was not written: {e:#}");
-                None
-            }
-        };
+    // Every cmux skill stays in the plugin, `cmux-chat` too: Claude Code lists a skill's
+    // description and loads its body only when the model picks it, so a skill is a capability,
+    // not steering. Tying it to `agents.guidance.claude` dropped it from every chat once that
+    // switch went off by default (#85422).
+    let plugin_dir = match materialize(&inputs.state_dir, |_| true) {
+        Ok(dir) => Some(dir),
+        Err(e) => {
+            tracing::warn!("agent tools: the skills plugin was not written: {e:#}");
+            None
+        }
+    };
     let user_plugin_dir = user_plugin(&inputs.state_dir);
     AgentTools {
         servers,
