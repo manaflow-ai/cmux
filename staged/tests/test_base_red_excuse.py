@@ -3506,7 +3506,7 @@ class StatusOnlyChecks(unittest.TestCase):
         A green status the pool posts is no red, and no run is read for it."""
         name = "land gates (routed step-table checks)"
         self.status = {"context": name, "state": "success", "description": "passed on the cmux pool",
-                       "target_url": "http://100.89.225.106:18765/v1/required-checks?head=" + HEAD}
+                       "target_url": "http://100.64.0.246:18765/v1/required-checks?head=" + HEAD}
         lines = excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[name])
         self.assertTrue(any(line.startswith(f"excused '{name}': its newest status on {HEAD} is success")
                             for line in lines), lines)
@@ -3685,7 +3685,7 @@ class JoblessStatusChecks(unittest.TestCase):
         self.CONTEXT = name
         pool = f"failed on the cmux pool (exit 1); rerun: POST /v1/required-checks/rerun?head={HEAD[:12]}"
         self.head = {"context": name, "state": "failure", "description": pool,
-                     "target_url": f"http://100.89.225.106:18765/v1/required-checks?head={HEAD}"}
+                     "target_url": f"http://100.64.0.246:18765/v1/required-checks?head={HEAD}"}
         self.base = {self.TIP: [], self.OLDER: [dict(self.head, state="success", description="passed on the cmux pool")]}
         with unittest.mock.patch.dict(os.environ, {"CMUX_CI_CONTROLLER": "http://controller.test:1/"}):
             with self.assertRaises(excuse.Refused) as said:
@@ -6054,7 +6054,7 @@ class PoolStatusRed(unittest.TestCase):
     read only the Actions twin and refused "is skipped: it has no verdict to compare with the base; re-run it", and a
     re-run of a skipped job comes back skipped. The pool's red is named as the pool's, with the controller's rerun."""
     NAME = "clippy (changed cmux-tui packages)"
-    CONTROLLER = "http://100.89.225.106:18765"
+    CONTROLLER = "http://100.64.0.246:18765"
 
     def setUp(self):
         self.gh = StatusGitHub()
@@ -19194,7 +19194,7 @@ class OtherPrSetupRed(unittest.TestCase):
     # into such a step, with the line that step prints (scripts/e2e/backend-up.sh:104, mobile-dev-launch.sh:396-399,
     # `bun install --frozen-lockfile`).
     HEALTH = ("##[error][infra-preflight] backend health: iroh-v2 never answered at "
-              "https://cmux-e2e-backend.tail137216.ts.net:8443/health")
+              "https://cmux-e2e-backend.tail1234.ts.net:8443/health")
     SIGN_IN = ("error: dev.cmux.ios.ci-e2e never published a signed-in app receipt for profile agent (waited 120 "
                "seconds)")
     LOCKFILE = "error: lockfile had changes, but lockfile is frozen"
