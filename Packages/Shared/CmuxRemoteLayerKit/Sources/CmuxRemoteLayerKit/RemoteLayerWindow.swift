@@ -7,6 +7,18 @@ import CmuxRemoteLayerWire
 /// ``RemoteLayerHelper/run()`` makes it the shared application when the helper has none yet.
 public final class RemoteLayerApplication: NSApplication {
     public override var isActive: Bool { windows.contains { ($0 as? RemoteLayerWindow)?.hostActive == true } }
+
+    /// The pane window that has cmux's keyboard (else the helper's first one) is the key and main window, as the
+    /// window a person types in is in an app. AppKit's own are nil, since the window never becomes key for real, and an
+    /// action sent to no target starts at them: a text view's Cut, Copy and Paste menu, a button with no target,
+    /// `NSApp.sendAction(_:to: nil, from:)` found nothing and stayed disabled or did nothing.
+    public override var keyWindow: NSWindow? { super.keyWindow ?? paneWindow }
+    public override var mainWindow: NSWindow? { super.mainWindow ?? paneWindow }
+
+    private var paneWindow: NSWindow? {
+        let panes = windows.compactMap { $0 as? RemoteLayerWindow }
+        return panes.first { $0.hostFocused } ?? panes.first
+    }
 }
 
 /// AppKit's private live-resize methods on `NSWindow`, declared so ``RemoteLayerWindow/setLiveResize(_:)`` takes their
