@@ -605,7 +605,13 @@ dispatch = [
     *ci_stable[3:],
     "core.setOutput('feeds', oneJobArm64 ? 'appcast-arm64.xml' : feeds.join(' '));",
 ]
-layouts = (in_tree, ci_stable, dispatch)
+# The overlay can require every requested leg for a pinned RC preparation.
+# Once that decision is present, only accept the layout with its explicit veto.
+if "const rcPrepareOnly =" in lines:
+    layouts = ([line.replace("!isRcDryRun && variants.length", "!isRcDryRun && !rcPrepareOnly && variants.length")
+                for line in dispatch],)
+else:
+    layouts = (in_tree, ci_stable, dispatch)
 sys.exit(0 if any(all(b in lines for b in layout) for layout in layouts) else 1)
 NIGHTLY_VARIANTS
 then
@@ -698,6 +704,7 @@ for step in "Gate distribution with syspolicy_check" "Generate Sparkle appcasts 
   step_if="$(awk -v name="      - name: $step" '$0 == name { found=1; next } found && /^        if: / { sub(/^        if: /, ""); print; exit }' "$WORKFLOW_FILE")"
   expected="$ACCEPTED_ONLY"
   [ "$step" = "Gate distribution with syspolicy_check" ] || expected="$NOT_NOTARY_TEST"
+  [ "$step" != "Generate Sparkle appcasts (nightly)" ] || expected="inputs.rc_dry == '' && $expected"
   # Shared with nightly-next-one, whose steps also skip once its run left the push slot (LEFT_SLOT).
   step_if="${step_if% && !env.LEFT_SLOT}"
   if [ "$step_if" != "$expected" ]; then
@@ -920,7 +927,15 @@ if ! grep -Fq 'const label = `${process.env.CHANNEL_RELEASE_TAG}-failure`;' "$RO
 fi
 
 # #80049: an rc-dry/** run (an RC that signs and publishes nothing) never publishes.
-if ! grep -Fq "const shouldPublish = !seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;" "$WORKFLOW_FILE" \
+prepare_guard=""
+if grep -Fq 'const rcPrepareOnly =' "$WORKFLOW_FILE"; then
+  prepare_guard='!rcPrepareOnly && '
+  grep -Fq "core.setOutput('no_publish', rcPrepareOnly || notaryPaused || notaryTest ? 'true' : 'false');" "$WORKFLOW_FILE" || {
+    echo "FAIL: pinned RC preparation must disable the publish job"
+    exit 1
+  }
+fi
+if ! grep -Fq "const shouldPublish = ${prepare_guard}!seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;" "$WORKFLOW_FILE" \
   || ! grep -Fq "core.setOutput('should_publish', shouldPublish ? 'true' : 'false');" "$WORKFLOW_FILE"; then
   echo "FAIL: nightly decide step must expose should_publish only for main, nightly-next and rc/ refs that are not rc-dry, measurement or fast runs"
   exit 1
@@ -1598,14 +1613,31 @@ legacy_feed "$legacy_dir/next.xml" 3851000000001 3850073942601
 # cx-x7hwx class guard: notarize-nightly-dmg.sh runs the bundle notice check,
 # which reads ghostty-next/build.zig.zon. Every job that calls it must
 # initialize that submodule first (run 38669958906 lost an accepted submission
-# without it).
+# without it). The split signer receives those facts from its resolver
+# instead, and a signer with no checkout downloads the signer kit, whose pack
+# step reads ghostty-next into .signer/license-source-facts.env
+# (2026-12-14-signer-license-facts.md); that pack step is checked below.
 notary_guard="$(awk '
   /^  [a-z0-9-]+:$/ { job=$1; seen_init=0; next }
   /init-submodule\.sh ghostty-next/ && !/^ *#/ { seen_init=1 }
+  index($0, "name: Download the signer\047s scripts") { seen_init=1 }
+  job=="resolve-nightly-cmux-tui-client:" && seen_init && /verify-app-bundle-licenses.sh --source-facts/ { facts=1 }
+  job=="build-sign-notarize-nightly:" && facts && /WANT_SHA256: .*needs.resolve-nightly-cmux-tui-client.outputs.signing_inputs_sha256/ { seen_init=1 }
   /scripts\/ci\/notarize-nightly-dmg\.sh/ && !/^ *#/ { if (!seen_init) print job }
 ' "$WORKFLOW_FILE" | sort -u)"
 if [ -n "$notary_guard" ]; then
   echo "FAIL: these jobs call notarize-nightly-dmg.sh without initializing ghostty-next first: $notary_guard"
+  exit 1
+fi
+if ! awk '
+  index($0, "- name: Pack the signer\047s scripts and license source facts") { in_pack=1; packs++; next }
+  in_pack && substr($0, 1, 8) == "      - " { in_pack=0 }
+  in_pack && index($0, "init-submodule.sh ghostty-next") && !/^ *#/ { saw_init=1 }
+  in_pack && index($0, "verify-app-bundle-licenses.sh --source-facts") && index($0, ".signer/license-source-facts.env") { saw_facts=1 }
+  in_pack && index($0, "tar -rf ") && index($0, ".signer/license-source-facts.env") { saw_packed=1 }
+  END { exit !(packs && saw_init && saw_facts && saw_packed) }
+' "$WORKFLOW_FILE"; then
+  echo "FAIL: the signer kit pack must initialize ghostty-next and pack its license source facts"
   exit 1
 fi
 

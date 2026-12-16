@@ -305,6 +305,37 @@ NOTICES_FINISH = "Finish the third-party notices"
 NOTICES_STEP = "Generate third-party notices (cmux-next)"
 
 
+class NoticeCargoTests(unittest.TestCase):
+    # test-category: guard why=parallel rustup installs collided on cold release runners
+    def test_tree_workers_find_the_shared_toolchain_ready(self):
+        generator = (ROOT / "scripts/cmux-next/generate-third-party-notices.sh").read_text()
+        start = generator.index('if [[ "$WRITE_TREES" == 1 ]]; then')
+        block = generator[start:generator.index('\nfi\n', start) + 4]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for path in ("cmux-tui", "first-party-apps/cloud/server", "Native/DiffSidecar",
+                         "Native/OptChat/optchat-chief", "cmux-next-ios/rust", "asd", "rbh"):
+                (root / path).mkdir(parents=True)
+            # A cold rustup proxy must finish installing outside the parallel tree calls.
+            cargo = root / "cargo"
+            cargo.write_text("""#!/bin/bash
+case "$1" in
+  --version) touch "$PWD/.ready" ;;
+  tree) [[ -f "$PWD/.ready" ]] || exit 7; echo 'fixture v1.0.0' ;;
+  *) exit 2 ;;
+esac
+""")
+            cargo.chmod(0o755)
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", WRITE_TREES="1",
+                       TREES=str(root / "trees"), tui_src=temp, local_src=temp, asd_src=str(root / "asd"),
+                       rbh_src=temp, rbh_crate="rbh")
+            result = subprocess.run(["bash", "-euc", block], env=env, capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            trees = list((root / "trees").glob("*.txt"))
+            self.assertTrue(trees)
+            self.assertTrue(all(path.read_text().strip() == "fixture v1.0.0" for path in trees))
+
+
 class OneJobNoticesInBackgroundTests(unittest.TestCase):
     """nightly-next-build (which compiles for the nightly-next-one signer) generates the notices beside the build.
 
