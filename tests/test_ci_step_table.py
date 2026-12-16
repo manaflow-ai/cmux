@@ -4505,7 +4505,7 @@ class TerminalFindRelocationGateTest(unittest.TestCase):
 
 
 class NoOpFeatCmuxNextTriggerTest(unittest.TestCase):
-    """RFD 0272 Phase 0 detector: a workflow whose pull_request jobs all unconditionally skip
+    """Detector: a workflow whose pull_request jobs all unconditionally skip
     feat-cmux-next must also exclude feat-cmux-next in on.pull_request (branches or branches-ignore)
     so GitHub never starts a no-op workflow run on feat-cmux-next PRs."""
 
