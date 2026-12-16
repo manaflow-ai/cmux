@@ -13,6 +13,8 @@ import Testing
         let cell = try #require(field.cell as? AddressFieldCell)
 
         #expect(cell.editorIfCreated == nil)
+        #expect(cell.restLinePadding(for: field) == 2)
+        #expect(cell.editorIfCreated == nil)
 
         let editor = try #require(cell.fieldEditor(for: field) as? OmnibarFieldEditor)
         #expect(cell.editorIfCreated === editor)

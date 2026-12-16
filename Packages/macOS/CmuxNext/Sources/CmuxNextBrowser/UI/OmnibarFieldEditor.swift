@@ -359,6 +359,12 @@ final class AddressFieldCell: EditorAlignedTextFieldCell {
         }
         return editorStorage
     }
+
+    /// Match the editor's 2 pt padding while it is still deferred. Calling
+    /// `fieldEditor(for:)` from resting layout would defeat the deferral.
+    override func restLinePadding(for controlView: NSView) -> CGFloat? {
+        editorStorage?.textContainer?.lineFragmentPadding ?? 2
+    }
 }
 
 extension OmnibarInput.Disposition {
