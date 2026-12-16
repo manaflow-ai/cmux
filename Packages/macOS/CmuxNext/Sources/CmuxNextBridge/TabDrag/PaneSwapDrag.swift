@@ -29,7 +29,7 @@ public final class PaneSwapDrag: NSObject, NSGestureRecognizerDelegate {
     private var escapeMonitor: Any?
 
     public init(strip: TabStripView, pane: LayoutPaneID, layout: @escaping () -> LayoutRootView?,
-         dragKey: @escaping () -> String? = { nil }, move: @escaping (DropTarget) -> Void = { _ in },
+         dragKey: @escaping () -> String?, move: @escaping (DropTarget) -> Void = { _ in },
          emptyDock: @escaping (CGPoint) -> DockHit? = { _ in nil },
          swap: @escaping (LayoutPaneID, LayoutPaneID) -> Void) {
         self.emptyDock = emptyDock
