@@ -220,6 +220,16 @@ def load_yaml(path: Path) -> dict:
     return yaml.safe_load(path.read_text())
 
 
+def _workflow_jobs():
+    """tests/workflow_jobs.py, the one runs-on reader (it imports yaml: load_yaml puts the vendored one first)."""
+    tests = str(HERE.parents[1] / "tests")
+    if tests not in sys.path:
+        sys.path.append(tests)
+    import workflow_jobs  # noqa: PLC0415
+
+    return workflow_jobs
+
+
 def pct(xs, p):
     if not xs:
         return None
@@ -238,6 +248,7 @@ def runner_class(runs_on) -> str:
 
 def graph(path: Path) -> dict:
     wf = load_yaml(path)
+    workflow_jobs = _workflow_jobs()
     out = {}
     for key, job in (wf.get("jobs") or {}).items():
         needs = job.get("needs") or []
@@ -245,7 +256,7 @@ def graph(path: Path) -> dict:
         cond = str(job.get("if") or "")
         steps = [str(s.get("name") or s.get("id") or s.get("uses") or "") for s in job.get("steps") or []]
         out[key] = {"name": str(job.get("name") or key), "needs": needs,
-                    "on_failure": bool(RUNS_ON_FAILURE.search(cond)), "class": runner_class(job.get("runs-on")),
+                    "on_failure": bool(RUNS_ON_FAILURE.search(cond)), "class": runner_class(workflow_jobs.runs_on(job)),
                     "steps": steps, "uses": job.get("uses")}
     return out
 

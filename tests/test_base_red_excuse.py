@@ -44,6 +44,13 @@ import base_red_excuse as excuse  # noqa: E402
 import git_tree  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_step_text import step_run  # noqa: E402
+import workflow_jobs  # noqa: E402
+
+
+def api_record(record, **changes):
+    """A copy of a GitHub REST API job record (name, status, conclusion, steps, head_sha) with CHANGES. A run's job
+    as the API serves it is no workflow job: it has no workflow env or document for workflow_jobs.copy_job to keep."""
+    return {**record, **changes}
 
 
 def tree_blob(tree):
@@ -1815,7 +1822,7 @@ class Excusing(unittest.TestCase):
 
     def test_a_green_job_in_a_base_run_that_reads_red_is_still_green(self):
         # The other way round: a base run red for another job's sake is no red for this one.
-        self.gh.jobs[2] = dict(self.gh.jobs[2], conclusion="success",
+        self.gh.jobs[2] = api_record(self.gh.jobs[2], conclusion="success",
                                steps=[{"name": TEST_STEP, "status": "completed", "conclusion": "success"}])
         with self.assertRaisesRegex(excuse.Refused, "not red on feat-cmux-next run 20"):
             self.judge()
@@ -5741,9 +5748,9 @@ class RollupsFromNeeds(unittest.TestCase):
         self.assertEqual(excuse._check_matcher("react-apps-check-shard", job, "ci-web.yml"),
                          {"exact": [], "prefixes": ["react-apps-check ("]})
         for why, bad in {
-            "a called workflow": dict(job, uses="./.github/workflows/x.yml"),
-            "a computed matrix that is not an include": dict(job, strategy={"matrix": "${{ fromJSON(x) }}"}),
-            "an include of fixed rows without the key": dict(job, strategy={"matrix": {"include": [{"part": 1}]}}),
+            "a called workflow": workflow_jobs.copy_job(job, {"uses": "./.github/workflows/x.yml"}),
+            "a computed matrix that is not an include": workflow_jobs.copy_job(job, {"strategy": {"matrix": "${{ fromJSON(x) }}"}}),
+            "an include of fixed rows without the key": workflow_jobs.copy_job(job, {"strategy": {"matrix": {"include": [{"part": 1}]}}}),
         }.items():
             with self.subTest(why), self.assertRaisesRegex(excuse.Refused, "not one matrix key over fixed values"):
                 excuse._check_matcher("react-apps-check-shard", bad, "ci-web.yml")
@@ -5868,7 +5875,7 @@ class OtherRepoRollups(unittest.TestCase):
         self.assertNotIn(f"excused '{SKILL_DOCS}'", str(refused.exception))
         # The rollup line itself refuses a child with no excused line, whatever judge() did before it.
         audit = ["excused 'Skill test scope': fails the same way"]
-        jobs = [dict(self.gh.jobs[1]), dict(self.gh.jobs[4])]
+        jobs = [api_record(self.gh.jobs[1]), api_record(self.gh.jobs[4])]
         excuse.load_rollups(HQ, "main", self.gh)
         with self.assertRaisesRegex(excuse.Refused, f"'{SKILL_DOCS}': its failed job\\(s\\) Skill policy tests are not "
                                     "excused"):
@@ -9480,7 +9487,7 @@ class RiskEvidenceQuotaJobRed(unittest.TestCase):
             return data
         github.json = trusted_run
         if not base_red:
-            github.jobs[2] = dict(github.jobs[2], conclusion="success",
+            github.jobs[2] = api_record(github.jobs[2], conclusion="success",
                                   steps=[dict(s, conclusion="success") for s in github.jobs[2]["steps"]])
         with self.assertRaises(excuse.Refused) as caught:
             excuse.judge(REPO, "feat-cmux-next", HEAD, [10], github)
@@ -9535,7 +9542,7 @@ class GitHubQuotaJobRed(unittest.TestCase):
         github.jobs[1] = failed_job(1, 10, HEAD, name=self.NAME, step=self.STEP)
         github.jobs[1]["id"] = 12345
         github.logs[12345] = log(self.NAME, self.STEP, *lines)
-        github.jobs[2] = dict(github.jobs[2], conclusion="success",
+        github.jobs[2] = api_record(github.jobs[2], conclusion="success",
                               steps=[dict(step, conclusion="success") for step in github.jobs[2]["steps"]])
         github.logs[2] = log(self.NAME, self.STEP, "Re-ran run 1 (feat-cmux-next, attempt 1).")
         with self.assertRaises(excuse.JobRateLimited) as caught:
@@ -9828,7 +9835,7 @@ jobs:
                            "conclusion": push_conclusion, "head_sha": BASE_SHA, "path": self.PATH,
                            "name": "cmux-next degenerate lab"}]
         if push_conclusion != "failure":
-            self.jobs[2] = dict(self.jobs[2], conclusion=push_conclusion)
+            self.jobs[2] = api_record(self.jobs[2], conclusion=push_conclusion)
             self.jobs[2]["steps"] = [dict(step, conclusion="success") for step in self.jobs[2]["steps"]]
             self.logs[2] = log(SWIFT, TEST_STEP, "all tests passed")
 
@@ -13413,7 +13420,7 @@ class BaseUnplacedAnnotations(unittest.TestCase):
             names = excuse.workflow_step_names(REPO, job, ".github/workflows/cmux-next-post-merge.yml", object(), {})
             self.assertEqual(dict(names), {2: True, 3: True})
             # Before: the caller job is a `uses:` job, so the one job JOB could be had no steps to read.
-            other = dict(job, name="rust-workspaces-other / plan (changed Cargo workspaces)")
+            other = api_record(job, name="rust-workspaces-other / plan (changed Cargo workspaces)")
             self.assertIs(excuse.workflow_step_names(REPO, other, ".github/workflows/cmux-next-post-merge.yml",
                                                      object(), {}), excuse.STEP_NAMES_UNKNOWN)
 
@@ -16926,7 +16933,7 @@ class RealBaseLogsPlaceWithAnnotations(WorkflowHeadersPlaceRealLogs):
         job, served = self.fixture(case, "base")
         text = served if text is None else text
         github = self.github(case, (job, text), (job, text))
-        names = excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[case], github, {})
+        names = excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[case], github, {})
         return excuse.failed_view(job, text, step_names=names, base=True)
 
     def test_each_base_log_is_placed(self):
@@ -17047,7 +17054,7 @@ class RealShapesOfNovember11(WorkflowHeadersPlaceRealLogs):
 
     def view(self, case, side, *, base):
         job, text = self.fixture(case, side)
-        names = excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[case],
+        names = excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[case],
                                            self.github(case, (job, text), (job, text)), {})
         return excuse.failed_view(job, text, step_names=names, base=base)
 
@@ -17076,7 +17083,7 @@ class RealShapesOfNovember11(WorkflowHeadersPlaceRealLogs):
         moved = re.sub(r"^2026-11-11T19:01:08\.(\d+Z (?:Prepare all required actions|Getting action download info))",
                        r"2026-11-11T19:01:05.\1", text, flags=re.M)
         self.assertNotEqual(moved, text)
-        names = excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[self.SWIFT],
+        names = excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[self.SWIFT],
                                            self.github(self.SWIFT, (job, moved), (job, moved)), {})
         self.assertIs(excuse.failed_view(job, moved, step_names=names, base=True), excuse.UNPLACED)
 
@@ -17114,7 +17121,7 @@ class RealShapesOfNovember11(WorkflowHeadersPlaceRealLogs):
         # never the warn-only lint's.
         job, text = self.fixture(self.CHECKS, "head")
         cut = "\n".join(line for line in text.splitlines() if "##[error]red check: " not in line)
-        names = excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[self.CHECKS],
+        names = excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[self.CHECKS],
                                            self.github(self.CHECKS, (job, cut), (job, cut)), {})
         view = excuse.failed_view(job, cut, step_names=names, base=False)
         self.assertIsNot(view, excuse.UNPLACED)
@@ -17252,7 +17259,7 @@ class RunnerDownloadLinesAreTheOpenedSteps(RealShapesOfNovember11):
         return found
 
     def names(self, case, job, text):
-        return excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[case],
+        return excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[case],
                                           self.github(case, (job, text), (job, text)), {})
 
     def earlier_step_failed(self):
@@ -17431,7 +17438,7 @@ class MatrixLegsAreReadByTheirWorkflow(RealShapesOfNovember11):
                                 "    runs-on: fixture\n    steps: []\n  reviewer-path:\n", 1)
         github = self.github(self.GATE, (job, text), (job, text))
         github.blob = lambda repo, ref, wanted: twin
-        names = excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[self.GATE], github, {})
+        names = excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[self.GATE], github, {})
         self.assertIs(names, excuse.STEP_NAMES_UNKNOWN)
 
     def test_the_same_failed_step_is_excused_whatever_the_passing_walk_printed(self):
@@ -17480,7 +17487,7 @@ class AnExpressionNameBesideAnExactOneIsNotJob(RealShapesOfNovember11):
         github = self.github(self.CASE, (job, text), (job, text))
         if workflow is not None:
             github.blob = lambda repo, ref, wanted: workflow
-        return excuse.workflow_step_names(REPO, dict(job, head_sha=HEAD), self.PATHS[self.CASE], github, {})
+        return excuse.workflow_step_names(REPO, api_record(job, head_sha=HEAD), self.PATHS[self.CASE], github, {})
 
     def test_the_checks_log_is_placed_with_its_red_checks_errored(self):
         names = self.names()

@@ -430,8 +430,8 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 if job.get("uses"):
                     # A same-run reusable workflow (#80787): its one job runs on the runner_label its caller passes,
                     # so that value is the route; the callee may not pick a runner of its own.
-                    callee = yaml.safe_load((ROOT / str(job["uses"]).removeprefix("./")).read_text(encoding="utf-8"))
-                    self.assertEqual([str(callee_job.get("runs-on")) for callee_job in callee["jobs"].values()],
+                    callee = workflow_jobs.jobs(ROOT / str(job["uses"]).removeprefix("./"))
+                    self.assertEqual([workflow_jobs.runs_on(callee_job) for callee_job in callee.values()],
                                      ["${{ inputs.runner_label }}"])
                     runs_on = str((job.get("with") or {}).get("runner_label") or "")
                     self.assertTrue(runs_on.startswith("${{"), runs_on)

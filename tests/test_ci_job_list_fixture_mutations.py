@@ -560,7 +560,7 @@ class EmbeddedMatrixReads(unittest.TestCase):
         for runs_on in ("${{ matrix.i == 0 && 'a' || format('x-{0}', matrix.i) }}", "${{ matrix.i }}",
                         "${{ matrix.i.label == 'a' && 'a' || 'b' }}"):
             with self.subTest(runs_on=runs_on):
-                self.assertIsNone(workflow_jobs.expand_matrix({**job, "runs-on": runs_on}, runs_on))
+                self.assertIsNone(workflow_jobs.expand_matrix(workflow_jobs.copy_job(job, {"runs-on": runs_on}), runs_on))
 
 
 HERE = __name__

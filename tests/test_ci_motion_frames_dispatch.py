@@ -4,6 +4,7 @@ retry passes with a "Not measured" step summary (fail open, Leo 2026-11-27 claus
 
 import os
 import stat
+import sys
 import subprocess
 import tempfile
 import time
@@ -14,6 +15,8 @@ import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next-motion-frames.yml"
 ROUTER = WORKFLOW.parent / "pr-router.yml"
+sys.path.insert(0, str(WORKFLOW.parents[2] / "tests"))
+import workflow_jobs  # noqa: E402
 DOC = yaml.safe_load(WORKFLOW.read_text())
 STEPS = DOC["jobs"]["dispatch"]["steps"]
 STEP = next(step for step in STEPS if step.get("name") == "Start the motion frame checks on this branch")
@@ -107,8 +110,8 @@ class MotionFramesDispatchTest(unittest.TestCase):
         # on: parses as True in PyYAML.
         call = (DOC.get("on") or DOC[True])["workflow_call"]
         self.assertIn(mint["with"]["private-key"].split("secrets.")[1].rstrip(" }"), call["secrets"])
-        caller = yaml.safe_load(ROUTER.read_text())["jobs"]["motion-frames"]
-        self.assertEqual(caller["secrets"]["CMUX_BOT_APP_KEY"], "${{ secrets.CMUX_BOT_APP_KEY }}")
+        caller = workflow_jobs.jobs(ROUTER)["motion-frames"]
+        self.assertEqual(workflow_jobs.resolve(caller).passed_secrets["CMUX_BOT_APP_KEY"], "${{ secrets.CMUX_BOT_APP_KEY }}")
 
     def test_step_runs_with_the_token_it_is_given(self):
         proc, _, _, _ = self.run_step(["ok"])

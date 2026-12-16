@@ -39,6 +39,8 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 SCRIPT = ROOT / "scripts/ci/compile_preflight.py"
 CALLEE = ROOT / ".github/workflows/cmux-next-compile-preflight.yml"
 ROUTER = ROOT / ".github/workflows/pr-router.yml"
@@ -559,7 +561,7 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertIn("inputs.source_ref == github.sha", worktree["if"])
         # With publish false nothing reads the consumer tree: no worktree, the root (live base) is the one source.
         self.assertIn("inputs.publish", worktree["if"])
-        source_root = document["jobs"]["web"]["env"]["WEB_SOURCE_ROOT"]
+        source_root = workflow_jobs.effective_env(document, document["jobs"]["web"])["WEB_SOURCE_ROOT"]
         self.assertIn("(inputs.publish || inputs.source_ref != github.sha)", source_root)
         self.assertIn('git worktree add --force --detach web-source "$SOURCE_REF"', worktree["run"])
         names = [step.get("name") for step in steps]

@@ -91,8 +91,7 @@ def protected_job_reads() -> list[tuple[str, str, str, list[str]]]:
         top = document.get("permissions")
         lines = runs_on_comments(text)
         for job_id, job in workflow_jobs.jobs(document).items():
-            runs_on = job.get("runs-on")
-            read = POOL_READ.findall(runs_on if isinstance(runs_on, str) else json.dumps(runs_on))
+            read = POOL_READ.findall(workflow_jobs.runs_on(job))
             if not read:
                 continue
             why = []

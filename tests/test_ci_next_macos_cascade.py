@@ -2820,9 +2820,10 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         jobs = workflow_document(path.read_text())["jobs"]
         out = {}
         for name, job in jobs.items():
-            for index, cell in enumerate(workflow_jobs.resolve(job).runs_on_cells or ()):
+            resolved = workflow_jobs.resolve(job)
+            for index, cell in enumerate(resolved.runs_on_cells or ()):
                 out[f"{path.name} {name}: runs-on[{index}]"] = cell
-            runner = (job.get("env") or {}).get("CMUX_NEXT_RUNNER")
+            runner = resolved.env.get("CMUX_NEXT_RUNNER")
             if runner:
                 out[f"{path.name} {name}: CMUX_NEXT_RUNNER"] = runner
         if "macos-placement" in jobs:
@@ -2953,10 +2954,11 @@ def rerun_routes(path: Path) -> dict[str, str]:
     for name, job in jobs.items():
         if not isinstance(job, dict):
             continue
-        for index, cell in enumerate(workflow_jobs.resolve(job).runs_on_cells or ()):
+        resolved = workflow_jobs.resolve(job)
+        for index, cell in enumerate(resolved.runs_on_cells or ()):
             if isinstance(cell, str) and "${{" in cell:
                 out[f"{path.name} {name}: runs-on[{index}]"] = cell
-        runner = (job.get("env") or {}).get("CMUX_NEXT_RUNNER")
+        runner = resolved.env.get("CMUX_NEXT_RUNNER")
         if isinstance(runner, str) and "${{" in runner:
             out[f"{path.name} {name}: CMUX_NEXT_RUNNER"] = runner
     return out
@@ -3260,7 +3262,7 @@ def rescue_rerun_routes() -> dict[str, str]:
     routes = dict(rerun_routes(WORKFLOW))
     routes["cmux-next.yml env: CMUX_NEXT_SIDE_ROUTE"] = workflow["env"]["CMUX_NEXT_SIDE_ROUTE"]
     for name, job in workflow["jobs"].items():
-        side = (job.get("env") or {}).get("CMUX_NEXT_SIDE_ROUTE") if isinstance(job, dict) else None
+        side = workflow_jobs.effective_env(None, job).get("CMUX_NEXT_SIDE_ROUTE") if isinstance(job, dict) else None
         if isinstance(side, str) and "${{" in side:
             routes[f"cmux-next.yml {name}: CMUX_NEXT_SIDE_ROUTE"] = side
     return routes

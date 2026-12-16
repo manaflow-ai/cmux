@@ -872,7 +872,7 @@ class MatrixJobWiringTest(unittest.TestCase):
                 leg = self.jobs[name]
                 # The leg's label as a placement job's output by its index (the single-host-fallbacks check settles
                 # that; it cannot settle matrix.host), one branch per leg nightly_runner_preflight can place.
-                self.assertEqual(leg["runs-on"], "${{ " + " || ".join(
+                self.assertEqual(workflow_jobs.runs_on(leg), "${{ " + " || ".join(
                     f"matrix.i == {i} && {outputs}{i}" for i in range(preflight.VM_LEGS_MAX)) + " }}")
                 producer = "runner-preflight" if name == LEG_JOB else "macos-matrix-retry-route"
                 for i in range(preflight.VM_LEGS_MAX):
@@ -926,9 +926,10 @@ class MatrixJobWiringTest(unittest.TestCase):
                    if "&nightly-control-runner " in line]
         defined = [value for value in anchors if gh_expressions.EXPRESSION.fullmatch(value)]
         self.assertEqual(len(defined), 1, "one *nightly-control-runner anchor")
-        self.assertEqual(matrix["runs-on"], defined[0], "a cheap runner")
-        self.assertIn("CI_NIGHTLY_ONLY_RUNNER", matrix["runs-on"])
-        self.assertNotIn("cmux-need-xl", matrix["runs-on"])
+        runs_on = workflow_jobs.runs_on(matrix)
+        self.assertEqual(runs_on, defined[0], "a cheap runner")
+        self.assertIn("CI_NIGHTLY_ONLY_RUNNER", runs_on)
+        self.assertNotIn("cmux-need-xl", runs_on)
         steps, names = self.steps(MATRIX_JOB)
         agg = next(s for s in steps if "aggregate" in str(s.get("run", "")))
         self.assertEqual(agg["id"], "matrix")
@@ -1092,11 +1093,12 @@ class DailyMatrix(unittest.TestCase):
 
     def test_not_due_after_a_pass_or_fail_or_running(self):
         gate = self._gate()
-        for job in ({"status": "completed", "conclusion": "success"}, {"status": "completed", "conclusion": "failure"},
-                    {"status": "in_progress", "conclusion": None}):
+        # Each is a run's job as the REST API lists it (name, status, conclusion), not a workflow job.
+        for status, conclusion in (("completed", "success"), ("completed", "failure"), ("in_progress", None)):
+            api_record = {"name": "macos-matrix-nightly", "status": status, "conclusion": conclusion}
             runs = [{"id": 7}]
-            jobs = {7: [dict(job, name="macos-matrix-nightly")]}
-            self.assertFalse(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "8")[0], job)
+            jobs = {7: [api_record]}
+            self.assertFalse(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "8")[0], api_record)
 
     def test_own_run_and_cancelled_do_not_count(self):
         gate = self._gate()

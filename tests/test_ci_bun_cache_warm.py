@@ -17,12 +17,15 @@ A restore-and-save `actions/cache` step on a base branch keeps restoring: it own
 
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github/workflows"
 BUN_CACHE = "~/.bun/install/cache"
 GUARD = "steps.bun-warm.outputs.warm != 'true'"
@@ -38,7 +41,7 @@ def unguarded(workflow: dict) -> list[str]:
     """Every pool-runner Bun cache restore in WORKFLOW that would unpack over a warm cache."""
     found = []
     for job_name, job in (workflow.get("jobs") or {}).items():
-        if not any(label in str(job.get("runs-on", "")) for label in POOL_LABELS):
+        if not any(label in workflow_jobs.runs_on(job) for label in POOL_LABELS):
             continue
         warm_seen = False
         for index, step in enumerate(job.get("steps") or []):

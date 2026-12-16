@@ -17,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import base_red_excuse as bre  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-RUN = json.loads((FIXTURES / "ci_status_cancelled_need_75013.json").read_text())
+RUN_TEXT = (FIXTURES / "ci_status_cancelled_need_75013.json").read_text()
+RUN = json.loads(RUN_TEXT)
 LOG = (FIXTURES / "ci_status_cancelled_need_75013.log").read_text()
 REPO = "manaflow-ai/cmux"
 SHA = RUN["head_sha"]
@@ -40,7 +41,8 @@ def newer_green(repo, sha, job, github, seen):
 
 class CancelledNeedIsARerun(unittest.TestCase):
     def jobs(self):
-        return [dict(job) for job in RUN["jobs"]]
+        """Fresh copies of the run's REST API job records (not workflow jobs), parsed again from the fixture."""
+        return json.loads(RUN_TEXT)["jobs"]
 
     def test_the_fixture_is_the_75013_shape(self):
         reds = {job["name"]: job["conclusion"] for job in RUN["jobs"]

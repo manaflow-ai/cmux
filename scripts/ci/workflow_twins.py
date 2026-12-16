@@ -95,12 +95,12 @@ def runs_on(job: dict) -> str:
     Each branch writes its own guard clauses around the labels (feat-cmux-next's fork-PR clause, main's
     vars.CI_OVERFLOW_LINUX, a RUNNER_POOLS allowlist): those are each branch's own. What one workflow must agree on is
     the labels it lands on: cmux#63743 is 'cmux-linux' against 'cmux-need-secret'."""
-    value = job.get("runs-on", "")
-    if not isinstance(value, str):
-        import yaml  # noqa: PLC0415 - as tests/workflow_jobs.py runs_on
+    tests = str(ROOT / "tests")
+    if tests not in sys.path:
+        sys.path.append(tests)
+    import workflow_jobs  # noqa: PLC0415 - the one runs-on reader; it needs PyYAML, like sources._load
 
-        value = yaml.safe_dump(value, default_flow_style=True)
-    value = " ".join(value.split())
+    value = " ".join(workflow_jobs.runs_on(job).split())
     if "${{" not in value:
         return value
     labels = {text for text in LITERAL.findall(COMPARED.sub(" ", value))

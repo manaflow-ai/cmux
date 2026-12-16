@@ -24,6 +24,9 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ios_verify  # noqa: E402
 import ios_verify_requeue as rq  # noqa: E402
 
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
+
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-next-ios-verify-auto.yml"
 SHA = "a" * 40
 
@@ -224,7 +227,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(self.on.get("schedule"))
         job = self.wf["jobs"]["requeue"]
         self.assertIn("github.event_name == 'schedule'", job["if"])
-        self.assertNotIn("mac-gateway", job["runs-on"])
+        self.assertNotIn("mac-gateway", workflow_jobs.runs_on(job))
         self.assertEqual(job["steps"][0]["with"]["ref"], "feat-cmux-next")
         self.assertIn("ios_verify_requeue.py", job["steps"][-1]["run"])
         for name, other in self.wf["jobs"].items():

@@ -12,6 +12,7 @@ every such job sources it in the gh step or an earlier one.
 GitHub-hosted jobs (RUNNER_POOLS.provenance) and macOS jobs have a current gh and are exempt.
 """
 
+import sys
 import os
 import re
 import subprocess
@@ -22,6 +23,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
 ENSURE = re.compile(r"ensure-gh-attestation\.sh\b")
 
@@ -40,7 +43,7 @@ def exempt(runs_on: str) -> bool:
 def violations(jobs: dict) -> list[str]:
     found = []
     for name, job in jobs.items():
-        if not isinstance(job, dict) or exempt(str(job.get("runs-on") or "")):
+        if not isinstance(job, dict) or exempt(workflow_jobs.runs_on(job)):
             continue
         ensured = False
         for step in job.get("steps") or []:
