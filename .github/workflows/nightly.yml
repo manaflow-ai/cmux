@@ -851,7 +851,7 @@ jobs:
       - &x1
         name: Find an earlier helper with the same inputs
         id: reuse
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        if: &need-helper inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -988,7 +988,7 @@ jobs:
         continue-on-error: true
         if: *shared-if-14
         uses: *a-upload
-        with:
+        with: &source-archive-upload
           name: cmux-next-source-archive
           path: ${{ runner.temp }}/source-archive
           if-no-files-found: error
@@ -998,12 +998,7 @@ jobs:
         name: Upload the cmux-next source archive (retry)
         if: "!cancelled() && steps.upload-the-cmux-next-source-archive.outcome == 'failure' && (inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT)"
         uses: *a-upload
-        with:
-          name: cmux-next-source-archive
-          path: ${{ runner.temp }}/source-archive
-          if-no-files-found: error
-          retention-days: 3  # retention-class: report
-          overwrite: true
+        with: *source-archive-upload
       - name: Upload cmux-next license trees
         id: upload-cmux-next-license-trees
         continue-on-error: true
@@ -2685,7 +2680,7 @@ jobs:
         if: steps.signing-inputs.outcome == 'success'
         continue-on-error: true
         uses: *a-upload
-        with:
+        with: &signing-inputs-upload
           name: nightly-signing-inputs-${{ github.sha }}
           path: ${{ steps.signing-inputs.outputs.path }}
           if-no-files-found: error
@@ -2694,12 +2689,7 @@ jobs:
       - name: Upload signing inputs (retry)
         if: "!cancelled() && steps.upload-signing-inputs.outcome == 'failure' && (steps.signing-inputs.outcome == 'success')"
         uses: *a-upload
-        with:
-          name: nightly-signing-inputs-${{ github.sha }}
-          path: ${{ steps.signing-inputs.outputs.path }}
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1  # retention-class: handoff
+        with: *signing-inputs-upload
       - name: Leave the build slot to a newer nightly-next push
         id: superseded
         if: github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true'
@@ -6598,58 +6588,14 @@ jobs:
       - *select-xcode-sdk-unless-resumed
       - *x11
       - *x13
-      - *x2
-      - &reuse-local-helper
-        name: Reuse the validated on-host Ghostty CLI helper
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT
-        continue-on-error: true
-        timeout-minutes: 1
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/helper-build.sh" --cache-only
-      - *x1
-      - &one-zig-kept
-        name: Read whether the kept Zig package cache is complete
-        id: zig-kept
-        if: *same-if-3
-        env: {KEY: *zig-key}
-        run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
-      # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
-      - name: Cache Zig packages
-        if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
-        uses: *a-cache-restore
-        with: *zig-cache
-      - &one-helper-key
-        name: Key the Ghostty CLI helper cache
-        id: helper-cache-key
-        if: &same-if-35 steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
-        run: bash scripts/ci/nightly-steps/helper-cache-key.sh
-      - name: Cache the Ghostty CLI helper
-        id: helper-cache
-        if: *same-if-35
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with: &helper-cache
-          path: *same-path-59
-          key: ${{ steps.helper-cache-key.outputs.key }}
-      - &one-helper-build
-        name: Build Ghostty CLI helper
-        if: *same-if-35
-        env: *helper-cache-env
-        run: bash scripts/ci/nightly-steps/helper-build.sh && strip -S -x nightly-helper/ghostty
-      - *x4
-      - &pb3
-        name: Mark the kept Zig package cache complete
-        if: success() && inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
-        continue-on-error: true
-        env: {KEY: *zig-key}
-        run: bash scripts/ci/nightly-steps/zig-cache-kept.sh mark
-      - *x5
       - name: Take the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
         id: nightly-product
         env:
           GH_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARES: *pool-spares-5
-          PREBUILT_APP_SHA256: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
-          PREBUILT_APP_SOURCE_SHA: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
+          PREBUILT_APP_SHA256: &builder-digest ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
+          PREBUILT_APP_SOURCE_SHA: &builder-source ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
           PREBUILT_APP_MANIFEST: ${{ needs.nightly-next-build.outputs.manifest || needs.nightly-next-prebuild.outputs.manifest }}
           PREBUILT_APP_ARTIFACT_ID: '1'
           PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
@@ -6672,7 +6618,59 @@ jobs:
           exit 1
       - name: Install the prebuilt app
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
+        env:
+          NIGHTLY_HELPER_SOURCE: *build-sha
+          PREBUILT_APP_SOURCE_SHA: *builder-source
+          PREBUILT_APP_SHA256: *builder-digest
+          PREBUILT_HELPER_SHA256: ${{ needs.nightly-next-build.outputs.helper_sha256 || needs.nightly-next-prebuild.outputs.helper_sha256 }}
         run: python3 scripts/ci/nightly_prebuild.py install
+      # The verified app can supply the stripped arm64 helper. Other builds keep the usual lookup and build.
+      - *x2
+      - &reuse-local-helper
+        name: Reuse the validated on-host Ghostty CLI helper
+        if: *need-helper
+        continue-on-error: true
+        timeout-minutes: 1
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/helper-build.sh" --cache-only
+      - *x1
+      - &one-zig-kept
+        name: Read whether the kept Zig package cache is complete
+        id: zig-kept
+        if: *same-if-3
+        env: {KEY: *zig-key}
+        run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
+      # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
+      - &one-zig-cache
+        name: Cache Zig packages
+        if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
+        uses: *a-cache-restore
+        with: *zig-cache
+      - &one-helper-key
+        name: Key the Ghostty CLI helper cache
+        id: helper-cache-key
+        if: &same-if-35 steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        run: bash scripts/ci/nightly-steps/helper-cache-key.sh
+      - name: Cache the Ghostty CLI helper
+        id: helper-cache
+        if: *same-if-35
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with: &helper-cache
+          path: *same-path-59
+          key: ${{ steps.helper-cache-key.outputs.key }}
+      - &one-helper-build
+        id: one-helper-build
+        name: Build Ghostty CLI helper
+        if: *same-if-35
+        env: *helper-cache-env
+        run: bash scripts/ci/nightly-steps/helper-build.sh && strip -S -x nightly-helper/ghostty
+      - *x4
+      - &pb3
+        name: Mark the kept Zig package cache complete
+        if: success() && inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
+        continue-on-error: true
+        env: {KEY: *zig-key}
+        run: bash scripts/ci/nightly-steps/zig-cache-kept.sh mark
+      - *x5
       - name: Sign the prebuilt app's store packages
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
         env:
@@ -6929,18 +6927,12 @@ jobs:
         continue-on-error: true
         env: *artifact-upload-concurrency
         uses: *a-upload
-        with: &w-fdmg
-          name: macos-matrix-dmg-${{ github.run_attempt }}
-          path: final-dmg/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
-          if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
-          compression-level: 0
-          overwrite: true
+        with: *w-mdmg
       - name: Hand the final DMG to the macOS matrix job (retry)
         if: "!cancelled() && steps.final-dmg-matrix-upload.outcome == 'failure' && (!env.LEFT_SLOT)"
         env: *artifact-upload-concurrency
         uses: *a-upload
-        with: *w-fdmg
+        with: *w-mdmg
       # Record the restored app's manifest while the mounted DMG verifies; signer-shadow-compare compares it.
       - name: Record the live signed app for the signer shadow compare
         id: shadow-live
@@ -7179,12 +7171,7 @@ jobs:
       contents: read
     steps:
       - *github-token-for-git
-      - name: Read the admission scripts from the host's git mirror
-        id: mirror-scripts
-        if: runner.environment == 'self-hosted'
-        continue-on-error: true
-        timeout-minutes: 1
-        run: *nightly-scripts-mirror-run
+      - *nightly-source-admission-mirror-scripts
       - *checkout-nightly-source-admission
       - name: Release the reservation if the signer did not adopt it
         env:
@@ -7274,6 +7261,7 @@ jobs:
       contents: read
       actions: read
     outputs: &prebuild-outputs
+      helper_sha256: ${{ steps.prebuild-pack.outputs.helper_sha256 }}
       app_sha256: &app-sha ${{ steps.prebuild-pack.outputs.sha256 }}
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
       contract: ${{ steps.prebuild-pack.outputs.contract }}
@@ -7307,7 +7295,7 @@ jobs:
       - &inline-helper-reuse
         name: Find an earlier helper with the same inputs
         id: reuse
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        if: *need-helper
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -7318,10 +7306,7 @@ jobs:
           NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
         run: python3 scripts/ci/nightly_ghostty_helper_reuse.py --build-sha "$BUILD_SHA" --archs "$NIGHTLY_COMPILE_ARCHS" --out nightly-helper
       - *one-zig-kept
-      - name: Cache Zig packages
-        if: *same-if-23
-        uses: *a-cache-restore
-        with: *zig-cache
+      - *one-zig-cache
       - *one-helper-key
       - name: Cache the Ghostty CLI helper
         id: helper-cache
@@ -7403,6 +7388,7 @@ jobs:
         id: prebuild-pack
         if: ${{ !env.LEFT_SLOT }}
         env:
+          NIGHTLY_HELPER_SOURCE: ${{ (steps.one-helper-build.outcome == 'success' || steps.reuse.outputs.hit == 'true' || env.NIGHTLY_LOCAL_HELPER_HIT == 'true') && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
           CMUX_BUILD_CLEAN_ENV: &build-clean ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
       - name: Expect this job's digest
@@ -8583,14 +8569,7 @@ jobs:
       contents: read
     steps:
       - *github-token-for-git
-      - name: Bring the mirror-checkout action from the host's git mirror
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: *run-seed-from-git-mirror
+      - *bring-mirror-checkout-action
       - name: Checkout the build's CI scripts (host git mirror)
         id: mirror-1
         if: *mirror-action-ready
