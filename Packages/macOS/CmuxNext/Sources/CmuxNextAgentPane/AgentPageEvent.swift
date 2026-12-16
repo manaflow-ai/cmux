@@ -76,7 +76,7 @@ public nonisolated struct AgentPageEvent: Equatable, Sendable {
     /// Shows the turn a `#turn-<id>` link names (or opens a subagent pane with optional tone and session).
     public static func revealTurn(_ turnId: String, tone: Int? = nil, session: String? = nil) -> AgentPageEvent {
         guard tone != nil || session != nil else { return AgentPageEvent(kind: "revealTurn", value: .string(turnId)) }
-        let payload = ["turn": JSONValue.string(turnId), "tone": tone.map(JSONValue.init), "session": session.map(JSONValue.string)].compactMapValues { $0 }
+        let payload = ["turn": JSONValue.string(turnId), "tone": tone.map { JSONValue($0) }, "session": session.map(JSONValue.string)].compactMapValues { $0 }
         return AgentPageEvent(kind: "revealTurn", value: .object(payload))
     }
 
