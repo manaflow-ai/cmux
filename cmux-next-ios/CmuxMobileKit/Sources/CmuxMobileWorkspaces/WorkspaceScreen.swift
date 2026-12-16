@@ -155,6 +155,10 @@ public struct WorkspaceScreen: View {
         // A swipe on the page pages between tabs, never from the back swipe's strip (`WorkspaceBackSwipe`).
         theme.metrics.pageSwipeEdge = EdgeBackSwipe.stripWidth
         theme.metrics.hostBar = hostBar
+        // Pushed on a stack (not a split's detail), the page owns the bottom edge: the shell hides the
+        // root tab bar while it shows (`ShellModel.showsTabBar`), so the kit takes the window's bottom
+        // inset from its first frame, not the tab bar the push is still hiding.
+        theme.metrics.ownsBottomEdge = splitDetail == nil
         if hostBar, UIDevice.current.userInterfaceIdiom == .pad {
             // The native column may already start below the window's status and tab bars.
             theme.metrics.minimumTopInset = 0

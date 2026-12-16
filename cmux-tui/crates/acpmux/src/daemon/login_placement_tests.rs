@@ -13,6 +13,16 @@ fn an_ssh_started_daemon_goes_to_the_gui_session_only_when_there_is_one() {
 }
 
 #[test]
+fn a_daemon_whose_home_is_gone_removes_only_its_own_placed_job() {
+    let own = job_label(std::path::Path::new("/Users/me/.acpmux/sr2-certify.x"));
+    assert_eq!(job_to_remove_after_home_lost(Some(&own), true), Some(own.as_str()));
+    assert_eq!(job_to_remove_after_home_lost(Some(&own), false), None);
+    assert_eq!(job_to_remove_after_home_lost(Some("com.cmuxterm.acpmux"), true), None);
+    assert_eq!(job_to_remove_after_home_lost(Some("com.apple.Terminal"), true), None);
+    assert_eq!(job_to_remove_after_home_lost(None, true), None);
+}
+
+#[test]
 fn an_ended_job_whose_home_is_gone_is_stale_and_one_with_a_home_is_not() {
     let print = |state: &str| {
         format!(
