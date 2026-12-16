@@ -11,8 +11,8 @@ extension IPhoneHostService {
     /// The mobile service phones and this Mac meet at: production for production sign-in, the dev
     /// Worker for development sign-in. `CMUX_NEXT_MOBILE_API_URL` (a launch variable; CMUX_NEXT_*
     /// survive the launch) points a Debug build at another one.
-    static let productionAPI = URL(string: "https://mobile-api.cmux.dev")
-    static let developmentAPI = URL(string: "https://cmux-mobile-api-dev.debussy.workers.dev")
+    nonisolated static let productionAPI = URL(string: "https://mobile-api.cmux.dev")
+    nonisolated static let developmentAPI = URL(string: "https://cmux-mobile-api-dev.debussy.workers.dev")
 
     /// Hands the host what it needs from the app: the bundled hostd, the account's tokens,
     /// the app's daemon socket and acpmux, the chat roots, the computer name, and the
