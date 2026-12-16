@@ -82,3 +82,28 @@ test("a reply that is replaced starts its scan over", () => {
   expect(read.folderKey).toBe("/repo/b/");
   expect(read.noteIds).toBe("b");
 });
+
+// Review of #84152: the scan read complete lines past the parser's closed end, and a rewrite that
+// moved the closed end past them reused what it had read there.
+function rewrite(first: string, second: string) {
+  const parser = new IncrementalMarkdown();
+  const scan = new ReplyScan();
+  parser.advance(first, { streaming: true, messageAt: 1 });
+  scan.read(first, parser.closedState);
+  parser.advance(second, { streaming: true, messageAt: 1 });
+  return scan.read(second, parser.closedState);
+}
+
+test("a rewrite past the closed end drops the folders read there", () => {
+  const second = "See nothing here\n\nmore text\n\nfinal line\n\nx";
+  const read = rewrite("See /repo/src/a.ts here\n\nmore", second);
+  expect(read.folderKey).toBe(replyFolders(second).join("\n"));
+  expect(read.folderKey).toBe("");
+});
+
+test("a rewrite past the closed end drops the footnotes read there", () => {
+  const second = "See nothing here\n\nmore text\n\nfinal line\n\nx";
+  const read = rewrite("See [^ab] here\n\nmore", second);
+  expect(read.noteIds).toBe(footnoteOrder(second).join(" "));
+  expect(read.noteIds).toBe("");
+});
