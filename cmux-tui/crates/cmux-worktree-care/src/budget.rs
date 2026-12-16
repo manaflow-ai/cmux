@@ -253,19 +253,29 @@ pub(crate) fn give_way() -> u32 {
 }
 
 fn give_way_up_to(max: std::time::Duration) -> u32 {
-    use std::sync::atomic::Ordering::Relaxed;
     let gives_way = GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let Some(gives_way) = gives_way else { return 0 };
+    wait_while(&*gives_way, &GIVEN_MS, max, GIVE_WAY_NAP)
+}
+
+/// Naps `nap` at a time while `gives_way` says so and `given_ms` is under `max`.
+fn wait_while(
+    gives_way: &dyn Fn() -> bool,
+    given_ms: &std::sync::atomic::AtomicU64,
+    max: std::time::Duration,
+    nap: std::time::Duration,
+) -> u32 {
+    use std::sync::atomic::Ordering::Relaxed;
     let max_ms = u64::try_from(max.as_millis()).unwrap_or(u64::MAX);
     let mut naps = 0;
     loop {
-        let left = max_ms.saturating_sub(GIVEN_MS.load(Relaxed));
+        let left = max_ms.saturating_sub(given_ms.load(Relaxed));
         if left == 0 || !gives_way() {
             return naps;
         }
-        let nap = GIVE_WAY_NAP.min(std::time::Duration::from_millis(left));
+        let nap = nap.min(std::time::Duration::from_millis(left));
         std::thread::sleep(nap);
-        GIVEN_MS.fetch_add(u64::try_from(nap.as_millis()).unwrap_or(u64::MAX), Relaxed);
+        given_ms.fetch_add(u64::try_from(nap.as_millis()).unwrap_or(u64::MAX), Relaxed);
         naps += 1;
     }
 }

@@ -5,22 +5,25 @@ const GIB: u64 = 1 << 30;
 
 #[test]
 fn a_pass_gives_way_while_asked_and_never_past_its_allowance() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::time::{Duration, Instant};
-    assert_eq!(give_way(), 0);
-    let asked = std::sync::Arc::new(AtomicU32::new(0));
-    let counter = std::sync::Arc::clone(&asked);
-    let guard = give_way_while(move || counter.fetch_add(1, Ordering::Relaxed) == 0);
-    assert_eq!(give_way(), 1);
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+    use std::time::Duration;
+    let nap = Duration::from_millis(10);
+    let asked = AtomicU32::new(0);
+    let given = AtomicU64::new(0);
+    let once = || asked.fetch_add(1, Ordering::Relaxed) == 0;
+    assert_eq!(wait_while(&once, &given, Duration::from_secs(60), nap), 1);
     assert_eq!(asked.load(Ordering::Relaxed), 2);
-    drop(guard);
-    let busy = give_way_while(|| true);
-    let started = Instant::now();
-    give_way_up_to(Duration::from_millis(200));
-    assert!(started.elapsed() < Duration::from_secs(2));
+    let given = AtomicU64::new(0);
+    let max = Duration::from_millis(50);
+    assert_eq!(wait_while(&|| true, &given, max, nap), 5);
     // The allowance is spent: it reads on at once.
-    assert_eq!(give_way_up_to(Duration::from_millis(200)), 0);
-    drop(busy);
+    assert_eq!(wait_while(&|| true, &given, max, nap), 0);
+}
+
+#[test]
+fn a_dropped_guard_stops_giving_way() {
+    // Other tests' git reads call give_way() concurrently; only this test sets the hook.
+    drop(give_way_while(|| true));
     assert_eq!(give_way(), 0);
 }
 
