@@ -134,8 +134,8 @@ public final class RemoteLayerPanes {
 
     #if DEBUG
     /// `debug.remote_layer {tab?, op}`: `kill`, `stop`, `cont`, `start`, `ax`, `press {id}`, `input {event, ...}`,
-    /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, live_fences, pin_top, budget_ms, frame_waits, live_pacing}`. The
-    /// reply is the tab's state with the pane's `screen_rect`.
+    /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, live_fences, pin_top, budget_ms, frame_waits, live_pacing,
+    /// live_commit_send}`. The reply is the tab's state with the pane's `screen_rect`.
     public func debug(_ params: [String: Any]) -> [String: Any] {
         guard let session = (params["tab"] as? String).flatMap({ sessions[$0] }) ?? (sessions.count == 1 ? sessions.first?.value : nil) else {
             return ["error": "pass tab (one of \(sessions.keys.sorted()))"]
@@ -168,6 +168,8 @@ public final class RemoteLayerPanes {
             if let paces = params["live_pacing"] as? Bool { session.view.sizePacer.pacesLiveResize = paces }
             // The helper's time to draw each size in step; 0: a frame of the pane's screen.
             if let budget = (params["budget_ms"] as? NSNumber)?.doubleValue { session.resizing.budget = budget > 0 ? .milliseconds(budget) : nil }
+            // true: in a live resize a size goes when cmux's window commits it (RemoteLayerCommitSend).
+            if let commit = params["live_commit_send"] as? Bool { session.view.commitSend.sends = commit }
         case "sweep":
             let seconds = (params["seconds"] as? NSNumber)?.doubleValue ?? 6, period = (params["period"] as? NSNumber)?.doubleValue ?? 2
             if let error = session.view.debugSweep(seconds: seconds, period: period) { return ["error": error] }

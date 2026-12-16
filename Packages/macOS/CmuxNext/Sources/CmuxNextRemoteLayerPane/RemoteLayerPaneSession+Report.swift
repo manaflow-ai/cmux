@@ -25,7 +25,7 @@ extension RemoteLayerPaneSession {
                 "frame_waits": view.frameNudge.waits, "frame_waits_in_live_resize": view.frameNudge.waitsInLiveResize,
                 "sizes_sent": view.sizePacer.sent, "sizes_skipped": view.sizePacer.skipped, "live_pacing": view.sizePacer.pacesLiveResize,
                 "preview": previewing]
-        return state.merging(resizing.report) { mine, _ in mine }
+        return state.merging(resizing.report) { mine, _ in mine }.merging(view.commitSend.report) { mine, _ in mine }
     }
 
     /// Shows `build` in Preview, or ends Preview (nil).

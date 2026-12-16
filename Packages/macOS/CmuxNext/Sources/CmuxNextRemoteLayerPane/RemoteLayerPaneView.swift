@@ -35,6 +35,8 @@ public final class RemoteLayerPaneView: NSView {
     /// Sends the pane's new sizes to the helper: at once, or with pacing on (`debug.remote_layer`), at most once a
     /// refresh in a live resize of the window.
     private(set) lazy var sizePacer = RemoteLayerLiveSizePacer(view: self) { [weak self] geometry in self?.sendGeometry(geometry) }
+    /// With commit sends on (`debug.remote_layer`), in a live resize a size goes when cmux's window commits it.
+    private(set) lazy var commitSend = RemoteLayerCommitSend { [weak self] geometry in self?.sendGeometry(geometry, fromCommit: true) }
     /// The size of the picture the helper last drew (``RemoteLayerMessage/Resized``), or of the one it is about to draw
     /// in step with a fenced resize. Its top-left corner sits at the pane's top left whatever its size, so a picture of
     /// the old size, while the helper catches up, keeps the view's content where it was instead of moving it.
@@ -243,7 +245,9 @@ public final class RemoteLayerPaneView: NSView {
     }
 
     /// Sends `geometry` to the helper (now, or at a refresh of a live resize: ``RemoteLayerLiveSizePacer``).
-    private func sendGeometry(_ geometry: RemoteLayerMessage.Geometry) {
+    /// With commit sends on, a live resize's size waits for the window's commit of this step (``RemoteLayerCommitSend``).
+    private func sendGeometry(_ geometry: RemoteLayerMessage.Geometry, fromCommit: Bool = false) {
+        if inLiveResize, !fromCommit, commitSend.sends, commitSend.hold(geometry) { return }
         guard geometry != lastGeometry else { return }
         let sizeChanged = geometry.width != lastGeometry?.width || geometry.height != lastGeometry?.height
         lastGeometry = geometry
@@ -279,6 +283,7 @@ public final class RemoteLayerPaneView: NSView {
     public override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
         sizePacer.flush()
+        commitSend.flush()
     }
 
     public override func viewDidMoveToWindow() {
