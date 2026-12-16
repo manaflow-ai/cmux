@@ -75,8 +75,8 @@ pub fn refused_start(error: &crate::rpc::RpcError) -> Option<String> {
 /// The harness name an `unknown harness "NAME"` refusal names (`Config::resolve_harness`).
 pub fn unknown_harness(message: &str) -> Option<String> {
     let rest = message.trim_start().strip_prefix("unknown harness ")?;
-    let quoted = rest.strip_prefix('"')?;
-    Some(quoted[..quoted.find('"')?].to_owned())
+    // The name is written `{:?}`, a quoted string with escapes JSON reads the same way.
+    serde_json::Deserializer::from_str(rest).into_iter::<String>().next()?.ok()
 }
 
 /// [`refused_start`], where `known_here` says whether this machine knows a harness name. A host
@@ -245,10 +245,10 @@ impl Failures {
 /// a start that worked forgets what was recorded for it. Written off the caller's task; a start
 /// with nothing to change writes nothing.
 pub fn note_start_outcome(host: &str, error: Option<&crate::rpc::RpcError>) {
-    let known_here = |name: &str| {
-        crate::config::Config::load().is_ok_and(|cfg| cfg.resolve_harness(name).is_ok())
-    };
-    let why = error.and_then(|e| refused_start_known(e, known_here));
+    let why = error.and_then(refused_start);
+    // Whether this machine knows the harness a refusal names is read from its config off the
+    // caller's task, below.
+    let named = error.and_then(|e| unknown_harness(&e.message));
     if why.is_none() && (error.is_some() || !Failures::load().has(host)) {
         return;
     }
@@ -256,6 +256,12 @@ pub fn note_start_outcome(host: &str, error: Option<&crate::rpc::RpcError>) {
     let dir = crate::config::home();
     let now = crate::store::now_ms();
     tokio::task::spawn_blocking(move || {
+        let known_here = |name: &str| {
+            crate::config::Config::load().is_ok_and(|cfg| cfg.resolve_harness(name).is_ok())
+        };
+        if why.is_some() && named.is_some_and(|name| !known_here(&name)) {
+            return;
+        }
         let noted = Failures::update(&dir, |f| match &why {
             Some(why) => f.record_refused(&host, why, now),
             None => {

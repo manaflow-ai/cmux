@@ -170,6 +170,9 @@ fn an_unknown_harness_no_one_has_is_the_callers_not_the_hosts() {
         .with_data(json!({"reason": "session_new.invalid_params"}));
     assert!(refused_start_known(&folder, |_| false).is_some());
     assert_eq!(unknown_harness("no harness here"), None);
+    // A name with a quote in it reads back whole.
+    let odd = RpcError::invalid_params(format!("unknown harness {:?}; families: a", "a\"b"));
+    assert_eq!(unknown_harness(&odd.message).as_deref(), Some("a\"b"));
 }
 
 /// A start the mesh hub failed before it passed it on (`teamWide`) or one still pending is
