@@ -55,7 +55,7 @@ struct SessionTimelinePage: View {
         List {
             Section {
                 Toggle(isOn: Binding(get: { status.grant == .granted && status.switchOn }, set: { model.setSwitch(on: $0) })) {
-                    SettingsLabel(verbatim: "Record Session Timeline", symbol: "waveform.path.ecg")
+                    SettingsLabel(verbatim: "Record Session Timeline")
                 }
                 .disabled(status.grant != .granted)
                 .accessibilityIdentifier("settings.timeline.switch")
@@ -65,7 +65,7 @@ struct SessionTimelinePage: View {
             }
             if status.isOn {
                 Section {
-                    row("Events on this iPhone", "\(status.ringEvents)", id: "settings.timeline.events")
+                    row("Events on this \(CmuxMobileDevice.name)", "\(status.ringEvents)", id: "settings.timeline.events")
                     row("Sent today", "\(Self.kilobytes(status.uploadedBytesToday)) of \(Self.kilobytes(status.dailyUploadBytes))", id: "settings.timeline.sent")
                     if status.withheldToday > 0 {
                         row("Kept but not sent today", "\(status.withheldToday)", id: "settings.timeline.withheld")
@@ -77,13 +77,13 @@ struct SessionTimelinePage: View {
                         UIPasteboard.general.string = String(decoding: SessionTimeline.shared.exportJSONLines(), as: UTF8.self)
                         copied = true
                     } label: {
-                        SettingsLabel(verbatim: copied ? "Copied" : "Copy Timeline", symbol: copied ? "checkmark" : "doc.on.doc")
+                        SettingsLabel(verbatim: copied ? "Copied" : "Copy Timeline", action: copied ? "checkmark" : "doc.on.doc")
                     }
                     .accessibilityIdentifier("settings.timeline.copy")
                 } header: {
-                    Text(verbatim: "On This iPhone")
+                    Text(verbatim: "On This \(CmuxMobileDevice.name)")
                 } footer: {
-                    Text(verbatim: "The newest events stay on this iPhone, sent or not. Copy Timeline puts them on the clipboard as JSON lines.")
+                    Text(verbatim: "The newest events stay on this \(CmuxMobileDevice.name), sent or not. Copy Timeline puts them on the clipboard as JSON lines.")
                 }
             }
         }
@@ -115,7 +115,7 @@ struct SessionTimelinePage: View {
     static func explanation(_ grant: SessionTimeline.Grant) -> String {
         switch grant {
         case .granted:
-            "On for cmux team accounts with a verified manaflow.ai email. It records how this app's connections behave: timings, sizes, counts and states of the link to your Macs, each request, the Workspaces list and calls to the cmux service. It never records workspace names, paths, chat or terminal content, keys or tokens. Turning it off stops it and deletes what this iPhone kept."
+            "On for cmux team accounts with a verified manaflow.ai email. It records how this app's connections behave: timings, sizes, counts and states of the link to your Macs, each request, the Workspaces list and calls to the cmux service. It never records workspace names, paths, chat or terminal content, keys or tokens. Turning it off stops it and deletes what this \(CmuxMobileDevice.name) kept."
         case .denied:
             "Only for cmux team accounts with a verified manaflow.ai email. Nothing is recorded for this account."
         case .unknown:
@@ -130,7 +130,7 @@ struct SessionTimelineRow: View {
 
     var body: some View {
         NavigationLink(value: SettingsRoute.feature("sessionTimeline")) {
-            SettingsLabel(verbatim: "Session Timeline", symbol: "waveform.path.ecg", value: model.value)
+            SettingsLabel(verbatim: "Session Timeline", value: model.value)
         }
         .accessibilityIdentifier("settings.developer.sessionTimeline")
     }

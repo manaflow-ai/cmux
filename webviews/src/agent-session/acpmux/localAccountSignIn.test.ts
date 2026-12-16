@@ -25,10 +25,11 @@ function fake(overrides: Partial<LocalSignInClient> = {}) {
   return { client, calls };
 }
 
-test("only Claude and ChatGPT add an account by signing in here", () => {
+test("Claude, ChatGPT, and Antigravity add an account by signing in here", () => {
   expect(signsInInPlace("claude")).toBe(true);
   expect(signsInInPlace("codex")).toBe(true);
-  for (const family of ["antigravity", "gemini", "copilot", "opencode", "github"])
+  expect(signsInInPlace("antigravity")).toBe(true);
+  for (const family of ["gemini", "copilot", "opencode", "github"])
     expect(signsInInPlace(family)).toBe(false);
 });
 
@@ -40,6 +41,43 @@ test("a start names no chat, carries the typed name and opens the provider's pag
   expect(calls).toEqual([["start", "claude", undefined, "Claude 2"]]);
   expect(opened).toEqual([START.url]);
   expect(reply).toEqual({ ok: true, value: { signIn: START } });
+});
+
+test("Antigravity starts Google sign-in in place, opens Google's page and finishes with the pasted code", async () => {
+  const googleStart = {
+    account: "antigravity",
+    loginId: "login-g",
+    url: "https://accounts.google.com/o/oauth2/auth?client_id=test",
+    needsCode: true,
+    expiresAtMs: Date.now() + 60_000,
+    added: false,
+  };
+  const { client, calls } = fake({
+    accountSignInStart: async (...args) => (calls.push(["start", ...args]), googleStart),
+    accountSignInFinish: async (...args) => (
+      calls.push(["finish", ...args]),
+      { signedIn: true, account: "antigravity" }
+    ),
+  });
+  const opened: string[] = [];
+  let refreshed = 0;
+  const via = localAccountSignIn({
+    client: () => client,
+    openURL: (url) => opened.push(url),
+    onSignedIn: () => refreshed++,
+  });
+  const started = await via.run({ action: ACCOUNT_ACTIONS.start, family: "antigravity" });
+  expect(calls).toEqual([["start", "antigravity", undefined, undefined]]);
+  expect(opened).toEqual([googleStart.url]);
+  expect(started).toEqual({ ok: true, value: { signIn: googleStart } });
+
+  const finished = await via.run({ action: ACCOUNT_ACTIONS.finish, loginId: "login-g", code: "4/0code" });
+  expect(calls).toEqual([
+    ["start", "antigravity", undefined, undefined],
+    ["finish", "login-g", undefined, "4/0code"],
+  ]);
+  expect(finished.ok && finished.value.finished?.signedIn).toBe(true);
+  expect(refreshed).toBe(1);
 });
 
 test("a finish passes Claude's pasted code and, signed in, refreshes the harnesses", async () => {

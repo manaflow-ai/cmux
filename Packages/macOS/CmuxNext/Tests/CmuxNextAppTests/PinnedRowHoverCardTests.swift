@@ -97,7 +97,9 @@ import Testing
         let body = try #require(harness.list.hoverCard.hoverCardBody(for: shown.id)?.view as? WorkspaceHoverCardView)
         let expected = WorkspaceHoverCardView()
         expected.configure(.make(Self.pinned, machine: nil, now: Date()))
+        // A press on a card in a moving window runs at its next frame (`pressDetails`): run it here, as the other card tests do.
         body.detailsToggle.performClick(nil)
+        body.runPendingDetailsPresses()
         expected.detailsToggle.performClick(nil)
         #expect(body.lines.first == expected.lines.first, "\(body.lines)")
         #expect(body.lines.contains { $0.contains("Durable runner for the cloud Chief") }, "\(body.lines)")

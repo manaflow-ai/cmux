@@ -40,6 +40,15 @@
 //! call in flight on a broker host (a carrier owner every Mac dials) lives through that host's
 //! acpmux updating to a new build. A host of its own socket, so a host from before broker
 //! headers is never sent one.
+//!
+//! The dial side (design "Next slice: the dial side"): a held pipe this daemon dialed used to be
+//! held here, in the daemon, so this machine's own daemon restarting cut the client's connection
+//! and its stream. Now the daemon hands the client's connection itself (`SCM_RIGHTS`) to a host
+//! on [`DIAL_SOCKET_NAME`], with the circuit it already dialed as the first transport and a
+//! [`Dial`] in the header. That host runs the hold ([`cmux_remote::resume_hold::hold`]): when the
+//! daemon goes, the host asks whichever daemon is up for a new circuit stream
+//! (`_acpmux/remote.circuit`, which holds nothing), waiting a restart out within
+//! [`RESUME_GRACE`], and resumes the pipe. The client sees one connection that never broke.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -61,6 +70,8 @@ pub const SWITCH_ENV: &str = "ACPMUX_PIPE_HOST";
 const SOCKET_NAME: &str = "pipe-host.sock";
 /// The socket of the host that holds broker calls (headers with `broker`), in the acpmux home.
 pub const BROKER_SOCKET_NAME: &str = "pipe-host-broker.sock";
+/// The socket of the host that holds pipes this machine dialed (headers with `dial`).
+pub const DIAL_SOCKET_NAME: &str = "pipe-host-dial.sock";
 /// How long a host with no pipe and no stream stays before it ends.
 pub const IDLE_EXIT: Duration = Duration::from_secs(10 * 60);
 /// The header line's bound, and how long a connection may take to send it.
@@ -74,6 +85,12 @@ const VERSION: u32 = 1;
 const DRAIN_CHECK: Duration = Duration::from_millis(200);
 /// What a draining host's socket is renamed to: `SOCKET.draining-PID`.
 const DRAINING: &str = ".draining-";
+/// The most client bytes a dial header may say follow it.
+const PENDING_BYTES: usize = 64 << 20;
+/// How long a daemon may take to answer `_acpmux/remote.circuit` (its dial included).
+const CIRCUIT_WAIT: Duration = Duration::from_secs(30);
+/// The bound on that answer's line.
+const CIRCUIT_REPLY_BYTES: u64 = 64 * 1024;
 
 /// The one line a daemon sends before a held-pipe stream's bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +104,28 @@ pub struct Header {
     /// is then unused. Only sent to the host on [`BROKER_SOCKET_NAME`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broker: Option<PathBuf>,
+    /// A pipe this machine dialed: the client's connection came with the header by descriptor,
+    /// and the stream is the first circuit. Only sent to the host on [`DIAL_SOCKET_NAME`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dial: Option<Dial>,
+}
+
+/// How the dial host gets another circuit stream for a pipe it holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dial {
+    /// The daemon socket asked for a new stream (`_acpmux/remote.circuit`).
+    pub daemon: PathBuf,
+    /// That request's params: the far machine and the service.
+    pub params: serde_json::Value,
+    /// How many client bytes, read by the daemon and not yet carried, follow the header.
+    #[serde(default)]
+    pub pending: usize,
+}
+
+impl Dial {
+    pub fn new(daemon: PathBuf, params: serde_json::Value) -> Self {
+        Self { daemon, params, pending: 0 }
+    }
 }
 
 /// The host's socket for the acpmux home `home`.
@@ -99,6 +138,11 @@ pub fn broker_socket_path(home: &Path) -> PathBuf {
     home.join(BROKER_SOCKET_NAME)
 }
 
+/// The dial host's socket for the acpmux home `home`.
+pub fn dial_socket_path(home: &Path) -> PathBuf {
+    home.join(DIAL_SOCKET_NAME)
+}
+
 /// Whether the daemon hands held pipes to a pipe host (on unless `ACPMUX_PIPE_HOST=0`).
 pub fn enabled() -> bool {
     std::env::var_os(SWITCH_ENV).is_none_or(|v| v != "0")
@@ -107,20 +151,88 @@ pub fn enabled() -> bool {
 /// A connection to the pipe host at `socket`, its header sent; a host is started when none
 /// listens. Err: no host could be reached, and the caller keeps the pipe itself.
 pub async fn connect(socket: &Path, header: &Header) -> Result<UnixStream, String> {
-    let mut conn = match UnixStream::connect(socket).await {
-        Ok(conn) => conn,
-        Err(_) => {
-            start(socket).await?;
-            reach(socket).await?
-        }
-    };
+    let mut conn = open(socket).await?;
     let mut line = serde_json::to_vec(header).map_err(|e| e.to_string())?;
     line.push(b'\n');
     conn.write_all(&line).await.map_err(|e| format!("the pipe host's header: {e}"))?;
     Ok(conn)
 }
 
-/// Wait for a host just started to listen.
+/// A connection to the pipe host at `socket`; a host is started when none listens.
+async fn open(socket: &Path) -> Result<UnixStream, String> {
+    match UnixStream::connect(socket).await {
+        Ok(conn) => Ok(conn),
+        Err(_) => {
+            start(socket).await?;
+            reach(socket).await
+        }
+    }
+}
+
+/// What [`hold_dialed`] gives back when no host took the pipe: the caller holds it itself.
+pub struct NotHanded<S> {
+    pub cli: std::os::unix::net::UnixStream,
+    pub pending: Vec<u8>,
+    pub first: S,
+    pub why: String,
+}
+
+/// The daemon's half of a pipe it dialed: hand the client's connection `cli` (and `pending`, its
+/// bytes this daemon read and did not carry) to the dial host, which holds the pipe from then on,
+/// then carry `first` (the circuit this daemon dialed) to the host until either way ends. This
+/// daemon's restart then ends only that first transport; the host redials through the next one.
+pub async fn hold_dialed<S>(
+    cli: std::os::unix::net::UnixStream,
+    pending: Vec<u8>,
+    mut dial: Dial,
+    first: S,
+) -> Result<(), NotHanded<S>>
+where
+    S: AsyncRead + AsyncWrite + Send + Unpin,
+{
+    let socket = dial_socket_path(&crate::config::home());
+    let conn = match open(&socket).await.and_then(|conn| conn.into_std().map_err(|e| e.to_string()))
+    {
+        Ok(conn) => conn,
+        Err(why) => return Err(NotHanded { cli, pending, first, why }),
+    };
+    dial.pending = pending.len();
+    let unused = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+    let header =
+        Header { v: VERSION, owner: String::new(), target: unused, broker: None, dial: Some(dial) };
+    let sent = tokio::task::spawn_blocking(move || {
+        let handed = send_dial(&conn, &header, &cli, &pending);
+        (conn, cli, pending, handed)
+    })
+    .await;
+    let (conn, cli, pending, handed) = match sent {
+        Ok(sent) => sent,
+        Err(e) => {
+            // The client's connection went with the task: nothing is left to hold.
+            tracing::warn!("pipe host: a dialed pipe's hand-off task ended: {e}");
+            return Ok(());
+        }
+    };
+    match handed {
+        Handed::Not(why) => return Err(NotHanded { cli, pending, first, why }),
+        // The host has the client's connection; this daemon's copy closes, never shut down.
+        Handed::Sent => drop(cli),
+        Handed::Partly(why) => {
+            tracing::warn!("pipe host: a dialed pipe's hand-off broke after its descriptor: {why}");
+            return Ok(());
+        }
+    }
+    let host = match conn.set_nonblocking(true).and_then(|()| UnixStream::from_std(conn)) {
+        Ok(host) => host,
+        Err(e) => {
+            tracing::warn!("pipe host: a dialed pipe's first transport: {e}");
+            return Ok(());
+        }
+    };
+    bridge(first, host).await;
+    Ok(())
+}
+
 async fn reach(socket: &Path) -> Result<UnixStream, String> {
     let deadline = tokio::time::Instant::now() + START_WAIT;
     let mut wait = Duration::from_millis(10);
@@ -141,6 +253,48 @@ async fn reach(socket: &Path) -> Result<UnixStream, String> {
 /// The last host this daemon started: kept so it is reaped (`try_wait`) when the next one
 /// starts, never left a zombie past that.
 static STARTED: std::sync::Mutex<Option<cmux_process::Child>> = std::sync::Mutex::new(None);
+
+/// How a dial header went to the host.
+enum Handed {
+    /// Header, descriptor and pending bytes all sent.
+    Sent,
+    /// Nothing was sent: the caller still holds the client's connection alone.
+    Not(String),
+    /// The descriptor went, and then the write broke: the host may hold the client already.
+    Partly(String),
+}
+
+/// Send `header` with the client's connection `cli` attached (`SCM_RIGHTS`), then `pending`.
+fn send_dial(
+    conn: &std::os::unix::net::UnixStream,
+    header: &Header,
+    cli: &std::os::unix::net::UnixStream,
+    pending: &[u8],
+) -> Handed {
+    use std::io::Write as _;
+    use std::os::fd::AsRawFd as _;
+    let mut line = match serde_json::to_vec(header) {
+        Ok(line) => line,
+        Err(e) => return Handed::Not(e.to_string()),
+    };
+    line.push(b'\n');
+    if line.len() > HEADER_BYTES {
+        return Handed::Not(format!("the dial header is {} bytes", line.len()));
+    }
+    let blocking =
+        conn.set_nonblocking(false).and_then(|()| conn.set_write_timeout(Some(HEADER_WAIT)));
+    if let Err(e) = blocking {
+        return Handed::Not(e.to_string());
+    }
+    if let Err(e) = cmux_unix_socket::descriptor::send(conn, &line, cli.as_raw_fd()) {
+        return Handed::Not(format!("the dial header: {e}"));
+    }
+    let mut writer = conn;
+    match writer.write_all(pending).and_then(|()| conn.set_write_timeout(None)) {
+        Ok(()) => Handed::Sent,
+        Err(e) => Handed::Partly(format!("the pending bytes: {e}")),
+    }
+}
 
 /// Start `acpmux __pipe-host SOCKET` in a session and a scope of its own.
 async fn start(socket: &Path) -> Result<(), String> {
@@ -264,7 +418,20 @@ pub async fn serve_watching(
                 let forward_from = if draining { None } else { live.clone() };
                 streams.fetch_add(1, Ordering::SeqCst);
                 tasks.spawn_named("pipe host stream", async move {
-                    let ran = carry(conn, &parking, &brokers, forward_from.as_deref()).await;
+                    let ran = match read_header_fd(conn).await {
+                        Ok((header, cli, conn)) => {
+                            carry(
+                                BufReader::new(conn),
+                                header,
+                                cli,
+                                &parking,
+                                &brokers,
+                                forward_from.as_deref(),
+                            )
+                            .await
+                        }
+                        Err(why) => Err(why),
+                    };
                     tracing::debug!("pipe host: a stream ended: {ran:?}");
                     note_ended(log.as_deref(), &ran);
                     streams.fetch_sub(1, Ordering::SeqCst);
@@ -360,20 +527,23 @@ fn same_user(conn: &UnixStream) -> bool {
     crate::server::stream_peer_uid(conn) == Some(me)
 }
 
-/// One held-pipe stream: its header, then the pipe it opens or resumes.
-async fn carry<T>(
-    conn: T,
+/// One held-pipe stream after its header (and the client's connection a dial header came with):
+/// the pipe it opens or resumes.
+async fn carry(
+    mut conn: BufReader<UnixStream>,
+    header: Header,
+    cli: Option<std::os::fd::OwnedFd>,
     parking: &Arc<Parking<TcpStream>>,
     brokers: &Arc<Parking<DuplexStream>>,
     forward_from: Option<&Path>,
-) -> Result<(), String>
-where
-    T: AsyncRead + AsyncWrite + Send + Unpin,
-{
-    let mut conn = BufReader::new(conn);
-    let header = read_header(&mut conn).await?;
+) -> Result<(), String> {
     if header.v != VERSION {
         return Err(format!("header version {} is not {VERSION}", header.v));
+    }
+    if let Some(dial) = header.dial {
+        // A dialed pipe is held here, never handed to a draining host: no handshake is read first.
+        let cli = cli.ok_or("a dial header came with no client connection")?;
+        return carry_dial(conn, dial, cli).await;
     }
     // The resume handshake, read here so a resume of a pipe a draining host holds goes there.
     let mut hello = [0u8; resume_hold::HANDSHAKE_LEN];
@@ -397,6 +567,7 @@ where
         }
     }
     let conn = Prefixed { prefix: hello, at: 0, inner: conn };
+    drop(cli);
     if let Some(socket) = header.broker {
         // A held broker call: the budgeted relay to the broker's socket the daemon's gate
         // admitted for this owner, opened here so it outlives the daemon.
@@ -513,19 +684,132 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Prefixed<T> {
     }
 }
 
-async fn read_header<R: AsyncBufReadExt + Unpin>(conn: &mut R) -> Result<Header, String> {
-    let mut line = Vec::new();
-    let read = tokio::time::timeout(HEADER_WAIT, async {
-        let mut limited = (&mut *conn).take(HEADER_BYTES as u64);
-        limited.read_until(b'\n', &mut line).await
+/// A stream's header line, read a byte at a time so nothing past it is taken, and the descriptor
+/// (the client's connection) a dial header comes with.
+async fn read_header_fd(
+    conn: UnixStream,
+) -> Result<(Header, Option<std::os::fd::OwnedFd>, UnixStream), String> {
+    let conn = conn.into_std().map_err(|e| e.to_string())?;
+    let read = tokio::task::spawn_blocking(move || {
+        let read = read_header_blocking(&conn);
+        (conn, read)
     })
     .await
-    .map_err(|_| "no header in time".to_owned())?
-    .map_err(|e| e.to_string())?;
-    if read == 0 || line.last() != Some(&b'\n') {
-        return Err("no header line".into());
+    .map_err(|e| format!("the header task: {e}"))?;
+    let (conn, (line, cli)) = match read {
+        (conn, Ok(read)) => (conn, read),
+        (_, Err(why)) => return Err(why),
+    };
+    conn.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let conn = UnixStream::from_std(conn).map_err(|e| e.to_string())?;
+    let header = serde_json::from_slice(&line).map_err(|e| format!("the header: {e}"))?;
+    Ok((header, cli, conn))
+}
+
+fn read_header_blocking(
+    conn: &std::os::unix::net::UnixStream,
+) -> Result<(Vec<u8>, Option<std::os::fd::OwnedFd>), String> {
+    let deadline = std::time::Instant::now() + HEADER_WAIT;
+    conn.set_nonblocking(false).map_err(|e| e.to_string())?;
+    let mut line = Vec::new();
+    let mut cli = None;
+    while line.last() != Some(&b'\n') {
+        if line.len() >= HEADER_BYTES {
+            return Err("no header line".into());
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err("no header in time".into());
+        }
+        conn.set_read_timeout(Some(left)).map_err(|e| e.to_string())?;
+        let (byte, fd) = cmux_unix_socket::descriptor::receive(conn, 1)
+            .map_err(|e| format!("the header: {e}"))?;
+        if let Some(fd) = fd {
+            if cli.is_some() {
+                return Err("a header came with more than one descriptor".into());
+            }
+            cli = Some(fd);
+        }
+        line.extend_from_slice(&byte);
     }
-    serde_json::from_slice(&line).map_err(|e| format!("the header: {e}"))
+    conn.set_read_timeout(None).map_err(|e| e.to_string())?;
+    Ok((line, cli))
+}
+
+/// A pipe this machine dialed: hold the client's connection `cli` here, `conn` (the daemon's
+/// first circuit, bridged) its first transport and each `_acpmux/remote.circuit` stream after a
+/// break the next ones, so the dialing daemon's restart costs the client a pause, never its
+/// connection.
+async fn carry_dial(
+    mut conn: BufReader<UnixStream>,
+    dial: Dial,
+    cli: std::os::fd::OwnedFd,
+) -> Result<(), String> {
+    if dial.pending > PENDING_BYTES {
+        return Err(format!("{} pending bytes is past the bound", dial.pending));
+    }
+    let mut pending = vec![0u8; dial.pending];
+    tokio::time::timeout(HEADER_WAIT, conn.read_exact(&mut pending))
+        .await
+        .map_err(|_| "the pending bytes did not arrive in time".to_owned())?
+        .map_err(|e| format!("the pending bytes: {e}"))?;
+    let cli = std::os::unix::net::UnixStream::from(cli);
+    cli.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let cli = UnixStream::from_std(cli).map_err(|e| e.to_string())?;
+    let (read, write) = cli.into_split();
+    let local = tokio::io::join(std::io::Cursor::new(pending).chain(read), write);
+    let mut first = Some(conn);
+    let connect = || {
+        let ready = first.take();
+        let dial = dial.clone();
+        async move {
+            match ready {
+                Some(ready) => Ok(ready),
+                None => circuit(&dial).await,
+            }
+        }
+    };
+    match cmux_remote::resume_hold::hold(local, connect, RESUME_GRACE).await {
+        cmux_remote::resume_hold::Held::Finished => Err("Finished".into()),
+        cmux_remote::resume_hold::Held::Failed(why) => Err(why),
+    }
+}
+
+/// A new circuit stream for `dial`, from whichever daemon serves its socket now: the
+/// `_acpmux/remote.circuit` request, its one-line answer, then the stream's bytes.
+pub async fn circuit(dial: &Dial) -> Result<BufReader<UnixStream>, String> {
+    let conn = tokio::time::timeout(CIRCUIT_WAIT, UnixStream::connect(&dial.daemon))
+        .await
+        .map_err(|_| "the daemon socket: no answer".to_string())?
+        .map_err(|e| format!("the daemon socket: {e}"))?;
+    let mut conn = BufReader::new(conn);
+    let request = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": crate::remote_circuit::METHOD,
+        "params": dial.params,
+    });
+    let mut line = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
+    line.push(b'\n');
+    conn.get_mut().write_all(&line).await.map_err(|e| format!("the circuit request: {e}"))?;
+    let mut reply = Vec::new();
+    tokio::time::timeout(CIRCUIT_WAIT, async {
+        let mut limited = (&mut conn).take(CIRCUIT_REPLY_BYTES);
+        limited.read_until(b'\n', &mut reply).await
+    })
+    .await
+    .map_err(|_| format!("the daemon did not answer the circuit within {CIRCUIT_WAIT:?}"))?
+    .map_err(|e| format!("the circuit answer: {e}"))?;
+    if reply.last() != Some(&b'\n') {
+        return Err("the daemon ended before it answered the circuit".into());
+    }
+    let reply: serde_json::Value =
+        serde_json::from_slice(&reply).map_err(|e| format!("the circuit answer: {e}"))?;
+    if let Some(error) = reply.get("error") {
+        let message = error.get("message").and_then(serde_json::Value::as_str).unwrap_or("refused");
+        return Err(format!("the daemon refused the circuit: {message}"));
+    }
+    Ok(conn)
 }
 
 /// The daemon's half of one held-pipe stream: carry `stream` to the host until either way ends.
@@ -545,13 +829,19 @@ where
 
 /// A header for a pipe owned by `owner` to `target`.
 pub fn header(owner: &str, target: std::net::SocketAddr) -> Header {
-    Header { v: VERSION, owner: owner.to_owned(), target, broker: None }
+    Header { v: VERSION, owner: owner.to_owned(), target, broker: None, dial: None }
 }
 
 /// A header for a held broker call owned by `owner` to the broker's `socket`.
 pub fn broker_header(owner: &str, socket: &Path) -> Header {
     let unused = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
-    Header { v: VERSION, owner: owner.to_owned(), target: unused, broker: Some(socket.to_owned()) }
+    Header {
+        v: VERSION,
+        owner: owner.to_owned(),
+        target: unused,
+        broker: Some(socket.to_owned()),
+        dial: None,
+    }
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
