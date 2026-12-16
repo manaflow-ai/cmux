@@ -425,7 +425,7 @@ install_client() {
     done
     return 0
   fi
-  ./scripts/install-cmux-tui-client.sh \
+  CMUX_TUI_CLIENT_LOCAL="" ./scripts/install-cmux-tui-client.sh \
     "$app" \
     --arch "$client_arch" \
     --manifest-url "https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest.json" \

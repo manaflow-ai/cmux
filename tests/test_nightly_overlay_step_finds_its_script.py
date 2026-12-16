@@ -216,6 +216,7 @@ sys.exit(smoke.main(["--app", os.environ["STUB_APP"], "--seconds", "0", "--seede
                   "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(), "repository_runners": runners,
                   "runner_groups": {"glaeda-minis": []}, "scale_sets": {}}
         env.update(SPARE_READ_TOKEN="spare", GITHUB_TOKEN="fixture", GITHUB_RUN_ID="2", NIGHTLY_NEXT_SIGNER_ORDER="a,b",
+                   FIXTURE_ONLINE_RUNNERS=json.dumps(runners),
                    CI_RUNNER_STATE=base64.b64encode(gzip.compress(json.dumps(census).encode())).decode())
         # Only the transport is a fixture. Run the workflow's own command and sparse helper.
         transport = checkout / "scripts/ci/deadline_http.py"
@@ -234,7 +235,9 @@ def request(req, timeout, **kwargs):
         if os.environ.get("LOG_MISSING"):
             return 404, b"missing", {}
         return 200, b'nightly-next signer: host=b pin=["glaeda-trusted-next-signing","glaeda-runner-b-glaeda"]', {}
-    if path.endswith("/nightly.yml/runs"):
+    if path.endswith("/actions/runners"):  # final online check with a fresh census
+        data = {"runners": json.loads(os.environ["FIXTURE_ONLINE_RUNNERS"])}
+    elif path.endswith("/nightly.yml/runs"):
         data = {"workflow_runs": [{"id": 1, "head_branch": "nightly-next", "event": "push", "status": "in_progress"}]}
     else:
         earlier = path.endswith("/runs/1/jobs")

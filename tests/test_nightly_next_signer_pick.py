@@ -905,6 +905,80 @@ class EvaluateTests(unittest.TestCase):
             del os
 
 
+class PrebuiltRoutingTests(unittest.TestCase):
+    def handoff(self, host, seconds, minutes=25, install="success"):
+        finished = NOW - dt.timedelta(minutes=minutes)
+        job = one("completed", f"{host}-{POOL}-1", steps=[
+            ("Take the prebuilt app", "completed", "success"),
+            ("Install the prebuilt app", "completed", install)])
+        job["steps"][0].update(started_at=(finished - dt.timedelta(seconds=seconds)).isoformat(),
+                               completed_at=finished.isoformat())
+        job.update(conclusion="success", completed_at=(finished + dt.timedelta(minutes=10)).isoformat())
+        return job
+
+    def test_long_build_uses_live_signers_and_recent_installed_handoff(self):
+        # Run 49665319698 reached its picker 3027 s after creation. Replay observed 412 s vs 17 s takes.
+        runs = [loop_run(1), loop_run(2, status="completed")]
+        api = Api(runs, {1: [self.handoff(SIGNER_B, 17)], 2: [self.handoff(SIGNER_A, 412)]})
+        old = census(fleet()[:2], generated=NOW - dt.timedelta(seconds=3027))
+        with mock.patch.object(pick_mod.pool.GitHub, "runners", return_value=fleet()) as read:
+            chosen = pick_mod.evaluate(env(CI_RUNNER_STATE=old, LIVE_RUNNERS_TOKEN="live"), api, now=NOW)
+        self.assertEqual(chosen[:2], (SIGNER_B, pick_mod.pin_for(f"{SIGNER_B}-{POOL}")), chosen)
+        self.assertIn("prebuilt", chosen[2])
+        read.assert_called_once_with(use_state=False)
+        self.assertEqual(len(api.paths), 4)  # existing two listings and two job reads
+
+    def test_final_online_check_uses_the_last_live_listing_including_group_runners(self):
+        import tempfile
+
+        api = Api([], {})
+        online = [r for r in fleet() if r["name"].startswith(SIGNER_B)]
+        def last_read(*, use_state):
+            self.assertFalse(use_state)
+            self.assertEqual(len(api.paths), 2)
+            return online
+
+        with tempfile.TemporaryDirectory() as scratch, \
+                mock.patch.object(pick_mod, "api_get", return_value=api), \
+                mock.patch.object(pick_mod.pool.GitHub, "runners", side_effect=last_read) as read, \
+                mock.patch.object(pick_mod, "pin_has_live_carrier", wraps=pick_mod.pin_has_live_carrier) as check:
+            out = Path(scratch) / "out"
+            pick_mod.main(env(CI_RUNNER_STATE="", LIVE_RUNNERS_TOKEN="live", GITHUB_TOKEN="read",
+                              GITHUB_OUTPUT=str(out)))
+            self.assertIn(f"host={SIGNER_B}\npin={pick_mod.pin_for(f'{SIGNER_B}-{POOL}')}\n", out.read_text())
+        read.assert_called_once_with(use_state=False)
+        check.assert_called_once_with(pick_mod.pin_for(f"{SIGNER_B}-{POOL}"), online)
+        self.assertEqual(len(api.paths), 2)
+
+    def test_newer_or_unverified_take_cannot_reuse_an_old_fast_result(self):
+        fast = self.handoff(SIGNER_B, 21, minutes=40)
+        invalid = self.handoff(SIGNER_B, 17)
+        invalid["steps"][0]["started_at"] = "bad"
+        for job in (self.handoff(SIGNER_B, 162), self.handoff(SIGNER_B, 0),
+                    self.handoff(SIGNER_B, 17, install="skipped"), invalid,
+                    dict(self.handoff(SIGNER_B, 17), conclusion="failure")):
+            chosen = pick_mod.evaluate(env(), Api([loop_run(1)], {1: [fast, job]}), now=NOW)
+            self.assertEqual(chosen[0], SIGNER_A, chosen)
+        for minutes in (121, -1):
+            api = Api([loop_run(1)], {1: [self.handoff(SIGNER_B, 17, minutes=minutes)]})
+            self.assertEqual(pick_mod.evaluate(env(), api, now=NOW)[0], SIGNER_A)
+
+    def test_transfer_speed_cannot_override_busy_or_unhealthy_hosts(self):
+        fast = self.handoff(SIGNER_B, 20)
+        busy = fleet(secondary_pool=runner(f"{SIGNER_B}-{POOL}", busy=True))
+        load = json.dumps({"generated_at": NOW.isoformat(), "hosts": {SIGNER_B: {"free_gb": 5}}})
+        for options in (env(busy), env(NIGHTLY_NEXT_SIGNER_LOAD=load)):
+            chosen = pick_mod.evaluate(options, Api([loop_run(1)], {1: [fast]}), now=NOW)
+            self.assertEqual(chosen[0], SIGNER_A, chosen)
+
+    def test_expired_census_and_no_live_read_preserves_label_only(self):
+        old = census(fleet(), generated=NOW - dt.timedelta(seconds=3027))
+        with mock.patch.object(pick_mod.pool.GitHub, "runners", side_effect=RuntimeError("unavailable")):
+            chosen, hedge = pick_mod.evaluate_all(env(CI_RUNNER_STATE=old, LIVE_RUNNERS_TOKEN="live"),
+                                                  Api([], {}), now=NOW)
+        self.assertEqual((chosen[1], hedge[1]), (LABEL_ONLY, ""))
+
+
 class RecentReleaseRoutingTests(unittest.TestCase):
     def recent_job(self, runner_name=f"{SIGNER_B}-{POOL}", step_changes=None, **job_changes):
         step = {"name": "Build nightly app (Release)", "status": "completed", "conclusion": "success",

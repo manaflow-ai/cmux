@@ -47,7 +47,7 @@ if [[ "${CMUX_TUI_CLIENT_COMMIT:-}" =~ ^[0-9a-f]{40}$ && -n "${CMUX_TUI_CLIENT_C
   rm -rf "${scratch%/*}"
   mkdir -p "$scratch/Contents"
   # The token reaches only the prefetch (its attestation check), never the fetch above.
-  GH_TOKEN="${PREFETCH_GH_TOKEN:-}" \
+  CMUX_TUI_CLIENT_LOCAL="" GH_TOKEN="${PREFETCH_GH_TOKEN:-}" \
     python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" cmux-tui-client -- \
     ./scripts/install-cmux-tui-client.sh "$scratch" \
     --arch "$client_arch" \
@@ -55,5 +55,6 @@ if [[ "${CMUX_TUI_CLIENT_COMMIT:-}" =~ ^[0-9a-f]{40}$ && -n "${CMUX_TUI_CLIENT_C
     --expected-commit "$CMUX_TUI_CLIENT_COMMIT" \
     --require-capability wireguard-hub \
     --require-acpmux \
+    --require-companions \
     || echo "::warning title=cmux-tui prefetch::could not start; Bundle the cmux-tui client downloads it"
 fi

@@ -96,14 +96,23 @@ case "${1:-}" in
     mv "$out.part" "$out"
     ;;
   run)
+    # A retry must earn its own discovery receipt, even when the tree did not change.
+    rm -f "${scratch%/*}/exact.out"
     read -r -a candidates < <(printf '%s\n' "$TREE_CANDIDATES")
     commit="$(scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${candidates[@]}")"
-    ./scripts/install-cmux-tui-client.sh "$scratch" \
+    # The local-client shortcut skips manifest and companion checks.
+    CMUX_TUI_CLIENT_LOCAL="" ./scripts/install-cmux-tui-client.sh "$scratch" \
       --arch "$client_arch" \
       --manifest-url "https://files.cmux.com/cmux-tui/${commit}/manifest.json" \
       --expected-commit "$commit" \
       --require-capability wireguard-hub \
-      --require-acpmux
+      --require-acpmux \
+      --require-companions
+    # The installer checks every selected slice. Never report a partial universal install as ready.
+    echo "cmux-tui prefetch: arm64 required companions verified"
+    if [[ "$client_arch" == universal ]]; then
+      echo "cmux-tui prefetch: x86_64 required companions verified"
+    fi
     # Only publish the receipt after the installer verified the manifest and bytes. The start action
     # clears this directory, and the key binds the receipt to the exact requested tree.
     printf '%s %s\n' "$CMUX_TUI_CLIENT_KEY" "$commit" >"${scratch%/*}/exact.out.part"
