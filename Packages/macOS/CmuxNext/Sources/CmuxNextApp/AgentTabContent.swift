@@ -25,7 +25,7 @@ struct AgentTabContent {
         let services = pane.services
         let focused = pane.workspace?.focus.state.pane
         let chat = key, machine = pane.daemon.machineID
-        let deferred = (services.agentTabs.existingView(chat, machine: machine) == nil && pane.defersPageUntilFrame(key)) || services.agentTabs.deferAtLaunch( // no page before the first frame: its last frame until then
+        let deferred = deferColdVisiblePage(key, chat: chat, machine: machine) || (services.agentTabs.existingView(chat, machine: machine) == nil && pane.defersPageUntilFrame(key)) || services.agentTabs.deferAtLaunch( // no page before the first frame: its last frame until then
             chat, machine: machine, reveal: services.launchReveal, focusedPane: focused, pane: pane.paneKey,
             focusedDraws: focused.flatMap { key in pane.workspace?.panes.values.first { $0.paneKey == key } }?.showsLiveTerminal ?? false
         ) { [weak pane] in if let pane, pane.currentTabKey == key { pane.showSelected() } }
@@ -73,6 +73,38 @@ struct AgentTabContent {
         if view.arrivesByMove(into: pane.view) { coverMove(of: view) }
         AgentReplySites(services: services).wire(view.model.replyLinks)
         return .agent(view)
+    }
+
+    /// Defers a cold visible workspace's first agent page until its first frame has committed.
+    /// `isParked` is also true for sidebar companions, so the current workspace and its
+    /// off-screen state identify the one cold switch that is actually becoming visible.
+    private func deferColdVisiblePage(_ key: String, chat: String, machine: String?, pane: PaneController) -> Bool {
+        guard let workspace = pane.workspace,
+              workspace.state.workspaceID == workspace.workspace.id,
+              !workspace.isOffScreen,
+              !workspace.state.isOnScreenBeside(workspace.workspace.id),
+              workspace.isParked,
+              pane.services.agentTabs.existingView(chat, machine: machine) == nil else { return false }
+        let scoped = pane.services.agentTabs.tabKey(chat, machine: machine)
+        guard pane.services.agentTabs.launchDeferred.insert(scoped).inserted else { return true }
+
+        @MainActor func showAfterVisibleFrame() {
+            guard let workspace = pane.workspace,
+                  workspace.state.workspaceID == workspace.workspace.id,
+                  !workspace.isOffScreen,
+                  !workspace.state.isOnScreenBeside(workspace.workspace.id) else {
+                pane.services.agentTabs.launchDeferred.remove(scoped)
+                return
+            }
+            guard workspace.isParked else {
+                pane.services.agentTabs.launchDeferred.remove(scoped)
+                if pane.currentTabKey == key { pane.showSelected() }
+                return
+            }
+            AfterFrameCommit().run { showAfterVisibleFrame() }
+        }
+        AfterFrameCommit().run { showAfterVisibleFrame() }
+        return true
     }
 
     /// The tab's page from the last quit, under the pane until `view`'s
