@@ -1103,6 +1103,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             if !resumesHybrid {
                 hybridResume = nil
                 reclaimHold.restart(alternate: isAlternateScreen)
+                // An attach's own reset always reaches the screen: its replay is a new stream.
+                screenAtReset = false
                 show(.output(TerminalReclaimHold.reset))
             }
             let held = heldEvents ?? []
