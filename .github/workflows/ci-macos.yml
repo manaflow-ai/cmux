@@ -54,7 +54,7 @@ on:
         default: ""
         type: string
       # Set only when pr_runner is persistent and has a root count: the root
-      # label (glaeda-root-<class>-xcode-<version>). glaeda runs a
+      # label (pr_runner_pool.py root label). glaeda runs a
       # canonical-root job (admission, cli-product-tests: the shell
       # regressions) only on a mini
       # whose root is free, so each of them
@@ -65,7 +65,7 @@ on:
         default: ""
         type: string
       # Set only beside pr_root_runner, when CI_OWNED_POOL_SLOTS gives the
-      # gui label a count: glaeda-gui-<class>-xcode-<version>. Each mini has
+      # gui label a count (pr_runner_pool.py gui label). Each mini has
       # one gui token and one runner carrying this label, whose listener
       # stops while the token or every root is taken. The jobs that hold the
       # token (cli-product-tests) take it
@@ -78,7 +78,7 @@ on:
         type: string
       # Set only beside pr_root_runner, when an idle root runner kept a build
       # of this run's merge base: the JSON array ["<root label>",
-      # "glaeda-runner-<name>"] (pr_runner_pool.py, warm affinity). Compile
+      # "<runner label>"] (pr_runner_pool.runner_label(), warm affinity). Compile
       # admission's attempt 1 takes it as its runs-on; retries do not.
       pr_admission_runner:
         required: false
@@ -118,7 +118,7 @@ on:
         type: string
       # Set only when pr_runner is persistent with a root count and machines
       # beyond its root runners: the pool's side label
-      # (glaeda-side-<class>-xcode-<version>). swift-package-tests takes it in
+      # (pr_runner_pool.py side label). swift-package-tests takes it in
       # place of pr_runner, so it never holds a mini's root runner.
       pr_side_runner:
         required: false
@@ -1217,7 +1217,7 @@ jobs:
       # root's) start from cheaply, for the queue janitor to record against
       # this root runner (owned_warm_state.py), so a later run merging onto
       # one of them, or re-pushing the same pull request, can ask for this Mac
-      # by its static glaeda-runner- label (pr_runner_pool.py, warm affinity).
+      # by its static runner label (pr_runner_pool.runner_label()) (pr_runner_pool.py, warm affinity).
       # It also carries every root's stamp, which the picker scores by
       # distance (warm_distance.distance_route()); it runs after the warm
       # distance record above, which adds this build's own files to the stamp.

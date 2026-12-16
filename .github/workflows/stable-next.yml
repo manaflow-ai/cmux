@@ -22,7 +22,7 @@ name: cmux NEXT Stable
 #   publish       the selected build was never pulled, has no fail verdict,
 #                 and Sentry saw no new unhandled issue first seen in its release
 # Runners (no M6 mini; every owned macOS job also refuses an M6 chip at its first step):
-#   smoke-27      attempt 1: glaeda-gui-std (the owned M4 Pro GUI pool with a console session that
+#   smoke-27      attempt 1: mac-gui (the owned M4 Pro GUI pool with a console session that
 #                 cmux-next's own UI suites use); a re-run takes Blacksmith, where its macOS 27 check
 #                 fails it. ci-owned-pool-rescue does not watch this workflow (main lists it unrescued):
 #                 main's tick cancels a run with a job waiting over 90 min, and the next tick starts fresh.
