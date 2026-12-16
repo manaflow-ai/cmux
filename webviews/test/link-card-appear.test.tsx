@@ -116,8 +116,21 @@ async function openCard(answer: (params: Record<string, unknown>) => unknown) {
   };
 }
 
-/** The link's card, the pointer having rested on the link for `ms` (a real wait, the real dwell). */
-async function cardAfterRest(href: string, ms: number) {
+/**
+ * Waits, on the real clock and the real dwell, until `condition` holds or `deadline` ms have passed;
+ * returns the ms it took. Each turn yields one macrotask (a zero timeout) inside act, so the hover
+ * timers run and React commits. A wait on the condition, not a fixed sleep.
+ */
+async function waitUntil(condition: () => boolean, deadline: number): Promise<number> {
+  const { act } = await import("react");
+  const started = performance.now();
+  while (!condition() && performance.now() - started < deadline)
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  return performance.now() - started;
+}
+
+/** The link's card after a rest on the link: whether it opened within `deadline` ms, and how. */
+async function cardAfterRest(href: string, deadline: number) {
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
@@ -146,7 +159,7 @@ async function cardAfterRest(href: string, ms: number) {
     await act(async () => {
       link.dispatchEvent(new dom.window.MouseEvent("pointerover", { bubbles: true, clientX: 4, clientY: 4 }));
     });
-    await act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+    await waitUntil(() => element.querySelector(".cv-link-preview") !== null, deadline);
     const card = element.querySelector<HTMLElement>(".cv-link-preview");
     return { shown: card !== null, instant: card?.hasAttribute("data-instant") ?? false };
   } finally {
@@ -197,7 +210,6 @@ test("a link's card that closed opens again on the next rest on it", async () =>
   const document = dom.window.document;
   const element = document.getElementById("root")!;
   const root = createRoot(element);
-  const wait = (ms: number) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
   const shown = () => element.querySelector(".cv-link-preview") !== null;
   const pointer = (target: EventTarget, type: string, x: number, y: number, related?: EventTarget) =>
     act(async () => {
@@ -215,16 +227,16 @@ test("a link's card that closed opens again on the next rest on it", async () =>
     );
     const link = element.querySelector<HTMLElement>("a.cv-chip")!;
     await pointer(link, "pointerover", 4, 4);
-    await wait(500);
+    await waitUntil(shown, 500);
     expect(shown()).toBe(true);
     await pointer(link, "pointerout", 200, 200, document.body);
     await pointer(document.body, "pointermove", 200, 200);
-    await wait(800);
+    await waitUntil(() => !shown(), 1000);
     expect(shown()).toBe(false);
     await pointer(document.body, "pointermove", 6, 6);
     await pointer(link, "pointerover", 6, 6, document.body);
     await pointer(link, "pointermove", 7, 7);
-    await wait(500);
+    await waitUntil(shown, 500);
     expect(shown()).toBe(true);
   } finally {
     await act(async () => root.unmount());
