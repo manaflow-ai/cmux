@@ -223,6 +223,49 @@ Open after these, both in the dark case's runs and marked a known, non-strict fa
   for 8 frames after the page reached the first row, 4 of them under the gap UIKit opens when
   the finger is above the indicator's track.
 
+### Older rows were asked for past what the phone's copy holds
+
+Found while measuring rebuilds of a long history (2026-12-16,
+`testARebuildOfALongHistoryDoesNotHoldTheMainThread`): a reader who kept flinging up through
+a history longer than the phone's copy of the terminal can hold got a rebuild twice a second
+for as long as they kept flicking or pulling near the top (21 in 13 s in one run), each replay
+larger than the last.
+
+The copy is a Ghostty terminal with 8 MiB of scrollback, about 17,000 of the bench's rows
+(16,873 to 17,760: it drops a page of 886 at a time). Older rows come as a new attach that
+replays the newest N rows from the terminal's end, and each fetch asks for 2,000 more than the
+last (`DaemonTerminalSession.loadOlderHistory`). Once N is more than the copy holds, the
+replay's oldest rows are dropped as it is parsed: the copy ends with the rows it had and none
+older, the reader still stands near its oldest row, and nothing said so, so the screen asked
+again at once, for more rows still (`TerminalViewController.askForOlderRows`).
+
+Now the screen knows when the copy is full (`mirrorFull`) and asks for no older rows while it
+is: from a prune as output comes (`historyPruned`, or a prune of the rows under a reader at the
+top), or from a fetch whose replay it kept under three quarters of (`judgeOlderFetch`: the
+rows the attach asked for, `historyRowsAsked`, against the rows held before and after). The
+oldest row held is then the top of the page, as the start of the history is: the page rests
+there under the top bar, a pull springs back to the same row, Jump to bottom shows and works.
+It is known per column count and forgotten after a clear.
+
+`testOlderRowsAreNotAskedForOnceThePhonesCopyIsFull`, iPhone 17 Pro simulator, iOS 27.2: the
+Mac holds 120,000 rows, the agent writes 120 a second, and flicks take the reader up and go on
+at the top for 100 s.
+
+| | Before | After |
+| --- | --- | --- |
+| fetches that asked for more rows than the copy holds | 24: 19,472 to 65,472 rows, replays of 1.33 to 4.48 MB, 0.4 to 0.7 s apart | 1: 17,966 rows, 1.23 MB (the copy kept 1,135 of the 1,890 rows it brought), then none |
+| frames under a held still (a rebuild) | 633, 11.0 s | 45, 0.8 s |
+| the page at rest above the prompt | its rows moved in 34 frames (up to 251 pt); 1,088 of 1,803 frames counted as other rows than it was on (the rebuilds, and the probe's own count, below) | 0 moved; 0 of 2,632 counted as other rows |
+| the first row at the top, 6 s and one pull apart | 1,749 lines on (three rebuilds) | 888 lines on (one prune) |
+
+What a reader at the top of a full copy sees is what any terminal at its scrollback limit
+shows: the rows under them are dropped for newer ones, 886 rows on every 6.5 s here (a page
+of the copy's rows at 120 rows a second), every 15 s on a pair that was measured. The probe
+used to count every frame after such a prune as misplaced (1,662 of 2,187 frames at rest in
+a run with no fetch for 32 s of them): Ghostty reports no count for a prune of the rows the
+viewport stands in, so the probe's rows kept their old numbers. It is told now
+(`rows-renumbered`).
+
 ### Not found on the simulator
 
 - No scroll offset fighting auto-follow: a reader's rows never moved (0 of the 500 to 600
@@ -235,12 +278,25 @@ Open after these, both in the dark case's runs and marked a known, non-strict fa
 
 ## Open
 
-- **Older rows still come as one replay of everything held.** A fetch is a new attach that
-  writes every row again, so it takes longer the more the phone holds (240 ms at 3,300 rows,
-  420 ms at 8,100 on the fast fake link), and the phone's 8 MiB mirror bounds how far up a
-  reader gets. The daemon can replay a window (`replay_history_start`, PROTOCOL.md); the phone
-  does not ask for one. With it a fetch would cost the same at any depth, and rows could be
-  kept and fetched ahead without a reset.
+- **Older rows still come as one replay of everything held, and stop at what the copy holds.**
+  A fetch is a new attach that writes every row again, so it takes longer the more the phone
+  holds (240 ms at 3,300 rows, 420 ms at 8,100 on the fast fake link, 68 bytes a row: 1.2 MB
+  at 17,000), and a reader gets no further up than the 8 MiB copy holds (about 17,000 rows of
+  50 columns): the Mac's older rows are out of reach from the phone, and nothing on the page
+  says so. The daemon can replay a window (`replay_history_start` with
+  `attach-replay-history-window-v1`, PROTOCOL.md "Terminal history window": up to 10,000 rows
+  from any row, with the rows left out above and between it and the screen); the phone does
+  not ask for one. With it a fetch costs the same at any depth (a 4,000-row window is about
+  270 KB here) and the copy never fills: what it needs on the phone is a session that keeps a
+  window once the newest rows held pass a ceiling, and a page that holds a window and the
+  screen with a gap between them.
+- **A prune under a fast fling is not always counted.** One run of the case above had a prune
+  0.7 s after a rebuild, the page flinging at 10,000 pt/s 5,400 rows down the copy: the screen
+  counted none (`history-prune`), so its rows kept numbers 886 too high, and the probe saw
+  other rows than it knew in the next 4 frames. Read from the code, not measured: a prune is
+  counted only when the report before it was for the viewport the screen asked for
+  (`TerminalHistoryPrune`), which a fling's may not be. The case reports a fling's own frames
+  and does not assert them; the next run had none.
 - **A fling that outruns the rows still springs.** When a fetch is slower than the last one
   said, the page shows the rubber band until the rows land (240 ms in the test), then goes on.
   Rows that land later than 0.45 s find the page at rest at the oldest row held.
