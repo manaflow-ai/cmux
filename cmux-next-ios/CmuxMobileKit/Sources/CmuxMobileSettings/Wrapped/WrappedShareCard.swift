@@ -30,6 +30,8 @@ struct WrappedShareCard: View {
                 if year.isEmpty {
                     Text(wl("Day one."))
                         .font(.system(size: 104, weight: .black).width(.compressed))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
                         .foregroundStyle(palette.accent)
                     Text(wl("My cmux year starts now."))
                         .font(.system(size: 24, weight: .black).width(.expanded))

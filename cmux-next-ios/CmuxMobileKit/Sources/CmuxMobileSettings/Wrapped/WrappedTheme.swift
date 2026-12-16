@@ -138,7 +138,7 @@ struct WrappedBackground: View {
         }
     }
 
-    /// Every shape stays in the top third: a card's words sit at the bottom, and never under a shape.
+    /// Every shape stays in the top half, clear of the close button where it can: a card's words sit at the bottom, and never under a shape.
     /// The shapes sit in their own ZStack: handed to a TimelineView as siblings, they were stacked like a
     /// VStack, each in its own slice of the screen, and `.position` then put the lower ones on the words.
     private func shapes(size: CGSize, t: Double) -> some View {
@@ -166,7 +166,7 @@ struct WrappedBackground: View {
             ForEach(0..<4, id: \.self) { step in
                 RoundedRectangle(cornerRadius: 24, style: .continuous).fill(step.isMultiple(of: 2) ? palette.shape : palette.shapeAlt)
                     .frame(width: w * (0.3 + 0.14 * CGFloat(step)), height: h * 0.06)
-                    .position(x: w - w * (0.15 + 0.07 * CGFloat(step)) + 24 + away * w, y: h * (0.12 + 0.07 * CGFloat(step)) + drift * 0.3)
+                    .position(x: w - w * (0.15 + 0.07 * CGFloat(step)) + 24 + away * w, y: h * (0.19 + 0.07 * CGFloat(step)) + drift * 0.3)
             }
         case .bigDisc:
             Circle().fill(palette.shape)
