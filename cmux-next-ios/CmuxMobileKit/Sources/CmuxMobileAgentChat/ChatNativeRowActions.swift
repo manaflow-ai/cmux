@@ -181,7 +181,8 @@ enum PromptMenuText {
     static let copy = String(localized: "Copy", bundle: .module)
     static let selectText = String(localized: "Select Text", bundle: .module)
     static let share = String(localized: "Share", bundle: .module)
-    static let editAndResend = "Edit and Resend"
+    static let editAndResend = String(localized: "Edit and Resend", bundle: .module)
+    static let retry = String(localized: "Retry", bundle: .module)
 }
 
 /// The chat polish rows of the prompt and answer menus: Bookmark (a prompt), Pin (an

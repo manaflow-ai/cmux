@@ -48,7 +48,7 @@ DIALOG = re.compile(
 # German phone heard "Copy code" and "More" on the native chat rows (assign `String(localized: "…", bundle:
 # .module)`). Not checked: test hooks a UI test finds by their English label (a view named `probe`, and the
 # labels below), which no person hears.
-ASSIGNED = re.compile(r'(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\.accessibilityLabel = "([A-Z](?:[^"\\]|\\.)*)"')
+ASSIGNED = re.compile(r'(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\.accessibility(?:Label|Hint|Value) = "([A-Z](?:[^"\\]|\\.)*)"')
 TEST_HOOK_LABELS = {"Bar trace", "Edge probe"}
 
 
@@ -58,6 +58,8 @@ TEST_HOOK_LABELS = {"Bar trace", "Edge probe"}
 # A German phone heard "Collapsed" on every "Worked for" fold and read "Pin Workspace".
 # Debug-only files, labs and demos, `Text(verbatim:)` and the agents' names are not user copy.
 TERNARY = re.compile(r'(?:\bText|\bButton|\bLabel|\baction|navigationTitle|accessibility(?:Label|Hint|Value)|\btitle:)\(?[^\n]*?\? \(?"[A-Z][A-Za-z ]*" : "[A-Z][A-Za-z ]*"')
+# A drawn row's VoiceOver labels picked from an English array (`label: ["Copy", "Share", "Retry"][index]`).
+ARRAY_LABELS = re.compile(r'\blabel: \["[A-Z][A-Za-z ]*"')
 TERNARY_EXEMPT = ("verbatim:", '"Codex" : "Claude"')
 
 
@@ -86,6 +88,7 @@ def bare_lookups(text: str, lab: bool = False) -> list[str]:
     found += assigned_labels(text)
     if not debug_only(text):
         found += [match.group(0) for match in DIALOG.finditer(text)]
+        found += [m.group(0) for m in ARRAY_LABELS.finditer(text)]
         if not lab:
             found += [m.group(0) for m in TERNARY.finditer(text) if not any(x in m.group(0) for x in TERNARY_EXEMPT)]
     return found
@@ -137,6 +140,9 @@ def test_patterns() -> None:
     assert bare_lookups('TabsKitMenuItem(title: tab.isPinned ? "Unpin Tab" : "Pin Tab", systemImage: "pin")') != []
     assert bare_lookups('Image(systemName: ws.isPinned ? "pin.slash" : "pin")') == []
     assert bare_lookups('Text(verbatim: isMock ? "Mock" : "None")') == []
+    assert bare_lookups('element.accessibilityValue = "Collapsed"') != []
+    assert bare_lookups('element.accessibilityHint = "Shows details"') != []
+    assert bare_lookups('hit: hit, label: ["Copy", "Share", "Retry"][index]))') != []
     assert bare_lookups('title: harness == "codex" ? "Codex" : "Claude"') == []
     assert bare_lookups('Button(on ? "Pause" : "Resume")', lab=True) == []
     assert bare_lookups('Text("\\(n) files changed", bundle: .module)') == []
