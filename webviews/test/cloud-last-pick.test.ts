@@ -83,6 +83,34 @@ test("a prepaid ZDR handoff wins over a fresh shared default only in the receivi
   }
 });
 
+test("adopting another tab drops both local and Cloud credit choices even for an identical remembered model", async () => {
+  const { cloudInference } = await import("../src/agent-session/acpmux/cloudV2Inference");
+  const { dropCloudAgentPickForAdoption } = await import("../src/agent-session/acpmux/cloudAgentPick");
+  const model = "particle-ai/particle-1";
+  const pick = {
+    agent: "claude",
+    model,
+    id: "included:" + model,
+    name: "Particle-1",
+    provider: "Particle",
+    tier: "zdr" as const,
+    inferenceMode: "zdr" as const,
+    creditsRequired: true,
+    preselect: false,
+  };
+  try {
+    cloudInference.pin(pick, "cloud");
+    cloudInference.pin(pick, "local");
+    expect(cloudInference.modeFor("local", model)).toBe("zdr");
+    expect(cloudInference.modeFor("cloud", "claude/" + model)).toBe("zdr");
+    dropCloudAgentPickForAdoption();
+    expect(cloudInference.modeFor("local", model)).toBeUndefined();
+    expect(cloudInference.modeFor("cloud", "claude/" + model)).toBeUndefined();
+  } finally {
+    cloudInference.resetForTests();
+  }
+});
+
 test("a pick naming no model keeps the model last picked on the same agent, not another agent's", async () => {
   const { cloudLastPick, rememberCloudPick } = await mod();
   rememberCloudPick({ harness: "codex", model: "gpt-6.1" }, post);

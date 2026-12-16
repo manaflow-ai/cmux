@@ -525,6 +525,12 @@ export class CloudInferenceStore {
   clearHandedCloudMode() {
     if (this.picks.cloud?.handed) delete this.picks.cloud;
   }
+  /** A pooled webview can be adopted by a different tab without being reloaded. A remembered
+   * model id may match the old tab's pick, but that tab's billing choice is never a default. */
+  clearDraftModes(keepHandoff = false) {
+    const cloud = this.picks.cloud;
+    this.picks = keepHandoff && cloud?.handed ? { cloud } : {};
+  }
   modeFor(place: "local" | "cloud", model: string | undefined): IncludedOffer["inferenceMode"] {
     if (!releaseFlagOn("particleInferenceRelease")) return;
     const matches = (offer: PinnedInference) =>

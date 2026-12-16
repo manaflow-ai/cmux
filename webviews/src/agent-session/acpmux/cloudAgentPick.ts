@@ -86,6 +86,7 @@ export function holdCloudAgentPick(
  * Cloud picked shows it, as the chips say. */
 export function dropCloudAgentPickForAdoption(): void {
   if (held?.handed) {
+    cloudInference.clearDraftModes(true);
     const { handed: _handed, ...rest } = held;
     held = rest;
     emit();
@@ -117,7 +118,7 @@ export function cloudAgentPick(): CloudAgentPick | undefined {
 
 /** Drops this page's held pick (a page another tab adopts); Cloud's remembered pick stays. */
 export function clearCloudAgentPick(): void {
-  cloudInference.clearHandedCloudMode();
+  cloudInference.clearDraftModes();
   held = undefined;
   shown = undefined;
   emit();
@@ -125,7 +126,7 @@ export function clearCloudAgentPick(): void {
 
 /** Tests only: a new launch, with nothing held, shown or remembered. */
 export function forgetCloudAgentPicksForTests(): void {
-  cloudInference.clearHandedCloudMode();
+  cloudInference.clearDraftModes();
   held = undefined;
   shown = undefined;
   clearCloudLastPick();
