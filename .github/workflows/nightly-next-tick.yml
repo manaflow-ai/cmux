@@ -18,7 +18,7 @@ name: nightly-next tick
 # finishes (its finish runs this tick), so a burst of landings becomes one
 # build of the newest tip. nightly-next pushes share one concurrency group, so
 # promoting beside a running build got the run waiting on it cancelled (13 of
-# 17 on 2026-11-12). A dispatch for one commit skips the rule.
+# 17 on 2026-11-12). A dispatch for one commit gets the rule's hold alone (--hold-only).
 #
 # Until 2026-10-28 every cmux-next or cmux-tui artifacts run on feat-cmux-next
 # promoted with no such rule (workflow_run here, and request-nightly-next in
@@ -33,6 +33,20 @@ name: nightly-next tick
 # tick also sets NIGHTLY_NEXT_PROMOTE=1, without which newer revisions only
 # report. A schedule and workflow_run run only from the default branch: this
 # file must exist on main.
+#
+# The golden wake (Leo, 2026-12-08: "if it fucking built at 00:26, there's no reason why im getting it 2 fucking
+# hours later"; "1:37 and 3:20 is still long"). The golden Release compile (nightly-golden-compile.yml on
+# feat-cmux-next) is usually the last gate a commit passes, and nothing woke this tick when it went green: the
+# commit waited for the 5-minute cron (which GitHub often runs late), then a full walk from the tip (about a minute
+# per commit asked; 7 minutes in tick 48039676822), then the 10-minute cadence. On 2026-12-08 3fc62c3a went golden
+# at 10:10Z and its promotion was asked at 10:37Z. Now the compile job dispatches this file on main with
+# ready_sha=<that commit> the moment it writes the green status, and that tick: runs in its own group
+# (nightly-next-tick-ready: one runs and the newest waits, a newer wake replaces an older waiting one, so at most one
+# "next" is ever queued and it is the newest golden commit), skips the unstick job, applies the rolling rule's slots
+# with no cadence wait (golden compiles run one at a time, so golden wakes are already spaced by a compile), and
+# walks from the ready commit down instead of from the tip (no newer commit has a golden compile yet). Every slot
+# taken still holds it: the build's finish ticks again and takes the newest then. A wake from the feat-cmux-next
+# copy of this file is not this tick (it has no ready_sha input), so the sender names --ref main.
 on:
   workflow_run:
     workflows: ["cmux-next", "cmux-tui artifacts", "Nightly macOS build"]
@@ -47,6 +61,11 @@ on:
         required: false
         default: ''
         type: string
+      ready_sha:
+        description: feat-cmux-next commit (40 hex) whose golden compile just went green (nightly-golden-compile.yml sends it); the tick asks it first and skips the even cadence
+        required: false
+        default: ''
+        type: string
 
 permissions: {}
 
@@ -54,7 +73,10 @@ env:
   # Temporary REST budget attribution until 2026-11-22 00:00 UTC: one gh-call line per GitHub API call
   # (scripts/ci/api_call_log/env.sh). GitHub runs this file from main, and it had no attribution.
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else printf ''%s\n'' ''unset BASH_ENV; case " ${NODE_OPTIONS-} " in *" --import=data:text/javascript,"*api-call-log*) read -r -a _w <<<"$NODE_OPTIONS"; _k=; for _x in "${_w[@]}"; do case $_x in --import=data:text/javascript,*api-call-log*) ;; *) _k="${_k:+$_k }$_x" ;; esac; done; if [ -n "$_k" ]; then export NODE_OPTIONS="$_k"; else unset NODE_OPTIONS; fi; unset _w _k _x ;; esac'' > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
   # `workflows:` spells display names; these are the files behind them
   # (tests/test_ci_workflow_run_sources.py).
   SOURCE_WORKFLOW_PATHS: .github/workflows/cmux-next.yml .github/workflows/cmux-tui-artifacts.yml .github/workflows/nightly.yml
@@ -66,7 +88,7 @@ jobs:
     # (a promotion's push, about 7 an hour on 2026-11-04) make no feat-cmux-next commit
     # buildable and are not a finished build, so they start no tick; the cron backstop and
     # the landings still do.
-    if: github.repository == 'manaflow-ai/cmux' && (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch != 'nightly-next' || github.event.workflow_run.name == 'Nightly macOS build'))
+    if: github.repository == 'manaflow-ai/cmux' && (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch != 'nightly-next' || github.event.workflow_run.path == '.github/workflows/nightly.yml'))
     # The unstick job's runners: the one-job nightly JIT VM on a first attempt, then the linux_2
     # pool's members (.github/runners.json), named here because this job holds an App key (the
     # promotion dispatch, below): no variable may put it on a machine this line does not name
@@ -79,7 +101,7 @@ jobs:
     # waited. The owned JIT VM stays the first attempt; a re-run now takes Blacksmith 2 vCPU instead of the secret
     # JIT VM, which starves with it. Namespace is not offered: these jobs hold the App key, and only Blacksmith and
     # our JIT VMs are ephemeral labels for key-holding jobs (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}
     # 15 minutes of work, plus the request step's 25-minute bound (its rate-limit waits
     # included, below). It was 75 for an hour of waits, and ticks then held the one tick group
     # 30+ minutes (2026-11-25 23:41Z to 11-26 02:45Z: the feed stood still for 3 hours).
@@ -96,7 +118,7 @@ jobs:
     # repository's GITHUB_TOKEN quota (nightly-next runs 40234225207 and
     # 40240049419 then failed with "API rate limit exceeded for installation").
     concurrency:
-      group: ${{ inputs.sha != '' && format('nightly-next-tick-{0}', github.run_id) || 'nightly-next-tick' }}
+      group: ${{ inputs.sha != '' && format('nightly-next-tick-{0}', github.run_id) || inputs.ready_sha != '' && 'nightly-next-tick-ready' || 'nightly-next-tick' }}
       cancel-in-progress: false
     permissions:
       # actions: read finds the Release compile; actions: write dispatches
@@ -106,24 +128,15 @@ jobs:
     # Every gh rate-limit wait in this job stops at 5 minutes: a 3600 s default wait
     # cannot finish inside the 40-minute bound above.
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "300"
     steps:
-      # Leo's checkout-429 order: 0 github.com git fetches. The four checkouts below were this job's (a branch
-      # checkout 150 deep and the tooling, each with a retry), every tick. The host's cmux mirror serves both when
-      # it holds the branch tip GitHub advertises now (or the dispatched sha) and this workflow's commit: the
-      # workspace and .tick-tooling borrow its objects, with an origin and the whole history, so the tick asks
-      # about the same commit a fresh checkout would. The tip comes from an anonymous ls-remote (refs only, no
-      # pack, no API budget). No ready mirror, a repair pending, a commit it lacks, a rerun on a label without one
-      # or any failure: served stays unset and the checkouts run as before.
-      # The cost here is writing files, not fetching: feat-cmux-next is 84,606 files and main 23,159. On the
-      # slow-disk runner hosts (2026-12-06, 15:37-17:32Z) a whole tree took 4-12 min at 10-350 files a second, so this
-      # step (then 2 min) and each 4-minute checkout below timed out, each try writing the tree again from
-      # nothing, and ticks 47668050318, 47671353803 and 47678594877 failed in checkout. So the tooling is the
-      # two directories a tick runs from it (scripts/ and .github/, about 1,000 files; every script below and
-      # the helpers they load sit there), sparse here where every object is local (no promisor fetch, unlike
-      # actions/checkout's sparse mode below), and the branch, which request-nightly-next.sh reads whole
-      # (webviews' bundle key and strings), gets 6 minutes.
-      - name: Check out the branch and the tooling from the host's git mirror
+      # A ready mirror supplies both Git stores. If it lacks only the new tip,
+      # borrow its objects for one bounded incremental fetch into the job's own
+      # store. Keep full objects for fast-pass numstat and the promotion walk.
+      # Without a usable mirror the ordinary checkout and retry remain available.
+      # Keep source separate so a checkout cannot overwrite the pinned tick tools.
+      - name: Prepare branch history and tooling from the host's git mirror
         id: mirror
         continue-on-error: true
         timeout-minutes: 6
@@ -142,25 +155,35 @@ jobs:
             sha="$(timeout -k 5 30 git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/feat-cmux-next | awk '{print $1}')"
           fi
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "could not read the feat-cmux-next tip"; exit 0; }
-          for c in "$sha" "$TOOLS_SHA"; do
-            if ! git --git-dir="$m" cat-file -e "$c^{commit}" 2>/dev/null; then echo "the host mirror lacks $c"; exit 0; fi
-          done
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if ! git --git-dir="$m" cat-file -e "$TOOLS_SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $TOOLS_SHA"; exit 0; fi
           ws="$GITHUB_WORKSPACE"
-          trap 'rm -rf -- "$ws/.git" "$ws/.tick-tooling"' ERR
-          serve() { # <dir> <sha> [<sparse dir>...]
-            local d="$1" c="$2"
-            shift 2
+          src="$ws/.tick-history"
+          trap 'rm -rf -- "$src" "$ws/.tick-tooling"' ERR
+          init_from_mirror() {
+            local d="$1"
             git init -q "$d"
             echo "$m/objects" > "$d/.git/objects/info/alternates"
             git -C "$d" remote add origin "https://github.com/$GITHUB_REPOSITORY"
-            if (( $# )); then git -C "$d" sparse-checkout set --cone "$@"; fi
-            git -C "$d" -c advice.detachedHead=false checkout -q --detach "$c"
           }
           find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-          serve "$ws" "$sha"
-          serve "$ws/.tick-tooling" "$TOOLS_SHA" scripts .github
+          init_from_mirror "$src"
+          if ! git -C "$src" cat-file -e "$sha^{commit}" 2>/dev/null; then
+            echo "the host mirror lacks $sha; trying the pinned history with the mirror as a reference"
+            # A shallow boundary can hide ancestry even when the promoted object
+            # is present via alternates. Bound this fetch by time only.
+            timeout -k 5 15 git -C "$src" -c core.alternateRefsPrefixes=refs/heads/feat-cmux-next \
+              fetch --no-tags --no-recurse-submodules origin "$sha"
+          fi
+          git -C "$src" update-ref --no-deref HEAD "$sha"
+          # Git diff looks up attributes in the index if the files aren't on disk.
+          git -C "$src" read-tree HEAD
+          tool_dir="$ws/.tick-tooling"
+          init_from_mirror "$tool_dir"
+          git -C "$tool_dir" sparse-checkout set --cone scripts .github
+          git -C "$tool_dir" -c advice.detachedHead=false checkout -q --detach "$TOOLS_SHA"
           echo "served=true" >> "$GITHUB_OUTPUT"
-          echo "served $sha and the tooling at $TOOLS_SHA from the host mirror (github.com git fetches this job: 0)"
+          echo "prepared history at $sha and tooling at $TOOLS_SHA using the host mirror"
       # A reset fetch is tried once more: tick 45696501186's successor (2026-11-25 21:37Z) died in
       # checkout on "curl 56 connection reset", and no tick promoted for another 30 minutes.
       # The first try has 8 minutes: on a slow disk the fetch takes seconds and writing the 84,606
@@ -173,14 +196,14 @@ jobs:
         continue-on-error: true
         with:
           persist-credentials: false
-          ref: ${{ inputs.sha != '' && inputs.sha || 'refs/heads/feat-cmux-next' }}
+          ref: ${{ steps.mirror.outputs.sha || inputs.sha || 'refs/heads/feat-cmux-next' }}
           fetch-depth: 150
       - if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 4
         with:
           persist-credentials: false
-          ref: ${{ inputs.sha != '' && inputs.sha || 'refs/heads/feat-cmux-next' }}
+          ref: ${{ steps.mirror.outputs.sha || inputs.sha || 'refs/heads/feat-cmux-next' }}
           fetch-depth: 150
 
       # This workflow's own copy of the wrapper, not the checked-out branch's. A reset fetch is
@@ -334,7 +357,7 @@ jobs:
       # the pools we have".
       - name: Mint the rolling rule's spare read token
         id: spare-read-token
-        if: vars.NIGHTLY_NEXT_TRAIN != 'on' && inputs.sha == '' && vars.GLAEDA_ROUTE_APP_ID != ''
+        if: vars.NIGHTLY_NEXT_TRAIN != 'on' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
         # Why: past the CI pool, the spread action prefers cmux-bot, off the build controller App 5067688. It loads
@@ -352,19 +375,59 @@ jobs:
           permission-contents: read
           probe: spare-read
 
+      # Every trigger, a dispatch for one commit too (--hold-only: only a running or starting build
+      # holds it, not the cadence). Until 2026-11-29 such a dispatch skipped the rule: the feed
+      # watch's tick 46249658748 promoted 6e5f123e at 10:02Z while 98fdc253's push run held the
+      # group, that run left its slot unbuilt, and nothing published from 09:33Z to 11:00Z.
       - name: Apply the rolling rule
         id: rolling
-        if: vars.NIGHTLY_NEXT_TRAIN != 'on' && inputs.sha == ''
+        if: vars.NIGHTLY_NEXT_TRAIN != 'on'
         continue-on-error: true
         env:
+          HOLD_ONLY: ${{ inputs.sha != '' && '--hold-only' || '' }}
           GH_TOKEN: ${{ github.token }}
           SPARE_READ_TOKEN: ${{ steps.spare-read-token.outputs.token }}
           WINDOW_MINUTES: ${{ vars.NIGHTLY_NEXT_ROLLING_MINUTES || '10' }}
           NIGHTLY_NEXT_SLOTS: ${{ vars.NIGHTLY_NEXT_SLOTS || '1' }}
-          CADENCE_MINUTES: ${{ vars.NIGHTLY_NEXT_CADENCE_MINUTES || '10' }}
+          # A golden wake waits out no cadence (header: the golden wake); the slot rule still holds it.
+          CADENCE_MINUTES: ${{ inputs.ready_sha != '' && '0' || vars.NIGHTLY_NEXT_CADENCE_MINUTES || '10' }}
           GH_BUDGET_WAIT_ATTEMPTS: "1"
           GH_APP_TOKEN_ATTEMPTS: "1"
-        run: python3 .tick-tooling/scripts/ci/nightly_next_rolling.py --repo "$GITHUB_REPOSITORY" --tip "$(git rev-parse HEAD)" --window-minutes "$WINDOW_MINUTES" --slots "$NIGHTLY_NEXT_SLOTS" --cadence-minutes "$CADENCE_MINUTES"
+        working-directory: ${{ steps.mirror.outputs.served == 'true' && '.tick-history' || '.' }}
+        run: python3 "$GITHUB_WORKSPACE/.tick-tooling/scripts/ci/nightly_next_rolling.py" --repo "$GITHUB_REPOSITORY" --tip "$(git rev-parse HEAD)" --window-minutes "$WINDOW_MINUTES" --slots "$NIGHTLY_NEXT_SLOTS" --cadence-minutes "$CADENCE_MINUTES" $HOLD_ONLY
+
+      - name: Materialize the promotion source from the host's git mirror
+        id: mirror-source
+        if: vars.NIGHTLY_NEXT_TRAIN != 'on' && steps.rolling.outputs.go != 'false' && steps.mirror.outputs.served == 'true'
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          TICK_SOURCE_SHA: ${{ steps.mirror.outputs.sha }}
+        working-directory: .tick-history
+        run: git -c advice.detachedHead=false checkout -q --force --detach "$TICK_SOURCE_SHA"
+
+      # If writing the mirror's tree fails, retry the same pinned SHA in a separate
+      # directory. The checkout action can clean it without removing the tick tooling.
+      - name: Check out the pinned promotion source
+        id: mirror-source-fallback
+        if: steps.mirror-source.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 8
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          ref: ${{ steps.mirror.outputs.sha }}
+          path: .tick-source
+          fetch-depth: 150
+      - name: Check out the pinned promotion source (retry)
+        if: steps.mirror-source-fallback.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 4
+        with:
+          persist-credentials: false
+          ref: ${{ steps.mirror.outputs.sha }}
+          path: .tick-source
+          fetch-depth: 150
 
       # Bounded: on 2026-11-26 ticks sat 30+ minutes here (one walked 35 refused commits from
       # 02:06 to 02:35Z, single commits taking up to 5 minutes in rate-limit waits), so the
@@ -378,16 +441,31 @@ jobs:
         if: vars.NIGHTLY_NEXT_TRAIN != 'on' && steps.rolling.outputs.go != 'false'
         timeout-minutes: 25
         env:
+          TICK_SOURCE_DIR: ${{ steps.mirror-source.outcome == 'failure' && '.tick-source' || steps.mirror.outputs.served == 'true' && '.tick-history' || '.' }}
           GH_TOKEN: ${{ github.token }}
           # The cadence: request-nightly-next.sh dispatches a promotion only from here.
           NIGHTLY_NEXT_PROMOTE: "1"
+          # Admit candidates whose exact cmux-tui input key already has a verified tree.
+          # An artifacts run's completion wakes this tick when the tree becomes ready.
+          NIGHTLY_NEXT_PROMOTE_BUILDING_TREE: "0"
+          NIGHTLY_NEXT_TREE_FALLBACK: "0"
+          # The promotion request is NIGHTLY's path, so it spends the job-token reserve the gh shim
+          # (scripts/ci/api_call_log/gh) holds back from routine workflows, as nightly.yml does. Without it
+          # the shim refused the dispatch with "held for NIGHTLY attest and publish" once routine jobs had
+          # spent the hour (run 49834298705, 2026-12-16 15:37Z: left=0, promotion of be09d350 not
+          # requested), and the feed went stale behind it.
+          API_CALL_LOG_RESERVE: "on"
           GH_BUDGET_WAIT_MAX_SECONDS: "300"
           TICK_COMMIT_SECONDS: "330"
           TICK_WALK_BUDGET_SECONDS: "900"
           TICK_SCAN_SECONDS: "180"
           TICK_WALK_MAX_COMMITS: "400"
+          READY_SHA: ${{ inputs.ready_sha }}
+          WORKFLOW_ONLY: ${{ steps.rolling.outputs.workflow_only }}
         run: |
           set -euo pipefail
+          tick_root="$PWD"
+          case "$TICK_SOURCE_DIR" in .tick-history|.tick-source) cd "$TICK_SOURCE_DIR" ;; esac
           # The tip's cmux-tui tree is often still publishing, so walk back
           # the commits that fast-forward from nightly-next, newest first, until one has a
           # published, daemon-tested tree (6., below); the script then picks the newest
@@ -455,11 +533,13 @@ jobs:
           #    main's promote job admits (a landing's request lacks it), so
           #    every revision's dispatch is marked here.
           if [[ "${1:-} ${2:-} ${3:-}" == "workflow run nightly.yml" ]]; then
+            prefix="tick:"
+            [[ "${WORKFLOW_ONLY:-}" == true ]] && prefix="tick:workflow-only:"
             args=()
             for arg in "$@"; do
               # Any form: "-f k=v" (k=v alone), "-fk=v", "--field=k=v", -F, --raw-field.
               if [[ "$arg" == *promote_nightly_next_sha=* && "$arg" != *promote_nightly_next_sha=tick:* ]]; then
-                arg="${arg/promote_nightly_next_sha=/promote_nightly_next_sha=tick:}"
+                arg="${arg/promote_nightly_next_sha=/promote_nightly_next_sha=${prefix}}"
               fi
               args+=("$arg")
             done
@@ -469,24 +549,6 @@ jobs:
           SH
           chmod +x "$GH_TICK_CACHE/bin/gh"
           export PATH="$GH_TICK_CACHE/bin:$PATH"
-          # 4b. One GraphQL walk of the statuses of the newest TICK_WALK_MAX_COMMITS commits of this
-          #     history (100 a page), kept as status/<sha>.json in the REST shape for the shim (4.).
-          #     GraphQL has its own budget, apart from the REST pool that ran dry. A failed page keeps
-          #     what was read; the rest go to REST as before.
-          mkdir -p "$GH_TICK_CACHE/status"
-          gq_owner="${GITHUB_REPOSITORY%%/*}" gq_name="${GITHUB_REPOSITORY#*/}" gq_cursor="" gq_got=0
-          for _ in 1 2 3 4; do
-            gq_page="$("$GH_REAL" api graphql -F owner="$gq_owner" -F name="$gq_name" -F oid="$(git rev-parse HEAD)" ${gq_cursor:+-F cursor="$gq_cursor"} -f query='query($owner: String!, $name: String!, $oid: GitObjectID!, $cursor: String) { repository(owner: $owner, name: $name) { object(oid: $oid) { ... on Commit { history(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { oid status { contexts { context state description targetUrl } } } } } } } }' 2>/dev/null)" || break
-            while IFS=$'\t' read -r gq_oid gq_body; do
-              [[ "$gq_oid" =~ ^[0-9a-f]{40}$ ]] || continue
-              printf '%s\n' "$gq_body" > "$GH_TICK_CACHE/status/$gq_oid.json"
-              gq_got=$((gq_got + 1))
-            done < <(jq -r '.data.repository.object.history.nodes[] | [.oid, ([(.status.contexts // [])[] | {context, state: (.state | ascii_downcase), description, target_url: .targetUrl}] | tojson)] | @tsv' <<<"$gq_page" 2>/dev/null || true)
-            [[ "$(jq -r '.data.repository.object.history.pageInfo.hasNextPage' <<<"$gq_page" 2>/dev/null)" == true ]] || break
-            gq_cursor="$(jq -r '.data.repository.object.history.pageInfo.endCursor' <<<"$gq_page")"
-            (( gq_got < ${TICK_WALK_MAX_COMMITS:-400} )) || break
-          done
-          echo "compile statuses: $gq_got commits read in one GraphQL walk; their verdicts need no REST call"
           dedupe="" promoted="" published=""
           if refs="$(timeout -k 5 60 git ls-remote origin refs/heads/nightly-next refs/tags/nightly-next 'refs/tags/nightly-next^{}' 2>/dev/null)"; then
             promoted="$(awk '$2 == "refs/heads/nightly-next" {print $1}' <<<"$refs")"
@@ -549,6 +611,47 @@ jobs:
             git rev-list --first-parent -n "$walk_n" HEAD > "$walk"
             echo "walking $walk_n first-parent commits (nightly-next unread)"
           fi
+          # 6c. A golden wake (header) starts the walk at its ready commit: every newer commit still waits for its
+          #     golden compile (they run one at a time, the newest waiting), so asking them first only spent about a
+          #     minute each. A ready commit not in the walk (already on nightly-next, or on a line without it) walks
+          #     as before.
+          if [[ "$READY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            at="$(grep -nxF "$READY_SHA" "$walk" | head -n 1 | cut -d: -f1 || true)"
+            if [[ -n "$at" ]]; then
+              tail -n "+$at" "$walk" > "$walk.ready" && mv "$walk.ready" "$walk"
+              echo "golden wake: walking from ${READY_SHA:0:12}, passing over the $((at - 1)) newer commits with no golden compile yet"
+            else
+              echo "golden wake: ${READY_SHA:0:12} is not among the commits above nightly-next that fast-forward from it; walking as before"
+            fi
+          fi
+          # 4b. Prefetch statuses for the actual ancestry walk, after trimming it for a golden wake.
+          #     Stop once all candidates have a cached response (including an empty contexts list).
+          #     The history can contain other merge parents; keep the four-page cap and REST fallback.
+          #     Responses are kept as status/<sha>.json in the REST shape for the shim (4.).
+          #     GraphQL has its own budget, apart from the REST pool that ran dry. A failed page keeps
+          #     what was read; the rest go to REST as before.
+          mkdir -p "$GH_TICK_CACHE/status"
+          gq_owner="${GITHUB_REPOSITORY%%/*}" gq_name="${GITHUB_REPOSITORY#*/}" gq_cursor="" gq_got=0
+          for _ in 1 2 3 4; do
+            gq_page="$("$GH_REAL" api graphql -F owner="$gq_owner" -F name="$gq_name" -F oid="$(git rev-parse HEAD)" ${gq_cursor:+-F cursor="$gq_cursor"} -f query='query($owner: String!, $name: String!, $oid: GitObjectID!, $cursor: String) { repository(owner: $owner, name: $name) { object(oid: $oid) { ... on Commit { history(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { oid status { contexts { context state description targetUrl } } } } } } } }' 2>/dev/null)" || break
+            while IFS=$'\t' read -r gq_oid gq_body; do
+              [[ "$gq_oid" =~ ^[0-9a-f]{40}$ ]] || continue
+              printf '%s\n' "$gq_body" > "$GH_TICK_CACHE/status/$gq_oid.json"
+              gq_got=$((gq_got + 1))
+            done < <(jq -r '.data.repository.object.history.nodes[] | [.oid, ([(.status.contexts // [])[] | {context, state: (.state | ascii_downcase), description, target_url: .targetUrl}] | tojson)] | @tsv' <<<"$gq_page" 2>/dev/null || true)
+            gq_missing=0
+            while read -r gq_want; do
+              if [[ ! -s "$GH_TICK_CACHE/status/$gq_want.json" ]]; then
+                gq_missing=1
+                break
+              fi
+            done < "$walk"
+            (( gq_missing == 0 )) && break
+            [[ "$(jq -r '.data.repository.object.history.pageInfo.hasNextPage' <<<"$gq_page" 2>/dev/null)" == true ]] || break
+            gq_cursor="$(jq -r '.data.repository.object.history.pageInfo.endCursor' <<<"$gq_page")"
+            (( gq_got < ${TICK_WALK_MAX_COMMITS:-400} )) || break
+          done
+          echo "compile statuses: $gq_got commits read in one GraphQL walk; their verdicts need no REST call"
           # 3b. The stall alarm, before the walk. The walk takes up to TICK_WALK_BUDGET_SECONDS and
           #     about 95% of ticks are replaced (concurrency group) before it ends, so the
           #     "no newer commit is promotable" warning below was almost never printed: on 2026-11-29
@@ -618,7 +721,8 @@ jobs:
           plan="$RUNNER_TEMP/precheck-plan.txt"
           : > "$plan"
           scan_started=$SECONDS
-          if ! timeout -k 5 "${TICK_SCAN_SECONDS:-180}" python3 .tick-tooling/scripts/ci/nightly_next_precheck_scan.py \
+          if ! timeout -k 5 "${TICK_SCAN_SECONDS:-180}" \
+              python3 "$tick_root/.tick-tooling/scripts/ci/nightly_next_precheck_scan.py" \
               --repo "$GITHUB_REPOSITORY" --shas-file "$walk" --promoted "$promoted" --published "$published" > "$plan.tmp"; then
             echo "::warning title=nightly-next tick::the precheck scan failed; every commit is asked"
             : > "$plan.tmp"
@@ -661,15 +765,21 @@ jobs:
               echo "not promoting ${sha:0:12}: its request-nightly-next.sh predates the web bundle check (#60088), so its web bundles are unchecked" | tee -a "$refusals"
               continue
             fi
-            if [[ -n "$dedupe" ]] && grep -qxF "$sha" "$walk.fp" \
+            request_flags=()
+            if grep -q '^    --exact-candidate)' scripts/cmux-next/request-nightly-next.sh; then
+              # Reuse tree probes by key. Check admission per commit: its FFI pin and web
+              # bundles can differ even when a newer refusal has the same cmux-tui key.
+              request_flags+=(--exact-candidate)
+            elif [[ -n "$dedupe" ]] && grep -qxF "$sha" "$walk.fp" \
                && key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$sha" 2>/dev/null)" \
                && [[ "$key" =~ ^[0-9a-f]{40}$ ]]; then
+              # Legacy scripts walk other same-key commits themselves.
               [[ "$asked_keys" != *" $key "* ]] || continue
               asked_keys+="$key "
             fi
             asked_at=$SECONDS
             rc=0
-            out="$(timeout -k 10 "${TICK_COMMIT_SECONDS:-330}" scripts/cmux-next/request-nightly-next.sh --tree-ready "$sha" --repo "$GITHUB_REPOSITORY" 2>&1)" || rc=$?
+            out="$(timeout -k 10 "${TICK_COMMIT_SECONDS:-330}" scripts/cmux-next/request-nightly-next.sh --tree-ready "$sha" --repo "$GITHUB_REPOSITORY" "${request_flags[@]}" 2>&1)" || rc=$?
             printf '%s\n' "$out"
             echo "(${sha:0:12} answered in $((SECONDS - asked_at))s)"
             if (( rc == 124 || rc == 137 )); then
@@ -747,7 +857,7 @@ jobs:
       # A checkout that borrowed the mirror leaves no alternate behind: the next job on this runner checks out fresh.
       - name: Drop the mirror-borrowing git stores
         if: always() && steps.mirror.outputs.served == 'true'
-        run: rm -rf "$GITHUB_WORKSPACE/.git" "$GITHUB_WORKSPACE/.tick-tooling/.git"
+        run: rm -rf "$GITHUB_WORKSPACE/.tick-history/.git" "$GITHUB_WORKSPACE/.tick-tooling/.git"
 
   # The stuck-run rescue and the cancelled-tip re-run, in their own job so their 3-minute
   # failover fires about 3 minutes after a nightly job stalls. In the request job they ran only
@@ -763,7 +873,7 @@ jobs:
   # the job's GITHUB_TOKEN for its writes and the cmux-bot App token for its reads; it never cancels a
   # nightly (nightly_next_stuck_run.py).
   unstick:
-    if: github.repository == 'manaflow-ai/cmux' && inputs.sha == '' && (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch != 'nightly-next' || github.event.workflow_run.name == 'Nightly macOS build'))
+    if: github.repository == 'manaflow-ai/cmux' && inputs.sha == '' && inputs.ready_sha == '' && (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch != 'nightly-next' || github.event.workflow_run.path == '.github/workflows/nightly.yml'))
     # The linux_2 pool's members (.github/runners.json), named here, because this job holds an App key:
     # no variable may put it on a machine this line does not name (tests/test_ci_fork_runner_routing.py).
     # Leo, 2026-12-08: "why cant we just use more blacksmith and namepsace to unstuck these NOW". On 2026-12-08 both
@@ -771,7 +881,7 @@ jobs:
     # waited. The owned JIT VM stays the first attempt; a re-run now takes Blacksmith 2 vCPU instead of the secret
     # JIT VM, which starves with it. Namespace is not offered: these jobs hold the App key, and only Blacksmith and
     # our JIT VMs are ephemeral labels for key-holding jobs (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}
     # Two bounded steps of reads and at most one cancel and one re-run.
     timeout-minutes: 25
     concurrency:
@@ -781,6 +891,8 @@ jobs:
       # actions: write cancels a stuck run and re-runs a cancelled tip.
       actions: write
       contents: read
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Leo's checkout-429 order: 0 github.com git fetches. The host's cmux mirror serves this workflow's commit
       # as .tick-tooling, a checkout that borrows its objects and keeps an origin (nightly_next_cancelled_tip.sh
@@ -954,6 +1066,78 @@ jobs:
           GH_APP_TOKEN_ATTEMPTS: "1"
         working-directory: .tick-tooling
         run: bash scripts/ci/app_ffi_repin_stall.sh "$GITHUB_REPOSITORY"
+
+      # A golden compile whose Mac job never gets a runner holds its workflow's concurrency group (cancel-in-progress is
+      # false so a started compile always finishes), and GitHub cancels every newer pending run behind it. On
+      # 2026-12-08 run 48004775012's compile sat queued 06:50-08:31Z (101 min, no runner) and 48036753795's
+      # 10:10-11:59Z (109 min), 36 newer runs were cancelled, no commit got nightly-golden/compile, and no NIGHTLY
+      # published 07:11-10:17Z. Picked-up compiles that day waited 0.1-6.2 min for a runner. So: when a newer run
+      # waits in the group and the held run's compile is still queued (no runner, no step started) past twice the
+      # longest pickup of the last 10 picked-up golden compiles, cancel the held run; the newer one then starts. A
+      # started compile is never cancelled, and with fewer than 5 measured pickups nothing is cancelled.
+      # Leo's order (via the coordinator, 2026-12-08): a newer commit's run supersedes a queued, not-started older one.
+      - name: Supersede a golden compile that never got a runner
+        if: always() && inputs.sha == '' && vars.GOLDEN_SUPERSEDE_QUEUED != 'off'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_ATTEMPTS: "1"
+          GH_APP_TOKEN_ATTEMPTS: "1"
+        shell: python3 -u {0}
+        run: |
+          import datetime, json, os, subprocess
+          repo = os.environ["GITHUB_REPOSITORY"]
+          def api(path, *args):
+              return json.loads(subprocess.run(["gh", "api", path, *args], check=True, capture_output=True, text=True, timeout=60).stdout or "{}")
+          # The golden compile workflow lives on feat-cmux-next, not on main (this file's branch), so it is found by
+          # its name on a pending run (one call, and the gate: nothing waits, nothing to supersede).
+          pending = [r for r in api("repos/%s/actions/runs?branch=feat-cmux-next&status=pending&per_page=100" % repo).get("workflow_runs", [])
+                     if r.get("name") == "nightly golden compile"]
+          if not pending:
+              print("no newer golden compile waits in the group; nothing to supersede")
+              raise SystemExit(0)
+          wf = "repos/%s/actions/workflows/%d/runs?branch=feat-cmux-next&per_page=" % (repo, pending[0]["workflow_id"])
+          def ts(s):
+              return datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+          def compile_job(run_id):
+              jobs = api("repos/%s/actions/runs/%d/jobs?filter=latest&per_page=20" % (repo, run_id)).get("jobs", [])
+              return next((j for j in jobs if j.get("name") == "golden Release compile"), None)
+          now = datetime.datetime.now(datetime.timezone.utc)
+          held = []
+          # A run whose only started job waits for a runner reads "queued", not "in_progress" (run 48071892791,
+          # 2026-12-08: the first version of this step read only in_progress and never saw the held run).
+          for run in api(wf + "5&status=queued").get("workflow_runs", []) + api(wf + "5&status=in_progress").get("workflow_runs", []):
+              job = compile_job(run["id"])
+              if job and job.get("status") == "queued" and not job.get("runner_name") and not any(s.get("started_at") for s in job.get("steps") or []):
+                  held.append((run, (now - ts(job["created_at"])).total_seconds() / 60))
+          if not held:
+              print("the running golden compile has a runner; it finishes and the newer run follows")
+              raise SystemExit(0)
+          pickups = []
+          # Picked-up compiles end success or failure; the cancelled runs (most of the list) never had a runner.
+          finished = []
+          for page in range(1, 6):
+              runs = api(wf + "100&status=completed&page=%d" % page).get("workflow_runs", [])
+              finished += [r for r in runs if r.get("conclusion") in ("success", "failure")]
+              if len(finished) >= 10 or len(runs) < 100:
+                  break
+          for run in finished[:10]:
+              job = compile_job(run["id"])
+              first = next((s["started_at"] for s in (job or {}).get("steps") or [] if s.get("started_at")), None)
+              if job and job.get("runner_name") and first:
+                  pickups.append((ts(first) - ts(job["created_at"])).total_seconds() / 60)
+          if len(pickups) < 5:
+              print("only %d measured pickups; cancelling nothing" % len(pickups))
+              raise SystemExit(0)
+          bound = 2 * max(pickups)
+          print("pickups of the last %d picked-up compiles (min): %s; bound %.1f min" % (len(pickups), ", ".join("%.1f" % p for p in pickups), bound))
+          for run, age in held:
+              if age <= bound:
+                  print("run %d's compile has waited %.1f min for a runner, within %.1f" % (run["id"], age, bound))
+                  continue
+              subprocess.run(["gh", "api", "-X", "POST", "repos/%s/actions/runs/%d/cancel" % (repo, run["id"])], check=True, timeout=60)
+              print("::notice title=golden compile superseded::run %d (%s) waited %.1f min with no runner (bound %.1f min, twice the longest of %d pickups); cancelled so the newer pending run starts" % (run["id"], run["head_sha"][:12], age, bound, len(pickups)))
 
       # This job's spend: the pool again and the difference from the reading above (an upper
       # bound, since every job holding a cmux-bot token spends the same pool).

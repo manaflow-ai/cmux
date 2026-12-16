@@ -138,14 +138,15 @@ class BaseAutofixCarrierTests(unittest.TestCase):
 
 class MainTests(unittest.TestCase):
     def test_sweep_that_meets_the_limit_exits_zero(self):
-        env = {"GH_REPO": "o/r", "GH_TOKEN": "t", "GITHUB_STEP_SUMMARY": ""}
+        # A whole branch list (both base branches, at the floor) so the sweep gets as far as the listing.
+        env = {"GH_REPO": "o/r", "GH_TOKEN": "t", "GITHUB_STEP_SUMMARY": "", "SHED_MIN_BRANCH_TIPS": "2"}
 
         def listing(self, since, until, status="queued"):
             self.limited = shed.RateLimited("rate limited (403)", 1795260000)
             return [], 1
 
         with mock.patch.dict(shed.os.environ, env), \
-                mock.patch.object(shed.GitHub, "branch_tips", return_value={"main": "a"}), \
+                mock.patch.object(shed.GitHub, "branch_tips", return_value={"main": "a", "feat-cmux-next": "b"}), \
                 mock.patch.object(shed.GitHub, "queued_runs", listing), \
                 mock.patch.object(shed.GitHub, "cancel", side_effect=AssertionError("no cancel")), \
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out:

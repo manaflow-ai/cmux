@@ -17,12 +17,20 @@ package.name NAME under that root) sits under a [workspace] exclude path, or has
 request is refused with exit 2 and the directory and command to run instead. Anything this cannot read (a package
 not found, no workspace, an unreadable manifest or command) is left to cargo: exit 0. It reads only manifests
 (tomllib); `cargo metadata` would hit the same panic.
+
+2026-12-15, run 49590508104 (cmux#84391): `cargo test -p acpmux hub::inbox::tests::` timed out at 1800 s. The name
+filter selects tests to run, not targets to build: cargo linked the lib test plus all 134 tests/*.rs binaries of
+acpmux, cold (a fleet slot has no compiled cache), on an 8-CPU slot of a loaded host. The same command took 994 s on
+a quieter host. So a `cargo test`/`nextest` request for a member crate with more than MAX_INTEGRATION_TESTS
+integration tests that names no target selector (--lib, --test, --tests, --bins, --doc, --all-targets, ...) is refused
+too, in 0 s, with the command that builds only what it runs. It is the local-build guard's rule (leo-workspace#11902).
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import shlex
 import sys
 import tomllib
@@ -35,6 +43,11 @@ OPERATORS = ("&&", "||", ";", "|", "&", ";;")
 SELECTING = {"build", "b", "check", "c", "test", "t", "bench", "run", "r", "clippy", "doc", "d", "rustc", "rustdoc",
              "fix", "nextest", "llvm-cov", "miri"}
 SKIP_DIRS = ("target", "node_modules", ".git")
+# More integration-test binaries than this and an unscoped `cargo test -p` does not fit a fast check.
+MAX_INTEGRATION_TESTS = 40
+TEST_SUBCOMMANDS = {"test", "t", "nextest"}
+TARGET_SELECTORS = ("--lib", "--bin", "--bins", "--test", "--tests", "--example", "--examples", "--bench", "--benches",
+                    "--all-targets", "--doc")
 PANIC = ("did not find features for (PackageId { name: ... }, NormalOrDev) within activated_features "
          "(cargo/core/resolver/features.rs, exit 101)")
 
@@ -88,7 +101,7 @@ def cargo_requests(command: str, directory: str) -> list[tuple[str, list[str], l
         name = os.path.basename(words[0])
         if name == "cd" and len(words) == 2:
             directory = os.path.normpath(os.path.join(directory, words[1]))
-        elif name in ("bash", "sh") and len(words) >= 3 and words[1] == "-c":
+        elif name in ("bash", "sh") and len(words) >= 3 and re.fullmatch(r"-[a-z]*c", words[1]):  # -c, -lc, -ec
             found += cargo_requests(words[2], directory)
         elif name == "cargo" and selects_members(words[1:]):
             packages = package_names(words[1:])
@@ -251,6 +264,66 @@ def check(command: str, directory: str, root: Path) -> list[str]:
     return refusals
 
 
+def integration_tests(crate: Path, data: dict) -> int:
+    """How many integration-test binaries `cargo test` builds for CRATE: tests/*.rs and tests/*/main.rs (unless
+    package.autotests is false), plus explicit [[test]] entries not among those."""
+    package = data.get("package") if isinstance(data.get("package"), dict) else {}
+    found: set[str] = set()
+    tests = crate / "tests"
+    if package.get("autotests", True) is not False and tests.is_dir():
+        for entry in tests.iterdir():
+            if entry.suffix == ".rs" and entry.is_file():
+                found.add(entry.stem)
+            elif entry.is_dir() and (entry / "main.rs").is_file():
+                found.add(entry.name)
+    for target in data.get("test") or []:
+        if isinstance(target, dict) and target.get("name"):
+            found.add(str(target["name"]))
+    return len(found)
+
+
+def scope(command: str, directory: str, root: Path) -> list[str]:
+    """One refusal per `cargo test`/`nextest` -p request in COMMAND for a member crate with more than
+    MAX_INTEGRATION_TESTS integration tests and no target selector: cargo builds every one of them, whatever the
+    name filter, and that cold build does not fit the fast-checks timeout."""
+    root = root.resolve()
+    refusals = []
+    for where, words, packages in cargo_requests(command, os.path.normpath(directory or ".")):
+        args = words[1:]
+        own = args[:args.index("--") if "--" in args else len(args)]
+        sub = next((a for a in own if not a.startswith(("-", "+"))), None)
+        if sub not in TEST_SUBCOMMANDS or any(a.split("=", 1)[0] in TARGET_SELECTORS for a in own):
+            continue
+        start = (root / where).resolve()
+        if start != root and root not in start.parents:
+            continue
+        found = workspace_root(start, root)
+        if found is None:
+            continue
+        workspace, data = found
+        for name in packages:
+            crates = [(crate, manifest_data) for crate, manifest_data in crate_dirs(workspace, name)
+                      if outside_reason(workspace, data["workspace"], crate, manifest_data) is None]
+            if len(crates) != 1:
+                continue
+            crate, manifest_data = crates[0]
+            count = integration_tests(crate, manifest_data)
+            if count <= MAX_INTEGRATION_TESTS:
+                continue
+            at = own.index(sub) + 1
+            if sub == "nextest" and "run" in own[at:]:  # `cargo nextest run --lib`, never `nextest --lib run`
+                at = own.index("run", at) + 1
+            lib = shlex.join([words[0], *args[:at], "--lib", *args[at:]])
+            refusals.append(
+                f"`{shlex.join(words)}` builds all {count} integration-test binaries of {name} (tests/*.rs) plus its "
+                f"lib, whatever the test-name filter: the filter picks tests to run, not targets to build. Cold on a "
+                f"fleet slot that is more than the fast-checks timeout (run 49590508104: 1800 s, killed). Nothing "
+                f"was run. Next step: name the targets: `{lib}` for unit tests in src/, or `--test FILE` (one "
+                f"tests/FILE.rs) for an integration test; the whole crate belongs to the Rust workspaces CI or "
+                f"`cmux-ci test`.")
+    return refusals
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--command", required=True)
@@ -260,7 +333,10 @@ def main(argv: list[str] | None = None) -> int:
     refusals = check(args.command, args.directory, Path(args.root))
     for message in refusals:
         print(f"::error title=cargo -p outside its workspace::{message}", file=sys.stderr, flush=True)
-    return 2 if refusals else 0
+    wide = [] if refusals else scope(args.command, args.directory, Path(args.root))
+    for message in wide:
+        print(f"::error title=cargo test builds every integration test::{message}", file=sys.stderr, flush=True)
+    return 2 if refusals or wide else 0
 
 
 if __name__ == "__main__":
