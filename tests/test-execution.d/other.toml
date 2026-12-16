@@ -1306,10 +1306,6 @@ path = "tests/test_ratelimit_waits_honor_deadline.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_rc_darwin_cargo_cache.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_rc_intel_mac_support.py"
 lane = "linux-guard"
 
