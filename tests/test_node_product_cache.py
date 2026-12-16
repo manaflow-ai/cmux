@@ -46,8 +46,26 @@ class ConfiguredRootTests(unittest.TestCase):
             self.assertIsNone(cache.configured_store({"RUNNER_NAME": name}), name)
 
     def test_nightly_only_owned_runners_share_the_default_root(self):
-        for name in ("ultra2-glaeda-nightly-only-xl-2", "ultra1-glaeda-nightly-only-m4pro"):
+        for name in (
+            "ultra2-glaeda-nightly-only-xl-2",
+            "ultra1-glaeda-nightly-only-m4pro",
+            "ultra2-nightly-only-xl-2",
+            "ultra1-nightly-only-1",
+        ):
             self.assertEqual(cache.configured_root({"RUNNER_NAME": name}), cache.OWNED_DEFAULT_ROOT, name)
+
+    def test_clean_self_hosted_owned_runners_get_the_default_root(self):
+        for name in ("host74", "host74-1", "host72s-mac-mini-5-3"):
+            self.assertEqual(
+                cache.configured_root({"RUNNER_NAME": name, "RUNNER_ENVIRONMENT": "self-hosted"}),
+                cache.OWNED_DEFAULT_ROOT,
+                name,
+            )
+        for name in ("blacksmith-6vcpu-macos-26-abc", "GitHub Actions 12"):
+            self.assertIsNone(
+                cache.configured_root({"RUNNER_NAME": name, "RUNNER_ENVIRONMENT": "self-hosted"}),
+                name,
+            )
 
     def test_the_variable_wins_and_off_disables(self):
         self.assertEqual(cache.configured_root({"CMUX_NODE_PRODUCT_CACHE_ROOT": "/tmp/x",

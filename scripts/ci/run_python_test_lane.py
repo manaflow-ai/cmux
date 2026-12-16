@@ -303,7 +303,13 @@ def main(argv: list[str]) -> int:
 
         fleet_test_host.refuse_here()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lane", action="append", required=True, help="lane to run; repeat to run several together")
+    chosen_lanes = parser.add_mutually_exclusive_group(required=True)
+    chosen_lanes.add_argument("--lane", action="append", help="lane to run; repeat to run several together")
+    # The manual lane is inventory: no workflow step runs its files, so a red one stayed red unseen
+    # (tests/test_ci_fork_runner_routing.py, parked manual while red). The post-merge batch sweeps it
+    # at the merged tip (cmux-next-tooling-tests-batch.yml, job manual-lane); a pull request never does.
+    chosen_lanes.add_argument("--manual-sweep", action="store_true",
+                              help="run every manual-lane test (the post-merge sweep; --lane manual still refuses)")
     parser.add_argument("--jobs", type=int, default=1, help="tests to run at once (serial entries always run alone)")
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS, help="seconds before one test is killed")
     parser.add_argument("--budget", type=float, help="seconds after which no test starts (the rest: not run, a warning)")
@@ -320,9 +326,11 @@ def main(argv: list[str]) -> int:
     if args.budget is not None and (not math.isfinite(args.budget) or args.budget <= 0):
         raise SystemExit("--budget must be a positive finite number")
 
-    for lane in args.lane:
+    for lane in args.lane or []:
         if lane in NON_RUNNABLE_LANES:
             raise SystemExit(f"{lane!r} is inventory, not an executable lane")
+    if args.manual_sweep:
+        args.lane = ["manual"]
 
     try:
         entries = load_tree(ROOT)

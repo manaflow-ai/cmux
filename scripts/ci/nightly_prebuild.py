@@ -929,6 +929,157 @@ def install_helper() -> None:
     print(f"::notice title=nightly prebuild::verified the builder's arm64 Ghostty helper {digest}")
 
 
+
+# Only the thin NIGHTLY NEXT job hands off its verified Ghostty license trees (*-licenses
+# under $RUNNER_TEMP/source-archive). Carry them temporarily inside the app bundle during
+# packing so all archive codecs (gz and zstd --patch-from) transport them, then remove the
+# temporary directory on both the builder (finally) and the signer (finally) before signing.
+# prepare-inject-ghostty-licenses.sh still independently verifies each tree on the signer.
+BUNDLED_LICENSES = PRODUCTS / "cmux.app/Contents/Resources/.cmux-nightly-licenses-handoff"
+LICENSES_MAX_FILES = 4096
+LICENSES_MAX_BYTES = 64 * 1024**2
+LICENSE_DIR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*-licenses$")
+
+
+def licenses_source() -> str:
+    source = os.environ.get("NIGHTLY_LICENSES_SOURCE", "") or os.environ.get("NIGHTLY_HELPER_SOURCE", "")
+    if (os.environ.get("GITHUB_REF") == "refs/heads/nightly-next"
+            and os.environ.get("NIGHTLY_COMPILE_ARCHS") == "arm64"
+            and re.fullmatch("[0-9a-f]{40}", source) and source == source_sha()):
+        return source
+    return ""
+
+
+def licenses_bundle_link() -> bool:
+    return any(p.is_symlink() for p in (BUNDLED_LICENSES, *BUNDLED_LICENSES.parents) if PRODUCTS in p.parents or p == BUNDLED_LICENSES)
+
+
+def _license_tree_names(root: Path) -> list[str]:
+    if root.is_symlink() or not root.is_dir():
+        return []
+    names = sorted(
+        entry.name for entry in root.iterdir()
+        if not entry.is_symlink() and entry.is_dir() and LICENSE_DIR_RE.fullmatch(entry.name)
+    )
+    return names if "ghostty-licenses" in names else []
+
+
+def licenses_digest(root: Path) -> str:
+    """Canonical SHA-256 over all *-licenses trees under root; empty string on any invalid entry."""
+    try:
+        names = _license_tree_names(root)
+        if not names:
+            return ""
+        hasher = hashlib.sha256()
+        total_files = 0
+        total_bytes = 0
+        for tree_name in names:
+            tree = root / tree_name
+            tree_files = 0
+            for dirpath, dirnames, filenames in os.walk(tree, topdown=True, followlinks=False):
+                current = Path(dirpath)
+                if current.is_symlink():
+                    return ""
+                dirnames.sort()
+                filenames.sort()
+                for dname in dirnames:
+                    if (current / dname).is_symlink():
+                        return ""
+                for fname in filenames:
+                    fpath = current / fname
+                    if fpath.is_symlink() or not fpath.is_file():
+                        return ""
+                    size = fpath.stat().st_size
+                    total_files += 1
+                    tree_files += 1
+                    total_bytes += size
+                    if total_files > LICENSES_MAX_FILES or total_bytes > LICENSES_MAX_BYTES:
+                        return ""
+                    rel = fpath.relative_to(root).as_posix()
+                    fhash = sha256_file(fpath)
+                    hasher.update(f"{rel}\0{size}\0{fhash}\n".encode("utf-8"))
+            if tree_files == 0:
+                return ""
+        return hasher.hexdigest()
+    except OSError:
+        return ""
+
+
+def _copy_license_trees(src_root: Path, dst_root: Path) -> bool:
+    names = _license_tree_names(src_root)
+    if not names:
+        return False
+    for name in names:
+        shutil.copytree(src_root / name, dst_root / name, symlinks=False)
+    return True
+
+
+@contextmanager
+def pack_licenses():
+    runner_temp = os.environ.get("RUNNER_TEMP", "").strip()
+    if (os.environ.get("GITHUB_JOB") not in PRODUCER_JOBS or not licenses_source()
+            or not runner_temp or licenses_bundle_link() or BUNDLED_LICENSES.exists()):
+        yield ""
+        return
+    temp_root = Path(runner_temp)
+    if temp_root.is_symlink():
+        yield ""
+        return
+    src_root = temp_root / "source-archive"
+    digest = licenses_digest(src_root)
+    if not digest or not BUNDLED_LICENSES.parent.is_dir():
+        yield ""
+        return
+    created = False
+    try:
+        BUNDLED_LICENSES.mkdir(exist_ok=False)
+        created = True
+        if not _copy_license_trees(src_root, BUNDLED_LICENSES):
+            yield ""
+            return
+        if licenses_digest(BUNDLED_LICENSES) != digest:
+            raise RuntimeError("Ghostty license trees changed while packing")
+        yield digest
+    except OSError:
+        yield ""
+    finally:
+        if created and BUNDLED_LICENSES.exists() and not BUNDLED_LICENSES.is_symlink():
+            shutil.rmtree(BUNDLED_LICENSES)
+
+
+def install_licenses() -> None:
+    try:
+        digest = os.environ.get("PREBUILT_LICENSES_SHA256", "")
+        source = licenses_source()
+        runner_temp = os.environ.get("RUNNER_TEMP", "").strip()
+        if (os.environ.get("GITHUB_JOB") != CONSUMER_JOB or not HEX64_RE.fullmatch(digest)
+                or not HEX64_RE.fullmatch(os.environ.get("PREBUILT_APP_SHA256", ""))
+                or not source or os.environ.get("PREBUILT_APP_SOURCE_SHA") != source
+                or not runner_temp or Path(runner_temp).is_symlink()
+                or licenses_bundle_link() or licenses_digest(BUNDLED_LICENSES) != digest):
+            return
+        dest_root = Path(runner_temp) / "source-archive"
+        if dest_root.is_symlink():
+            return
+        dest_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".licenses-", dir=dest_root) as tmp:
+            stage = Path(tmp)
+            if not _copy_license_trees(BUNDLED_LICENSES, stage) or licenses_digest(stage) != digest:
+                return
+            for existing in _license_tree_names(dest_root):
+                shutil.rmtree(dest_root / existing)
+            for name in _license_tree_names(stage):
+                (stage / name).replace(dest_root / name)
+        if licenses_digest(dest_root) != digest:
+            return
+        with open(os.environ["GITHUB_ENV"], "a") as env:
+            env.write("NIGHTLY_LOCAL_LICENSES_HIT=true\n")
+        print(f"::notice title=nightly prebuild::verified the builder's Ghostty license trees {digest}")
+    finally:
+        if BUNDLED_LICENSES.exists() and not BUNDLED_LICENSES.is_symlink():
+            shutil.rmtree(BUNDLED_LICENSES)
+
+
 def emit(name: str, value: str) -> None:
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
@@ -1992,15 +2143,18 @@ def main(argv: list[str] | None = None) -> int:
             shutil.copytree(STAGING, PRODUCTS, symlinks=True)
             shutil.rmtree(STAGING)
         install_helper()
+        install_licenses()
         return 0
     import nightly_release_product_reuse as reuse
 
     if args.command == "pack":
         try:
-            with pack_helper() as digest:
+            with pack_helper() as digest, pack_licenses() as licenses_sha:
                 manifest = pack_handoff(PRODUCTS, Path(args.out))
             if digest:
                 emit("helper_sha256", digest)
+            if licenses_sha:
+                emit("licenses_sha256", licenses_sha)
         except (OSError, RuntimeError) as error:
             print(f"::error title=nightly prebuild::{error}")
             return 1

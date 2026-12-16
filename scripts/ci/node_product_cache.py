@@ -61,8 +61,19 @@ MAX_WAITERS_PER_FILL = 64
 # even on the Mac whose admission had just built it.
 OWNED_RUNNER = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9.-]*-(?:glaeda(?:-[0-9]+|-(?:nightly-only|host)-[A-Za-z0-9.-]+)?|"
+    r"(?:nightly-only|host)-[A-Za-z0-9.-]+|"
     r"cv2-[0-9]{12}-[0-9a-f]{4})"
 )
+
+
+def _is_owned_runner(env=os.environ) -> bool:
+    name = env.get("RUNNER_NAME", "").strip()
+    if OWNED_RUNNER.fullmatch(name):
+        return True
+    if env.get("RUNNER_ENVIRONMENT", "").strip() == "self-hosted" and name:
+        low = name.lower()
+        return not low.startswith(("blacksmith-", "github actions")) and "-cv2-" not in low
+    return False
 OWNED_DEFAULT_ROOT = "/Users/Shared/cmux-build-fleet/node-products"
 _HEX64 = re.compile(r"[a-f0-9]{64}")
 # Where a published object came from, as stored in its metadata. Consumers on an
@@ -312,7 +323,7 @@ def configured_root(env=os.environ) -> str | None:
         return None
     if raw:
         return raw
-    return OWNED_DEFAULT_ROOT if OWNED_RUNNER.fullmatch(env.get("RUNNER_NAME", "").strip()) else None
+    return OWNED_DEFAULT_ROOT if _is_owned_runner(env) else None
 
 
 def configured_store(env=os.environ) -> Store | None:
@@ -374,7 +385,7 @@ def _cache_budget_for_need(store: Store, need_bytes: int) -> tuple[int, int]:
 def _pressure_budget(store: Store, budget: int, env=os.environ) -> int:
     """Optionally lower the hook budget when an owner requests free space."""
     raw = env.get("CMUX_NODE_PRODUCT_CACHE_RECLAIM_NEED_BYTES", "").strip()
-    if not raw and OWNED_RUNNER.fullmatch(env.get("RUNNER_NAME", "").strip()):
+    if not raw and _is_owned_runner(env):
         raw = str(DEFAULT_OWNED_NEED_BYTES)
     if not raw:
         return budget

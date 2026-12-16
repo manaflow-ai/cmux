@@ -131,8 +131,12 @@ class RetryExhausted(unittest.TestCase):
             f"n=$(grep -c '^workflow run' {tmp}/calls)\n"
             f"if [ \"$n\" -le {dispatch_failures} ]; then echo 'could not create workflow dispatch event: HTTP 500' >&2; exit 1; fi\n")
         fake.chmod(0o755)
+        # GITHUB_EVENT_NAME is pinned, not inherited: on a push run of cmux-guards the runner's own "push" turned on
+        # the sealed-checkpoint suppress read (#9216, tested in test_nightly_sealed_checkpoint_suppress.py) and
+        # changed the gh calls this asserts (main run 49716322880).
         env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", RETRY="0", SHA=SHA, RUN_ID="7",
-                   RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r", RETRY_BACKOFF_SECONDS=backoff)
+                   RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r", RETRY_BACKOFF_SECONDS=backoff,
+                   GITHUB_EVENT_NAME="workflow_dispatch")
         return subprocess.run(["bash", str(RETRY)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_a_failed_dispatch_backs_off_and_tries_again(self):

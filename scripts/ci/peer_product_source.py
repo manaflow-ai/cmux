@@ -535,7 +535,7 @@ def _lan_miss_detail(output: str, digest: str) -> str:
         if record.get("reason") == "no mesh config":
             return "no mesh config"
         peers = record.get("peers")
-        if record.get("reason") == "no peer has it" and type(peers) is int and 1 <= peers <= 16:
+        if record.get("reason") == "no peer has it" and type(peers) is int and 1 <= peers <= 64:
             # Transport failures also count as misses. No offer does not prove the object was absent.
             return f"no offer from configured peers (count={peers})"
     return ""

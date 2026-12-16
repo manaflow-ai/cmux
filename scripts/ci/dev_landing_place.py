@@ -102,10 +102,15 @@ ROOM_SNAPSHOT_MINUTES = 15
 
 
 def host_of(runner_name: str) -> str:
-    """The mini a runner instance runs on: `HOST-glaeda-2` -> `HOST` (bash: ${RUNNER_NAME%-glaeda*})."""
+    """The mini a runner instance runs on: `HOST-glaeda-2` or `HOST-2` -> `HOST`."""
     name = runner_name.lower()
     cut = name.rfind("-glaeda")
-    return name[:cut] if cut > 0 else name
+    if cut > 0:
+        return name[:cut]
+    cleaned = re.sub(r"-(?:nightly-only(?:-xl)?-[0-9]+|nightly-next)$", "", name)
+    if cleaned != name:
+        return cleaned
+    return re.sub(r"-[0-9]+$", "", name)
 
 
 def static_label(runner_name: str) -> str:

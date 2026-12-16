@@ -83,6 +83,11 @@ while :; do
     if python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_retry_guard.py" "$GITHUB_REPOSITORY" "$SHA" "$RUN_ID" ${tick_tip:+--tip "$tick_tip"}; then
       exit 0
     fi
+    if [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${RUN_ATTEMPT:-}" = 1 ] \
+        && python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_sealed_checkpoint_suppress.py" \
+          --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT" --sha "$SHA" --event "$GITHUB_EVENT_NAME"; then
+      exit 0
+    fi
     echo "retry $tries of 2 after run $RUN_ID attempt $RUN_ATTEMPT: build the nightly-next head again"
     if dispatch=$(gh workflow run nightly.yml --repo "$GITHUB_REPOSITORY" --ref nightly-next -f nightly_next_loop_retry="$tries" 2>&1); then
       printf '%s\n' "$dispatch"

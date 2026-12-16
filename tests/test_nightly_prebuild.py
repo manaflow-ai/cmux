@@ -6,6 +6,7 @@ import errno
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1042,6 +1043,120 @@ class GhosttyHandoff(unittest.TestCase):
         with pb.pack_helper() as digest:
             self.assertFalse(digest)
         self.assertEqual(pb.BUNDLED.read_bytes(), b"kept")
+
+
+class GhosttyLicensesHandoff(unittest.TestCase):
+    def setUp(self):
+        cwd = os.getcwd()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(tmp.name)
+        self.runner_temp = Path(tmp.name) / "runner-temp"
+        self.runner_temp.mkdir()
+        src_archive = self.runner_temp / "source-archive"
+        (src_archive / "ghostty-licenses").mkdir(parents=True)
+        (src_archive / "ghostty-licenses" / "LICENSE.txt").write_text("MIT license\n")
+        (src_archive / "ghostty-next-licenses").mkdir(parents=True)
+        (src_archive / "ghostty-next-licenses" / "NOTICE.txt").write_text("MPL-2.0 notice\n")
+        env = patch.dict(os.environ, {
+            "GITHUB_REF": "refs/heads/nightly-next", "GITHUB_JOB": pb.BUILD_JOB,
+            "GITHUB_RUN_ID": RUN, "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": "outputs",
+            "GITHUB_ENV": "env", "NIGHTLY_HELPER_SOURCE": "a" * 40,
+            "NIGHTLY_LICENSES_SOURCE": "a" * 40, "NIGHTLY_BUILD_SHA": "a" * 40,
+            "NIGHTLY_COMPILE_ARCHS": "arm64", "CMUX_BUILD_CLEAN_ENV": "trusted-only-runner",
+            "CMUX_CI_FLEET_CACHE_OFF": "1", "NIGHTLY_PREBUILD_CODEC": "gz",
+            "RUNNER_TEMP": str(self.runner_temp), "HOME": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        lipo = patch.object(pb, "run_bounded", return_value=types.SimpleNamespace(stdout="arm64\n"))
+        lipo.start()
+        self.addCleanup(lipo.stop)
+        pb.HELPER.parent.mkdir()
+        pb.HELPER.write_bytes(b"stripped helper")
+        pb.HELPER.chmod(0o755)
+        pb.BUNDLED.parent.mkdir(parents=True)
+        app = pb.PRODUCTS / "cmux.app/Contents"
+        (app / "Info.plist").write_text("<plist/>")
+        (app / "Frameworks/Chromium Embedded Framework.framework").mkdir(parents=True)
+        (app / "Helpers/cmux-remote-browser-host.app").mkdir(parents=True)
+
+    def test_verified_archive_carries_licenses_and_cleans_bundle_on_both_sides(self):
+        expected_digest = pb.licenses_digest(self.runner_temp / "source-archive")
+        self.assertTrue(pb.HEX64_RE.fullmatch(expected_digest))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(pb.main(["pack"]), 0)
+        self.assertFalse(pb.BUNDLED_LICENSES.exists())
+        outputs = dict(line.split("=", 1) for line in Path("outputs").read_text().splitlines())
+        self.assertEqual(outputs["licenses_sha256"], expected_digest)
+        # Simulate fresh signer RUNNER_TEMP with no source-archive yet
+        signer_temp = Path(os.getcwd()) / "signer-temp"
+        signer_temp.mkdir()
+        pb.HELPER.unlink()
+        os.environ.update(
+            GITHUB_JOB=pb.CONSUMER_JOB,
+            RUNNER_TEMP=str(signer_temp),
+            PREBUILT_HELPER_SHA256=outputs["helper_sha256"],
+            PREBUILT_LICENSES_SHA256=outputs["licenses_sha256"],
+            PREBUILT_APP_SOURCE_SHA=outputs["source_sha"],
+            PREBUILT_APP_SHA256=outputs["sha256"],
+        )
+        folder = Path("prebuilt-app-handoff")
+        manifest = pb.check_handoff(folder, RUN, "a" * 40, outputs["sha256"])
+        pb.unpack_verified_handoff(folder / pb.ARCHIVE_NAME, manifest, pb.STAGING)
+        self.assertEqual(pb.main(["install"]), 0)
+        # Temporary handoff directory must be removed from cmux.app before signing
+        self.assertFalse(pb.BUNDLED_LICENSES.exists())
+        restored = signer_temp / "source-archive"
+        self.assertEqual(pb.licenses_digest(restored), expected_digest)
+        self.assertEqual((restored / "ghostty-licenses" / "LICENSE.txt").read_text(), "MIT license\n")
+        self.assertEqual((restored / "ghostty-next-licenses" / "NOTICE.txt").read_text(), "MPL-2.0 notice\n")
+        env_lines = Path("env").read_text().splitlines()
+        self.assertIn("NIGHTLY_LOCAL_HELPER_HIT=true", env_lines)
+        self.assertIn("NIGHTLY_LOCAL_LICENSES_HIT=true", env_lines)
+
+    def test_corrupt_symlink_or_mismatched_licenses_fail_closed_and_still_clean_bundle(self):
+        signer_temp = Path(os.getcwd()) / "signer-temp"
+        signer_temp.mkdir()
+        digest = pb.licenses_digest(self.runner_temp / "source-archive")
+        os.environ.update(
+            GITHUB_JOB=pb.CONSUMER_JOB,
+            RUNNER_TEMP=str(signer_temp),
+            PREBUILT_LICENSES_SHA256=digest,
+            PREBUILT_APP_SOURCE_SHA="a" * 40,
+            PREBUILT_APP_SHA256="b" * 64,
+        )
+        for key, value in (
+            ("PREBUILT_LICENSES_SHA256", ""),
+            ("PREBUILT_LICENSES_SHA256", "0" * 64),
+            ("PREBUILT_APP_SOURCE_SHA", "c" * 40),
+            ("PREBUILT_APP_SHA256", ""),
+            ("NIGHTLY_COMPILE_ARCHS", "x86_64"),
+            ("GITHUB_REF", "refs/heads/rc/test"),
+        ):
+            shutil.copytree(self.runner_temp / "source-archive", pb.BUNDLED_LICENSES)
+            with self.subTest(key=key, value=value), patch.dict(os.environ, {key: value}):
+                pb.install_licenses()
+                self.assertFalse(pb.BUNDLED_LICENSES.exists())
+                self.assertFalse(Path("env").exists())
+        # Symlink inside handoff tree must be rejected and cleaned up
+        shutil.copytree(self.runner_temp / "source-archive", pb.BUNDLED_LICENSES)
+        (pb.BUNDLED_LICENSES / "ghostty-licenses" / "evil").symlink_to("/etc/hosts")
+        pb.install_licenses()
+        self.assertFalse(pb.BUNDLED_LICENSES.exists())
+        self.assertFalse(Path("env").exists())
+
+    def test_pack_licenses_cleans_up_on_error_and_never_overwrites_existing_dir(self):
+        with self.assertRaises(RuntimeError), pb.pack_licenses() as digest:
+            self.assertTrue(digest)
+            self.assertTrue(pb.BUNDLED_LICENSES.is_dir())
+            raise RuntimeError("pack failed")
+        self.assertFalse(pb.BUNDLED_LICENSES.exists())
+        pb.BUNDLED_LICENSES.mkdir(parents=True)
+        (pb.BUNDLED_LICENSES / "kept").write_text("keep")
+        with pb.pack_licenses() as digest:
+            self.assertFalse(digest)
+        self.assertEqual((pb.BUNDLED_LICENSES / "kept").read_text(), "keep")
 
 
 class Install(unittest.TestCase):

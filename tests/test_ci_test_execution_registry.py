@@ -1394,6 +1394,19 @@ class LaneRunnerTests(unittest.TestCase):
         self.assertIn("FAILED: tests/test_par_fail.py (exit 3)", output)
         self.assertIn("FAILED: tests/test_par_other_fail.py (exit 3)", output)
 
+    def test_the_manual_sweep_runs_the_manual_lane_and_nothing_else(self) -> None:
+        # tests/test_ci_fork_runner_routing.py sat in the manual lane while red: no step ran it. The post-merge
+        # batch's manual-lane job runs --manual-sweep; --lane manual still refuses the inventory lane.
+        names = ["test_parked", "test_guarded"]
+        registry = ("version = 1\n" + self.entry("test_parked", "manual", 'reason = "parked"\n')
+                    + self.entry("test_guarded", "linux-guard"))
+        code, log, output = self.run_lane(registry, names, "--manual-sweep", "--jobs", "2", peers=1)
+        self.assertEqual(code, 0, output)
+        self.assertEqual([line.split()[:2] for line in log if line.startswith("start")], [["start", "test_parked"]], log)
+        with self.assertRaises(SystemExit) as refused:
+            self.run_lane(registry, names, "--lane", "manual", peers=1)
+        self.assertIn("inventory", str(refused.exception))
+
     def test_a_process_start_failure_reports_the_test_and_continues(self) -> None:
         original_popen = runner.subprocess.Popen
 

@@ -9,7 +9,7 @@ mode="$(sed -n 's/^mode=//p' "$report" 2>/dev/null)"
 swift_mode="$(sed -n 's/^swift_mode=//p' "$report" 2>/dev/null)"
 origin="$(sed -n 's/^previous_sha=//p' "$report" 2>/dev/null)"
 gap="$(python3 -I scripts/ci/dev_landing_place.py gap "$origin" "$GITHUB_SHA")"
-host="$(printf '%s' "$RUNNER_NAME" | tr '[:upper:]' '[:lower:]')"; host="${host%-glaeda*}"
+host="$(python3 -I -c 'import sys; sys.path.insert(0, "scripts/ci"); import dev_landing_place as d; print(d.host_of(sys.argv[1]))' "${RUNNER_NAME:-}" 2>/dev/null || { h="$(printf '%s' "${RUNNER_NAME:-}" | tr '[:upper:]' '[:lower:]')"; printf '%s' "${h%-glaeda*}"; })"
 [[ "$POOL" == owned ]] || host="blacksmith"
 counts="$(python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1])).get("compiler_cache") or {}; print(c.get("hits"), c.get("misses"), c.get("compile_wall_seconds"))' "$METRICS" 2>/dev/null || echo "? ? ?")"
 read -r hits misses seconds < <(printf '%s\n' "$counts")

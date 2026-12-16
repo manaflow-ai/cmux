@@ -339,6 +339,8 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertTrue(state.nightly_only(nightly_only))
         self.assertTrue(state.nightly_only('ultra2-glaeda-nightly-only-xl-1'))
         self.assertTrue(state.nightly_only('ultra1-glaeda-nightly-only-xl-3'))
+        self.assertTrue(state.nightly_only('host72s-mac-mini-nightly-only-3'))
+        self.assertTrue(state.nightly_only('ultra2-nightly-only-xl-1'))
         self.assertTrue(state.keeps_state('ultra2-glaeda-nightly-only-xl-1'))
         self.assertTrue(state.dedicated('ultra2-glaeda-nightly-only-xl-1'))
         self.assertFalse(state.nightly_only('cmux15-glaeda-nightly-only-'))

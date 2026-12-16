@@ -31,9 +31,14 @@ if [ "${COLD_CACHE:-false}" != true ] && [ "${CMUX_WEB_BUNDLES_HOST_CACHE:-1}" !
   if [ -n "${CMUX_NEXT_WEB_BUNDLES_CACHE:-}" ]; then
     web_host_cache_root="$CMUX_NEXT_WEB_BUNDLES_CACHE"
   elif [ "${CMUX_NIGHTLY_KEEP_STATE:-}" = 1 ] && [ -n "${HOME:-}" ]; then
-    case "${RUNNER_NAME:-}" in
-      *-glaeda|*-glaeda-*) web_host_cache_root="$HOME/Library/Caches/cmux-nightly-next/host-caches/web-bundles" ;;
-    esac
+    is_owned_mac=0
+    case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) is_owned_mac=1 ;; esac
+    if [ "$is_owned_mac" = 0 ] && [ "${RUNNER_OS:-$(uname -s | sed 's/^Darwin$/macOS/')}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ] && [ -n "${RUNNER_NAME:-}" ] && [[ "${RUNNER_NAME}" != blacksmith-* ]] && [[ "${RUNNER_NAME}" != "GitHub Actions"* ]] && [[ "${RUNNER_ENVIRONMENT:-self-hosted}" == self-hosted ]]; then
+      is_owned_mac=1
+    fi
+    if [ "$is_owned_mac" = 1 ]; then
+      web_host_cache_root="$HOME/Library/Caches/cmux-nightly-next/host-caches/web-bundles"
+    fi
   fi
 fi
 if [ -n "$web_host_cache_root" ]; then

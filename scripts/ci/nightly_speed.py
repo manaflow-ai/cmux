@@ -255,13 +255,18 @@ def quantile(values: List[float], p: float) -> Optional[float]:
 
 
 def host_of(runner_name: Optional[str]) -> str:
-    """The machine of a runner: HOST-glaeda-nightly-only-4 -> HOST; a hosted runner is github-hosted."""
+    """The machine of a runner: HOST-[glaeda-]nightly-only-4 -> HOST; a hosted runner is github-hosted."""
     name = runner_name or ""
     if not name:
         return "?"
     if name.startswith("GitHub Actions"):
         return "github-hosted"
-    return re.sub(r"-glaeda.*$", "", name)
+    if "-glaeda" in name:
+        return re.sub(r"-glaeda.*$", "", name)
+    cleaned = re.sub(r"-(?:nightly-only(?:-xl)?-[0-9]+|nightly-next)$", "", name)
+    if cleaned != name:
+        return cleaned
+    return re.sub(r"-[0-9]+$", "", name)
 
 
 # GitHub and git

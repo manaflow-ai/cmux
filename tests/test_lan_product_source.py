@@ -199,6 +199,9 @@ class LanProductSourceTests(unittest.TestCase):
         for record, detail in (
             ({"reason": "no mesh config"}, "no mesh config"),
             ({"reason": "no peer has it", "peers": 2}, "no offer from configured peers (count=2)"),
+            ({"reason": "no peer has it", "peers": 28}, "no offer from configured peers (count=28)"),
+            ({"reason": "no peer has it", "peers": 64}, "no offer from configured peers (count=64)"),
+            ({"reason": "no peer has it", "peers": 65}, None),
             ({"reason": "no peer has it", "peers": True}, None),
             ({"reason": "no mesh config", "sha256": "0" * 64}, None),
             ({"reason": "unexpected%0A::warning::injected"}, None),

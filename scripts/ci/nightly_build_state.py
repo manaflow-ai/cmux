@@ -142,12 +142,19 @@ def owned(runner: str) -> bool:
     # whose admission hook runs only this build. Without it the dedicated
     # builder compiled every head cold (425 cache misses, xcodebuild 505 s
     # against 254 s on the signer Mac, run 39396919366).
-    return re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda(?:-[0-9]+)?|nightly-next)', runner) is not None
+    if re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda(?:-[0-9]+)?|nightly-next)', runner) is not None:
+        return True
+    return (
+        os.environ.get('RUNNER_ENVIRONMENT', '').strip() == 'self-hosted'
+        and bool(runner)
+        and os.environ.get('RUNNER_NAME', '') == runner
+        and not runner.lower().startswith(('blacksmith-', 'github actions'))
+    )
 
 
 def nightly_only(runner: str) -> bool:
-    """A runner of the dedicated nightly-only Macs (<member>-glaeda-nightly-only[-xl]-K)."""
-    return re.fullmatch(r'[a-zA-Z0-9._-]+-glaeda-nightly-only-(?:xl-)?[0-9]+', runner) is not None
+    """A runner of the dedicated nightly-only Macs (<member>-[glaeda-]nightly-only[-xl]-K)."""
+    return re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda-)?nightly-only-(?:xl-)?[0-9]+', runner) is not None
 
 
 def dedicated(runner: str) -> bool:
