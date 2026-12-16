@@ -1568,6 +1568,7 @@ class Video:
         self.stem = stem
         self.clip = LOOK_CLIP if stem == "video" else f"{LOOK_CLIP}_{stem}"
         self.mov = out / f".{stem}.mov"
+        self.timestamps = out / f".{stem}-timestamps.json"
         self.process = None
         self.kit = kit if kit is not None and hasattr(kit, "Recorder") else None
         self.recorder = self.kit.Recorder() if self.kit is not None else None
@@ -1591,7 +1592,10 @@ class Video:
                 raise LookError(f"CuaDriver's recording did not start: {str(error)[:300]}") from error
             return self.recorder.process.pid
         self.mov.unlink(missing_ok=True)
-        self.process = subprocess.Popen([str(self.binary()), str(pid), str(self.mov)], stdin=subprocess.PIPE,
+        self.timestamps.unlink(missing_ok=True)
+        self.process = subprocess.Popen(
+            [str(self.binary()), str(pid), str(self.mov), "--timestamps", str(self.timestamps)],
+            stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         import selectors
         with selectors.DefaultSelector() as ready:
@@ -1644,6 +1648,13 @@ class Video:
             if done.returncode == 0 and mp4.is_file() and mp4.stat().st_size > 0:
                 self.mov.unlink(missing_ok=True)
                 self.facts["window"] = True
+                if self.timestamps.is_file():
+                    self.facts["timestamps"] = str(self.timestamps)
+                    try:
+                        import ui_proof_clip  # noqa: E402
+                        self.facts["frame_budget"] = ui_proof_clip.analyze_timestamps_file(self.timestamps)
+                    except Exception:
+                        pass
                 return mp4
         raise LookError("no ffmpeg or avconvert here turned the recording into video.mp4")
 

@@ -5107,6 +5107,10 @@ paths = ["daemon/remote/**"]
 tests = ["cd daemon/remote && go test ./..."]
 
 [[unit]]
+name = "design:AppIcon-Mono.icon"
+paths = ["design/AppIcon-Mono.icon/**"]
+
+[[unit]]
 name = "design:agent-icons"
 paths = ["design/agent-icons/**"]
 
@@ -6819,6 +6823,18 @@ paths = [".lane-notes/*"]
 [[unit]]
 name = "App:(top level)"
 paths = ["App/*"]
+
+[[unit]]
+name = "AppIcon-Debug.icon"
+paths = ["AppIcon-Debug.icon/**"]
+
+[[unit]]
+name = "AppIcon-Nightly.icon"
+paths = ["AppIcon-Nightly.icon/**"]
+
+[[unit]]
+name = "AppIcon-RC.icon"
+paths = ["AppIcon-RC.icon/**"]
 
 [[unit]]
 name = "AppIcon.icon:Assets"

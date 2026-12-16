@@ -46,7 +46,7 @@
 // where it stops, its end too. It stays open for its chat until closed (not across reloads);
 // prompts sent now always show.
 import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useEffectEvent } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons/Icon";
 import { QueuedImages } from "./QueuedImages";
@@ -58,6 +58,7 @@ import { withoutAttachedFileNotes, type ComposerAttachment } from "./attachments
 import { usePaneLanguage, type Translate } from "./i18n";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { KeyHint } from "../../ui/KeyHint";
+import { playSendMorph } from "./conversation/sendMorph";
 
 import { lacksImageBytes, ownQueue, queuedPromptRestore } from "./conversation/queuedMessages";
 import { setQueueing, useQueueing } from "./queueing";
@@ -109,6 +110,32 @@ const openQueues = new Set<string>();
 // without remounting on unrelated composer renders.
 const queuedBubbleRows = new WeakMap<QueuedEntry, AcpmuxRow>();
 let queuedBubbleVersion = 0;
+
+/// Transcript-rendered queued user bubble: claims any active send morph on its first mount when newly
+/// queued, so non-steering harnesses (e.g. Antigravity) share the same smooth send animation as Claude
+/// instead of leaving a ghost overlay flickering over the emptied composer text box.
+function QueuedTranscriptBubble({
+  promptId,
+  entering,
+  children,
+}: {
+  promptId: string;
+  entering: boolean;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const morphOnMount = useEffectEvent(() => {
+    if (entering && ref.current) playSendMorph(ref.current);
+  });
+  useLayoutEffect(() => {
+    morphOnMount();
+  }, []);
+  return (
+    <div ref={ref} className="cv-user" data-queued-prompt-id={promptId}>
+      {children}
+    </div>
+  );
+}
 
 function queuedUserRow(entry: QueuedEntry): AcpmuxRow {
   let row = queuedBubbleRows.get(entry);
@@ -370,6 +397,16 @@ export const ComposerQueue = React.memo(function ComposerQueue({
 }) {
   acpmuxPerf.render("composer:queue");
   const inTranscript = transcriptTarget !== undefined;
+  const seenTranscript = useRef<{ chat: string | undefined; ids: Set<string> }>({
+    chat,
+    ids: new Set(queue.map((entry) => entry.id)),
+  });
+  if (seenTranscript.current.chat !== chat) {
+    seenTranscript.current = { chat, ids: new Set(queue.map((entry) => entry.id)) };
+  }
+  useLayoutEffect(() => {
+    for (const entry of queue) seenTranscript.current.ids.add(entry.id);
+  }, [queue]);
   const skills = useSkillWords(commands);
   // A row leaves once removed; it returns only if acpmux kept it waiting.
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
@@ -1277,14 +1314,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     else onLeave?.();
   };
   // The row's menu names each action's key on the row.
-  const item = (id: string, label: string, key: string, onSelect: () => void, symbols = false): ContextMenuItem => ({
+  const item = (id: string, label: string, key: string, onSelect: () => void): ContextMenuItem => ({
     id,
     ariaLabel: label,
     label: (
       <>
         {label}
         <span className="ui-menu-shortcut">
-          <KeyHint keys={key} symbols={symbols} />
+          <KeyHint keys={key} />
         </span>
       </>
     ),
@@ -1317,7 +1354,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           ...(canSendNow(entry)
             ? [
                 willStopTurn
-                  ? item("steer", sendNowLabel, "⌘↩", () => sendNow?.(entry), true)
+                  ? item("steer", sendNowLabel, "⌘↩", () => sendNow?.(entry))
                   : {
                       id: "steer",
                       ariaLabel: sendNowLabel,
@@ -1396,9 +1433,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               aria-keyshortcuts={!busy && willStopTurn ? "Meta+Enter" : undefined}
               onClick={() => sendNow?.(entry)}
             >
-              <Icon name="composer.steer" size={14} />
+              {!willStopTurn && <Icon name="composer.steer" size={14} />}
               <span>{label}</span>
-              {!busy && willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
+              {!busy && willStopTurn && <KeyHint keys="⌘↩" aria-hidden="true" />}
             </button>
           </Tooltip>
         )}
@@ -1498,9 +1535,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 aria-keyshortcuts={!busy && willStopTurn ? "Meta+Enter" : undefined}
                 onClick={() => sendNow?.(entry)}
               >
-                {!busy && willStopTurn && <Icon name="composer.steer" size={14} />}
                 <span>{label}</span>
-                {!busy && willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
+                {!busy && willStopTurn && <KeyHint keys="⌘↩" aria-hidden="true" />}
               </button>
             </Tooltip>
           ) : undefined
@@ -1527,14 +1563,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               held === "wait" ? "composer.heldForWake" : held === "trust" ? "composer.heldForTrust" : "composer.queued",
             )}
           </span>
-          <div className="cv-user" data-queued-prompt-id={entry.id}>
+          <QueuedTranscriptBubble promptId={entry.id} entering={!seenTranscript.current.ids.has(entry.id)}>
             {entry.author && <AuthorChip author={entry.author} />}
             <UserBubble
               row={queuedUserRow(entry)}
               text={entry.prompt}
               pending={() => transcriptFooter(entry, copyText)}
             />
-          </div>
+          </QueuedTranscriptBubble>
         </>
       );
     }
