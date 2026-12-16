@@ -42,7 +42,7 @@ class MakeGifMem(Bench):
             raise BenchError("make-gif-mem needs --build SHA: the make-gif.swift it measures is the commit's")
         # One process's own footprint, which neighbours do not change: a light step, not a whole quiet host.
         result = ctx.fleet_step(self.harness, [ctx.arg("seconds", "60") or "60"], step_class="light",
-                                measurement=False, ref=sha, timeout=1800)
+                                labels=(), measurement=False, ref=sha, timeout=1800)
         if result.exit_code:
             raise BenchError(f"make-gif-mem failed on fleet job {result.job_id}: {result.log_path}")
         ctx.host.update({"role": "fleet", "name": result.worker})
