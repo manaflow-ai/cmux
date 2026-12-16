@@ -137,7 +137,7 @@ final class FeedService {
     /// One call to the API Worker as the signed-in user (`v1/ops` or `v1/read`), in its personal team or
     /// in `team` (`x-cmux-team`; TeamDO confirms the membership): the daemon's `cloud.owner.op`
     /// (``FeedOwnerCall``), so the request and the session's bearer never go through Swift HTTP.
-    func call(_ path: String, _ body: consuming [String: Any], team: String? = nil) async throws -> [String: Any] {
+    func call(_ path: String, _ body: [String: Any], team: String? = nil) async throws -> [String: Any] {
         guard auth.isSignedIn else { throw FeedServiceError.signedOut }
         guard let route = FeedOwnerCall.Route(path: path) else { throw FeedServiceError.badReply }
         let auth = auth
