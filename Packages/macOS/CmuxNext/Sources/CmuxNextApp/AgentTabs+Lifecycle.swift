@@ -206,9 +206,9 @@ extension AgentTabStore {
 
     /// The store answered the creation: view state under provisional `key` moves to `real`, and `key` keeps resolving to it until the provisional tab is gone.
     func rekey(_ key: String, to real: String, machine: String? = nil) {
-        guard key != real else { return }
         let scoped = tabKey(key, machine: machine)
         let realKey = AgentTabKey(machine: scoped.machine, key: real)
+        guard key != real, scoped != realKey else { return }
         aliases[scoped] = real
         OutboundTab.rekeyed(key, to: real); SubagentTabTitles.shared.rekey(key, to: real) // keep outbound + subagent identity on the daemon tab
         if remoteCreations[scoped] != nil || remoteSeeds[scoped] != nil { remoteAliases[scoped] = real }

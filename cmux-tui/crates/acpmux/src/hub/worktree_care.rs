@@ -299,6 +299,15 @@ impl Hub {
         .ok()
         .flatten();
         let Some((claim, look)) = claim else { return };
+        // The start's load gate holds for the whole pass: each worktree read waits while the host
+        // is past its cores (and the disk under 90%), so a long pass never runs on through a load.
+        let used_fraction = look.plan.used_fraction;
+        let _giving_way = cmux_worktree_care::budget::give_way_while(move || {
+            cmux_worktree_care::budget::waits_for_load(
+                crate::gauges::host_overloaded(),
+                used_fraction,
+            )
+        });
         CARE.last_started_ms.store(now_ms(), Ordering::Relaxed);
         match self.care_run(claim, true, Vec::new(), Some(look)).await {
             Ok(report) => {

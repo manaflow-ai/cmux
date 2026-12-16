@@ -172,6 +172,7 @@ fn transcript_key(source: &Source) -> Option<ChatKey> {
     let harness = match source.family.as_str() {
         "claude" => AdapterKind::ClaudeCode,
         "codex" => AdapterKind::Codex,
+        "antigravity" => AdapterKind::Antigravity,
         _ => return None,
     };
     Some(ChatKey { harness, session_id: source.agent_session_id.clone() })
@@ -303,23 +304,13 @@ pub(super) fn sweep_saved(dir: &Path, listed: &HashSet<&str>) -> usize {
     gone
 }
 
-/// Drops the trackers and stats ids of chats not in `sources` (a whole pass's chats): closed a
-/// day ago or purged. A chat still listed keeps what the last pass found until a pass finds more.
-/// Returns the chats whose stats went. A set of the listed ids: one lookup per chat, where a
-/// walk of every source per chat cost N x N (~9 million compares with 3,000 chats).
-/// The harness whose transcripts a chat of `family` writes: Claude Code's for `claude` and a
-/// profile named for a Claude Code wrapper (`claude-sr2`, `claude-sr2-pipe` declare
-/// `family = "claude-sr2"` and run Claude Code, which writes its own transcript), Codex's for
-/// `codex` and a profile named for a Codex wrapper (`codex-review-box` declares
-/// `family = "codex-review-box"` and runs Codex in a box); None for any other family, whose
-/// usage nothing here reads. Before this, a `claude-sr2` chat had no `usageStats`, so its
-/// machine read as unmetered, and so did a `codex-review-box` reviewer's.
+/// The harness whose transcripts a chat of `family` writes: `claude`, `codex`, or `antigravity`
+/// (including prefixed wrapper profiles); None otherwise.
 pub(super) fn transcript_family(family: &str) -> Option<&'static str> {
-    match family {
-        f if f == "codex" || f.starts_with("codex-") || f.starts_with("codex_") => Some("codex"),
-        f if f == "claude" || f.starts_with("claude-") || f.starts_with("claude_") => {
-            Some("claude")
-        }
+    match family.split(['-', '_']).next().unwrap_or(family) {
+        "codex" => Some("codex"),
+        "claude" => Some("claude"),
+        "antigravity" | "agy" => Some("antigravity"),
         _ => None,
     }
 }
@@ -534,7 +525,10 @@ impl Hub {
                 ChatChange::Upsert { chat } => chat.entry.key(),
                 ChatChange::Removed { key } => key.clone(),
             };
-            if matches!(key.harness, AdapterKind::ClaudeCode | AdapterKind::Codex) {
+            if matches!(
+                key.harness,
+                AdapterKind::ClaudeCode | AdapterKind::Codex | AdapterKind::Antigravity
+            ) {
                 stats.invalidate(UsageTag::Transcript(key));
                 any = true;
             }
