@@ -27,7 +27,8 @@ import Foundation
 /// theme's background.
 ///
 /// With `-cmux-edge-probe`, the PTY's grid of the terminal a phone claimed last is `macPTY`
-/// and each surface's is `macPTY<surface>` (EdgeSwipeProbe).
+/// and each surface's is `macPTY<surface>`; `macPTYLog` is every grid each PTY took, in
+/// order (EdgeSwipeProbe).
 final class MockMacPane: @unchecked Sendable {
     struct Grid: Equatable, Sendable, CustomStringConvertible {
         var columns: Int
@@ -79,6 +80,19 @@ final class MockMacPane: @unchecked Sendable {
         if journal.count > 24 { journal.removeFirst(journal.count - 24) }
         let line = journal.joined(separator: ",")
         DispatchQueue.main.async { EdgeSwipeProbe.set("macLog", line) }
+    }
+
+    /// Every grid a surface's PTY took, oldest first (the probe's `macPTYLog`): `<surface>:<grid>`.
+    /// Each change after a surface's first is a resize the app in it answers with a redraw.
+    private var ptyJournal: [String] = []
+
+    /// Notes the grid `surface`'s PTY has now. Under `lock`.
+    private func notePTY(_ surface: Int) {
+        guard let grid = ptys[surface] else { return }
+        ptyJournal.append("\(surface):\(grid)")
+        if ptyJournal.count > 24 { ptyJournal.removeFirst(ptyJournal.count - 24) }
+        let line = ptyJournal.joined(separator: ",")
+        DispatchQueue.main.async { EdgeSwipeProbe.set("macPTYLog", line) }
     }
 
     init() {
@@ -187,7 +201,10 @@ final class MockMacPane: @unchecked Sendable {
                     viewer?.claims[surface] = (size, Date())
                     claimedSurface = surface
                 }
-                if ptys[surface] == nil { ptys[surface] = pane ?? Grid(columns: 80, rows: 24) }
+                if ptys[surface] == nil {
+                    ptys[surface] = pane ?? Grid(columns: 80, rows: 24)
+                    notePTY(surface)
+                }
                 let changed = recompute(surface)
                 // crash-allow: recompute set it
                 let grid = ptys[surface]!
@@ -246,6 +263,7 @@ final class MockMacPane: @unchecked Sendable {
         guard grid != old else { return false }
         ptys[surface] = grid
         generations[surface, default: 0] += 1
+        notePTY(surface)
         return true
     }
 
