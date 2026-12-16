@@ -1987,6 +1987,10 @@ mod person_view;
 mod tests;
 
 #[cfg(test)]
+#[path = "engine_settle_tests.rs"]
+mod settle_tests;
+
+#[cfg(test)]
 #[path = "engine_focus_tests.rs"]
 mod focus_tests;
 
