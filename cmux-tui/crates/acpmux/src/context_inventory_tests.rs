@@ -449,7 +449,7 @@ fn antigravity_gets_no_default_prompt_steering_but_keeps_explicit_overrides()
         "updatedAt": 0,
         "cmuxContext": parts,
     }))?;
-    let inv = view(&meta, &cfg);
+    let inv = inventory(&meta, &cfg);
     assert_eq!(inv.overrides.default_text, None);
     assert_eq!(inv.cmux_tokens, 0);
 
