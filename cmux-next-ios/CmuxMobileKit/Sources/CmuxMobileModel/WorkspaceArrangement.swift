@@ -6,8 +6,8 @@ public enum WorkspaceColor: String, CaseIterable, Hashable, Sendable {
     case grey, blue, red, yellow, green, pink, purple, cyan, orange
 
     /// The Mac's menu name ("Grey", "Blue", …) in the phone's language: the same catalog
-    /// entries a tab group's color reads (``Workspace/TabGroupRef/colorTitle(_:)``).
-    public var title: String { Workspace.TabGroupRef.colorTitle(rawValue) }
+    /// entries a tab group's color reads (``WorkspaceTab/TabGroupRef/colorTitle(_:)``).
+    public var title: String { WorkspaceTab.TabGroupRef.colorTitle(rawValue) }
 
     /// Hue in degrees and relative chroma, as the Mac draws its swatch.
     public var hueAndChroma: (hue: Double, chroma: Double) {

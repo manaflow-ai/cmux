@@ -31,7 +31,7 @@ import Testing
     /// it capitalized the raw value, so a German phone's Set Workspace Color menu read "Grey", "Blue".
     @Test func workspaceColorTitleUsesTheCatalog() {
         for color in WorkspaceColor.allCases {
-            #expect(color.title == Workspace.TabGroupRef.colorTitle(color.rawValue))
+            #expect(color.title == WorkspaceTab.TabGroupRef.colorTitle(color.rawValue))
         }
     }
     #endif
