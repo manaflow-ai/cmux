@@ -177,6 +177,18 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.writes[0], "cmux-macos-x86_64.dmg")
         self.assertEqual(len(p.feeds._downloads(self.publish.call_args.args[0], "v2.0.1", "118")), 3)
 
+    def test_reviewed_tag_route_requires_its_exact_selector(self):
+        workflow = self.api[f"contents/{p.PRODUCER}?ref={self.c['source']}"]
+        selector = f"contents/.github/scripts/public_release_tag.py?ref={self.c['source']}"
+        workflow["sha"] = "c5108e79e7c02dc3ffaffd01ecab71d702f58d2e"
+        self.api[selector] = {"sha": "738a6f79b791c9a8dcda7c56b0e0b5b9a0d99648"}
+        self.assertFalse(self.promote(False)["fallback_packages"])
+        self.api[selector]["sha"] = "f"*40
+        with self.assertRaisesRegex(ValueError, "unreviewed producer"):
+            self.promote()
+        self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+
     def test_no_mutations_on_conflict_or_tamper(self):
         for obj, key, value in (
             (self.env, "GITHUB_REF", "refs/heads/rc/other"), (self.env, "GITHUB_REF_PROTECTED", "false"),
