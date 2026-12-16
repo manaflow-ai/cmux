@@ -58,5 +58,37 @@ pub(super) fn project(m: &str, params: &Value) -> Result<Map<String, Value>, Rpc
 
 pub(super) fn body_checked(m: &str, params: &Value) -> Result<String, RpcError> {
     let picked = project(m, params)?;
-    Ok(json!({"version": 1, "method": m, "params": picked, "parts": true}).to_string())
+    // Version 2 is an explicit wire commitment that the receiver understands the
+    // inference route metadata. Older receivers reject unknown envelope versions
+    // before projecting the params, so they cannot silently fall back to their
+    // default route.
+    let version =
+        (m == method::SESSION_SET_MODEL && picked.get("_meta").is_some()).then_some(2).unwrap_or(1);
+    Ok(json!({"version": version, "method": m, "params": picked, "parts": true}).to_string())
+}
+
+/// Validate the envelope before the receiver projects its allowlisted params. A version-1
+/// receiver must refuse a pinned route instead of treating it as an ordinary model change.
+pub(super) fn validate_version(version: u64, m: &str, params: &Value) -> Result<(), String> {
+    let mode = if m == method::SESSION_SET_MODEL {
+        inference::requested(params.pointer("/_meta/acpmux")).map_err(|error| error.message)?
+    } else {
+        None
+    };
+    if version == 1 {
+        if m == method::SESSION_SET_MODEL && mode.is_some() {
+            return Err("inference metadata requires read body version 2".into());
+        }
+        return Ok(());
+    }
+    if version == 2 {
+        if m == method::SESSION_SET_MODEL {
+            if mode.is_none() {
+                return Err("version 2 requires an explicit inference mode".into());
+            }
+            return Ok(());
+        }
+        return Err("unsupported read body version".into());
+    }
+    Err("unsupported read body version".into())
 }

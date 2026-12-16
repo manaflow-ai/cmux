@@ -112,6 +112,13 @@ fn inference_mode_never_defaults_or_goes_to_an_unrelated_harness() -> Result<(),
 }
 
 #[test]
+fn an_explicit_inference_mode_requires_a_daemon_that_advertises_it() {
+    assert!(super::require_inference_feature(true, false).is_err());
+    assert!(super::require_inference_feature(true, true).is_ok());
+    assert!(super::require_inference_feature(false, false).is_ok());
+}
+
+#[test]
 fn compatibility_spellings_keep_the_name_and_wait_on_local() {
     let mut args = New::try_parse_from([
         "new",

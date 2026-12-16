@@ -101,7 +101,18 @@ impl Hub {
         }
         let dir = dest.join(&meta.id);
         crate::home_fs::create_dirs(dir.join("events"))?;
-        crate::home_fs::write(dir.join("session.json"), serde_json::to_string_pretty(&meta)?)?;
+        // Move to Cloud strips all launch settings, including sessionEnv, from session.json.
+        // Carry the validated choice separately so a receiver can check the move manifest
+        // against the frozen bundle without carrying any process variables across that guard.
+        let bytes = if let Some(mode) = crate::session_env::inference::stored(&meta.session_env) {
+            crate::session_env::inference::for_transfer(&meta.session_env, &meta.harness)?;
+            let mut carried = serde_json::to_value(&meta)?;
+            carried.set(crate::session_env::inference::FIELD, json!(mode));
+            serde_json::to_vec_pretty(&carried)?
+        } else {
+            serde_json::to_vec_pretty(&meta)?
+        };
+        crate::home_fs::write(dir.join("session.json"), bytes)?;
         use std::io::Write;
         // Stream the log into the bundle; a long session never sits in memory whole.
         let file = crate::home_fs::create_file(dir.join("events").join("000001.ndjson"))?;

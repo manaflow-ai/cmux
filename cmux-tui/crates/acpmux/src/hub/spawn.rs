@@ -10,6 +10,10 @@ mod session_settings;
 use crate::config::check_preset_args;
 use cmux_json::JsonSet as _;
 
+pub(super) fn require_cloud_mode_feature(meta: &SessionMeta, init: &Value) -> Result<(), RpcError> {
+    session_settings::require_cloud_mode_feature(meta, init)
+}
+
 pub(super) fn launch_requires_claude_machine_login(meta: &SessionMeta) -> bool {
     !launch_requires_claude_team(meta)
         && (super::credentials::uses_claude_machine_login(meta)

@@ -11,9 +11,17 @@ fn model_mesh_body_keeps_only_a_validated_inference_route() {
         }
     });
     let body: Value = serde_json::from_str(&body(method::SESSION_SET_MODEL, &params)).unwrap();
+    assert_eq!(body["version"], 2);
     assert_eq!(body["params"]["modelId"], "particle-ai/particle-1");
     assert_eq!(body["params"]["_meta"], json!({"acpmux": {"inferenceMode": "free_zdr"}}));
     assert!(body["params"].get("sessionId").is_none());
+}
+
+#[test]
+fn ordinary_model_mesh_body_stays_on_version_one() {
+    let params = json!({"modelId": "particle-ai/particle-1"});
+    let body: Value = serde_json::from_str(&body(method::SESSION_SET_MODEL, &params)).unwrap();
+    assert_eq!(body["version"], 1);
 }
 
 #[test]
@@ -93,6 +101,38 @@ async fn model_and_config_option_reach_a_session_only_the_hub_reaches() {
     let error =
         run_read(&b, &target, &invalid.to_string(), true, MAX_READ_RESULT_BYTES).await.unwrap_err();
     assert!(error.contains("invalid cmux inference mode"), "{error}");
+
+    let downgraded = json!({
+        "version": 1,
+        "method": method::SESSION_SET_MODEL,
+        "params": {
+            "modelId": "claude-opus-5-5",
+            "_meta": {"acpmux": {"inferenceMode": "free_zdr"}}
+        }
+    });
+    let error = run_read(&b, &target, &downgraded.to_string(), true, MAX_READ_RESULT_BYTES)
+        .await
+        .unwrap_err();
+    assert!(error.contains("inference metadata requires read body version 2"), "{error}");
+
+    let missing = json!({
+        "version": 2,
+        "method": method::SESSION_SET_MODEL,
+        "params": {"modelId": "claude-opus-5-5"}
+    });
+    let error =
+        run_read(&b, &target, &missing.to_string(), true, MAX_READ_RESULT_BYTES).await.unwrap_err();
+    assert!(error.contains("version 2 requires an explicit inference mode"), "{error}");
+
+    let wrong_method = json!({
+        "version": 2,
+        "method": method::SESSION_SET_CONFIG_OPTION,
+        "params": {"configId": "effort", "value": "medium"}
+    });
+    let error = run_read(&b, &target, &wrong_method.to_string(), true, MAX_READ_RESULT_BYTES)
+        .await
+        .unwrap_err();
+    assert!(error.contains("unsupported read body version"), "{error}");
 
     let model = call(
         &a,

@@ -28,7 +28,7 @@
 //! TODO: a chat coming back does not send only the delta (`transfer_base`) over the hub: a
 //! guarded stage rewrites every line, so the target's own copy cannot stand in for a base.
 
-use super::transfer_out::transfer_precopy::PREFIX_SCHEMA;
+use super::transfer_out::transfer_precopy::is_prefix;
 use super::transfer_out::{inside, transfers_dir};
 use super::transfer_pull::{
     MANIFEST_PULL_WIRE_VERSION, MAX_BODY, plain_daemon, pull_error, pull_manifest,
@@ -145,7 +145,7 @@ impl Hub {
         let plain_prefix = |manifest: &Value| {
             let prepare_id = field(manifest, "prepareId").as_str().unwrap_or("");
             let session_id = field(manifest, "sessionId").as_str().unwrap_or("");
-            *field(manifest, "schema") == PREFIX_SCHEMA
+            is_prefix(manifest)
                 && prepare_id.starts_with("pre-")
                 && super::transfer::is_plain_id(prepare_id)
                 && super::transfer::is_plain_id(session_id)

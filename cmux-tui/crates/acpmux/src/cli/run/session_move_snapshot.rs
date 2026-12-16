@@ -16,8 +16,11 @@
 //! folder is `--cwd` on the target, else the path the row names.
 
 use super::*;
+use crate::session_env::inference;
+use crate::transfer_preflight::{INFERENCE_TRANSFER_SCHEMA, TRANSFER_SCHEMA};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use cmux_json::JsonSet as _;
 use futures::StreamExt as _;
 
 /// The most records a copy keeps, and so the most this asks for (`peer_snapshot::SESSION_EVENTS`).
@@ -27,8 +30,6 @@ const SESSION_EVENTS: u64 = 1000;
 const SNAPSHOT_BYTES: u64 = 64 << 20;
 /// Bytes per `transfer_write`, under its page bound (`transfer_out::MAX_PAGE`).
 const WRITE_PAGE: usize = 1 << 20;
-/// The move schema a plain (not `cmux-harness`) chat's bundle goes under.
-const TRANSFER_SCHEMA: &str = "acpmux.transfer.v1";
 
 /// A bundle made from a copy: its files (relative path, bytes) and the manifest
 /// `transfer_receive` takes.
@@ -107,6 +108,15 @@ pub(crate) fn bundle_from_snapshot(
     if let Some(n) = row.get("turnCount").and_then(Value::as_u64) {
         kept["turnCount"] = json!(n);
     }
+    let mut session = json!({"sessionId": new_id, "name": text("name").unwrap_or(new_id), "harness": harness, "cwd": cwd});
+    let schema = if let Some(mode) = inference::requested(Some(row))? {
+        kept.set(inference::FIELD, json!(mode));
+        kept.set("sessionEnv", json!(inference::for_harness(mode, harness)));
+        session.set(inference::FIELD, json!(mode));
+        INFERENCE_TRANSFER_SCHEMA
+    } else {
+        TRANSFER_SCHEMA
+    };
     let session_json = serde_json::to_vec_pretty(&kept)?;
     // The kept meta must be one the target reads back.
     serde_json::from_slice::<crate::store::SessionMeta>(&session_json)
@@ -130,11 +140,11 @@ pub(crate) fn bundle_from_snapshot(
     let listed: Vec<Value> =
         files.iter().map(|(p, b)| json!({"path": p, "size": b.len() as u64})).collect();
     let manifest = json!({
-        "schema": TRANSFER_SCHEMA,
+        "schema": schema,
         "transferId": uuid::Uuid::now_v7().to_string(),
         "sessionId": new_id,
         "files": listed,
-        "session": {"sessionId": new_id, "name": kept["name"], "harness": harness, "cwd": cwd},
+        "session": session,
     });
     Ok(SnapshotBundle {
         files,

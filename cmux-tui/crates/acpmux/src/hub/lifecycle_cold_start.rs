@@ -464,6 +464,7 @@ impl Hub {
                 return Err(e);
             }
         };
+        super::spawn::require_cloud_mode_feature(&meta, &init)?;
         // An agent signed in by its key says so before its session (`acp_key_auth.rs`); one
         // that refuses it names the sign-in as `initialize`'s failure does.
         let family = crate::config::derive_family(&meta.harness, profile);

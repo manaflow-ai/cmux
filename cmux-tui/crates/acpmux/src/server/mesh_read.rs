@@ -192,10 +192,10 @@ async fn run_read(
     }
     let body: Value =
         serde_json::from_str(body_text).map_err(|e| format!("invalid read body: {e}"))?;
-    if body.get("version").and_then(Value::as_u64) != Some(1) {
-        return Err("unsupported read body version".into());
-    }
+    let version = body.get("version").and_then(Value::as_u64).unwrap_or(0);
     let m = body.get("method").and_then(Value::as_str).unwrap_or_default();
+    let asked = body.get("params").unwrap_or(&Value::Null);
+    read_params::validate_version(version, m, asked)?;
     if WRITE_METHODS.contains(&m) && !writes {
         return Err("mesh.control_not_allowed".into());
     }
@@ -211,7 +211,6 @@ async fn run_read(
     let target =
         Target { session_id: to.session_id.clone(), name: to.name.clone(), ..Default::default() };
     let session = hub.mesh_target(&target, None).map_err(|why| format!("{NO_SESSION}: {why}"))?;
-    let asked = body.get("params").unwrap_or(&Value::Null);
     if m == READ_PART {
         let id = asked.get("id").and_then(Value::as_str).unwrap_or_default();
         let index = asked.get("index").and_then(Value::as_u64).unwrap_or(u64::MAX);

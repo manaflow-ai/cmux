@@ -18,6 +18,9 @@ pub enum InferenceMode {
     Zdr,
 }
 
+/// The initialize feature id and ACP metadata field for explicit inference routes.
+pub const INFERENCE_FEATURE: &str = "inferenceMode";
+
 impl InferenceMode {
     /// The same spelling for the hand-written cmux grammar and the acpmux parser.
     pub fn parse(value: &str) -> Option<Self> {
@@ -38,6 +41,21 @@ impl InferenceMode {
         use crate::config::{CLOUD_V2_PROFILE, CMUX_MODELS_PROFILE};
         matches!(harness, Some(CMUX_MODELS_PROFILE | "cmux-models" | CLOUD_V2_PROFILE))
     }
+}
+
+/// Refuse an explicit inference route when the connected daemon predates the
+/// `inferenceMode` field. Older daemons ignore unknown metadata, so sending the
+/// request would silently fall back to their default route.
+pub fn require_inference_feature(
+    requested: bool,
+    daemon_supports: bool,
+) -> Result<(), &'static str> {
+    if requested && !daemon_supports {
+        return Err(
+            "the running acpmux daemon is older than this CLI and cannot carry --inference-mode; update or restart cmux before starting this chat",
+        );
+    }
+    Ok(())
 }
 
 #[derive(Args)]

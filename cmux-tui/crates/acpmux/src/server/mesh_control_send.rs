@@ -366,6 +366,7 @@ async fn start_through(
         .await
         .map_err(|e| start_error(e, &asked))?;
         let receipt = settled(mesh.as_ref(), receipt, until, &asked).await?;
+        check_inference_support(&receipt, host, meta)?;
         started(receipt, host, name.as_deref(), &key)
     }
     .await;
@@ -557,6 +558,26 @@ mod unsettled {
             book.insert(self.0.clone(), (key.to_owned(), Instant::now()));
         }
     }
+}
+
+/// A v1-only receiver refuses this start before dispatch. Keep the machine available for
+/// ordinary starts and never retry this request without its privacy and billing choice.
+fn check_inference_support(
+    receipt: &crate::mesh::Receipt,
+    host: &str,
+    meta: Option<&Value>,
+) -> Result<(), RpcError> {
+    use crate::session_env::inference::FIELD;
+    if receipt.state == "refused"
+        && receipt.detail.as_deref() == Some(crate::hub::transfer_pull::OLD_VERSION_REFUSAL)
+        && meta.is_some_and(|m| m.get(FIELD).is_some())
+    {
+        let why = format!("Update {host} to use the selected inference mode.");
+        return Err(RpcError::invalid_params(why).with_data(json!({
+            "reason": "peerFeature.unsupported", "peer": host, "via": "hub", "features": [FIELD]
+        })));
+    }
+    Ok(())
 }
 
 /// The answer to a `session/new` started through the hub, from its start's `receipt`.

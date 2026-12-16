@@ -93,12 +93,13 @@ pub(crate) fn for_transfer(env: &Env, harness: &str) -> Result<Env, RpcError> {
 /// Keep only this choice. No other session env (workspace, credentials or one-shot
 /// hooks) is copied here. Only a cmux harness ever gets the corresponding header.
 pub(crate) fn inherited(parent: &Env, to: &str) -> Env {
-    let mut env = Env::new();
-    if let Some(mode) = stored(parent) {
-        let key = if cmux_harness(to) { KEY } else { HISTORY };
-        env.insert(key.to_owned(), mode.to_owned());
-    }
-    env
+    stored(parent).map(|mode| for_harness(mode, to)).unwrap_or_default()
+}
+
+/// A validated selection from a chat summary or a scrubbed move carries no launch settings.
+pub(crate) fn for_harness(mode: &str, harness: &str) -> Env {
+    let key = if cmux_harness(harness) { KEY } else { HISTORY };
+    Env::from([(key.to_owned(), mode.to_owned())])
 }
 
 /// No pick may relabel a conversation's history, even after an intermediate fork

@@ -393,7 +393,13 @@ export class Bridge {
           agentInfo: { name: "cmux-cloud-v2", title: "cmux Cloud v2", version: "0.1.0" },
           authMethods: [],
           // The steering extension claude-agent-acp and codex-acp have: `_session/steering`.
-          _meta: { steering: { supported: true } },
+          _meta: {
+            steering: { supported: true },
+            // The daemon forwards `_meta.acpmux.inferenceMode` only to bridges that
+            // explicitly advertise support. Keeping this on the actual ACP reply makes
+            // mixed-version starts fail closed instead of silently changing the route.
+            acpmux: { features: ["inferenceMode"] },
+          },
         };
       case "authenticate":
         return {};
