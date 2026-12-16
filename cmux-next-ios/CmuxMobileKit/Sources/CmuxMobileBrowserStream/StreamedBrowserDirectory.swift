@@ -231,9 +231,10 @@ public final class StreamedBrowserDirectory {
     /// all, not a new blank host for the real id.
     public func rename(tab old: String, to new: String, macID: String? = nil) {
         tabRenamed?(macID, old, new)
-        // BUG (reproduction commit): this ignores the originating Mac and renames every
-        // model whose bare placeholder id matches.
-        let renamed = models.keys.filter { Self.parts($0).tab == old }
+        let renamed = models.keys.filter {
+            let parts = Self.parts($0)
+            return parts.tab == old && (macID == nil || parts.macID == nil || parts.macID == macID)
+        }
         guard old != new, !renamed.isEmpty else {
             log.notice("browser rename \(old, privacy: .public) -> \(new, privacy: .public): no model")
             return
