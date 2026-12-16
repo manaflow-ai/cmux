@@ -3044,6 +3044,49 @@ def follow(worker: "Worker", jobs: "queue.Queue", call=lane_gh_call) -> None:
                 seq_file.write_text(f"{after}\n")
 
 
+REQUEST_FIELDS = ("repo", "head_sha", "base_sha", "branch", "pushed_at", "ui_files", "recipient", "recipient_host")
+
+
+def resume_interrupted(worker: "Worker", jobs: "queue.Queue", now: dt.datetime | None = None) -> list[str]:
+    """At serve start, each of this host's own receipts a stopped worker left started-only (started_at, no stages,
+    neither posted_at nor error) is looked at again, or closed with a named error when it cannot be: the head shas
+    re-queued or closed.
+
+    A look writes its started receipt first and its final one after; follow-seq had already moved past the request,
+    so a worker stopped mid-look (a restart, a deploy, a SIGTERM) left it answered by no one, with no post and no
+    error: 77 of 357 receipts in 36 h (2026-12-15/16), each worker restart taking the looks in flight with it."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    try:
+        rows = json.loads(worker.receipts_path.read_text()).get("receipts") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    done = []
+    for row in rows:
+        if not isinstance(row, dict) or answered(row) or row.get("stages") is not None or not row.get("started_at"):
+            continue
+        req = dict({k: row.get(k) for k in REQUEST_FIELDS}, schema=SCHEMA_REQUEST)
+        if row.get("synthetic"):
+            req["synthetic"] = True
+        stopped = f"the worker stopped mid-look (started {row['started_at']})"
+        pushed = parse_ts(req.get("pushed_at"))
+        age = (now - pushed).total_seconds() if pushed else None
+        try:
+            check_request(req)
+        except LookError as err:
+            worker.refuse(req, f"{stopped} and the request cannot be taken again: {err}")
+        else:
+            if req.get("synthetic"):
+                worker.refuse(req, f"{stopped}: a synthetic request is not looked at again")
+            elif age is None or age > REPLAY_MAX_S:
+                worker.refuse(req, f"{stopped} and its push is {int(age or 0)} s old, past REPLAY_MAX_S "
+                                   f"({REPLAY_MAX_S} s): not looked at again this late")
+            else:
+                log(f"resume: {req['head_sha'][:12]} ({req.get('branch')}): {stopped}; looked at again")
+                enqueue(worker, jobs, req)
+        done.append(str(req.get("head_sha") or ""))
+    return done
+
+
 def command_serve(args) -> int:
     worker = Worker(Path(args.state), args.public, args.send, args.publish_receipts)
     worker.drop_old_web_shots()
@@ -3058,6 +3101,7 @@ def command_serve(args) -> int:
     jobs: queue.Queue = queue.Queue()
     worker.start_prewarm()
     if args.follow:
+        resume_interrupted(worker, jobs)
         threading.Thread(target=follow, args=(worker, jobs), name="follow", daemon=True).start()
         if worker.swift_scenes_here() and not args.no_warm:
             threading.Thread(target=worker.warm_bases, args=(jobs,), name="warm-base", daemon=True).start()

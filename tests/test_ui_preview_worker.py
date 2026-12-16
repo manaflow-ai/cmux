@@ -889,6 +889,31 @@ class FollowTests(unittest.TestCase):
             self.assertEqual(w.lane_gh_call("state_put", {"name": "now-census"}, 5, repo="manaflow-ai/cmuxterm-hq"),
                              body["data"])
 
+    def test_a_look_a_stopped_worker_left_started_is_looked_at_again_or_closed(self):
+        # 2026-12-15/16: 77 of 357 receipts ended started-only, the worker restarted mid-look: no post, no error.
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            web = ["webviews/src/a.tsx"]
+            old = (w.dt.datetime.now(w.dt.timezone.utc) - w.dt.timedelta(seconds=w.REPLAY_MAX_S + 60))
+            fresh = worker.new_receipt(request(head_sha="1" * 40, ui_files=web))
+            stale = worker.new_receipt(request(head_sha="2" * 40, ui_files=web,
+                                               pushed_at=old.strftime("%Y-%m-%dT%H:%M:%SZ")))
+            posted = dict(worker.new_receipt(request(head_sha="3" * 40, ui_files=web)),
+                          posted_at=w.utc_now(), stages={"queue": 0.0})
+            for r in (fresh, stale, posted):
+                worker.write_receipt(r)
+            jobs = w.queue.Queue()
+            self.assertEqual(sorted(w.resume_interrupted(worker, jobs)), ["1" * 40, "2" * 40])
+            req, _ = jobs.get_nowait()
+            self.assertEqual((req["head_sha"], req["schema"]), ("1" * 40, w.SCHEMA_REQUEST))
+            self.assertTrue(jobs.empty())
+            rows = {r["head_sha"]: r for r in json.loads(worker.receipts_path.read_text())["receipts"]}
+            self.assertIn("stopped mid-look", rows["2" * 40]["error"])
+            self.assertIn("REPLAY_MAX_S", rows["2" * 40]["error"])
+            self.assertIsNotNone(rows["2" * 40].get("stages"))
+            self.assertTrue(rows["3" * 40]["posted_at"])
+            self.assertEqual(w.resume_interrupted(worker, w.queue.Queue()), ["1" * 40])  # still started: once more
+
     def test_a_host_taking_the_lease_over_posts_nothing_its_predecessor_had(self):
         # Host A led and posted 7614..7616; host B, last leading at 7613, takes the lease over and resumes there.
         with tempfile.TemporaryDirectory() as tmp:
