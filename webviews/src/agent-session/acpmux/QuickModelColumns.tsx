@@ -1619,6 +1619,7 @@ function Columns({
     shownNeedsLogIn,
     shownLogInCommand,
     shownAwaitsSignIn,
+    ownerLogInCommand,
   } = tabAuth;
   useLayoutEffect(() => {
     if (!open) return;
@@ -1992,6 +1993,29 @@ function Columns({
   const hasAuthLogin = !!ownerAuthNote && canSessionLogin(auth!.verdict) && !!auth!.onLogin;
   const offerSettingsSignIn = notConnected && !canSignIn && !hasAuthLogin && !ownerAuthNote && canAdd;
   const showAddRow = canAdd && !(offerSettingsSignIn && others.length === 0 && harnessRows.length === 0);
+  // Not connected on a harness with no account list of cmux's own (Antigravity, an ACP Registry agent): the
+  // footer is its Log in, never a "No <harness> account" whose chevron opened an accounts view with nothing to
+  // pick (2026-12-16). Its sign-in runs in place when acpmux signs it in (`localAccountSignIn`), else the
+  // harness's own login (`agy acp --login`). Claude and Codex keep their account footer and Add account.
+  const terminalLogIn = ownerLogInCommand && signInCtx?.logIn ? signInCtx.logIn : undefined;
+  const footerLogIn =
+    notConnected &&
+    !!owner &&
+    !owner.notInstalled &&
+    !owner.setUp &&
+    !owner.locked &&
+    !planAccount &&
+    addFamily !== "claude" &&
+    addFamily !== "codex"
+      ? inPlaceAdd
+        ? () => openAdd("models")
+        : terminalLogIn
+          ? () => {
+              close();
+              terminalLogIn(owner.id, ownerLogInCommand!);
+            }
+          : undefined
+      : undefined;
   const openAccountsFromFooter = () => {
     if (offerSettingsSignIn && others.length === 0 && harnessRows.length === 0) {
       openAdd("models");
@@ -2958,7 +2982,24 @@ function Columns({
                 data-split={showDirectFooterAdd ? "" : undefined}
                 data-unsigned={unsigned ? "" : undefined}
               >
-                {avatarShown ? (
+                {avatarShown && footerLogIn ? (
+                  <button
+                    type="button"
+                    className="acpmux-cols-profile-bar"
+                    data-log-in=""
+                    aria-label={t("picker.signInTo", { harness: ownerName })}
+                    title={t("picker.signInTo", { harness: ownerName })}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={footerLogIn}
+                  >
+                    <span className="acpmux-cols-profile-lead">
+                      <span className="acpmux-cols-profile-icon" aria-hidden="true">
+                        <UserIcon size={14} />
+                      </span>
+                      <span className="acpmux-cols-profile-name">{t("harness.logIn")}</span>
+                    </span>
+                  </button>
+                ) : avatarShown ? (
                   showDirectFooterAdd ? (
                     <>
                       <div className="acpmux-cols-profile-foot-main">
