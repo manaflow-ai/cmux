@@ -421,7 +421,14 @@ export function ComposerPickers({
   const includedAccount = t(
     includedTiers?.included?.plan === "free" ? "cloudIncluded.accountFree" : "cloudIncluded.account",
   );
-  const includedNote = (tier: "zdr" | "retained", more?: number) => {
+  const includedNote = (tier: "zdr" | "retained", more?: number, creditsRequired?: boolean) => {
+    // A prepaid-only row is an explicit paid choice. Reuse the localized ZDR and credits labels so the
+    // picker never presents a credit-backed route as included or free.
+    if (creditsRequired) {
+      const zdr = t("cloudIncluded.settings.tierZdr");
+      const credits = t("cloudIncluded.settings.billingCredits");
+      return { text: `${zdr} · ${credits}`, title: `${zdr} · ${credits}` };
+    }
     if (tier === "zdr" && trial && trial.remaining > 0) {
       return {
         text: t("cloudIncluded.noteZdrTrial", { remaining: trial.remaining, limit: trial.limit }),
@@ -456,13 +463,23 @@ export function ComposerPickers({
     onThisMac &&
     !onCloud &&
     !v2Chat &&
-    v2 &&
     includedAll.length > 0 &&
     !snapshot.catalog.some((entry) => isLocalCmuxId(entry.id) || entry.id === "claude") &&
     !allEntries.some((entry) => isLocalCmuxId(entry.id) || (entry.id === "claude" && !entry.notInstalled));
   const localCmuxEntries = (entries: typeof allEntries) => {
     const local: typeof allEntries = installCmux
-      ? [...entries, { id: "cmux", name: INCLUDED_NAME, endpoint: true, notInstalled: true, pickable: true, models: [] }]
+      ? [
+          ...entries,
+          {
+            id: "cmux",
+            name: INCLUDED_NAME,
+            endpoint: true,
+            requiresInferenceMode: true,
+            notInstalled: true,
+            pickable: true,
+            models: [],
+          },
+        ]
       : entries;
     return withLocalCmuxEntry(local, includedAccount, onThisMac ? includedAll : NO_INCLUDED, includedNote);
   };
@@ -495,13 +512,22 @@ export function ComposerPickers({
         if (picked === summary?.harness) return;
         // An included entry (Particle) is a view: its pick is the agent that runs it with the picked model.
         const to = includedPick(includedAll, picked, pickedModel);
-        // New Cloud Chat, handed the pick under a one-time token (commandPlace.ts): that tab starts on it, Cloud picked, on the person's machine. This Mac's last pick is untouched.
+        const offer = to.offer ?? includedOfferFor(includedAll, to.harness, to.model);
+        const inferenceMode = cloudInference.takeCloudHandoffMode(to.harness, to.model);
+        // A confirmed route and its model travel together. Opening an unseeded tab after a storage
+        // failure would silently substitute the new page's default.
         const store = handoffStore();
-        const handoff = handCloudStart(
-          store,
-          { agent: { harness: to.harness, ...(to.model ? { model: to.model } : {}) } },
-          Date.now(),
-        );
+        const requiresMode = inferenceMode || offer?.inferenceMode || offer?.creditsRequired || offer?.prepaidZdr;
+        const agent = {
+          harness: to.harness,
+          ...(to.model ? { model: to.model } : {}),
+          ...(inferenceMode ? { inferenceMode } : {}),
+        };
+        const handoff = requiresMode && !inferenceMode ? undefined : handCloudStart(store, { agent }, Date.now());
+        if (requiresMode && !handoff) {
+          void postNativePaneToast({ message: t("cloudIncluded.newChat"), tone: "neutral", group: "inference" });
+          return;
+        }
         void postNative("action.run", { id: "palette.newCloudChat", ...(handoff ? { handoff } : {}) }).catch(() =>
           dropHandedCloudStart(store, handoff),
         );
@@ -983,6 +1009,7 @@ export function ComposerPickers({
       pickIncludedCombo({
         harness: target,
         model: pick.model,
+        ...(pick.inferenceMode ? { inferenceMode: pick.inferenceMode } : {}),
         ...(pick.effort ? { effort: pick.effort } : {}),
         ...(pick.fast ? { fast: true } : {}),
       });
@@ -1167,7 +1194,7 @@ export function ComposerPickers({
     ? undefined
     : isCloudV2Chat(summary)
       ? includedOfferFor(includedAll, cloudV2Agent(shown), cloudV2ModelId(shown))
-      : isLocalCmuxId(harness)
+      : isLocalCmuxId(harness) && pickerEntries.some((row) => row.id === harness && row.requiresInferenceMode !== false)
         ? includedAll.find((offer) => offer.model === shown)
         : includedOfferFor(included, harness, shown);
   const reportedName = shown
@@ -1914,31 +1941,60 @@ export function ComposerPickers({
   // A Cloud provider tab is a view of a machine agent. The local tab keeps its endpoint ID. Every path,
   // including the first row, a same-harness change and a held fork, asks before changing the current pick.
   const pickerHarness = includedEntryOf(included, harness, shown ?? predictedModel) ?? harness;
-  const applyPick = (entry: string | undefined, model: string | undefined, apply: () => void) => {
-    const local = isLocalCmuxId(entry) && pickerEntries.some((row) => row.id === entry && row.endpoint);
+  const applyPick = (
+    entry: string | undefined,
+    model: string | undefined,
+    apply: () => void,
+    forcedInferenceMode?: IncludedOffer["inferenceMode"],
+  ) => {
+    const local =
+      isLocalCmuxId(entry) &&
+      pickerEntries.some((row) => row.id === entry && row.endpoint && row.requiresInferenceMode !== false);
     const offer = local
-      ? includedAll.find((row) => !model || row.model === model)
+      ? model
+        ? includedAll.find((row) => row.model === model)
+        : includedAll.find((row) => !row.creditsRequired)
       : v2Chat && entry === summary?.harness && model
         ? includedOfferFor(includedAll, cloudV2Agent(model), cloudV2ModelId(model))
         : entry && (onCloud || v2Chat)
           ? (includedPick(includedAll, entry, model).offer ?? includedOfferFor(includedAll, entry, model))
           : undefined;
+    // Setup and search can outlive the offer shown at the click. Never substitute another route
+    // for an explicit pick, or infer a paid route from a remembered model or provider alone.
+    if (offer?.creditsRequired && forcedInferenceMode !== "zdr") return;
+    if (
+      forcedInferenceMode &&
+      forcedInferenceMode !== offer?.inferenceMode &&
+      !(forcedInferenceMode === "zdr" && offer?.prepaidZdr)
+    )
+      return;
+    if (local && !offer) return;
+    // A dual offer is shared-data by default. The row's secondary action is the only path that turns
+    // its prepaid ZDR metadata into a pinned paid route.
+    const selectedOffer =
+      offer && forcedInferenceMode === "zdr" && offer.prepaidZdr
+        ? { ...offer, tier: "zdr" as const, inferenceMode: "zdr" as const, creditsRequired: true as const }
+        : offer;
     const pick = () => {
       supersedeSetupPick();
-      if (offer) cloudInference.pin(offer, local ? "local" : "cloud");
+      if (selectedOffer) cloudInference.pin(selectedOffer, local ? "local" : "cloud");
       apply();
     };
-    if (!offer) return pick();
-    if (summary?.sessionId && needsNewInferenceChat(summary.inferenceMode, offer)) {
+    if (!selectedOffer) return pick();
+    if (summary?.sessionId && needsNewInferenceChat(summary.inferenceMode, selectedOffer)) {
       void postNativePaneToast({ message: t("cloudIncluded.newChat"), tone: "neutral", group: "inference" });
       return;
     }
-    if (offer.tier === "retained" && !includedTiers?.retention?.active) {
-      if (includedNeedsConsent(includedTiers, offer)) {
+    if (selectedOffer.tier === "retained" && !includedTiers?.retention?.active) {
+      if (includedNeedsConsent(includedTiers, selectedOffer)) {
         void cloudInference.askConsent({
           onAgreed: (fresh) => {
-            const next = includedOfferFor(includedOffers(fresh), offer.agent, offer.model);
-            if (fresh?.retention?.active && next?.tier === "retained" && next.inferenceMode === offer.inferenceMode)
+            const next = includedOfferFor(includedOffers(fresh), selectedOffer.agent, selectedOffer.model);
+            if (
+              fresh?.retention?.active &&
+              next?.tier === "retained" &&
+              next.inferenceMode === selectedOffer.inferenceMode
+            )
               pick();
           },
         });
@@ -1948,10 +2004,15 @@ export function ComposerPickers({
     pick();
   };
   const pickIncludedCombo = (picked: ModelCombo) =>
-    applyPick(picked.harness, picked.model, () => {
-      const to = includedPick(included, picked.harness, picked.model);
-      combo(to.offer ? { ...picked, harness: to.harness, model: to.offer.model } : picked);
-    });
+    applyPick(
+      picked.harness,
+      picked.model,
+      () => {
+        const to = includedPick(included, picked.harness, picked.model);
+        combo(to.offer ? { ...picked, harness: to.harness, model: to.offer.model } : picked);
+      },
+      picked.inferenceMode,
+    );
   const pickIncludedHarness =
     pickHarness &&
     ((picked: string, pickedModel?: string, options?: Readonly<Record<string, string>>) =>
@@ -1990,9 +2051,11 @@ export function ComposerPickers({
           effort={currentEffort}
           recents={recents}
           onPickerOpen={() => {
-            if (v2 && (onThisMac || onCloud || v2Chat)) void cloudInference.refreshIfOlder(15_000);
+            if ((onThisMac && !onCloud) || (v2 && (onCloud || v2Chat))) void cloudInference.refreshIfOlder(15_000);
           }}
-          onLand={(pickedModel) => applyPick(pickerHarness, pickedModel, () => land(pickedModel))}
+          onLand={(pickedModel, _effort, inferenceMode) =>
+            applyPick(pickerHarness, pickedModel, () => land(pickedModel), inferenceMode)
+          }
           onEffort={(value) => {
             pending.current = undefined;
             if (effort) onEffort(effort.id, value);

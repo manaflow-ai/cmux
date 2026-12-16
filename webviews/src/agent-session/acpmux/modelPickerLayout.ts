@@ -52,7 +52,7 @@ export type ModelPickerProps = {
   searchWords?: SearchWords;
   /** Both the compact menu and the full picker may open from a shortcut. */
   onPickerOpen?(): void;
-  onLand(model: string, effort?: string): void;
+  onLand(model: string, effort?: string, inferenceMode?: "free" | "free_zdr" | "zdr"): void;
   onEffort(value: string): void;
   fastMode?: {
     name: string;
@@ -117,7 +117,13 @@ export type ModelPickerProps = {
   measureRoom?(menu: HTMLElement): number;
 };
 
-export type ModelCombo = { harness: string; model: string; effort?: string; fast?: boolean };
+export type ModelCombo = {
+  harness: string;
+  model: string;
+  effort?: string;
+  fast?: boolean;
+  inferenceMode?: "free" | "free_zdr" | "zdr";
+};
 
 export type CatalogRefreshState = {
   status?: "idle" | "fetching" | "updated" | "error";

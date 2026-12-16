@@ -419,7 +419,7 @@ import {
 import { OrderedRows } from "./direct/orderedRows";
 import { type SubagentListing, subagentListing } from "./backgroundTasks/listedSubagents";
 import { isTrustRefusal, type TrustRefusal, type TrustRoute, trustRefusal } from "./direct/refusals";
-import { normalizeFolderProfiles } from "./direct/catalog";
+import { localInferenceEndpoint, normalizeFolderProfiles } from "./direct/catalog";
 import { modelSwitchNames } from "./modelSwitch";
 import {
   COMPACTION_REPEAT_WINDOW,
@@ -12502,7 +12502,9 @@ export class AcpmuxDirectClient {
           goal: taskGoal(summary.goal),
           approvedPlan: approvedPlanOf(summary.approvedPlan),
           harness: summary.harness,
-          ...(summary.inferenceMode === "free" || summary.inferenceMode === "free_zdr" || summary.inferenceMode === "zdr"
+          ...(summary.inferenceMode === "free" ||
+          summary.inferenceMode === "free_zdr" ||
+          summary.inferenceMode === "zdr"
             ? { inferenceMode: summary.inferenceMode }
             : {}),
           family: typeof summary.family === "string" ? summary.family : undefined,
@@ -15652,7 +15654,12 @@ export class AcpmuxDirectClient {
     const trace = actionTrace.begin("new_chat");
     const meta = (params._meta as Record<string, unknown> | undefined) ?? {};
     const start = meta.acpmux as { harness?: string; model?: string; peer?: string; adopt?: unknown } | undefined;
-    const local = start && !start.peer && !start.adopt && isLocalCmuxId(start.harness);
+    const local =
+      start?.harness &&
+      !start.peer &&
+      !start.adopt &&
+      isLocalCmuxId(start.harness) &&
+      (await this.localInferenceRoute(start.harness, params.cwd));
     const place = local ? "local" : start?.harness === CLOUD_V2_HARNESS ? "cloud" : undefined;
     // A restored local pick may reach Send before the initial status read. Only that endpoint waits.
     if (local && !cloudInference.known()) await cloudInference.refresh(true);
@@ -17312,7 +17319,9 @@ export class AcpmuxDirectClient {
     this.forkCancelToken = cancelToken;
     this.emit();
     try {
-      const place = isLocalCmuxId(target.harness) ? "local" : target.harness === CLOUD_V2_HARNESS ? "cloud" : undefined;
+      const local =
+        isLocalCmuxId(target.harness) && (await this.localInferenceRoute(target.harness, this.summary?.cwd));
+      const place = local ? "local" : target.harness === CLOUD_V2_HARNESS ? "cloud" : undefined;
       const inferenceMode = place && cloudInference.modeFor(place, target.model);
       const result = await this.request(FORK_OP, {
         sessionId,
@@ -17517,7 +17526,8 @@ export class AcpmuxDirectClient {
   async setModel(modelId: string): Promise<void> {
     if (!this.actingSessionId) return;
     // Cloud's model id names the agent as well. Local sessions bind the mode at launcher startup.
-    const inferenceMode = this.summary?.harness === CLOUD_V2_HARNESS ? cloudInference.modeFor("cloud", modelId) : undefined;
+    const inferenceMode =
+      this.summary?.harness === CLOUD_V2_HARNESS ? cloudInference.modeFor("cloud", modelId) : undefined;
     await this.request("session/set_model", {
       sessionId: this.actingSessionId,
       modelId,
@@ -17748,6 +17758,14 @@ export class AcpmuxDirectClient {
         models: models.get(profile.id) ?? profile.models,
       })),
     ];
+  }
+
+  // A restored pick can beat discovery, and a profile can change while the picker is open.
+  // Read only the launch profiles, without waiting on any model probes.
+  private async localInferenceRoute(id: string, cwd: unknown): Promise<boolean> {
+    const params = typeof cwd === "string" && cwd ? { cwd } : {};
+    const names = await this.request("_acpmux/harnesses", params).catch(() => undefined);
+    return localInferenceEndpoint(names, id);
   }
   /// The perf watch (`_acpmux/perf`, perf_watch.rs): the Inspector's Perf tab enables and reads it;
   /// perfReporter.ts reports the page's timings. A `read` with `waitMs` waits for the next event

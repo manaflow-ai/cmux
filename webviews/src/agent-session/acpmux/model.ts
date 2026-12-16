@@ -1740,6 +1740,8 @@ export type AcpmuxSnapshot = {
     /** Declared launcher or route kind; routers cannot represent a harness family. */
     kind?: string;
     endpoint?: true;
+    /** Official cmux router profiles opt into Particle inference. Explicit false marks a custom endpoint. */
+    requiresInferenceMode?: boolean;
     /** acpmux's `_acpmux/harnesses` `family`: joins the harness to a catalog harness. */
     family?: string;
     /** `_acpmux/harnesses` `icon`: the profile's own value (brand id, emoji, SF Symbol name or file path).

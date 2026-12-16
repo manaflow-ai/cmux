@@ -327,9 +327,12 @@ test("local cmux lists a live offer, including a clean Mac with no launcher, but
   expect(await pickerHarnesses(local, undefined, { state: "unavailable" })).not.toContain("cmux");
   const clean = { ...chat(false), catalog: [V2], summary: { sessionId: "", turnCount: 0 } };
   expect(await pickerHarnesses(clean, undefined, INCLUDED)).toContain("cmux");
+  expect(await pickerHarnesses({ ...clean, catalog: [] }, undefined, INCLUDED)).toContain("cmux");
+  expect(await pickerHarnesses({ ...clean, catalog: [] }, undefined, { state: "unavailable" })).not.toContain("cmux");
   const cloud = { ...clean, startsOnCloud: true as const };
   expect(await pickerHarnesses(cloud, undefined, INCLUDED)).toEqual(["particle"]);
   expect(await pickerHarnesses({ ...clean, origin: "peer" }, undefined, INCLUDED)).not.toContain("cmux");
   const prepaid = { ...INCLUDED, offer: INCLUDED.offer.map((entry) => ({ ...entry, credits_required: true })) };
-  expect(await pickerHarnesses(clean, undefined, prepaid)).not.toContain("cmux");
+  // Credit-only offers remain visible for an explicit ZDR choice, but are never selected as the default.
+  expect(await pickerHarnesses(clean, undefined, prepaid)).toContain("cmux");
 });

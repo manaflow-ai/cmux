@@ -382,8 +382,8 @@ export function QuickModelMenu({
   const used = families?.used;
   const ranHere = (model: Pick<QuickModel, "family" | "id">) =>
     used !== undefined && model.family === families?.current && model.id === current;
-  const pickRow = (picked: QuickModel) => {
-    if (picked.disabled) return;
+  const pickRow = (picked: QuickModel, useCredits?: true) => {
+    if (picked.disabled || (picked.creditsRequired && !useCredits)) return;
     onOpenChange(false);
     // Another tab's model lands with the Fast mode its tab's row holds.
     const withFast =
@@ -404,11 +404,13 @@ export function QuickModelMenu({
     const carried = !running && !withFast.effort ? carriedEffortForModel(effort?.current, withFast) : undefined;
     const row = carried ? { ...withFast, effort: carried } : withFast;
     // With another harness's model held, the running row is a pick again: it drops the hold.
-    if (running && !row.effort && !row.fast && !families?.held) return;
-    if (query && search) search.pick(row);
+    if (running && !row.effort && !row.fast && !families?.held && !useCredits && !row.prepaidZdr) return;
+    if (query && search) search.pick(row, useCredits);
+    else if (!families && (row.inferenceMode || row.creditsRequired || row.prepaidZdr))
+      menu.onInferencePick?.(row, useCredits);
     else if (!families && row.effort && menu.onModelEffort) menu.onModelEffort(row.id, row.effort);
     else if (!families) menu.onModel(row.id);
-    else families.onPick(row);
+    else families.onPick(row, useCredits);
   };
   const effortChoices = (model: QuickModel) => {
     const running = (!families || model.family === families.current) && model.id === current;
@@ -437,7 +439,7 @@ export function QuickModelMenu({
     }
     return advertised;
   };
-  const withEffort = (model: QuickModel, name: React.ReactNode) => {
+  const withEffortControls = (model: QuickModel, name: React.ReactNode) => {
     const choices = effortChoices(model);
     const stars = families?.stars;
     // A row's star beside its effort column: a plain button, not a menu item, so Up/Down skip it and a click never picks the model. No key: ⌘D is Split Right, and the open menu takes no app shortcut it does not show on a row.
@@ -546,6 +548,23 @@ export function QuickModelMenu({
         </Submenu>
         {star}
       </div>
+    );
+  };
+  const withEffort = (model: QuickModel, name: React.ReactNode) => {
+    const row = withEffortControls(model, name);
+    if (!model.prepaidZdr && !model.creditsRequired) return row;
+    return (
+      <Fragment key={valueOf(model)}>
+        {row}
+        <MenuItem
+          className="acpmux-quick-item acpmux-quick-credits"
+          disabled={model.disabled}
+          onSelect={() => pickRow(model, true)}
+        >
+          {t("cloudLimit.useCredits")} · {t("cloudIncluded.settings.billingTagZdr")}
+          <span className="sr-only">{model.name}</span>
+        </MenuItem>
+      </Fragment>
     );
   };
   /// Editing keys stay in the field: Base UI typeahead and the menu's keys never see them. Digits on an empty field still pick a row; Left/Right move along the rail.
@@ -798,7 +817,9 @@ export function QuickModelMenu({
           {query
             ? t(families ? "picker.noMatchesFor" : "picker.noMatchesForQuery", { query })
             : shown?.setUp
-              ? t("harnesses.notInstalledNamed", { agent: shown.id === "cmux" ? agentDisplayName("claude") : (shownTab?.name ?? shown.name) })
+              ? t("harnesses.notInstalledNamed", {
+                  agent: shown.id === "cmux" ? agentDisplayName("claude") : (shownTab?.name ?? shown.name),
+                })
               : (shown?.note ?? (ownModel ? t("picker.chiefOwnModel") : t("picker.noModels")))}
         </MenuItem>
       ) : (
@@ -807,7 +828,9 @@ export function QuickModelMenu({
         shown?.note &&
         shown.setUp && (
           <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
-            {t("harnesses.notInstalledNamed", { agent: shown.id === "cmux" ? agentDisplayName("claude") : (shownTab?.name ?? shown.name) })}
+            {t("harnesses.notInstalledNamed", {
+              agent: shown.id === "cmux" ? agentDisplayName("claude") : (shownTab?.name ?? shown.name),
+            })}
           </MenuItem>
         )
       )}

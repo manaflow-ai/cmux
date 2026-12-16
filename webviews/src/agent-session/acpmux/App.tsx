@@ -2266,7 +2266,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (harness: string, login: string) => {
       healthStale.current = true;
       followLogin(harness);
-      return callNative("tab.open", loginTerminal(login, cwdRef.current)).then(() => true, () => false);
+      return callNative("tab.open", loginTerminal(login, cwdRef.current)).then(
+        () => true,
+        () => false,
+      );
     },
     [followLogin],
   );
@@ -5662,6 +5665,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const inferenceOn = useReleaseFlag("particleInferenceRelease");
   const bridgeListed = cloudV2On(snapshot.catalog);
   const cloudV2Picked = cloudPicked && bridgeListed;
+  // A clean Mac may have neither a Cloud bridge nor a local launcher yet. The native account read
+  // discovers its offers so the picker can show the install action before any harness is installed.
   const readsInference =
     inferenceOn &&
     (cloudV2Picked ||
@@ -5671,7 +5676,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         snapshot.origin !== "peer" &&
         !snapshot.summary?.peer &&
         !snapshot.summary?.host &&
-        (bridgeListed || snapshot.catalog.some((entry) => entry.endpoint && isLocalCmuxId(entry.id)))));
+        snapshot.summary?.hostKind !== "cloud" &&
+        !cloudPicked));
   const cloudIncludedOffer = useMemo(
     () => (cloudV2Picked && cloudIncludedKnown ? includedOffer(cloudIncluded) : undefined),
     [cloudV2Picked, cloudIncludedKnown, cloudIncluded],

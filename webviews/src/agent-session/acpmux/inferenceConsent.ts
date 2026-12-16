@@ -41,26 +41,29 @@ export type InferenceTiers = {
     model?: string;
     preselect?: string;
     credits_required?: boolean;
+    prepaid_zdr?: boolean;
     inference_mode?: "free" | "free_zdr" | "zdr";
     /** The model's reasoning levels and the one it runs at with none picked (the picker's Reasoning column). */
     efforts?: string[];
     default_effort?: string;
   }[];
-  retention?: InferenceAccess & {
-    available: boolean;
-    providers: string[];
-    models: { id: string; name: string }[];
-    consented_at: number | null;
-    team_required: boolean;
-    team_enabled: boolean;
-    can_manage_team: boolean;
-    active: boolean;
-    quota: InferenceQuota[];
-    /** Shared-data mode is free for everyone signed in (cmux issue https://github.com/manaflow-ai/cmux/issues/74496). */
-    free?: boolean;
-    retained_multiplier?: number | null;
-    estimated_prompts?: { zdr: number | null; retained: number | null };
-  } | null;
+  retention?:
+    | (InferenceAccess & {
+        available: boolean;
+        providers: string[];
+        models: { id: string; name: string }[];
+        consented_at: number | null;
+        team_required: boolean;
+        team_enabled: boolean;
+        can_manage_team: boolean;
+        active: boolean;
+        quota: InferenceQuota[];
+        /** Shared-data mode is free for everyone signed in (cmux issue https://github.com/manaflow-ai/cmux/issues/74496). */
+        free?: boolean;
+        retained_multiplier?: number | null;
+        estimated_prompts?: { zdr: number | null; retained: number | null };
+      })
+    | null;
 };
 
 /** Only a free account's own counter can describe a trial. Shared-data mode can be free on paid plans too. */

@@ -751,23 +751,77 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
   ]);
 });
 
-test("local rows follow the actual ranked offers, dropping stale discovery and prepaid-only rows", async () => {
+test("local rows follow the actual ranked offers and keep prepaid-only rows explicit", async () => {
   const { withLocalCmuxEntry } = await import("./cloudV2Inference");
   const status = four();
   const offer = status.offer!.map((row, i) => ({
     ...row,
-    ...(i === 0 ? { credits_required: true } : { inference_mode: "free_zdr" as const }),
+    ...(i === 0 ? { credits_required: true, inference_mode: "zdr" as const } : { inference_mode: "free_zdr" as const }),
   }));
   const current = { ...status, offer };
   const offered = includedOffers(current);
-  expect(offered).toHaveLength(3);
-  expect(offered.every((row) => row.inferenceMode === "free_zdr")).toBe(true);
+  expect(offered).toHaveLength(4);
+  expect(offered[0]).toMatchObject({ creditsRequired: true, inferenceMode: "zdr" });
+  expect(offered.slice(1).every((row) => row.inferenceMode === "free_zdr")).toBe(true);
   expect(includedIsDefault(includedOffer(current), undefined)).toBe(false);
   const entries = [{ id: "cmux", name: "cmux", endpoint: true as const, models: [{ id: "stale" }] }];
   const local = withLocalCmuxEntry(entries, "Free", offered, note);
   expect(local[0]!.models.map((row) => row.id)).toEqual(offered.map((row) => row.model));
   expect(includedAsk(current, false, "cmux", offered[0]!.model)?.model).toBe(offered[0]!.name);
   expect(withLocalCmuxEntry(entries, "Free", [])).toEqual([]);
+});
+
+test("a dual offer stays the free default while exposing prepaid ZDR metadata", () => {
+  const dual = tiers("retained", {
+    offer: [
+      {
+        id: "included:particle-ai/particle-1",
+        agent: "claude",
+        model: "particle-ai/particle-1",
+        name: "Particle-1",
+        provider: "Particle",
+        tier: "retained",
+        rank: 0,
+        preselect: "no_login",
+        inference_mode: "free",
+        prepaid_zdr: true,
+      },
+    ],
+  });
+  const offers = includedOffers(dual);
+  expect(offers).toHaveLength(1);
+  expect(offers[0]).toMatchObject({ inferenceMode: "free", prepaidZdr: true, preselect: true });
+  expect(includedOffer(dual)).toMatchObject({ inferenceMode: "free" });
+  expect(includedPick(offers, "particle", "particle-ai/particle-1").offer).toMatchObject({
+    inferenceMode: "free",
+    prepaidZdr: true,
+  });
+});
+
+test("a prepaid-only row is never inferred or chosen by an unqualified provider pick", () => {
+  const status = tiers("zdr", {
+    offer: [
+      {
+        id: "included:particle-ai/particle-1",
+        agent: "claude",
+        model: "particle-ai/particle-1",
+        name: "Particle-1",
+        provider: "Particle",
+        tier: "zdr",
+        rank: 0,
+        credits_required: true,
+        inference_mode: "zdr",
+      },
+    ],
+  });
+  const offers = includedOffers(status);
+  expect(includedOffer(status)).toBeUndefined();
+  expect(includedPick(offers, "particle")).toEqual({ harness: "particle" });
+  const store = new CloudInferenceStore();
+  store.hear(answer(status));
+  expect(store.modeFor("cloud", "claude/particle-ai/particle-1")).toBeUndefined();
+  store.pin(offers[0]!, "cloud");
+  expect(store.modeFor("cloud", "claude/particle-ai/particle-1")).toBe("zdr");
 });
 
 test("the selected local and Cloud route stays pinned across status changes, including paid ZDR", () => {
@@ -781,6 +835,9 @@ test("the selected local and Cloud route stays pinned across status changes, inc
   store.hear(answer({ ...fresh, offer: fresh.offer!.map((row) => ({ ...row, inference_mode: "free" })) }));
   expect(store.modeFor("local", bare)).toBe("free_zdr");
   expect(store.modeFor("local", undefined)).toBe("free_zdr");
+  store.pin({ ...selected, inferenceMode: "zdr", creditsRequired: true }, "local");
+  expect(store.modeFor("local", undefined)).toBeUndefined();
+  expect(store.modeFor("local", bare)).toBe("zdr");
   expect(store.modeFor("cloud", routed)).toBe("zdr");
   expect(store.modeFor("cloud", "claude/opus")).toBeUndefined();
   expect(store.modeFor("local", "other")).toBeUndefined();

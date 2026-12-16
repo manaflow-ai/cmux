@@ -130,6 +130,7 @@ const gemini: QuickFamily = {
 
 type Calls = {
   picks: QuickModel[];
+  paidPicks: string[];
   efforts: string[];
   fast: boolean[];
   added: NewChatAccount[];
@@ -277,14 +278,16 @@ function Harness({
                 .map((row) => (named ? { ...row, effort: named } : row)),
             );
           },
-          pick(row) {
+          pick(row, useCredits) {
+            if (useCredits) calls.paidPicks.push(row.id);
             calls.picks.push(row);
           },
         },
         families: {
           list,
           current: own,
-          onPick(row) {
+          onPick(row, useCredits) {
+            if (useCredits) calls.paidPicks.push(row.id);
             calls.picks.push(row);
             if (session.landsPicks) setLanded(row);
           },
@@ -346,6 +349,7 @@ async function openMenu(
   QuickModelColumns ??= (await import("./QuickModelColumns")).QuickModelColumns;
   const calls: Calls = {
     picks: [],
+    paidPicks: [],
     efforts: [],
     fast: [],
     added: [],
@@ -2099,6 +2103,26 @@ test("a row with a note is marked for the one-line layout and its note names its
   // A plain row is untouched.
   await click(tab("Claude"));
   expect(row("Haiku").hasAttribute("data-tagged")).toBe(false);
+});
+
+test("only the credits button can select prepaid ZDR, including on the current model", async () => {
+  const shared = model("particle", "Particle-1", { inferenceMode: "free", prepaidZdr: true, tag: "Free · Non-ZDR" });
+  const paid = model("particle", "Paid", { inferenceMode: "zdr", creditsRequired: true });
+  const calls = await openMenu([{ ...particle, models: [shared, paid] }, claude], "medium", undefined, {
+    family: "particle",
+    current: shared.id,
+  });
+  await click(row("Paid"));
+  expect(calls.picks).toHaveLength(0);
+  await click(row("Particle-1"));
+  expect(calls.picks).toMatchObject([{ id: shared.id, inferenceMode: "free" }]);
+  expect(calls.paidPicks).toEqual([]);
+  const button = row("Particle-1").querySelector<HTMLButtonElement>(".acpmux-cols-credits")!;
+  expect(button.textContent).toContain("Use credits · ZDR");
+  await click(button);
+  expect(calls.paidPicks).toEqual([shared.id]);
+  expect(calls.picks).toHaveLength(2);
+  expect(calls.open).toBe(false);
 });
 
 test("an entry the plan includes names that in its profile footer, never CLI login", async () => {

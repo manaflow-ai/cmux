@@ -56,6 +56,9 @@ export function composerPickerEntries(
             return {
               id,
               ...(entry.endpoint ? { endpoint: true as const } : {}),
+              ...(entry.requiresInferenceMode !== undefined
+                ? { requiresInferenceMode: entry.requiresInferenceMode }
+                : {}),
               ...(kind ? { kind } : {}),
               name: entry.name,
               models: !listed && LISTS_ONCE_HARNESSES_LISTED.has(entry.id) ? [] : entry.models,

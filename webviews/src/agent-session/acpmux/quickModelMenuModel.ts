@@ -19,6 +19,8 @@ export type QuickMenu = {
   models: readonly Omit<QuickModel, "family">[];
   current?: string;
   onModel(id: string): void;
+  /** Hosted rows need their route even when there's no harness rail. Only the credits action sets the second argument. */
+  onInferencePick?(model: QuickModel, useCredits?: true): void;
   onModelEffort?(id: string, effort: string): void;
   /** Opt in to inline model/effort segments; omitted or false keeps the Effort submenu. */
   inlineEffort?: boolean;
@@ -83,7 +85,7 @@ export type QuickMenu = {
     find(query: string): QuickModel[];
     /// Lands `model`; true when the pick instead sets its harness up (installs it or signs it in), whose
     /// progress the columns menu shows, so it stays open (QuickModelColumns.tsx).
-    pick(model: QuickModel): boolean | void;
+    pick(model: QuickModel, useCredits?: true): boolean | void;
   };
   /// When the search field shows (gallery versions): `always` (the default), `typed` (only once
   /// a key is typed), or `long` (when the list holds more than LONG_LIST models, or once typed).
@@ -136,6 +138,9 @@ export type QuickModel = {
   id: string;
   name: string;
   family: string;
+  inferenceMode?: "free" | "free_zdr" | "zdr";
+  creditsRequired?: boolean;
+  prepaidZdr?: boolean;
   disabled?: boolean;
   /// A searched row's harness name: the heading its matches sit under (or, with no rail, its detail).
   harness?: string;
@@ -436,7 +441,7 @@ export type QuickFamilies = {
   /// The chat's harness: its tab opens first, and only it shows Effort and Account.
   current?: string;
   /// Lands `model`; true when the pick instead sets its harness up, as `search.pick`.
-  onPick(model: QuickModel): boolean | void;
+  onPick(model: QuickModel, useCredits?: true): boolean | void;
   /// Add harness…, the last item in the harness strip.
   onAddHarness?(): void;
   /// False when the harness refused the launch (signed out, needs setup): the menu stays open.

@@ -23,6 +23,8 @@ export type SetupPick = {
   model: string;
   effort?: string;
   fast?: boolean;
+  /// Preserve the route chosen before installation. A model id alone cannot authorize credits.
+  inferenceMode?: "free" | "free_zdr" | "zdr";
 };
 
 /// Where the setup is: its CLI installing (`line`: the installer's last output line); acpmux
@@ -70,7 +72,13 @@ const LIST_SETTLE_LOOKS = 9;
 
 /// One harness's setup: what it shows, how it runs, and its run number (bumped by a new start, a
 /// cancel or a reset of that harness only: work of an older run stops at its next step).
-type Slot = { setup: HarnessSetup; deps: SetupDeps; login?: string; run: number; timer?: ReturnType<typeof setTimeout> };
+type Slot = {
+  setup: HarnessSetup;
+  deps: SetupDeps;
+  login?: string;
+  run: number;
+  timer?: ReturnType<typeof setTimeout>;
+};
 
 /// Every harness being set up, keyed by harness id; `chatPick` names the one whose setup carries the
 /// chat's own model pick (the chip shows it, and the chat starts on its model once it is ready).

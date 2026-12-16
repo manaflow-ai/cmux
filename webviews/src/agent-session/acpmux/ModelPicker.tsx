@@ -115,6 +115,10 @@ type ModelChoice = {
   included?: string;
   /** That note in full, its tooltip. */
   includedTitle?: string;
+  /** The selected data and billing route. A prepaid ZDR action sets this to `zdr` explicitly. */
+  inferenceMode?: "free" | "free_zdr" | "zdr";
+  creditsRequired?: boolean;
+  prepaidZdr?: boolean;
   /** Compact menu's one row for a model several providers serve: each provider's row. */
   offers?: (ModelChoice & { provider: string })[];
   /** The provider the row lands ("OpenRouter"), for a harness routing to several. */
@@ -225,6 +229,9 @@ function sectionsFor(
         ...(model.release ? { release: model.release } : {}),
         ...(model.included ? { included: model.included } : {}),
         ...(model.includedTitle ? { includedTitle: model.includedTitle } : {}),
+        ...(model.inferenceMode ? { inferenceMode: model.inferenceMode } : {}),
+        ...(model.creditsRequired ? { creditsRequired: true } : {}),
+        ...(model.prepaidZdr ? { prepaidZdr: true } : {}),
       },
     ];
   });
@@ -296,8 +303,11 @@ function quickRow(family: string, model: ModelChoice): QuickModel {
     ...(model.unavailable || model.defaultChoice ? { disabled: true } : {}),
     ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
     ...(model.fast ? { canFast: true } : {}),
-    ...(model.tag ? { tag: model.tag } : {}),
-    ...(model.tagTitle ? { tagTitle: model.tagTitle } : {}),
+    ...(model.tag || model.included ? { tag: model.tag ?? model.included } : {}),
+    ...(model.tagTitle || model.includedTitle ? { tagTitle: model.tagTitle ?? model.includedTitle } : {}),
+    ...(model.inferenceMode ? { inferenceMode: model.inferenceMode } : {}),
+    ...(model.creditsRequired ? { creditsRequired: true } : {}),
+    ...(model.prepaidZdr ? { prepaidZdr: true } : {}),
     ...(model.provider ? { provider: model.provider } : {}),
     ...(model.offers
       ? {
@@ -500,6 +510,8 @@ type ModelRowProps = {
   combo?: string;
   /** The plan's included model: what it costs and its data tier, beside the name. */
   note?: string;
+  /** Explicit action for a dual-route model. It must never be the row's default pick. */
+  paidAction?: { label: string; run(): void };
   unavailable?: string;
   /** Why the row is disabled, its tooltip. */
   reason?: string;
@@ -531,6 +543,7 @@ const ModelRow = memo(function ModelRow({
   mark,
   combo,
   note,
+  paidAction,
   unavailable,
   reason,
   update,
@@ -553,7 +566,7 @@ const ModelRow = memo(function ModelRow({
         aria-checked={checked}
         aria-posinset={index + 1}
         aria-setsize={setsize}
-        className={`acpmux-mp-row ${modelRow} ${rowFill(active)} ${checked ? "pr-14" : "pr-8"}${active ? " acpmux-mp-active" : ""}`}
+        className={`acpmux-mp-row ${modelRow} ${rowFill(active)} ${paidAction ? "min-w-0 flex-1" : checked ? "pr-14" : "pr-8"}${active ? " acpmux-mp-active" : ""}`}
         onPointerEnter={() => onHover(index)}
         title={reason}
         disabled={disabled}
@@ -572,6 +585,25 @@ const ModelRow = memo(function ModelRow({
         {combo !== undefined && <span className="acpmux-mp-combo flex-none text-detail text-dim">{combo}</span>}
         {unavailable && !update && <span className="flex-none text-detail text-dim">{unavailable}</span>}
       </PickerOption>
+      {paidAction && (
+        <Button
+          bare
+          type="button"
+          className={`h-6 max-w-[50%] flex-none truncate rounded-control border-0 bg-transparent px-1.5 text-detail text-muted hover:bg-hover hover:text-fg ${checked ? "mr-14" : "mr-8"}`}
+          disabled={disabled}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+          }}
+          title={paidAction.label}
+          aria-label={paidAction.label}
+          onClick={(event) => {
+            event.stopPropagation();
+            paidAction.run();
+          }}
+        >
+          {paidAction.label}
+        </Button>
+      )}
       {update}
       <span className="pointer-events-none absolute right-1.5 flex items-center">
         <Button
@@ -905,7 +937,13 @@ export function ModelPicker(given: ModelPickerProps) {
   );
   /// A pick of `model` on a harness needing setup goes to the composer, which installs, signs in
   /// and starts the chat on it. False when the harness is set up.
-  const setUpPick = (owner: HarnessChoice, model: string, effort?: string, fast?: boolean) => {
+  const setUpPick = (
+    owner: HarnessChoice,
+    model: string,
+    effort?: string,
+    fast?: boolean,
+    inferenceMode?: ModelChoice["inferenceMode"],
+  ) => {
     if (pickerState(owner) !== undefined || !needsSetup(owner) || !onSetUpPick) return false;
     const login = loginFor(owner);
     onSetUpPick({
@@ -914,6 +952,7 @@ export function ModelPicker(given: ModelPickerProps) {
       model,
       ...(effort ? { effort } : {}),
       ...(fast ? { fast: true } : {}),
+      ...(inferenceMode ? { inferenceMode } : {}),
       notInstalled: owner.notInstalled === true,
       ...(login ? { login } : {}),
     });
@@ -1507,14 +1546,22 @@ export function ModelPicker(given: ModelPickerProps) {
   /// The chat's level as `model` takes it: the same level, else the nearest listed, else the
   /// model's default; none if the model's levels are unknown.
   const carriedEffort = (model: ModelChoice) => carriedEffortForModel(props.effort, model);
-  const selectModel = (model: ModelChoice) => {
+  const selectModel = (model: ModelChoice, forcedInferenceMode?: "free" | "free_zdr" | "zdr") => {
     const owner = owners.get(model);
-    if (model.unavailable || model.defaultChoice || !owner?.pickable || cloudDisconnected(owner) || blockedProbe(owner))
+    if (
+      model.unavailable ||
+      model.defaultChoice ||
+      (model.creditsRequired && forcedInferenceMode !== "zdr") ||
+      !owner?.pickable ||
+      cloudDisconnected(owner) ||
+      blockedProbe(owner)
+    )
       return;
     // A typed effort/fast mode, or a model of another harness, lands as one combo. A plain pick of another
     // model keeps the chat's nearest level and its Fast where supported (#48444: model, reasoning and Fast
     // are independent; Codex resets its level on a switch).
     const carries = !searching && !(model.id === props.model && owner.ids.includes(harness ?? ""));
+    const inferenceMode = forcedInferenceMode ?? model.inferenceMode;
     const effort = searching
       ? landedEffort(model, parsed, harnessModes(owner).includes(parsed.mode ?? ""))
       : carries
@@ -1526,13 +1573,13 @@ export function ModelPicker(given: ModelPickerProps) {
         ? true
         : undefined;
     if (needsSetup(owner)) {
-      if (setUpPick(owner, model.id, effort, fast)) close();
+      if (setUpPick(owner, model.id, effort, fast, inferenceMode)) close();
       return;
     }
     toPrompt.current = true;
     const harnessId = owner.acpmuxHarness ?? owner.id;
     if (onCombo && (effort || fast || !owner.ids.includes(harness ?? ""))) {
-      onCombo({ harness: harnessId, model: model.id, effort, fast });
+      onCombo({ harness: harnessId, model: model.id, effort, fast, ...(inferenceMode ? { inferenceMode } : {}) });
       close();
       return;
     }
@@ -1543,7 +1590,7 @@ export function ModelPicker(given: ModelPickerProps) {
       close();
       return;
     }
-    onLand(model.id);
+    onLand(model.id, undefined, inferenceMode);
     close();
   };
   /// The compact menu's search: the full picker's search over the menu's harnesses. Rows name their
@@ -1910,19 +1957,27 @@ export function ModelPicker(given: ModelPickerProps) {
   /// A compact-menu pick: this harness's model lands in place; another harness's starts a chat there.
   /// A searched row with effort or fast mode lands as one combo. Returns true when the pick sets its
   /// harness up first (install, sign-in), which the menu shows.
-  const pickQuick = (model: QuickModel): boolean => {
+  const pickQuick = (model: QuickModel, useCredits?: true): boolean => {
     const owner = harnesses.find((entry) => entry.id === model.family);
     if (!owner || model.disabled || !owner.pickable) return false;
+    if (useCredits ? !(model.prepaidZdr || model.creditsRequired) : model.creditsRequired) return false;
+    const inferenceMode = useCredits ? "zdr" : model.inferenceMode;
     const here = owner.ids.includes(harness ?? "");
     if (blockedProbe(owner)) return false;
-    if (needsSetup(owner)) return setUpPick(owner, model.id, model.effort, model.fast);
+    if (needsSetup(owner)) return setUpPick(owner, model.id, model.effort, model.fast, inferenceMode);
     const harnessId = owner.acpmuxHarness ?? owner.id;
     if (onCombo && (model.effort || model.fast || !here)) {
-      onCombo({ harness: harnessId, model: model.id, effort: model.effort, fast: model.fast });
+      onCombo({
+        harness: harnessId,
+        model: model.id,
+        effort: model.effort,
+        fast: model.fast,
+        ...(inferenceMode ? { inferenceMode } : {}),
+      });
       return false;
     }
     if (here) {
-      onLand(model.id);
+      onLand(model.id, undefined, inferenceMode);
       return false;
     }
     // A started chat that can fork holds the harness for its next message; it never switches.
@@ -1955,9 +2010,9 @@ export function ModelPicker(given: ModelPickerProps) {
     }),
   );
   /// A compact-menu pick from the rail or search: the prompt takes the keyboard once it closes.
-  const pickQuickToPrompt = (model: QuickModel) => {
+  const pickQuickToPrompt = (model: QuickModel, useCredits?: true) => {
     quickPicked.current = true;
-    return pickQuick(model);
+    return pickQuick(model, useCredits);
   };
   /// An Account pick: the harness's other profile starts a chat there, or in a started chat is held
   /// as the next message's fork target. `id` is an acpmux profile; one a tab folded
@@ -2484,6 +2539,9 @@ export function ModelPicker(given: ModelPickerProps) {
                 onModel: (id) => {
                   quickPicked.current = true;
                   onLand(id);
+                },
+                onInferencePick: (model, useCredits) => {
+                  if (chipEntry) pickQuickToPrompt({ ...model, family: chipEntry.id }, useCredits);
                 },
                 inlineEffort: onCombo !== undefined,
                 onModelEffort: (id, effort) => {
@@ -3038,6 +3096,14 @@ export function ModelPicker(given: ModelPickerProps) {
                               : undefined
                           }
                           {...(model.included ? { note: model.included } : {})}
+                          {...(model.prepaidZdr || model.creditsRequired
+                            ? {
+                                paidAction: {
+                                  label: `${t("cloudLimit.useCredits")} · ${t("cloudIncluded.settings.billingTagZdr")}`,
+                                  run: () => selectModel(model, "zdr"),
+                                },
+                              }
+                            : {})}
                           unavailable={model.unavailable ? unavailableText : undefined}
                           reason={model.unavailable}
                           update={

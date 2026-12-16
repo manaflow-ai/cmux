@@ -1303,7 +1303,7 @@ function Columns({
   const fastNamed = (row: QuickModel, on: boolean) =>
     on ? true : (runs(row) ? !!fast : !!row.canFast) ? false : undefined;
   const land = (row: QuickModel, next: Shown, byHand = false) => {
-    if (row.disabled) return;
+    if (row.disabled || row.creditsRequired) return;
     const target = next.model;
     // A pick lands a level inline (`inlineEffort`); a settings click on the running model, through the session
     // (or via `onModelEffort` when the session has not reported its live effort option yet).
@@ -1341,7 +1341,7 @@ function Columns({
       } else hold(target, { ...(lands ? { effort: lands } : {}), fast: fastNamed(row, next.fast) });
       return;
     }
-    if (same && (runs(target) || (next.picked && keyOf(next.picked) === keyOf(target)))) return;
+    if (same && !row.prepaidZdr && (runs(target) || (next.picked && keyOf(next.picked) === keyOf(target)))) return;
     if (next.fast && fastOffFor === keyOf(row)) setFastOffFor(undefined);
     hold(target, { ...(lands ? { effort: lands } : {}), fast: fastNamed(row, next.fast) });
     // Fast switched off on this row before its pick: the chat's own Fast goes off too (a pick never turns it off).
@@ -2294,6 +2294,7 @@ function Columns({
         // A row with a note beside its name (the plan's included models): the name keeps one line and the note
         // takes what is left, cut with an ellipsis (quickModelColumns.css).
         data-tagged={model.tag ? "" : undefined}
+        data-credit-choice={model.prepaidZdr || model.creditsRequired ? "" : undefined}
         data-hl={index === hl ? "" : undefined}
         // The provider the row lands, for assistive tech: the tooltip names the model alone (Lucas 2026-11-11).
         aria-description={model.hint ?? model.provider}
@@ -2323,6 +2324,27 @@ function Columns({
           <span className="acpmux-cols-tag" title={model.tagTitle ?? model.tag} data-tooltip-instant="">
             {model.tag}
           </span>
+        )}
+        {(model.prepaidZdr || model.creditsRequired) && (
+          <button
+            type="button"
+            className="acpmux-cols-credits"
+            disabled={model.disabled}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+              // A one-shot action, even on the running model. Never keep payment intent in pending
+              // row state, where a later arrow, effort change or search could replay it.
+              const next = shownFor(model);
+              const picked = { ...model, effort: next.effort, fast: fastNamed(model, next.fast) };
+              const setup = query && menu.search ? menu.search.pick(picked, true) : families.onPick(picked, true);
+              if (!setup) close();
+            }}
+          >
+            {t("cloudLimit.useCredits")} · {t("cloudIncluded.settings.billingTagZdr")}
+          </button>
         )}
         {stars && (
           <button

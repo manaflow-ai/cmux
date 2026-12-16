@@ -273,9 +273,17 @@ function GalleryCloudIncluded({ shared = false }: { shared?: boolean }) {
       quota: [],
       retained_multiplier: 3,
     };
-    cloudInference.hear({
-      "cmux.cloud": { inference: shared ? { ...includedStatus, tier: "retained", retention } : includedStatus },
-    });
+    const status = shared
+      ? {
+          ...includedStatus,
+          tier: "retained" as const,
+          offer: includedStatus.offer.map((offer, index) =>
+            index === 0 ? { ...offer, inference_mode: "free" as const, prepaid_zdr: true as const } : offer,
+          ),
+          retention,
+        }
+      : includedStatus;
+    cloudInference.hear({ "cmux.cloud": { inference: status } });
     setHeard(true);
   }, []);
   const snapshot: AcpmuxSnapshot = {
@@ -762,8 +770,8 @@ const openIncluded: Play = async (ctx) => {
   const rows = () =>
     [...ctx.document.querySelectorAll<HTMLElement>(".acpmux-cols-row")].map((row) => row.textContent?.trim() ?? "");
   await ctx.waitFor(() => tabs().length > 0 && rows().length > 0);
-  if (tabs()[0]?.getAttribute("title") !== "Particle" || tabs()[0]?.getAttribute("aria-selected") !== "true")
-    throw new Error(`the rail leads with ${tabs()[0]?.getAttribute("title")}, not Particle selected`);
+  if (tabs()[0]?.getAttribute("title") !== "cmux" || tabs()[0]?.getAttribute("aria-selected") !== "true")
+    throw new Error(`expected the cmux tab to be selected first, got ${tabs()[0]?.getAttribute("title")}`);
   const expected = ["Particle-1", "DeepSeek V4.1 Flash", "Kimi K3.1 Pro", "GLM 5.3 Flash"];
   if (rows().length !== expected.length || expected.some((name, index) => !rows()[index]!.startsWith(name)))
     throw new Error(`Particle lists ${rows().join(" | ")}`);
@@ -784,6 +792,9 @@ const openIncludedShared: Play = async (ctx) => {
   await ctx.waitFor(() => rows().length > 0);
   if (rows().length !== 4 || rows().some((row) => !row.includes("Included · Non-ZDR (3x)")))
     throw new Error(`shared-data rows read ${rows().join(" | ")}`);
+  const actions = [...ctx.document.querySelectorAll<HTMLButtonElement>(".acpmux-cols-row .acpmux-cols-credits")];
+  if (actions.length !== 1 || !rows()[0]?.includes("Use credits · ZDR") || actions[0]!.disabled)
+    throw new Error("only the dual Particle row should expose the prepaid ZDR action");
 };
 
 const openMode: Play = async (ctx) => {

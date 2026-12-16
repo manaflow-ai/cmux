@@ -159,7 +159,6 @@ describe("picker in-place install routes harness.health through callNative / cmu
               {
                 connected: true,
                 catalog: [
-                  ...(cmux ? [{ id: "cloud-v2", name: "Cloud", models: [] }] : []),
                   {
                     id: installed,
                     name: cmux ? "Codex" : "Claude Code",
