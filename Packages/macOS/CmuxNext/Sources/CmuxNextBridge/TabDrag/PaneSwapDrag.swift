@@ -16,6 +16,12 @@ public final class PaneSwapDrag: NSObject, NSGestureRecognizerDelegate {
     private let move: (DropTarget) -> Void
     /// A tab of the pane keys the tab drag's hit test, which empties the pane (`removing:`); with none a drop finds nothing.
     private let dragKey: () -> String?
+    /// A visible empty Dock owns its entire page, even when the move is refused (nil commit).
+    public typealias DockHit = (page: DockEmptyView, commit: (@MainActor () -> Void)?)
+    private let emptyDock: (CGPoint) -> DockHit?
+    private weak var preview: DockEmptyView? {
+        didSet { if oldValue !== preview { oldValue?.showDropTarget(false) } }
+    }
     /// Where the press began (window coordinates), for the lift's offset.
     private var start: NSPoint = .zero
     /// The last mouse-down starts a pane drag (decided at the press, not where the pan begins).
@@ -24,7 +30,9 @@ public final class PaneSwapDrag: NSObject, NSGestureRecognizerDelegate {
 
     public init(strip: TabStripView, pane: LayoutPaneID, layout: @escaping () -> LayoutRootView?,
          dragKey: @escaping () -> String?, move: @escaping (DropTarget) -> Void = { _ in },
+         emptyDock: @escaping (CGPoint) -> DockHit? = { _ in nil },
          swap: @escaping (LayoutPaneID, LayoutPaneID) -> Void) {
+        self.emptyDock = emptyDock
         self.dragKey = dragKey
         self.move = move
         self.strip = strip
@@ -83,8 +91,10 @@ public final class PaneSwapDrag: NSObject, NSGestureRecognizerDelegate {
     }
 
     @objc private func pan(_ recognizer: NSPanGestureRecognizer) {
-        guard let layout = layout() else { return }
+        guard let layout = layout() else { return end(nil) }
         let point = layout.convert(recognizer.location(in: layout), to: nil)
+        // Check before clamping to the source layout. Recheck on release in case the Dock changed.
+        let dock = armed ? layout.window.flatMap { emptyDock($0.convertPoint(toScreen: point)) } : nil
         switch recognizer.state {
         case .began, .changed:
             guard armed else { return }
@@ -94,10 +104,20 @@ public final class PaneSwapDrag: NSObject, NSGestureRecognizerDelegate {
             }
             // The pane follows the pointer at full size, live; the target's preview is a tab drag's.
             layout.liftPane(pane, from: start, to: point)
-            if hit(layout, at: point) == nil { layout.hideTabDragHighlight() }
+            preview = dock?.commit == nil ? nil : dock?.page
+            if dock != nil {
+                layout.cancelTabDrag()
+                preview?.showDropTarget(true)
+            } else if hit(layout, at: point) == nil { layout.hideTabDragHighlight() }
         case .ended:
             // Escape disarmed it: the release moves nothing.
-            let moves = armed
+            if let dock {
+                end(layout)
+                dock.commit?()
+                return
+            }
+            // A Dock that filled or closed under a resting pointer must not drop on the source edge.
+            let moves = armed && (preview == nil || layout.bounds.contains(layout.convert(point, from: nil)))
             let target = moves ? hit(layout, at: point, dwell: 0) : nil
             end(layout)
             switch target {
@@ -115,18 +135,19 @@ public final class PaneSwapDrag: NSObject, NSGestureRecognizerDelegate {
     private func watchEscape(_ recognizer: NSPanGestureRecognizer) {
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak recognizer] event in
             guard event.keyCode == 53, let self, let recognizer else { return event }
-            if let layout = layout() { end(layout) }
+            end(layout())
             recognizer.isEnabled = false
             recognizer.isEnabled = true
             return nil
         }
     }
 
-    private func end(_ layout: LayoutRootView) {
+    private func end(_ layout: LayoutRootView?) {
+        preview = nil
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         escapeMonitor = nil
         armed = false
-        layout.dropPaneLift()
-        layout.cancelTabDrag()
+        layout?.dropPaneLift()
+        layout?.cancelTabDrag()
     }
 }

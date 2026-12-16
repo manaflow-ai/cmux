@@ -259,7 +259,7 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
         setRunning(null);
       },
       onSubmitCode: (code) => {
-        if (!running || running.view.state !== "waiting") return;
+        if (!running || running.view.state !== "waiting" || running.view.busy) return;
         setRunning({ ...running, view: { ...running.view, busy: true } });
         void finish(running, code);
       },

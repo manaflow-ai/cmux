@@ -862,7 +862,7 @@ struct QuickSlideLayer: View {
 
     @ViewBuilder private func glyph(_ i: Int, size: CGFloat) -> some View {
         if entries.indices.contains(i), case .tab(let tab) = entries[i] {
-            Image(systemName: tab.systemImage).font(.system(size: size, weight: .semibold))
+            Image(tabsSymbol: tab.systemImage).font(.system(size: size, weight: .semibold))
         } else {
             Image(systemName: "plus").font(.system(size: size + 1, weight: .bold))
         }
@@ -1062,7 +1062,7 @@ private nonisolated struct DockRow: View, Animatable {
                 guard size >= 12 else { continue }
                 let key = glyphs[i]
                 if resolved[key] == nil {
-                    resolved[key] = context.resolve(Image(systemName: key).renderingMode(.template))
+                    resolved[key] = context.resolve(Image(tabsSymbol: key).renderingMode(.template))
                 }
                 guard var image = resolved[key] else { continue }
                 image.shading = .color(hovered ? .white : colors.label)
@@ -1095,7 +1095,7 @@ private struct DockPreviewLabel: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: symbol).font(.footnote.weight(.semibold))
+            Image(tabsSymbol: symbol).font(.footnote.weight(.semibold))
             Text(title).font(.footnote.weight(.semibold)).lineLimit(1)
             Text("\(entry + 1) of \(count)").font(.caption2.weight(.medium).monospacedDigit()).opacity(0.7).fixedSize()
         }

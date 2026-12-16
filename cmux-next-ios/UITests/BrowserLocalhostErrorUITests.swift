@@ -80,8 +80,8 @@ final class BrowserLocalhostErrorUITests: XCTestCase {
                 XCTAssertTrue(row(app, "Copy Link").waitForExistence(timeout: 5), "the menu is open\n\(app.debugDescription)")
                 pause(1)
                 attach(app, "menu-\(kind)-\(look)")
-                let open = row(app, "Open on iPhone")
-                XCTAssertEqual(open.exists, offered, "Open on iPhone for \(kind)")
+                let open = row(app, "Open on \(app.expectedDeviceName)")
+                XCTAssertEqual(open.exists, offered, "Open on \(app.expectedDeviceName) for \(kind)")
                 if open.exists, !offered {
                     // What a refusal looked like: a toast after the tap.
                     open.tap()

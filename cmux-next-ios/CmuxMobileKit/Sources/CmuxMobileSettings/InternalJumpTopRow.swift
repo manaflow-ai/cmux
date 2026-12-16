@@ -14,7 +14,7 @@ struct InternalJumpTopRow: View {
                 Text(verbatim: option.title).tag(option.value)
             }
         } label: {
-            SettingsLabel(verbatim: "Chat Jump to Top", symbol: "arrow.up.to.line")
+            SettingsLabel(verbatim: "Chat Jump to Top")
         }
         .pickerStyle(.menu)
         .accessibilityIdentifier("settings.internal.chatJumpTop")

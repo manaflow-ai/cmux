@@ -14,11 +14,15 @@ extension PaneToolbarView {
             return true
         }
         guard let open = onNativeToolPopup, button.window != nil,
-              open(item.id, button.convert(button.bounds, to: nil)) else { return false }
+              open(item.id, button.convert(button.bounds, to: nil), item.id == "chat-menu" ? foldedNativeToolIDs : []) else { return false }
         endPagePopup()
         pagePopup = (item.id, reveal.hold())
         applyTint()
         return true
+    }
+
+    func prunePagePopup(for items: [PaneTabRowTool]) {
+        if let open = pagePopup?.id, !items.contains(where: { $0.id == open }) { endPagePopup() }
     }
 
     func endPagePopup() {

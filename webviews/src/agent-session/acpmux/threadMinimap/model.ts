@@ -162,7 +162,7 @@ export const EDGE_MARGIN = 8;
 /// A jump lands the prompt row's top (sent images, else bubble) this far below the viewport top.
 export const LANDING_OFFSET = 35;
 /// The transcript thread's top padding (.acpmux-thread): row tops start this far down.
-export const THREAD_PADDING_TOP = 16;
+export const THREAD_PADDING_TOP = 32;
 /// A bookmark jump's smooth scroll (Codex's Chromium curve, fitted) and a Previous/Next Turn step's.
 /// A rail click lands at once (ThreadMinimap.tsx `jump`).
 export const JUMP_CURVE = [0.35, 0.05, 0, 1] as const;
@@ -319,8 +319,10 @@ export function zipStep(
   motions: Map<number, ZipMotion>,
   hovered: number | undefined,
   now: number,
+  out?: Map<number, number>,
 ): Map<number, number> {
-  const values = new Map<number, number>();
+  const values = out ?? new Map<number, number>();
+  values.clear();
   for (const [index, motion] of motions) values.set(index, zipValue(motion, now));
   if (hovered !== undefined && motions.has(hovered)) {
     let others = 0;
@@ -333,8 +335,10 @@ export function zipStep(
   return values;
 }
 /// Whether every motion has reached its target by `now`.
-export const zipSettled = (motions: Map<number, ZipMotion>, now: number) =>
-  [...motions.values()].every((motion) => now - motion.start >= motion.ms);
+export function zipSettled(motions: Map<number, ZipMotion>, now: number): boolean {
+  for (const motion of motions.values()) if (now - motion.start < motion.ms) return false;
+  return true;
+}
 
 /// The transcript's soft edges (conversation.css `.acpmux-scroll[data-fade-*]`): its mask fades rows
 /// over this many px under the top once scrolled, and above the view's foot (the bottom stack's top)

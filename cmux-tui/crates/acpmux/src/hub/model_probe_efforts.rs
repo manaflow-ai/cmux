@@ -74,6 +74,12 @@ pub(super) fn no_provider_refusal(
         "muse" | "muse-code" => "Muse Code is not signed in. Run `muse login`.",
         _ => return None,
     };
+    (!session_new_has_models(session_new)).then(|| format!("Authentication required: {refusal}"))
+}
+
+/// Whether a probe's `session/new` answer reported at least one model in either `configOptions`
+/// (`id == "model"`) or `models.availableModels`.
+fn session_new_has_models(session_new: &Value) -> bool {
     let options = session_new.get("configOptions").and_then(Value::as_array);
     let has_model_option = options.is_some_and(|o| {
         o.iter().any(|o| {
@@ -86,7 +92,21 @@ pub(super) fn no_provider_refusal(
         .and_then(|m| m.get("availableModels"))
         .and_then(Value::as_array)
         .is_some_and(|m| !m.is_empty());
-    (!has_model_option && !has_models).then(|| format!("Authentication required: {refusal}"))
+    has_model_option || has_models
+}
+
+/// A signed-in Antigravity probe that returned zero models (e.g. `agy` answered before its
+/// keychain/network check completed) is a transient failure that should retry via `probe_retry`,
+/// never be treated as a completed empty probe stuck on "No models yet".
+pub(super) fn antigravity_empty_retryable(
+    family: &str,
+    session_new: &Value,
+    signed_in_on_file: Option<bool>,
+) -> Option<&'static str> {
+    (family == "antigravity"
+        && signed_in_on_file == Some(true)
+        && !session_new_has_models(session_new))
+    .then_some("Antigravity returned no models yet")
 }
 
 /// The probe's refusal for an agent of `family` whose `session/new` was refused with `message`,
@@ -174,11 +194,23 @@ pub(super) fn setup_owed_refusal(
         "muse" | "muse-code" => {
             "Authentication required: Muse Code is not signed in. Run `muse login`."
         }
+        "omp" => {
+            "Authentication required: oh-my-pi has no model provider signed in. Run `omp login`."
+        }
+        "kiro" => "Authentication required: Kiro is not signed in. Run `kiro-cli login`.",
+        "pi" => {
+            "Authentication required: Pi has no model provider signed in. Run `pi-acp --terminal-login`."
+        }
+        "grok" => "Authentication required: Grok is not signed in. Run `grok login --device-auth`.",
         "deepseek" => {
             "Authentication required: DeepSeek is not signed in. Run `dsh web` and sign in."
         }
         "hermes" => {
             "Authentication required: Hermes has no model provider set up. Run `hermes model`."
+        }
+        "gemini" => {
+            "Authentication required: Gemini CLI is not signed in. Run `gemini` and sign in with \
+             Google."
         }
         _ => return None,
     };
@@ -313,3 +345,7 @@ mod tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_signed_out_tests.rs"]
 mod signed_out_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "model_probe_picker_contract_tests.rs"]
+mod picker_contract_tests;
