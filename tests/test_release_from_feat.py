@@ -54,12 +54,16 @@ class ReleaseFromFeat(unittest.TestCase):
         self.assertNotIn("cut-rc", text.replace("(no rc/* branch is cut)", ""))
         self.assertIsNone(re.search(r'f"rc/', text))
 
-    def test_tui_publish_on_a_feat_push_builds_both_architectures(self) -> None:
+    def test_intel_tui_comes_from_the_prepare_dispatch_not_every_feat_push(self) -> None:
+        # A feat-cmux-next push stays arm64-only (Leo, 2026-11-12: "WHY DO WE KEEP ... BUILDING INTEL MACS ALL THE
+        # ... TIME"); a prepare that needs Intel dispatches cmux-tui-artifacts.yml rc_dry=intel on feat-cmux-next.
         text = (ROOT / ".github/workflows/cmux-tui-artifacts.yml").read_text(encoding="utf-8")
         line = next(l for l in text.splitlines() if l.strip().startswith("CMUX_TUI_DARWIN_X86_64:"))
-        self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", line)
-        self.assertIn("github.event_name != 'pull_request'", line)
-        self.assertIn('"$REF" == refs/heads/feat-cmux-next || "$REF" == refs/heads/rc/*', text)
+        self.assertNotIn("github.ref == 'refs/heads/feat-cmux-next'", line)
+        self.assertIn("inputs.rc_dry == 'intel'", line)
+        cli = (ROOT / "scripts/cmux_release.py").read_text(encoding="utf-8")
+        self.assertIn('"gh", "workflow", "run", "cmux-tui-artifacts.yml"', cli)
+        self.assertIn('"-f", "rc_dry=intel"', cli)
 
     def test_release_workflow_and_ghostty_stage_accept_feat_cmux_next(self) -> None:
         wf = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
