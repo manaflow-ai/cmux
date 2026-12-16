@@ -16,6 +16,16 @@ source as the app's bin/ acpmux daemon); the Cloud side is the commit's cmux-tui
 /opt/cmux/current links it on a Cloud machine), from cmux-tui/<sha>/ or, for the channel's commit, the exact URL and
 sha256 the signed channel names. Every download is checked against its manifest's sha256.
 
+Terminal-host cells (`--kinds acpmux,terminal`, which mac-cloud-pair-skew.sh passes; the default stays
+acpmux so older callers and their tests see the cells they expect) pair the other client a Mac has of
+a Cloud machine: its cmux-tui reaching the Cloud machine's cmux-tui, whose terminals each run in their own terminal
+host. The Cloud side is the commit's cmux-tui started with the argv a baked Cloud machine starts it with
+(`server start --session cloud --remote-ws ADDR --remote-ws-insecure-bind --remote-ws-trusted-carrier`), on loopback.
+The Mac side is the commit's cmux-tui running `remote connect ws://ADDR/v1/link --carrier --headless --local-socket S`.
+The cell passes only when `identify` through S answers within the link budget and a terminal created through S on the
+Cloud machine prints a marker that `read-screen` reads back. Its lines read "<verdict> <direction>: terminal Mac ...",
+so the point script's "red forward:" / "red reverse:" hold covers them unchanged.
+
 A cell that cannot run (its commit unresolved, a binary not published or not matching, the runner broke on it) is
 "unjudged" and names the build: never a pass (RFD 0247 goal 6), and kept apart from "red", a pair that ran and did not
 link. Only red holds the channel; unjudged warns until the shipped-build ledger rebuilds the builds it lacks.
@@ -40,6 +50,7 @@ import re
 import secrets
 import select
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -56,6 +67,8 @@ SERVER_NAME = f"cmux-tui-{TARGET}"  # the Cloud machine's cmux-tui (acpmux by ar
 SHA = re.compile(r"[0-9a-f]{40}")
 READY_S = 30.0
 LINK_S = 30.0
+SCREEN_S = 20.0  # a terminal created on the Cloud machine prints its marker, read back through the link
+KINDS = ("acpmux", "terminal")
 
 
 @dataclasses.dataclass
@@ -76,9 +89,15 @@ class Cell:
     remote_build: str | None = None
     reason: str | None = None
     unjudged: bool = False  # no result: the pair never ran, so it is neither a pass nor a link failure
+    kind: str = "acpmux"  # acpmux: the machine link; terminal: cmux-tui's remote link and a Cloud terminal
+    read_ms: int | None = None  # terminal: from the link up to the Cloud terminal's marker read back
 
     def line(self) -> str:
-        head = f"{self.direction}: Mac {self.client.label} -> Cloud {self.server.label}"
+        what = "terminal " if self.kind == "terminal" else ""
+        head = f"{self.direction}: {what}Mac {self.client.label} -> Cloud {self.server.label}"
+        if self.ok and self.kind == "terminal":
+            return f"pass {head} (linked in {self.link_ms} ms, terminal read back in {self.read_ms} ms, " \
+                   f"remote build {self.remote_build})"
         if self.ok:
             return f"pass {head} (connected in {self.link_ms} ms, remote build {self.remote_build})"
         return f"{'unjudged' if self.unjudged else 'red'} {head}: {self.reason}"
@@ -133,9 +152,14 @@ def manifest_sha(commit: str, name: str) -> tuple[str | None, str | None]:
 
 def as_acpmux(binary: str, work: str, label: str) -> str:
     """A path named `acpmux` that runs binary: cmux-tui serves acpmux when argv[0] is acpmux."""
+    return named(binary, work, label, "acpmux")
+
+
+def named(binary: str, work: str, label: str, name: str) -> str:
+    """A path called name that runs binary (the multi-call binary picks its role by argv[0])."""
     folder = os.path.join(work, "bin", re.sub(r"[^A-Za-z0-9]+", "-", label))
     os.makedirs(folder, exist_ok=True)
-    link = os.path.join(folder, "acpmux")
+    link = os.path.join(folder, name)
     if os.path.islink(link) or os.path.exists(link):
         os.remove(link)
     os.symlink(os.path.abspath(binary), link)
@@ -269,6 +293,8 @@ def run_cell(cell: Cell, work: str, index: int) -> Cell:
             cell.reason = f"the {role} build {side.label} has no result: {side.problem}"
             cell.unjudged = True
             return cell
+    if cell.kind == "terminal":
+        return run_terminal_cell(cell, work, index)
     token = secrets.token_hex(16)
     root = os.path.join(work, f"c{index}")
     if os.path.exists(root):
@@ -336,6 +362,203 @@ def run_cell(cell: Cell, work: str, index: int) -> Cell:
         server.stop()
 
 
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def tui_env(home: str) -> dict:
+    """An isolated cmux-tui environment: its own HOME, runtime, state and config, and nothing fetched."""
+    for sub in ("rt", "state", "config", "data", "cache", "tui"):
+        os.makedirs(os.path.join(home, sub), exist_ok=True)
+    os.chmod(os.path.join(home, "rt"), 0o700)
+    return {
+        "HOME": home, "PATH": "/usr/bin:/bin", "TMPDIR": home, "SHELL": "/bin/sh", "TERM": "xterm-256color",
+        "XDG_RUNTIME_DIR": os.path.join(home, "rt"), "XDG_STATE_HOME": os.path.join(home, "state"),
+        "XDG_CONFIG_HOME": os.path.join(home, "config"), "XDG_DATA_HOME": os.path.join(home, "data"),
+        "XDG_CACHE_HOME": os.path.join(home, "cache"), "CMUX_TUI_STATE_DIR": os.path.join(home, "tui"),
+        "ACPMUX_HOME": os.path.join(home, "acpmux"), "ACPMUX_CATALOG_FETCH": "0", "ACPMUX_LOGIN_ENV": "0",
+        "ACPMUX_REGISTRY_FETCH": "0", "ACPMUX_HEALTH_FETCH": "0", "ACPMUX_SPARE_HARNESS": "0",
+    }
+
+
+def tail_of(path: str) -> str:
+    try:
+        with open(path, errors="replace") as f:
+            lines = [line.strip() for line in f if line.strip()]
+    except OSError:
+        return ""
+    return " | ".join(lines[-3:])[-400:]
+
+
+class Link:
+    """One JSON-lines connection to a cmux-tui socket (transports.md: one request per line, `id` echoed)."""
+
+    def __init__(self, path: str, timeout: float):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(timeout)
+        self.sock.connect(path)
+        self.buffer = b""
+        self.next_id = 0
+
+    def ask(self, request: dict, timeout: float = 10.0) -> dict:
+        self.next_id += 1
+        request = {"id": self.next_id, **request}
+        self.sock.sendall((json.dumps(request) + "\n").encode())
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            while b"\n" in self.buffer:
+                line, self.buffer = self.buffer.split(b"\n", 1)
+                try:
+                    reply = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(reply, dict) and reply.get("id") == self.next_id:
+                    if not reply.get("ok"):
+                        raise RuntimeError(f"`{request['cmd']}`: {json.dumps(reply.get('error'))[:300]}")
+                    return reply.get("data") or {}
+            self.sock.settimeout(max(0.05, deadline - time.monotonic()))
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise RuntimeError(f"`{request['cmd']}`: the socket closed")
+            self.buffer += chunk
+        raise TimeoutError(f"`{request['cmd']}` had no answer in {timeout:.0f} s")
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+def run_terminal_cell(cell: Cell, work: str, index: int) -> Cell:
+    """The Mac's cmux-tui links to the Cloud machine's cmux-tui and opens a terminal there."""
+    root = os.path.join(work, f"t{index}")
+    if os.path.exists(root):
+        shutil.rmtree(root)
+    port = free_port()
+    server_home, client_home = os.path.join(root, "s"), os.path.join(root, "c")
+    server_env, client_env = tui_env(server_home), tui_env(client_home)
+    procs: list[tuple[subprocess.Popen, object]] = []
+
+    def start(args: list[str], env: dict, log: str) -> subprocess.Popen:
+        err = open(log, "w")
+        proc = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=err, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+        procs.append((proc, err))
+        return proc
+
+    server_log, client_log = os.path.join(server_home, "daemon.log"), os.path.join(client_home, "connect.log")
+    # The argv a baked Cloud machine's cmux-devbox-boot starts (docs/cloud-guest-upgrades.md), on loopback.
+    server = start([cell.server.binary, "server", "start", "--session", "cloud", "--remote-ws", f"127.0.0.1:{port}",
+                    "--remote-ws-insecure-bind", "--remote-ws-trusted-carrier"], server_env, server_log)
+    link: Link | None = None
+    try:
+        deadline = time.monotonic() + READY_S
+        while True:
+            if server.poll() is not None:
+                cell.reason = f"the Cloud build {cell.server.label}: its daemon exited {server.returncode} " \
+                              f"before it listened: {tail_of(server_log)}"
+                return cell
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    cell.reason = f"the Cloud build {cell.server.label}: its daemon did not listen in " \
+                                  f"{READY_S:.0f} s: {tail_of(server_log)}"
+                    return cell
+                time.sleep(0.1)
+        sock = os.path.join(client_home, "l.sock")
+        started = time.monotonic()
+        client = start([cell.client.binary, "remote", "connect", f"ws://127.0.0.1:{port}/v1/link", "--carrier",
+                        "--session", "cloud", "--headless", "--json", "--state-dir", os.path.join(client_home, "rs"),
+                        "--local-socket", sock, "--connect-timeout-seconds", str(int(LINK_S))],
+                       client_env, client_log)
+        identity, problem = None, None
+        while time.monotonic() - started < LINK_S:
+            if client.poll() is not None:
+                out = tail_of(client_log)
+                if re.search(r"unknown (option|argument|flag)|unexpected argument|unrecognized", out, re.I):
+                    # A shipped build that has no carrier client never dials a Cloud machine this way.
+                    cell.reason = f"the Mac build {cell.client.label} has no result: its `remote connect` " \
+                                  f"refused the carrier route: {out}"
+                    cell.unjudged = True
+                    return cell
+                cell.reason = f"`remote connect` exited {client.returncode} before the link was up: {out}; " \
+                              f"Cloud: {tail_of(server_log) or '-'}"
+                return cell
+            if os.path.exists(sock):
+                try:
+                    link = Link(sock, 5)
+                    identity = link.ask({"cmd": "identify"}, timeout=5)
+                    break
+                except (OSError, RuntimeError, TimeoutError) as error:
+                    problem = str(error)
+                    if link:
+                        link.close()
+                        link = None
+            time.sleep(0.25)
+        if identity is None or link is None:
+            cell.reason = f"the link was not up in {LINK_S:.0f} s (last: {problem or 'no local socket'}); " \
+                          f"Mac: {tail_of(client_log) or '-'}; Cloud: {tail_of(server_log) or '-'}"
+            return cell
+        cell.link_ms = int((time.monotonic() - started) * 1000)
+        cell.remote_build = identity.get("build_commit") or identity.get("version") or "?"
+        if identity.get("session") not in (None, "cloud"):
+            cell.reason = f"`identify` through the link answered session {identity.get('session')!r}, " \
+                          f"not the Cloud machine's"
+            return cell
+        marker = f"pair-{secrets.token_hex(6)}"
+        opened = time.monotonic()
+        workspace = link.ask({"cmd": "create-workspace", "name": marker})
+        key = workspace.get("key")
+        created = link.ask({"cmd": "create-terminal", "key": key, "name": marker, "cols": 80, "rows": 24,
+                            "argv": ["/bin/sh", "-c", f"printf '%s-%s\\n' {marker} up; exec sleep 120"]})
+        surface = created.get("surface")
+        if surface is None:
+            cell.reason = f"`create-terminal` on the Cloud machine named no surface: {json.dumps(created)[:300]}"
+            return cell
+        text = ""
+        while time.monotonic() - opened < SCREEN_S:
+            text = str(link.ask({"cmd": "read-screen", "surface": surface}).get("text") or "")
+            if f"{marker}-up" in text:
+                break
+            time.sleep(0.2)
+        else:
+            cell.reason = f"the Cloud terminal's marker was not read back in {SCREEN_S:.0f} s " \
+                          f"(screen: {' '.join(text.split())[-200:] or 'empty'}); Cloud: {tail_of(server_log) or '-'}"
+            return cell
+        cell.read_ms = int((time.monotonic() - opened) * 1000)
+        for request in ({"cmd": "close-terminal", "terminal_id": created.get("terminal_id")},
+                        {"cmd": "close-workspace", "key": key}):
+            try:
+                link.ask(request, timeout=5)
+            except (OSError, RuntimeError, TimeoutError):
+                pass  # the daemons stop next; their terminals go with them
+        cell.ok = True
+        return cell
+    except (OSError, RuntimeError, TimeoutError) as error:
+        cell.reason = f"{type(error).__name__}: {error}; Mac: {tail_of(client_log) or '-'}; " \
+                      f"Cloud: {tail_of(server_log) or '-'}"
+        return cell
+    finally:
+        if link:
+            link.close()
+        for proc, err in reversed(procs):
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, 15)
+                    proc.wait(timeout=10)
+                except (OSError, subprocess.TimeoutExpired):
+                    try:
+                        os.killpg(proc.pid, 9)
+                    except OSError:
+                        pass
+                    proc.wait()
+            err.close()
+        # Terminal hosts outlive their daemon by design (docs/cloud-guest-upgrades.md): end this cell's by home.
+        subprocess.run(["pkill", "-9", "-f", root], capture_output=True)
+
+
 def shipped_window(nightly_feed: str, stable_feed: str, stable_notes: str) -> tuple[list[Side], list[str]]:
     """Every shipped Mac build as a Side, one per commit, and the feeds that could not be read."""
     sides: list[Side] = []
@@ -369,9 +592,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stable-notes", default=skew.STABLE_NOTES)
     parser.add_argument("--out", help="verdict file for cmux-machine-channel-point.sh")
     parser.add_argument("--json", dest="json_out", help="the receipt")
+    parser.add_argument("--kinds", default="acpmux", help="acpmux (default), terminal, or acpmux,terminal")
     args = parser.parse_args(argv)
     if not SHA.fullmatch(args.head):
         parser.error("--head must be a 40-hex commit")
+    kinds = [kind for kind in args.kinds.split(",") if kind]
+    if not kinds or any(kind not in KINDS for kind in kinds):
+        parser.error(f"--kinds takes {', '.join(KINDS)}")
     work = os.path.abspath(args.work)
     os.makedirs(work, exist_ok=True)
     started = time.monotonic()
@@ -387,20 +614,32 @@ def main(argv: list[str] | None = None) -> int:
     resolve(head_client, CLIENT_NAME, work)
 
     shipped, unread = shipped_window(args.nightly_feed, args.stable_feed, args.stable_notes)
+    channel = channel_side(args.channel, work) if args.channel else None
     cells: list[Cell] = []
-    for side in shipped:
-        resolve(side, CLIENT_NAME, work)
-        cells.append(Cell("forward", side, head_server))
-    if args.channel:
-        cells.append(Cell("reverse", head_client, channel_side(args.channel, work)))
+    if "acpmux" in kinds:
+        for side in shipped:
+            cells.append(Cell("forward", resolve(dataclasses.replace(side), CLIENT_NAME, work), head_server))
+        if channel:
+            cells.append(Cell("reverse", head_client, dataclasses.replace(channel)))
+    if "terminal" in kinds:
+        # The Mac's cmux-tui is the client here: each side is the commit's cmux-tui, run under its own name.
+        head_tui = dataclasses.replace(head_server)
+        for side in shipped:
+            cells.append(Cell("forward", resolve(dataclasses.replace(side), SERVER_NAME, work), head_tui,
+                              kind="terminal"))
+        if channel:
+            cells.append(Cell("reverse", head_tui, dataclasses.replace(channel), kind="terminal"))
 
-    # acpmux is called by argv[0]: link every binary under the name it answers to.
-    linked: dict[str, str] = {}
+    # acpmux is called by argv[0]: link every binary under the name it answers to (cmux-tui for terminal cells).
+    linked: dict[tuple[str, str], str] = {}
     for cell in cells:
+        name = "cmux-tui" if cell.kind == "terminal" else "acpmux"
         for side in (cell.client, cell.server):
-            if side.binary and not os.path.basename(side.binary) == "acpmux":
-                key = os.path.abspath(side.binary)
-                linked.setdefault(key, as_acpmux(side.binary, work, side.label + key[-8:]))
+            if side.binary and not os.path.basename(side.binary) == name:
+                key = (os.path.abspath(side.binary), name)
+                if key not in linked:
+                    linked[key] = as_acpmux(side.binary, work, side.label + key[0][-8:]) if name == "acpmux" \
+                        else named(side.binary, work, side.label + key[0][-8:] + "-tui", name)
                 side.binary = linked[key]
 
     for index, cell in enumerate(cells):
@@ -427,7 +666,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.json_out:
         receipt = {
             "head": head, "rc": rc, "seconds": round(time.monotonic() - started, 1), "unread": unread,
-            "cells": [{"direction": c.direction, "client": c.client.label, "client_commit": c.client.commit,
+            "cells": [{"kind": c.kind, "direction": c.direction, "read_ms": c.read_ms, "client": c.client.label, "client_commit": c.client.commit,
                        "server": c.server.label, "server_commit": c.server.commit, "ok": c.ok,
                        "unjudged": c.unjudged, "link_ms": c.link_ms, "remote_build": c.remote_build, "reason": c.reason} for c in cells],
         }

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Mac<->cloud runtime pairs before the Cloud machine channel moves (cmuxterm-hq RFD 0247, Building row "Mac<->cloud
 # runtime pairs"): scripts/ci/mac_cloud_pairs.py links real acpmux daemons, each shipped Mac build against COMMIT as
-# the Cloud machine, and COMMIT's Mac side against the commit the channel serves now. Writes:
+# the Cloud machine, and COMMIT's Mac side against the commit the channel serves now; then the same pairs with the
+# Mac's terminal-host client (cmux-tui `remote connect --carrier`, a Cloud terminal read back). Writes:
 #   OUT          line 1 "commit <sha> rc <exit>", then one line per cell; cmux-machine-channel-point.sh reads it
 #                (CLOUD_CHANNEL_PAIRS_RESULT) and holds the channel on a cell that ran and failed
 #   OUT.json     the receipt (every cell, builds, link time, reason)
@@ -14,7 +15,7 @@ commit=$1 out=$2
 work="${MAC_CLOUD_PAIRS_WORK:-${RUNNER_TEMP:-/tmp}/mcp}"
 rc=0
 scripts/ci/timeout.sh 900 python3 scripts/ci/mac_cloud_pairs.py --head "$commit" --work "$work" \
-  --out "$out" --json "$out.json" || rc=$?
+  --kinds acpmux,terminal --out "$out" --json "$out.json" || rc=$?
 # Killed by the timeout or crashed before writing: say so in the file, so the point script warns instead of reading
 # another run's verdict.
 if ! [[ -s "$out" && "$(head -n1 "$out")" == "commit $commit rc "* ]]; then
