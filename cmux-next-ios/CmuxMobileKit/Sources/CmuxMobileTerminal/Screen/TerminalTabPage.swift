@@ -278,8 +278,12 @@ public struct TerminalTabCard: View {
         let composer = TerminalDockMetrics().restingStackHeight(
             lineHeight: UIFont.preferredFont(forTextStyle: .body).lineHeight,
             visibility: TerminalDockVisibility(chromeHidden: model.chromeHidden, composerPresented: model.composerPresented))
-        return TerminalCardCrop(width: width, imageHeight: image.size.height * scale,
-                                bottomTrim: max(0, insets.bottom + composer - 6) * scale, aspect: aspect)
+        // And no lower than the rows drawn: a short screen is shown from its top (`bottomTrim`).
+        let imageHeight = image.size.height * scale
+        return TerminalCardCrop(width: width, imageHeight: imageHeight,
+                                bottomTrim: TerminalCardCrop.bottomTrim(chrome: (insets.bottom + composer - 6) * scale, imageHeight: imageHeight,
+                                                                        rowsEnd: model.snapshotRowsEnd, margin: 6 * scale),
+                                aspect: aspect)
     }
 
     /// TabsKit's `zoomContentOffset` for this terminal: how far (page points) the page, and its

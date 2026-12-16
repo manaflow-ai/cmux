@@ -188,6 +188,28 @@ import UIKit
         #expect(TerminalCardCrop.top(crop, asPage: false) == crop.imageTop)
         #expect(crop.imageTop < -100, "the grid's crop moves a page-sized frame up past its first rows")
     }
+
+    /// A paired Mac's real shells, 2026-12-15: a terminal with a few lines of output (a prompt, a
+    /// short listing) draws them on the page's first rows. Its card was cut to the page's bottom,
+    /// so the first rows were off the card's top (an idle prompt's card was empty) and the page
+    /// slid up as it shrank onto the card. The card ends under the last row drawn instead: a still
+    /// whose rows fit the card is shown from its top and the zoom moves nothing.
+    @Test func aShortScreenIsShownFromThePagesTop() {
+        // The rows end 20 % down the page: everything under them is left below the card's edge.
+        let trim = TerminalCardCrop.bottomTrim(chrome: 186, imageHeight: 874, rowsEnd: 0.2, margin: 6)
+        #expect(abs(trim - (874 * 0.8 - 6)) < 0.01)
+        let short = TerminalCardCrop(width: 402, imageHeight: 874, bottomTrim: trim)
+        #expect(short.imageTop == 0)
+        #expect(short.anchorOffset == 0)
+        // Rows past the card's height: the card ends 6 pt under the last one.
+        let longer = TerminalCardCrop(width: 402, imageHeight: 874,
+                                      bottomTrim: TerminalCardCrop.bottomTrim(chrome: 186, imageHeight: 874, rowsEnd: 0.75, margin: 6))
+        #expect(abs(longer.imageTop - (longer.visibleHeight - (874 * 0.75 + 6))) < 0.01)
+        // A full screen ends at the dock as before, and so does a still with no rows found.
+        #expect(TerminalCardCrop.bottomTrim(chrome: 186, imageHeight: 874, rowsEnd: 0.79, margin: 6) == 186)
+        #expect(TerminalCardCrop.bottomTrim(chrome: 186, imageHeight: 874, rowsEnd: 1, margin: 6) == 186)
+        #expect(TerminalCardCrop.bottomTrim(chrome: 186, imageHeight: 874, rowsEnd: nil, margin: 6) == 186)
+    }
 }
 
 /// D11: a kill without backgrounding relaunched to no saved frame. The save
@@ -251,6 +273,28 @@ import UIKit
         }
         #expect(TerminalFrameKeep.isBlank(blank))
         #expect(!TerminalFrameKeep.isBlank(drawn))
+    }
+
+    /// Where a still's rows end (`TerminalCardCrop.bottomTrim`): the lowest line that is not the
+    /// page's ground, whatever is drawn above it; none in a blank still.
+    @Test func theRowsEndUnderTheLowestLineDrawn() throws {
+        let size = CGSize(width: 100, height: 200)
+        let ground = UIColor(red: 0.08, green: 0.13, blue: 0.22, alpha: 1)
+        func still(_ rows: [CGRect]) -> UIImage {
+            UIGraphicsImageRenderer(size: size).image { ctx in
+                ground.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+                UIColor.white.setFill()
+                for row in rows { ctx.fill(row) }
+            }
+        }
+        #expect(TerminalFrameKeep.rowsEnd(still([])) == nil)
+        // A prompt on the first rows: the rows end a little under it, far from the page's bottom.
+        let prompt = try #require(TerminalFrameKeep.rowsEnd(still([CGRect(x: 4, y: 20, width: 30, height: 10)])))
+        #expect(prompt >= 0.15 && prompt <= 0.17)
+        // Output down to three quarters of the page, with an empty line in it.
+        let listing = try #require(TerminalFrameKeep.rowsEnd(still([CGRect(x: 4, y: 20, width: 80, height: 60),
+                                                                    CGRect(x: 4, y: 140, width: 10, height: 10)])))
+        #expect(listing >= 0.75 && listing <= 0.77)
     }
 }
 #endif

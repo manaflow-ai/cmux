@@ -168,6 +168,17 @@ public final class TerminalModel {
     /// Embedded (workspace tab): the page as last seen, for the tab grid card.
     public internal(set) var snapshot: UIImage?
 
+    /// Where the rows drawn in `snapshot` end, as a fraction of its height (`TerminalFrameKeep.rowsEnd`):
+    /// read once for each snapshot, when its card is first placed.
+    var snapshotRowsEnd: CGFloat? {
+        guard let snapshot else { return nil }
+        if let known = snapshotRows, known.image === snapshot { return known.end }
+        let end = TerminalFrameKeep.rowsEnd(snapshot)
+        snapshotRows = (snapshot, end)
+        return end
+    }
+    @ObservationIgnored private var snapshotRows: (image: UIImage, end: CGFloat?)?
+
     /// The Mac's screen as plain text (`read-screen`), fetched for the grid
     /// card of a tab not opened in this launch (D5), or of a started tab whose
     /// page is off screen while the grid shows (D6).

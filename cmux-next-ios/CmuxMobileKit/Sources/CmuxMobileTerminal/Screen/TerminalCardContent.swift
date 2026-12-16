@@ -268,6 +268,18 @@ public struct TerminalCardCrop: Equatable, Sendable {
     /// reached by the kit, which moves there with the zoom's scale instead of in one frame.
     public var anchorOffset: CGFloat { -imageTop }
 
+    /// The band at a still's bottom the card leaves below its edge: the page's `chrome` (the
+    /// toolbar inset and the dock, where a still draws nothing), or more when the rows drawn end
+    /// sooner (`rowsEnd`: their end as a fraction of the still's height, `TerminalFrameKeep.rowsEnd`),
+    /// less `margin` kept under the last row. So the card ends under the newest row, and a still
+    /// whose rows fit the card is shown from its top, as the page shows it. Before, a shell with a
+    /// few lines of output had a card cut to the page's bottom: its first rows were off the card's
+    /// top, an idle prompt's card was empty, and the page slid up as it shrank onto its card.
+    public static func bottomTrim(chrome: CGFloat, imageHeight: CGFloat, rowsEnd: CGFloat?, margin: CGFloat) -> CGFloat {
+        guard let rowsEnd else { return max(0, chrome) }
+        return max(0, chrome, imageHeight * (1 - min(1, max(0, rowsEnd))) - margin)
+    }
+
     /// Where the page's frame goes: the grid card's crop (`imageTop`), or at the top as the page
     /// shows it (`asPage`: the quick slide's frozen preview, laid out at the page's size).
     public static func top(_ crop: TerminalCardCrop, asPage: Bool) -> CGFloat { asPage ? 0 : crop.imageTop }
