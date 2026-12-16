@@ -2,7 +2,7 @@
 // Bash command text never establishes a session. Explicit acpmux child records may associate a
 // parent call with the child; the protocol supplies its identity and reply.
 import { expect, test } from "bun:test";
-import { SubagentFold } from "./subagentFold";
+import { SubagentFold, subagentsLeft } from "./subagentFold";
 import { subagentRetry } from "./retryState";
 
 const REVIEW = `codex exec --sandbox read-only -m gpt-6-astra -c model_reasoning_effort=xhigh "Re-review hq#4038"`;
@@ -545,5 +545,30 @@ test("a known background parent run that times out or is cancelled ends, never s
     expect(fold.all()[0]!.state).toBe("running");
     expect(send({ sessionUpdate: "background_task_update", toolCallId: "c1", state })).toBe(true);
     expect(fold.all()[0]).toMatchObject({ state: ended, endedAt: 3000 });
+  }
+});
+
+// cmux#85070: an `acpmux run --parent` child is its own acpmux session with its own harness. The
+// parent's harness going away (a restart, a reopen, an exit) or the daemon losing the parent's turn
+// ends none of it: it read "stopped" in the composer hat while it ran on, until its turn ended.
+test("a --parent child outlives its parent's harness restart and a lost parent turn", () => {
+  for (const [kind, msg] of [
+    ["host_started", { incarnation: 2 }],
+    ["resumed", { level: "exact" }],
+    ["reopened", {}],
+    ["exited", { code: 1 }],
+    ["host_ended", {}],
+    ["turn_result", { status: "failed", detail: "outcome_unknown" }],
+  ] as const) {
+    const { fold, send } = folder();
+    send(call("c1", PARENT_RUN));
+    const started = { event: "started", shortName: "fix", startedBy: "chat-1", harness: "codex" };
+    expect(child(fold, 2, { ...started, prompt: "Fix the flaky test", state: "running" })).toBe("c1");
+    const left = subagentsLeft(kind, msg)!;
+    fold.stopRunning(left, 4000);
+    expect([kind, fold.all()[0]!.state]).toEqual([kind, "running"]);
+    // Its own turn's end still ends it.
+    child(fold, 5, { event: "turn_ended", state: "done", result: { state: "done", reply: "Fixed." } });
+    expect([kind, fold.all()[0]!.state]).toEqual([kind, "completed"]);
   }
 });

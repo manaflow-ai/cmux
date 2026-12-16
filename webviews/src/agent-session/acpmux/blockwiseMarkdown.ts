@@ -15,7 +15,9 @@ const blockMarkdown = { plain: new WeakMap<ProseNode, string>(), inline: new Wea
 const lineMarkdown = { plain: new WeakMap<ProseNode, LineKept>(), inline: new WeakMap<ProseNode, LineKept>() };
 type LineKept = { nodes: ProseNode[]; before?: ProseNode; after?: ProseNode; markdown: string };
 /// What each kind of hard break writes between two lines, by its attributes.
+/// Fast WeakMap lookup by attrs object identity avoids per-break JSON.stringify on every keystroke.
 const breakMarkdown = { plain: new Map<string, string>(), inline: new Map<string, string>() };
+const breakMarkdownByAttrs = { plain: new WeakMap<object, string>(), inline: new WeakMap<object, string>() };
 /// Stands in for the text beyond a line's breaks while the line is written alone. Escaping reads
 /// only the characters next to the break, which the break itself writes, so the line writes the same.
 const OUTSIDE = "\uE000";
@@ -60,13 +62,20 @@ export function blockwiseMarkdown(doc: ProseNode, serialize: (doc: ProseNode) =>
   return `${parts.join("\n\n")}\n`;
 }
 
-/// Text the serializer writes unchanged: letters, digits and the punctuation it never escapes
-/// mid-line, starting with a letter, digit or that punctuation, never a space. It may end in spaces:
-/// the serializer keeps a paragraph's trailing spaces, and every word typed ends in one.
-const PLAIN_LINE = /^[A-Za-z0-9,'?!][A-Za-z0-9 ,'?!.]*$/;
-/// What would make the serializer escape a `.` in such text: a list number at the start (`1.`),
-/// or an autolink literal's `www.` (GFM escapes the dot after a `w` that a word character follows).
-const ESCAPED_DOT = /^\d+\.|[Ww]\.[\w.-]/;
+/// Text the serializer writes unchanged in a paragraph: letters, digits, space, and common coding
+/// punctuation that CommonMark + GFM never escape mid-line. Starts with a character that cannot
+/// open a block construct at a line break (never space, `-`, `+`, `=`, `#`, `>`, etc.). It may end
+/// in spaces at the paragraph's end, which the serializer keeps verbatim.
+const PLAIN_LINE = /^[A-Za-z0-9,'"?!:;/%$({}@][A-Za-z0-9 ,'"?!.:;/%$=()\-+{}@#]*$/;
+/// Patterns within `PLAIN_LINE` that mdast-util-to-markdown / GFM escape:
+/// ordered list markers (`1.`, `1)`), GFM table delimiter (`:-` at start), and GFM autolink
+/// literals (`www.`, `http:/` / `https:/`, and `user@host`).
+const ESCAPED_IN_PLAIN = /^\d+[.)]|^:-|[Ww]\.[\w.-]|[ps]:\/|[+\-.\w]@[-.\w]/;
+
+function plainText(text: string, allowTrailingSpace: boolean): string | undefined {
+  if (!allowTrailingSpace && text.endsWith(" ")) return undefined;
+  return PLAIN_LINE.test(text) && !ESCAPED_IN_PLAIN.test(text) ? text : undefined;
+}
 
 /** One paragraph of plain prose, unmarked, as its text: what the serializer writes for it, without
  * running the serializer, which every key into such a prompt ran (Milkdown's whole remark pipeline
@@ -79,7 +88,19 @@ function plainLine(paragraph: ProseNode): string | undefined {
     if (!child.isText || child.marks.length) return undefined;
     text += child.text!;
   }
-  return PLAIN_LINE.test(text) && !ESCAPED_DOT.test(text) ? text : undefined;
+  return plainText(text, true);
+}
+
+/** One line between hard breaks, when unmarked plain prose safe around its surrounding breaks. */
+function plainHardbreakLine(nodes: readonly ProseNode[], allowTrailingSpace: boolean): string | undefined {
+  if (!nodes.length) return undefined;
+  let text = "";
+  for (let at = 0; at < nodes.length; at += 1) {
+    const child = nodes[at]!;
+    if (!child.isText || child.marks.length) return undefined;
+    text += child.text!;
+  }
+  return plainText(text, allowTrailingSpace);
 }
 
 /** A paragraph with hard breaks, written line by line from each line's kept markdown, or undefined
@@ -107,8 +128,12 @@ function linewiseMarkdown(
   const writeParagraph = (nodes: ProseNode[]) =>
     write(doc.copy(Fragment.from(paragraph.copy(Fragment.fromArray(nodes)))));
   const separators = inline ? breakMarkdown.inline : breakMarkdown.plain;
+  const separatorsByAttrs = inline ? breakMarkdownByAttrs.inline : breakMarkdownByAttrs.plain;
   const separator = (hardbreak: ProseNode) => {
-    const key = JSON.stringify(hardbreak.attrs);
+    const attrs = hardbreak.attrs;
+    const fast = separatorsByAttrs.get(attrs);
+    if (fast !== undefined) return fast;
+    const key = JSON.stringify(attrs);
     let written = separators.get(key);
     if (written === undefined) {
       written = writeParagraph([outside, hardbreak, outside]);
@@ -118,6 +143,7 @@ function linewiseMarkdown(
           : "";
       separators.set(key, written);
     }
+    separatorsByAttrs.set(attrs, written);
     return written;
   };
   let markdown = "";
@@ -139,24 +165,33 @@ function linewiseMarkdown(
     )
       line = known.markdown;
     else {
-      const prefix = before ? `${OUTSIDE}${separator(before)}` : "";
-      const suffix = `${after ? `${separator(after)}${OUTSIDE}` : ""}\n`;
-      const written = writeParagraph([
-        ...(before ? [outside, before] : []),
-        ...nodes,
-        ...(after ? [after, outside] : []),
-      ]);
-      // Anything but the breaks written around the line means it did not write apart.
-      if (
-        (before && !separator(before)) ||
-        (after && !separator(after)) ||
-        !written.startsWith(prefix) ||
-        !written.endsWith(suffix) ||
-        written.length < prefix.length + suffix.length
-      )
-        return undefined;
-      line = written.slice(prefix.length, written.length - suffix.length);
-      if (key) kept.set(key, { nodes, before, after, markdown: line });
+      const plainFast =
+        (!before || separator(before) !== "") && (!after || separator(after) !== "")
+          ? plainHardbreakLine(nodes, after === undefined)
+          : undefined;
+      if (plainFast !== undefined) {
+        line = plainFast;
+        if (key) kept.set(key, { nodes, before, after, markdown: line });
+      } else {
+        const prefix = before ? `${OUTSIDE}${separator(before)}` : "";
+        const suffix = `${after ? `${separator(after)}${OUTSIDE}` : ""}\n`;
+        const written = writeParagraph([
+          ...(before ? [outside, before] : []),
+          ...nodes,
+          ...(after ? [after, outside] : []),
+        ]);
+        // Anything but the breaks written around the line means it did not write apart.
+        if (
+          (before && !separator(before)) ||
+          (after && !separator(after)) ||
+          !written.startsWith(prefix) ||
+          !written.endsWith(suffix) ||
+          written.length < prefix.length + suffix.length
+        )
+          return undefined;
+        line = written.slice(prefix.length, written.length - suffix.length);
+        if (key) kept.set(key, { nodes, before, after, markdown: line });
+      }
     }
     markdown += at > 0 ? `${separator(breaks[at - 1]!)}${line}` : line;
   }

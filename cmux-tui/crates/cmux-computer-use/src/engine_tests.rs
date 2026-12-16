@@ -397,11 +397,7 @@ fn quiet_semantic_settle_stops_repeated_unchanged_captures() {
         let d = Arc::new(d);
         let (e, _) = settling_engine(d.clone());
         assert!(!e.call(&ctx(None), "screenshot", &json!({"window_id": "1"})).is_error);
-        let out = e.call(
-            &ctx(None),
-            "type_text",
-            &json!({"window_id": "1", "text": "x"}),
-        );
+        let out = e.call(&ctx(None), "type_text", &json!({"window_id": "1", "text": "x"}));
         assert!(!out.is_error, "{}", out.body);
         assert_eq!(out.body["state"]["unchanged"], true, "{}", out.body);
         assert_eq!(out.body["state"]["waited_ms"], waited, "{}", out.body);
@@ -750,6 +746,71 @@ fn the_record_before_the_outcome_is_never_confirmed() {
     assert_eq!(body["evidence"], "delivered", "{record}");
     assert_eq!(body["outcome"], "uncertain", "{record}");
     assert!(body.get("expect").is_none() && body.get("shows").is_none(), "{record}");
+}
+
+/// Receipts preserve the previous wire format for successful actions,
+/// batches, errors and non-object bodies while excluding the large
+/// observation and route internals. Provisional receipts remain uncertain.
+#[test]
+fn retry_receipt_projection_preserves_wire_format() {
+    let previous_record = |out: &ToolOutput, provisional: bool| {
+        let mut record = out.clone();
+        if provisional && record.body.get("evidence") == Some(&json!("confirmed")) {
+            set_key(&mut record.body, "evidence", json!("delivered"));
+        }
+        if provisional && record.body.get("evidence").is_some() {
+            set_key(&mut record.body, "outcome", json!("uncertain"));
+            set_key(
+                &mut record.body,
+                "outcome_reason",
+                json!("the call was cut off before its outcome was read"),
+            );
+        }
+        if let Some(body) = record.body.as_object_mut() {
+            for key in ["state", "shows", "expect"] {
+                body.remove(key);
+            }
+        }
+        record.png_base64 = None;
+        record.to_json()
+    };
+    let mut action = ToolOutput::ok(json!({
+        "evidence": "confirmed",
+        "outcome": "confirmed",
+        "state": {"tree": "fixture".repeat(4096)},
+        "expect": {"private": "fixture-before"},
+        "shows": "value",
+        "note": "keep",
+    }));
+    action.png_base64 = Some("AAAA".repeat(16384));
+    let mut batch = ToolOutput::ok(json!({
+        "completed": 2,
+        "results": [{"status": "done", "outcome": "confirmed"}, {"status": "done"}],
+        "state": {"tree": "fixture"},
+    }));
+    batch.png_base64 = Some("AAAA".into());
+    let mut error = ToolOutput::error("fixture_error", "fixture failure");
+    set_key(&mut error.body, "state", json!({"tree": "fixture"}));
+    for out in [
+        action,
+        batch,
+        error,
+        ToolOutput::ok(Value::Null),
+        ToolOutput::ok(json!([1, 2])),
+        ToolOutput::ok(json!("fixture")),
+        ToolOutput::ok(json!({"evidence": null, "outcome": "unknown"})),
+    ] {
+        for provisional in [false, true] {
+            let receipt = if provisional { provisional_record(&out) } else { retry_record(&out) };
+            let decoded: Value = serde_json::from_str(&receipt).unwrap();
+            assert_eq!(decoded, previous_record(&out, provisional));
+            assert!(decoded["png"].is_null());
+            assert!(decoded["body"].get("state").is_none());
+            assert!(decoded["body"].get("expect").is_none());
+            assert!(decoded["body"].get("shows").is_none());
+            assert!(ToolOutput::from_json(&decoded).is_some());
+        }
+    }
 }
 
 /// Root B at the engine: a route whose baseline could not be read attaches

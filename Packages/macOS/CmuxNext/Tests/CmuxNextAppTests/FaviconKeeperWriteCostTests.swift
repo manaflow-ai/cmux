@@ -44,8 +44,11 @@ import Testing
         await keeper.settled()
         #expect(keeper.diskWrites == 1, "one write for the burst, not one per flip")
         let written = try #require(Self.files(in: directory).first)
-        let image = try #require(CGImageSourceCreateWithURL(written as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
-        #expect(PersistedFavicons.png(image) == PersistedFavicons.png(merged.cgImage), "the newest icon is the one on disk")
+        // The file's bytes are the keeper's encode of the newest icon. A decoded file encodes again with the sRGB and
+        // EXIF chunks ImageIO adds on read, so it is compared as written, not decoded and encoded again.
+        let onDisk = try Data(contentsOf: written)
+        #expect(onDisk == PersistedFavicons.png(merged.cgImage), "the newest icon is the one on disk")
+        #expect(onDisk != PersistedFavicons.png(open.cgImage), "the older icon is the one on disk")
     }
 
     @Test func anIconAlreadyOnDiskIsNotWrittenAgain() async {
