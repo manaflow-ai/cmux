@@ -1,8 +1,9 @@
-//! cmux vault (vault-v1): the person's secrets and env values, synced to their own devices end to end encrypted,
+//! cmux vault: the person's secrets and env values, synced to their own devices end to end encrypted,
 //! and delivered to their Cloud machines sealed to each machine's daemon key (cmuxterm-hq
 //! docs/design/e2e-vault.md). The server (cmux-platform `SealedVaultRoute.ts`) stores ciphertext only.
 //!
-//! - [`crypto`]: items, wraps, deliveries, safety codes.
+//! - [`crypto`]: items, wraps, deliveries, safety codes; wraps to new devices are post-quantum (vault-v2).
+//! - [`hybrid`]: MLKEM1024-P384, the hybrid post-quantum HPKE KEM vault-v2 wraps with.
 //! - [`dotenv`]: "import from this .env".
 //! - [`plan`]: which values a machine gets.
 //! - [`client`]: every person operation over an [`client::Http`] and a [`client::DeviceStore`], without I/O of its
@@ -17,10 +18,13 @@
 pub mod client;
 pub mod crypto;
 pub mod dotenv;
+pub mod hybrid;
 pub mod machine;
 pub mod plan;
 pub mod snapshot;
 
+#[cfg(test)]
+mod hybrid_tests;
 #[cfg(test)]
 mod tests;
 
