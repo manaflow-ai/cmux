@@ -362,17 +362,17 @@ any of them add itself.
   **Use This Build**, which takes only the person's own click. Any program running as the person could have replaced
   the file; Preview gives such a build nothing it did not already have.
 - cmux's own code (cmux itself, and the sample a DEV build carries) is part of cmux and needs no adding. cmux knows
-  it by its code signature, as it knows an added helper, never by its path: a file swapped in at the sample's path is
-  any other code, and the running process is checked as any helper's is.
-- **Own code with the hardened runtime must be whole on disk.** The check of a running process covers its executable
-  alone, not the app's resources or the frameworks nested in it, and cmux's Release and Nightly builds turn library
-  validation off (`com.apple.security.cs.disable-library-validation`). A copy of one at another path, with one
-  framework swapped for a library signed on this Mac, runs that library under cmux's signature. So when the kernel
-  runs the code with the hardened runtime, cmux also checks its files strictly against its signature, resources and
-  nested code included, before it counts it as its own; any other copy is code like any other, and the card asks.
-  The files are checked as they are at that moment: a framework put back once such a copy runs is not seen, which
-  only library validation (the kernel's check as each library loads) would close. A DEV build runs without the
-  hardened runtime, so `DYLD_INSERT_LIBRARIES` reaches it with every file intact: its files are not checked.
+  it by its code signature, as it knows an added helper: a file swapped in at the sample's path is any other code,
+  and the running process is checked as any helper's is.
+- **Own code with the hardened runtime must run from cmux's own bundle, whole.** cmux's Release and Nightly builds
+  turn library validation off (`com.apple.security.cs.disable-library-validation`), so a check of a running copy's
+  executable says nothing of the frameworks it loaded. When the kernel runs the code with the hardened runtime, cmux
+  counts it as its own only when the kernel names the process's file inside the bundle this cmux runs from (this app,
+  or a helper inside it), and that bundle's files are all as its signature seals them, resources and nested code
+  included. A copy at any other path is code like any other, and the card asks. macOS keeps other apps from changing
+  an app it has run (App Management), or linking its files elsewhere; a program allowed to change that bundle could
+  change cmux itself, which no check inside cmux stops. A DEV build runs without the hardened runtime, so
+  `DYLD_INSERT_LIBRARIES` reaches it with every file intact: neither check is made.
 
 ## Isolation and safety
 
@@ -416,9 +416,10 @@ any of them add itself.
   its pane, so the socket is its whole surface: keep it `0600`.
 - An embedded cmux (`--remote-layer-listen`) is a whole cmux: whoever connects sees all of it and drives it as the
   person would. Its socket takes only a process whose running code is that cmux's own app, by the process's audit
-  token and checked by its code signature as cmux checks a helper's (whole on disk when it runs with the hardened
-  runtime), and closes any other. Any other process of the person's is refused, as is another channel or DEV tag of
-  cmux (another app); a release build signed by cmux's team takes its own app's other versions too.
+  token and checked by its code signature as cmux checks a helper's (run from the same bundle, whole, when it runs
+  with the hardened runtime), and closes any other. Any other process of the person's is refused, as is another
+  channel or DEV tag of cmux (another app), and for a build with the hardened runtime a copy of the app at another
+  path.
 
 ## Using the Swift SDK
 

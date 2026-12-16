@@ -2,18 +2,20 @@ import CmuxNextCompat
 public import Foundation
 
 /// cmux's own code, which needs no adding (PROTOCOL.md, "Which helpers cmux shows"): this app (another cmux as this
-/// one's helper, ``RemoteLayerEmbeddedApp``) and the sample a DEV build carries. Known by its code signature, never by
-/// its path, by the rule the person's list keeps (``RemoteLayerAddedHelper``): the same identifier and the same team
-/// from Apple's certificate, or for code signed on this Mac, the same identifier and one of its builds, each confirmed
-/// against the code itself. A file swapped in at the sample's path is any other code: shown only once the person adds it.
+/// one's helper, ``RemoteLayerEmbeddedApp``) and the sample a DEV build carries. Known by its code signature, by the rule
+/// the person's list keeps (``RemoteLayerAddedHelper``): the same identifier and the same team from Apple's certificate,
+/// or for code signed on this Mac, the same identifier and one of its builds, each confirmed against the code itself. A
+/// file swapped in at the sample's path is any other code: shown only once the person adds it.
 ///
-/// Code with the hardened runtime is cmux's own only while its files are all as its signature seals them
-/// (``RemoteLayerCode/filesAreIntact()``): the check of a running process covers its executable alone, and cmux's
-/// Release and Nightly builds turn library validation off, so a copy of one with a framework swapped for other code ran
-/// that code under cmux's signature and was shown without the card. The files are checked as they are when cmux checks:
-/// a framework put back once the copy runs is not seen, which only library validation (the kernel's check as each
-/// library loads) would close. Without the hardened runtime (a DEV build) dyld takes `DYLD_INSERT_LIBRARIES` with every
-/// file intact, so checking them stops nothing and costs seconds: they are not checked.
+/// Code with the hardened runtime is cmux's own only where cmux itself runs from: this app's bundle, as the kernel
+/// names the running process's file (``Signers/home``), and with its files all as its signature seals them
+/// (``RemoteLayerCode/filesAreIntact()``). The check of a running process covers its executable alone, and cmux's
+/// Release and Nightly builds turn library validation off, so a copy of one at another path runs whatever its
+/// frameworks hold under cmux's signature; a framework put back once such a copy runs is not seen by a check of the
+/// files. A copy anywhere else is code like any other, and the card asks. The bundle cmux runs from is one macOS keeps
+/// other apps from changing once it has run (App Management); a program that may change it may change cmux itself.
+/// Without the hardened runtime (a DEV build) dyld takes `DYLD_INSERT_LIBRARIES` with every file intact, so neither
+/// check stops anything: they are not made.
 ///
 /// The signers are read once, on first use, off the main thread (the launcher's and the checks' `@concurrent` paths):
 /// reading a signature hashes the code, so making one at launch reads nothing.
@@ -23,6 +25,9 @@ public nonisolated final class RemoteLayerOwnCode: Sendable {
         var app: [RemoteLayerHelperSigner]
         /// The helpers it carries (a DEV build's sample).
         var helpers: [RemoteLayerHelperSigner]
+        /// Where this app runs from: its bundle, as the kernel names this process's file. Own code with the hardened
+        /// runtime runs from inside it. Nil: from nowhere, so none does.
+        var home: String?
     }
 
     private let read: @Sendable () -> Signers
@@ -32,29 +37,38 @@ public nonisolated final class RemoteLayerOwnCode: Sendable {
         self.read = read
     }
 
-    /// Code signed as these signers (tests).
-    convenience init(app: [RemoteLayerHelperSigner] = [], helpers: [RemoteLayerHelperSigner] = []) {
-        self.init { Signers(app: app, helpers: helpers) }
+    /// Code signed as these signers (tests); it runs from `home`, by default the first signer's file (the app's, else a
+    /// helper's), in the form the kernel names a process's file (no symbolic link in it: `/private/var`, never `/var`).
+    convenience init(app: [RemoteLayerHelperSigner] = [], helpers: [RemoteLayerHelperSigner] = [], home: String? = nil) {
+        self.init { Signers(app: app, helpers: helpers, home: home ?? (app.first ?? helpers.first).map { Self.resolved($0.path) }) }
+    }
+
+    /// `path` with every symbolic link in it resolved, as `realpath(3)` gives it; itself when it does not resolve.
+    static func resolved(_ path: String) -> String {
+        guard let real = realpath(path, nil) else { return path }
+        defer { free(real) }
+        return String(cString: real)
     }
 
     /// No code is cmux's own: every helper is checked against the person's list.
-    public static var none: RemoteLayerOwnCode { RemoteLayerOwnCode(app: [], helpers: []) }
+    public static var none: RemoteLayerOwnCode { RemoteLayerOwnCode(app: [], helpers: [], home: nil) }
 
-    /// The running app, by its process (the build the kernel runs, and each build of its universal file), and the
-    /// sample in `bundle`, by its file.
+    /// The running app, by its process (the build the kernel runs, and each build of its universal file, and the
+    /// bundle the kernel names its file in), and the sample in `bundle`, by its file.
     public static func of(_ bundle: Bundle) -> RemoteLayerOwnCode {
         let sample = RemoteLayerPanes.sample(in: bundle.bundleURL).path
         return RemoteLayerOwnCode {
-            let app = (try? RemoteLayerCode.process(getpid()).get()).map { [$0.withFileBuilds().signer] } ?? []
+            let me = try? RemoteLayerCode.process(getpid()).get()
+            let app = me.map { [$0.withFileBuilds().signer] } ?? []
             let helpers = (try? RemoteLayerCode.file(sample).get()).map { [$0.signer] } ?? []
-            return Signers(app: app, helpers: helpers)
+            return Signers(app: app, helpers: helpers, home: me?.signer.path)
         }
     }
 
-    /// Whether `code` is cmux's own: this app or a helper it carries, whole.
+    /// Whether `code` is cmux's own: this app or a helper it carries, run from this app's bundle and whole.
     func owns(_ code: RemoteLayerCode) -> Bool {
         let signers = loaded()
-        return Self.matches(code, signers.app + signers.helpers) && Self.isWhole(code)
+        return Self.matches(code, signers.app + signers.helpers) && Self.isWhole(code, home: signers.home)
     }
 
     /// Whether `code` is this app, wherever its file is: launched, it would start as a whole second cmux, never as
@@ -67,12 +81,22 @@ public nonisolated final class RemoteLayerOwnCode: Sendable {
     /// (``RemoteLayerEmbeddedApp``), may show it: this app, as ``owns(_:)`` takes it. Only a cmux shows panes, so a helper
     /// it carries never may.
     func admitsHost(_ code: RemoteLayerCode) -> Bool {
-        Self.matches(code, loaded().app) && Self.isWhole(code)
+        let signers = loaded()
+        return Self.matches(code, signers.app) && Self.isWhole(code, home: signers.home)
     }
 
-    /// Own code with the hardened runtime, its files all as its signature seals them; any without it.
-    private static func isWhole(_ code: RemoteLayerCode) -> Bool {
-        !code.hardenedRuntime || code.filesAreIntact()
+    /// Own code with the hardened runtime: run from inside `home`, its files all as its signature seals them. Any
+    /// without it.
+    private static func isWhole(_ code: RemoteLayerCode, home: String?) -> Bool {
+        !code.hardenedRuntime || (runs(code.signer.path, from: home) && code.filesAreIntact())
+    }
+
+    /// Whether code at `path` is `home` or inside it. A process's path is the kernel's name for its file, the form
+    /// ``of(_:)`` reads this app's own in; the files at `home` are ones macOS keeps other apps from changing or
+    /// linking elsewhere once the app has run (App Management).
+    static func runs(_ path: String, from home: String?) -> Bool {
+        guard let home, home.hasPrefix("/"), home.count > 1 else { return false }
+        return path == home || path.hasPrefix(home.hasSuffix("/") ? home : home + "/")
     }
 
     /// The signer `code` claims, then the code checked against the requirement that signer makes.

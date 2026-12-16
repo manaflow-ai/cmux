@@ -3,11 +3,13 @@ import Darwin
 import Foundation
 import Testing
 
-/// cmux's own code with the hardened runtime is its own only while its files are all as its signature seals them
-/// (``RemoteLayerCode/filesAreIntact()``). cmux's Release and Nightly builds turn library validation off
-/// (`com.apple.security.cs.disable-library-validation`), so a copy of one at another path, with one framework swapped for
-/// a library signed on this Mac, runs that library under cmux's signature: the check of the running process covers its
-/// executable alone. It was shown as cmux's own code, without the card (reproduced on a Mac, 2026-12-15).
+/// cmux's own code with the hardened runtime is its own only where this app runs from (its bundle, as the kernel names
+/// the process's file) and while its files are all as its signature seals them (``RemoteLayerCode/filesAreIntact()``).
+/// cmux's Release and Nightly builds turn library validation off (`com.apple.security.cs.disable-library-validation`),
+/// so a copy of one at another path, with one framework swapped for a library signed on this Mac, runs that library
+/// under cmux's signature: the check of the running process covers its executable alone. It was shown as cmux's own
+/// code, without the card (reproduced on a Mac, 2026-12-15); then, with its files checked, a framework put back once the
+/// copy ran still was. A copy at another path is now code like any other.
 ///
 /// The app here is that shape, made for the test: an executable that loads a library from its Frameworks folder,
 /// signed ad hoc with the hardened runtime and that entitlement, listening on a socket and writing the library's
@@ -46,13 +48,62 @@ nonisolated struct RemoteLayerOwnCodeFilesTests {
         await #expect(throws: RemoteLayerHelperLauncher.Failure.self) { _ = try await launcher.start(.attach(socket: swapped.socket)) }
         #expect(throws: RemoteLayerSignatureProblem.self) { _ = try RemoteLayerCode.file(copy).get() }
 
-        // The app's own library put back while the copy runs: its files check, and the swapped library still runs.
-        // Only library validation, which the kernel applies as each library loads, would close this.
+        // The app's own library put back while the copy runs: its files check, and the swapped library still runs. It
+        // runs from another path than the app's, so it is not cmux's own: the attach asks the person.
         try app.restore(copy)
         let restored = try RemoteLayerHelperLauncher.listenerCode(fd).get()
-        withKnownIssue("a framework put back after the copy started is not seen; only library validation closes it") {
-            #expect(!own.owns(restored))
-        }
+        #expect(restored.filesAreIntact())
+        #expect(own.isThisApp(restored))
+        #expect(!own.owns(restored))
+        await #expect(throws: RemoteLayerHelperLauncher.Failure.self) { _ = try await launcher.start(.attach(socket: swapped.socket)) }
+    }
+
+    /// With the hardened runtime, a whole copy of cmux's own app at another path is not cmux's own either: only the
+    /// bundle this cmux runs from is, so the card asks for any copy (a DEV build's, without the hardened runtime, is
+    /// still its own wherever it is: checking its files stops nothing there).
+    @Test func aWholeCopyOfOwnCodeElsewhereIsOwnOnlyWithoutTheHardenedRuntime() async throws {
+        let app = try ReproApp.make()
+        let own = RemoteLayerOwnCode(app: [try RemoteLayerCode.file(app.original).get().signer])
+        let copy = try app.copy(app.original, to: "elsewhere-whole")
+        let genuine = try await app.start(app.original)
+        defer { genuine.stop() }
+        let elsewhere = try await app.start(copy)
+        defer { elsewhere.stop() }
+        let atHome = try Self.listener(genuine.socket)
+        let atCopy = try Self.listener(elsewhere.socket)
+        #expect(atHome.hardenedRuntime && atCopy.hardenedRuntime)
+        #expect(atCopy.filesAreIntact())
+        #expect(own.owns(atHome))
+        #expect(own.isThisApp(atCopy))
+        #expect(!own.owns(atCopy))
+        #expect(!own.admitsHost(atCopy))
+
+        let plainOwn = RemoteLayerOwnCode(app: [try RemoteLayerCode.file(app.plain).get().signer])
+        let plainCopy = try app.copy(app.plain, to: "elsewhere-plain")
+        let plain = try await app.start(plainCopy)
+        defer { plain.stop() }
+        let atPlainCopy = try Self.listener(plain.socket)
+        #expect(!atPlainCopy.hardenedRuntime)
+        #expect(plainOwn.owns(atPlainCopy))
+    }
+
+    /// The bundle own code runs from: the path itself or a path inside it, never a sibling that only starts the same.
+    @Test func ownCodeRunsFromInsideTheAppsBundle() {
+        let home = "/Applications/cmux.app"
+        #expect(RemoteLayerOwnCode.runs(home, from: home))
+        #expect(RemoteLayerOwnCode.runs(home + "/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample", from: home))
+        #expect(!RemoteLayerOwnCode.runs("/Applications/cmux.app2/Contents/MacOS/cmux", from: home))
+        #expect(!RemoteLayerOwnCode.runs("/Users/me/Downloads/cmux.app", from: home))
+        #expect(!RemoteLayerOwnCode.runs(home, from: nil))
+        #expect(!RemoteLayerOwnCode.runs(home, from: "/"))
+        #expect(!RemoteLayerOwnCode.runs("cmux.app", from: "cmux.app"))
+    }
+
+    /// The code of the process listening at `socket`, by the kernel's audit token for it.
+    static func listener(_ socket: String) throws -> RemoteLayerCode {
+        let fd = try RemoteLayerHelperLauncher.connect(socket: socket)
+        defer { Darwin.close(fd) }
+        return try RemoteLayerHelperLauncher.listenerCode(fd).get()
     }
 
     /// The socket of a cmux embedded as another's helper takes the app's own code connecting, never a copy of it with a
@@ -80,6 +131,14 @@ nonisolated struct RemoteLayerOwnCodeFilesTests {
         defer { Darwin.close(fromSwapped) }
         #expect(Self.answer(fromSwapped) == "value=666")
         #expect(!RemoteLayerEmbeddedApp.admits(try #require(RemoteLayerHelperLauncher.peerToken(fromSwapped)), ownCode: own))
+
+        // A whole copy at another path: not the app this cmux runs from.
+        let whole = try app.connect(try app.copy(app.original, to: "elsewhere-host"), to: path)
+        defer { whole.stop() }
+        let fromWhole = try RemoteLayerEmbeddedAppTests.accept(listener)
+        defer { Darwin.close(fromWhole) }
+        #expect(Self.answer(fromWhole) == "value=1")
+        #expect(!RemoteLayerEmbeddedApp.admits(try #require(RemoteLayerHelperLauncher.peerToken(fromWhole)), ownCode: own))
     }
 
     /// Without the hardened runtime (a DEV build, this test process), dyld takes `DYLD_INSERT_LIBRARIES` with every
@@ -212,11 +271,17 @@ nonisolated struct ReproApp {
 
     /// A copy of the app at another path, its library swapped for another signed on this Mac.
     func swappedCopy() throws -> String {
-        let elsewhere = folder.appending(path: "elsewhere")
-        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
-        let copy = elsewhere.appending(path: "Repro.app").path
-        try FileManager.default.copyItem(atPath: original, toPath: copy)
+        let copy = try copy(original, to: "elsewhere")
         try replace(library: copy, with: folder.appending(path: "evil.dylib"))
+        return copy
+    }
+
+    /// A whole copy of the app at `bundle`, in the folder `name`.
+    func copy(_ bundle: String, to name: String) throws -> String {
+        let elsewhere = folder.appending(path: name)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let copy = elsewhere.appending(path: (bundle as NSString).lastPathComponent).path
+        try FileManager.default.copyItem(atPath: bundle, toPath: copy)
         return copy
     }
 
