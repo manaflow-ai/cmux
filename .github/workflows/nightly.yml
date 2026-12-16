@@ -6860,7 +6860,7 @@ jobs:
           PREBUILD_SHA256: *builder-digest
           CHECKPOINT_CEF: ${{ vars.CMUX_NEXT_CEF_ON_DEMAND == '1' }}
           CHECKPOINT_LANGUAGES: ${{ (vars.CMUX_NEXT_LANGUAGE_PACKS || '1') != '0' }}
-          CHECKPOINT_TOOLS: ${{ vars.CMUX_NEXT_TOOL_PACKS == '1' }}
+          CHECKPOINT_TOOLS: ${{ vars.CMUX_NEXT_TOOL_PACKS || 'default' }}
         run: node "$PUBLISH_TOOLING/nightly/signed-checkpoint.cjs" restore
       - name: Join the Chromium fetch on checkpoint recovery
         if: steps.checkpoint.outputs.restored == 'true' && !env.LEFT_SLOT

@@ -1,5 +1,6 @@
 """Replay the interrupted nightly-next-one signing job without Apple or a publication."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -42,7 +43,7 @@ class SignedCheckpoint(unittest.TestCase):
                         CHANNEL_APP_NAME="cmux NIGHTLY", NIGHTLY_DMG_RELEASE=self.release,
                         NIGHTLY_DMG_IMMUTABLE=self.immutable, NIGHTLY_MARKETING_VERSION="2.0.0-nightly." + BUILD,
                         SIGN_CHANNEL="nightly", CHECKPOINT_KEY=os.urandom(32).hex(), CHECKPOINT_CEF="true",
-                        CHECKPOINT_LANGUAGES="true", PUBLISH_TOOLING=str(ROOT / "scripts"))
+                        CHECKPOINT_LANGUAGES="true", CHECKPOINT_TOOLS="default", PUBLISH_TOOLING=str(ROOT / "scripts"))
         for name in [self.release, self.immutable]:
             (self.first / name).write_bytes(BYTES)
         for name in ["remote-daemon-assets/cmuxd-remote-manifest-" + BUILD + ".json",
@@ -52,6 +53,13 @@ class SignedCheckpoint(unittest.TestCase):
             file = self.first / name
             file.parent.mkdir(exist_ok=True, parents=True)
             file.write_bytes(BYTES + name.encode())
+        self.cef = self.first / "cef-runtime"
+        self.cef_key = "0123456789abcdef"
+        (self.cef / "reused").write_text(self.cef_key + "\n")
+        (self.cef / "cef-runtime.json").write_text(json.dumps({
+            "key": self.cef_key, "size": len(BYTES), "sha256": hashlib.sha256(BYTES).hexdigest(),
+            "url": "https://example.invalid/runtime",
+        }))
         # Run the actual shell pipeline with only the notary tool replaced.
         stub = self.first / "scripts/ci/notarize-nightly-dmg.sh"
         stub.parent.mkdir(parents=True)
@@ -124,6 +132,29 @@ require('node:child_process').execFileSync = (exe, args, options) => {
         self.assertEqual(calls.count("7WLXT3NR37"), 2)
         self.assertNotIn("notarytool", calls)
 
+    def test_reused_chromium_readback_needs_no_upload(self):
+        self.interrupt()
+        self.recover(ok=True)
+        # The actual publisher must select its readback branch without bucket
+        # credentials. Supply the matching readback locally without a request.
+        curl = self.retry / "curl"
+        curl.write_text('#!/bin/bash\nwhile [[ "$1" != -o && $# -gt 0 ]]; do shift; done\ncp "$FIXTURE" "$2"\n')
+        curl.chmod(0o755)
+        subprocess.run(["bash", str(ROOT / "scripts/cmux-next/publish-cef-runtime.sh"), "cef-runtime"],
+                       cwd=self.retry, check=True, timeout=12, capture_output=True,
+                       env={"PATH": f"{self.retry}:{os.environ['PATH']}", "FIXTURE": self.immutable})
+
+    def test_fresh_chromium_pack_and_missing_pack(self):
+        (self.cef / "reused").unlink()
+        self.invoke("Seal the notarized Nightly checkpoint", ok=False)
+        self.assertFalse((self.first / "outputs").exists())
+        shutil.rmtree(self.first / "nightly-checkpoint-1", ignore_errors=True)
+        name = f"cef-runtime-{self.cef_key}.tar.xz"
+        (self.cef / name).write_bytes(BYTES)
+        self.interrupt()
+        self.recover(ok=True)
+        self.assertEqual((self.retry / "cef-runtime" / name).read_bytes(), BYTES)
+
     def test_corrupt_and_missing_bytes_are_never_installed(self):
         self.interrupt()
         file = self.download / (hashlib.sha256(self.immutable.encode()).hexdigest() + ".bin")
@@ -139,7 +170,7 @@ require('node:child_process').execFileSync = (exe, args, options) => {
         for key, value in [("GITHUB_RUN_ID", "999"), ("NIGHTLY_BUILD", "99901"), ("BUILD_SHA", "b"*40),
                            ("GITHUB_WORKFLOW_REF", "wrong"), ("GITHUB_SHA", "c"*40), ("PREBUILD_SHA256", "d"*64), ("NIGHTLY_VARIANT", "x86_64"),
                            ("GITHUB_REF", "refs/heads/main"), ("GITHUB_RUN_ATTEMPT", "1"),
-                           ("CHECKPOINT_KEY", "e"*64), ("CHANNEL_BUNDLE_ID", "wrong")]:
+                           ("CHECKPOINT_KEY", "e"*64), ("CHECKPOINT_TOOLS", "0"), ("CHANNEL_BUNDLE_ID", "wrong")]:
             with self.subTest(key=key):
                 self.recover(**{key: value})
         self.assertFalse((self.retry / "calls").exists())

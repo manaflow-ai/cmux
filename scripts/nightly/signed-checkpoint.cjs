@@ -77,7 +77,7 @@ function open(id) {
 }
 const groups = {
   'remote-daemon-assets': /^cmuxd-remote-[\w.-]+$/,
-  'cef-runtime': /^cef-runtime(?:\.json|-[a-f0-9]+\.tar\.xz)$/,
+  'cef-runtime': /^(?:reused|cef-runtime(?:\.json|-[a-f0-9]{16}\.tar\.xz))$/,
   'language-packs': /^(?:language-packs\.json|[\w.-]+\.tar\.zst)$/,
   'language-packs/tools': /^(?:tool-packs\.json|[\w.-]+\.tar\.zst)$/,
 };
@@ -118,6 +118,19 @@ function save() {
     assert(fs.lstatSync(source).isDirectory());
     for (const file of fs.readdirSync(source).filter(f => allowed.test(f))) {
       add(group + '/' + file, path.join(source, file));
+    }
+  }
+  if (env.CHECKPOINT_CEF === 'true') {
+    // publish-cef-runtime.sh needs the original reuse decision. A pin alone
+    // would send a previously published pack down the missing-upload path.
+    const cef = location('cef-runtime');
+    const pin = JSON.parse(fs.readFileSync(path.join(cef, 'cef-runtime.json')));
+    assert.match(pin.key, /^[0-9a-f]{16}$/);
+    if (hashes['cef-runtime/reused']) {
+      assert.equal(hashes['cef-runtime/reused'], sha(pin.key + '\n'));
+    } else {
+      assert.match(pin.sha256, /^[a-f0-9]{64}$/);
+      assert.equal(hashes['cef-runtime/cef-runtime-' + pin.key + '.tar.xz'], pin.sha256);
     }
   }
   validate({ notary, hashes });
