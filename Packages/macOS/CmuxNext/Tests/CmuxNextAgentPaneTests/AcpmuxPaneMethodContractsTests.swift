@@ -46,6 +46,31 @@ struct AcpmuxPaneMethodContractsTests {
         #expect(try JSONDecoder().decode(AgentPaneHandshake.self, from: legacy).inferenceModeRelay == nil)
     }
 
+    @Test func aRelayThatDropsOnlyTheLastPaidForkCannotAdvertiseSupport() {
+        var seen = 0
+        let supported = AcpmuxPaneMethods.supportsInferenceMode { text, _ in
+            seen += 1
+            guard var frame = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
+                return .refuse(.refuse(.invalidFrame, method: nil, requestID: nil), spend: nil)
+            }
+            var facts = AgentPaneTransport.Facts()
+            if frame["method"] as? String == "chat.inference.new" {
+                frame["method"] = "session/new"
+                facts.startsLocalSession = true
+                facts.needsPathCheck = true
+            }
+            facts.method = frame["method"] as? String
+            if facts.method == "acp.session.fork", var params = frame["params"] as? [String: Any],
+               let meta = params["_meta"] as? [String: [String: String]], meta["acpmux"]?["inferenceMode"] == "zdr" {
+                params.removeValue(forKey: "_meta")
+                frame["params"] = params
+            }
+            return .frame(facts, AgentPaneFrameBox(frame))
+        }
+        #expect(seen == 9)
+        #expect(!supported)
+    }
+
     @Test func everyMethodTheRelayTakesHasAContract() throws {
         let contract = try Self.contract()
         let taken = AcpmuxPaneMethods.requests

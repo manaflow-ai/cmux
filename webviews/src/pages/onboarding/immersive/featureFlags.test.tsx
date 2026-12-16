@@ -105,7 +105,7 @@ test("StepDots dynamically toggles gated onboarding stages on and off via featur
   expect(root.querySelectorAll(".imm-dot-btn").length).toBe(4);
 });
 
-test("renders MobileQR with cmux.com/ios caption, App Store QR target, and PricingWall actions", async () => {
+test("MobileQR keeps the cmux.com/ios caption for both the default and configured App Store targets", async () => {
   const defaultQr = await mount(
     makePayload({
       stage: "iPhone",
@@ -114,7 +114,7 @@ test("renders MobileQR with cmux.com/ios caption, App Store QR target, and Prici
       mobileQRDataURI: "data:image/png;base64,iVBORw0KGgo=",
     }),
   );
-  expect(defaultQr.root.querySelector(".imm-row-detail")?.textContent).toBe("cmux.com/ios");
+  expect(defaultQr.root.querySelector(".imm-mobile-url")?.textContent).toBe("cmux.com/ios");
   expect(defaultQr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.alt).toBe(
     "QR code for https://apps.apple.com/us/app/cmux/id6783338052",
   );
@@ -133,18 +133,19 @@ test("renders MobileQR with cmux.com/ios caption, App Store QR target, and Prici
     }),
   );
   expect(qr.root.querySelector(".imm-card-title")?.textContent).toBe("Get cmux on your phone");
-  expect(qr.root.querySelector(".imm-row-detail")?.textContent).toBe("cmux.com/ios");
+  expect(qr.root.querySelector(".imm-mobile-url")?.textContent).toBe("cmux.com/ios");
   expect(qr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.alt).toBe(
     "QR code for https://apps.apple.com/us/app/cmux/id9999999999",
   );
   expect(qr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.src).toContain("data:image/png;base64");
   expect(qr.root.querySelector<HTMLImageElement>(".imm-mobile-phone-img")).not.toBeNull();
   expect(qr.root.querySelector(".imm-quiet-link")).toBeNull();
-  await act(async () => qr.root.querySelector<HTMLButtonElement>(".imm-mobile-copy-btn")?.click());
-  expect(qr.root.querySelector(".imm-row-detail")?.textContent).toBe("Copied");
+  expect(qr.root.querySelector(".imm-mobile-copy-btn")).toBeNull();
   await act(async () => qr.root.querySelector<HTMLButtonElement>(".imm-primary-full")?.click());
   expect(qr.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);
+});
 
+test("PricingWall shows the checkout prices, machine limits and plan actions", async () => {
   const pricing = await mount(
     makePayload({
       stage: "Plans",

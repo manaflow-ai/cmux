@@ -99,6 +99,8 @@ import Testing
             client.calls.withLock { $0.append("start \(harness ?? "") \(model ?? "")") }
             return (client, "sub", 1)
         })
+        let route = AgentPaneRemoteRoute(machine: "host") { wire }
+        #expect(AgentPaneHandshake.acpmux(.remote(route), sessionId: nil).inferenceModeRelay == nil)
         try await wire.open(onFrame: { frames.append($0) }, onClose: { _, _ in })
         for (index, mode) in [#""free""#, #""free_zdr""#, #""zdr""#, "null"].enumerated() {
             let id = index + 1

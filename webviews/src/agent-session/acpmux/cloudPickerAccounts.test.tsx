@@ -152,7 +152,8 @@ async function pickerHarnesses(snapshot: AcpmuxSnapshot, served?: CloudServed, s
 
 test("a Cloud chat's picker lists none of this Mac's launch profiles when the host says what Cloud serves", async () => {
   const listed = await pickerHarnesses(chat(true), SERVED);
-  expect(listed).toEqual(["claude", "codex", "gemini", "github-copilot"]);
+  expect(listed).toEqual(["claude", "codex", "github-copilot"]);
+  expect(listed).not.toContain("gemini"); // The retired Gemini CLI stays hidden even with a cached catalog.
   for (const id of LOCAL_ONLY) expect(listed).not.toContain(id);
 });
 

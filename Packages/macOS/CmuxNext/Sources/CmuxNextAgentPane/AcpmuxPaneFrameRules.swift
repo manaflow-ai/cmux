@@ -8,19 +8,38 @@ import Foundation
 nonisolated extension AcpmuxPaneMethods {
     /// The app can load an older policy library. Only advertise the route when that library
     /// keeps it on every operation that can start or retarget a hosted chat.
-    static let relaysInferenceMode: Bool = {
-        let route = ["inferenceMode": "free"]
-        let starts: [(String, [String: Any])] = [
-            ("chat.inference.new", ["_meta": ["acpmux": ["harness": "cmux", "inferenceMode": "free"]]]),
-            ("session/set_model", ["_meta": ["acpmux": route]]),
-            ("acp.session.fork", ["live": true, "harness": "cloud-v2", "_meta": ["acpmux": route]]),
-        ]
-        return starts.allSatisfy { method, params in
-            let frame: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": method, "params": params]
-            let rules = frameRules(frame, steps: [.unknownParams, .params], modeFields: nil)
-            return rules.dropped.isEmpty && rules.paramsViolation == nil
+    static let relaysInferenceMode = supportsInferenceMode(check: AgentPaneTransport.checkOne)
+
+    /// Run the loaded library's full frame check once, with no socket, credential or real session.
+    /// A successful check alone is insufficient because an older relay can drop unknown keys.
+    static func supportsInferenceMode(check: (String, AgentPaneTransport.Snapshot) -> AgentPaneTransport.Checked) -> Bool {
+        let sessions = AcpmuxPaneSessions()
+        sessions.add("probe")
+        let state = AgentPaneTransport.Snapshot(isFirst: false, localAppToken: nil, socketPath: nil,
+                                                modeFields: nil, sessions: sessions, options: AcpmuxPermissionOptions())
+        return ["free", "free_zdr", "zdr"].allSatisfy { mode in
+            let meta = ["acpmux": ["inferenceMode": mode]]
+            let operations: [(String, [String: Any])] = [
+                ("chat.inference.new", ["_meta": ["acpmux": ["harness": "cmux", "inferenceMode": mode]]]),
+                ("session/set_model", ["sessionId": "probe", "modelId": "particle-1", "_meta": meta]),
+                ("acp.session.fork", ["sessionId": "probe", "live": true, "harness": "cloud-v2", "_meta": meta]),
+            ]
+            return operations.allSatisfy { method, params in
+                let start = method == "chat.inference.new"
+                let expected = start ? "session/new" : method
+                let frame: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": method, "params": params]
+                guard let text = AcpmuxRequestIds.encode(frame),
+                      case .frame(let facts, let box) = check(text, state), facts.method == expected,
+                      !start || (facts.startsLocalSession && facts.needsPathCheck) else { return false }
+                return box.withFrame { checked in
+                    let params = checked["params"] as? [String: Any]
+                    let meta = params?["_meta"] as? [String: Any]
+                    let mux = meta?["acpmux"] as? [String: Any]
+                    return checked["method"] as? String == expected && mux?["inferenceMode"] as? String == mode
+                }
+            }
         }
-    }()
+    }
 
     /// The answers rule's bounds, which the question reply parser stays inside. Swift holds no copy:
     /// they are policy.json `question_answers`, read once through cmux-agent-pane-policy's `policy`

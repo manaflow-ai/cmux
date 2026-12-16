@@ -176,7 +176,8 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     public init(transport: Transport, connection: AcpmuxConnection? = nil, sessionId: String? = nil, newSession: Bool? = nil) {
         protocolVersion = Self.currentVersion
         self.transport = transport
-        inferenceModeRelay = transport == .acpmuxBridge && AcpmuxPaneMethods.relaysInferenceMode ? true : nil
+        inferenceModeRelay = transport == .acpmuxBridge && connection?.remote == nil
+            && AcpmuxPaneMethods.relaysInferenceMode ? true : nil
         self.connection = connection
         self.sessionId = sessionId
         self.newSession = newSession
