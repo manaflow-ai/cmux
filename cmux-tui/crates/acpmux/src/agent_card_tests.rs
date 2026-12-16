@@ -264,6 +264,22 @@ fn facts_read_this_machine() {
     assert!(card.contains("<where-you-are>") && card.contains("Details:"), "{card}");
 }
 
+#[test]
+fn capabilities_describes_defaults_without_claiming_a_chat_profile() {
+    let text = cli("capabilities", false, Path::new("/"));
+    assert!(text.contains("Default capabilities for a new cmux chat"), "{text}");
+    assert!(!text.contains("What cmux lets you do in this chat"), "{text}");
+    assert!(!text.contains("This chat renders"), "{text}");
+    let value: serde_json::Value =
+        serde_json::from_str(&cli("capabilities", true, Path::new("/"))).unwrap();
+    assert_eq!(value["capability_scope"], "default_profile");
+    assert!(value["capabilities"].is_array());
+
+    let scoped = render(&facts(Place::Local), &[], &no_forks());
+    assert!(scoped.contains("What cmux lets you do in this chat"), "{scoped}");
+    assert!(!scoped.contains("bg_start"), "{scoped}");
+}
+
 /// The card for a local and a Cloud chat with every tool server on, as the PR shows them
 /// (`cargo test -p acpmux --lib example_cards -- --nocapture`).
 #[test]
