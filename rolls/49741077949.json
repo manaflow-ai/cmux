@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49741077949",
+  "recorded_at": "2026-12-16T07:27:28Z",
+  "reason": "cmux-tui f3106ef8092a changes the image's cmux-tui (pinned ccd8d6eedeb8)",
+  "dry_run": false,
+  "cmux_tui": "f3106ef8092a22272280c3512e0224da2af06b0f",
+  "fixes": [
+    {
+      "sha": "f3106ef8092a22272280c3512e0224da2af06b0f",
+      "mergedAt": "2026-12-15T22:05:47-08:00",
+      "subject": "acpmux: stop store-pressure passes the store cannot relieve (#85306)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T07:27:28Z",
+    "snapshot_id": "sh-645e0b964623458585236b498de63b80",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49741077949): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "10e52c7b819f90a59db2b1d7c47ccce2dfb524d8",
+    "image": "cloud-native-auto-f3106ef8-49741077949-1",
+    "revision": "ci-49741077949-1",
+    "at": "2026-12-16T07:27:28Z"
+  },
+  "rolled_back": false
+}
