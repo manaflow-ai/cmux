@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "build": "4988457897601",
+  "notes": "notes/4988457897601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 73923,
+      "title": "acpmux placement honors the fleet pause: first step of one move broker",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85876,
+      "title": "computer-use: a call refused before it acts keeps no window lease",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85884,
+      "title": "tests: name the release cache off where a prefetch test means no proxy",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85896,
+      "title": "computer-use: the denied-during-recording test waits on frames, not the clock",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74932,
+      "title": "Chat snapshot copy: draw text with the host font smoothing",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74932/hv-b3bb383ae730-flow-after.mp4",
+      "source": "manual",
+      "note": "18 hand-posted clips; picked by name"
+    }
+  ]
+}
