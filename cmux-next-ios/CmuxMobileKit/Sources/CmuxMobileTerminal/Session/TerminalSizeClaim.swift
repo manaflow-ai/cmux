@@ -8,7 +8,13 @@ import CmuxMobileLinkFFI
 /// The pure transitions run in `cmux-terminal-sizing` over the link FFI on iOS. The portable
 /// package keeps the same value semantics when the iOS FFI is unavailable.
 public struct TerminalSizeClaimDebounce<Instant: InstantProtocol>: Sendable where Instant.Duration == Duration {
-    public static var defaultDelay: Duration { .seconds(1) }
+    public static var defaultDelay: Duration {
+        #if canImport(CmuxMobileLinkFFI)
+        return .milliseconds(Int64(terminalSizeClaimDefaultDelayMs()))
+        #else
+        return .seconds(1)
+        #endif
+    }
 
     public let delay: Duration
 
@@ -53,7 +59,7 @@ public struct TerminalSizeClaimDebounce<Instant: InstantProtocol>: Sendable wher
     public private(set) var releaseAt: Instant?
     #endif
 
-    public init(delay: Duration = .seconds(1)) {
+    public init(delay: Duration = Self.defaultDelay) {
         self.delay = delay
         #if canImport(CmuxMobileLinkFFI)
         state = TerminalSizeClaimState(
@@ -132,7 +138,7 @@ public final class TerminalSizeClaimer<C: Clock> where C.Duration == Duration {
     private let apply: @MainActor (Bool) -> Void
     private var pending: Task<Void, Never>?
 
-    public init(clock: C, delay: Duration = .seconds(1), apply: @escaping @MainActor (Bool) -> Void) {
+    public init(clock: C, delay: Duration = TerminalSizeClaimDebounce<C.Instant>.defaultDelay, apply: @escaping @MainActor (Bool) -> Void) {
         self.clock = clock
         self.apply = apply
         debounce = TerminalSizeClaimDebounce(delay: delay)
