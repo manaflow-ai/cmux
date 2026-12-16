@@ -459,7 +459,7 @@ function validateTarEntries(tarPath) {
 
 function verifyNoEscapingSymlinks(rootDir, allowSymlinks) {
   const realRoot = fs.realpathSync(rootDir);
-  const stack = [rootDir];
+  const stack = [realRoot];
   while (stack.length > 0) {
     const cur = stack.pop();
     for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {

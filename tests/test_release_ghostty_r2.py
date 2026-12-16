@@ -315,11 +315,25 @@ class ReleaseWorkflowGhosttyFastPathTests(unittest.TestCase):
         ctx = {
             "github.repository_owner": "manaflow-ai",
             "github.repository": "manaflow-ai/cmux",
+            "github.repository_id": "1144115288",
             "github.event_name": "workflow_dispatch",
-            "vars.CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404",
+            "github.run_attempt": 1,
+            "vars.CI_OVERFLOW_LINUX": "",
         }
-        self.assertEqual(evaluate(probe["runs-on"], ctx), "blacksmith-4vcpu-ubuntu-2404")
-        self.assertEqual(evaluate(probe["runs-on"], {**ctx, "vars.CI_OVERFLOW_LINUX": ""}), "cmux-linux")
+        self.assertEqual(evaluate(probe["runs-on"], ctx), "cmux-need-secret-deploy")
+        self.assertEqual(
+            evaluate(probe["runs-on"], {**ctx, "vars.CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404"}),
+            "cmux-need-secret-deploy",
+        )
+        self.assertEqual(
+            evaluate(
+                probe["runs-on"],
+                {**ctx, "github.run_attempt": 2, "vars.CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404"},
+            ),
+            "blacksmith-4vcpu-ubuntu-2404",
+        )
+        self.assertEqual(evaluate(probe["runs-on"], {**ctx, "github.run_attempt": 2}), "cmux-linux")
+        self.assertEqual(evaluate(probe["runs-on"], {**ctx, "github.repository_id": "12345"}), "cmux-linux")
         self.assertEqual(
             evaluate(probe["runs-on"], {**ctx, "github.repository_owner": "fork", "github.repository": "fork/cmux"}),
             "ubuntu-24.04",
@@ -399,6 +413,7 @@ class ReleaseWorkflowGhosttyFastPathTests(unittest.TestCase):
             "needs.resolve-release-cmux-tui-client.result": "success",
             "needs.pick-sign-runner.result": "success",
             "needs.resolve-variants.result": "success",
+            "needs.compile-universal.result": "success",
         }
         # R2 HIT + macOS helper skipped -> signing runs.
         self.assertTrue(evaluate(sign_expr, ok_ctx))

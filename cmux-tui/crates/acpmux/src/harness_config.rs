@@ -69,6 +69,26 @@ pub fn claude(settings_json: &str) -> Choice {
     Choice { model, effort: None }
 }
 
+/// Claude Code's saved default permission mode: `$CLAUDE_CONFIG_DIR/settings.json`
+/// `permissions.defaultMode` (its `/config` "Default permission mode"), as written there. `envs` as
+/// [`read`]. A file that is missing or does not parse, or names no mode, chooses nothing.
+pub fn claude_default_mode(envs: &[&BTreeMap<String, String>]) -> Option<String> {
+    let dir = config_dir("CLAUDE_CONFIG_DIR", ".claude", envs)?;
+    let text = std::fs::read_to_string(dir.join("settings.json")).ok()?;
+    claude_saved_mode(&text)
+}
+
+/// `permissions.defaultMode` of a Claude Code settings.json text.
+pub fn claude_saved_mode(settings_json: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(settings_json)
+        .ok()?
+        .pointer("/permissions/defaultMode")?
+        .as_str()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_owned)
+}
+
 /// `sonnet[1m]` -> `sonnet`; a value that is only a bracket stays as it is.
 fn without_variant(model: &str) -> &str {
     let model = model.trim();

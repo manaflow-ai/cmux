@@ -201,6 +201,15 @@ if [[ "$cmd" != list ]]; then
   name="${1:-}"; [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || die "NAME must be lower case letters, digits and dashes"
   shift
 fi
+# A warm slot whose app sits on another volume (an AWS Mac's /Volumes/ephemeral0) keeps its copy under the slot's own
+# side root (loop.py side_root: ~/Library/Caches/cmux-warm/slot-X/side-root), and a call without CMUX_SIDE_ROOT
+# answered "no side instance warm-b" (2026-12-16). With no root given and no copy of that name in the default root,
+# a slot's side root that holds it is the root.
+if [[ -z "${CMUX_SIDE_ROOT:-}" && -n "$name" && ! -e "$root/$name/.side-instance" ]]; then
+  for slot_root in "$HOME"/Library/Caches/cmux-warm/slot-*/side-root; do
+    if [[ -f "$slot_root/$name/.side-instance" ]]; then root="$(cd "$slot_root" && pwd -P)"; break; fi
+  done
+fi
 dir="$root/$name"
 marker="$dir/.side-instance"
 
