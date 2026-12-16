@@ -594,6 +594,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
                 throw WorkspaceCreationError("The Mac didn't say which tab it opened")
             }
             let id = DaemonTree.tabID(surface: surface)
+            TabLaunchTrace.shared.markLatest(kind: Self.traceKind(kind), "mac_created")
             let tree = try await sync.listNow()
             guard let tab = tree.workspaces.first(where: { $0.id == workspace.id })?.tabs.first(where: { $0.id == id })
                 ?? tree.workspaces.tab(id: id) else {
@@ -602,6 +603,15 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
             return tab
         } catch let error as DaemonReplyError {
             throw WorkspaceCreationError(error.message)
+        }
+    }
+
+    /// The kind a ``TabLaunchTrace`` launch of `kind` names.
+    static func traceKind(_ kind: NewTabKind) -> String {
+        switch kind {
+        case .terminal: "terminal"
+        case .browser: "browser"
+        case .agent: "agent"
         }
     }
 
@@ -1622,6 +1632,7 @@ extension LiveWorkspaceCreationBackend {
         // none ("agent", DaemonTree), which no harness is called.
         let harness = start?.harness ?? sync.tree?.agentTabs[tabID]?.harness
         let model = start?.model
+        TabLaunchTrace.shared.mark(tabID, "start_asked")
         let reply: Data
         do {
             // Each try sends params of its own (a request takes the dictionary it is sent).
@@ -1637,6 +1648,10 @@ extension LiveWorkspaceCreationBackend {
         }
         let result = try Self.appTabStartResult(reply, cwd: folder, bound: sync.tree?.agentTabs[tabID]?.session,
                                                 mac: link.target?.name)
+        if TabLaunchTrace.shared.follows(tabID) {
+            if case .bound(let session) = result { TabLaunchTrace.shared.alias(session, to: tabID) }
+            TabLaunchTrace.shared.mark(tabID, "start_reply", detail: Self.startTimings(reply))
+        }
         if case .bound(let session) = result {
             pendingTabStarts[tabID] = nil
             // Before the first message goes: the effort, mode and options picked (the model went
@@ -1663,6 +1678,14 @@ extension LiveWorkspaceCreationBackend {
             acpmux?.noteStartedHere(session)
         }
         return result
+    }
+
+    /// The daemon's `timings_ms` of an `agent-session-start` answer, as one JSON line (nil: none).
+    static func startTimings(_ reply: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+              let timings = (object["data"] as? [String: Any])?["timings_ms"],
+              let data = try? JSONSerialization.data(withJSONObject: timings, options: [.sortedKeys]) else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     /// The pauses before the start is asked again while the Mac has not issued this iPhone its

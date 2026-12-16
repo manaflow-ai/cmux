@@ -1405,6 +1405,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             #if DEBUG
             if TerminalLatencyTrace.shared.isTraced(self) { TerminalLatencyTrace.hit(.main, data: data) }
             #endif
+            if !tracedOutput {
+                // A new tab's launch: its terminal's first output (the shell's prompt) is here.
+                tracedOutput = true
+                TabLaunchTrace.shared.mark(DaemonTree.tabID(surface: surface), "terminal_output")
+            }
             show(.output(data))
         case .alternateScreen(let on):
             setAlternate(on)
@@ -2115,6 +2120,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private var heldEvents: [DaemonTerminalInbound]?
     /// Failed reattach attempts since the last good attach.
     private var attachRetries = 0
+    /// Its first output was offered to ``TabLaunchTrace`` (a new tab's launch step).
+    private var tracedOutput = false
     /// The reattach retries ran out; the next keystroke tries again.
     private var gaveUp = false
     /// Delays before retrying a failed reattach (seconds); then the error shows.

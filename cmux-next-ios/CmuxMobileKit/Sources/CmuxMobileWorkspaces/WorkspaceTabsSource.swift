@@ -1161,6 +1161,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             #endif
             // T-TABS-06 timing: the Mac's create and list (the page's attach
             // and first output follow in the terminal log).
+            if let provisional { TabLaunchTrace.shared.mark(provisional, "mac_listed") }
             tabsLog.notice("new tab \(tab.id, privacy: .public) (\(option.id, privacy: .public)) listed by the Mac \(Int((Self.uptime - asked) * 1000), privacy: .public) ms after the pick")
         } catch let error as WorkspaceCreationError where error.isForPerson {
             refuse(named(error.message))
