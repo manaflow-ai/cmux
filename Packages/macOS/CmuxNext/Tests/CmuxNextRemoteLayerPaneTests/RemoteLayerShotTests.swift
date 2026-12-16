@@ -51,14 +51,15 @@ struct RemoteLayerShotTests {
     @Test func aRunningHelpersShotIsItsPicture() async throws {
         let launcher = RemoteLayerPaneSessionTests.StandInLauncher()
         let (session, helper, window) = try await RemoteLayerPaneSessionTests.running(launcher)
-        async let reply = RemoteLayerPanes.shot(session, tab: "rl_1")
-        try await RemoteLayerPaneSessionTests.until { helper.messages.contains { $0.type == "snapshot" } }
-        guard case .snapshot(let request)? = helper.messages.last(where: { $0.type == "snapshot" }) else {
-            Issue.record("no snapshot request")
-            return
+        // The helper answers the snapshot request the shot sends.
+        let answering = Task {
+            try await RemoteLayerPaneSessionTests.until { helper.messages.contains { $0.type == "snapshot" } }
+            guard case .snapshot(let request)? = helper.messages.last(where: { $0.type == "snapshot" }) else { return false }
+            helper.send(.picture(.init(id: request.id, png: RemoteLayerPaneSessionTests.tinyPNG, scale: 1)))
+            return true
         }
-        helper.send(.picture(.init(id: request.id, png: RemoteLayerPaneSessionTests.tinyPNG, scale: 1)))
-        let shot = await reply
+        let shot = await RemoteLayerPanes.shot(session, tab: "rl_1")
+        #expect(try await answering.value, "a snapshot request")
         #expect(shot["error"] == nil)
         #expect(shot["tab"] as? String == "rl_1")
         #expect(shot["width"] as? Int == 2)
@@ -67,8 +68,9 @@ struct RemoteLayerShotTests {
         #expect(shot["preview"] as? Bool == false)
         let png = try #require(Data(base64Encoded: try #require(shot["png_base64"] as? String)))
         #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
-        let decoded = try #require(CGImageSourceCreateWithData(png as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
-        #expect((decoded.width, decoded.height) == (2, 1))
+        let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+        let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(decoded.width == 2 && decoded.height == 1)
         #expect(try RemoteLayerControlMethods.answer(shot) != .null)
         window.close()
     }
@@ -81,11 +83,14 @@ struct RemoteLayerShotTests {
         let seq = try #require(helper.messages.compactMap(\.inputSequence).max())
         helper.send(.ack(.init(seq: seq)))
         try await RemoteLayerPaneSessionTests.until { session.phase == .running }
-        async let reply = RemoteLayerPanes.shot(session, tab: "rl_1")
-        try await RemoteLayerPaneSessionTests.until { helper.messages.contains { $0.type == "snapshot" } }
-        try await clock.waitForSleeper()
-        clock.advance(by: .seconds(2))
-        let shot = await reply
+        // The helper stays silent; its 2 seconds pass.
+        let silent = Task {
+            try await RemoteLayerPaneSessionTests.until { helper.messages.contains { $0.type == "snapshot" } }
+            try await clock.waitForSleeper()
+            clock.advance(by: .seconds(2))
+        }
+        let shot = await RemoteLayerPanes.shot(session, tab: "rl_1")
+        try await silent.value
         #expect(shot["code"] as? String == "no_picture")
         #expect((shot["error"] as? String)?.contains("sent no picture") == true)
         #expect(shot["png_base64"] == nil)
