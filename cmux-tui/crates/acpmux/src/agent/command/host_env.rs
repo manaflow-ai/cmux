@@ -15,7 +15,7 @@ pub(crate) fn host_environment() -> Vec<(std::ffi::OsString, std::ffi::OsString)
 }
 
 /// [`host_environment`]'s names.
-fn host_env_allowed(key: &str) -> bool {
+pub(super) fn host_env_allowed(key: &str) -> bool {
     [
         "HOME",
         "USER",

@@ -11,6 +11,8 @@ mod grok_key;
 mod host_env;
 
 use host_env::apply_remote_base;
+#[cfg(test)]
+use host_env::host_env_allowed;
 pub(crate) use host_env::host_environment;
 
 /// A spawn-only profile marker: remote-origin harnesses start from the
