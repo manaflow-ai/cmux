@@ -11,7 +11,7 @@ import UIKit
 /// frames in the chat bench. Its layout is now made off the main thread first, and the row is measured
 /// once it is there.
 @MainActor
-@Suite struct ChatLongBodyAheadTests {
+@Suite(.serialized) struct ChatLongBodyAheadTests {
     /// A long agent report: headings, paragraphs and a list, as the stress profile's agent messages.
     static func report(bytes: Int) -> String {
         var out = "## Delay window\n\n"
@@ -55,6 +55,8 @@ import UIKit
     /// (`cardBodyInset`) and the transcript's text size, so the measure lays nothing out itself.
     @Test func aLongAgentMessageIsLaidOutOffTheMainThreadBeforeItsMeasure() async throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        // The text size the transcript's traits carry (a hostless test's window has none of its own).
+        window.traitOverrides.preferredContentSizeCategory = .large
         let list = UIView(frame: window.bounds)
         window.addSubview(list)
         window.isHidden = false
@@ -69,15 +71,17 @@ import UIKit
         #expect(steady.bodyIsReady(row, width: width))
 
         let context = ChatRowContext(store: AgentChatStore(source: SilentSource()), surface: AgentChatSurface())
-        let made = ChatNativeMarkdownBody.madeOnMain
+        let text = try #require(ChatNativeMarkdownBody.longBody(of: row))
         let height = steady.measure(row, context: context, width: width)
-        #expect(ChatNativeMarkdownBody.madeOnMain == made)
+        #expect(ChatNativeMarkdownBody.madeOnMain[text] == nil)
         #expect(height > 1_500)
     }
 
     /// A row waiting in the measure queue is measured once its body is laid out, and lands with its height.
     @Test func aQueuedRowWaitsForItsBodyThenLands() async throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        // The text size the transcript's traits carry (a hostless test's window has none of its own).
+        window.traitOverrides.preferredContentSizeCategory = .large
         let list = UIView(frame: window.bounds)
         window.addSubview(list)
         window.isHidden = false
@@ -94,18 +98,17 @@ import UIKit
         }
         var landed: [String] = []
         steady.landed = { landed += $0 }
-        let made = ChatNativeMarkdownBody.madeOnMain
         steady.setQueue(rows.map(\.id))
         try await Self.waitUntil { landed.count == 2 }
         #expect(Set(landed) == ["u-a", "u-b"])
-        #expect(ChatNativeMarkdownBody.madeOnMain == made)
+        #expect(ChatNativeMarkdownBody.madeOnMain[ChatNativeMarkdownBody.longBody(of: rows[0]) ?? ""] == nil)
         #expect((steady.height("u-a", .init(revision: 1, fold: 0, hosted: true)) ?? 0) > 1_500)
     }
 
     /// A long message's labels: the ones near the screen get their text before the frame commits, the far
     /// ones a frame at a time, so a 16 KB message coming into view never draws all of its text in one frame.
     @Test func aLongMessageDrawsNearTheScreenFirstThenAFrameAtATime() async throws {
-        let text = Self.report(bytes: 16_000)
+        let text = Self.report(bytes: 16_500)
         let width: CGFloat = 322
         let height = ChatNativeMarkdownBody.layout(text, width: width, category: .large).height
         #expect(height > 3_000)
@@ -134,6 +137,16 @@ import UIKit
         try await Self.waitUntil { body.unfilledLabels == 0 }
         #expect(body.unfilledLabels == 0)
         #expect(labels.allSatisfy { ($0.attributedText?.length ?? 0) > 0 })
+    }
+
+    /// Laid-out bodies are let go oldest first: one more than the cache holds drops only the oldest, never the
+    /// ones just laid out ahead (all of them went at once before, so rows on screen were laid out again).
+    @Test func bodyLayoutsAreLetGoOldestFirst() {
+        let count = ChatNativeMarkdownBody.keptLimit + 1
+        let texts = (0..<count).map { "Report \($0): the relay answered in \($0) ms and nothing else moved." }
+        for text in texts { _ = ChatNativeMarkdownBody.layout(text, width: 301, category: .large) }
+        #expect(!ChatNativeMarkdownBody.isLaidOut(texts[0], width: 301, category: .large))
+        #expect(texts.dropFirst().allSatisfy { ChatNativeMarkdownBody.isLaidOut($0, width: 301, category: .large) })
     }
 
     /// The Feed's markdown (`fillsNearWindow` off) sets every label's text at once, as before.
