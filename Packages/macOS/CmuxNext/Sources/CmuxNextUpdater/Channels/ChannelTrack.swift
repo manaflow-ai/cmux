@@ -3,9 +3,9 @@ public import Foundation
 
 /// One build on a release channel's track (Settings > Updates, the channels view): what it is,
 /// how it fared, and whether this Mac runs it or kept it for an instant rollback.
-nonisolated public struct ChannelBuild: Equatable, Sendable {
+nonisolated public struct ChannelBuild: Equatable, Sendable, Decodable {
     /// How the build fared after it was published.
-    public enum Health: String, Equatable, Sendable {
+    public enum Health: String, Equatable, Sendable, Decodable {
         /// Its canary verdict passed: it was promoted.
         case promoted
         /// Its canary verdict failed: it is held where it is.
@@ -47,13 +47,6 @@ nonisolated public struct ChannelBuild: Equatable, Sendable {
         commit.flatMap { Self.isCommit($0) ? URL(string: "\(Self.repository)/commit/\($0)") : nil }
     }
 
-    /// GitHub's compare page from `installed` to this build: what changes on installing it.
-    /// Nil for the installed build itself or when either commit is unknown.
-    public func compareURL(from installed: ChannelBuild?) -> URL? {
-        guard let from = installed?.commit, let to = commit, from != to, Self.isCommit(from), Self.isCommit(to) else { return nil }
-        return URL(string: "\(Self.repository)/compare/\(from)...\(to)")
-    }
-
     static let repository = "https://github.com/manaflow-ai/cmux"
 
     /// A hex commit id, so a feed value never becomes another URL path.
@@ -81,79 +74,49 @@ nonisolated public struct ChannelTrack: Equatable, Sendable {
     /// The build this Mac runs, when it is on this track.
     public var installed: ChannelBuild? { builds.first(where: \.isInstalled) }
 
-    /// The tracks shown today, one per ring, slowest first (Stable, Nightly, Canary, Dev).
-    /// The Nightly track is every build the appcast offers this Mac's ring plus the older builds
-    /// the feed's build index still lists (the appcast keeps only its newest items), each with its
-    /// canary verdict or pull. The appcast decides which builds exist: a build it offers whose
-    /// notes are not published yet is listed (no commit, no titles) and switchable, so the list
-    /// never trails what the updater installs. Dev takes
-    /// every build CI publishes (`cmux-next-dev` first, then `cmux-next` once promoted), so its
-    /// track is the same index; Stable and Canary have no builds until CI publishes them.
-    /// - Parameters:
-    ///   - index: `notes/index.json`, newest first.
-    ///   - verdicts: each build's canary verdict (`verdicts/<build>.json`: pass, fail, skipped).
-    ///   - pulled: the feed's `pulled.json`.
-    ///   - installedBuild: the running build.
-    ///   - keptBuilds: the builds this Mac kept for rollback.
-    ///   - followed: the ring `updates.channel` picks.
-    ///   - limit: how many recent builds a track shows.
-    ///   - feedItems: this app's own feed. The Dev track also lists its builds the index lacks: the
-    ///     published DEV app's tip feed has no notes index, so its builds come only from there.
-    ///   - tipFeed: `feedItems` is the DEV app's tip feed, whose builds are not nightlies: the
-    ///     Nightly track stays the index alone.
+    /// The tracks shown today, one per ring, slowest first (Stable, Nightly, Canary, Dev), decided in
+    /// Rust (`channels.tracks`, cmux-app-ffi src/updater/channels.rs): the Nightly track is the feed's
+    /// offered builds plus the older ones `index` lists, each with its `verdicts` entry or pull; Dev
+    /// also takes `feedItems` the index lacks; with `tipFeed` Nightly stays the index alone.
     public static func tracks(index: [ReleaseNotesIndexEntry], verdicts: [String: String], pulled: [PulledBuild],
                               installedBuild: String, keptBuilds: Set<String>, followed: UpdateRing,
                               limit: Int = 10, feedItems: [AppcastItem] = [], tipFeed: Bool = false) -> [ChannelTrack] {
-        let pulledByBuild = Dictionary(pulled.map { ($0.build, $0) }, uniquingKeysWith: { first, _ in first })
-        let fromIndex = index.prefix(max(0, limit)).map { entry in
-            ChannelBuild(build: entry.build, shortVersion: entry.shortVersion, date: entry.date, commit: entry.head,
-                         health: pulledByBuild[entry.build] != nil ? .pulled : health(verdict: verdicts[entry.build]),
-                         pulledReason: pulledByBuild[entry.build]?.reason,
-                         isInstalled: entry.build == installedBuild, isKept: keptBuilds.contains(entry.build))
-        }
-        let ahead = tipFeed ? [] : nightlyFeedOnly(feedItems, index: index, followed: followed).map { item in
-            ChannelBuild(build: item.version, shortVersion: item.displayVersion, date: item.date.map(day) ?? "",
-                         health: pulledByBuild[item.version] != nil ? .pulled : health(verdict: verdicts[item.version]),
-                         pulledReason: pulledByBuild[item.version]?.reason,
-                         isInstalled: item.version == installedBuild, isKept: keptBuilds.contains(item.version))
-        }
-        let nightly = (fromIndex + ahead).sorted { KeptVersionStore.isNewer($0.build, than: $1.build) }.prefix(max(0, limit))
-        let indexed = Set(index.map(\.build))
-        let fromFeed = feedItems.filter { !indexed.contains($0.version) && pulledByBuild[$0.version] == nil }.map { item in
-            ChannelBuild(build: item.version, shortVersion: item.displayVersion, date: item.date.map(day) ?? "",
-                         isInstalled: item.version == installedBuild, isKept: keptBuilds.contains(item.version))
-        }
-        let dev = (nightly + fromFeed).sorted { KeptVersionStore.isNewer($0.build, than: $1.build) }.prefix(max(0, limit))
-        return UpdateRing.allCases.map { ring in
-            ChannelTrack(ring: ring, builds: ring == .nightly ? Array(nightly) : ring == .dev ? Array(dev) : [],
-                         isFollowed: ring == followed,
-                         releaseURL: ring == .nightly ? URL(string: "\(ChannelBuild.repository)/releases/tag/nightly-next") : nil)
+        let request: [String: Any] = [
+            "index": index.map { ["build": $0.build, "shortVersion": $0.shortVersion, "date": $0.date, "head": $0.head ?? NSNull()] },
+            "verdicts": verdicts, "pulled": pulled.map { ["build": $0.build, "reason": $0.reason] },
+            "installedBuild": installedBuild, "keptBuilds": Array(keptBuilds), "followed": followed.rawValue,
+            "limit": limit, "feedItems": feedItems.map(\.channelsJSON), "tipFeed": tipFeed,
+        ]
+        struct Wire: Decodable { let ring: String, builds: [ChannelBuild], isFollowed: Bool, releaseUrl: String? }
+        guard let reply = UpdaterRust.call("channels.tracks", request),
+              let data = try? JSONSerialization.data(withJSONObject: reply),
+              let wires = try? JSONDecoder().decode([Wire].self, from: data) else { return [] }
+        return wires.compactMap { wire in
+            UpdateRing(rawValue: wire.ring).map {
+                ChannelTrack(ring: $0, builds: wire.builds, isFollowed: wire.isFollowed, releaseURL: wire.releaseUrl.flatMap(URL.init(string:)))
+            }
         }
     }
 
-    /// The appcast's items the Nightly track lists that the notes index lacks: each one the
-    /// updater offers on the Nightly ring or the followed one, whichever is faster (the rings are a
-    /// ladder), so the running build is never missing from its own list.
-    static func nightlyFeedOnly(_ feedItems: [AppcastItem], index: [ReleaseNotesIndexEntry], followed: UpdateRing) -> [AppcastItem] {
-        let indexed = Set(index.map(\.build))
-        let accepted = UpdateRing.nightly.acceptedSparkleChannels.union(followed.acceptedSparkleChannels)
-        var seen = Set<String>()
-        return feedItems.filter { item in
-            !item.version.isEmpty && !indexed.contains(item.version) && item.isOffered(allowing: accepted)
-                && seen.insert(item.version).inserted
-        }
+    /// The versions of the feed's items the Nightly track lists that `index` lacks (`channels.feed_only`).
+    static func nightlyFeedOnly(_ feedItems: [AppcastItem], index: [ReleaseNotesIndexEntry], followed: UpdateRing) -> [String] {
+        UpdaterRust.call("channels.feed_only", ["feedItems": feedItems.map(\.channelsJSON), "followed": followed.rawValue,
+                                                "index": index.map { ["build": $0.build] }]) as? [String] ?? []
     }
+}
 
-    /// `YYYY-MM-DD` in UTC, as `notes/index.json` writes a build's day.
-    static func day(_ date: Date) -> String {
-        date.formatted(Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day())
+extension ChannelBuild {
+    /// The build as `channels.page` reads it.
+    var channelsJSON: [String: Any] {
+        ["build": build, "shortVersion": shortVersion, "date": date, "commit": commit ?? NSNull(), "health": health.rawValue,
+         "pulledReason": pulledReason ?? NSNull(), "isInstalled": isInstalled, "isKept": isKept]
     }
+}
 
-    static func health(verdict: String?) -> ChannelBuild.Health {
-        switch verdict {
-        case "pass": .promoted
-        case "fail": .held
-        default: .pending
-        }
+extension AppcastItem {
+    /// The item as the `channels.*` ops read it.
+    var channelsJSON: [String: Any] {
+        ["version": version, "displayVersion": displayVersion, "date": date?.timeIntervalSince1970 ?? NSNull(),
+         "sparkleChannel": sparkleChannel ?? NSNull()]
     }
 }
