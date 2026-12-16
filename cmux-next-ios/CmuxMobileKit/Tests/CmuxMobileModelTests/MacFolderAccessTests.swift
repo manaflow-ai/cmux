@@ -33,13 +33,18 @@ import Testing
         allowedUpFront.set(true, forKey: MacFolderAccess.allMacsKey)
         let access = MacFolderAccess(defaults: allowedUpFront)
         #expect(access.allowsAllMacs && access.choice(for: "mac-a") == .allow)
-        let garbage = defaults()
-        garbage.set("yes please", forKey: MacFolderAccess.allMacsKey)
-        #expect(MacFolderAccess(defaults: garbage).allowsAllMacs, "a value that is not a Bool is the default")
+        // A string, as a launch argument (`-cmuxMobile.settings.macFolderAccess.allMacs NO`) gives it,
+        // reads as UserDefaults reads a Bool.
+        let no = defaults()
+        no.set("NO", forKey: MacFolderAccess.allMacsKey)
+        #expect(!MacFolderAccess(defaults: no).allowsAllMacs, "a saved NO is off")
+        let yes = defaults()
+        yes.set("YES", forKey: MacFolderAccess.allMacsKey)
+        #expect(MacFolderAccess(defaults: yes).allowsAllMacs)
     }
 
     /// T99 migration: a Mac set to the old "Default" (saved `ask`, before T99 the note) follows the new
-    /// default; each Mac's own Allow and Don't Allow are kept.
+    /// default; each Mac's own Allow and Don't Allow are kept. The old value is rewritten once.
     @Test func aMacSetToTheOldDefaultFollowsTheNewOneAndOwnChoicesStay() {
         let saved = defaults()
         saved.set(["mac-a": "ask", "mac-b": "deny", "mac-c": "allow", "mac-d": "askFirst"], forKey: MacFolderAccess.choicesKey)
@@ -49,6 +54,20 @@ import Testing
         #expect(access.choice(for: "mac-b") == .deny, "an explicit Don't Allow is kept")
         #expect(access.choice(for: "mac-c") == .allow)
         #expect(access.choice(for: "mac-d") == .ask, "an explicit Ask First is kept")
+        #expect(saved.dictionary(forKey: MacFolderAccess.choicesKey) as? [String: String]
+                == ["mac-b": "deny", "mac-c": "allow", "mac-d": "askFirst"])
+    }
+
+    /// T99 migration: while Allow All Macs was saved on, a Mac set to the old "Default" showed the
+    /// note when every other Mac did not: a narrower choice, kept as Ask First.
+    @Test func aMacSetToTheOldDefaultUnderAllowAllMacsStaysAskFirst() {
+        let saved = defaults()
+        saved.set(true, forKey: MacFolderAccess.allMacsKey)
+        saved.set(["mac-a": "ask"], forKey: MacFolderAccess.choicesKey)
+        let access = MacFolderAccess(defaults: saved)
+        #expect(access.choice(for: "mac-a") == .ask)
+        #expect(access.choice(for: "mac-b") == .allow)
+        #expect(MacFolderAccess(defaults: saved).choice(for: "mac-a") == .ask, "rewritten as askFirst, read again the same")
     }
 
     /// The person can still narrow it: Allow All Macs off is saved and survives a relaunch.

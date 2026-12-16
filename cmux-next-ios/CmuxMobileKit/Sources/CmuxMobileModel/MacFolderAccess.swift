@@ -52,6 +52,8 @@ public final class MacFolderAccess {
 
     /// `[macID: choice]`, only Macs with a choice of their own.
     public static let choicesKey = "cmuxMobile.settings.macFolderAccess"
+    /// A Mac's "Default" as saved before T99 (``init(defaults:)`` reads it once).
+    static let legacyAskValue = "ask"
     /// Settings' (and onboarding's) Allow All Macs: a Mac never chosen for is allowed without
     /// asking. Missing means on (T99): only the person turning it off saves `false`, so a phone
     /// that never chose (every phone before T99, whose off was a missing key) gets full access.
@@ -74,14 +76,15 @@ public final class MacFolderAccess {
         }
         #endif
         let raw = defaults.dictionary(forKey: Self.choicesKey) as? [String: String] ?? [:]
-        choices = raw.compactMapValues(MacFolderChoice.init(rawValue:))
-        allowsAllMacs = Self.allowsAllMacs(saved: defaults.object(forKey: Self.allMacsKey))
-    }
-
-    /// Allow All Macs from what `defaults` holds: on unless the person turned it off (`false`).
-    /// Nothing saved, or a value that is not a Bool, is the default: on.
-    static func allowsAllMacs(saved: Any?) -> Bool {
-        (saved as? Bool) ?? true
+        // Before T99 a Mac's "Default" was saved as `ask`: the note. It was narrower than the rest
+        // only while Allow All Macs was saved on, so there it stays Ask First; otherwise it meant the
+        // default and now follows the new one.
+        let legacyAsk = defaults.bool(forKey: Self.allMacsKey) ? MacFolderChoice.ask : nil
+        choices = raw.compactMapValues { $0 == Self.legacyAskValue ? legacyAsk : MacFolderChoice(rawValue: $0) }
+        // Nothing saved is the default, on. Anything saved reads as UserDefaults reads a Bool, so a
+        // launch argument's `NO` (a string) turns it off as a saved `false` does.
+        allowsAllMacs = defaults.object(forKey: Self.allMacsKey) == nil || defaults.bool(forKey: Self.allMacsKey)
+        if raw.values.contains(Self.legacyAskValue) { save() }
     }
 
     /// The choice that applies to a Mac now: its own, else Allow while Allow All Macs is on (the
