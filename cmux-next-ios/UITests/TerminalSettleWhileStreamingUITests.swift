@@ -63,9 +63,9 @@ final class TerminalSettleWhileStreamingUITests: XCTestCase {
             if round == 1 { keep(app, "\(name)-2-below-the-line") }
             flick(app)
         }
-        try reach(phase, "flood", timeout: 60)
-        keep(app, "\(name)-3-at-rest-after-the-last-fling")
+        // The bench rests the page for two seconds after the last fling, then reports.
         let scroll = try result(app, name: name)
+        keep(app, "\(name)-3-at-rest-after-the-last-fling")
         let timeline = scroll["timeline"] as? [String] ?? []
         XCTAssertEqual(scroll["unexpectedSteps"] as? Int, 0, "a flick brought no older rows, or left the page elsewhere than on its rows: \(scroll["steps"] ?? "-")")
         let fling = scroll["fling"] as? [String: Any] ?? [:]
