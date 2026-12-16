@@ -36,8 +36,9 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         try sending(look: "light", appearance: .light)
     }
 
-    /// A draft with two photos and a file whose uploads take 2 s each: the button before, through and
-    /// after the send, the same circle in the same place throughout.
+    /// A draft with two photos and a file uploading over the demo's slow link (they upload as they
+    /// are attached, ChatGPT's composer): the button is busy and disabled through the uploads, then
+    /// Send, then sent; the same circle in the same place throughout.
     @MainActor
     private func sending(look: String, appearance: XCUIDevice.Appearance) throws {
         XCUIDevice.shared.appearance = appearance
@@ -45,7 +46,7 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEMO_COMPOSER"] = "sending"
-        app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_SECONDS"] = "2"
+        app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_BPS"] = "1536"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-composer"]
         app.launch()
         defer { app.terminate() }
@@ -54,14 +55,10 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         XCTAssertTrue(send.waitForExistence(timeout: 30), "\(look): the send button\n\(app.debugDescription)")
         XCTAssertTrue(app.descendants(matching: .any)["terminal.attachment"].firstMatch.waitForExistence(timeout: 10),
                       "\(look): the demo's attachments")
-        Thread.sleep(forTimeInterval: 1)
         let idle = send.frame
-        try record(app, send, look: look, state: "sending-0-ready", strict: true)
-
-        send.tap()
         var frames: [String] = []
-        var sawSending = false
-        for index in 1...10 {
+        var sawUploading = false
+        for index in 1...40 {
             // One read of the element per frame: label and frame from the same snapshot.
             guard send.waitForExistence(timeout: 2) else {
                 frames.append("\(index) (no send button)")
@@ -69,21 +66,23 @@ final class TerminalSendPlainFillUITests: XCTestCase {
                 continue
             }
             let label = send.label, frame = send.frame
-            if label == "Sending" { sawSending = true }
+            let busy = label == "Uploading attachments"
+            if busy { sawUploading = true; XCTAssertFalse(send.isEnabled, "\(look) frame \(index): Send waits for the uploads") }
             frames.append("\(index) \(label) \(frame)")
             XCTAssertEqual(frame.size.width, idle.size.width, accuracy: 0.5, "\(look) frame \(index): the circle keeps its width")
             XCTAssertEqual(frame.size.height, idle.size.height, accuracy: 0.5, "\(look) frame \(index): the circle keeps its height")
             XCTAssertEqual(frame.midX, idle.midX, accuracy: 0.5, "\(look) frame \(index): the circle stays in place")
-            try record(app, send, look: look, state: "sending-\(index)-\(label == "Sending" ? "busy" : "done")",
-                       strict: label == "Sending")
-            if label != "Sending", index > 2 { break }
+            try record(app, send, look: look, state: "sending-\(index)-\(busy ? "busy" : "ready")", strict: busy)
+            if !busy { break }
             Thread.sleep(forTimeInterval: 0.4)
         }
         let list = XCTAttachment(string: frames.joined(separator: "\n"))
         list.name = "\(look)-sending-frames"
         list.lifetime = .keepAlways
         add(list)
-        XCTAssertTrue(sawSending, "\(look): the button showed its sending state: \(frames)")
+        XCTAssertTrue(sawUploading, "\(look): the button showed its uploading state: \(frames)")
+        XCTAssertTrue(send.isEnabled, "\(look): every upload landed, Send goes")
+        send.tap()
         XCTAssertTrue(app.descendants(matching: .any)["terminal.attachment"].firstMatch.waitForNonExistence(timeout: 15),
                       "\(look): the attachments went with the send")
         Thread.sleep(forTimeInterval: 0.5)
@@ -142,16 +141,21 @@ final class TerminalSendPlainFillUITests: XCTestCase {
             XCTFail("\(look) \(state): no send button")
             return
         }
-        let circle = send.screenshot()
-        let zoom = XCTAttachment(screenshot: circle)
+        // The circle is cut from the same screenshot as the screen, at the frame read right after it:
+        // `send.screenshot()` is a second capture, and when an upload finished between the two (the
+        // label goes "Uploading attachments" to "Send") it came back as the whole screen, so the ring
+        // read the terminal behind it (testSendingDark, 2026-12-15).
+        let frame = send.frame
+        let circle = try Self.crop(screen.image, to: frame)
+        let zoom = XCTAttachment(image: circle)
         zoom.name = "\(look)-\(state)-send"
         zoom.lifetime = .keepAlways
         add(zoom)
 
-        let ring = try Self.ringLumas(circle.image)
+        let ring = try Self.ringLumas(circle)
         let spread = (ring.max() ?? 0) - (ring.min() ?? 0)
         let mean = ring.reduce(0, +) / Double(max(ring.count, 1))
-        let note = XCTAttachment(string: String(format: "frame %@\nring luma mean %.1f spread %.1f\n%@", "\(send.frame)",
+        let note = XCTAttachment(string: String(format: "frame %@\nring luma mean %.1f spread %.1f\n%@", "\(frame)",
                                                 mean, spread, ring.map { String(format: "%.0f", $0) }.joined(separator: " ")))
         note.name = "\(look)-\(state)-ring"
         note.lifetime = .keepAlways
@@ -159,6 +163,16 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         if strict {
             XCTAssertLessThanOrEqual(spread, 10, "\(look) \(state): the send circle is one plain fill, not glass (ring \(ring))")
         }
+    }
+
+    /// The part of a screenshot under `frame` (points), at the screenshot's own scale.
+    private static func crop(_ image: UIImage, to frame: CGRect) throws -> UIImage {
+        let cg = try XCTUnwrap(image.cgImage)
+        let scale = CGFloat(cg.width) / image.size.width
+        let pixels = CGRect(x: frame.minX * scale, y: frame.minY * scale, width: frame.width * scale, height: frame.height * scale)
+            .integral.intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        let cut = try XCTUnwrap(cg.cropping(to: pixels), "the send circle's frame \(frame) is on the screen")
+        return UIImage(cgImage: cut, scale: scale, orientation: .up)
     }
 
     /// Rec. 709 lumas (0-255) at 16 points on rings 80% and 88% of the way out from the circle's centre:
