@@ -23,9 +23,9 @@ public enum TransportKind: String, CaseIterable, Identifiable, Sendable, Codable
     /// The short name (the Settings root's value, the status line).
     public var title: String {
         switch self {
-        case .webrtc: "WebRTC only"
+        case .webrtc: String(localized: "mobile.transport.webrtcOnly", defaultValue: "WebRTC only", bundle: .module)
         case .wireguard: String(localized: "mobile.transport.builtIn", defaultValue: "Built-in", bundle: .module)
-        case .tailscale: "Tailscale only"
+        case .tailscale: String(localized: "mobile.transport.tailscaleOnly", defaultValue: "Tailscale only", bundle: .module)
         }
     }
 
@@ -69,9 +69,9 @@ public enum NotificationPermission: Sendable, Equatable {
     /// "On", "Off" or "Not set" (the Notifications page's permission row).
     public var title: String {
         switch self {
-        case .on: "On"
-        case .off: "Off"
-        case .notDetermined: "Not set"
+        case .on: String(localized: "mobile.notifications.permission.on", defaultValue: "On", bundle: .module)
+        case .off: String(localized: "mobile.notifications.permission.off", defaultValue: "Off", bundle: .module)
+        case .notDetermined: String(localized: "mobile.notifications.permission.notSet", defaultValue: "Not set", bundle: .module)
         }
     }
 
@@ -129,9 +129,9 @@ public enum AppearanceMode: String, CaseIterable, Identifiable, Sendable, Codabl
 
     public var title: String {
         switch self {
-        case .light: "Light"
-        case .dark: "Dark"
-        case .system: "System"
+        case .light: String(localized: "mobile.appearance.light", defaultValue: "Light", bundle: .module)
+        case .dark: String(localized: "mobile.appearance.dark", defaultValue: "Dark", bundle: .module)
+        case .system: String(localized: "mobile.appearance.system", defaultValue: "System", bundle: .module)
         }
     }
 }
@@ -144,8 +144,8 @@ public enum FollowUpBehavior: String, CaseIterable, Identifiable, Sendable, Coda
 
     public var title: String {
         switch self {
-        case .queue: "Queue"
-        case .steer: "Steer"
+        case .queue: String(localized: "mobile.followUp.queue", defaultValue: "Queue", bundle: .module)
+        case .steer: String(localized: "mobile.followUp.steer", defaultValue: "Steer", bundle: .module)
         }
     }
 }
@@ -205,9 +205,9 @@ public enum UltraConnection: String, CaseIterable, Identifiable, Sendable, Codab
 
     public var title: String {
         switch self {
-        case .off: "Off"
-        case .auto: "Auto"
-        case .always: "Always"
+        case .off: String(localized: "mobile.ultra.off", defaultValue: "Off", bundle: .module)
+        case .auto: String(localized: "mobile.ultra.auto", defaultValue: "Auto", bundle: .module)
+        case .always: String(localized: "mobile.ultra.always", defaultValue: "Always", bundle: .module)
         }
     }
 }
