@@ -230,11 +230,12 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     ///
     /// A fetch rebuilds the phone's copy of the terminal from a replay of every row it will hold:
     /// the rows it held, the 2,000 older ones, and every row the agent wrote meanwhile. The agent
-    /// writes 120 rows a second here and the reader flings up through four fetches, so the
-    /// rebuilds hold about 2,000, 10,000 and then 17,000 rows, all the phone's copy keeps. The
-    /// probe's watchdog asks the main queue for a turn every 5 ms and times every step of a
-    /// rebuild (`rebuilds`, `work`, `stalls` in the result): what the main thread does in a
-    /// rebuild must not grow with the rows held.
+    /// writes 120 rows a second here and the reader flings up through fetch after fetch, so the
+    /// rebuilds hold about 2,000, 10,000 and then 17,000 rows, all the phone's copy keeps: from
+    /// there every fetch leaves the reader near the oldest row held, and a rebuild follows a
+    /// rebuild twice a second until the run ends. The probe's watchdog asks the main queue for a
+    /// turn every 5 ms and times every step of a rebuild (`rebuilds`, `work`, `stalls` in the
+    /// result): what the main thread does in a rebuild must not grow with the rows held.
     ///
     /// Prints one `LONG_HISTORY_REBUILD_BENCH` line of JSON. What fails the test: a step of the
     /// main thread's that ran for more than 40 ms of its own CPU time in a rebuild (the search for
@@ -242,12 +243,14 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     /// 100 ms at 17,500, on the simulator's Mac; the longest step left, the Jump to bottom row's
     /// layout, is 11 to 19 ms whatever the rows), and a main queue that waited more than two
     /// frames in the rebuilds of 8,000 rows and more (their median: XCUITest's own reads of the
-    /// app land in one now and then).
+    /// app land in one now and then). And rows placed before their replay was parsed: the cap of
+    /// a still from an earlier rebuild ended a later one's replay half way, the reader was put
+    /// thousands of rows off and the page showed the rows parsed so far.
     @MainActor
     func testARebuildOfALongHistoryDoesNotHoldTheMainThread() throws {
         let app = XCUIApplication()
         app.launchArguments += [
-            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "110",
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "150",
             "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "120000", "-CmuxMobileFloodBenchLinkMs", "90",
             "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "60",
         ]
@@ -267,7 +270,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         // The screen alone is held: the first pull brings 2,000 rows under the finger.
         drag(.slow, holding: 1.5)
         // Up through the rows held, fling after fling, while the agent writes: each fetch is larger.
-        for _ in 0..<30 {
+        for _ in 0..<44 {
             drag(XCUIGestureVelocity(9000))
             hold(0.25)
         }
@@ -291,6 +294,9 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         for run in rebuilds {
             XCTAssertLessThanOrEqual(number(run, "stepCPUms"), 40, "the main thread ran `\(run["step"] ?? "?")` for \(number(run, "stepCPUms")) ms in a rebuild of \(Int(number(run, "rowsAfter"))) rows (\(run["how"] ?? "?")): \(run["steps"] ?? "-")")
         }
+        // A rebuild's rows are placed once its replay is parsed, or at its own still's cap (1.5 s).
+        let early = rebuilds.filter { number($0, "parsedMs") < 0 && number($0, "placedMs") >= 0 && number($0, "placedMs") < 1400 }
+        XCTAssertEqual(early.count, 0, "rows placed before their replay was parsed: \(early.map { "\(Int(number($0, "rowsBefore"))) rows -> \(Int(number($0, "rowsAfter"))), \(number($0, "placedMs")) ms after the reset" })")
         // The main queue's longest wait in each rebuild of a long history: two frames at most.
         let waits = long.map { number($0, "stallMs") }.sorted()
         if !waits.isEmpty {
