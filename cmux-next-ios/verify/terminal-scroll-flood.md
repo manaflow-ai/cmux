@@ -148,9 +148,9 @@ touch):
 
 | What | Before (simulator, iPhone 17 Pro) | After |
 | --- | --- | --- |
-| the scroll indicator held and dragged through 4,000 rows | 37 frames with background where the terminal has rows (the page moved up to 313 rows a frame; the frame holds 53 beyond the page) | 0; the frame stood off its rows in 40 to 45 frames, with the page |
+| the scroll indicator held and dragged through 4,000 rows | 37 frames with background where the terminal has rows (the page moved up to 313 rows a frame; the frame holds 53 beyond the page) | 0; the frame stood off its rows in 25 to 45 frames, with the page |
 | older rows arriving under a reader at rest | Jump to bottom hidden and shown again inside every rebuild | stays |
-| the line at the top of the page after a rebuild of wrapped lines | another line (48 pt) in 1 or 2 of 7 rebuilds | the same line in 9 of 9 |
+| the line at the top of the page after a rebuild of wrapped lines | another line (48 pt) in 1 or 2 of 7 rebuilds | the same line after every rebuild (7 a run; iPhone 17 Pro and iPhone 16e) |
 
 1. **UIKit's own moves had no gate.** A move the screen makes waits for the frame that covers
    it (`TerminalScrollGate`). The indicator's drag is UIKit's: it sets the offset, a hundred
@@ -169,6 +169,17 @@ touch):
    fell to the rows at the end, which are addressed through the scrollbar's last report: a line
    that arrived since moved the place by its rows. A read with a row wider than the grid is cut
    into rows, and a mark near the end is read from it.
+
+Open after these, both in the dark case's runs and marked a known, non-strict failure there:
+
+- **A frame on screen before the screen is told of it.** As a finger leaves the newest rows the
+  first viewport is asked for, 25 rows up. In 3 of 5 dark runs (none of 5 light) the layer held
+  that frame while `presents` had not moved, so it stood at the rows of the viewport before it:
+  1 to 7 frames of rows 25 lines off, at the start of a fling. `TerminalSurfaceView` counts a
+  present only for `contents` set on the main thread.
+- **The end of an indicator drag at the first row** (iPhone 16e): the rows of the drag stayed
+  for 8 frames after the page reached the first row, 4 of them under the gap UIKit opens when
+  the finger is above the indicator's track.
 
 ### Not found on the simulator
 
