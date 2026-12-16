@@ -600,3 +600,21 @@ fn job_plist(
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "login_session_tests.rs"]
 mod tests;
+
+/// Unloads the login-session job this daemon runs as once its home is gone
+/// ([`super::login_placement::job_to_remove_after_home_lost`]), the last step of its shutdown.
+/// `launchctl remove` does not wait for this process: launchd's SIGTERM finds the shutdown done.
+pub(crate) fn remove_own_job_after_home_lost() {
+    let service = std::env::var("XPC_SERVICE_NAME").ok();
+    let Some(label) = super::login_placement::job_to_remove_after_home_lost(
+        service.as_deref(),
+        crate::config::home_lost(),
+    ) else {
+        return;
+    };
+    match launchctl(&["remove", label], LAUNCHCTL_BUDGET) {
+        Ok((true, _)) => tracing::info!(%label, "removed this daemon's job: its home is gone"),
+        Ok((false, said)) => tracing::warn!(%label, "launchctl remove: {said}"),
+        Err(error) => tracing::warn!(%label, "launchctl remove: {error:#}"),
+    }
+}
