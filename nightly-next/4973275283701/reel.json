@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "build": "4973275283701",
+  "notes": "notes/4973275283701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 85283,
+      "title": "ci(release): add encrypted post-notarization DMG checkpoint for arm64, x86_64, and universal",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85275,
+      "title": "ci(nightly): extend sealed notarized DMG checkpoint to x86_64 Intel and universal variants",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85257,
+      "title": "ci: list the mint blocks' load-time imports in the form the sparse lint reads",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85252,
+      "title": "ci: feature-flag-review-drift's re-run spill names its ephemeral-required reason",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85177,
+      "title": "agent-preflight: give the acpmux-protocol check the Swift sources it reads",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85213,
+      "title": "ci(nightly): skip Zig and Ghostty license-archive steps on prebuilt signer",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78776,
+      "title": "cmux NEXT: an agent's parked copy draws its background windows (CEF unthrottle)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78776/hv-d79126628a24-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 85132,
+      "title": "iOS chat: Jump to top lands on the top of the pages the reader has been through",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85249,
+      "title": "release: install the RC commit's own complete cmux-tui manifest when the tree publisher is arm64-only",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85251,
+      "title": "test(cmux-next): show terminal find harness window",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85022,
+      "title": "test(cmux-next): update toolbar choice palette fixtures",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85197,
+      "title": "agent-preflight: test-registry reports the validator's errors, not each warning line",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85219,
+      "title": "ci(nightly-next): the supersede job runs cmux-infra's current script",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83644,
+      "title": "iOS workspaces list: follow the Mac's order by changed rows on personal-changed (stacked on #83127)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
