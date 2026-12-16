@@ -949,8 +949,8 @@ pub(crate) async fn open_pipe_with(
     if !early.is_empty() {
         params["early"] = early.len().into();
     }
-    if fresh {
-        params["fresh"] = true.into();
+    if let (true, Some(object)) = (fresh, params.as_object_mut()) {
+        object.insert("fresh".to_owned(), true.into());
     }
     let request = Message::request(1, method::MUX_REMOTE_PIPE, params);
     // One write: the request line and its early bytes reach the daemon together.
