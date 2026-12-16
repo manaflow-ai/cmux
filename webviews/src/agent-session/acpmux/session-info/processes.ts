@@ -11,7 +11,7 @@
 // The registry wins: a transcript task whose call started a listed process is that process.
 import { acpmuxSend } from "../conversation/acpmuxSends";
 import type { Translate } from "../i18n";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SummaryBackgroundTask } from "../summary/sessionSummary";
 import { replayProcessUpdates } from "./processUpdateReplay";
 import { commandWorkLabel } from "./commandWorkLabel";
@@ -115,6 +115,7 @@ export type ProcessSource = {
   /// Absent or failing, the registry holds the whole list.
   listProcessCalls?(sessionId: string, calls: readonly string[]): Promise<readonly unknown[]>;
   /// Registers the `process_update` listener; returns its removal.
+  listFinishedPage?(sessionId: string, limit: number, cursor?: string): Promise<unknown>;
   watchProcesses(listener: (process: unknown) => void): () => void;
 };
 
@@ -122,7 +123,16 @@ export type ProcessSource = {
 /// updates since subscription are known). `omitted`: ended processes not held and started by no
 /// call of the window's `calls` (`RegistryWindow`); whole-history count is held plus `omitted`
 /// (`backgroundRowCount`). None while the whole list is held.
-export type ProcessRegistry = { processes: readonly SessionInfoProcess[]; listed: boolean; omitted?: number };
+export type ProcessRegistry = {
+  processes: readonly SessionInfoProcess[];
+  listed: boolean;
+  omitted?: number; /// True while additional older finished processes remain on the daemon.
+  hasMoreFinished?: boolean;
+  /// True while a finished-process page fetch is in flight.
+  loadingMoreFinished?: boolean;
+  /// Fetch the next newest-first page of finished processes on demand.
+  loadMoreFinished?: () => void;
+};
 
 const NO_PROCESSES: ProcessRegistry = { processes: [], listed: false };
 
@@ -429,9 +439,87 @@ export function useProcessRegistry(
       },
     );
   }, [partial, source, sessionId, shownCalls]);
+  // Progressive newest-first finished-process paging when `omitted > 0`: never drains tens of
+  // thousands of finished commands up front; fetches one lightweight page on demand as the user
+  // scrolls near the end of the loaded finished list.
+  const finishedCursorRef = useRef<{ sessionId?: string; cursor?: string; exhausted: boolean; inflight: boolean }>({
+    exhausted: false,
+    inflight: false,
+  });
+  const [loadingMoreFinished, setLoadingMoreFinished] = useState(false);
+  if (finishedCursorRef.current.sessionId !== sessionId) {
+    finishedCursorRef.current = { sessionId, cursor: undefined, exhausted: false, inflight: false };
+  }
+  const hasMoreFinished =
+    state.sessionId === sessionId &&
+    (state.omitted ?? 0) > 0 &&
+    !finishedCursorRef.current.exhausted &&
+    source?.listFinishedPage !== undefined;
+  const loadMoreFinished = useCallback(() => {
+    if (!source?.listFinishedPage || !sessionId) return;
+    const book = finishedCursorRef.current;
+    if (book.sessionId !== sessionId || book.inflight || book.exhausted) return;
+    // Start paging from the oldest finished process already held in `state` when no cursor is set.
+    let cursor = book.cursor;
+    if (!cursor && state.sessionId === sessionId) {
+      let oldest: SessionInfoProcess | undefined;
+      for (const proc of state.processes) {
+        if (proc.state === "running") continue;
+        if (!oldest || (proc.endedAt ?? proc.startedAt) < (oldest.endedAt ?? oldest.startedAt)) oldest = proc;
+      }
+      cursor = oldest?.id;
+    }
+    book.inflight = true;
+    setLoadingMoreFinished(true);
+    void source
+      .listFinishedPage(sessionId, 100, cursor)
+      .then((raw) => {
+        if (finishedCursorRef.current.sessionId !== sessionId) return;
+        const reply = (raw ?? {}) as {
+          processes?: unknown;
+          nextCursor?: unknown;
+          hasMore?: unknown;
+          totalFinished?: unknown;
+        };
+        const page = processesOf(reply, sessionId);
+        const nextCursor =
+          typeof reply.nextCursor === "string" && reply.nextCursor.length > 0 ? reply.nextCursor : undefined;
+        const more = reply.hasMore === true || nextCursor !== undefined;
+        finishedCursorRef.current.cursor = nextCursor ?? page.at(-1)?.id ?? cursor;
+        finishedCursorRef.current.exhausted = !more || page.length === 0;
+        if (page.length > 0) {
+          setState((known) => {
+            if (known.sessionId !== sessionId) return known;
+            const merged = arriveProcesses(known, page);
+            const loadedFinished = merged.processes.filter((proc) => proc.state !== "running").length;
+            const nextOmitted =
+              typeof reply.totalFinished === "number"
+                ? Math.max(0, reply.totalFinished - loadedFinished)
+                : Math.max(0, (known.omitted ?? 0) - (merged.processes.length - known.processes.length));
+            return { ...merged, omitted: nextOmitted };
+          });
+        } else if (!more) {
+          setState((known) => (known.sessionId === sessionId ? { ...known, omitted: 0 } : known));
+        }
+      })
+      .catch(() => {
+        // Leave state intact so scrolling can retry cleanly later.
+      })
+      .finally(() => {
+        if (finishedCursorRef.current.sessionId === sessionId) {
+          finishedCursorRef.current.inflight = false;
+          setLoadingMoreFinished(false);
+        }
+      });
+  }, [source, sessionId, state.sessionId, state.processes]);
+
   if (state.sessionId !== sessionId) return NO_PROCESSES;
-  // The whole list read after a window: no count is added.
-  return state;
+  return {
+    ...state,
+    hasMoreFinished,
+    loadingMoreFinished,
+    ...(hasMoreFinished ? { loadMoreFinished } : {}),
+  };
 }
 
 /// Rows Session Info's Background tasks lists for these processes and transcript tasks

@@ -239,6 +239,9 @@ FOLDED: dict[str, tuple[str, ...]] = {
     # The push run builds the table's zlib tool with its own lines before the packed-page test (#68495, #68521), so
     # its commands no longer match the shim-cpp step's line for line; that step runs the same scripts.
     "cmux-next-shim-cpp.yml": ("shim-cpp",),
+    # feat-cmux-next pull requests run these through ci/steps.d/; branches-ignore excludes feat-cmux-next at trigger time.
+    "helm-chart.yml": ("helm-chart",),
+    "shotdiff.yml": ("shotdiff",),
     # feat-cmux-next pull requests run these through ci/steps.toml; branches-ignore excludes feat-cmux-next at trigger time.
     "cmux-next-crash-class.yml": ("cmux-next-crash-class",),
     "cmux-vm-clients.yml": ("cmux-vm-clients-rust", "cmux-vm-sdk"),

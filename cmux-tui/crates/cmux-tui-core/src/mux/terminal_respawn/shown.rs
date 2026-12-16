@@ -203,3 +203,6 @@ impl Mux {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
