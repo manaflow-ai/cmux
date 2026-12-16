@@ -186,9 +186,9 @@ test("recap-only wrap-ups after a question never unpin it", () => {
       recap("r2"),
     ],
     nextSteps: [
-      { at: 0, row: question },
-      { at: 2, row: question },
-      { at: 4, row: question },
+      { at: 0, row: question, turn: 0 },
+      { at: 2, row: question, turn: 0 },
+      { at: 4, row: question, turn: 0 },
     ],
   };
   view.nextSteps[1]!.row = view.rows[2]!;

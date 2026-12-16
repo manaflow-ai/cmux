@@ -186,6 +186,8 @@ export const SUBAGENT_NAMES_TASK = "Watch CI for #33005";
 /// Four background agents in mixed states (Leo, 2026-11-03, watching Claude Code Desktop run agents in
 /// parallel: "yo i want this kind of feature in cmux-next too", then "Tray only, richer").
 export const PARALLEL_AGENTS_SESSION = "mock-parallel-agents";
+/// A reply's question another agent's message was steered in after: it waits pinned above the composer.
+export const WAITING_ASK_SESSION = "mock-waiting-ask";
 
 export const mockSessions: MockSession[] = [
   {
@@ -321,6 +323,42 @@ export const mockSessions: MockSession[] = [
           },
         },
       },
+      { ago: at, mux: "turn_result", msg: { status: "completed" } },
+    ],
+  },
+  {
+    // A reply's question still waiting on the person after another agent's message was steered into
+    // the same turn and answered under its card (#38964): the question pins above the composer (PendingAsks.tsx)
+    // under "Needs your input".
+    sessionId: WAITING_ASK_SESSION,
+    title: "Check the lock path",
+    harness: "claude",
+    model: "claude-opus-5-5",
+    status: "idle",
+    cwd: CMUX,
+    ago: 20,
+    host: LOCAL_HOST,
+    hostKind: "local",
+    reply: "Noted. I'll wait for the run.",
+    history: (at) => [
+      { ago: at + 120_000, mux: "user_message", msg: { text: "Why does capture stop on lock?" } },
+      { ago: at + 120_000, mux: "turn_started" },
+      {
+        ago: at + 90_000,
+        update: text(
+          "The lock screen pauses the capture session, not acpmux.\n\n[taste] Do you mean computer use, still working while the Mac is locked?\n- Yes, computer use\n- No, the capture",
+        ),
+      },
+      {
+        ago: at + 60_000,
+        mux: "user_message",
+        msg: {
+          text: "Pushed abc123; the focused checks are running.",
+          steer: true,
+          _meta: { provenance: { kind: "session_message", from: "mock-session", fromShortName: "ci-lane" } },
+        },
+      },
+      { ago: at + 10_000, update: text("Noted. I'll wait for the run.") },
       { ago: at, mux: "turn_result", msg: { status: "completed" } },
     ],
   },
