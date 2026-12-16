@@ -1163,6 +1163,126 @@ jobs:
               echo "::warning title=Swift package artifacts::could not prepare the app FFI cache; continuing with SwiftPM"
           fi
 
+      - name: Download universal Ghostty CLI helper from R2
+        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && needs.resolve-release-ghostty-cli-helper.outputs.hit == 'true'
+        timeout-minutes: 2
+        env:
+          HELPER_R2_KEY: ${{ needs.resolve-release-ghostty-cli-helper.outputs.key }}
+          HELPER_R2_SHA256: ${{ needs.resolve-release-ghostty-cli-helper.outputs.sha256 }}
+          HELPER_R2_URL: ${{ needs.resolve-release-ghostty-cli-helper.outputs.binary_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p ghostty-cli-helper
+          python3 -IB scripts/cmux-next/release_ghostty_r2.py download \
+            --key "$HELPER_R2_KEY" \
+            --sha256 "$HELPER_R2_SHA256" \
+            --url "$HELPER_R2_URL" \
+            --out ghostty-cli-helper/ghostty
+          for arch in arm64 x86_64; do
+            lipo ghostty-cli-helper/ghostty -verify_arch "$arch"
+          done
+
+      - name: Download universal Ghostty CLI helper
+        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-ghostty-cli-helper
+          path: ghostty-cli-helper
+
+      - name: Publish universal Ghostty CLI helper to R2
+        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true' && matrix.variant == needs.resolve-variants.outputs.primary_variant && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ secrets.CF_R2_ACCOUNT_ID && format('https://{0}.r2.cloudflarestorage.com', secrets.CF_R2_ACCOUNT_ID) || '' }}
+        run: |
+          set -euo pipefail
+          python3 -IB scripts/cmux-next/release_ghostty_r2.py publish \
+            --binary ghostty-cli-helper/ghostty \
+            --sha "$GITHUB_SHA" \
+            --endpoint-url "$R2_ENDPOINT" \
+            --bucket cmux-binaries
+
+      - name: Install universal Ghostty CLI helper
+        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        env:
+          # install-cmux-tui-client.sh verifies the manifest's build-provenance
+          # attestation with gh before trusting it.
+          GH_TOKEN: ${{ github.token }}
+          CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-release-cmux-tui-client.outputs.commit }}
+          CMUX_TUI_CLIENT_MANIFEST: ${{ needs.resolve-release-cmux-tui-client.outputs.manifest }}
+          CMUX_TUI_CLIENT_KEY: ${{ needs.resolve-release-cmux-tui-client.outputs.key }}
+        run: |
+          set -euo pipefail
+          # Xcode defers the TUI. Stage the exact helpers once, outside DerivedData,
+          # before spending a build on a client that cannot be bundled.
+          stage="$(mktemp -d "$RUNNER_TEMP/release-helpers.XXXXXX")"
+          mkdir -p "$stage/Contents"
+          echo "::group::Verify universal Ghostty CLI helper"
+          ./scripts/install-prebuilt-ghostty-cli-helper.sh \
+            ghostty-cli-helper/ghostty \
+            "$stage"
+          echo "::endgroup::"
+          echo "::group::Verify cmux-tui manifest and $RELEASE_VARIANT producers"
+          # A release bundles the universal client of its own commit's cmux-tui
+          # tree (resolve-release-cmux-tui-client) or fails.
+          cmux_tui_commit="$CMUX_TUI_CLIENT_COMMIT"
+          [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "resolve-release-cmux-tui-client produced no commit" >&2; exit 1; }
+          cmux_tui_manifest="${CMUX_TUI_CLIENT_MANIFEST:-manifest.json}"
+          case "$cmux_tui_manifest" in
+            manifest.json|manifest-universal.json) ;;
+            *) echo "resolve-release-cmux-tui-client produced invalid manifest: $cmux_tui_manifest" >&2; exit 1 ;;
+          esac
+          manifest_url="https://files.cmux.com/cmux-tui/${cmux_tui_commit}/${cmux_tui_manifest}"
+          # Only main and rc/** pushes build an Intel cmux-tui; a tree first published from
+          # feat-cmux-next has none in its write-once manifest.json, while an rc/** push
+          # supplements it at manifest-universal.json. A release ships Intel too, so it must
+          # resolve an Intel-capable manifest or fail here. An arm64-only CLI with an
+          # arm64-gated appcast item would leave every Intel Mac on classic.
+          # A dry run may still bundle arm64 only, with a warning.
+          has_x86_manifest() {
+            curl -fsSL --retry 3 "$1" \
+              | python3 -c 'import json,sys; sys.exit(0 if (json.load(sys.stdin).get("binaries") or {}).get("cmux-tui-x86_64-apple-darwin") else 1)'
+          }
+          tui_arch="$RELEASE_VARIANT"
+          if [[ "$RELEASE_VARIANT" != arm64 ]]; then
+            if ! has_x86_manifest "$manifest_url"; then
+              univ_url="https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest-universal.json"
+              if [[ "$cmux_tui_manifest" == "manifest.json" ]] && has_x86_manifest "$univ_url"; then
+                echo "Using universal supplement manifest: $univ_url"
+                manifest_url="$univ_url"
+              else
+                if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -n "$PREPARE_TAG" ]]; then
+                  echo "::error title=No Intel CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; tag a commit an rc/** push built (cmux-tui-artifacts.yml), so this release ships Intel."
+                  exit 1
+                fi
+                if [[ "$RELEASE_VARIANT" == x86_64 ]]; then
+                  echo "::error title=No Intel CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build for x86_64 variant."
+                  exit 1
+                fi
+                echo "::warning title=arm64-only CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; this dry run bundles an arm64-only bin/cmux and its appcast item requires arm64."
+                tui_arch=arm64
+                echo "CMUX_TUI_ARM64_ONLY=1" >> "$GITHUB_ENV"
+              fi
+            fi
+          fi
+          ./scripts/install-cmux-tui-client.sh \
+            "$stage" \
+            --arch "$tui_arch" \
+            --manifest-url "$manifest_url" \
+            --expected-commit "$cmux_tui_commit" \
+            --release-tree-key "$CMUX_TUI_CLIENT_KEY" \
+            --require-capability wireguard-hub \
+            --require-acpmux
+          ./scripts/cmux-next/check-daemon-capabilities.sh \
+            --static-only \
+            --binary "$stage/Contents/Resources/bin/cmux-tui"
+          echo "::endgroup::"
+          echo "RELEASE_HELPERS=$stage/Contents/Resources/bin" >> "$GITHUB_ENV"
+
       - name: Build app (Release)
         if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
@@ -1284,121 +1404,18 @@ jobs:
         with:
           subject-path: remote-daemon-assets/cmuxd-remote-*
 
-      - name: Download universal Ghostty CLI helper from R2
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && needs.resolve-release-ghostty-cli-helper.outputs.hit == 'true'
-        timeout-minutes: 2
-        env:
-          HELPER_R2_KEY: ${{ needs.resolve-release-ghostty-cli-helper.outputs.key }}
-          HELPER_R2_SHA256: ${{ needs.resolve-release-ghostty-cli-helper.outputs.sha256 }}
-          HELPER_R2_URL: ${{ needs.resolve-release-ghostty-cli-helper.outputs.binary_url }}
-        run: |
-          set -euo pipefail
-          mkdir -p ghostty-cli-helper
-          python3 -IB scripts/cmux-next/release_ghostty_r2.py download \
-            --key "$HELPER_R2_KEY" \
-            --sha256 "$HELPER_R2_SHA256" \
-            --url "$HELPER_R2_URL" \
-            --out ghostty-cli-helper/ghostty
-          for arch in arm64 x86_64; do
-            lipo ghostty-cli-helper/ghostty -verify_arch "$arch"
-          done
-
-      - name: Download universal Ghostty CLI helper
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true'
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: cmux-ghostty-cli-helper
-          path: ghostty-cli-helper
-
-      - name: Publish universal Ghostty CLI helper to R2
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true' && matrix.variant == needs.resolve-variants.outputs.primary_variant && github.repository == 'manaflow-ai/cmux'
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: ${{ secrets.CF_R2_ACCOUNT_ID && format('https://{0}.r2.cloudflarestorage.com', secrets.CF_R2_ACCOUNT_ID) || '' }}
-        run: |
-          set -euo pipefail
-          python3 -IB scripts/cmux-next/release_ghostty_r2.py publish \
-            --binary ghostty-cli-helper/ghostty \
-            --sha "$GITHUB_SHA" \
-            --endpoint-url "$R2_ENDPOINT" \
-            --bucket cmux-binaries
-
-      - name: Install universal Ghostty CLI helper
+      - name: Bundle verified release helpers
         if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
-        env:
-          # install-cmux-tui-client.sh verifies the manifest's build-provenance
-          # attestation with gh before trusting it.
-          GH_TOKEN: ${{ github.token }}
-          CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-release-cmux-tui-client.outputs.commit }}
-          CMUX_TUI_CLIENT_MANIFEST: ${{ needs.resolve-release-cmux-tui-client.outputs.manifest }}
-          CMUX_TUI_CLIENT_KEY: ${{ needs.resolve-release-cmux-tui-client.outputs.key }}
         run: |
           set -euo pipefail
-          ./scripts/install-prebuilt-ghostty-cli-helper.sh \
-            ghostty-cli-helper/ghostty \
-            build-universal/Build/Products/Release/cmux.app
-          # A release bundles the universal client of its own commit's cmux-tui
-          # tree (resolve-release-cmux-tui-client) or fails.
-          cmux_tui_commit="$CMUX_TUI_CLIENT_COMMIT"
-          [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "resolve-release-cmux-tui-client produced no commit" >&2; exit 1; }
-          cmux_tui_manifest="${CMUX_TUI_CLIENT_MANIFEST:-manifest.json}"
-          case "$cmux_tui_manifest" in
-            manifest.json|manifest-universal.json) ;;
-            *) echo "resolve-release-cmux-tui-client produced invalid manifest: $cmux_tui_manifest" >&2; exit 1 ;;
-          esac
-          manifest_url="https://files.cmux.com/cmux-tui/${cmux_tui_commit}/${cmux_tui_manifest}"
-          # Only main and rc/** pushes build an Intel cmux-tui; a tree first published from
-          # feat-cmux-next has none in its write-once manifest.json, while an rc/** push
-          # supplements it at manifest-universal.json. A release ships Intel too, so it must
-          # resolve an Intel-capable manifest or fail here. An arm64-only CLI with an
-          # arm64-gated appcast item would leave every Intel Mac on classic.
-          # A dry run may still bundle arm64 only, with a warning.
-          has_x86_manifest() {
-            curl -fsSL --retry 3 "$1" \
-              | python3 -c 'import json,sys; sys.exit(0 if (json.load(sys.stdin).get("binaries") or {}).get("cmux-tui-x86_64-apple-darwin") else 1)'
-          }
-          tui_arch="$RELEASE_VARIANT"
-          if [[ "$RELEASE_VARIANT" != arm64 ]]; then
-            if ! has_x86_manifest "$manifest_url"; then
-              univ_url="https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest-universal.json"
-              if [[ "$cmux_tui_manifest" == "manifest.json" ]] && has_x86_manifest "$univ_url"; then
-                echo "Using universal supplement manifest: $univ_url"
-                manifest_url="$univ_url"
-              else
-                if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -n "$PREPARE_TAG" ]]; then
-                  echo "::error title=No Intel CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; tag a commit an rc/** push built (cmux-tui-artifacts.yml), so this release ships Intel."
-                  exit 1
-                fi
-                if [[ "$RELEASE_VARIANT" == x86_64 ]]; then
-                  echo "::error title=No Intel CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build for x86_64 variant."
-                  exit 1
-                fi
-                echo "::warning title=arm64-only CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; this dry run bundles an arm64-only bin/cmux and its appcast item requires arm64."
-                tui_arch=arm64
-                echo "CMUX_TUI_ARM64_ONLY=1" >> "$GITHUB_ENV"
-              fi
-            fi
-          fi
-          ./scripts/install-cmux-tui-client.sh \
-            build-universal/Build/Products/Release/cmux.app \
-            --arch "$tui_arch" \
-            --manifest-url "$manifest_url" \
-            --expected-commit "$cmux_tui_commit" \
-            --require-capability wireguard-hub \
-            --require-acpmux
-          ./scripts/cmux-next/write-cmux-tui-version.sh \
-            build-universal/Build/Products/Release/cmux.app "$cmux_tui_commit" "$CMUX_TUI_CLIENT_KEY"
-          if [[ "$RELEASE_VARIANT" != universal ]]; then
-            ./scripts/thin-app-bundle.sh build-universal/Build/Products/Release/cmux.app "$RELEASE_VARIANT"
-          fi
-          # The bundled daemon must serve every capability the app relies on.
-          ./scripts/cmux-next/check-daemon-capabilities.sh \
-            --static-only \
-            --binary build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/cmux-tui
+          bin=build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin
+          test -s "$RELEASE_HELPERS/cmux-tui.version"
+          mkdir -p "$bin"
+          rsync -aI "$RELEASE_HELPERS/" "$bin/"
+
+      - name: Thin release app
+        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && matrix.variant != 'universal'
+        run: ./scripts/thin-app-bundle.sh build-universal/Build/Products/Release/cmux.app "$RELEASE_VARIANT"
 
       - name: Verify binary architectures
         if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
