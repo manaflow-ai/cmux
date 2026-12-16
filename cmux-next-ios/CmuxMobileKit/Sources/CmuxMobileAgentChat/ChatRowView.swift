@@ -160,7 +160,7 @@ struct ChatRowView: View {
                 QuestionCard(question: question) { store.answer(question, with: $0) }
                 if question.isPending, question.source.rejectOption != nil {
                     // A phone's answer can be refused (only the Mac may answer); a decline always goes through.
-                    Button("Decline") { store.decline(question) }
+                    Button(String(localized: "Decline", bundle: .module)) { store.decline(question) }
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.top, 4)
@@ -350,9 +350,9 @@ struct PromptMenuButtons: View {
     var body: some View {
         if hasRows {
             if isLast {
-                Button("Edit and Resend", systemImage: "pencil") { context.editAndResend(turnID: turn.id) }
+                Button(String(localized: "Edit and Resend", bundle: .module), systemImage: "pencil") { context.editAndResend(turnID: turn.id) }
             } else if context.canEditEarlier(turnID: turn.id) {
-                Button("Edit and Resend", systemImage: "pencil") { context.editEarlier(turnID: turn.id) }
+                Button(String(localized: "Edit and Resend", bundle: .module), systemImage: "pencil") { context.editEarlier(turnID: turn.id) }
             }
             ChatPolishMenuButtons(store: context.store, turnID: turn.id, prompt: turn.prompt)
         }

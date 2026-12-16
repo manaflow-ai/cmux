@@ -48,7 +48,7 @@ public struct ElevationCard: View {
                 .frame(minHeight: 44)
                 .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 14, style: .continuous))
             HStack(spacing: 8) {
-                Button("Deny") { answer(nil) }
+                Button(String(localized: "Deny", bundle: .module)) { answer(nil) }
                     .buttonStyle(CmuxMobileCapsuleButtonStyle(.destructive, size: .bar))
                     .disabled(sending)
                 Button(action: approve) {

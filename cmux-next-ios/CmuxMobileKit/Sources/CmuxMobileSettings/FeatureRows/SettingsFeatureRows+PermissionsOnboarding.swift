@@ -32,7 +32,7 @@ private struct PermissionsOnboardingRow: View {
                     )) { _ in shown = nil }
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Close") { shown = nil }
+                            Button(String(localized: "Close", bundle: .module)) { shown = nil }
                                 .accessibilityIdentifier("settings.developer.permissionsPage.close")
                         }
                     }

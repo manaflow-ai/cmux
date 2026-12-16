@@ -122,7 +122,7 @@ public struct TeamAppearanceEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Close", systemImage: "xmark") { dismiss() }
+                    Button(String(localized: "Close", bundle: .module), systemImage: "xmark") { dismiss() }
                 }
             }
         }
@@ -299,7 +299,7 @@ public struct TeamAppearanceEditor: View {
             }
             .accessibilityIdentifier("teamAppearance.iconMode")
         } else {
-            Picker("Icon", selection: $mode) {
+            Picker(String(localized: "Icon", bundle: .module), selection: $mode) {
                 ForEach(GlyphMode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)

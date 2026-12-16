@@ -244,7 +244,7 @@ public struct ConnectMacSteps: View {
         VStack(alignment: .leading, spacing: 8) {
             step(1, signInText)
             if let openAccount {
-                Button("Account Settings", action: openAccount)
+                Button(String(localized: "Account Settings", bundle: .module), action: openAccount)
                     .font(theme.type.rowSubtitle.weight(.semibold))
                     .foregroundStyle(theme.colors.label)
                     .accessibilityIdentifier("connect-mac.account")

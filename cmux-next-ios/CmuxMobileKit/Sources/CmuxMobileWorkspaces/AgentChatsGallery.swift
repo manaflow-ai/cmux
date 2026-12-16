@@ -51,7 +51,7 @@ public struct AgentChatsGallery: View {
                 }
             }
             .alert("Couldn't do that", isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
-                Button("OK", role: .cancel) {}
+                Button(String(localized: "OK", bundle: .module), role: .cancel) {}
             } message: {
                 Text(model.failure ?? "")
             }
@@ -61,9 +61,9 @@ public struct AgentChatsGallery: View {
             .toolbar {
                 if backend.scenario == "live" {
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        Button("Work") { backend.work() }
+                        Button(String(localized: "Work", bundle: .module)) { backend.work() }
                             .accessibilityIdentifier("agentChats.gallery.work")
-                        Button("New") { backend.startChat() }
+                        Button(String(localized: "New", bundle: .module)) { backend.startChat() }
                             .accessibilityIdentifier("agentChats.gallery.new")
                     }
                 }

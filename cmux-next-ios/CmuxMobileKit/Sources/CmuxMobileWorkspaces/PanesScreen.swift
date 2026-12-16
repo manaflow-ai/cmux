@@ -34,8 +34,8 @@ struct PanesScreen: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityIdentifier("panes.rename.field")
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { Task { await source.renamePane(pane, to: paneName) } }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Rename", bundle: .module)) { Task { await source.renamePane(pane, to: paneName) } }
                     .keyboardShortcut(.defaultAction)
             } message: { _ in
                 Text("Leave the name empty to clear it.", bundle: .module)
@@ -44,8 +44,8 @@ struct PanesScreen: View {
                 get: { source.pendingLayoutUndo != nil },
                 set: { shown in if !shown { source.pendingLayoutUndo = nil } }
             ), presenting: source.pendingLayoutUndo) { pending in
-                Button("Undo", role: .destructive) { Task { await source.undoLayout(confirming: pending) } }
-                Button("Cancel", role: .cancel) {}
+                Button(String(localized: "Undo", bundle: .module), role: .destructive) { Task { await source.undoLayout(confirming: pending) } }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { pending in
                 Text(pending.closing == 1 ? "This closes 1 pane on the Mac." : "This closes \(pending.closing) panes on the Mac.")
             }
@@ -54,8 +54,8 @@ struct PanesScreen: View {
                 get: { source.pendingClose != nil },
                 set: { shown in if !shown { source.resolvePendingClose(false) } }
             )) {
-                Button("Close", role: .destructive) { source.resolvePendingClose(true) }
-                Button("Cancel", role: .cancel) { source.resolvePendingClose(false) }
+                Button(String(localized: "Close", bundle: .module), role: .destructive) { source.resolvePendingClose(true) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) { source.resolvePendingClose(false) }
             } message: {
                 Text(source.pendingClose?.message ?? "")
             }
@@ -180,7 +180,7 @@ struct PanesScreen: View {
             ForEach(layout.swapDirections(of: pane.id), id: \.self) { direction in
                 Button(direction.title, systemImage: direction.systemImage) { Task { await source.swap(pane, direction) } }
             }
-            Button("Rename Pane…", systemImage: "pencil") {
+            Button(String(localized: "Rename Pane…", bundle: .module), systemImage: "pencil") {
                 // The current name, so Rename without typing keeps it.
                 paneName = pane.name
                 source.renamingPane = pane
@@ -188,12 +188,12 @@ struct PanesScreen: View {
         }
         if layout.panes.count > 1, !source.tabs(of: pane).isEmpty {
             Section {
-                Button("Move Pane to New Workspace", systemImage: "macwindow.badge.plus") { Task { await source.movePaneToNewWorkspace(pane) } }
+                Button(String(localized: "Move Pane to New Workspace", bundle: .module), systemImage: "macwindow.badge.plus") { Task { await source.movePaneToNewWorkspace(pane) } }
             }
         }
         if screen.panes.count > 1 {
             Section {
-                Button("Close Pane", systemImage: "xmark.rectangle", role: .destructive) { Task { await source.closePane(pane) } }
+                Button(String(localized: "Close Pane", bundle: .module), systemImage: "xmark.rectangle", role: .destructive) { Task { await source.closePane(pane) } }
             }
         }
     }
@@ -229,7 +229,7 @@ struct PanesScreen: View {
     }
 
     @ViewBuilder private func tabMenu(_ tab: WorkspaceTab, in pane: WorkspaceLayout.Pane, layout: WorkspaceLayout) -> some View {
-        Button("Open Tab", systemImage: "arrow.up.forward.square") {
+        Button(String(localized: "Open Tab", bundle: .module), systemImage: "arrow.up.forward.square") {
             source.activate(tab.id)
             dismiss()
         }
@@ -243,7 +243,7 @@ struct PanesScreen: View {
                         }
                     }
                 }
-                Button("Move Tab to New Column", systemImage: "rectangle.split.3x1") { Task { await source.moveTabToNewColumn(tab) } }
+                Button(String(localized: "Move Tab to New Column", bundle: .module), systemImage: "rectangle.split.3x1") { Task { await source.moveTabToNewColumn(tab) } }
                 Menu("Move Tab to New Dock Column", systemImage: "sidebar.right") {
                     ForEach(DockEdge.allCases, id: \.self) { edge in
                         Button(edge.title, systemImage: edge.systemImage) { Task { await source.moveTab(tab, toNewDock: edge) } }
@@ -266,7 +266,7 @@ struct PanesScreen: View {
                 }
             }
         }
-        Button("Close Tab", systemImage: "xmark", role: .destructive) { Task { _ = await source.close(tab.id) } }
+        Button(String(localized: "Close Tab", bundle: .module), systemImage: "xmark", role: .destructive) { Task { _ = await source.close(tab.id) } }
     }
 
     static func symbol(_ kind: WorkspaceTab.Kind) -> String {
@@ -285,9 +285,9 @@ struct PanesScreen: View {
            let pane = screen.panes.first(where: \.isFocused) ?? screen.panes.first {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("Undo Layout Change", systemImage: "arrow.uturn.backward.square") { Task { await source.undoLayout() } }
+                    Button(String(localized: "Undo Layout Change", bundle: .module), systemImage: "arrow.uturn.backward.square") { Task { await source.undoLayout() } }
                     if screen.hasSplits {
-                        Button("Equalize Splits", systemImage: "equal.square") { Task { await source.equalizeSplits() } }
+                        Button(String(localized: "Equalize Splits", bundle: .module), systemImage: "equal.square") { Task { await source.equalizeSplits() } }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -303,8 +303,8 @@ struct PanesScreen: View {
                         }
                     }
                     Section {
-                        Button("New Pane", systemImage: "rectangle.badge.plus") { Task { await source.newPane(from: pane, column: false) } }
-                        Button("New Column", systemImage: "rectangle.split.3x1") { Task { await source.newPane(from: pane, column: true) } }
+                        Button(String(localized: "New Pane", bundle: .module), systemImage: "rectangle.badge.plus") { Task { await source.newPane(from: pane, column: false) } }
+                        Button(String(localized: "New Column", bundle: .module), systemImage: "rectangle.split.3x1") { Task { await source.newPane(from: pane, column: true) } }
                     }
                 } label: {
                     Image(systemName: "plus")

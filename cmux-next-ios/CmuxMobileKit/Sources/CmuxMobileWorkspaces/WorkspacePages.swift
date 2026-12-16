@@ -44,7 +44,7 @@ struct WorkspacePages: ViewModifier {
                 ForEach(ChatForkDestination.allCases) { destination in
                     Button(destination.title) { Task { await source.fork(tab.id, to: destination) } }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             }
     }
 

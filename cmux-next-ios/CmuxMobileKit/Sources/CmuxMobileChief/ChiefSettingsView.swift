@@ -250,15 +250,15 @@ public struct ChiefSettingsView: View {
                 Text("Connect to your Mac to choose Chief's model.", bundle: .module)
                     .foregroundStyle(.secondary)
                 if let report, let model = Self.currentModelName(report) {
-                    LabeledContent("Model", value: model)
+                    LabeledContent(String(localized: "Model", bundle: .module), value: model)
                         .accessibilityIdentifier("chief.settings.lastModel")
                 }
             } else if let report {
-                Picker("Harness", selection: binding(\.harness, report.engine.harness ?? "claude")) {
+                Picker(String(localized: "Harness", bundle: .module), selection: binding(\.harness, report.engine.harness ?? "claude")) {
                     ForEach(report.harnesses, id: \.self) { Text(Self.harnessName($0)).tag($0) }
                 }
                 .accessibilityIdentifier("chief.settings.harness")
-                Picker("Model", selection: binding(\.model, Self.modelSelection(report))) {
+                Picker(String(localized: "Model", bundle: .module), selection: binding(\.model, Self.modelSelection(report))) {
                     // No "Default" item: the row of the model the default runs is selected, and picking
                     // it again writes nothing (Lucas 2026-12-08). An older Mac names none: Default stays.
                     if Self.modelSelection(report) == "default" { Text(Self.defaultModelLabel(report)).tag("default") }
@@ -272,7 +272,7 @@ public struct ChiefSettingsView: View {
                 // No effort to pick on a harness that takes none: no row,
                 // rather than a picker that does nothing.
                 if !report.offered.efforts.isEmpty || report.choice.effort != nil {
-                    Picker("Effort", selection: binding(\.effort, Self.effortSelection(report))) {
+                    Picker(String(localized: "Effort", bundle: .module), selection: binding(\.effort, Self.effortSelection(report))) {
                         if Self.effortSelection(report) == "default" {
                             Text(Self.defaultLabel(report.engine.effort.map(Self.effortName))).tag("default")
                         }
@@ -352,14 +352,14 @@ public struct ChiefSettingsView: View {
     /// show the standard disabled dimming.
     private var notificationsSection: some View {
         Section {
-            Toggle("Hide Alerts", isOn: $muted)
+            Toggle(String(localized: "Hide Alerts", bundle: .module), isOn: $muted)
                 .tint(Color(uiColor: .systemGreen))
                 .accessibilityIdentifier("chief.settings.hideAlerts")
                 .onChange(of: muted) { _, on in
                     guard on != session.isMuted else { return }
                     session.setMuted(on) { withAnimation(.default.unlessReduceMotion) { muted = !on } }
                 }
-            Toggle("Send Read Receipts", isOn: $receipts)
+            Toggle(String(localized: "Send Read Receipts", bundle: .module), isOn: $receipts)
                 .tint(Color(uiColor: .systemGreen))
                 .accessibilityIdentifier("chief.settings.readReceipts")
                 .onChange(of: receipts) { _, on in
@@ -450,10 +450,10 @@ public struct ChiefSettingsView: View {
     private var diagnosticsSection: some View {
         Section {
             DisclosureGroup(String(localized: "mobile.chief.diagnostics", defaultValue: "Diagnostics", bundle: .module)) {
-                LabeledContent("Engine read", value: session.engineError.map { String(describing: $0) } ?? "OK")
-                LabeledContent("Report", value: session.engineReportIsCurrent ? "Current" : (report == nil ? "None" : "Kept from earlier"))
+                LabeledContent(String(localized: "Engine read", bundle: .module), value: session.engineError.map { String(describing: $0) } ?? "OK")
+                LabeledContent(String(localized: "Report", bundle: .module), value: session.engineReportIsCurrent ? "Current" : (report == nil ? "None" : "Kept from earlier"))
                 if let failure = session.lastTurnFailure {
-                    LabeledContent("Last failed turn", value: failure.detail)
+                    LabeledContent(String(localized: "Last failed turn", bundle: .module), value: failure.detail)
                 }
             }
         }
@@ -740,7 +740,7 @@ struct ChiefIdentityEditor: View {
                         try await session.rename(value)
                     }
                 } label: {
-                    LabeledContent("Name", value: name)
+                    LabeledContent(String(localized: "Name", bundle: .module), value: name)
                 }
                 .accessibilityIdentifier("chief.settings.name")
                 if let report = session.engineReport, report.avatarSupported {
@@ -750,7 +750,7 @@ struct ChiefIdentityEditor: View {
                             try await setAvatar(value)
                         }
                     } label: {
-                        LabeledContent("Avatar", value: session.avatar)
+                        LabeledContent(String(localized: "Avatar", bundle: .module), value: session.avatar)
                     }
                     .accessibilityIdentifier("chief.settings.avatar")
                 }
@@ -825,7 +825,7 @@ struct ChiefFieldEditor: View {
                 if saving {
                     CmuxSpinner(role: .button)
                 } else {
-                    Button("Save") { Task { await commit() } }
+                    Button(String(localized: "Save", bundle: .module)) { Task { await commit() } }
                         .disabled(!canSave)
                         .accessibilityIdentifier("chief.settings.save")
                 }

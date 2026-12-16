@@ -61,11 +61,11 @@ struct NativeBrowserPage: View {
             // In the system's order for a permission (Allow Once, Allow While Using App, Don't Allow):
             // the most likely first, Don't Allow as the cancel at the bottom. No default button:
             // the person reads it (HIG Alerts).
-            Button("Allow") { model.answerSignInPrompt(.allow) }
+            Button(String(localized: "Allow", bundle: .module)) { model.answerSignInPrompt(.allow) }
                 .accessibilityIdentifier("browser.signIn.allow")
-            Button("Always Allow") { model.answerSignInPrompt(.alwaysAllow) }
+            Button(String(localized: "Always Allow", bundle: .module)) { model.answerSignInPrompt(.alwaysAllow) }
                 .accessibilityIdentifier("browser.signIn.always")
-            Button("Don't Allow", role: .cancel) { model.answerSignInPrompt(.dontAllow) }
+            Button(String(localized: "Don't Allow", bundle: .module), role: .cancel) { model.answerSignInPrompt(.dontAllow) }
                 .accessibilityIdentifier("browser.signIn.dontAllow")
         } message: { prompt in
             Text(Self.signInMessage(site: prompt.site))
@@ -169,11 +169,11 @@ struct NativeBrowserProblem: View {
         Group {
             if canRetry {
                 // retry-prompt-ok: loads the page again (the person started its server, or the network is back)
-                Button("Try Again", action: retry)
+                Button(String(localized: "Try Again", bundle: .module), action: retry)
                     .accessibilityIdentifier("browser.native.retry")
             }
             if canMirror {
-                Button("Mirror from Mac", action: mirror)
+                Button(String(localized: "Mirror from Mac", bundle: .module), action: mirror)
                     .accessibilityLabel(Text("Mirror from \(macName)", bundle: .module))
                     .accessibilityHint(Text("Shows \(macName)'s page instead of this \(CmuxMobileDevice.name)'s.", bundle: .module))
                     .accessibilityIdentifier("browser.native.mirror")

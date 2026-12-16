@@ -46,7 +46,7 @@ struct CommandPaletteSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", systemImage: "xmark") { source.palette = nil }
+                    Button(String(localized: "Close", bundle: .module), systemImage: "xmark") { source.palette = nil }
                         .accessibilityIdentifier("palette.close")
                 }
             }
@@ -115,10 +115,10 @@ struct PaletteKeys: View {
     var body: some View {
         let terminalShown = source.tabs.first { $0.id == source.activeTabID }?.kind == .terminal
         ZStack {
-            Button("Command Palette") { source.openPalette() }
+            Button(String(localized: "Command Palette", bundle: .module)) { source.openPalette() }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
             if !terminalShown {
-                Button("Search actions and tabs") { source.openPalette() }
+                Button(String(localized: "Search actions and tabs", bundle: .module)) { source.openPalette() }
                     .keyboardShortcut("k", modifiers: .command)
             }
         }

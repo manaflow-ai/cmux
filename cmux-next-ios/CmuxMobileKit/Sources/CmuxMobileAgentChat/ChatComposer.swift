@@ -463,7 +463,7 @@ struct ChatComposer: View {
             // The agent list scrolls; the action a person reaches for does not.
             if let fork {
                 Section {
-                    Button("Fork Conversation…", systemImage: "arrow.triangle.branch") { fork() }
+                    Button(String(localized: "Fork Conversation…", bundle: .module), systemImage: "arrow.triangle.branch") { fork() }
                         .accessibilityIdentifier("agentChat.composer.fork")
                 }
             }
@@ -752,10 +752,10 @@ struct ChatComposer: View {
         .animation(.cmuxMobileSnap.unlessReduceMotion, value: state)
         .contextMenu {
             if state == .queue {
-                Button("Queue (send after this turn)", systemImage: "text.line.last.and.arrowtriangle.forward") {
+                Button(String(localized: "Queue (send after this turn)", bundle: .module), systemImage: "text.line.last.and.arrowtriangle.forward") {
                     send(steer: CmuxMobilePreferences.steersMidTurn(queue: true))
                 }
-                Button("Steer Now (Interrupt)", systemImage: "arrow.uturn.right") { send(steer: true) }
+                Button(String(localized: "Steer Now (Interrupt)", bundle: .module), systemImage: "arrow.uturn.right") { send(steer: true) }
             }
         }
         .accessibilityLabel(state == .stop ? "Stop" : "Send")
@@ -1091,22 +1091,22 @@ struct QueuedPromptsView: View {
                 row(item)
                     // The agent pane's queue actions (its wording), on a long press.
                     .contextMenu {
-                        Button("Send now", systemImage: "arrow.up.circle") { store.sendQueuedNow(item.id) }
-                        Button("Edit queued prompt", systemImage: "pencil") {
+                        Button(String(localized: "Send now", bundle: .module), systemImage: "arrow.up.circle") { store.sendQueuedNow(item.id) }
+                        Button(String(localized: "Edit queued prompt", bundle: .module), systemImage: "pencil") {
                             editText = item.text
                             editing = item
                         }
                         if store.queue.count > 1 {
-                            Button("Move up", systemImage: "arrow.up") { store.moveQueued(item.id, by: -1) }
+                            Button(String(localized: "Move up", bundle: .module), systemImage: "arrow.up") { store.moveQueued(item.id, by: -1) }
                                 .disabled(index == 0)
-                            Button("Move down", systemImage: "arrow.down") { store.moveQueued(item.id, by: 1) }
+                            Button(String(localized: "Move down", bundle: .module), systemImage: "arrow.down") { store.moveQueued(item.id, by: 1) }
                                 .disabled(index == store.queue.count - 1)
                         }
-                        Button("Remove queued prompt", systemImage: "xmark", role: .destructive) { store.removeQueued(item.id) }
+                        Button(String(localized: "Remove queued prompt", bundle: .module), systemImage: "xmark", role: .destructive) { store.removeQueued(item.id) }
                     }
                     .accessibilityActions {
-                        Button("Send now") { store.sendQueuedNow(item.id) }
-                        Button("Edit queued prompt") {
+                        Button(String(localized: "Send now", bundle: .module)) { store.sendQueuedNow(item.id) }
+                        Button(String(localized: "Edit queued prompt", bundle: .module)) {
                             editText = item.text
                             editing = item
                         }
@@ -1120,8 +1120,8 @@ struct QueuedPromptsView: View {
                 // Prompts are code-like: no autocorrect, no capitals (full verify D5).
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { store.editQueued(item.id, text: editText) }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            Button(String(localized: "Save", bundle: .module)) { store.editQueued(item.id, text: editText) }
                 .disabled(editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.defaultAction)
         }
@@ -1130,12 +1130,12 @@ struct QueuedPromptsView: View {
         .confirmationDialog("Remove queued message?",
                             isPresented: Binding(get: { confirmingRemoval != nil }, set: { if !$0 { confirmingRemoval = nil } }),
                             titleVisibility: .visible, presenting: confirmingRemoval) { item in
-            Button("Copy and Remove") {
+            Button(String(localized: "Copy and Remove", bundle: .module)) {
                 UIPasteboard.general.string = item.text
                 store.removeQueued(item.id)
             }
-            Button("Remove", role: .destructive) { store.removeQueued(item.id) }
-            Button("Cancel", role: .cancel) {}
+            Button(String(localized: "Remove", bundle: .module), role: .destructive) { store.removeQueued(item.id) }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: { _ in
             Text("Your draft stays in the composer.", bundle: .module)
         }
@@ -1155,7 +1155,7 @@ struct QueuedPromptsView: View {
                 Text(store.queuePausedNote).font(.footnote.weight(.semibold)).lineLimit(large ? 4 : 2)
             }
             if !large { Spacer(minLength: 4) }
-            Button("Resume", systemImage: "play.fill") { store.resumeQueue() }
+            Button(String(localized: "Resume", bundle: .module), systemImage: "play.fill") { store.resumeQueue() }
                 .font(.footnote.weight(.semibold))
                 .lineLimit(1)
                 .buttonStyle(.cmuxPressFill)
@@ -1348,28 +1348,28 @@ struct ChatPlusMenu: View, Equatable {
         return Menu {
             Section {
                 if CameraPicker.isAvailable {
-                    Button("Camera", systemImage: "camera") { actions.camera() }
+                    Button(String(localized: "Camera", bundle: .module), systemImage: "camera") { actions.camera() }
                 } else {
                     // Simulators and devices without a camera: say why instead of failing on tap.
                     Button {} label: {
-                        Label("Camera", systemImage: "camera")
+                        Label(String(localized: "Camera", bundle: .module), systemImage: "camera")
                         Text("No camera on this device", bundle: .module)
                     }
                     .disabled(true)
                 }
-                Button("Photos", systemImage: "photo.on.rectangle") { actions.photos() }
-                Button("Files", systemImage: "paperclip") { actions.files() }
+                Button(String(localized: "Photos", bundle: .module), systemImage: "photo.on.rectangle") { actions.photos() }
+                Button(String(localized: "Files", bundle: .module), systemImage: "paperclip") { actions.files() }
             }
             Section {
                 if let plan = store.planModeSwitch {
-                    Toggle("Plan Mode", systemImage: "checklist", isOn: Binding(
+                    Toggle(String(localized: "Plan Mode", bundle: .module), systemImage: "checklist", isOn: Binding(
                         get: { plan.isOn(currentModeID: current) },
                         set: { store.setMode(plan.mode(on: $0)) }
                     ))
                 }
                 if !store.modes.isEmpty {
                     Menu {
-                        Picker("Permission mode", selection: Binding(
+                        Picker(String(localized: "Permission mode", bundle: .module), selection: Binding(
                             get: { current ?? "" },
                             set: { store.setMode($0) }
                         )) {
@@ -1377,7 +1377,7 @@ struct ChatPlusMenu: View, Equatable {
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        Label("Permission Mode", systemImage: "lock.shield")
+                        Label(String(localized: "Permission Mode", bundle: .module), systemImage: "lock.shield")
                     }
                 }
                 if !commands.isEmpty {
@@ -1391,7 +1391,7 @@ struct ChatPlusMenu: View, Equatable {
                             }
                         }
                     } label: {
-                        Label("Commands", systemImage: "slash.circle")
+                        Label(String(localized: "Commands", bundle: .module), systemImage: "slash.circle")
                     }
                 }
             }

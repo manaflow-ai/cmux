@@ -22,7 +22,7 @@ struct ScreensPage: View {
             .toolbar {
                 if source.canEditTabs {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("New Screen", systemImage: "plus") { Task { await source.newScreen() } }
+                        Button(String(localized: "New Screen", bundle: .module), systemImage: "plus") { Task { await source.newScreen() } }
                             .disabled(source.pendingTabTitle != nil)
                             .accessibilityIdentifier("screens.new")
                     }
@@ -39,8 +39,8 @@ struct ScreensPage: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityIdentifier("screens.rename.field")
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { Task { await source.renameScreen(screen, to: screenName) } }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Rename", bundle: .module)) { Task { await source.renameScreen(screen, to: screenName) } }
                     .keyboardShortcut(.defaultAction)
             }
             // Close Screen's question when a tab on it is busy (the workspace's own is under this page).
@@ -48,8 +48,8 @@ struct ScreensPage: View {
                 get: { source.pendingClose != nil },
                 set: { shown in if !shown { source.resolvePendingClose(false) } }
             )) {
-                Button("Close", role: .destructive) { source.resolvePendingClose(true) }
-                Button("Cancel", role: .cancel) { source.resolvePendingClose(false) }
+                Button(String(localized: "Close", bundle: .module), role: .destructive) { source.resolvePendingClose(true) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) { source.resolvePendingClose(false) }
             } message: {
                 Text(source.pendingClose?.message ?? "")
             }
@@ -102,17 +102,17 @@ struct ScreensPage: View {
             if source.canEditTabs {
                 Menu {
                     if !screen.isActive {
-                        Button("Select Screen", systemImage: "checkmark.rectangle.stack") { Task { await source.selectScreen(screen) } }
+                        Button(String(localized: "Select Screen", bundle: .module), systemImage: "checkmark.rectangle.stack") { Task { await source.selectScreen(screen) } }
                     }
-                    Button("Duplicate Screen", systemImage: "plus.square.on.square") { Task { await source.duplicateScreen(screen) } }
-                    Button("Rename Screen…", systemImage: "pencil") {
+                    Button(String(localized: "Duplicate Screen", bundle: .module), systemImage: "plus.square.on.square") { Task { await source.duplicateScreen(screen) } }
+                    Button(String(localized: "Rename Screen…", bundle: .module), systemImage: "pencil") {
                         // The current name, so Rename without typing keeps it.
                         screenName = screen.name
                         source.renamingScreen = screen
                     }
                     if count > 1 {
                         Section {
-                            Button("Close Screen", systemImage: "xmark.rectangle", role: .destructive) {
+                            Button(String(localized: "Close Screen", bundle: .module), systemImage: "xmark.rectangle", role: .destructive) {
                                 Task { await source.closeScreen(screen) }
                             }
                         }

@@ -40,14 +40,14 @@ struct TabGroupPage: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityIdentifier("tabGroup.rename.field")
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { Task { await source.editGroup(.rename(name), group: groupID) } }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Rename", bundle: .module)) { Task { await source.editGroup(.rename(name), group: groupID) } }
                     .keyboardShortcut(.defaultAction)
             }
             .alert("Set Tab Group Icon", isPresented: $choosingEmoji) {
                 TextField("Emoji", text: $emojiText)
-                Button("Cancel", role: .cancel) {}
-                Button("Set") {
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Set", bundle: .module)) {
                     if let emoji = WorkspaceIcon.emoji(emojiText) { Task { await source.editGroup(.setIcon(emoji), group: groupID) } }
                 }
                 .disabled(WorkspaceIcon.emoji(emojiText) == nil)
@@ -68,8 +68,8 @@ struct TabGroupPage: View {
                 get: { source.pendingClose != nil },
                 set: { shown in if !shown { source.resolvePendingClose(false) } }
             )) {
-                Button("Close", role: .destructive) { source.resolvePendingClose(true) }
-                Button("Cancel", role: .cancel) { source.resolvePendingClose(false) }
+                Button(String(localized: "Close", bundle: .module), role: .destructive) { source.resolvePendingClose(true) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) { source.resolvePendingClose(false) }
             } message: {
                 Text(source.pendingClose?.message ?? "")
             }
@@ -106,7 +106,7 @@ struct TabGroupPage: View {
                 if source.canEditTabs {
                     appearance(group)
                     Section {
-                        Button("New Tab in Group", systemImage: "plus.square.dashed") { Task { await source.newTabInGroup(groupID) } }
+                        Button(String(localized: "New Tab in Group", bundle: .module), systemImage: "plus.square.dashed") { Task { await source.newTabInGroup(groupID) } }
                     }
                     moves
                     Section {
@@ -166,7 +166,7 @@ struct TabGroupPage: View {
                         Task { await source.editGroup(.setIcon(symbol), group: groupID) }
                     }
                 }
-                Button("Emoji…", systemImage: "face.smiling") {
+                Button(String(localized: "Emoji…", bundle: .module), systemImage: "face.smiling") {
                     emojiText = ""
                     choosingEmoji = true
                 }

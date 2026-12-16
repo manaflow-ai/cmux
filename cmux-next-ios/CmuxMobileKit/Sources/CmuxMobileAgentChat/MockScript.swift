@@ -210,7 +210,7 @@ struct MockScript {
                     Text("WebRTC", bundle: .module).tag(0)
                     Text("WireGuard", bundle: .module).tag(1)
                 } label: {
-                    Label("Transport", systemImage: "point.3.connected.trianglepath.dotted")
+                    Label(String(localized: "Transport", bundle: .module), systemImage: "point.3.connected.trianglepath.dotted")
                 }
             }
         }
@@ -231,7 +231,7 @@ struct MockScript {
                             Text(kind.displayName).tag(kind)
                         }
                     } label: {
-                        Label("Transport", systemImage: "point.3.connected.trianglepath.dotted")
+                        Label(String(localized: "Transport", bundle: .module), systemImage: "point.3.connected.trianglepath.dotted")
                     }
                 }
             }

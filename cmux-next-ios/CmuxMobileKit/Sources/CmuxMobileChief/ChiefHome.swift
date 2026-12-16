@@ -125,8 +125,8 @@ public struct ChiefHome: View {
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             .accessibilityIdentifier("chief.newChief.name")
-                        Button("Cancel", role: .cancel) {}
-                        Button("Create") {
+                        Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                        Button(String(localized: "Create", bundle: .module)) {
                             let name = newChiefName
                             Task { await sources.createChief(named: name) }
                         }
