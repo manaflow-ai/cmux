@@ -8,6 +8,10 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      reuse_rc_helper:
+        description: "Use an attested universal helper from this RC branch on an exact build-input match"
+        type: boolean
+        default: false
       prepare_tag:
         description: "Optional intended public tag (vX.Y.Z) for a signed, unpublished handoff"
         type: string
@@ -139,6 +143,15 @@ jobs:
           key: zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}
           restore-keys: zig-packages-
 
+      - name: Verify the RC helper inputs, attestation and slices
+        id: rc-verify
+        if: inputs.reuse_rc_helper && github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/')
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/cmux-next/release_ghostty_stage.py restore
+
       - name: Build universal Ghostty CLI helper
         env:
           CMUX_SKIP_ZIG_BUILD: "0"
@@ -146,7 +159,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ghostty-cli-helper
-          ./scripts/build-ghostty-cli-helper.sh --universal --output ghostty-cli-helper/ghostty
+          if [[ '${{ steps.rc-verify.outputs.hit }}' != true ]]; then
+            CMUX_SKIP_ZIG_BUILD=0 CMUX_DISABLE_GHOSTTY_HELPER_CACHE=1 \
+              ./scripts/build-ghostty-cli-helper.sh --universal --output ghostty-cli-helper/ghostty
+          fi
           # One arch per -verify_arch call: the cv2 VM images ship llvm-lipo, even as /usr/bin/lipo, and it
           # reads a second arch as a second input ("-verify_arch requires exactly one input file", runs
           # 48169577968 and 48193442812). Apple lipo takes the same one-arch form.
