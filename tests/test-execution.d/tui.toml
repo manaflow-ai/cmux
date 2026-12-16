@@ -19,10 +19,6 @@ path = "tests/test_tui_installers.py"
 lane = "legacy"
 
 [[test]]
-path = "tests/test_tui_intel_prewarm.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_tui_npm_package_artifact.py"
 lane = "linux-guard"
 
