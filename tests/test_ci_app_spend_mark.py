@@ -187,7 +187,6 @@ class Workflows(unittest.TestCase):
         ("cmux-next-remote-browser-host-publish.yml", "publish"),
         ("cmux-next-resource-budget-dispatch.yml", "dispatch"),
         ("cmux-tui-release-delivery.yml", "delivery"),
-        ("cu-driver-eval-dispatch.yml", "dispatch"),
         ("debug-labs-keys-dispatch.yml", "dispatch"),
         ("dogfood-artifact-publish.yml", "capture-inputs"),
         ("dogfood-artifact-publish.yml", "capture-report"),
