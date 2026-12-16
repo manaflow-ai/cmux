@@ -59,4 +59,4 @@ if [ "$PROVISIONS_ALL_DEVICES" != "true" ]; then
   exit 1
 fi
 
-cp "$TMP_PROFILE" "$PROFILE_PATH"
+install -m 0644 "$TMP_PROFILE" "$PROFILE_PATH"
