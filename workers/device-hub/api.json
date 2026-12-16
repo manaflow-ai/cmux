@@ -482,6 +482,21 @@
         "x-cmux-open": true,
         "additionalProperties": true
       }
+    },
+    {
+      "name": "sessions.websocket",
+      "method": "GET",
+      "path": "/v1/sessions/:id/ws",
+      "auth": "ticket+device",
+      "input": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "output": {
+        "type": "object",
+        "x-cmux-open": true,
+        "additionalProperties": true
+      }
     }
   ],
   "events": [

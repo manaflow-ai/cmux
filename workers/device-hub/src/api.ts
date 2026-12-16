@@ -38,6 +38,7 @@ export const DEVICE_HUB_ROUTES = [
   ["PUT", "/v1/settings", "settings.put", "session+device"],
   ["GET", "/v1/audit", "audit.list", "session+device"],
   ["GET", "/v1/user/ws", "user.websocket", "session+device"],
+  ["GET", "/v1/sessions/:id/ws", "sessions.websocket", "ticket+device"],
 ] as const;
 
 type RegistryRoute = {
