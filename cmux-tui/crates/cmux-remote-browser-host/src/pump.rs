@@ -17,7 +17,27 @@ use cmux_rd_engine::{
     EncodeRequest, Encoded, EngineConfig, EngineStats, MediaEngine, Output, StreamError,
 };
 use cmux_rd_proto::{DatagramHeader, DatagramKind, InputEvent as RdInput};
-use cmux_remote_browser::proto::InputEvent;
+use cmux_remote_browser::proto::{Control, InputEvent, ScreenInfo, ViewerCaps};
+use cmux_remote_browser::session::ScreenSize;
+
+/// Default frame rate before the viewer reports a display refresh rate or cap.
+pub const DEFAULT_FPS: u32 = 60;
+/// Upper bound on negotiated remote browser frame rate (120 Hz ProMotion).
+pub const MAX_FPS: u32 = 120;
+
+/// Resolves the target frame rate from a viewer's display refresh rate and
+/// capability ceiling (`caps.max_fps`). Zero means unspecified; both zero
+/// fall back to [`DEFAULT_FPS`]. Clamped to `1..=MAX_FPS`.
+pub fn negotiate_fps(screen_hz: u32, caps_max_fps: Option<u32>) -> u32 {
+    let cap = caps_max_fps.filter(|&fps| fps > 0).map(|fps| fps.min(MAX_FPS));
+    let hz = (screen_hz > 0).then(|| screen_hz.min(MAX_FPS));
+    match (hz, cap) {
+        (Some(h), Some(c)) => h.min(c).max(1),
+        (Some(h), None) => h.max(1),
+        (None, Some(c)) => c.max(1),
+        (None, None) => DEFAULT_FPS,
+    }
+}
 
 /// The source's encoder behind a trait (VideoToolbox on macOS).
 pub trait FrameEncoder {
@@ -34,6 +54,8 @@ pub trait FrameEncoder {
     ) -> Result<bool, String>;
     fn set_kbps(&mut self, kbps: u32);
     fn kbps(&self) -> u32;
+    /// Updates the encoder's expected frame rate when the negotiated cadence changes.
+    fn set_fps(&mut self, _fps: u32) {}
 }
 
 /// What the source does after one pump call.
@@ -214,6 +236,37 @@ impl<E: FrameEncoder> Pump<E> {
         self.engine.stats()
     }
 
+    /// Current target frame rate applied to the media engine and active encoders.
+    pub fn max_fps(&self) -> u32 {
+        self.engine.max_fps()
+    }
+
+    /// Updates the target frame rate on the media engine and every active stream encoder.
+    pub fn set_max_fps(&mut self, max_fps: u32) {
+        let clamped = max_fps.clamp(1, MAX_FPS);
+        self.engine.set_max_fps(clamped);
+        self.main.encoder.set_fps(clamped);
+        for slot in self.popups.values_mut() {
+            slot.encoder.set_fps(clamped);
+        }
+    }
+
+    /// Applies viewer `rb.open` / `rb.screen` refresh-rate negotiation to this pump.
+    pub fn apply_control_fps(&mut self, msg: &Control, caps_max_fps: &mut Option<u32>) -> u32 {
+        let next = match msg {
+            Control::Open { screen, caps, .. } => {
+                *caps_max_fps = (caps.max_fps > 0).then(|| caps.max_fps.min(MAX_FPS));
+                negotiate_fps(screen.refresh_hz, *caps_max_fps)
+            }
+            Control::Screen { screen, .. } => negotiate_fps(screen.refresh_hz, *caps_max_fps),
+            _ => return self.max_fps(),
+        };
+        if next != self.max_fps() {
+            self.set_max_fps(next);
+        }
+        self.max_fps()
+    }
+
     /// The page stream's encoder.
     pub fn encoder(&self) -> &E {
         &self.main.encoder
@@ -332,4 +385,22 @@ fn input_ack(datagram: &[u8]) -> Option<u32> {
         return None;
     }
     Some(u32::from_le_bytes(payload.get(..4)?.try_into().ok()?))
+}
+
+/// Builds the default `rb.open` control used when a stream carrier viewer joins before
+/// sending an explicit `rb.open` over the service channel.
+pub fn open_control(viewer: &str, screen: ScreenSize) -> Control {
+    Control::Open {
+        tab: "tab-1".into(),
+        profile: "remote".into(),
+        viewer: viewer.into(),
+        screen: ScreenInfo {
+            css_width: screen.css_width,
+            css_height: screen.css_height,
+            scale: screen.scale,
+            refresh_hz: DEFAULT_FPS,
+            color_space: "srgb".into(),
+        },
+        caps: ViewerCaps { codecs: vec!["h264".into()], tile_codecs: vec![], max_fps: DEFAULT_FPS },
+    }
 }

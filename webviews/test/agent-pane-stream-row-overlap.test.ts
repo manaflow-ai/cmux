@@ -274,7 +274,8 @@ await requireBrowserLane("agent-pane-stream-row-overlap.test.ts", async () => {
       logLevel: "error",
     });
     await vite.listen();
-    await warmViteServer(vite, "/");
+    // Match realPaneLane. A cold pane can take over 100 s to compile before either browser starts.
+    await warmViteServer(vite, "/", { timeoutMs: 180_000 });
     for (const [name, engine] of engines) browsers.set(name, await engine.launch({ headless: true }));
   });
   afterAll(async () => {
@@ -480,7 +481,10 @@ await requireBrowserLane("agent-pane-stream-row-overlap.test.ts", async () => {
                               (key) => !["offset", "easing", "composite", "computedOffset"].includes(key),
                             ),
                           );
-                        return `${[...new Set(props)].join("+")}@${Math.round((effect?.getComputedTiming().progress ?? 0) * 100)}`;
+                        const timing = effect?.getComputedTiming();
+                        const progress = Math.round((timing?.progress ?? 0) * 100);
+                        const clock = [animation.startTime, animation.currentTime, timing?.delay, timing?.duration];
+                        return `${[...new Set(props)].join("+")}@${progress}(start,time,delay,ms=${clock.join(",")})`;
                       })
                       .join(",") +
                     `|tr=${getComputedStyle(row).translate}|top=${row.style.top}|clip=${getComputedStyle(row).clipPath}|ink=${JSON.stringify(pairIndex === 0 ? upperInk : lowerInk)}|box=${JSON.stringify(row.getBoundingClientRect())}|layout=${row.offsetTop},${row.offsetHeight}|transform=${getComputedStyle(row).transform}|margin=${getComputedStyle(row).marginTop}|frames=${JSON.stringify(row.getAnimations().map((animation) => (animation.effect as KeyframeEffect).getKeyframes()))}`,
@@ -918,10 +922,15 @@ await requireBrowserLane("agent-pane-stream-row-overlap.test.ts", async () => {
         // follow deadband), so the view no longer follows while the reply grows in sight.
         await turn(id, async () => {
           if (!scenario.scrolledUp) return;
+          await page.locator(".acpmux-cancel").waitFor({ state: "attached" });
           await page.mouse.move(450, 300);
           await page.mouse.wheel(0, -60);
         });
-        await page.locator(".acpmux-row--final-footer").waitFor({ timeout: 60_000 });
+        // The footer can be outside the mounted rows while reading scrollback. Observe the
+        // running-to-idle transition there without moving the reader or clearing held clips.
+        const footer = page.locator(".acpmux-row--final-footer");
+        if (scenario.scrolledUp) await page.locator(".acpmux-cancel").waitFor({ state: "detached", timeout: 60_000 });
+        else await footer.waitFor({ timeout: 60_000 });
         // fixed-wait: the reply's last lines drain and its rows come to rest.
         await page.waitForTimeout(800);
         // At rest no row keeps a clip: a tail glide's clip held under the reader's scroll and left on
@@ -941,6 +950,12 @@ await requireBrowserLane("agent-pane-stream-row-overlap.test.ts", async () => {
         const report = await stop(page);
         console.log(`OVERLAP_REPORT ${JSON.stringify({ engine: name, scenario: scenario.name, ...report })}`);
         await assertReplyReleased(page, id, scenario.scrolledUp);
+        if (scenario.scrolledUp) {
+          await page.locator(".acpmux-scroll").evaluate((node) => {
+            node.scrollTop = node.scrollHeight;
+          });
+          await footer.waitFor({ timeout: 10_000 });
+        }
         await page.close();
         expect(report.frames).toBeGreaterThan(20);
         expect({

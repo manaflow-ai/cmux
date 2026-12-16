@@ -1594,6 +1594,31 @@ def build_stress(control, measured, workspaces, terminals):
     return made
 
 
+def keep_logs(root, dest, cap=2 << 20):
+    """Copies the app's and acpmux's logs out of the scratch root before it is removed, so a run whose chat
+    never rendered says why in report.tgz. Each file keeps its last `cap` bytes."""
+    kept = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.endswith(".app") and d != "capture"]
+        for name in files:
+            if not (name.endswith(".log") or ".log." in name):
+                continue
+            source = os.path.join(folder, name)
+            relative = os.path.relpath(source, root)
+            target = os.path.join(dest, relative)
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(source, "rb") as reader:
+                    reader.seek(max(0, os.path.getsize(source) - cap))
+                    data = reader.read()
+                with open(target, "wb") as writer:
+                    writer.write(data)
+                kept.append(relative)
+            except OSError as error:
+                say(f"  note: kept log {relative}: {error}")
+    return kept
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--app", help="an app bundle to launch (a copy of it is not made)")
@@ -1764,6 +1789,8 @@ def main(argv=None):
             app.end()
             timing["app_quit_ended_unix_s"] = time.time()
         dialog.__exit__(None, None, None)
+        # Every run, not only one that could not measure: a chat skipped as unrendered still exits 0.
+        extra["kept_logs"] = keep_logs(root, os.path.join(args.out, "logs"))
         shutil.rmtree(root, ignore_errors=True)
     # Which process crashed during the run, if one did (the dialog is off, the report is on disk).
     reports = foreign.crash_reports(os.path.join(pwd.getpwuid(os.getuid()).pw_dir, "Library/Logs/DiagnosticReports"), started)

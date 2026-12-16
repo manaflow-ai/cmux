@@ -460,12 +460,19 @@ class PullRequestShardsTest(unittest.TestCase):
                     out.write("// changed\n")
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "change")
+        # A copy that caches its out-of-tree reads by id(selector) hands a new Selector a freed one's reads when the
+        # id is reused (cmux-infra#8980 keeps them on the selector): start each pick without them.
+        getattr(ps, "_READS", {}).clear()
         found, _ = ps.touched(wa.Selector(self.root), wa.changed(self.root, "HEAD^1", "HEAD"))
         return None if found is None else sorted(found)
 
     def test_a_source_touches_the_tests_that_import_it_not_the_always_set(self) -> None:
         self.assertEqual(self.touched("webviews/src/leaf.ts"), ["webviews/test/leaf.test.ts"])
-        self.assertEqual(self.touched("webviews/src/hub.ts"), [])  # only through leaf.ts and other.ts
+        # hub.ts is imported only by leaf.ts and other.ts: one hop reaches no test, two hops (webviews_pr_shards.HOPS,
+        # 2 since cmux-infra#8988) reach the tests importing those two.
+        import webviews_pr_shards as ps  # noqa: PLC0415
+        two = ["webviews/test/leaf.test.ts", "webviews/test/other.test.ts"]
+        self.assertEqual(self.touched("webviews/src/hub.ts"), two if getattr(ps, "HOPS", 1) >= 2 else [])
         self.assertEqual(self.touched("webviews/test/other.test.ts"), ["webviews/test/other.test.ts"])
 
     def test_a_change_outside_webviews_touches_only_the_tests_of_what_names_it(self) -> None:
@@ -898,7 +905,10 @@ class CiWebWorkflowTest(unittest.TestCase):
             self.skipTest("PyYAML is not installed")
         jobs = yaml.safe_load((ROOT / ".github/workflows/ci-web.yml").read_text())["jobs"]
         run = next(s for s in jobs["web-subarea-scope"]["steps"] if s.get("id") == "react-shards")["run"]
-        gate = next(line.strip() for line in run.splitlines() if line.strip().startswith("if [ \"$GITHUB_EVENT_NAME\" = pull_request ]"))
+        # The pick gate, not the --files-out gate above it (both open with the event test).
+        gate = next(line.strip() for line in run.splitlines()
+                    if line.strip().startswith("if [ \"$GITHUB_EVENT_NAME\" = pull_request ]")
+                    and "CI_WEBVIEWS_FULL_TO_BATCH" in line)
         script = gate + " echo pick; else echo all; fi"
 
         def picks(event: str, full_ci: str, base: str, to_batch: str = "1") -> bool:

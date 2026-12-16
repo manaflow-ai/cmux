@@ -7,7 +7,7 @@
 // hash) scrolls sideways, in its own box, with the transcript's thin thumb and a fade at the edge
 // while more lies past it (sideways.ts), never a word cut at the edge (Leo 2026-11-05, on a status
 // table clipped mid-word with its actions far off to the right).
-import { useContext, type ReactNode } from "react";
+import { memo, useContext, type ReactNode } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { rowIconSize } from "../icons/iconSize";
 import { useT } from "../i18n";
@@ -70,24 +70,12 @@ export function TableBlock({
         <table className={`cv-table${labeled ? " cv-table--labeled" : ""}`} data-headless={header ? undefined : ""}>
           {header && (
             <thead>
-              <tr>
-                {table.header.map((text, i) => (
-                  <th key={i} style={{ textAlign: table.align[i] ?? "left" }}>
-                    {cell(text)}
-                  </th>
-                ))}
-              </tr>
+              <TableHeaderRow header={table.header} align={table.align} cell={cell} />
             </thead>
           )}
           <tbody>
             {table.rows.map((row, ri) => (
-              <tr key={ri}>
-                {row.map((text, i) => (
-                  <td key={i} style={{ textAlign: table.align[i] ?? "left" }}>
-                    {cell(text)}
-                  </td>
-                ))}
-              </tr>
+              <TableBodyRow key={ri} row={row} align={table.align} cell={cell} />
             ))}
           </tbody>
         </table>
@@ -95,3 +83,43 @@ export function TableBlock({
     </div>
   );
 }
+
+const TableHeaderRow = memo(function TableHeaderRow({
+  header,
+  align,
+  cell,
+}: {
+  header: readonly string[];
+  align: Table["align"];
+  cell: (text: string) => ReactNode;
+}) {
+  return (
+    <tr>
+      {header.map((text, i) => (
+        <th key={i} style={{ textAlign: align[i] ?? "left" }}>
+          {cell(text)}
+        </th>
+      ))}
+    </tr>
+  );
+});
+
+const TableBodyRow = memo(function TableBodyRow({
+  row,
+  align,
+  cell,
+}: {
+  row: readonly string[];
+  align: Table["align"];
+  cell: (text: string) => ReactNode;
+}) {
+  return (
+    <tr>
+      {row.map((text, i) => (
+        <td key={i} style={{ textAlign: align[i] ?? "left" }}>
+          {cell(text)}
+        </td>
+      ))}
+    </tr>
+  );
+});

@@ -165,8 +165,9 @@ fn read() -> Res<Permissions> {
 }
 
 /// Whether Screen Recording is granted to the process responsible for this one, never prompting
-/// (`__browser-capture`'s `permissions` line: a fresh worker reads a grant made after the last one).
-#[cfg(all(target_os = "macos", feature = "browser-capture"))]
+/// (`__browser-capture`'s `permissions` line: a fresh worker reads a grant made after the last one;
+/// and why ScreenCaptureKit gave no answer, `mac::capture::unanswered`).
+#[cfg(target_os = "macos")]
 pub(crate) fn screen_recording_granted() -> Res<bool> {
     platform::cg::available()?;
     // SAFETY: resolved above; no arguments, returns a plain bool, never prompts.

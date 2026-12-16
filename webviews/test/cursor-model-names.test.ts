@@ -31,12 +31,7 @@ test("Cursor's extra-high and boolean thinking levels map to standard localized 
   expect(LEVEL_KEYS.false).toBe("effort.level.off");
   expect(LEVEL_KEYS.true).toBe("effort.level.thinking");
   const choices = reasoningChoices(
-    [
-      { value: "low" },
-      { value: "medium" },
-      { value: "high" },
-      { value: "extra-high" },
-    ],
+    [{ value: "low" }, { value: "medium" }, { value: "high" }, { value: "extra-high" }],
     { efforts: ["low", "medium", "high", "extra-high"] },
     t as Parameters<typeof reasoningChoices>[2],
   );

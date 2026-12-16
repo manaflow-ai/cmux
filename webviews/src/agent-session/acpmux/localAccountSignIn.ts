@@ -19,17 +19,25 @@ import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccoun
 import { autoSignIn } from "./cloudAgentLogin";
 
 /// The families this Mac's daemon adds an account of by signing it in (account_sign_in.rs `agent_of`).
-export const IN_PLACE_FAMILIES = ["claude", "codex"] as const;
+export const IN_PLACE_FAMILIES = ["claude", "codex", "antigravity"] as const;
 export type InPlaceFamily = (typeof IN_PLACE_FAMILIES)[number];
 
 export function signsInInPlace(family: string): family is InPlaceFamily {
   return (IN_PLACE_FAMILIES as readonly string[]).includes(family);
 }
 
+/// The families `localAccountSignIn` starts via `_acpmux/account/sign_in` on this Mac.
+export const LOCAL_SIGN_IN_FAMILIES = IN_PLACE_FAMILIES;
+export type LocalSignInFamily = InPlaceFamily;
+
+function isLocalSignInFamily(family: string): family is LocalSignInFamily {
+  return (LOCAL_SIGN_IN_FAMILIES as readonly string[]).includes(family);
+}
+
 /// The acpmux calls the transport makes (AcpmuxDirectClient's, with no chat named: an account here is
 /// this Mac's, whatever chat the menu opened from).
 export type LocalSignInClient = {
-  accountSignInStart(family: InPlaceFamily, sessionId?: string, name?: string): Promise<unknown>;
+  accountSignInStart(family: LocalSignInFamily, sessionId?: string, name?: string): Promise<unknown>;
   accountSignInFinish(loginId: string, sessionId?: string, code?: string): Promise<unknown>;
   accountSignInCancel(loginId: string, sessionId?: string): Promise<unknown>;
 };
@@ -72,7 +80,7 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
       switch (params.action) {
         case ACCOUNT_ACTIONS.start: {
           const family = params.family;
-          if (!family || !signsInInPlace(family) || params.account)
+          if (!family || !isLocalSignInFamily(family) || params.account)
             return { ok: false, error: { reason: "unsupported" } };
           const step = await call((live) => live.accountSignInStart(family, undefined, params.name));
           if (step.ok === false) return step;
@@ -177,6 +185,8 @@ const terminalLogins = new Map([
   // Droid has no login subcommand: its own TUI signs in on first run (the ACP Registry's
   // `factory-droid` runs `droid`).
   ["factory-droid", "droid"],
+  ["kimi-code", "cmux harness login kimi-code"],
+  ["qwen-code", "cmux harness login qwen-code"],
   ["droid", "droid"],
   ["muse", "muse login"],
   ["muse-code", "muse login"],

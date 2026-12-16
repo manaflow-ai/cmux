@@ -252,8 +252,8 @@ function computeSplashLayout(
 
   const logoX = vw / 2;
   const targetIconX = logoX;
-  const targetIconY = win.y - 124;
-  const logoTop = targetIconY + 40;
+  const targetIconY = win.y - 107;
+  const logoTop = targetIconY + 33;
   const ctaTop = Math.min(vh - safe.bottom - 76, win.y + win.height + 28);
 
   return {
@@ -280,14 +280,14 @@ const TYPE_START_AT = 760; // 0..300ms: v88 Cmaj9 glass chord bloom; 300..760ms:
 const TYPE_KEY_OFFSETS_MS = [0, 95, 185, 290, 410, 585, 675, 760, 850, 935, 1025, 1110];
 const RETURN_AT = TYPE_START_AT + 1190; // 2290 (80ms crisp breath after final `e`)
 const PRINT_START_AT = RETURN_AT + 90; // 2380 (cursor drops to col 0 for 90ms before banner draws)
-const BREAK_STARTED_AT = PRINT_START_AT + 900; // 3280 (clean breathable read beat on drawn welcome banner)
+const BREAK_STARTED_AT = PRINT_START_AT + 480; // 2520 (crisp read beat on drawn welcome banner)
 // A stage that joined the app's opening terminal waits here, on the printed banner, until the app has it on screen.
 const JOIN_HOLD_AT = BREAK_STARTED_AT - 30;
 const CHEV_LIFT_AT = BREAK_STARTED_AT + 640; // 4120
 const VESSEL_IN_AT = BREAK_STARTED_AT + 740; // 4220
 const SIDEBAR_OPEN_AT = BREAK_STARTED_AT + 800; // 4280 (as `text-break.wav` dominoes settle cleanly)
 const SIDEBAR_OPEN_DUR = 380; // 4280 -> 4660
-const ARRIVE_AT = BREAK_STARTED_AT + 1140; // 4620 (logo `::` lands in 54x54 vessel)
+const ARRIVE_AT = BREAK_STARTED_AT + 1140; // 4620 (logo `::` lands in 42x42 vessel)
 const SLICE_START_AT = ARRIVE_AT + 30; // 4650 (cleanly after 952ms `text-break.wav` finishes)
 const SLICE_DUR = 360;
 const SLICE_END_AT = SLICE_START_AT + SLICE_DUR; // 5010
@@ -479,7 +479,7 @@ export function SplashBezelBounceStage({
     const chevCenterX0 = padLeft + 7.5 * charW;
     const chevCenterY = bannerTopY + 3 * lineH;
     const chevRawH = 6 * lineH + fontSize * 0.62;
-    const chevLandScale = 32.2 / chevRawH;
+    const chevLandScale = 25.0 / chevRawH;
     const headY = bannerTopY + 8.3 * lineH;
 
     const particles: GlyphParticle[] = [];
@@ -830,7 +830,7 @@ export function SplashBezelBounceStage({
         introTabGroup.style.opacity = (1 - Math.min(1, expandU * 1.15)).toFixed(3);
       }
 
-      // 1. 54x54 icon vessel + diagonal specular reveal (above the real window)
+      // 1. 42x42 icon vessel + diagonal specular reveal (above the real window)
       const vessel = iconVesselRef.current;
       const img = iconImgRef.current;
       if (vessel) {
@@ -997,7 +997,7 @@ export function SplashBezelBounceStage({
       }
 
       const sl = sliceStateAt(t);
-      const iconSize = 54;
+      const iconSize = 42;
       const iconLeft = tx - iconSize / 2;
       const iconTop = ty - iconSize / 2;
 
@@ -1058,7 +1058,7 @@ export function SplashBezelBounceStage({
 
         ctx.save();
         ctx.beginPath();
-        ctx.roundRect(iconLeft, iconTop, iconSize, iconSize, 12.5);
+        ctx.roundRect(iconLeft, iconTop, iconSize, iconSize, 10);
         ctx.clip();
 
         const grad = ctx.createLinearGradient(cutTopX - 7, iconTop, cutTopX + 4, iconTop);
@@ -1352,7 +1352,7 @@ export function SplashBezelBounceStage({
           if (prevT < BREAK_STARTED_AT && nextT > BREAK_STARTED_AT) {
             nextT = BREAK_STARTED_AT;
             wallOriginTs = ts - nextT;
-          } else if (prevT >= BREAK_STARTED_AT && nextT - prevT > MAX_VISIBLE_BREAK_STEP_MS) {
+          } else if (prevT >= BREAK_STARTED_AT && prevT < ARRIVE_AT && nextT - prevT > MAX_VISIBLE_BREAK_STEP_MS) {
             nextT = prevT + MAX_VISIBLE_BREAK_STEP_MS;
             wallOriginTs = ts - nextT;
           }
@@ -1676,7 +1676,7 @@ export function SplashBezelBounceStage({
           cmux
         </h1>
         <p ref={taglineRef} className="imm-bb-logo-tagline">
-          {tr(strings, "onboarding.imm.splash.tagline", "One workspace for your AI agents.")}
+          {tr(strings, "onboarding.imm.splash.tagline", "Code, browse, and run agents side by side")}
         </p>
       </div>
 

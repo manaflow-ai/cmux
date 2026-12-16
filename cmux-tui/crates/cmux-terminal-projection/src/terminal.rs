@@ -467,6 +467,71 @@ impl Terminal {
         }
     }
 
+    /// Prints the run of printable ASCII (`0x20..=0x7e`) that `bytes`
+    /// starts with and returns its length: the cells, cursor, wraps and
+    /// scrolls [`Terminal::advance`] makes of it byte by byte, written a
+    /// row at a time. 0, nothing done: the parser is inside a sequence or
+    /// a UTF-8 code point, or insert mode or DEC special graphics is on,
+    /// which take each glyph's own path.
+    pub fn print_ascii(&mut self, bytes: &[u8]) -> usize {
+        if self.state != State::Ground || self.utf8_need > 0 || self.insert {
+            return 0;
+        }
+        if self.charsets.get(usize::from(self.shift_out)).copied().unwrap_or(false) {
+            return 0;
+        }
+        let len = bytes.iter().position(|b| !(0x20..=0x7e).contains(b)).unwrap_or(bytes.len());
+        let run = bytes.get(..len).unwrap_or_default();
+        let cols = self.cols;
+        let mut rest = run;
+        while !rest.is_empty() {
+            // `print`'s steps for a narrow glyph, for each row the run reaches.
+            if self.cursor.pending_wrap && self.autowrap {
+                let y = self.cursor.y;
+                if let Some(row) = self.screen().get_mut(y) {
+                    row.wrapped = true;
+                }
+                self.linefeed();
+                self.semantic_next_row(true);
+                self.cursor.x = 0;
+            }
+            self.cursor.pending_wrap = false;
+            let style = self.styles.id(self.cursor.style);
+            let (x, y) = (self.cursor.x, self.cursor.y);
+            let take = rest.len().min(cols.saturating_sub(x)).max(1);
+            if let Some(row) = self.screen().get_mut(y) {
+                for (offset, &byte) in rest.iter().take(take).enumerate() {
+                    let at = x + offset;
+                    // `clear_wide`: writing over half of a wide glyph
+                    // clears its other half.
+                    let other = match row.cells.get(at).map(|c| c.kind) {
+                        Some(WIDE_TAIL) if at > 0 => Some(at - 1),
+                        Some(WIDE) if at + 1 < cols => Some(at + 1),
+                        _ => None,
+                    };
+                    if let Some(cell) = other.and_then(|o| row.cells.get_mut(o)) {
+                        *cell = Cell::blank(cell.style);
+                    }
+                    if let Some(cell) = row.cells.get_mut(at) {
+                        *cell = Cell { ch: u32::from(byte), style, kind: NARROW };
+                    }
+                }
+            }
+            let next = x + take;
+            if next >= cols {
+                self.cursor.x = cols - 1;
+                self.cursor.pending_wrap = self.autowrap;
+            } else {
+                self.cursor.x = next;
+            }
+            rest = rest.get(take..).unwrap_or_default();
+        }
+        if let Some(&last) = run.last() {
+            self.last_printed = Some((u32::from(last), 1));
+        }
+        len
+    }
+
     fn push_seq(&mut self, byte: u8) {
         if self.seq.len() < MAX_SEQUENCE {
             self.seq.push(byte);
@@ -1610,3 +1675,7 @@ fn dec_special(ch: char) -> char {
 #[cfg(test)]
 #[path = "terminal_tests.rs"]
 mod tests;
+
+#[cfg(any(test, feature = "reference"))]
+#[path = "terminal_reference.rs"]
+pub mod reference;
