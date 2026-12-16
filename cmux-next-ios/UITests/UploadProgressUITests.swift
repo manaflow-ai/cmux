@@ -93,6 +93,8 @@ final class UploadProgressUITests: XCTestCase {
         if let fail = item.fail { app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_FAIL"] = fail }
         app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_HOLD"] = "1"
         if surface == .terminal { app.launchEnvironment["CMUX_MOBILE_DEMO_COMPOSER"] = "uploads" }
+        // The terminal page takes its Mac's theme's look, not the phone's: light is a light theme.
+        if surface == .terminal && look == .light { app.launchEnvironment["CMUX_MOBILE_DEMO_TERMINAL_THEME"] = "light" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue,
                                 "-cmux-mobile-demo", surface == .gui ? "disclosure-chat" : "ws-terminal-composer"]
         app.launch()

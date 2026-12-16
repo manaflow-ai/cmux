@@ -52,6 +52,8 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_DEMO_COMPOSER"] = "sending"
         app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_BPS"] = String(256 << 10)
         app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_HOLD"] = "1"
+        // The terminal page takes its Mac's theme's look, not the phone's: light is a light theme.
+        if appearance == .light { app.launchEnvironment["CMUX_MOBILE_DEMO_TERMINAL_THEME"] = "light" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-composer"]
         app.launch()
         defer { app.terminate() }
@@ -118,7 +120,8 @@ final class TerminalSendPlainFillUITests: XCTestCase {
     }
 
     /// Lets the demo's held uploads land: the Darwin notification `DemoUploadHold.releaseName`
-    /// (CmuxMobileTransport), which reaches the app from the test runner.
+    /// (CmuxMobileTransport), which reaches the app from the test runner. The name is spelled out
+    /// here (the UI test target does not link the kit): keep it the same as `releaseName`.
     static func releaseUploads() {
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                              CFNotificationName("dev.cmux.mobile.demo.upload.release" as CFString), nil, nil, true)
@@ -161,12 +164,12 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         try record(app, send, look: look, state: "sent", strict: false)
     }
 
-    /// The screen, the send circle zoomed and its ring's tones. `strict` (a filled circle: a draft, or
-    /// sending): fails when the ring is not one tone. The empty circle's fill is translucent over the
-    /// field's glass, so its ring is only recorded.
     /// What a recorded circle reads: its ring's mean luma, and how far the centre's ink is from it.
     struct Circle { var ring: Double; var centreInk: Double }
 
+    /// The screen, the send circle zoomed and its ring's tones. `strict` (a filled circle: a draft, or
+    /// sending): fails when the ring is not one tone. The empty circle's fill is translucent over the
+    /// field's glass, so its ring is only recorded.
     @MainActor @discardableResult
     private func record(_ app: XCUIApplication, _ send: XCUIElement, look: String, state: String, strict: Bool) throws -> Circle {
         let screen = app.screenshot()
@@ -226,7 +229,7 @@ final class TerminalSendPlainFillUITests: XCTestCase {
     }
 
     /// Rec. 709 lumas (0-255) at 16 points on rings 80% and 88% of the way out from the circle's centre:
-    /// past the arrow and the spinner's spokes, inside the edge's anti-aliasing.
+    /// past the arrow, inside the edge's anti-aliasing.
     private static func ringLumas(_ image: UIImage) throws -> [Double] {
         let (width, height, luma) = try lumas(image)
         let cx = Double(width) / 2, cy = Double(height) / 2
