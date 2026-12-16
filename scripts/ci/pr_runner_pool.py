@@ -357,6 +357,12 @@ LANE_LABEL = re.compile(rf"glaeda-(?:aws-)?(?:session-|fast-|dev-|nightly-)(?:xl
 # (owned_pool_rescue.job_pool()) and the janitor's snapshot counts (queue_janitor.lane_label()), and a repository
 # variable may name it (runner_label_policy.py).
 VERSION_FREE_CLASS = {"mac-std": "std", "mac-light": "light", "mac-gui": "gui-std", "mac-gateway": "gateway"}
+# The version-free GUI label (RFD 0185: glaeda-gui-{std,light} and glaeda-session-{std,light} fold into it). An office
+# pool's gui-token jobs take it before the versioned gui label while an online office runner carries it
+# (gui_runner(), late_placement.py): 2026-12-09 21:2xZ the 5 runners of glaeda-gui-std-xcode-27.2 were all held
+# (4 hosts under one person's leases, 1 by its disk gate), 0 listening, and 7 GUI jobs queued 36 min while 9 online
+# runners carried mac-gui. A job on mac-gui runs the Xcode its lane pins, the one standard Xcode.
+MAC_GUI = "mac-gui"
 VERSION_FREE_LABEL = re.compile(
     r"mac-(?:std|light|gui|gateway|sim|trusted-(?:xl|std|light|gui)|(?:nightly|dev|fast)(?:-(?:xl|light))?)")
 # Capability labels glaeda puts on some runners of an owned pool, requested
@@ -400,6 +406,10 @@ OWNED_GCP_LINUX = ("cmux-fleet-linux-x64",)
 OWNED_FREESTYLE_LINUX = ("cmux-freestyle-linux-x64",)
 # Every owned Linux label a RUNNER_POOLS pool may lead with, and the janitor counts per label.
 OWNED_POOL_LEAD_LINUX = OWNED_EPHEMERAL_LINUX + OWNED_GCP_LINUX + OWNED_FREESTYLE_LINUX
+# The sized owned Linux labels a RUNNER_POOLS pool lists after its Blacksmith size (cmux-linux-16vcpu). Standing
+# runners would carry them; on 2026-12-14 no runner of the organization or the repository did, yet a pool moved onto
+# one. The janitor's roster counts them (queue_janitor.owned_linux_idle()) and runner_pools.py skips one with none online.
+OWNED_SIZED_LINUX = re.compile(r"^cmux-linux-\d+vcpu$")
 # A warm key (owned_warm_state.py): a main commit's first 12 hex digits, or
 # `pr-<number>` for a kept build of that pull request.
 WARM_KEY = re.compile(r"[0-9a-f]{12}|pr-[1-9][0-9]{0,8}")
@@ -423,15 +433,16 @@ LIGHT_CLASS = "light"
 # to another mini; a pinned runner (admission's) is never reused across attempts (ci-macos.yml). Its later
 # attempts are the rescue moving a job that was stuck or refused on attempt 2, and every runs-on sends
 # them to retry_runner (Blacksmith), which ends the loop. Anyone else's re-run follows a code or test
-# failure and goes back to the owned pool on any attempt.
-RESCUE_ACTOR = "github-actions[bot]"
+# failure and goes back to the owned pool on any attempt. The bot is the workflow token's and cmux-bot's, the App
+# owned_pool_rescue.py re-runs with: owned_pool_rescue.RESCUE_ACTORS, the same set (tests/test_ci_rerun_bot_actors.py).
+RESCUE_ACTORS = frozenset({"github-actions[bot]", "cmux-bot[bot]"})
 # The last attempt of the bot's re-runs that may take an owned pool (owned_pool_rescue.LAST_OWNED_ATTEMPT).
 LAST_OWNED_ATTEMPT = 2
 
 
 def host_fault_retry(run_attempt: int, triggering_actor: str | None) -> bool:
-    """The bot's re-run past LAST_OWNED_ATTEMPT (see RESCUE_ACTOR): it goes to Blacksmith."""
-    return run_attempt > LAST_OWNED_ATTEMPT and (triggering_actor or "").strip() == RESCUE_ACTOR
+    """The bot's re-run past LAST_OWNED_ATTEMPT (see RESCUE_ACTORS): it goes to Blacksmith."""
+    return run_attempt > LAST_OWNED_ATTEMPT and (triggering_actor or "").strip() in RESCUE_ACTORS
 MAIN_RESERVE_VARIABLE = "CI_OWNED_MAIN_RESERVE"
 # Machines and root runners main's full suite leaves free for pull requests.
 # 0: main takes the minis like a pull request. Its run holds 9 root runners
@@ -582,6 +593,11 @@ def sim_first(label: str) -> bool:
     return bool(SIM_FIRST_LABEL.fullmatch(label or ""))
 
 
+def ios_retry_keeps_pool(label: str) -> bool:
+    """Xcode 27.2 iOS jobs need a host Swift runtime missing from the macOS 26 retry image."""
+    return (persistent(label) or sim_first(label)) and label.endswith("-xcode-27.2")
+
+
 def sim_first_label(pr_xcode_app: str | None) -> str:
     """The sim-first label for the lane's Xcode pin (`glaeda-sim-xcode-26.6`), or "" without one."""
     match = XCODE_APP.search(pr_xcode_app or "")
@@ -655,6 +671,10 @@ def gui_runner(choice: "Choice", owned_slots: Mapping[str, int]) -> str:
     if not choice.root_runner or not persistent(choice.runner):
         return ""
     label = gui_label(choice.runner)
+    if label and not choice.runner.startswith("glaeda-aws-") and owned_slots.get(MAC_GUI, 0) > 0:
+        # RFD 0185: the version-free GUI label, which every office gui and session runner carries, so one host's
+        # holds never leave the GUI jobs on a label nobody listens to.
+        return MAC_GUI
     return label if owned_slots.get(label, 0) > 0 else ""
 
 
@@ -1094,7 +1114,7 @@ def routing_slots(raw: str | None, pr_xcode_app: str | None,
         return slots(raw, pr_xcode_app)
     labels = [label for pool_name in owned_pools(pr_xcode_app, order)
               for label in (pool_name, root_label(pool_name), side_label(pool_name), gui_label(pool_name))]
-    online = live_online(runners, labels)
+    online = live_online(runners, [*labels, MAC_GUI])
     # Keep zero-valued side labels so side_runner() can distinguish a live
     # listing with no side capacity from the snapshot fallback.
     return {label: count for label, count in online.items()
@@ -1453,9 +1473,12 @@ def carries_office_pool_label(runner: Mapping[str, Any], label: str) -> bool:
     names = runner_labels(runner)
     if label not in names:
         return False
+    aws_runner = any(name.startswith("glaeda-aws-") for name in names)
+    if version_free(label):
+        # A version-free label names office capacity only: an AWS runner carrying it adds none (as above).
+        return not aws_runner
     if not persistent(label):
         return True
-    aws_runner = any(name.startswith("glaeda-aws-") for name in names)
     aws_pool = label.startswith("glaeda-aws-")
     return aws_runner == aws_pool
 

@@ -197,7 +197,7 @@ export function budgetRequest({ core, spares = [], memo = true, now, sleep, maxW
           }
           continue;
         }
-        if (why !== 'rate limit') throw error;
+        if (why !== 'rate limit' || options.request?.skipQuotaWait) throw error;
         return wait(go, options, error);
       }
     }
@@ -308,6 +308,7 @@ export const NIGHTLY_WORKFLOW_PATH = '.github/workflows/nightly.yml';
 
 // G7: the golden Release compile (nightly-golden-compile.yml on feat-cmux-next, scripts/ci/nightly_golden.py)
 // sets this status on each commit it compiled and moves refs/golden/compile forward on success.
+// Only a red verdict holds a commit back; one still compiling or never compiled is promoted (RFD 0217).
 // The tick (request-nightly-next.sh golden_compiled) already took only a golden commit, but a dispatch
 // to this guard did not check: on 2026-12-06 a manual promote of 51c9810f38 (run 47629864068),
 // a commit with no golden status, shipped the Release compile break of 569eca77 (#74919).
@@ -843,7 +844,14 @@ export async function decide({
       } catch (error) {
         return refuse(`the ${GOLDEN_STATUS} status of ${sha} cannot be read (${error.status || error.message}); nothing promoted`);
       }
-      if (state !== 'success') {
+      // RFD 0217 (one build per commit; Leo, 2026-12-08: "is anything building?"): a commit whose golden compile
+      // has not finished (pending, or never ran because a newer push superseded it) is promoted itself, at once.
+      // Its nightly's own Release compile is its compile check, and a red one publishes nothing. Waiting cost a
+      // Mac queue plus a second 10-18 min compile of the same commit before every NIGHTLY. Only a red golden
+      // verdict (failure, error) still falls back to refs/golden/compile.
+      if (state !== 'success' && state !== 'failure' && state !== 'error') {
+        core?.notice?.(`${sha} has no ${GOLDEN_STATUS} verdict yet (${state || 'none'}); promoting it without waiting: its nightly's own Release compile is the compile check and a red one publishes nothing.`);
+      } else if (state !== 'success') {
         let relation;
         try {
           relation = (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${goldenHead}...${sha}` })).data.status;
@@ -1029,7 +1037,7 @@ export async function decide({
 // REQUEST_TITLE and that expression in step. QUEUE_EVICTED is the annotation
 // GitHub leaves on an evicted job; a request a person cancelled gets a
 // different one and stays cancelled.
-const REQUEST_TITLE = /^Promote nightly-next to (tick:)?([0-9a-f]{40})$/;
+const REQUEST_TITLE = /^Promote nightly-next to (tick:)?(?:workflow-only:)?([0-9a-f]{40})$/;
 const QUEUE_EVICTED = 'Canceling since a higher priority waiting request for nightly-next-promote exists';
 const PROMOTE_JOB = 'promote-nightly-next';
 const EVICTED_MAX_AGE_MS = 24 * 3_600_000;
@@ -1131,40 +1139,192 @@ async function evictedCandidates({ github, core, owner, repo, sha, runId, now })
 // nightly.yml applies the same rule first, so a landing's request never joins
 // the promote queue, where it would evict the tick's waiting request.
 export const TICK_PREFIX = 'tick:';
+export const WORKFLOW_ONLY_PREFIX = 'workflow-only:';
 export const LANDING_ACTOR = 'github-actions[bot]';
 
 export function onCadence({ tick, actor }) {
   return tick || actor !== LANDING_ACTOR;
 }
 
-// promote_nightly_next_sha: [dry-run:][tick:]<sha>, the prefixes in either order.
+// promote_nightly_next_sha: [dry-run:][tick:][workflow-only:]<sha>, the prefixes in any order.
 export function parseRequest(requested) {
   let rest = (requested || '').trim();
   let dryRun = false;
   let tick = false;
+  let workflowOnly = false;
   for (;;) {
     if (rest.startsWith('dry-run:')) { dryRun = true; rest = rest.slice('dry-run:'.length).trim(); }
     else if (rest.startsWith(TICK_PREFIX)) { tick = true; rest = rest.slice(TICK_PREFIX.length).trim(); }
+    else if (rest.startsWith(WORKFLOW_ONLY_PREFIX)) { workflowOnly = true; rest = rest.slice(WORKFLOW_ONLY_PREFIX.length).trim(); }
     else break;
   }
-  return { sha: rest, dryRun, tick };
+  return { sha: rest, dryRun, tick, workflowOnly };
+}
+
+// Workflow and release-tooling-only deploy classifier (matches nightly_next_rolling.py).
+// Fail closed: any file outside workflow/release tooling + accompanying CI tests/docs,
+// any truncated file list (>=300), empty diff, or unread compare returns workflowOnly=false.
+export const WORKFLOW_ONLY_PRIMARY_PREFIXES = [
+  '.github/',
+  'scripts/release/',
+  'scripts/ci/',
+  'scripts/cmux-next/tests/',
+];
+export const WORKFLOW_ONLY_PRIMARY_FILES = new Set([
+  'scripts/prepare_candidate_plan.py',
+  'scripts/stable_candidate_publish.py',
+  'scripts/release_preflight_manifest.py',
+  'scripts/cmux-next/request-nightly-next.sh',
+  'scripts/cmux-next/continue-nightly-next.sh',
+  'scripts/cmux-next/release-notes.py',
+  'scripts/cmux-next/fetch-release-notes-span.sh',
+]);
+export const WORKFLOW_ONLY_SUPPORTING_PREFIXES = [
+  'tests/',
+  'docs/ci/',
+  'docs/release/',
+];
+
+export function isWorkflowOnlyPrimary(path) {
+  return WORKFLOW_ONLY_PRIMARY_FILES.has(path) ||
+    WORKFLOW_ONLY_PRIMARY_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+export function isWorkflowOnlySupporting(path) {
+  return WORKFLOW_ONLY_SUPPORTING_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+export function classifyWorkflowOnlyFiles(files) {
+  if (!Array.isArray(files) || files.length === 0) {
+    return { workflowOnly: false, reason: 'no changed files in range' };
+  }
+  if (files.length >= 300) {
+    return { workflowOnly: false, reason: 'compare file list may be truncated (>=300 files)' };
+  }
+  let primary = 0;
+  for (const file of files) {
+    const paths = [file?.filename, file?.previous_filename].filter(Boolean);
+    if (paths.length === 0) return { workflowOnly: false, reason: 'entry missing filename' };
+    for (const path of paths) {
+      if (isWorkflowOnlyPrimary(path)) primary += 1;
+      else if (!isWorkflowOnlySupporting(path)) {
+        return { workflowOnly: false, reason: `${path} is outside workflow/release tooling` };
+      }
+    }
+  }
+  if (primary === 0) {
+    return { workflowOnly: false, reason: 'no workflow or release-tooling file changed' };
+  }
+  return {
+    workflowOnly: true,
+    reason: `${files.length} file(s), all workflow/release tooling (0 app source changes)`,
+  };
+}
+
+export async function isWorkflowOnlyRange({ github, core, owner, repo, current, sha }) {
+  if (!current || !sha || !/^[0-9a-f]{40}$/.test(sha)) {
+    return { workflowOnly: false, reason: 'missing or invalid range boundary' };
+  }
+  try {
+    const { data } = await github.rest.repos.compareCommitsWithBasehead({
+      owner, repo, basehead: `${current}...${sha}`, per_page: 1, page: 1,
+    });
+    if (data?.status !== 'ahead') {
+      return { workflowOnly: false, reason: `compare status is ${data?.status || 'unknown'}` };
+    }
+    return classifyWorkflowOnlyFiles(data.files);
+  } catch (error) {
+    core?.warning?.(`Could not classify ${current.slice(0, 12)}...${sha.slice(0, 12)} for workflow-only bypass (${error.status || error.message}); keeping cadence wait.`);
+    return { workflowOnly: false, reason: 'compare failed' };
+  }
 }
 
 // The promote job's decision for one dispatch: the cadence gate, then
-// decideNewest().
+// decideNewest(). Workflow/release-tooling-only commits bypass tickGapWait and
+// queuedResolverWait so workflow deploys advance nightly-next immediately
+// without waiting behind Nightly app-build slots or cadence spacing.
 export async function decideRequest({ requested, actor, minGapMinutes = 0, ...rest }) {
-  const { sha, dryRun, tick } = parseRequest(requested);
+  const { sha, dryRun, tick, workflowOnly } = parseRequest(requested);
   if (!onCadence({ tick, actor })) {
     return {
       decision: { action: 'skip', reason: `per-landing request for ${sha}; the 30-minute nightly-next tick (nightly-next-tick.yml) promotes`, sha },
-      requested: sha, scanFailed: false, dryRun, tick,
+      requested: sha, scanFailed: false, dryRun, tick, workflowOnly,
     };
   }
   if (tick) {
     const wait = await tickGapWait({ ...rest, minGapMinutes });
-    if (wait) return { decision: { action: 'skip', reason: wait, sha }, requested: sha, scanFailed: false, dryRun, tick };
+    if (wait) {
+      let bypass = false;
+      if (workflowOnly) {
+        let current = null;
+        try {
+          current = (await rest.github.rest.git.getRef({ owner: rest.owner, repo: rest.repo, ref: `heads/${TARGET}` })).data.object.sha;
+        } catch {
+          current = null;
+        }
+        const wf = await isWorkflowOnlyRange({ ...rest, current, sha });
+        if (wf.workflowOnly) {
+          bypass = true;
+          rest.core?.notice?.(`Workflow-only deploy (${wf.reason}); bypassing tick gap (${wait}).`);
+        }
+      }
+      if (!bypass) {
+        return { decision: { action: 'skip', reason: wait, sha }, requested: sha, scanFailed: false, dryRun, tick, workflowOnly };
+      }
+    }
   }
-  return { ...(await decideNewest({ ...rest, sha })), dryRun, tick };
+  const result = await decideNewest({ ...rest, sha });
+  const { decision } = result;
+  if (tick && actor?.endsWith('[bot]') && Number.isFinite(minGapMinutes) && minGapMinutes > 0 &&
+      decision.action === 'promote' && decision.current) {
+    const reason = await queuedResolverWait({ ...rest, current: decision.current });
+    if (reason) {
+      let bypass = false;
+      if (workflowOnly) {
+        const wf = await isWorkflowOnlyRange({ ...rest, current: decision.current, sha: decision.sha });
+        if (wf.workflowOnly) {
+          bypass = true;
+          rest.core?.notice?.(`Workflow-only deploy (${wf.reason}); bypassing queued-resolver wait (${reason}).`);
+        }
+      }
+      if (!bypass) {
+        return { ...result, decision: { action: 'skip', reason, sha: decision.sha, current: decision.current }, dryRun, tick, workflowOnly };
+      }
+    }
+  }
+  return { ...result, dryRun, tick, workflowOnly };
+}
+
+// The tick can spend longer in the writer queue than the cadence. Moving
+// the ref before the current resolver starts makes it yield without a build
+// (49331473183, 49334635853, 49337388434). Give an already queued resolver
+// one normal cadence (10 min) to show pressure, then protect it only through
+// the first 30 min of its push. A started job, a retry or an unreadable
+// queue leaves the normal decision alone. Never wait for a quota reset here.
+async function queuedResolverWait({ github, core, owner, repo, current, now = () => Date.now() }) {
+  try {
+    const request = { signal: AbortSignal.timeout(5000), skipQuotaWait: true };
+    const { data } = await github.request('GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs', {
+      owner, repo, workflow_id: 'nightly.yml', branch: TARGET, event: 'push', per_page: 1, request,
+    });
+    const run = data.workflow_runs?.[0];
+    if (!run?.id || run.head_branch !== TARGET || run.head_sha !== current || run.event !== 'push' ||
+        run.run_attempt !== 1 || run.status !== 'in_progress') return '';
+    const created = Date.parse(run.created_at);
+    const age = now() - created;
+    if (!(age >= 10 * 60_000 && age < 30 * 60_000)) return '';
+    const jobs = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs', {
+      owner, repo, run_id: run.id, filter: 'latest', per_page: 100, request,
+    });
+    const resolver = jobs.data.jobs.find(job => job.name === 'resolve-nightly-cmux-tui-client');
+    const queued = Date.parse(resolver?.created_at);
+    if (resolver?.status === 'queued' && queued >= created && now() - queued >= 10 * 60_000 && now() - created < 30 * 60_000) {
+      return `${TARGET} run ${run.id} still has its resolver queued; recheck on the next tick (30 min limit from push)`;
+    }
+  } catch (error) {
+    core?.warning?.(`Could not read the ${TARGET} resolver queue (${error.status || error.message}); keeping the promotion decision.`);
+  }
+  return '';
 }
 
 // The tick's even cadence, held in the one writer. The rolling rule in
@@ -1205,13 +1365,46 @@ export async function decideNewest({ github, core, owner, repo, sha, runId, ...r
     core?.warning?.(`Could not order the other nightly-next promotion requests (${error.status || error.message}); deciding ${sha} without them.`);
     return { decision: await decide({ github, core, owner, repo, sha, ...rest }), requested: sha, scanFailed: true };
   }
+  // A successful decision can still be a fallback to an older SHA (e.g.
+  // a red golden compile). Keep that already-admitted decision as a floor,
+  // but give newer requests a chance before returning it. A no-op covers
+  // the current target, not merely the older SHA that led to the no-op.
+  let fallback = null;
+  const result = (decision) => ({ decision, requested: sha, scanFailed: false });
+  const covered = (decision) => decision.action === 'skip' && decision.current ? decision.current : decision.sha;
+  const advances = async (candidate) => {
+    const previous = covered(fallback);
+    if (!candidate || candidate === previous) return false;
+    try {
+      return (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${previous}...${candidate}` })).data.status === 'ahead';
+    } catch (error) {
+      core?.warning?.(`Could not compare admitted fallback ${previous} with ${candidate} (${error.status || error.message}); keeping the admitted fallback.`);
+      return false;
+    }
+  };
   for (const target of candidates.containing) {
+    if (fallback && !(await advances(target))) return result(fallback);
     core?.notice?.(`An evicted request targets ${target}, which contains ${sha}; deciding ${target}.`);
     const attempt = await decide({ github, core, owner, repo, sha: target, ...rest });
-    if (attempt.action !== 'refuse') return { decision: attempt, requested: sha, scanFailed: false };
+    if (attempt.action !== 'refuse') {
+      // An exact decision, or a global debounce, retains its existing priority.
+      if (!attempt.sha || attempt.sha === target || (attempt.action === 'skip' && !attempt.current)) return result(attempt);
+      if (!fallback || await advances(covered(attempt))) fallback = attempt;
+      core?.notice?.(`${target} fell back to ${attempt.sha}; checking whether a later candidate can advance beyond ${covered(fallback)}.`);
+      continue;
+    }
     core?.notice?.(`${target} is refused (${attempt.reason}); trying the next commit.`);
   }
+  if (fallback && !(await advances(sha))) return result(fallback);
   const decision = await decide({ github, core, owner, repo, sha, ...rest });
+  if (fallback) {
+    if (decision.action === 'refuse') {
+      core?.notice?.(`${sha} is refused (${decision.reason}); keeping the admitted fallback ${fallback.sha}.`);
+      return result(fallback);
+    }
+    if (decision.sha === sha || (decision.action === 'skip' && !decision.current) || await advances(covered(decision))) return result(decision);
+    return result(fallback);
+  }
   if (decision.action === 'refuse') {
     for (const target of candidates.diverged) {
       core?.notice?.(`${sha} is refused; an evicted request targets ${target}, which diverges from it; deciding ${target}.`);

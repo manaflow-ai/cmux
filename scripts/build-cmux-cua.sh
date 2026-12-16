@@ -310,7 +310,7 @@ adopt_legacy_source_cache() {
   # never turn an unrelated repository into destructive build scratch space.
   [[ -e "$SRC_ROOT/.cmux-last-used" ]] || return 1
   actual_sha="$(git -C "$SRC_ROOT" rev-parse HEAD 2>/dev/null || true)"
-  origin_url="$(git -C "$SRC_ROOT" remote get-url origin 2>/dev/null || true)"
+  origin_url="$(git -C "$SRC_ROOT" config --get remote.origin.url 2>/dev/null || true)"
   [[ "$actual_sha" == "$CMUX_CUA_PINNED_SHA" ]] || return 1
   [[ "$origin_url" == "$CMUX_CUA_REPO_URL" ]] || return 1
   unexpected_changes="$(
@@ -454,6 +454,12 @@ else
   # key, so the stable snapshot can retain Cargo's incremental target tree.
   BUILD_SOURCE="$CACHE_DIR/build-src-$CMUX_CUA_PINNED_SHA-$CMUX_CUA_PATCH_DIGEST"
   prepare_cached_build_source "$BUILD_SOURCE"
+  # The snapshot is an rsync -a copy, so its files keep the pinned checkout's
+  # old times. A disk reclaim that ages a cache entry by its newest file would
+  # read a reused snapshot as idle and remove it while cargo resolves it (PR
+  # run 48776245312: "manifest path .../Cargo.toml does not exist"). Stamp
+  # each use, as src-<sha> is stamped above.
+  touch "$BUILD_SOURCE/.cmux-last-used"
 fi
 release_src_lock
 
@@ -498,10 +504,15 @@ for arch in "${ARCHS[@]}"; do
   target_dir="$BUILD_SOURCE/.cmux-cargo-target"
   cargo_status=0
   for cargo_attempt in 1 2 3; do
-    if CARGO_TARGET_DIR="$target_dir" \
+    # Cargo runs from inside the snapshot: a CI fleet disk reclaim keeps any
+    # folder a live process has as its cwd, for as long as the build lasts.
+    # The .cmux-last-used stamp above is one write, so it only covered the
+    # reclaim's 5-minute quiet window; PR run 49416418171 lost the
+    # snapshot 10 minutes into a crate fetch ("Cargo.toml does not exist").
+    if (cd "$CARGO_ROOT" && CARGO_TARGET_DIR="$target_dir" \
       CARGO_NET_RETRY="${CARGO_NET_RETRY:-5}" \
       CARGO_HTTP_MULTIPLEXING="${CARGO_HTTP_MULTIPLEXING:-false}" \
-      cargo build --manifest-path "$CARGO_ROOT/Cargo.toml" --locked -p cmux-cua --release --target "$target"; then
+      cargo build --manifest-path "$CARGO_ROOT/Cargo.toml" --locked -p cmux-cua --release --target "$target"); then
       cargo_status=0
       break
     else

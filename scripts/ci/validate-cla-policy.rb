@@ -92,6 +92,46 @@ CLA_ACTION_RUNNER_SUCCESSOR_PINS = [
     317432cd2145726daadec61cd3a6d84674197374ac92bf66ba09c8f6761853cc
     6ef80bb2ccae3cc83aef8dc345ae7a5774ea2b81e4c941397ceaba244508e391
   ].freeze,
+  # The lander-bot allowlist successor of the fork-head-mint cla.yml
+  # (2026-12-08, cmux#77429 at 4ed3bcf9be, on cmux#77419's bytes): the same
+  # action, steps, comments, runner guard and runs-on; the only change is
+  # allowlist-ids gaining 358218193, cmux-agents-lander[bot], so the
+  # merge-main-into-head commits the land queue and GitHub's update-branch make
+  # stop failing CLA. Moving main to these bytes still needs a trusted
+  # exact-head review. Listed before the owned one-job pin so the transition
+  # matrix keeps reading the last two entries.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    187d3203758bb8d2ee1e7c80fc1181eba29d405220b9c2c016278e3b3dfa4296
+    ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
+  ].freeze,
+  # The lanes-bot allowlist successor of the lander-bot allowlist cla.yml
+  # (2026-12-10, cmux#75674 failed CLA as opened by cmux-agents-lanes[bot]):
+  # the same action, steps, runner guard and runs-on; the only change is
+  # allowlist-ids gaining 358218799, cmux-agents-lanes[bot], the sibling of
+  # cmux-agents-lander[bot], plus the comment that names it. Moving main to
+  # these bytes still needs a trusted exact-head review. Listed before the
+  # owned one-job pin so the transition matrix keeps reading the last two
+  # entries.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
+    06d79e3aaa7c3eef2b76af46b02a9c6709fa4a60f662c1433f01a2bfcb2b94cb
+  ].freeze,
+  # The cmux-need-gate successor of the lander-bot allowlist cla.yml
+  # (2026-12-09; Leo: "i thought we were getting rid of the gcp labels. we
+  # have proper ones now that are provider agnostic and can simply add them to
+  # the pool's mappings"): the same action, steps, comments and runner guard;
+  # only CLAAssistant.runs-on's fleet operand moves from
+  # cmux-gcp-gate-jit-x64 to cmux-need-gate, which the owned pool maps to the
+  # same one-job gate class. Moving main to these bytes still needs a trusted
+  # exact-head review. Listed before the owned one-job pin so the transition
+  # matrix keeps reading the last two entries.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
+    331a20a1d9e6a587e1484c1069c305b48624e8e1ecfbe461cf0d1e4ddcbb57f1
+  ].freeze,
   # The owned one-job successor of the variable-free gate cla.yml
   # (2026-12-04: GCP CI is at zero, so cmux-gcp-gate-jit-x64 has no one-job VM
   # left; owned elastic one-job runners (<box>-el-<n>) took the label and the
@@ -117,6 +157,18 @@ CLA_ACTION_RUNNER_SUCCESSOR_PINS = [
     manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
     532f40478fe6adb8dcc91fd4728a58a7b1a7c21037ac48629fdbf396eb015945
     6bee71bd0d1e9f7ec38c4c0fc45804db85874e40122b51c3b458e69bab629584
+  ].freeze,
+  # The fork-head mint successor of the provider-agnostic owned cla.yml
+  # (2026-12-08, #77204; Leo: "For these approvals, I mostly want to just make
+  # sure no outsiders can somehow hijack the things"): the same action, steps
+  # and runner guard; only the glaeda-route mint step's if adds
+  # GUARD_APP_TOKEN_FORK_HEAD_IF's runner/head clause, plus the comment that
+  # describes it. Listed before the gate pin, which the transition matrix
+  # reads as the last.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    532f40478fe6adb8dcc91fd4728a58a7b1a7c21037ac48629fdbf396eb015945
+    187d3203758bb8d2ee1e7c80fc1181eba29d405220b9c2c016278e3b3dfa4296
   ].freeze,
   # The gate-label successor of the read-token successor (2026-11-20): the
   # same action and steps; CLAAssistant.runs-on becomes
@@ -152,6 +204,38 @@ CLA_ACTION_PINNED_SUCCESSORS = [
     6ef80bb2ccae3cc83aef8dc345ae7a5774ea2b81e4c941397ceaba244508e391
     manaflow-ai/cla-github-action@0e326dccffce7a67ee8ed2bf6e78edea34167ab0
     a6bbe50d018907d223beef3ee830e9812cdbdff713bd2567c313eb3b1562e6c2
+  ].freeze,
+  # The comment-write-quota successor of the lander-bot allowlist cla.yml
+  # (2026-12-09): action 699ae41 (manaflow-ai/cla-github-action#29)
+  # takes the signed verdict from reads, so when every author has signed and
+  # only the PR comment write is refused by GITHUB_TOKEN's spent budget, it
+  # warns and passes instead of failing (cmux#78517 run 48293107810 and
+  # #78518 run 48293135998: "Error occured when creating a pull request
+  # comment", reset 1564 s away). Unsigned authors and other write failures
+  # still fail. Only the action pin changes. Listed between the read-token and
+  # rate-limit-wait entries so the transition matrix keeps reading the first
+  # and the last.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
+    manaflow-ai/cla-github-action@699ae41df2aa47a9780c4e05b31bf3305b70a726
+    b33bf5e31fd6e0b4c7524834e67c446319febad626461b8b4158a1c915d7a6f2
+  ].freeze,
+  # The comment-App successor of main's cla.yml (2026-12-13): action 3f9d87b
+  # (manaflow-ai/cla-github-action#31) writes the CLA comment with
+  # CLA_COMMENT_TOKEN, a pull-requests write token of manaflow-glaeda-route
+  # minted under the read token's condition, instead of GITHUB_TOKEN, whose
+  # shared budget refused POST issues/comments on #82265 and #82293 ("API rate
+  # limit exceeded for installation"; cmuxterm-hq RFD 0006). It trusts markers
+  # from github-actions[bot] and manaflow-glaeda-route[bot] and edits each with
+  # its author's token. Both mints move from app-id to client-id. Listed before
+  # the rate-limit-wait entry so the transition matrix keeps reading the first
+  # and the last.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    06d79e3aaa7c3eef2b76af46b02a9c6709fa4a60f662c1433f01a2bfcb2b94cb
+    manaflow-ai/cla-github-action@3f9d87b2045c388b13e0d5ab0e329a93cb37470f
+    2f66528cf9b44ef474235949c88f682e945aa5db869b2041aaef2b0f7d40652c
   ].freeze,
   # The rate-limit-wait successor (2026-11-25): action 3b78ca2 waits for
   # GitHub's retry-after or x-ratelimit-reset (capped at 420 s, inside the
@@ -355,17 +439,18 @@ CLA_SIGNATURES_PATH_PATTERN = %r{\Asignatures/version[0-9]+(?:\.[0-9]+)?/cla\.js
 # script. Its candidate structure is checked as data, and every policy change
 # requires trusted review without a fragile follow-up hash bump.
 # The App-token guard (the GUARD_APP_TOKEN_STEP layout below) with the owned
-# one-job runner triple (CLA_OWNED_GATE_RUNNER_GUARD_*, 2026-12-04). The
-# previous pins were 908bfe26aae86ef5a72615583d6f6c9f6fa2345ffaa4fdbcac403d5216c36d49
+# one-job runner triple (CLA_OWNED_GATE_RUNNER_GUARD_*, 2026-12-04), runs-on on the
+# provider-agnostic cmux-need-gate (2026-12-09). The previous pins were
+# e6a3d555b4fafca58f7a20d592d9a67c96a29a0497eb6f36e4e293a53d412ad4 (cmux-gcp-gate-jit-x64), 908bfe26aae86ef5a72615583d6f6c9f6fa2345ffaa4fdbcac403d5216c36d49
 # (the gate triple) and 9ffdce443e15c05f7771cd548686f913e2f3b78a59491da4d5004805c53f0a41
 # (the #13871 guard); any other bytes, earlier ones included, need a trusted
 # review. tests/test_cla_guard_metadata_routing.py keeps this equal to the
 # workflow's digest.
-EXPECTED_GUARD_WORKFLOW_DIGEST = "cf76988e8189c87443815d582bc00dea25f469e3b43864a825d38840ae80b261"
+EXPECTED_GUARD_WORKFLOW_DIGEST = "7b9c67a121e79df4453f198adbf6db390b584171960536bb7a5c6851608ecbcb"
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "a67e78daf6d46c2cd9e27988cd2f4fe0ab30c721be84f79776aa203b51617bab"
+EXPECTED_GUARD_SCRIPT_DIGEST = "5d20dc8cd86f7d352a2ce03bb7e2eccb4b3bbc4b4c84be987f4d56bd37f1c263"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.
@@ -572,6 +657,13 @@ GUARD_VALIDATE_ENV = {
 GUARD_APP_TOKEN_ACTION = "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1".freeze
 GUARD_APP_KEY_EXPRESSION = "${{ secrets.GLAEDA_ROUTE_APP_KEY }}".freeze
 GUARD_APP_READ_TOKEN_EXPRESSION = "${{ steps.glaeda-token.outputs.token || secrets.GITHUB_TOKEN }}".freeze
+# The mint's reviewed conditions. The fork-head one (2026-12-08, #77204) mints
+# for a fork head's run (or a comment's, whose head the event does not name)
+# only on a GitHub-hosted runner, so no App token reaches a box we own for an
+# outsider's event. Both are admitted so the guard workflow can move to it in
+# its own guard-only pull request; nothing else is.
+GUARD_APP_TOKEN_FORK_HEAD_IF = "vars.GLAEDA_ROUTE_APP_ID != '' && (runner.environment == 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository)".freeze
+GUARD_APP_TOKEN_IFS = ["vars.GLAEDA_ROUTE_APP_ID != ''", GUARD_APP_TOKEN_FORK_HEAD_IF].freeze
 GUARD_APP_TOKEN_STEP = {
   "name" => "Mint the glaeda-route read token",
   "id" => "glaeda-token",
@@ -1596,6 +1688,7 @@ def run_action_transition_regression_matrix!
   successor_ref, successor_from, successor_to = CLA_ACTION_RUNNER_SUCCESSOR_PINS.fetch(0)
   read_from_ref, read_from, read_to_ref, read_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(0)
   wait_from_ref, wait_from, wait_to_ref, wait_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(-1)
+  quota_from_ref, quota_from, quota_to_ref, quota_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(1)
   gate_ref, gate_from, gate_to = CLA_ACTION_RUNNER_SUCCESSOR_PINS.fetch(-1)
   need_ref, need_from, need_to = CLA_ACTION_RUNNER_SUCCESSOR_PINS.fetch(-2)
   final = CLA_ACTION_FINAL
@@ -1647,6 +1740,14 @@ def run_action_transition_regression_matrix!
     ["rate-limit wait action with unpinned bytes", wait_from_ref, wait_to_ref, true, wait_from, nil, nil, false, "0" * 64],
     ["rate-limit wait with helper", wait_from_ref, wait_to_ref, true, wait_from, "1" * 64, LEGACY_CLA_HELPER_PATH, false, wait_to],
     ["rate-limit wait to variable-free gate", gate_ref, gate_ref, true, gate_from, nil, nil, true, gate_to],
+    ["lander allowlist to comment-write quota", quota_from_ref, quota_to_ref, true, quota_from, nil, nil, true, quota_to],
+    ["comment-write quota no-op", quota_to_ref, quota_to_ref, false, quota_to, nil, nil, true],
+    ["comment-write quota to final", quota_to_ref, final, true, quota_to, nil, nil, true],
+    ["comment-write quota reverted", quota_to_ref, quota_from_ref, true, quota_to, nil, nil, false, quota_from],
+    ["comment-write quota bytes under the old action", quota_from_ref, quota_from_ref, true, quota_from, nil, nil, false, quota_to],
+    ["comment-write quota action with unpinned bytes", quota_from_ref, quota_to_ref, true, quota_from, nil, nil, false, "0" * 64],
+    ["comment-write quota from unreviewed base", quota_from_ref, quota_to_ref, true, "0" * 64, nil, nil, false, quota_to],
+    ["comment-write quota with helper", quota_from_ref, quota_to_ref, true, quota_from, "1" * 64, LEGACY_CLA_HELPER_PATH, false, quota_to],
     ["variable-free gate no-op", gate_ref, gate_ref, false, gate_to, nil, nil, true],
     ["variable-free gate to final", gate_ref, final, true, gate_to, nil, nil, true],
     ["variable-free gate reverted", gate_ref, gate_ref, true, gate_to, nil, nil, false, gate_from],
@@ -2380,6 +2481,11 @@ CLA_RUNNERS.each do |runner|
   validate_guard_workflow(app_guard_document.call(GUARD_APP_TOKEN_STEP, GUARD_APP_VALIDATE_ENV, runner), authorize: false)
   checks += 1
 end
+fork_head_mint = Marshal.load(Marshal.dump(GUARD_APP_TOKEN_STEP)).merge("if" => GUARD_APP_TOKEN_FORK_HEAD_IF)
+CLA_RUNNERS.each do |runner|
+  validate_guard_workflow(app_guard_document.call(fork_head_mint, GUARD_APP_VALIDATE_ENV, runner), authorize: false)
+  checks += 1
+end
 changed_mint = lambda do |&change|
   mint = Marshal.load(Marshal.dump(GUARD_APP_TOKEN_STEP))
   change.call(mint)
@@ -2406,6 +2512,8 @@ end
   ["unbounded mint", changed_mint.call { |m| m.delete("timeout-minutes") }],
   ["other step id", changed_mint.call { |m| m["id"] = "token" }],
   ["PR-controlled condition", changed_mint.call { |m| m["if"] = "github.event.pull_request.head.repo.fork == false" }],
+  ["fork-head condition without its runner clause", changed_mint.call { |m| m["if"] = "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository" }],
+  ["fork-head condition widened to any runner", changed_mint.call { |m| m["if"] = "vars.GLAEDA_ROUTE_APP_ID != '' && (runner.environment != '' || github.event.pull_request.head.repo.full_name == github.repository)" }],
   ["mint step shell", changed_mint.call { |m| m["run"] = "true" }],
   ["mint step env", changed_mint.call { |m| m["env"] = { "KEY" => "${{ secrets.GLAEDA_ROUTE_APP_KEY }}" } }],
   ["string continue-on-error", changed_mint.call { |m| m["continue-on-error"] = "true" }]
@@ -3806,6 +3914,8 @@ end
 def assert_guard_app_token_step(step)
   assert_step_keys(step, "guard App token step", GUARD_APP_TOKEN_STEP.keys)
   GUARD_APP_TOKEN_STEP.each do |key, value|
+    next if key == "if" && GUARD_APP_TOKEN_IFS.any? { |reviewed| step[key].eql?(reviewed) }
+
     fail!("guard App token step #{key} is not the reviewed value") unless step[key].eql?(value)
   end
   fail!("guard App token step with is not the reviewed inputs") unless
@@ -4165,11 +4275,15 @@ begin
 rescue APIReadError => error
   warn "::error::#{error.message}"
   exit 1
-rescue PolicyError
+rescue PolicyError => error
   # Candidate-controlled API, YAML, and shell diagnostics must not be copied
   # into a public check annotation. Keep the check deterministic and generic;
   # maintainers can reproduce the exact revision locally from the PR URL.
   warn "::error::CLA policy validation rejected the proposed policy"
+  # Only the guard's own fixed rule text is printed. Under frozen_string_literal
+  # a literal message is frozen and an interpolated one (which can carry
+  # candidate-controlled bytes) is not, so those stay out of the annotation.
+  warn "::error::Rejected by rule: #{error.message}" if error.message.frozen?
   exit 1
 rescue StandardError
   warn "::error::CLA policy validation could not complete"

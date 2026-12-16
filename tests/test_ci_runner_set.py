@@ -38,15 +38,23 @@ LIVE = re.compile(r"^(?:vars|needs|matrix)\.|^fromJSON\(.*\b(?:vars|needs|matrix
 INPUT = re.compile(r"^inputs\.[A-Za-z0-9_-]+$")
 # The persistent Linux pool's label (cmux-linux): a runner group, not one size, so naming it
 # literally is reading the pool. Only this exact label; any other literal still fails.
-# cmux-lane-host-linux is the owned lane-host pool, also a runner group (#70563 moved ci-guards' light jobs to it).
-# cmux-lane-host-rollup is its one-idle-slot reserve for needs-only rollup jobs (ci-status, macos-status; cmux-infra
-# lane_host_runners.py ROLLUP_LABEL). Leo, 2026-12-05: "never accept these waits at face value": ci-status waited an hour
-# behind the heavy jobs on the pool they share.
-POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'", "'cmux-lane-host-rollup'"})
-POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
+# The cmux-lane-host-* labels are retired (cmux#82883; the broker mints only cmux-agent-host-* since 2026-12-14), so
+# a literal one is no pool any more: ci-status and macos-status waited hours on cmux-lane-host-rollup with no carrier.
+# Leo, 2026-12-12: "jobs only to labels with live runners".
+# cmux-mac is the owned Mac runner set (every fleet Mac at the Xcode pin, scripts/ci/xcode-pins.txt), also a group.
+# An Xcode-pinned job ends on it and reads no overflow variable: vars.CI_OVERFLOW_MAC names a Blacksmith macOS image
+# below the pin (tests/test_ci_overflow_mac_xcode_pin.py).
+POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-mac'"})
+# Labels no runner carries any more; no workflow may ask for one.
+RETIRED_LABELS = re.compile(r"\bcmux-lane-host-(?:linux|rollup)\b")
+# fromJSON(vars.RUNNER_POOLS).pool, or a cmux-need-* trait label read by name: fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-4c'].
+# `_dead`, `_updated` and the other underscore keys are the writer's records, not pools.
+POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*(?:\|\|\s*'\{\}'\s*)?\)(?:\.([A-Za-z0-9][A-Za-z0-9_]*)|\['(cmux-need-[a-z0-9-]+)'\])")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
 PINNED: dict[str, tuple[str, set[str]]] = {
+    'cloud-vm-image-contract.yml': ('needs /var/run/docker.sock for docker build: owned host runners never get Docker, so attempt 1 asks for cmux-has-docker alone (the owned jailed one-job Docker VM, whose JIT registration carries that label alone) and a re-run a Namespace shape',
+     {'contract'}),
     'rfd0135-gates.yml': ('one acpmux lib rustc outgrows a shared Linux slot, so each gate takes the one-job high-memory VM label (owned-pool-unfit, #73949; linux-pickers-gone)',
      {'gates'}),
     'classic-pr-build.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
@@ -63,6 +71,10 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'read'}),
     'cloud-probe-team-grant.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'grant'}),
+    'phone-sim-rig-grant.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'grant'}),
+    'rc-intel-dry-run.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'build', 'dispatch', 'verdict'}),
     'cmux-next-chromium-currency.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'start'}),
     'cmux-next-chromium-staleness.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -75,6 +87,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'share'}),
     'pr-media-privacy.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'scan'}),
+    'base-red-fix-approve.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'approve'}),
     'red-autofix.yml': ('secret-bearing jobs on the one-job secret or repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'fix', 'land-fix', 'land-revert', 'open-fix', 'revert', 'tell-culprit', 'triage'}),
     'ci.yml': ('credentialed PR-gate and repair jobs on the warm Blacksmith 4 vCPU literal: secret jobs may not read a variable-movable runner, and a one-job JIT VM would add 1-2 min to every PR gate (test_ci_secret_jobs_secret_jit PR_GATE_JOBS; linux-pickers-gone)',
@@ -83,8 +97,12 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'admission-placement', 'late-placement'}),
     'cmux-next-post-merge-dispatch.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'tick'}),
+    'cmux-next-tip-swift-suite-dispatch.yml': ('tip suite dispatcher holds the cmux-bot App key: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'dispatch'}),
     'cmux-tui-channel-heal.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'heal'}),
+    'publish-prepared-release.yml': ('holds CMUX_RELEASE_APP_KEY on the ephemeral release VM label: the fork-routing secret rule forbids a variable-movable runner',
+     {'finalize'}),
     'ci-main-full-suite.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'dispatch'}),
     'cmux-next-ios-kit.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -103,7 +121,7 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'tick'}),
     'fast-checks.yml': ('the admission picker is a light read-only job on Blacksmith 2 vCPU; checks use its live fleet output',
      {'admit'}),
-    'web-complexity-trusted.yml': ('reads untrusted pull request source: only the one-job cmux-gcp-pr-control-jit-x64, never a pool a variable can move',
+    'web-complexity-trusted.yml': ('reads untrusted pull request source: only the one-job cmux-need-gate-control, never a pool a variable can move',
      {'complexity'}),
     'auto-resume-nightly-notarization.yml': ('nightly signing and notarization: an ephemeral label the signing rule checks literally',
      {'preflight', 'poll', 'wait-and-staple', 'poll-outer', 'staple-outer', 'poll-stapled', 'staple-stapled', 'verify-stapled', 'publish', 'generate-deltas', 'republish-deltas'}),
@@ -115,11 +133,11 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'sweep'}),
     'billing-nightly.yml': ('holds the App Store In-App Purchase key and health token: the fork-routing secret rule forbids a variable-movable runner',
      {'alert', 'apple-api', 'apple-delivery', 'apple-post-release'}),
-    'ci-queue-janitor.yml': ('the queue repair job must not depend on the pools it repairs: the one-job cmux-gcp-repair-jit-x64, '
+    'ci-queue-janitor.yml': ('the queue repair job must not depend on the pools it repairs: the one-job cmux-need-secret-repair, '
                              'or cmux-fleet-linux-x64 for a dispatch with on_fleet (check_queue_janitor_runs_off_the_pools_it_judges)',
      {'sweep'}),
     'ci-queue-janitor-watchdog.yml': ("watches the sweep's label from off it: cmux-fleet-linux-x64 while the sweep is on "
-                                      'cmux-gcp-repair-jit-x64, and dispatches the fleet sweep when it is stale (test_ci_janitor_watchdog_route)',
+                                      'cmux-need-secret-repair, and dispatches the fleet sweep when it is stale (test_ci_janitor_watchdog_route)',
      {'watch'}),
     'cmux-next-cua-helper-dev-sign.yml': ('DEV Computer Use helper signing: an ephemeral label the signing rule checks literally',
      {'sign'}),
@@ -152,7 +170,7 @@ PINNED: dict[str, tuple[str, set[str]]] = {
     'nightly-next-rollback.yml': ('not yet on a pool; moves in its own PR',
      {'rollback'}),
     'nightly-next-rollback-drill.yml': ('publish and receipt hold the feed\'s R2 token: an ephemeral label the secret rule checks literally',
-     {'start', 'publish', 'receipt'}),
+     {'publish', 'receipt'}),
     'nightly-next-train.yml': ('not yet on a pool; moves in its own PR',
      {'drive'}),
     'nightly-next-verdict.yml': ('not yet on a pool; moves in its own PR',
@@ -192,6 +210,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'simulator-e2e'}),
     'nightly-sign.yml': ('nightly signing admission: an ephemeral label the signing rule checks literally',
      {'admit'}),
+    'nightly-next-release-follow.yml': ('nightly release follow-up uses the first-attempt nightly secret JIT label and the retry secret JIT label literally so a stuck first VM can be retried on the general secret VM',
+     {'follow'}),
 }
 
 
@@ -202,6 +222,7 @@ PINNED: dict[str, tuple[str, set[str]]] = {
 WRITTEN_OUT_WHY = ("its picker was written out as the ephemeral label it resolved to on 2026-11-24: a credentialed, "
                    "reserved or nightly job (cmux#49325's convention)")
 WRITTEN_OUT: dict[str, set[str]] = {
+    'app-quota-reading.yml': {'read'},
     'auto-triage.yml': {'backfill', 'triage'},
     'backend-migrations.yml': {'apply-production', 'apply-staging', 'gate', 'plan'},
     'ci-artifact-canary.yml': {'canary'},
@@ -214,6 +235,7 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'ci-hosted-backlog-rescue.yml': {'backlog'},
     'ci-hosted-light-rescue.yml': {'rescue'},
     'ci-hosted-queue-rescue.yml': {'rescue'},
+    'ci-infra-overlay.yml': {'fetch'},  # RFD 0284: holds the cmux-infra read token
     'ci-main-full-suite.yml': {'report'},
     'ci-manual-dispatch-guard.yml': {'guard'},
     'ci-owned-pool-rescue.yml': {'rescue'},
@@ -250,7 +272,6 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'cmux-tui-artifacts.yml': {'publish'},
     'cmux-tui-release-delivery.yml': {'delivery'},
     'contributor-welcome.yml': {'welcome'},
-    'cu-driver-eval-dispatch.yml': {'dispatch'},
     'debug-labs-keys-dispatch.yml': {'dispatch'},
     'docs-deploy-reusable.yml': {'deploy'},
     'dogfood-artifact-publish.yml': {'capture-inputs', 'capture-report', 'publish'},
@@ -273,7 +294,8 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'nightly-next-train.yml': {'pick-train-runner'},
     'nightly-tag-permission-probe.yml': {'probe'},
     'nightly.yml': {'await-release-surface-ack', 'decide', 'pick-classic-prepare-runner', 'pick-classic-sign-runner',
-                    'pick-nightly-app-runner', 'report-nightly-failure', 'resolve-nightly-cmux-tui-client'},
+                    'pick-nightly-app-runner', 'publication-outcome', 'attest-nightly-remote-daemon', 'report-nightly-failure',
+                    'resolve-nightly-cmux-tui-client'},
     'pr-media.yml': {'plan', 'publish', 'tour'},
     'pr-media-ready.yml': {'dispatch'},
     'pr-status.yml': {'line'},
@@ -296,6 +318,12 @@ WRITTEN_OUT: dict[str, set[str]] = {
 }
 for _path, _names in WRITTEN_OUT.items():
     PINNED.setdefault(_path, (WRITTEN_OUT_WHY, set()))[1].update(_names)
+# Hosted light jobs (Leo, 2026-11-01) name their declared hosted Ubuntu label literally: tests/test_ci_self_hosted_guard.sh
+# requires runs-on to be exactly that label, and each declaration in .github/runners.json carries its own why.
+for _key, _entry in json.loads(RUNNERS.read_text(encoding="utf-8")).get("hosted_light_jobs", {}).items():
+    if not _key.startswith("$") and isinstance(_entry, dict):
+        _path, _, _job = _key.partition(":")
+        PINNED.setdefault(_path, (str(_entry.get("why", "")), set()))[1].add(_job)
 
 
 def split_top(expression: str, operator: str) -> list[str]:
@@ -393,6 +421,8 @@ class RuleTests(unittest.TestCase):
             fork + "fromJSON(github.run_attempt > 1 && needs.runner.outputs.retry_runs_on || needs.runner.outputs.runs_on)",
             # The persistent pool's label, after the fork branches.
             fork + "'cmux-linux'",
+            # The owned Mac set, after the fork branches (an Xcode-pinned job).
+            fork + "'cmux-mac'",
             fork + "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
                    "github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-linux'",
         ):
@@ -425,7 +455,7 @@ class WorkflowTests(unittest.TestCase):
     def test_every_pool_read_names_a_declared_pool(self) -> None:
         pools = set(json.loads(RUNNERS.read_text(encoding="utf-8"))["pools"]) - {"$comment"}
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            for pool in POOL_READ.findall(path.read_text(encoding="utf-8")):
+            for pool in (dotted or named for dotted, named in POOL_READ.findall(path.read_text(encoding="utf-8"))):
                 with self.subTest(workflow=path.name, pool=pool):
                     self.assertIn(pool, pools)
 
@@ -434,16 +464,28 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue(why.strip() and names, path)
 
 
-class RollupJobsRideTheRollupLabel(unittest.TestCase):
-    """A needs-only rollup never queues behind heavy jobs: ci-status and macos-status end on cmux-lane-host-rollup."""
+class RollupJobsRideALiveLabel(unittest.TestCase):
+    """ci-status and macos-status end on the Linux pool behind its overflow switch, never on a retired label."""
 
     def test_ci_status_and_macos_status(self):
-        root = Path(__file__).resolve().parents[1] / ".github" / "workflows"
         for fname, job in (("ci.yml", "ci-status"), ("ci-macos.yml", "macos-status")):
-            text = (root / fname).read_text()
+            text = (WORKFLOWS / fname).read_text()
             body = text[text.index(f"\n  {job}:\n"):]
             line = next(l for l in body.splitlines() if l.strip().startswith("runs-on:"))
-            self.assertTrue(line.rstrip().endswith("|| \x27cmux-lane-host-rollup\x27 }}"), (fname, job, line))
+            self.assertTrue(line.rstrip().endswith("|| vars.CI_OVERFLOW_LINUX || \x27cmux-linux\x27 }}"), (fname, job, line))
+
+    def test_no_runs_on_names_a_retired_label(self):
+        # The parsed runs-on value, not the raw line: a trailing comment naming the label a job left
+        # (ci-infra-overlay.yml's fetch-public: "off cmux-lane-host-linux as feat-cmux-next's") asks for no runner.
+        for path, name, value in jobs():
+            with self.subTest(workflow=path, job=name):
+                self.assertIsNone(RETIRED_LABELS.search(json.dumps(value)), value)
+
+    def test_a_comment_naming_a_retired_label_is_no_ask(self):
+        left = yaml.safe_load("runs-on: ${{ vars.X || 'cmux-linux' }} # off cmux-lane-host-linux\n")["runs-on"]
+        self.assertIsNone(RETIRED_LABELS.search(json.dumps(left)))
+        asks = yaml.safe_load("runs-on: ${{ vars.X || 'cmux-lane-host-rollup' }}\n")["runs-on"]
+        self.assertIsNotNone(RETIRED_LABELS.search(json.dumps(asks)))
 
 
 if __name__ == "__main__":

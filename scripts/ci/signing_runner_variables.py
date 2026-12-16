@@ -2,7 +2,7 @@
 """The repository variables a signing job takes its runner from, read from the workflows, and what they may hold.
 
 A job that holds signing, notarization or release material runs on an
-ephemeral runner (Blacksmith or GitHub's hosted Linux), never a reused machine
+ephemeral runner (Blacksmith, Namespace or GitHub's hosted Linux), never a reused machine
 (tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py rule 7 on
 feat-cmux-next; "blacksmith runners we can simply trust", Leo, 2026-10-24).
 Some of those jobs read their runner from a repository variable, so such a
@@ -43,7 +43,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 DIRS_ENV = "SIGNING_WORKFLOW_DIRS"
-EPHEMERAL_LABEL = re.compile(r"^(blacksmith-|ubuntu-)[a-z0-9.-]+$")
+EPHEMERAL_LABEL = re.compile(
+    r"^(?:blacksmith-[a-z0-9.-]+|ubuntu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$"
+)
 # Rule 7's tests (tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py).
 SIGNING_SECRET = re.compile(
     r"secrets(\.|\[\s*(format\(\s*)?\\?['\"])(APPLE_|ASC_API_|IOS_|SPARKLE_|NIGHTLY_SPARKLE_|CMUX_RELEASE_APP_"
@@ -119,7 +121,7 @@ def is_signing_variable(name: str, env: dict[str, str] | None = None) -> bool:
 
 
 def ephemeral_label(value: str | None) -> bool:
-    """Whether a runner label names an ephemeral runner (blacksmith-* or ubuntu-*)."""
+    """Whether a runner label names an ephemeral Blacksmith, Namespace, or hosted Linux runner."""
     return bool(EPHEMERAL_LABEL.match((value or "").strip()))
 
 

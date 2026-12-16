@@ -53,6 +53,7 @@ def test_only_manual_dispatches_get_a_writer() -> None:
     assert guard["if"] == (
         "github.event.workflow_run.path == '.github/workflows/ci.yml' && "
         "github.event.workflow_run.event == 'workflow_dispatch' && "
+        "github.event.workflow_run.head_repository.full_name == github.repository && "
         "github.event.workflow_run.head_branch == 'main'"
     )
     assert guard["permissions"] == {

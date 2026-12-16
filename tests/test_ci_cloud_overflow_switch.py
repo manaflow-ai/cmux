@@ -17,26 +17,16 @@ import yaml
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# The watch's own selector: the repair one-job JIT label first (no Blacksmith minutes, and it keeps working while the
-# probed sizes stall), then its own bounded CI_TRUSTED_RUNNER pick: ephemeral labels only, never a probed size.
-REPAIR_LABEL = "cmux-gcp-repair-jit-x64"
-SECRET_JIT_LABEL = "cmux-gcp-secret-jit-x64"
-# The selector written out as the label it resolves to today (CI_REPAIR_SKIP_FLEET=1, CI_TRUSTED_RUNNER outside its
-# list): no variable can move the watch at all.
-WATCH_FROZEN = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}"
-WATCH_SELECTOR = (
-    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-    "vars.CI_REPAIR_SKIP_FLEET != '1' && '" + REPAIR_LABEL + "' || contains(fromJSON('"
-    '["blacksmith-2vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","cmux-gcp-secret-jit-x64"]'
-    "'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}"
-)
+REPAIR_LABEL = "cmux-need-secret-repair"
+SECRET_JIT_LABEL = "cmux-need-secret"
+WATCH_SELECTOR = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '" + REPAIR_LABEL + "' }}"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import check_repo_variables as check  # noqa: E402
 import cloud_overflow_switch as switch  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
 from test_ci_fork_runner_routing import (  # noqa: E402
-    ADVERSARIAL_VARIABLE_VALUES, evaluate_runs_on, parse_expression, runner_label_errors)
+    evaluate_runs_on, parse_expression, runner_label_errors)
 import signing_runner_variables as signing  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "ci-cloud-overflow-probe.yml"
@@ -307,7 +297,8 @@ class FailoverTests(unittest.TestCase):
         values, problems = switch.failover_values("", "")
         # Linux variables alone never turn on paid macOS overflow.
         self.assertEqual(values, {"LINUX_RUNNER": "blacksmith-16vcpu-ubuntu-2404",
-                                  "CI_TRUSTED_RUNNER": "blacksmith-2vcpu-ubuntu-2404"})
+                                  "CI_TRUSTED_RUNNER": "blacksmith-2vcpu-ubuntu-2404",
+                                  **{name: chain[0] for name, chain in switch.OVERFLOW_FAILOVER_CHAIN.items()}})
         self.assertEqual(len(problems), 1)
 
 
@@ -1390,41 +1381,32 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(fallback, wait)
         self.assertGreaterEqual(watch["timeout-minutes"], 40 + 60)
 
+    def test_watch_can_publish_health_while_its_old_size_is_stalled(self) -> None:
+        # Run 49427074651: 4 and 8 started while 2 (including the writer), 16 and 32 queued.
+        watch = yaml.safe_load(self.text)["jobs"]["watch"]
+        self.assertNotIn("needs", watch)
+        self.assertEqual(watch["permissions"], {"actions": "write", "contents": "read"})
+        tree = parse_expression(watch["runs-on"][3:-2])
+        label = evaluate_runs_on(tree, {"github.repository_owner": "manaflow-ai"})
+        self.assertNotIn(label, switch.HEALTH_LABELS)
+        self.assertEqual(label, REPAIR_LABEL)
+        self.assertEqual(evaluate_runs_on(tree, {"github.repository_owner": "fork"}), "ubuntu-24.04")
+
+        stalled = {f"blacksmith-{size}vcpu-ubuntu-2404" for size in (2, 16, 32)}
+        jobs = [{**(probe_job(6) if size in stalled else probe_job(6, runner_name="live", status="in_progress")),
+                 "name": switch.probe_job_name(size)} for size in switch.HEALTH_LABELS]
+        writer = FakeSwitch()
+        code, out, _ = run_main(BLACKSMITH_STEADY, FakeActions(jobs), writer)
+        self.assertEqual((code, writer.writes), (0, []))
+        self.assertIn("outcome=partial", out)
+        self.assertIn("all_started=false", out)
+        self.assertEqual({size for size, state in writer.health[-1]["labels"].items() if state == "stalled"}, stalled)
+
     def test_watch_runs_off_blacksmith_and_passes_every_switched_variable(self) -> None:
-        # Its own bounded selector, never a single label: on 2026-11-03 the literal
-        # blacksmith-6vcpu-macos-26 was dead and the watch queued 19 minutes (run 41688532704),
-        # so the hosted light rescue it carries ran every 20-25 minutes (cmuxterm-hq#6671).
-        runs_on = re.search(r"name: Watch the probe and switch overflow\n(?:.*\n)*?\s+runs-on: (.*)", self.text).group(1)
-        runs_on, _, comment = runs_on.partition(" # ")
-        if runs_on == WATCH_FROZEN:
-            # Written out: one ephemeral label, never a probed size, read from no variable.
-            self.assertTrue(comment.startswith("ephemeral-required:"), comment)
-            self.assertEqual(runner_label_errors(runs_on), [])
-            self.assertNotIn("blacksmith-2vcpu-ubuntu-2404", switch.PROBE_LABELS)
-            return
+        runs_on = yaml.safe_load(self.text)["jobs"]["watch"]["runs-on"]
         self.assertEqual(runs_on, WATCH_SELECTOR)
-        self.assertTrue(comment.startswith("ephemeral-required:"), comment)
+        self.assertIn(f"runs-on: {runs_on} # ephemeral-required:", self.text)
         self.assertEqual(runner_label_errors(runs_on), [])
-        # Whatever CI_TRUSTED_RUNNER holds (unset, a stray value, a probed size the switch's
-        # alternate failover may write, hosted Ubuntu set by hand), the watch never takes a size
-        # the probes ask for, so it never queues beside a stalled probe and holds the group
-        # (2026-10-28), and never GitHub-hosted Ubuntu: on 2026-10-27 the watch queued 94 minutes
-        # there behind the switch's own failover.
-        tree = parse_expression(runs_on[3:-2])
-        values = {"", *ADVERSARIAL_VARIABLE_VALUES, *switch.PROBE_LABELS, switch.TRUSTED_FAILOVER,
-                  *switch.ALTERNATE_FAILOVERS.values(), "blacksmith-2vcpu-ubuntu-2404",
-                  "blacksmith-8vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404"}
-        for value in sorted(values):
-            # The repair label leads, whatever CI_TRUSTED_RUNNER holds; CI_REPAIR_SKIP_FLEET=1 leaves the pick.
-            self.assertEqual(evaluate_runs_on(tree, {"github.repository_owner": "manaflow-ai",
-                                                     "vars.CI_REPAIR_SKIP_FLEET": "",
-                                                     "vars.CI_TRUSTED_RUNNER": value}), REPAIR_LABEL)
-            label = evaluate_runs_on(tree, {"github.repository_owner": "manaflow-ai",
-                                            "vars.CI_REPAIR_SKIP_FLEET": "1",
-                                            "vars.CI_TRUSTED_RUNNER": value})
-            with self.subTest(CI_TRUSTED_RUNNER=value):
-                self.assertNotIn(label, switch.PROBE_LABELS)
-                self.assertIn(label, {"blacksmith-2vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404"})
         names = set(switch.SWITCHED_VARIABLES) | {switch.RECORD_VARIABLE, switch.OVERRIDES_VARIABLE,
                                                   "CMUX_CI_XCODE_APP_PR"}
         for name in names:
@@ -1436,12 +1418,11 @@ class WorkflowTests(unittest.TestCase):
     def test_the_job_with_the_variable_write_key_runs_on_a_literal_ephemeral_label(self) -> None:
         # The watch mints the GLAEDA_ROUTE_APP_KEY token that writes repository variables. #27022 let
         # CI_CONTROL_RUNNER pick its runner, an owned (reused) Mac for one, so a variable could put that
-        # key on a machine where it outlives the job. Only a literal ephemeral label, or the trusted
-        # selector whose expression bounds CI_TRUSTED_RUNNER to ephemeral labels, may carry it.
+        # key on a machine where it outlives the job. Only literal ephemeral labels may carry the key.
         for name, job in yaml.safe_load(self.text)["jobs"].items():
             if "secrets." not in json.dumps(job) and "create-github-app-token" not in json.dumps(job):
                 continue
-            if job["runs-on"] in (WATCH_SELECTOR, WATCH_FROZEN):
+            if job["runs-on"] == WATCH_SELECTOR:
                 continue
             self.assertNotIn("${{", job["runs-on"], name)
             self.assertTrue(job["runs-on"].startswith(switch.CLOUD_PREFIX), name)
@@ -1526,7 +1507,7 @@ class RepoVariableCheckTests(unittest.TestCase):
         self.assertTrue(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env("blacksmith-16vcpu-ubuntu-2404"))))
         self.assertFalse(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env("blacksmith-2vcpu-ubuntu-2404"))))
         self.assertFalse(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env(SECRET_JIT_LABEL))))
-        self.assertTrue(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env("cmux-gcp-lane-x64"))))
+        self.assertTrue(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env("cmux-need-hq-m"))))
 
     def test_an_owned_label_is_drift_without_the_record(self) -> None:
         self.assertTrue(check.problems(self.env()))
@@ -1674,8 +1655,6 @@ class ReadTokenTests(unittest.TestCase):
         for other in steps:
             if other is not pools and other is not watch:
                 self.assertNotIn("runners-token", json.dumps(other.get("env", {})), other.get("name"))
-        [spill] = [s for s in steps if s.get("id") == "spill-tooling"]
-        self.assertIn("f95bc766b1fc840ab8817e4d9bb61348a2084b07", spill["with"]["ref"])
 
 
 class SpentPoolWatchTests(unittest.TestCase):
@@ -1734,3 +1713,180 @@ class SpentPoolWatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NamespaceFailoverTests(unittest.TestCase):
+    """Blacksmith down: Linux overflow falls back to Namespace (Leo, 2026-12-11: "let's fall back to them")."""
+
+    BLACKSMITH = ("blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404", "blacksmith-2vcpu-ubuntu-2404",
+                  "blacksmith-8vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404")
+
+    def test_every_blacksmith_size_stalled_moves_linux_overflow_to_namespace(self) -> None:
+        values, _ = switch.failover_values(PIN, "")
+        started = [label for label in switch.HEALTH_LABELS if label.startswith("nscloud-")]
+        moved = switch.toward_started(values, started)
+        self.assertEqual(moved["LINUX_RUNNER"], "nscloud-ubuntu-24.04-amd64-16x32")
+        self.assertEqual(moved["CI_OVERFLOW_LINUX"], "nscloud-ubuntu-24.04-amd64-4x16")
+        self.assertEqual(moved["CI_OVERFLOW_LINUX_L"], "nscloud-ubuntu-24.04-amd64-16x32")
+        self.assertEqual(moved["CI_OVERFLOW_LINUX_XL"], "nscloud-ubuntu-24.04-amd64-32x64")
+        current = {"CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404",
+                   "CI_OVERFLOW_LINUX_L": "blacksmith-16vcpu-ubuntu-2404",
+                   "CI_OVERFLOW_LINUX_XL": "blacksmith-32vcpu-ubuntu-2404", "LINUX_RUNNER": "cmux-fleet-linux-x64"}
+        changed = switch.plan_off(current, moved)
+        # the owned LINUX_RUNNER is left alone; the hand-set Blacksmith overflow moves
+        self.assertNotIn("LINUX_RUNNER", changed)
+        self.assertEqual({name: change["after"] for name, change in changed.items() if name.startswith("CI_OVERFLOW")},
+                         {"CI_OVERFLOW_LINUX": "nscloud-ubuntu-24.04-amd64-4x16",
+                          "CI_OVERFLOW_LINUX_L": "nscloud-ubuntu-24.04-amd64-16x32",
+                          "CI_OVERFLOW_LINUX_XL": "nscloud-ubuntu-24.04-amd64-32x64"})
+        # Blacksmith back: each goes back to its Blacksmith size
+        record = {"changed": changed}
+        restores = {r.name: r.value for r in switch.plan_on(record, {n: c["after"] for n, c in changed.items()},
+                                                           self.BLACKSMITH) if not r.skipped}
+        self.assertEqual(restores["CI_OVERFLOW_LINUX_XL"], "blacksmith-32vcpu-ubuntu-2404")
+
+    def test_a_stalled_namespace_size_is_skipped(self) -> None:
+        values, _ = switch.failover_values(PIN, "")
+        moved = switch.toward_started(values, ["nscloud-ubuntu-24.04-amd64-16x64", "nscloud-ubuntu-24.04-amd64-8x32"])
+        self.assertEqual(moved["CI_OVERFLOW_LINUX_L"], "nscloud-ubuntu-24.04-amd64-16x64")
+        self.assertEqual(moved["CI_OVERFLOW_LINUX"], "nscloud-ubuntu-24.04-amd64-8x32")
+        self.assertNotIn("CI_OVERFLOW_LINUX_XL", {k for k, v in moved.items() if v.startswith("nscloud-ubuntu-24.04-amd64-32")})
+
+    def test_the_workflow_passes_every_overflow_variable(self) -> None:
+        text = (ROOT / ".github/workflows/ci-cloud-overflow-probe.yml").read_text()
+        for name in switch.OVERFLOW_VARIABLES:
+            self.assertIn(f"{name}=${{{{ vars.{name} }}}}", text)
+
+
+class NamespaceFailoverMainTests(unittest.TestCase):
+    """The whole pass: a Blacksmith stall moves Linux overflow onto the Namespace sizes whose probes started."""
+
+    OVERFLOW_ON_BLACKSMITH = {"VAR_CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404",
+                              "VAR_CI_OVERFLOW_LINUX_L": "blacksmith-16vcpu-ubuntu-2404",
+                              "VAR_CI_OVERFLOW_LINUX_XL": "blacksmith-32vcpu-ubuntu-2404",
+                              "VAR_LINUX_RUNNER": "cmux-fleet-linux-x64", "VAR_CMUX_CI_XCODE_APP_PR": PIN}
+
+    @staticmethod
+    def blacksmith_down_namespace_up() -> list[dict]:
+        started = probe_job(6, runner_name="ns-1", status="in_progress")
+        return [{**(started if label.startswith("nscloud-") else probe_job(6)), "name": switch.probe_job_name(label)}
+                for label in switch.HEALTH_LABELS]
+
+    def test_a_stall_moves_linux_overflow_onto_the_namespace_sizes_that_started(self) -> None:
+        # 2026-12-14 21:00Z: every Blacksmith probe stalled, every Namespace probe had started at 20:55Z, and the
+        # switch wrote `changed: {}`: the Namespace sizes were never counted as started, so CI_OVERFLOW_LINUX
+        # stayed on blacksmith-4vcpu-ubuntu-2404 with about 200 jobs queued behind 3 running.
+        writer = FakeSwitch()
+        code, out, _ = run_main(self.OVERFLOW_ON_BLACKSMITH, FakeActions(self.blacksmith_down_namespace_up()), writer)
+        self.assertEqual(code, 0)
+        self.assertIn("outcome=stalled", out)
+        self.assertEqual(writer.writes[0][0], "CI_CLOUD_OVERFLOW_SAVED")
+        written = dict(writer.writes[1:])
+        self.assertEqual(written.get("CI_OVERFLOW_LINUX"), "nscloud-ubuntu-24.04-amd64-4x16")
+        self.assertEqual(written.get("CI_OVERFLOW_LINUX_L"), "nscloud-ubuntu-24.04-amd64-16x32")
+        self.assertEqual(written.get("CI_OVERFLOW_LINUX_XL"), "nscloud-ubuntu-24.04-amd64-32x64")
+        self.assertNotIn("LINUX_RUNNER", written)
+
+    def test_a_record_with_no_linux_change_still_moves_linux_overflow(self) -> None:
+        # The live record of 2026-12-14 21:00Z: overflow off, nothing Linux changed. The next stalled pass moves
+        # the Blacksmith overflow variables onto Namespace and records them, so Blacksmith serving puts them back.
+        record = {"since": ago(30), "probe": ", ".join(switch.PROBE_LABELS), "changed": {}}
+        env = {**self.OVERFLOW_ON_BLACKSMITH, "VAR_CI_CLOUD_OVERFLOW_SAVED": json.dumps(record)}
+        writer = FakeSwitch()
+        code, _, _ = run_main(env, FakeActions(self.blacksmith_down_namespace_up()), writer)
+        self.assertEqual(code, 0)
+        self.assertTrue(writer.writes)
+        self.assertEqual(writer.writes[0][0], "CI_CLOUD_OVERFLOW_SAVED")
+        saved = json.loads(str(writer.writes[0][1]))
+        self.assertEqual(saved["changed"]["CI_OVERFLOW_LINUX"],
+                         {"before": "blacksmith-4vcpu-ubuntu-2404", "after": "nscloud-ubuntu-24.04-amd64-4x16"})
+        self.assertEqual(dict(writer.writes[1:]).get("CI_OVERFLOW_LINUX"), "nscloud-ubuntu-24.04-amd64-4x16")
+
+    def test_overflow_left_off_stays_off(self) -> None:
+        # Unset, CI_OVERFLOW_LINUX readers run on the owned cmux-linux; a Blacksmith stall never turns overflow on.
+        env = {name: value for name, value in self.OVERFLOW_ON_BLACKSMITH.items()
+               if not name.startswith("VAR_CI_OVERFLOW")}
+        writer = FakeSwitch()
+        code, _, _ = run_main(env, FakeActions(self.blacksmith_down_namespace_up()), writer)
+        self.assertEqual(code, 0)
+        self.assertFalse({name for name, _ in writer.writes} & set(switch.OVERFLOW_VARIABLES))
+
+
+class PerSizeFailoverTests(unittest.TestCase):
+    """One Blacksmith size stalls while the others start: that size's overflow variable moves to Namespace alone.
+
+    2026-12-14 from about 22:40Z: blacksmith-16vcpu-ubuntu-2404 held 33 to 44 queued jobs (19 started an hour),
+    32 vCPU 6, while CI_OVERFLOW_LINUX_L and _XL kept sending jobs there and Namespace had 144 vCPU free: the 4 vCPU
+    probe started, so every pass ended partial and changed nothing.
+    """
+
+    STALLED = ("blacksmith-16vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404")
+    ENV = NamespaceFailoverMainTests.OVERFLOW_ON_BLACKSMITH
+
+    @classmethod
+    def probes(cls, stalled: tuple[str, ...]) -> list[dict]:
+        started = probe_job(6, runner_name="r-1", status="in_progress")
+        return [{**(probe_job(6) if label in stalled else started), "name": switch.probe_job_name(label)}
+                for label in switch.HEALTH_LABELS]
+
+    def test_a_partial_stall_moves_the_stalled_sizes_overflow_to_namespace(self) -> None:
+        writer = FakeSwitch()
+        code, out, _ = run_main(self.ENV, FakeActions(self.probes(self.STALLED)), writer)
+        self.assertEqual(code, 0)
+        self.assertIn("outcome=partial", out)
+        self.assertTrue(writer.writes, "a partial stall moved nothing")
+        self.assertEqual(writer.writes[0][0], switch.SIZE_VARIABLE)
+        saved = json.loads(str(writer.writes[0][1]))["changed"]
+        self.assertEqual({name: (entry["before"], entry["after"]) for name, entry in saved.items()},
+                         {"CI_OVERFLOW_LINUX_L": ("blacksmith-16vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-16x32"),
+                          "CI_OVERFLOW_LINUX_XL": ("blacksmith-32vcpu-ubuntu-2404",
+                                                   "nscloud-ubuntu-24.04-amd64-32x64")})
+        written = dict(writer.writes[1:])
+        self.assertEqual(written, {"CI_OVERFLOW_LINUX_L": "nscloud-ubuntu-24.04-amd64-16x32",
+                                   "CI_OVERFLOW_LINUX_XL": "nscloud-ubuntu-24.04-amd64-32x64"})
+
+    def test_runs_stuck_on_the_size_left_are_re_run(self) -> None:
+        stuck = {"id": 77, "name": "cmux-next fast gates", "event": "pull_request", "status": "queued",
+                 "created_at": ago(45), "run_attempt": 1}
+        job = {"name": "compile (changed cmux-tui crates)", "status": "queued", "created_at": ago(40),
+               "runner_name": None, "labels": ["blacksmith-16vcpu-ubuntu-2404"]}
+        nightly = {**stuck, "id": 78, "name": "nightly next", "event": "schedule"}
+        actions = FakeActions(self.probes(self.STALLED), runs=[stuck, nightly], jobs={77: [job], 78: [job]})
+        code, _, _ = run_main(self.ENV, actions, FakeSwitch())
+        self.assertEqual(code, 0)
+        self.assertIn(("force-cancel", 77), actions.calls)
+        self.assertIn(("rerun", 77), actions.calls)
+        self.assertNotIn(("force-cancel", 78), actions.calls)
+
+    def test_the_size_goes_back_once_it_starts_after_the_hold(self) -> None:
+        record = {"changed": {"CI_OVERFLOW_LINUX_L": {"before": "blacksmith-16vcpu-ubuntu-2404",
+                                                      "after": "nscloud-ubuntu-24.04-amd64-16x32", "since": ago(40)}}}
+        writer = FakeSwitch({switch.SIZE_VARIABLE: json.dumps(record)})
+        env = {**self.ENV, "VAR_CI_OVERFLOW_LINUX_L": "nscloud-ubuntu-24.04-amd64-16x32"}
+        code, out, _ = run_main(env, FakeActions(self.probes(())), writer)
+        self.assertEqual(code, 0)
+        self.assertIn("outcome=started", out)
+        self.assertEqual(writer.writes, [("CI_OVERFLOW_LINUX_L", "blacksmith-16vcpu-ubuntu-2404"),
+                                         (switch.SIZE_VARIABLE, None)])
+
+    def test_one_start_inside_the_hold_does_not_flip_it_back(self) -> None:
+        record = {"changed": {"CI_OVERFLOW_LINUX_L": {"before": "blacksmith-16vcpu-ubuntu-2404",
+                                                      "after": "nscloud-ubuntu-24.04-amd64-16x32", "since": ago(10)}}}
+        writer = FakeSwitch({switch.SIZE_VARIABLE: json.dumps(record)})
+        env = {**self.ENV, "VAR_CI_OVERFLOW_LINUX_L": "nscloud-ubuntu-24.04-amd64-16x32"}
+        run_main(env, FakeActions(self.probes(())), writer)
+        self.assertEqual(writer.writes, [])
+
+    def test_a_hand_change_is_left_alone_and_dropped(self) -> None:
+        record = {"changed": {"CI_OVERFLOW_LINUX_L": {"before": "blacksmith-16vcpu-ubuntu-2404",
+                                                      "after": "nscloud-ubuntu-24.04-amd64-16x32", "since": ago(40)}}}
+        writer = FakeSwitch({switch.SIZE_VARIABLE: json.dumps(record)})
+        env = {**self.ENV, "VAR_CI_OVERFLOW_LINUX_L": "blacksmith-8vcpu-ubuntu-2404"}
+        run_main(env, FakeActions(self.probes(())), writer)
+        self.assertEqual(writer.writes, [(switch.SIZE_VARIABLE, None)])
+
+    def test_overflow_left_off_stays_off(self) -> None:
+        env = {name: value for name, value in self.ENV.items() if not name.startswith("VAR_CI_OVERFLOW")}
+        writer = FakeSwitch()
+        run_main(env, FakeActions(self.probes(self.STALLED)), writer)
+        self.assertFalse({name for name, _ in writer.writes} & set(switch.OVERFLOW_VARIABLES))

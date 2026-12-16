@@ -81,7 +81,8 @@ class InstallGhMergeGreenTests(unittest.TestCase):
         self.origin = self.root / "origin.git"
         self.clone = self.root / "clone"
         self.env = {key: value for key, value in os.environ.items()
-                    if not key.startswith(("GIT_", "GH_MERGE_GREEN_"))}
+                    if not key.startswith(("GIT_", "GH_MERGE_GREEN_"))
+                    and key not in ("CMUX_LOCAL_HEAVY_CHECKS", "CMUX_HOST_POLICY")}
         global_config = self.root / "gitconfig"
         global_config.write_text("[user]\n\tname = Test\n\temail = test@example.com\n")
         self.env.update(
@@ -201,6 +202,26 @@ class InstallGhMergeGreenTests(unittest.TestCase):
         result = self.installer("update")
         self.assertIn("already failed", result.stderr)
 
+    def test_update_runs_main_installer_so_an_installer_bug_fixed_on_main_heals(self):
+        """2026-12-10 to 12-13: an installed snapshot's installer refused every update (its origin check read the
+        insteadOf rewrite), and update ran that same copy, so the fix already on main never installed and the pin
+        stayed on a Dec 10 snapshot. Update installs with main's installer, so the installed copy's bug cannot hold
+        back the commit that fixes it."""
+        installer = self.clone / INSTALLER
+        installer.write_text(installer.read_text().replace(
+            "cmd_install() {\n", 'cmd_install() {\n  die "planted installer bug"\n', 1))
+        self.run_ok("git", "commit", "--quiet", "-am", "an installer bug", cwd=self.clone)
+        self.run_ok("git", "push", "--quiet", "origin", "HEAD:main", cwd=self.clone)
+        self.assert_ok(self.install())
+        self.assertIn("planted installer bug", (self.home / "current" / INSTALLER).read_text())
+
+        self.commit_version("v2", tests_pass=True)  # main fixes the installer
+        result = self.installer("update")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("planted installer bug", result.stderr)
+        self.assertEqual(self.gh_merge_green("x#5").stdout, "v2 x#5\n")
+        self.assertNotIn("planted installer bug", (self.home / "current" / INSTALLER).read_text())
+
     def test_a_commit_that_does_not_change_gh_merge_green_reuses_the_snapshot(self):
         self.assert_ok(self.install())
         first = (self.home / "current").resolve()
@@ -228,6 +249,32 @@ class InstallGhMergeGreenTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("origin is not github.com/manaflow-ai/cmux", result.stderr)
         self.assertFalse((self.bin / "gh-merge-green").exists())
+
+    def test_accepts_the_github_origin_when_git_rewrites_it_to_a_local_mirror(self):
+        # A git cache (url.<mirror>.insteadOf https://github.com/) rewrites what `git remote get-url` prints; the
+        # configured origin is still GitHub's, and the updater refused it for days, pinning a Dec 8 snapshot.
+        del self.env["GH_MERGE_GREEN_INSTALL_ANY_ORIGIN"]
+        with open(self.env["GIT_CONFIG_GLOBAL"], "a") as config:
+            config.write(f'[url "{self.origin.as_uri()}"]\n\tinsteadOf = https://github.com/manaflow-ai/cmux.git\n')
+        self.run_ok("git", "remote", "set-url", "origin", "https://github.com/manaflow-ai/cmux.git", cwd=self.clone)
+        self.assert_ok(self.install())
+        self.assertEqual(self.gh_merge_green("x").stdout.strip(), "v1 x")
+
+    def test_no_script_checks_an_origin_through_its_rewritten_url(self):
+        # Detector for the class: `remote get-url origin` prints the url.<mirror>.insteadOf rewrite, so an identity
+        # check on it refuses every clone behind a git cache. Fetching through it is fine (the listed script).
+        fetch_only = {"scripts/ci/package-test-lane.sh"}
+        found = set()
+        for path in sorted((SOURCE / "scripts").rglob("*")):
+            if path.is_file() and not path.is_symlink():
+                try:
+                    text = path.read_text()
+                except (UnicodeDecodeError, OSError):
+                    continue
+                if "remote get-url origin" in text:
+                    found.add(path.relative_to(SOURCE).as_posix())
+        self.assertEqual(found - fetch_only, set(),
+                         "compare git config --get remote.origin.url, not remote get-url origin")
 
     def test_refuses_a_main_commit_without_the_launcher(self):
         self.run_ok("git", "rm", "--quiet", LAUNCHER, cwd=self.clone)
@@ -260,6 +307,78 @@ class InstallGhMergeGreenTests(unittest.TestCase):
         self.assertIn("cannot verify the pinned install", result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def failing_gh(self):
+        """A gh whose release download fails the way an anonymous read did on an agent host on 2026-12-13."""
+        gh = self.root / "fakebin" / "gh"
+        gh.parent.mkdir(exist_ok=True)
+        gh.write_text('#!/bin/sh\necho "$*" >> "$(dirname "$0")/gh-calls"\n'
+                      'echo "HTTP 403: API rate limit exceeded for 203.0.113.7" >&2\nexit 1\n')
+        gh.chmod(0o755)
+        self.env["GH_MERGE_GREEN_GH"] = str(gh)
+
+    def gh_calls(self):
+        log = self.root / "fakebin" / "gh-calls"
+        return log.read_text() if log.exists() else ""
+
+    def host_policy(self, exit_code):
+        """ws-sync's `host_policy.py heavy-local-ok`: 0 heavy work ok, 3 no-build host, 4 unknown host."""
+        policy = self.root / "fakebin" / "host_policy.py"
+        policy.parent.mkdir(exist_ok=True)
+        policy.write_text(f"import sys\nassert sys.argv[1:] == ['heavy-local-ok'], sys.argv\nsys.exit({exit_code})\n")
+        self.env["CMUX_HOST_POLICY"] = str(policy)
+
+    def test_a_failed_bundle_download_prints_ghs_error(self):
+        """2026-12-13 on an agent host the refusal said only 'cannot download release'; gh's reason (an anonymous API rate
+        limit) went to /dev/null, so nobody could see why without rerunning gh by hand."""
+        self.failing_gh()
+        self.env["GH_MERGE_GREEN_INSTALL_FROM"] = "bundle"
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot download release", result.stderr)
+        self.assertIn("HTTP 403: API rate limit exceeded", result.stderr)
+
+    def test_installs_from_a_worktree_of_a_bare_mirror(self):
+        """wt lanes are worktrees of a bare mirror (~/Projects/.wt-mirrors.noindex/OWNER/REPO.git). 2026-12-13 on
+        an agent host `install --repo LANE` resolved to the mirror's parent folder and refused: origin is not github.com."""
+        mirror = self.root / "mirrors" / "cmux.git"
+        self.run_ok("git", "clone", "--quiet", "--bare", str(self.origin), str(mirror))
+        self.run_ok("git", "-C", str(mirror), "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+        self.run_ok("git", "-C", str(mirror), "fetch", "--quiet", "origin")
+        lane = self.root / "lanes" / "lane"
+        self.run_ok("git", "-C", str(mirror), "worktree", "add", "--quiet", "--detach", str(lane),
+                    "refs/remotes/origin/main")
+        self.assert_ok(self.run_cmd(str(SOURCE / INSTALLER), "install", "--repo", str(lane), "--bin", str(self.bin)))
+        self.assertEqual((self.home / "repo").read_text().strip(), str(mirror))
+        self.assertEqual(self.gh_merge_green("x#20").stdout, "v1 x#20\n")
+
+    def test_a_no_build_host_installs_the_release_bundle_and_runs_no_tests(self):
+        """Agent hosts run no builds or test suites (host-baseline sets CMUX_LOCAL_HEAVY_CHECKS=0; ws-sync's
+        host_policy says no-build), yet with no build-role file the installer took the git route and ran
+        DEFAULT_TESTS there. Either signal sends the install to the release bundle; the failing gh proves the
+        bundle route was taken and nothing ran."""
+        self.failing_gh()
+        base = dict(self.env)
+        for name, extra in (("CMUX_LOCAL_HEAVY_CHECKS=0", {"CMUX_LOCAL_HEAVY_CHECKS": "0"}), ("host_policy no-build", None)):
+            with self.subTest(name):
+                self.env = dict(base, **(extra or {}))
+                if extra is None:
+                    self.host_policy(3)
+                (self.root / "fakebin" / "gh-calls").unlink(missing_ok=True)
+                result = self.install()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot download release", result.stderr)
+                self.assertNotIn("running", result.stderr)
+                self.assertIn("release download", self.gh_calls())
+                self.assertFalse((self.bin / "gh-merge-green").exists())
+
+    def test_a_build_host_or_an_unknown_host_keeps_the_git_route_and_its_tests(self):
+        for code in (0, 4):
+            with self.subTest(exit_code=code):
+                self.host_policy(code)
+                result = self.assert_ok(self.install("--force"))
+                self.assertIn("running", result.stderr)
+                self.assertEqual(self.gh_merge_green("x#21").stdout, "v1 x#21\n")
+
     def submitter_only_mac(self, verdict):
         """This HOME is one of Leo's Macs (no local test suites); CI reads come from a fake glaeda-gh."""
         role = self.root / ".local" / "lib" / "cmux-local-build-guards" / "build-role"
@@ -270,6 +389,9 @@ class InstallGhMergeGreenTests(unittest.TestCase):
         fake.write_text(FAKE_GLAEDA)
         fake.chmod(0o755)
         self.env["GH_MERGE_GREEN_GLAEDA"] = str(fake)
+        # These cover the git route that still reads CI; such a Mac installs the release bundle by default
+        # (tests/test_gh_merge_green_bundle.py).
+        self.env["GH_MERGE_GREEN_INSTALL_FROM"] = "git"
         gh = self.root / "fakebin" / "gh"
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)

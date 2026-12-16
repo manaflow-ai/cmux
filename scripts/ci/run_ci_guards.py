@@ -134,6 +134,9 @@ class Step:
     run: str
     env: dict[str, str]
     working_directory: str | None
+    # The step's own `timeout-minutes`, which Actions applies to it in CI.
+    # None: unbounded here, as in CI (the job's timeout still applies there).
+    timeout_minutes: float | None = None
 
 
 @dataclasses.dataclass
@@ -247,11 +250,30 @@ def plan(workflow: dict, base_sha: str, head_sha: str) -> list[Unit]:
                         run=resolve(raw["run"], context),
                         env=env,
                         working_directory=raw.get("working-directory"),
+                        timeout_minutes=step_timeout_minutes(raw.get("timeout-minutes"), context),
                     )
                 )
             if steps:
                 units.append(Unit(job=job_name, group=group, steps=steps))
     return units
+
+
+def step_timeout_minutes(value, context: dict[str, str]) -> float | None:
+    """A step's `timeout-minutes` as a number of minutes, or None when it has
+    none or it is an expression this runner cannot resolve to a number."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value > 0 else None
+    try:
+        minutes = float(resolve(str(value), context))
+    except (ValueError, PlanError):
+        return None
+    return minutes if minutes > 0 else None
+
+
+# The exit status of a step killed at its timeout-minutes (GNU timeout's).
+STEP_TIMED_OUT = 124
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -275,6 +297,27 @@ def read_env_file(path: Path) -> dict[str, str]:
             key, value = line.split("=", 1)
             values[key] = value
     return values
+
+
+def without_auto_maintenance(env: dict[str, str]) -> dict[str, str]:
+    """Append maintenance.auto=false to env's GIT_CONFIG_* pairs, once (git reads the last pair for a key).
+
+    `git commit`, `fetch` and `clone` start a detached `git maintenance run --auto` that outlives the command; a guard
+    test that copies or removes its temp repo right after races it (cmux#78692: `cp -a` failed on a vanishing
+    .git/objects/maintenance.lock). Every guard step inherits this; a test that rebuilds its git env from scratch
+    still loads tests/git_fixture_env.py itself."""
+    out = dict(env)
+    count = int(out.get("GIT_CONFIG_COUNT") or 0)
+    last = None
+    for index in range(count):
+        if out.get(f"GIT_CONFIG_KEY_{index}") == "maintenance.auto":
+            last = out.get(f"GIT_CONFIG_VALUE_{index}", "")
+    if last is not None and last.strip().lower() in {"false", "no", "off", "0"}:
+        return out
+    out[f"GIT_CONFIG_KEY_{count}"] = "maintenance.auto"
+    out[f"GIT_CONFIG_VALUE_{count}"] = "false"
+    out["GIT_CONFIG_COUNT"] = str(count + 1)
+    return out
 
 
 def is_stateful(unit: Unit) -> bool:
@@ -370,8 +413,23 @@ def run_step(step: Step, cwd: Path, env: dict[str, str], log_path: Path, label: 
         )
         with RUNNING_LOCK:
             RUNNING[proc.pid] = (label or step.name, time.monotonic())
+        # The step's own timeout-minutes, as Actions applies it: a hung step
+        # fails by name instead of holding the whole job to its timeout (run
+        # 48247644543: the OCR step hung, and CI fast guards ran 10 minutes
+        # with 242 of 244 steps done at 86 s, naming nothing).
+        limit = step.timeout_minutes * 60 if step.timeout_minutes else None
+        timed_out = False
         try:
-            returncode = proc.wait()
+            try:
+                returncode = proc.wait(timeout=limit)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                proc.wait()
+                returncode = STEP_TIMED_OUT
         finally:
             with RUNNING_LOCK:
                 RUNNING.pop(proc.pid, None)
@@ -380,7 +438,11 @@ def run_step(step: Step, cwd: Path, env: dict[str, str], log_path: Path, label: 
             except (ProcessLookupError, PermissionError):
                 pass
         out.seek(0)
-        return returncode, out.read()
+        output = out.read()
+        if timed_out:
+            output += (f"\ncmux guards: step timed out after {step.timeout_minutes:g} minutes "
+                       "(its timeout-minutes) and was killed\n")
+        return returncode, output
 
 
 def select_steps(units: list[Unit], names: set[str]) -> list[Unit]:
@@ -589,7 +651,7 @@ def main(argv: list[str]) -> int:
         return 0
 
     clean_at_start = tree_is_clean()
-    env = dict(os.environ)
+    env = without_auto_maintenance(dict(os.environ))
     env.setdefault("CI", "true")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     if sys.platform != "linux":

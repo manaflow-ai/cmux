@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { runChild } from "./helpers/run-child";
 import {
   copyFileSync,
@@ -10,6 +10,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+// These tests spawn nested `bun test --isolate` runs (including feedback-route.test.ts,
+// whose tracker-timeout test takes ~5 s on its own), so they need more than Bun's 5 s default.
+setDefaultTimeout(30_000);
 
 const webRoot = fileURLToPath(new URL("..", import.meta.url));
 const runnerPath = fileURLToPath(
