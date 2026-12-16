@@ -244,6 +244,11 @@ KEEP_WARM_TRACK = os.environ.get("LOOP_KEEP_WARM_TRACK", "tip")
 KEEP_WARM_STALE_COMMITS = int(os.environ.get("LOOP_KEEP_WARM_STALE_COMMITS", "2"))
 # After a tip build, a tip that moved during it is built again at once (at most this many builds a tick), instead of
 # waiting up to a whole 600 s tick with the slot behind.
+# A DEV build is served from a slot at most this many commits from its commit (WARM_SERVE_NEAR_COMMITS). keep-warm
+# builds the tip again after a build only when the slot is past it: inside it the slot is usable and a lease builds
+# the few commits that landed meanwhile. 2026-12-16: tip builds took 9-20 min, the tip moved 3, 8, 14, 16 commits
+# meanwhile, and each rebuild kept the slot busy and out of use. Leo, 2026-12-16: "these should all be warm and <1min!".
+CLAIM_NEAR_COMMITS = int(os.environ.get("WARM_SERVE_NEAR_COMMITS", "10"))
 KEEP_WARM_ROUNDS = int(os.environ.get("LOOP_KEEP_WARM_ROUNDS", "3"))
 
 
@@ -4348,6 +4353,15 @@ def commits_behind_tip(p, state) -> int | None:
     return int(out) if out.isdigit() else None
 
 
+def keep_warm_build_again(behind, capacity: dict) -> bool:
+    """Whether keep-warm builds the tip again after a build that the tip moved past: only a slot more than
+    CLAIM_NEAR_COMMITS behind (inside it the slot is claimable and a lease builds the small diff), and not under
+    swap pressure or, within KEEP_WARM_STALE_COMMITS, on a busy Mac."""
+    if not behind or behind <= CLAIM_NEAR_COMMITS or (capacity.get("swap") or {}).get("pressured"):
+        return False
+    return not (behind <= KEEP_WARM_STALE_COMMITS and not capacity["cpu"]["startable"])
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -4490,9 +4504,7 @@ def remote_keep_warm(args) -> int:
             # The tip moved while it built: build it again now, not a tick later (a lease arriving preempts this).
             state = load_state(p)
             behind = commits_behind_tip(p, state)
-            again = host_capacity()
-            if not behind or (again.get("swap") or {}).get("pressured") or (
-                    behind <= KEEP_WARM_STALE_COMMITS and not again["cpu"]["startable"]):
+            if not keep_warm_build_again(behind, host_capacity()):
                 break
             log(f"slot-{slot}: the tip moved {behind} commits during its build; building it again")
     print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
