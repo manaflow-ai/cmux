@@ -190,24 +190,35 @@ fn encode_with(
     Some((hash, encoder(w, h, &rgba)?))
 }
 
+struct PollPass<'a> {
+    windows: &'a [String],
+    long_side: u32,
+    generation: u64,
+}
+
 // Poll a snapshot of the requested window set.
-fn poll_windows(
+fn poll_windows<'a>(
     shared: &Shared,
     hub: &PreviewHub,
     frames: &dyn FrameSource,
-    windows: &[String],
-    long_side: u32,
-    generation: u64,
+    pass: PollPass<'a>,
+    start_after: Option<&str>,
     last: &mut HashMap<String, u64>,
-) {
+) -> Option<&'a str> {
+    let PollPass { windows, long_side, generation } = pass;
     let current = || {
         shared.wanted.lock().unwrap_or_else(PoisonError::into_inner).generation == generation
     };
-    for window in windows {
+    // The hub supplies sorted, deduplicated windows. Resume at the
+    // successor of the last attempt even if that window was removed.
+    let start = start_after.map_or(0, |after| windows.partition_point(|w| w.as_str() <= after));
+    let mut attempted = None;
+    for window in windows[start..].iter().chain(&windows[..start]) {
         // A newer stream request supersedes every remaining capture in this pass.
         if !current() {
             break;
         }
+        attempted = Some(window.as_str());
         // A done card's later frames are the person's, never shown: only its close counts.
         if !hub.running(window) {
             last.remove(window);
@@ -240,11 +251,13 @@ fn poll_windows(
             Capture::Skip => {}
         }
     }
+    attempted
 }
 
 fn run(shared: &Shared) {
     let mut last: HashMap<String, u64> = HashMap::new();
     let mut last_generation = None;
+    let mut last_attempted: Option<String> = None;
     loop {
         let (windows, long_side, fps, generation) = {
             let mut wanted = shared.wanted.lock().unwrap_or_else(PoisonError::into_inner);
@@ -272,7 +285,16 @@ fn run(shared: &Shared) {
             last.clear();
             last_generation = Some(generation);
         }
-        poll_windows(shared, &hub, frames.as_ref(), &windows, long_side, generation, &mut last);
+        if let Some(attempted) = poll_windows(
+            shared,
+            &hub,
+            frames.as_ref(),
+            PollPass { windows: &windows, long_side, generation },
+            last_attempted.as_deref(),
+            &mut last,
+        ) {
+            last_attempted = Some(attempted.to_owned());
+        }
         last.retain(|window, _| windows.contains(window));
         drop((hub, frames));
         let period = Duration::from_millis(1000 / u64::from(fps.clamp(1, POLL_FPS)));

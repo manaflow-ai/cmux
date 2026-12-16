@@ -213,20 +213,109 @@ fn replacing_a_preview_pass_discards_inflight_work_and_skips_remaining_windows()
         let mut last = HashMap::new();
         // The first capture replaces its own target. All results from this
         // snapshot are now obsolete, including the frame just captured.
-        super::poll_windows(&shared, &hub, &frames, &windows, 960, generation, &mut last);
+        super::poll_windows(
+            &shared, &hub, &frames,
+            super::PollPass { windows: &windows, long_side: 960, generation },
+            None, &mut last,
+        );
         assert_eq!(*frames.calls.lock().unwrap(), 1);
         assert!(last.is_empty(), "obsolete capture must not reach the encoder cache");
         assert!(hub.card("s0").is_none());
 
         // An already superseded pass performs no more captures.
-        super::poll_windows(&shared, &hub, &frames, &windows, 960, generation, &mut last);
+        super::poll_windows(
+            &shared, &hub, &frames,
+            super::PollPass { windows: &windows, long_side: 960, generation },
+            None, &mut last,
+        );
         assert_eq!(*frames.calls.lock().unwrap(), 1);
 
         // The replacement pass proceeds normally for all current windows.
         let current = shared.wanted.lock().unwrap().generation;
         assert_ne!(current, generation);
-        super::poll_windows(&shared, &hub, &frames, &hub.streaming(), 960, current, &mut last);
+        super::poll_windows(
+            &shared, &hub, &frames,
+            super::PollPass { windows: &hub.streaming(), long_side: 960, generation: current },
+            None, &mut last,
+        );
         assert_eq!(*frames.calls.lock().unwrap(), 1 + count);
+        assert_eq!(last.len(), count);
+        for i in 0..count {
+            assert!(hub.card(&format!("s{i}")).is_some());
+        }
+    }
+}
+
+#[test]
+fn interrupted_preview_passes_rotate_across_persistent_windows() {
+    struct ManualSource(Arc<super::Shared>);
+    impl crate::preview::PreviewSource for ManualSource {
+        fn stream(&self, _: &[String], _: u32, _: u32, generation: u64) {
+            self.0.wanted.lock().unwrap().generation = generation;
+        }
+    }
+    struct ChurningFrames<'a> {
+        hub: &'a PreviewHub,
+        attempted: Mutex<Vec<String>>,
+        churn: bool,
+    }
+    impl FrameSource for ChurningFrames<'_> {
+        fn preview_capture(&self, window: &str) -> Capture {
+            self.attempted.lock().unwrap().push(window.to_owned());
+            if self.churn {
+                self.hub.note_window("s0", "Fixture", "w00", rect(), "Fixture");
+            }
+            Capture::Frame(RawFrame {
+                width: 40,
+                height: 20,
+                rgba: vec![90; 40 * 20 * 4],
+                scale: 1.0,
+                origin: Point { x: 0.0, y: 0.0 },
+            })
+        }
+        fn window_open(&self, _: &str) -> bool {
+            true
+        }
+    }
+
+    for count in [1usize, 2, 4, 8, 16, 32] {
+        let shared = Arc::new(super::Shared::default());
+        let hub = PreviewHub::new(Arc::new(ManualSource(shared.clone())), true);
+        hub.watch(Arc::new(|_| true));
+        for i in 0..count {
+            let session = format!("s{i}");
+            hub.activate(&session, "Fixture");
+            hub.note_window(&session, "Fixture", &format!("w{i:02}"), rect(), "Fixture");
+        }
+        let windows = hub.streaming();
+        let mut frames = ChurningFrames { hub: &hub, attempted: Mutex::new(Vec::new()), churn: true };
+        let mut last = HashMap::new();
+        let mut after: Option<String> = None;
+        // Every capture triggers a generation change. Obsolete images must
+        // remain unpublished, but every persistent window gets an attempt.
+        for _ in 0..count {
+            let generation = shared.wanted.lock().unwrap().generation;
+            let attempted = super::poll_windows(
+                &shared, &hub, &frames,
+                super::PollPass { windows: &windows, long_side: 960, generation },
+                after.as_deref(), &mut last,
+            );
+            after = attempted.map(str::to_owned);
+            assert!(last.is_empty());
+        }
+        assert_eq!(*frames.attempted.lock().unwrap(), windows);
+        for i in 0..count {
+            assert!(hub.card(&format!("s{i}")).is_none());
+        }
+
+        // The next quiet pass delivers all current frames.
+        frames.churn = false;
+        let generation = shared.wanted.lock().unwrap().generation;
+        super::poll_windows(
+            &shared, &hub, &frames,
+                super::PollPass { windows: &windows, long_side: 960, generation },
+                after.as_deref(), &mut last,
+        );
         assert_eq!(last.len(), count);
         for i in 0..count {
             assert!(hub.card(&format!("s{i}")).is_some());
