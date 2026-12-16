@@ -47,7 +47,8 @@ class WindowServerTest(unittest.TestCase):
                                 for mode in ("none", "frosted", "glass", "glassClear")],
                  "many-panes": [("terminal", "idle", "stress")]}[scenario]
         return {"runs": [{"surface": surface, "phase": phase, "session": session, "keys": 40, "measured": 40,
-                          "complete": True, "clear": {"verified": True}, "streams": [1] if phase == "load" else [],
+                          "complete": True, "clear": {"verified": True}, "streams": [1, 2] if phase == "load" else [],
+                          "pane": "fg", "stream_successes": {"bg1": 1, "bg2": 2} if phase == "load" else {},
                           "cpu_pct": {"window_server": 1.0}} for surface, phase, session in cells]}
 
     def test_requires_complete_scenario_matrix(self):
@@ -101,6 +102,14 @@ class WindowServerTest(unittest.TestCase):
         report["runs"][1]["frame_timing"] = {"valid": False, "load_source": "mock_stream"}
         self.assertEqual(_harness.validate_report("typing", report, 40)[1]["frame_timing"],
                          report["runs"][1]["frame_timing"])
+
+    def test_typing_needs_two_distinct_successful_background_streams(self):
+        for proof in ({}, {"bg1": 2}, {"fg": 1, "bg1": 1}, {"bg1": 1, "bg2": 0},
+                      {"bg1": 1, "bg2": True}, {"": 1, "bg1": 1}):
+            report = self.scenario_fixture("typing")
+            report["runs"][1]["stream_successes"] = proof
+            with self.subTest(proof=proof), self.assertRaisesRegex(RuntimeError, "stream"):
+                _harness.validate_report("typing", report, 40)
 
     def test_zero_exit_partial_child_is_rejected_in_production(self):
         for scenario in ("glass-blur", "typing", "spinner"):
@@ -505,6 +514,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
                     opts=SimpleNamespace(launch="open", chat_agent="mock", prefill=0, sample=False,
                                          samples=1, interval=0.01, json=None),
                     foreground_activation=lambda: {}, rpc=rpc, wait=lambda fn, *a, **k: fn(),
+                    focus_agent_composer=lambda pane: ({}, {"app_active": True}),
                     draw_on_input_frames=lambda: None, launch_switch_once=lambda: (True, None),
                     cpu_seconds=cpu_seconds, time=Mock(monotonic=Mock(side_effect=range(100)),
                                                        time=Mock(return_value=1.0)),

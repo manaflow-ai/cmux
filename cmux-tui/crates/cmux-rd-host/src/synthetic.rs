@@ -186,6 +186,8 @@ pub fn bumps(event: &InputEvent) -> bool {
     match event {
         InputEvent::Key { down, .. } | InputEvent::Button { down, .. } => *down,
         InputEvent::Scroll { .. } => true,
+        // A phase change alone scrolls nothing.
+        InputEvent::ScrollPhased { dx, dy, .. } => *dx != 0 || *dy != 0,
         _ => false,
     }
 }

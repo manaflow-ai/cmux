@@ -397,7 +397,8 @@ impl Hub {
             });
             let caches_on = config.clean_caches;
             let report = care::run(&config, look.as_ref());
-            if let Err(error) = claim.finish(now_ms()) {
+            let freed = report.as_ref().ok().map(|r| r.freed);
+            if let Err(error) = claim.finish_freed(now_ms(), freed) {
                 tracing::warn!("worktree cleanup could not record its pass: {error}");
             }
             let report = report.map_err(RpcError::internal)?;

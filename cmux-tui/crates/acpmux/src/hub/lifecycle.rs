@@ -14,6 +14,8 @@ use super::resolve::{Draft, Resolved, draft_meta};
 use super::start_watch::{StartWatch, start_deadline_exceeded, start_hung};
 #[path = "lifecycle_cold_start.rs"]
 mod cold_start;
+#[path = "start_config_fast_path.rs"]
+mod start_config_fast_path;
 
 /// How often the person's agent start that is still under way says so (`person_start`).
 const START_PROGRESS: std::time::Duration = std::time::Duration::from_secs(10);
@@ -667,54 +669,21 @@ impl Hub {
         // stop meanwhile fails the step and starts nothing again (`REQUEST_STOPS`).
         let request = (session.id.clone(), created_stops);
         let applied: Result<(), RpcError> = REQUEST_STOPS.scope(request, async {
-            if let Some(m) = &model
-                && !spawn_model {
-                    // `opencode/big-pickle` was written as `-m opencode/big-pickle`:
-                    // the harness lacks `big-pickle` but lists `opencode/big-pickle`.
-                    let catalog = self.catalog_ids(agent).await;
-                    let full = format!("{head}/{m}");
-                    let m = if !catalog.is_empty() && !catalog.iter().any(|id| id == m) && catalog.contains(&full) { full } else { m.clone() };
-                    // A start value this session's harness does not list (its account
-                    // lacks it): the harness accepts set_model, then fails every prompt.
-                    if model_from_catalog && !self.harness_offers(agent, &profile, &m) {
-                        tracing::warn!(harness = agent, model = %m, "start model skipped: not offered by the harness");
-                        self.append(&session, "mux", "start_default_skipped", json!({"modelId": m, "error": "the harness does not offer this model"}));
-                    } else if let Err(e) = self.set_model(&session, &m).await {
-                        // A start value the harness refuses (start_defaults.rs): the
-                        // chat runs the harness's own default instead.
-                        if model_soft {
-                            tracing::warn!(harness = agent, model = %m, "start model skipped: {}", e.message);
-                            self.append(&session, "mux", "start_default_skipped", json!({"modelId": m, "error": e.message}));
-                        } else if e.message.contains("Method not found") {
-                            return Err(RpcError::invalid_params(format!(
-                                "harness {agent} takes no model over ACP (no session/set_model); choose it in the harness's own settings, or give its profile a `${{model}}` argv or env entry in config.json"
-                            )));
-                        } else {
-                            let hint = if catalog.is_empty() { String::new() } else { format!("; models: {}", catalog.join(", ")) };
-                            return Err(RpcError::invalid_params(format!("model {m:?} for {agent}: {}{hint}", e.message)));
-                        }
-                    }
-                }
-            // A process spawned on this effort (`effort_request`), as it reported it, is not
-            // asked again; one that runs another (a pooled agent, which starts on the harness's
-            // own level) is switched live.
-            let spawned_on = |e: &str| {
-                let m = session.meta();
-                m.effort_request.as_deref() == Some(e) && current_effort(&m).as_deref() == Some(e)
-            };
-            if let Some(e) = effort.as_deref().filter(|e| spawned_on(e)) {
-                session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner).effort =
-                    Some(e.to_owned());
-            } else if let Some(e) = &effort {
-                match self.set_config(&session, "effort", json!(e)).await {
-                    Ok(_) => {}
-                    Err(err) if effort_soft => {
-                        tracing::warn!(harness = agent, effort = %e, "start effort skipped: {}", err.message);
-                        self.append(&session, "mux", "start_default_skipped", json!({"effort": e, "error": err.message}));
-                    }
-                    Err(err) => return Err(RpcError::invalid_params(format!("effort {e:?} for {agent}: {}", err.message))),
-                }
-            }
+            self.apply_start_model_and_effort(
+                &session,
+                start_config_fast_path::StartConfig {
+                    agent,
+                    head: &head,
+                    profile: &profile,
+                    model: model.as_deref(),
+                    spawn_model,
+                    model_from_catalog,
+                    model_soft,
+                    effort: effort.as_deref(),
+                    effort_soft,
+                },
+            )
+            .await?;
             // The person's level the model lacks: the chat names it where it starts, so the
             // level it runs on instead is never a silent change (start_defaults.rs UnfitEffort).
             if let Some(u) = &unfit_effort {

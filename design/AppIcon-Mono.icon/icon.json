@@ -57,12 +57,6 @@
           "glass": false,
           "image-name": "glow.png",
           "name": "glow",
-          "hidden-specializations": [
-            {
-              "appearance": "tinted",
-              "value": true
-            }
-          ],
           "position": {
             "scale": 1,
             "translation-in-points": [

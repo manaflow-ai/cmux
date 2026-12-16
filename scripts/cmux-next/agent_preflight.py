@@ -32,6 +32,9 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+import job_deadline  # noqa: E402  # JOB_END_EPOCH: rate-limit waits stop before the runner deadline
+
 SCHEMA_VERSION = "agent-preflight/v1"
 CHECK_RUN_NAME = "agent-preflight"
 AUTOFIX_WORKFLOW = "pr-format-autofix.yml"
@@ -1517,7 +1520,7 @@ def _gh_api(method: str, url: str, token: str, payload: dict[str, Any] | None = 
             if delay is None or time.monotonic() + delay > deadline:
                 raise
             print(f"::notice::agent-preflight: GitHub API budget exhausted; waiting {delay:.0f}s for its reset", file=sys.stderr)
-            time.sleep(delay)
+            job_deadline.sleep(delay, "agent-preflight: GitHub API budget", reset_at=time.time() + delay)
 
 
 def rate_limit_delay(code: int, headers: Any, now: float) -> float | None:
