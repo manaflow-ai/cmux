@@ -196,6 +196,10 @@ pub struct StartRequest {
     /// A refusal may name this host and its paths: false for a Web client, here or
     /// through a peer (`server/requests.rs`).
     pub local: bool,
+    /// Link the child into `lane_reports` so each of its finished, failed, or blocked turns
+    /// automatically reports back to its parent (waking an idle parent or steering into a running
+    /// turn without polling).
+    pub report_to_parent: bool,
 }
 
 impl StartRequest {
@@ -213,40 +217,9 @@ impl StartRequest {
     }
 }
 
-/// A sub-session's new worktree (and the folder it was made from) until its
-/// start succeeds: dropped before [`KeptWorktree::keep`] (a later refusal,
-/// failure, or the parent closing meanwhile), it is removed, off the async
-/// runtime.
-struct KeptWorktree {
-    folder: PathBuf,
-    /// `folder` as its start checked it, held open (unix): removed from that very folder.
-    held: Option<Arc<std::fs::File>>,
-    made: crate::subsession_worktree::Worktree,
-    kept: bool,
-    /// A decision trusts `folder` (a person's, an agent's own, or cmux's for a folder it made),
-    /// not an auto-trust rule alone (`ensure_folder_trusted`): the worktree is recorded as
-    /// trusted too.
-    source_decided: bool,
-}
-
-impl KeptWorktree {
-    /// The start succeeded: the worktree stays.
-    fn keep(mut self) {
-        self.kept = true;
-    }
-}
-
-impl Drop for KeptWorktree {
-    fn drop(&mut self) {
-        if !self.kept {
-            let (folder, held, made) = (self.folder.clone(), self.held.clone(), self.made.clone());
-            std::thread::spawn(move || {
-                let at = crate::subsession_worktree::Dir::held(&folder, held.as_deref());
-                crate::subsession_worktree::remove_worktree(at, &made)
-            });
-        }
-    }
-}
+#[path = "subsession_kept.rs"]
+mod kept;
+use kept::KeptWorktree;
 
 pub(super) use super::subsession_guard::refusal as refused;
 
@@ -691,6 +664,9 @@ impl Hub {
         // At its prompt's acceptance: the parent's log has `started` only for a child that runs,
         // and before that turn's `turn_ended`.
         let (hub, to, child) = (self.clone(), parent.clone(), probe.clone());
+        if req.report_to_parent {
+            self.lane_link(&parent.id, &probe.id, true);
+        }
         let (prompt, asked) = (req.prompt.clone(), (req.model.clone(), req.effort.clone()));
         let started: Box<dyn FnOnce() + Send> =
             Box::new(move || hub.subsession_started(&to, &child, &prompt, asked));
