@@ -156,7 +156,10 @@ async fn only_profiles_running_agy_get_the_bundled_list() {
     assert_eq!(other.model_lists.acp_freshness("acme"), Freshness::Missing);
 
     let mut harnesses = other.config.read().await.harnesses.clone();
-    harnesses.insert("antigravity".into(), agy_hub().config.read().await.harnesses["antigravity"].clone());
+    harnesses.insert(
+        "antigravity".into(),
+        agy_hub().config.read().await.harnesses["antigravity"].clone(),
+    );
     other.serve_acp_cache(&harnesses);
     assert_eq!(other.model_lists.acp("antigravity").map(|list| list.len()), Some(BUNDLED.len()));
 }

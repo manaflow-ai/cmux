@@ -259,7 +259,8 @@ impl Hub {
                     .get(name)
                     .filter(|entry| entry.profile == AcpCache::profile_key(profile))
                     .map(|entry| entry.list.clone());
-                let list = kept.or_else(|| super::bundled_models::bundled_acp_list(name, profile))?;
+                let list =
+                    kept.or_else(|| super::bundled_models::bundled_acp_list(name, profile))?;
                 Some((name.clone(), list))
             })
             .collect();
@@ -999,11 +1000,11 @@ mod errors;
 pub(super) mod probe_stamps;
 
 #[cfg(all(test, acpmux_tests_hub))]
+#[path = "bundled_models_tests.rs"]
+mod bundled_tests;
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_parity_tests.rs"]
 mod parity_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_tests.rs"]
 mod tests;
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "bundled_models_tests.rs"]
-mod bundled_tests;
