@@ -45,7 +45,7 @@ fn spawn_agy_subagent(session: &Session, call_id: &str) {
         }
     });
     session.subagents.lock().unwrap().annotate_live(&mut params, false);
-    //  completes ~1s after spawning while the child continues running.
+    // `invoke_subagent` completes ~1s after spawning while the child continues running.
     let mut done = json!({
         "sessionId": "agy-conv-1",
         "update": {
@@ -61,10 +61,10 @@ fn spawn_agy_subagent(session: &Session, call_id: &str) {
 
 const HOUR: u64 = 3_600_000_000_000;
 
-/// When Antigravity spawns a subagent via , the tool call completes immediately
-/// (leaving  empty) while the parent turn waits silently for child completion.
-/// Live running subagents must extend  by  and hold the turn
-/// (), including on chats whose goal is open.
+/// When Antigravity spawns a subagent via `invoke_subagent`, the tool call completes immediately
+/// (leaving `open_tools` empty) while the parent turn waits silently for child completion.
+/// Live running subagents must extend `own_period` by `OPEN_TOOL_PERIODS` and hold the turn
+/// (`Hold::Watched`), including on chats whose goal is open.
 #[test]
 fn running_subagents_extend_stalled_period_and_hold_turn_even_with_open_goal() {
     let (hub, agy) = chat_for("antigravity", None);
@@ -89,7 +89,7 @@ fn running_subagents_extend_stalled_period_and_hold_turn_even_with_open_goal() {
     assert_eq!(Hub::own_period(&agy, 6 * HOUR), 6 * HOUR);
     assert_eq!(hub.turn_held(&agy), None);
 
-    // Also holds even when  is active (e.g. Codex open goal with live subagent).
+    // Also holds even when `goal_open` is active (e.g. Codex open goal with live subagent).
     let (hub, codex) = chat_for("codex", Some("ship all fixes"));
     let goal = GOAL_PERIOD.as_nanos() as u64;
     assert_eq!(Hub::own_period(&codex, 6 * HOUR), goal);
@@ -107,7 +107,7 @@ fn running_subagents_extend_stalled_period_and_hold_turn_even_with_open_goal() {
     assert_eq!(hub.turn_held(&codex), Some(Hold::Watched));
 }
 
-/// While a live subagent runs,  rechecks instead of prematurely cutting
+/// While a live subagent runs, `settle_stalled_turns` rechecks instead of prematurely cutting
 /// the parent turn at a single stalled period.
 #[test]
 fn settle_stalled_turns_holds_antigravity_turn_while_subagent_is_running() {
@@ -126,7 +126,7 @@ fn settle_stalled_turns_holds_antigravity_turn_while_subagent_is_running() {
     let period = std::time::Duration::from_secs(60);
     let own = Hub::own_period(&session, period.as_nanos() as u64);
     let now = hub.clock_now();
-    // Place  just past 1x  ago, still well within .
+    // Place `heard_at` just past 1x `own_period` ago, still well within `HELD_PERIODS * own_period`.
     session.heard_at.store((now as i64) - (own as i64) - 1_000_000, Ordering::Relaxed);
     let before_recheck = session.stalled_recheck.load(Ordering::Relaxed);
 
