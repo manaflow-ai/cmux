@@ -710,6 +710,7 @@ dependencies = [
  "cmux-rd-ffi",
  "cmux-rd-proto",
  "cmux-terminal-prediction",
+ "cmux-terminal-projection",
  "cmux-vnc",
  "cmux-window-rules",
  "serde_json",
@@ -807,6 +808,14 @@ name = "cmux-terminal-prediction"
 version = "0.1.0"
 dependencies = [
  "cmux-felt",
+]
+
+[[package]]
+name = "cmux-terminal-projection"
+version = "0.1.0"
+dependencies = [
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
