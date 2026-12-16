@@ -4,9 +4,14 @@ name: Bench baselines (nightly)
 # R2 or Axiom. A PR fetches only the baselines for its own areas, which takes milliseconds."
 #
 # Records every docs/benches/relevance-map.toml area's benches (`run`), 3 repeats each, on the runner label the
-# pull request's advisory job runs them on (pr-checks.yml: blacksmith-4vcpu-ubuntu-2404), and writes one small JSON
-# object per area to the cmux-ci-cache-next bucket at bench-baselines/v1/<machine class>/<area>.json
-# (scripts/bench/benchlib/baselines.py). The pull request's "Benches and tests for these paths" step reads only its
+# pull request's bench job runs them on (`measure`: bench-relevance-pr.yml's exact runs-on, no secret), and `record`
+# (an owned runner, the only job with the bucket key) writes one small JSON object per area to the cmux-ci-cache-next
+# bucket at bench-baselines/v1/<machine class>/<area>.json (scripts/bench/benchlib/baselines.py). From 2026-12-07
+# (cmux#76467) measuring and uploading were one cmux-need-secret job, so every record filled
+# linux-x86_64-128cpu-amd-epyc-7543 while pull requests ran on cmux-linux and read
+# linux-x86_64-4cpu-amd-epyc-a4207c, last written 2026-11-29: cmux#83625 and cmux#79628 were red against its 0.124 s
+# self-bench (job 153724622133). tests/test_bench_baselines.py keeps the two labels equal, and a reader takes an
+# object older than 72 h as no baseline. The pull request's "Benches and tests for these paths" step reads only its
 # own areas' objects from the public URL with no credential, and is red only when all 3 repeats are >15% over.
 #
 # Nightly without a schedule: a scheduled workflow runs main's copy, and this measures feat-cmux-next. Each push to
@@ -43,18 +48,18 @@ env:
   RECORD_HOURS: "20"
 
 jobs:
-  record:
+  measure:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
-    name: Record per-area bench baselines
-    # The same label as pr-checks.yml's advisory job: a baseline is only comparable on its own machine class, which
-    # names the CPU model (benchlib/baselines.py machine_class), so each record fills the class of the host it got.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    name: Measure per-area bench baselines (the pull request bench's runner label)
+    # bench-relevance-pr.yml's runs-on, character for character: a baseline is only comparable on its own machine
+    # class, which names the CPU model (benchlib/baselines.py machine_class), so each record fills the class of the
+    # host it got, and that must be a host a pull request's bench job can get. No secret here: `record` uploads.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
-    # next-cache-writer, whose deployment branches are feat-cmux-next only, in the exact form
-    # tests/test_ci_pull_request_caches_are_read_only.py accepts (the job already runs only there).
-    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
       contents: read
+    outputs:
+      due: ${{ steps.due.outputs.due }}
     steps:
       - name: Is a record due
         id: due
@@ -106,8 +111,39 @@ jobs:
           python3 -I scripts/bench/cmux-bench baselines record --out "$RUNNER_TEMP/baselines" --sha "$GITHUB_SHA" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload to R2
+      - name: Hand the records to the upload job
         if: steps.due.outputs.due == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bench-baselines
+          path: ${{ runner.temp }}/baselines
+          if-no-files-found: error
+          retention-days: 1
+
+  record:
+    needs: measure
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.measure.outputs.due == 'true' }}
+    name: Record per-area bench baselines
+    # Uploads what `measure` recorded on the pull request bench's label; only this job holds the bucket key.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    timeout-minutes: 30
+    # next-cache-writer, whose deployment branches are feat-cmux-next only, in the exact form
+    # tests/test_ci_pull_request_caches_are_read_only.py accepts (the job already runs only there).
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: bench-baselines
+          path: ${{ runner.temp }}/baselines
+
+      - name: Upload to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
