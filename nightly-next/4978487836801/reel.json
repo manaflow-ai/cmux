@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "build": "4978487836801",
+  "notes": "notes/4978487836801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 85498,
+      "title": "screen-share-vs: keep the host's stderr when a trial gets no report",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85570,
+      "title": "ci(release): add pre-sign unsigned .app checkpoint and resume_from=sign path",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85151,
+      "title": "Keep workspace group outlines aligned when resizing the sidebar",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/85151/hv-0d21084760ed-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 85515,
+      "title": "fix(acpmux): surface deduplicated structured hook failure diagnostics",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85560,
+      "title": "Screen share host: name a stuck replayd when ScreenCaptureKit never answers",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85551,
+      "title": "fix(capabilities,hooks): frame unattached capabilities defaults and use on-demand peer list",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85391,
+      "title": "ci(release): route remaining release and stable-next GitHub REST calls through App tokens and 0-REST git ls-remote",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85589,
+      "title": "ci: add companion tests for protocol skew ratchet",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85584,
+      "title": "loop: first-pixel shot picks one window through the app socket, not by title match",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85557,
+      "title": "docs(cmux-browser): select the requested tab before using the REPL page",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85578,
+      "title": "cueval tool tier: agent_cursor_animates, a frame diff that the agent cursor glides rather than jumps",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83560,
+      "title": "perf(webviews): stabilize pane view subscriptions and default-value updates",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85461,
+      "title": "agent-loop: take no screenshot on an unattended Mac",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85531,
+      "title": "ci: the spec-checks route test pins #84377's overflow switch read, not a bare label",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85549,
+      "title": "ci: fix two base reds (build_result copy behind ci-stable, fast-tier runs-on test)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85552,
+      "title": "perf: reject empty fs_usage traces",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85569,
+      "title": "cueval multi-agent: wait-for-window reads A page once B has typed, not after a fixed 0.6 s",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84387,
+      "title": "list: after a daemon restart the phone is sent the rows that differ from the ones it holds (have)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85577,
+      "title": "acpmux: one helper for an added Antigravity account's agy environment (file budget)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    }
+  ]
+}
