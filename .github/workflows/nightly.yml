@@ -926,10 +926,7 @@ jobs:
         env:
           CMUX_NEXT_SOURCE_ARCHIVE_TARBALL: ${{ vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1' && '1' || '0' }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: |
-          # Replaces scripts/ci/nightly-steps/helper-source-archive.sh; preserves runner ZIG_GLOBAL_CACHE_DIR.
-          # Emits ::error with pinned-licenses/MANIFEST.json on license errors, or a fetch ::error on connection/mirror failures.
-          bash .github/scripts/nightly/helper-source-archive.sh
+        run: bash .github/scripts/nightly/helper-source-archive.sh
       - &x5
         name: libghostty-vt Zig packages are covered by the notices
         if: *shared-if-14
@@ -6497,10 +6494,7 @@ jobs:
         env:
           CMUX_NEXT_SOURCE_ARCHIVE_TARBALL: ${{ vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1' && '1' || '0' }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: |
-          # Replaces scripts/ci/nightly-steps/helper-source-archive.sh; preserves runner ZIG_GLOBAL_CACHE_DIR.
-          # Emits ::error with pinned-licenses/MANIFEST.json on license errors, or a fetch ::error on connection/mirror failures.
-          bash .github/scripts/nightly/helper-source-archive.sh
+        run: bash .github/scripts/nightly/helper-source-archive.sh
       - &pb3
         name: Mark the kept Zig package cache complete
         if: success() && inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_HELPER_HIT == 'true' && env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
