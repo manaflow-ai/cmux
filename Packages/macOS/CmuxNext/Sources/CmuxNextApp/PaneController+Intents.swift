@@ -395,3 +395,4 @@ extension PaneController {
             return withExtendedLifetime(services) { ok ? nil : "set-tab-pinned failed (see the app log)" }
         })
     }
+}
