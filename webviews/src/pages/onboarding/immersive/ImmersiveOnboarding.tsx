@@ -794,26 +794,6 @@ function PermissionsStage({ state, send, strings }: { state: ImmersivePayload; s
 function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
   const qrUrl =
     state.mobileQRURL || state.featureFlags?.mobileQRURL || "https://apps.apple.com/us/app/cmux/id6783338052";
-  const [copied, setCopied] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    };
-  }, []);
-
-  const handleCopyUrl = () => {
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText("https://cmux.com/ios").catch(() => {});
-    }
-    setCopied(true);
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => {
-      setCopied(false);
-      copyTimerRef.current = null;
-    }, 1500);
-  };
 
   return (
     <div className="imm-card-stage">
@@ -847,31 +827,7 @@ function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send
                 />
               )}
             </div>
-            <Button bare type="button" className="imm-mobile-copy-btn" data-copied={copied} onClick={handleCopyUrl}>
-              <span className="imm-row-detail">
-                {copied ? tr(strings, "onboarding.imm.mobile.copied", "Copied") : "cmux.com/ios"}
-              </span>
-              {copied ? (
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path
-                    d="M3.5 8.5L6.5 11.5L12.5 4.8"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              ) : (
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.6" stroke="currentColor" strokeWidth="1.35" />
-                  <path
-                    d="M10.5 5.5V3.8C10.5 3.1 9.9 2.5 9.2 2.5H3.8C3.1 2.5 2.5 3.1 2.5 3.8V9.2C2.5 9.9 3.1 10.5 3.8 10.5H5.5"
-                    stroke="currentColor"
-                    strokeWidth="1.35"
-                  />
-                </svg>
-              )}
-            </Button>
+            <span className="imm-mobile-url">cmux.com/ios</span>
           </div>
 
           <Button

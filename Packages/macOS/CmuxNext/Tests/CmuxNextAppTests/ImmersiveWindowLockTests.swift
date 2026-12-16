@@ -282,5 +282,13 @@ import Testing
         model.isOnboardingLocked = false
         #expect(!model.locksReorder)
         #expect(list.workspacePress(wsID, flags: [], clicks: 2) == .renames)
+
+        // Onboarding resize lock keeps the resting sidebar divider line visible while hiding hover highlights.
+        let handle = SidebarResizeHandle(isLocked: { true })
+        handle.restingLineWidth = 1
+        #expect(handle.isLineVisible)
+        handle.restingLineWidth = 0
+        handle.setHovered(true)
+        #expect(!handle.isLineVisible)
     }
 }
