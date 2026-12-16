@@ -974,8 +974,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(cells), 1, cells)
         runs_on = cells[0]
         self.assertNotIn("macos", runs_on)
-        self.assertIn("vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro'", runs_on)
-        self.assertTrue(runs_on.endswith("|| vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"))
+        self.assertIn("vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only'", runs_on)
+        self.assertTrue(runs_on.endswith("|| vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}"))
         self.assertNotIn("blacksmith", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         # decide for its pipeline output, and build-nightly-app, which retains the assets in a sign run;

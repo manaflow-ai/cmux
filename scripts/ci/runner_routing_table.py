@@ -156,7 +156,7 @@ POOL_SIZE_TIER = re.compile(r"cmux-linux-\d+vcpu")
 # nightly-only pool, the nightly build slot, or an ephemeral hosted Ubuntu runner.
 # 'mac-nightly' is RFD 0185's version-free name for the nightly slot (cmux#61222 renamed it in nightly.yml); the
 # old Xcode-versioned slot label is gone with the 26.6 pin (Xcode 27.2 fleet-wide, 2026-11-29).
-NIGHTLY_OVERFLOW = ("'glaeda-nightly-only-m4pro'", "'mac-nightly'", "'ubuntu-24.04'")
+NIGHTLY_OVERFLOW = ("'mac-nightly-only'", "'glaeda-nightly-only-m4pro'", "'mac-nightly'", "'ubuntu-24.04'")
 
 
 def nightly_overflow_term(term: str) -> bool:
@@ -175,7 +175,8 @@ def nightly_only_pool(runs_on: str) -> bool:
     if len(expressions) != 1:
         return False
     terms = [term.strip() for term in value_terms(expressions[0])]
-    return terms[-2:] == ["vars.CI_NIGHTLY_ONLY_RUNNER", "'glaeda-nightly-only-m4pro'"]
+    return terms[-2:] in (["vars.CI_NIGHTLY_ONLY_RUNNER", "'mac-nightly-only'"],
+                          ["vars.CI_NIGHTLY_ONLY_RUNNER", "'glaeda-nightly-only-m4pro'"])
 
 
 def has_nightly_reservation(runs_on: str) -> bool:
