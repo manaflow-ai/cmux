@@ -1338,7 +1338,8 @@ pub async fn start_in_flow(
         let private = antigravity_home::private_home(&store).map_err(|e| {
             LoginError::new(reason::FAILED, format!("make the account's private home: {e}"))
         })?;
-        cmd.env("HOME", private);
+        cmd.env("HOME", private)
+            .env(antigravity_home::FILE_TOKENS.0, antigravity_home::FILE_TOKENS.1);
     }
     if agent == Agent::Claude {
         let shim = folder.browser_shim().map_err(|e| {
