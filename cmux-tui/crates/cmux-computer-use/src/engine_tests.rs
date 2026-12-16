@@ -6,6 +6,9 @@ use crate::desktop::fake::{Event, FakeDesktop};
 use crate::policy::Mode;
 use crate::wire::TargetScope;
 
+#[path = "engine_settle_tests.rs"]
+mod settle_tests;
+
 struct Recorder(Mutex<Vec<CursorEvent>>);
 impl CursorSink for Recorder {
     fn show(&self, e: CursorEvent) {
