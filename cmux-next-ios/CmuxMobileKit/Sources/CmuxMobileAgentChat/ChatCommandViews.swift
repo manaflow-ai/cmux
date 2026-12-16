@@ -84,7 +84,7 @@ struct EarlierPromptEditSheet: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .focused($focused)
-                        .accessibilityLabel("Message")
+                        .accessibilityLabel(Text("Message", bundle: .module))
                         .accessibilityIdentifier("chat.editEarlier.field")
                 } footer: {
                     Text("Sends in a new tab with a copy of this chat up to this message. This chat stays as it is.", bundle: .module)
@@ -168,7 +168,7 @@ struct SessionStatusSheet: View {
                                 }
                                 .tint(.primary)
                                 .accessibilityLabel(Text("\(field.label), \(field.value)", bundle: .module))
-                                .accessibilityHint("Copies the value")
+                                .accessibilityHint(Text("Copies the value", bundle: .module))
                                 .accessibilityIdentifier("chat.status.\(field.label)")
                             }
                         }

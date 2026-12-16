@@ -93,8 +93,8 @@ struct SubagentNewRowsPill: View {
                 }
                 .buttonStyle(.cmuxPressGlass)
                 .glassEffect(.regular.interactive(), in: .capsule)
-                .accessibilityLabel("\(count) new items")
-                .accessibilityHint("Jumps to the end")
+                .accessibilityLabel(Text("mobile.agentChat.ax.newItems \(count)", bundle: .module))
+                .accessibilityHint(Text("Jumps to the end", bundle: .module))
                 .accessibilityIdentifier("chat.subagent.newRows")
                 .transition(.offset(y: 12).combined(with: .opacity))
             }

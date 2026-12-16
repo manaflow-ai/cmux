@@ -147,8 +147,8 @@ struct SubagentGroupCard: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressFill)
-                .accessibilityLabel("\(agent.name), \(agent.state.label)")
-                .accessibilityHint("Opens its transcript")
+                .accessibilityLabel(Text(verbatim: "\(agent.name), \(agent.state.label)"))
+                .accessibilityHint(Text("Opens its transcript", bundle: .module))
             }
         }
         .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
@@ -710,7 +710,7 @@ struct HandoffReviewScreen: View {
                 TextEditor(text: $capsule)
                     .font(.callout)
                     .frame(minHeight: 180)
-                    .accessibilityLabel("Context to carry forward")
+                    .accessibilityLabel(Text("Context to carry forward", bundle: .module))
             } header: {
                 Text("Context to carry forward", bundle: .module)
             } footer: {

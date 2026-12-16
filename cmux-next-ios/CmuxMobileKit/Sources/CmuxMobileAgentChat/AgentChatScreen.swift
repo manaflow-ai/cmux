@@ -639,7 +639,7 @@ public struct AgentChatScreen: View {
                 // covers the whole 44 pt glass circle (a custom label view was cut to 36 pt).
                 Label(String(localized: "More", bundle: .module), systemImage: "ellipsis")
             }
-            .accessibilityLabel("More")
+            .accessibilityLabel(Text("More", bundle: .module))
         }
     }
 
@@ -932,8 +932,8 @@ struct AgentChatJumpButton: View {
                 }
                 .buttonStyle(.cmuxPressGlass)
                 .transition(.scale(scale: 0.85).combined(with: .opacity))
-                .accessibilityLabel("Jump to top")
-                .accessibilityValue("Loading")
+                .accessibilityLabel(Text("Jump to top", bundle: .module))
+                .accessibilityValue(Text("Loading", bundle: .module))
             } else if surface.showJump {
                 Button {
                     surface.scrollToBottom()
@@ -952,7 +952,7 @@ struct AgentChatJumpButton: View {
                 // The interactive glass disc is the press; a wash here drew a square around it.
                 .buttonStyle(.cmuxPressGlass)
                 .transition(.scale(scale: 0.85).combined(with: .opacity))
-                .accessibilityLabel("Jump to bottom")
+                .accessibilityLabel(Text("Jump to bottom", bundle: .module))
             }
         }
         // The host's fixed size (`ChatTranscriptController.jumpHostSize`):
@@ -1638,7 +1638,7 @@ struct AnswerActionRow: View {
             ShareLink(item: turn.answerMarkdown) {
                 IconActionLabel("square.and.arrow.up")
             }
-            .accessibilityLabel("Share")
+            .accessibilityLabel(Text("Share", bundle: .module))
             if isLast {
                 IconAction("arrow.clockwise", label: "Retry", action: retry)
             }
@@ -1656,7 +1656,7 @@ struct AnswerActionRow: View {
             } label: {
                 IconActionLabel("ellipsis")
             }
-            .accessibilityLabel("More")
+            .accessibilityLabel(Text("More", bundle: .module))
             Spacer()
             if let duration = ToolWording().shown(turn.duration) {
                 Text(ToolWording().duration(duration)).font(.footnote.monospacedDigit()).foregroundStyle(.tertiary)

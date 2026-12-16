@@ -5005,6 +5005,66 @@
           }
         }
       }
+    },
+    "Sends your message to Cloud Chief with this chat's recent messages": {
+      "comment": "VoiceOver: hint of the Ask Cloud Chief button.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sends your message to Cloud Chief with this chat's recent messages"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sendet deine Nachricht mit den letzten Nachrichten dieses Chats an Cloud Chief"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Envoie votre message à Cloud Chief avec les messages récents de cette discussion"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Envía tu mensaje a Cloud Chief con los mensajes recientes de este chat"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يرسل رسالتك إلى Cloud Chief مع أحدث رسائل هذه الدردشة"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このチャットの最近のメッセージと一緒にメッセージを Cloud Chief に送信します"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 채팅의 최근 메시지와 함께 메시지를 Cloud Chief에 보냅니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将你的消息连同此聊天的最近消息发送给 Cloud Chief"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將你的訊息連同此聊天的最近訊息傳送給 Cloud Chief"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

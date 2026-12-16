@@ -334,7 +334,7 @@ struct ChatComposer: View {
                             .contentShape(.rect)
                     }
                     .buttonStyle(.cmuxPressFill)
-                    .accessibilityLabel("Command Palette")
+                    .accessibilityLabel(Text("Command Palette", bundle: .module))
                     .accessibilityIdentifier("agentChat.composer.palette")
                 }
                 if collapsed {
@@ -1190,7 +1190,7 @@ struct QueuedPromptsView: View {
                     }
                     .buttonStyle(.cmuxPressFill)
                     .padding(.trailing, -10)
-                    .accessibilityLabel("Remove queued message")
+                    .accessibilityLabel(Text("Remove queued message", bundle: .module))
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, typeSize.isAccessibilitySize ? 6 : 0)
@@ -1287,7 +1287,7 @@ struct AttachmentThumb: View {
                 }
                 .buttonStyle(.cmuxPressFillInLabel)
                 .offset(x: 17, y: -17)
-                .accessibilityLabel("Remove attachment")
+                .accessibilityLabel(Text("Remove attachment", bundle: .module))
             }
         }
         .padding(.top, 6)
@@ -1403,7 +1403,7 @@ struct ChatPlusMenu: View, Equatable {
                 .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
                 .contentShape(.rect)
         }
-        .accessibilityLabel("Add")
+        .accessibilityLabel(Text("Add", bundle: .module))
     }
 }
 

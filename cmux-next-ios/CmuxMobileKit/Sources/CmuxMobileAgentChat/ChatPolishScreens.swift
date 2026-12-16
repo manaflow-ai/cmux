@@ -674,7 +674,7 @@ struct ChatReplayControls: View {
                         player.seek(to: time)
                     }
                 }
-                    .accessibilityLabel("Replay position")
+                    .accessibilityLabel(Text("Replay position", bundle: .module))
                     .accessibilityValue(Text("\(AgentReplayRecording.clock(player.time)) of \(AgentReplayRecording.clock(player.duration))", bundle: .module))
                     .accessibilityIdentifier("chat.replay.position")
                 // Tool-call ticks under the track.
@@ -703,7 +703,7 @@ struct ChatReplayControls: View {
                 } label: {
                     Text(player.speed == 0.5 ? "0.5×" : "\(Int(player.speed))×").font(.footnote.monospacedDigit().weight(.semibold))
                 }
-                .accessibilityLabel("Playback speed")
+                .accessibilityLabel(Text("Playback speed", bundle: .module))
                 .accessibilityValue(Text(player.speed == 0.5 ? "0.5×" : "\(Int(player.speed))×"))
                 .accessibilityIdentifier("chat.replay.speed")
             }

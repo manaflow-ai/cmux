@@ -121,7 +121,7 @@ struct PanesScreen: View {
                     }
                 }
                 .accessibilityIdentifier("panes.resize.\(split.split)")
-                .accessibilityValue("\(split.percent) percent")
+                .accessibilityValue(Text(Double(split.percent) / 100, format: .percent))
             }
         } header: {
             Text("Resize Pane", bundle: .module).textCase(nil)
@@ -148,7 +148,7 @@ struct PanesScreen: View {
                         .frame(minWidth: 44, minHeight: 32)
                         .contentShape(.rect)
                 }
-                .accessibilityLabel("\(source.title(of: pane)) Actions")
+                .accessibilityLabel(Text("mobile.workspaces.ax.actions \(source.title(of: pane))", bundle: .module))
                 .accessibilityIdentifier("panes.menu.\(pane.id)")
             }
         }
@@ -292,7 +292,7 @@ struct PanesScreen: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
-                .accessibilityLabel("Layout")
+                .accessibilityLabel(Text("Layout", bundle: .module))
                 .accessibilityIdentifier("panes.layout")
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -309,7 +309,7 @@ struct PanesScreen: View {
                 } label: {
                     Image(systemName: "plus")
                 }
-                .accessibilityLabel("Add Pane")
+                .accessibilityLabel(Text("Add Pane", bundle: .module))
                 .accessibilityIdentifier("panes.add")
             }
         }

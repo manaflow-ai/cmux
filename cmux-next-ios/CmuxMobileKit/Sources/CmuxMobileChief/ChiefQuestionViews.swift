@@ -111,7 +111,7 @@ struct ChiefQuestionBar: View {
         .buttonStyle(.cmuxPressFill)
         .padding(.horizontal, 16)
         .accessibilityIdentifier("chief.askCloudChief")
-        .accessibilityHint("Sends your message to Cloud Chief with this chat's recent messages")
+        .accessibilityHint(Text("Sends your message to Cloud Chief with this chat's recent messages", bundle: .module))
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
     }

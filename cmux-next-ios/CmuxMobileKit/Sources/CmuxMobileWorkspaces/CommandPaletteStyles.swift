@@ -225,7 +225,7 @@ struct ThumbPalette: View {
                     .buttonStyle(.cmuxPressGlass)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .paletteOpaqueUnderlay(in: .circle)
-                    .accessibilityLabel("Close")
+                    .accessibilityLabel(Text("Close", bundle: .module))
                     .accessibilityIdentifier("palette.close")
                     HStack(spacing: 6) {
                         // The page's own colors inverted: the app's accent is white in dark mode,
@@ -447,7 +447,7 @@ private struct PaletteField: View {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.cmuxPressFillCircle)
-                .accessibilityLabel("Clear")
+                .accessibilityLabel(Text("Clear", bundle: .module))
             }
         }
         .font(.body)

@@ -115,7 +115,7 @@ struct ChiefCallsPage: View {
                     .submitLabel(.done)
                     .onSubmit(save)
                     .font(.body.monospaced())
-                    .accessibilityLabel("OpenAI API key")
+                    .accessibilityLabel(Text("OpenAI API key", bundle: .module))
                     .accessibilityIdentifier("settings.chiefCalls.keyField")
                 Button {
                     if let pasted = UIPasteboard.general.string { draft = pasted }
@@ -123,7 +123,7 @@ struct ChiefCallsPage: View {
                     Image(systemName: "doc.on.clipboard")
                 }
                 .buttonStyle(.cmuxPressFillTinted)
-                .accessibilityLabel("Paste")
+                .accessibilityLabel(Text("Paste", bundle: .module))
                 .accessibilityIdentifier("settings.chiefCalls.paste")
             }
             HStack {
@@ -137,7 +137,7 @@ struct ChiefCallsPage: View {
                 Spacer()
                 if keys.isChecking {
                     CmuxSpinner()
-                        .accessibilityLabel("Checking with OpenAI")
+                        .accessibilityLabel(Text("Checking with OpenAI", bundle: .module))
                 } else {
                     // The page's neutral tint is the label color (white in dark mode):
                     // the title takes the background color so it never sits white on white.

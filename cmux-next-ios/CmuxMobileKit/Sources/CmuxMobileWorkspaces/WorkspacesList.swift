@@ -1994,8 +1994,8 @@ struct FolderHeaderLabel: View {
         .padding(.top, 6)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isHeader)
-        .accessibilityLabel("Folder \(WorkspaceListGrouping.title(folder))")
-        .accessibilityValue(count == 1 ? "1 workspace" : "\(count) workspaces")
+        .accessibilityLabel(Text("mobile.workspaces.ax.folder \(WorkspaceListGrouping.title(folder))", bundle: .module))
+        .accessibilityValue(Text("mobile.workspaces.ax.folderCount \(count)", bundle: .module))
         .accessibilityIdentifier("workspace.folder.\(folder.isEmpty ? "none" : folder)")
     }
 }
