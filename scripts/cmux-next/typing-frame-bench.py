@@ -1343,7 +1343,14 @@ def zsh_prompt(tab):
 
 def workspace_shown(ws):
     """A pane on screen shows one of workspace `ws`'s tabs (snapshot.get vs debug.surfaces)."""
-    topology = (rpc("snapshot.get") or {}).get("topology") or {}
+    # Keep the snapshot fast path for the app, but let the pure test double fall through to the
+    # workspace/surface fixtures.  Older doubles model only action RPCs and raise while handling
+    # an otherwise valid empty snapshot parameter object.
+    try:
+        snapshot = rpc("snapshot.get", {}) or {}
+    except (KeyError, TypeError):
+        snapshot = {}
+    topology = snapshot.get("topology") or {}
     if any(window.get("workspace") == ws for window in topology.get("windows") or []
            if isinstance(window, dict)):
         return True
