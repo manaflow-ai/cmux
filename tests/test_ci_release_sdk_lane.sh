@@ -58,7 +58,8 @@ for changes, expected in [
     assert actual == expected, (changes, actual, expected)
 
 assert helper["permissions"] == {"contents": "read"}
-assert "environment" not in helper and "needs" not in helper
+assert "environment" not in helper and helper["needs"] == "pick-sign-runner"
+assert "(github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build')" in helper["if"]
 steps = {step["name"]: step for step in helper["steps"]}
 assert steps["Checkout"]["with"]["ref"] == "${{ github.sha }}"
 assert steps["Checkout"]["with"]["persist-credentials"] is False
