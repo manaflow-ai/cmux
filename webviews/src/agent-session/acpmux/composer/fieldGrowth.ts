@@ -184,30 +184,11 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // ends in the rAF of the frame after it: a later resize (a window rewrap) is not an edit's growth.
       let editWaitingForResize = false;
       let editWait = 0;
-      let movingRetargetWait = 0;
-      let movingRetargetGeneration = 0;
       const endEditWait = () => {
         editWaitingForResize = false;
         if (scroller) markGrowthPending(scroller, false);
         if (editWait) cancelAnimationFrame(editWait);
         editWait = 0;
-      };
-      // A run of backspaces or fast typing is one edit from the person's point of view. Do not
-      // retarget the field once per ProseMirror transaction: WebKit can paint the first retarget,
-      // hold for a frame, then paint the next one as a second motion. Wait for one quiet painted
-      // frame and measure the final text height once.
-      const deferMovingRetarget = (tile: boolean) => {
-        const seen = ++movingRetargetGeneration;
-        if (movingRetargetWait || typeof requestAnimationFrame !== "function") return;
-        movingRetargetWait = requestAnimationFrame(() => {
-          movingRetargetWait = 0;
-          if (seen !== movingRetargetGeneration) {
-            deferMovingRetarget(tile);
-            return;
-          }
-          const field = scroller;
-          if (field && moving.has(field)) follow(undefined, tile);
-        });
       };
       // The height the field last drew at rest, kept as it changes for any reason (a rewrap, the
       // window's cap) by the field's own observer, which delivers after the edit that changes it.
@@ -544,16 +525,14 @@ export function fieldGrowth(external: () => boolean): Plugin {
           // Keep the synchronous path for engines without ResizeObserver; the observer is the
           // signal that makes the deferred path safe on supported engines.
           const immediate =
-            newTile || external() || restObserver === undefined || typeof requestAnimationFrame !== "function";
+            newTile ||
+            external() ||
+            moving.has(scroller!) ||
+            restObserver === undefined ||
+            typeof requestAnimationFrame !== "function";
           if (immediate) {
             endEditWait();
             follow(undefined, newTile);
-            observeTiles();
-            return;
-          }
-          if (moving.has(scroller!)) {
-            endEditWait();
-            deferMovingRetarget(false);
             observeTiles();
             return;
           }
@@ -573,9 +552,6 @@ export function fieldGrowth(external: () => boolean): Plugin {
           view.dom.removeEventListener(TILE_SHAPE_EVENT, shaped);
           tileObserver?.disconnect();
           tileMutations?.disconnect();
-          if (movingRetargetWait) cancelAnimationFrame(movingRetargetWait);
-          movingRetargetWait = 0;
-          movingRetargetGeneration++;
           endEditWait();
           restObserver?.disconnect();
           dropHold();
