@@ -2495,6 +2495,7 @@ jobs:
           ref: ${{ needs.decide.outputs.head_sha }}
           sparse: |
             /scripts/ci/
+            /scripts/verify-app-bundle-licenses.sh
           keep-git: true
       - *ci-infra-scripts
       - name: Checkout build ref
@@ -2510,6 +2511,7 @@ jobs:
           fetch-depth: 64
           sparse-checkout: |
             /scripts/ci/
+            /scripts/verify-app-bundle-licenses.sh
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
       - name: Drop the reused git store after a failed checkout
