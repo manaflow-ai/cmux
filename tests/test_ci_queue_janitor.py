@@ -7307,7 +7307,10 @@ class VersionFreeLabelTests(unittest.TestCase):
     def test_the_fleet_gates_reading_keeps_version_free_labels(self):
         for label in ("glaeda-std-xcode-26.6", "glaeda-ios-sim", "mac-std", "mac-light", "mac-gui", "mac-gateway"):
             self.assertTrue(janitor.fleet_gates_label(label), label)
-        for label in ("mac-xl", "macos-26", "blacksmith-6vcpu-macos-26", "", None, 3):
+        for label in ("mac-root-std", "mac-root-xl", "mac-gui-console", "mac-ios-sim", "mac-small", "mac-nightly-only",
+                      "mac-trusted-signing", "mac-signing-root-trusted-std"):
+            self.assertTrue(janitor.fleet_gates_label(label), label)
+        for label in ("mac-xl", "mac-root", "macos-26", "blacksmith-6vcpu-macos-26", "", None, 3):
             self.assertFalse(janitor.fleet_gates_label(label), label)
         reading = gates_reading()
         reading["labels"]["mac-std"] = dict(reading["labels"]["glaeda-side-std-xcode-26.6"], listening=7)

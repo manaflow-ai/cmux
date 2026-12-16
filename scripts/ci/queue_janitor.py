@@ -1045,11 +1045,21 @@ FLEET_GATES_HELD = ("total", "units", "cpu", "livelock", "other")
 FLEET_GATES_MAX_LABELS = 200
 
 
+# The plain fleet words beyond version_free() (RFD 0185): root, console gui, iOS sim, small, nightly-only, trusted and
+# signing. The dashboard writes a gate row for each plain label a runner carries beside its glaeda- spelling, and this
+# reader refuses the whole reading for a label it does not own, so it must take the whole vocabulary.
+PLAIN_GATE_LABEL = re.compile(
+    r"mac-(?:root-(?:std|light|xl)|gui-console|ios-sim|ios-internal-next|small"
+    r"|nightly-only(?:-builder|-xl-builder)?|trusted(?:-nightly|-signing)?"
+    r"|signing-(?:(?:root|side)-)?trusted-(?:std|light|xl))")
+
+
 def fleet_gates_label(label: Any) -> bool:
     """A label the fleet gates own: a glaeda Mac pool, or an owned Linux one (pr_runner_pool.OWNED_POOL_LEAD_LINUX,
     which the dashboard's reading has carried since `cmux-fleet-linux-x64` got native listeners; until 2026-11-25 this
     reader took glaeda- labels alone and refused every such reading whole, so starved-label pages said no reading)."""
     return isinstance(label, str) and (label.startswith("glaeda-") or version_free(label)
+                                       or bool(PLAIN_GATE_LABEL.fullmatch(label))
                                        or label in OWNED_POOL_LEAD_LINUX)
 
 
