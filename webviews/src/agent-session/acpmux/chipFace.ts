@@ -64,10 +64,18 @@ function markOf(raw: string): string | undefined {
   return undefined;
 }
 
+/// Falls back to a model's display name when its wire id is opaque (e.g. a placeholder id whose
+/// display name is "Gemini 3.1 Pro").
+function providerMarkFromName(name: string | undefined): string | undefined {
+  if (!name) return undefined;
+  const first = name.trim().toLowerCase().split(/\s+/)[0];
+  return first ? markOf(first) : undefined;
+}
+
 /// The face of a chip that names `model` as `name`. Its one logo is `harnessMark` when another brand
 /// makes the model, else the model's provider; a model no known provider makes takes `harnessMark`.
 export function modelFace(model: string, name: string, harnessMark: string | undefined, detail: Detail = {}): ChipFace {
-  const provider = providerMark(model);
+  const provider = providerMark(model) ?? providerMarkFromName(name);
   return {
     mark: provider && !(harnessMark && !sameBrand(provider, harnessMark)) ? provider : harnessMark,
     name,
@@ -78,9 +86,13 @@ export function modelFace(model: string, name: string, harnessMark: string | und
   } as ChipFace;
 }
 
-/// Whether two marks draw one logo: Codex's mark is OpenAI's, a router profile's its family's.
+/// Whether two marks draw one logo: Codex's mark is OpenAI's, Antigravity's native Gemini models
+/// show Gemini's sparkle mark in the composer pill, and a router profile's mark is its family's.
 function sameBrand(a: string, b: string): boolean {
-  return a === b || (agentBrand(a) ?? a) === (agentBrand(b) ?? b);
+  const brandA = agentBrand(a) ?? a;
+  const brandB = agentBrand(b) ?? b;
+  if (brandA === brandB) return true;
+  return (brandA === "gemini" && brandB === "antigravity") || (brandA === "antigravity" && brandB === "gemini");
 }
 
 /// The face of a chip that names no model, only a harness (or a step of its setup): its mark.

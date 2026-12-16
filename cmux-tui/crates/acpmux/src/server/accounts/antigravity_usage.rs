@@ -35,19 +35,18 @@ pub(super) async fn read(
         .current_dir(home)
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
-    // `agy usage` has no `--gemini-dir` flag and reads `$HOME/.gemini`; point a temp HOME's
-    // `.gemini` symlink at `account_home` for this short-lived quota read.
-    let _temp_home = if let Some(dir) = account_home {
-        let tmp = tempfile::tempdir()
-            .map_err(|e| RpcError::internal(format!("Antigravity usage: temp home: {e}")))?;
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(dir, tmp.path().join(".gemini"))
-            .map_err(|e| RpcError::internal(format!("Antigravity usage: link .gemini: {e}")))?;
-        cmd.env("HOME", tmp.path());
-        Some(tmp)
-    } else {
-        None
-    };
+    // `agy usage` has no `--gemini-dir` flag, reads `$HOME/.gemini`, and prefers the person's
+    // keychain: it runs in the account's private home (agent_login/antigravity_home.rs).
+    if let Some(dir) = account_home {
+        let dir = dir.to_owned();
+        let private = tokio::task::spawn_blocking(move || {
+            crate::agent_login::antigravity_home::private_home(&dir)
+        })
+        .await
+        .map_err(|e| RpcError::internal(e.to_string()))?
+        .map_err(|e| RpcError::internal(format!("Antigravity usage: account home: {e}")))?;
+        cmd.env("HOME", private);
+    }
     let out = tokio::time::timeout(READ_TIMEOUT, cmd.output())
         .await
         .map_err(|_| RpcError::internal("Antigravity usage: agy did not answer in time"))?
