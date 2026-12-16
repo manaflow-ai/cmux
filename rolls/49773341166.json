@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49773341166",
+  "recorded_at": "2026-12-16T10:36:39Z",
+  "reason": "cmux-tui fea587be69ee changes the image's cmux-tui (pinned 03e13fae6590)",
+  "dry_run": false,
+  "cmux_tui": "fea587be69eef6a0b94753f7b0dbbc2887ea0007",
+  "fixes": [
+    {
+      "sha": "be0c2ed33c42e3b4ad525f2b7148fc0b07fbbeb7",
+      "mergedAt": "2026-12-16T02:03:57-08:00",
+      "subject": "acpmux: an added Antigravity account keeps its token in its own store file (#85558)"
+    },
+    {
+      "sha": "ae2f50285c0d8784264552f8f6c8651fd496a28e",
+      "mergedAt": "2026-12-16T01:58:17-08:00",
+      "subject": "feat(acpmux): classify individual quota exhaustion as usage.limit with switch_account_retry action hint (#85548)"
+    },
+    {
+      "sha": "eff37d51a2ba55887ff22255f0d175953a38b217",
+      "mergedAt": "2026-12-16T01:58:07-08:00",
+      "subject": "perf(acpmux): skip redundant start model and effort RPCs when session/new already matches (#85513)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T10:36:39Z",
+    "snapshot_id": "sh-f05e0113a0c9428d9f3d980a9b53dbfb",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49773341166): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d391fa1d35f7ef5a914accbace653325c74c897b",
+    "image": "cloud-native-auto-fea587be-49773341166-1",
+    "revision": "ci-49773341166-1",
+    "at": "2026-12-16T10:36:39Z"
+  },
+  "rolled_back": false
+}
