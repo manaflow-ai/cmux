@@ -631,6 +631,30 @@ class RcPreparation(unittest.TestCase):
 
 
 class RcRunnerDependencies(unittest.TestCase):
+    def test_dry_builds_get_their_own_mac_grants(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        dry = {"github.repository": "manaflow-ai/cmux", "github.repository_owner": "manaflow-ai",
+               "github.ref": "refs/heads/rc/test", "github.event_name": "push",
+               "github.run_id": "8101", "github.run_attempt": 1,
+               "needs.decide.outputs.track": "rc", "needs.decide.outputs.rc_dry_run": "true",
+               "vars.CI_NIGHTLY_ONLY_RUNNER": "mac-nightly-only"}
+        for name, hosted in (("build-nightly-app", "macos-26"), ("build-nightly-remote-daemon", "ubuntu-24.04"),
+                             ("build-nightly-ghostty-cli-helper", "macos-26")):
+            route = strip_expr(jobs[name]["runs-on"])
+            for changes, expected in (
+                ({}, "cmux-8101-1-mac"),
+                ({"github.run_id": "8102", "github.event_name": "workflow_dispatch",
+                  "github.ref": "refs/heads/rc-dry/intel-check"}, "cmux-8102-1-mac"),
+                ({"github.run_attempt": 2}, "mac-std"),
+                ({"github.repository": "manaflow-ai/other"}, "mac-std"),
+                ({"github.repository": "fork/cmux", "github.repository_owner": "fork"}, hosted),
+                ({"needs.decide.outputs.rc_dry_run": "false", "github.ref": "refs/heads/rc/v2.0.0"},
+                 "mac-nightly-only"),
+            ):
+                with self.subTest(job=name, changes=changes):
+                    context = dry | changes
+                    self.assertEqual(Evaluator(lambda key: context.get(key, "")).evaluate(route), expected)
+
     def test_dry_run_vetoes_publication_even_when_the_decision_helper_allows_it(self) -> None:
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         condition = strip_expr(jobs["decide"]["outputs"]["should_publish"])
