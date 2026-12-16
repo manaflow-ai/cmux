@@ -45,6 +45,7 @@ internal fun clearFeedNotifications(context: Context) {
 }
 
 private fun clearFeedBanners(context: Context) {
+    clearNoticeReplies()
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     manager.activeNotifications.filter { it.notification.channelId == CHANNEL }.forEach {
         manager.cancel(it.tag, it.id)
@@ -56,6 +57,7 @@ private val categories by lazy { noticeCategories() }
 private fun postNotice(
     context: Context, prefs: SharedPreferences, mac: String, id: String,
     kind: NoticeKind, text: String, target: String, token: String,
+    actions: Boolean = true, chief: ChiefNoticeSource? = null,
 ) {
     if (!prefs.getBoolean("notifications", true) || !prefs.getBoolean(noticeMacKey(mac), true) ||
         kind.level > NoticeLevel.saved(prefs.getString(NOTICE_LEVEL, null)) || !allowsFeedNotices(context)
@@ -79,7 +81,10 @@ private fun postNotice(
         .setContentIntent(tap).setAutoCancel(true).setOnlyAlertOnce(true)
         .setVisibility(Notification.VISIBILITY_SECRET).setPublicVersion(redacted)
         .setTimeoutAfter(60 * 60 * 1000L).setLocalOnly(true)
-    if (kind.category != null) {
+    if (chief != null && !locked && kind == NoticeKind.CHIEF) {
+        chiefReplyAction(context, chief, mac, token, tag, NOTICE_ID, body)?.let { builder.addAction(it) }
+    }
+    if (actions && kind.category != null) {
         noticeAction(kind, categories)?.let { label ->
             val action = Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_cmux), label, tap)
             if (Build.VERSION.SDK_INT >= 31) action.setAuthenticationRequired(true)
@@ -98,11 +103,11 @@ private fun postNotice(
 
 internal fun postChiefNotification(
     context: Context, prefs: SharedPreferences, macId: String, conversationId: String,
-    messageId: String, text: String,
+    messageId: String, text: String, source: ChiefNoticeSource,
 ) {
     if (prefs.getBoolean("chief.mute.false.$macId.$conversationId", false)) return
     postNotice(context, prefs, macId, "chief:$conversationId:$messageId", NoticeKind.CHIEF,
-        text, "conversation", conversationId)
+        text, "conversation", conversationId, chief = source)
 }
 
 private fun FeedPost.allowed(marks: FeedMarks) =
@@ -118,6 +123,7 @@ internal fun rememberFeedNotificationConnection(session: LiveSession): State<Boo
     val lifecycle = checkNotNull(LocalView.current.findViewTreeLifecycleOwner()).lifecycle
     val live = session
     val identity = LocalIdentity.current
+    NotificationReplyHost(context, prefs, identity, session, lifecycle)
     LaunchedEffect(session, identity) {
         identity.sessionExpired.collect { expired ->
             if (expired) stopFeedNotificationService(context, session)
@@ -147,6 +153,23 @@ internal fun rememberFeedNotificationConnection(session: LiveSession): State<Boo
             live.notifications.collect { event ->
                 val mac = event.text("macId") ?: return@collect
                 if (!current(mac) || !allowsFeedNotices(context)) return@collect
+                // A sealed envelope, when present, takes the strict Mac-signed path.
+                // No untrusted extra or failed opening can fall through to terminal output.
+                if (event.has("cmuxMobile")) {
+                    val notice = identity.openNotification(mac, event) ?: return@collect
+                    val (target, token) = notice.target ?: return@collect
+                    if (!current(mac) || mac != live.macId.value || !seen.add(noticeTag(mac, notice.event))) return@collect
+                    if (seen.size > 512) seen.remove(seen.first())
+                    val marks = FeedMarks(prefs, "feed.$expected")
+                    if (notice.event in marks.read || notice.event in marks.done ||
+                        notice.workspace?.let { "$mac:$it" in marks.muted } == true ||
+                        (target == "conversation" && prefs.getBoolean("chief.mute.false.$mac.$token", false))
+                    ) return@collect
+                    postNotice(context, prefs, mac, notice.event, notice.kind,
+                        if (notice.previews) notice.body else "", target, token,
+                        actions = !notice.terminalAgent && notice.fresh(System.currentTimeMillis() / 1000))
+                    return@collect
+                }
                 val id = event.text("id") ?: return@collect
                 val surface = (event.opt("surface") as? Number)?.toInt() ?: return@collect
                 if (!seen.add(noticeTag(mac, id))) return@collect

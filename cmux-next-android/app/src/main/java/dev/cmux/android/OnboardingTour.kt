@@ -69,6 +69,9 @@ internal fun OnboardingTour(start: String, plan: List<FirstRunStep>, next: () ->
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val screen = maxHeight
             val margin = minOf(56.dp, maxWidth * .14f)
+            // Keep a tall handset's illustration in proportion to the caption.
+            // On a tablet the additional horizontal space supports a larger preview.
+            val shotLimit = (maxWidth * 1.06f).coerceIn(340.dp, 640.dp)
             Column(Modifier.verticalScroll(rememberScrollState()).heightIn(min = screen).padding(top = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 HorizontalPager(
@@ -83,7 +86,7 @@ internal fun OnboardingTour(start: String, plan: List<FirstRunStep>, next: () ->
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Image(
                             painterResource(if (dark) page.dark else page.light), page.description,
-                            Modifier.fillMaxHeight().aspectRatio(402f / 874f).graphicsLayer {
+                            Modifier.heightIn(max = shotLimit).fillMaxHeight().aspectRatio(402f / 874f).graphicsLayer {
                                 val behind = abs((pager.currentPage - position) + pager.currentPageOffsetFraction).coerceAtMost(1f)
                                 scaleX = 1 - behind * .06f
                                 scaleY = scaleX

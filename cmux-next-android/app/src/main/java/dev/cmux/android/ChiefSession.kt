@@ -218,7 +218,7 @@ internal class ChiefSession(
                                     val thread = id
                                     if (!visible && mac != null && thread != null &&
                                         change.optString("kind") == "message" && !prefs.getBoolean(muteKey, false)) {
-                                        postChiefNotification(identity.app, prefs, mac, thread, it.id, it.body)
+                                        postChiefNotification(identity.app, prefs, mac, thread, it.id, it.body, ChiefNoticeSource(this, live, it.id))
                                     }
                                 }
                             }

@@ -28,6 +28,9 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Cmux"
         android:usesCleartextTraffic="false">
+        <receiver
+            android:name=".NotificationReplyReceiver"
+            android:exported="false" />
         <service
             android:name=".FeedNotificationService"
             android:exported="false"

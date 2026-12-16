@@ -37,6 +37,13 @@ internal class IdentityProof(context: Context, userId: String, private val phone
     // Only public Mac points are kept here. Private keys never leave AndroidKeyStore.
     private val pins = context.getSharedPreferences(prefix, Context.MODE_PRIVATE)
     private val pinName = macId.lowercase()
+    private val notificationKeys = NotificationKeys(context, prefix)
+
+    fun notificationTrust(): NotificationTrust? = synchronized(lock) {
+        if (!wasPaired()) return@synchronized null
+        val pinned = pins.getString(pinName, null) ?: return@synchronized null
+        notificationKeys.current(macId, phoneId, pinned)
+    }
 
     private fun store() = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
@@ -74,6 +81,7 @@ internal class IdentityProof(context: Context, userId: String, private val phone
     }
 
     fun forget(): Unit = synchronized(lock) {
+        notificationKeys.forget(macId)
         if (!pins.edit().remove(pinName).commit()) throw IdentityError("Couldn’t forget the Mac. Try again.")
     }
 
@@ -81,6 +89,7 @@ internal class IdentityProof(context: Context, userId: String, private val phone
         val keys = store()
         keys.deleteEntry("$prefix.identity")
         keys.deleteEntry("$prefix.approval")
+        notificationKeys.reset(keys)
     }
 
     fun forgetKeys(): Unit = synchronized(lock) {
@@ -124,7 +133,8 @@ internal class IdentityProof(context: Context, userId: String, private val phone
         val identity = key("identity")
         val approval = key("approval")
         val pin = synchronized(lock) { pins.getString(pinName, null) }
-        val challenge = PairProof(macId, phoneId, identity, approval, pin)
+        val pushKey = synchronized(lock) { notificationKeys.prepare() }
+        val challenge = PairProof(macId, phoneId, identity, approval, pin, pushKey = pushKey)
         challenge.exchange(Build.MODEL.take(64).ifBlank { "Android" }, onWaiting, open)
         currentCoroutineContext().ensureActive()
         synchronized(lock) {
@@ -133,6 +143,12 @@ internal class IdentityProof(context: Context, userId: String, private val phone
             if (current != pin && current != proven) throw IdentityError("The Mac’s identity changed during pairing.", IdentityIssue.CHANGED_KEY)
             if (current == null && !pins.edit().putString(pinName, proven).commit()) {
                 throw IdentityError("Couldn’t save the Mac’s identity. Try again.")
+            }
+            // Optional push support cannot invalidate successful Mac authentication.
+            try {
+                notificationKeys.remember(macId, phoneId, proven, pushKey, challenge.notificationBox)
+            } catch (_: Exception) {
+                // A missing binding makes sealed delivery unavailable.
             }
             Unit
         }
@@ -149,19 +165,28 @@ internal class PairProof(
     private val pinned: String?,
     private val removing: Boolean = false,
     private val bytes: ApprovalEncoder = ::rustApprovalBytes,
+    private val pushKey: String? = null,
 ) {
     private val action = if (removing) "unpair" else "pair"
     private val nonce = hex(ByteArray(16).also(SecureRandom()::nextBytes))
     private val identityKey = point(identity)
     private val approvalKey = point(approval)
+    var notificationBox: NotificationBox? = null
+        private set
     var provenKey: String? = null
         private set
 
     suspend fun exchange(name: String, onWaiting: (Boolean) -> Unit, open: suspend (Map<String, String>) -> IdentityChannel) {
+        val push = if (pushKey == null || removing) emptyMap() else try {
+            notificationProof(pushKey, identity, mac, phone, bytes)
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        var receivedBox: NotificationBox? = null
         val args = mapOf(
             "identityKey" to identityKey, "approvalKey" to approvalKey, "macNonce" to nonce,
             "name" to name, "action" to action, "kind" to "phone"
-        )
+        ) + push
         var opened: IdentityChannel? = null
         try {
             val first = withTimeoutOrNull(15_000) {
@@ -169,6 +194,7 @@ internal class PairProof(
                 opened = channel
                 val frame = channel.frame()
                 val key = verifyMac(frame)
+                if (push.isNotEmpty()) receivedBox = NotificationBox.verified(frame, mac, key, bytes)
                 val proof = phoneMessage(mac, phone, frame.getString("challenge"), identityKey, approvalKey, action, bytes)
                 val response = JSONObject().put("signature", hex(sign(identity, proof)))
                 channel.send(response.toString().toByteArray())
@@ -193,6 +219,7 @@ internal class PairProof(
                 } ?: throw IdentityError("Pairing expired. Try again and choose Allow on the Mac.")
             } else reply.requireApproved()
             provenKey = key
+            notificationBox = receivedBox
         } finally {
             withContext(NonCancellable) {
                 withTimeoutOrNull(2000) { opened?.close() }
