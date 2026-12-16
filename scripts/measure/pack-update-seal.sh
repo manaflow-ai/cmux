@@ -22,7 +22,14 @@ esac; done
 [ -n "$base" ] || { echo "base=REF needed" >&2; exit 2; }
 command -v cargo >/dev/null || ./scripts/install-rust-ci.sh
 export PATH="$HOME/.cargo/bin:$PATH"
-git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$base"
+# A fleet job holds only its own tree, no origin: then the base files come from GitHub.
+base_file() {
+  if git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$base" 2>/dev/null; then
+    git show "$base:$1"
+  else
+    curl -fsSL "https://raw.githubusercontent.com/manaflow-ai/cmux/$base/$1"
+  fi
+}
 files=(cmux-tui/crates/acpmux/src/hub/pack_trust.rs cmux-tui/crates/acpmux/src/hub/pack_trust_tests.rs)
 saved="$(mktemp -d /tmp/pack-update-seal.XXXXXX)"
 for f in "${files[@]}"; do cp "$f" "$saved/$(basename "$f")"; done
@@ -35,5 +42,5 @@ run() {
     | grep -E '^DURESS|panicked|error(\[|:)' | sed "s/^/[$1] /"
 }
 run head
-for f in "${files[@]}"; do git show "$base:$f" >"$f"; done
+for f in "${files[@]}"; do base_file "$f" >"$f.base" && mv "$f.base" "$f"; done
 run base
