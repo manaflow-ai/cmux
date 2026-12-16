@@ -173,15 +173,35 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     private var ringTrack: CAShapeLayer?
     private var ringArc: CAShapeLayer?
 
+    /// How a running download shows on the Downloads button. Experiment: the default key
+    /// `browser.downloadProgressLook` holds `ring` (shipped), `bar` or `fill`; read per update, so a
+    /// `defaults write` flips it without a relaunch.
+    enum ProgressLook: String {
+        case ring, bar, fill
+        static var current: ProgressLook {
+            ProgressLook(rawValue: UserDefaults.standard.string(forKey: "browser.downloadProgressLook") ?? "") ?? .ring
+        }
+    }
+    private var fillGlyph: InkCenteredGlyphView?
+
     private func updateProgressRing() {
         guard let layer, let progress else {
             ringTrack?.isHidden = true
             ringArc?.isHidden = true
+            setFillGlyph(nil)
             return
         }
+        let look = ProgressLook.current
         // The ink of the neighbours' glyphs: 14.4 of the 24-unit grid.
         let glyph = iconSide?() ?? (isToolbar ? OmnibarStyle.toolbarIconSize : bounds.width)
         let fraction = progress < 0 ? 0.3 : CGFloat(max(0.02, min(1, progress)))
+        if look == .fill {
+            ringTrack?.isHidden = true
+            ringArc?.isHidden = true
+            setFillGlyph(fraction)
+            return
+        }
+        setFillGlyph(nil)
         let track = ringTrack ?? makeRingLayer(in: layer)
         let arc = ringArc ?? makeRingLayer(in: layer)
         ringTrack = track
@@ -191,10 +211,18 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
         CATransaction.setDisableActions(true)
         let path = CGMutablePath()
         let width = max(1.5, glyph / 14)
-        let radius = (glyph * 0.7 - width) / 2
-        let top: CGFloat = isFlipped ? -.pi / 2 : .pi / 2
-        path.addArc(center: CGPoint(x: bounds.midX, y: bounds.midY), radius: radius,
-                    startAngle: top, endAngle: isFlipped ? top + 2 * .pi : top - 2 * .pi, clockwise: !isFlipped)
+        if look == .ring {
+            let radius = (glyph * 0.7 - width) / 2
+            let top: CGFloat = isFlipped ? -.pi / 2 : .pi / 2
+            path.addArc(center: CGPoint(x: bounds.midX, y: bounds.midY), radius: radius,
+                        startAngle: top, endAngle: isFlipped ? top + 2 * .pi : top - 2 * .pi, clockwise: !isFlipped)
+        } else {
+            // A bar under the arrow, as wide as the glyph's ink (0.6 of its box).
+            let ink = glyph * 0.6
+            let y = isFlipped ? bounds.midY + ink / 2 + 2.5 : bounds.midY - ink / 2 - 2.5
+            path.move(to: CGPoint(x: bounds.midX - ink / 2, y: y))
+            path.addLine(to: CGPoint(x: bounds.midX + ink / 2, y: y))
+        }
         for ring in [track, arc] {
             ring.frame = layer.bounds
             ring.path = path
@@ -210,6 +238,27 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
         glyphView.alphaValue = 1
         glyphView.frame = bounds
         CATransaction.commit()
+    }
+
+    /// The arrow filled from the bottom up to `fraction` (nil: not drawn, the arrow whole).
+    private func setFillGlyph(_ fraction: CGFloat?) {
+        guard let fraction else {
+            fillGlyph?.removeFromSuperview()
+            fillGlyph = nil
+            return
+        }
+        glyphView.frame = bounds
+        glyphView.alphaValue = 0.35
+        let overlay = fillGlyph ?? InkCenteredGlyphView(frame: bounds)
+        if fillGlyph == nil { overlay.wantsLayer = true; addSubview(overlay); fillGlyph = overlay }
+        overlay.frame = bounds
+        overlay.glyph = glyphView.glyph
+        overlay.contentTintColor = glyphView.contentTintColor
+        let mask = CALayer()
+        mask.backgroundColor = NSColor.black.cgColor
+        let h = bounds.height * fraction
+        mask.frame = CGRect(x: 0, y: isFlipped ? bounds.height - h : 0, width: bounds.width, height: h)
+        overlay.layer?.mask = mask
     }
 
     private func makeRingLayer(in layer: CALayer) -> CAShapeLayer {
