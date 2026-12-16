@@ -113,7 +113,7 @@ impl Sandbox {
 pub fn upload_read_roots(session_id: &str) -> Vec<PathBuf> {
     upload_read_roots_in(
         dirs::data_dir().as_deref(),
-        crate::hub::file_uploads::session_dir(session_id),
+        crate::hub_parts::upload_session_dir(session_id),
     )
 }
 

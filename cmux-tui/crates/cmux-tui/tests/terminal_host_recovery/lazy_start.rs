@@ -546,3 +546,127 @@ fn without_lazy_start_a_never_shown_shell_starts_at_once() {
     let terminal_id = tab_named(&harness, "fresh")["terminal_id"].as_str().unwrap().to_string();
     assert!(host_of(&harness, &terminal_id));
 }
+
+// A terminal the daemon starts again by itself (mux/terminal_respawn/shown.rs).
+
+/// What the tab of workspace `name` lists of its title and directory.
+fn title_and_directory(harness: &RecoveryHarness, name: &str) -> (String, String) {
+    let tab = tab_named(harness, name);
+    let text = |field: &str| tab[field].as_str().unwrap_or_default().to_string();
+    (text("title"), text("cwd"))
+}
+
+/// A harness with one shell, in workspace "kept", that sits in a directory of its own, and what
+/// its tab lists of its title and directory: (harness, terminal id, incarnation, listed).
+fn kept_shell(name: &str) -> (RecoveryHarness, String, String, (String, String)) {
+    kept_shell_with(name, false)
+}
+
+/// [`kept_shell`], with lazy start on or off.
+fn kept_shell_with(name: &str, lazy: bool) -> (RecoveryHarness, String, String, (String, String)) {
+    let mut harness = RecoveryHarness::start_unstarted(name);
+    harness.extra_env.push(("CMUX_TUI_LAZY_START".into(), if lazy { "1" } else { "0" }.into()));
+    // Each start waits, so the first list after a reboot reads the tab with no terminal.
+    harness.extra_env.push(("CMUX_TUI_TEST_RESPAWN_BACKOFF_MS".into(), "2000,2000,2000".into()));
+    harness.restart();
+    let (terminal_id, incarnation, surface) = new_shell(&harness, "kept");
+    let directory = fs::canonicalize(&harness.dir).unwrap().join("work");
+    fs::create_dir_all(&directory).unwrap();
+    let directory = directory.display().to_string();
+    // The shell names its directory in its title at each prompt (the pair's rows read
+    // "/Users/ec2-user" for both): after `cd`, both are this directory.
+    send_line(&harness.socket, surface, &format!("cd {directory}"));
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
+    let listed = loop {
+        let (title, cwd) = title_and_directory(&harness, "kept");
+        if cwd == directory && title.contains("work") {
+            break (title, cwd);
+        }
+        assert!(Instant::now() < deadline, "{}", tab_named(&harness, "kept"));
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    checkpoint(&harness);
+    (harness, terminal_id, incarnation, listed)
+}
+
+/// After a restart the daemon starts a lost shell again under its tab. From its decision to the
+/// new shell the tab has no terminal, and its row had an empty title and no directory, then both
+/// again once the shell reported them: a phone that listed 1,004 workspaces right after a daemon
+/// restart was told an empty title for 226 of them for 3.8 to 6.0 s, and read each of those rows
+/// again (pair, 2026-12-14). The row lists the title the terminal had and the directory the new
+/// shell starts in from the first list on, and the rows listed right after the restart are the
+/// rows listed later.
+#[test]
+fn a_tab_whose_shell_starts_again_lists_its_title_and_directory_meanwhile() {
+    let _exclusive = exclusive_process_test();
+    let (mut harness, terminal_id, incarnation, listed) = kept_shell("respawn-row");
+    reboot(&mut harness, 1);
+
+    // The first list after the restart: the shell has not started yet.
+    let first = tab_named(&harness, "kept");
+    assert_eq!(first["terminal_state"], "adopting", "the window this test reads: {first}");
+    assert_eq!(first["dead"], false, "{first}");
+    assert_eq!(title_and_directory(&harness, "kept"), listed, "right after the restart: {first}");
+    wait_for_respawn(&harness, &terminal_id, &incarnation);
+    // And from the new shell on: the same row at every read.
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        assert_eq!(title_and_directory(&harness, "kept"), listed, "after the new shell started");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(tab_named(&harness, "kept")["terminal_state"], "running");
+}
+
+/// The same when only the daemon died and its terminal's host lives on (what the pair killed):
+/// the new daemon adopts the terminal, and until it has, the tab lists what the terminal showed.
+/// The terminal is the same one after it, so the row never changes.
+#[test]
+fn a_tab_whose_terminal_is_adopted_again_lists_its_title_and_directory_meanwhile() {
+    let _exclusive = exclusive_process_test();
+    let (mut harness, terminal_id, incarnation, listed) = kept_shell("adopt-row");
+    harness.sigkill();
+    harness.restart();
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        let tab = tab_named(&harness, "kept");
+        assert_eq!(tab["dead"], false, "{tab}");
+        assert_eq!(title_and_directory(&harness, "kept"), listed, "after the restart: {tab}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let resolved = request(
+        &harness.socket,
+        serde_json::json!({"cmd":"resolve-terminal","terminal_id":terminal_id}),
+    );
+    assert_eq!(resolved["terminal_incarnation"], incarnation.as_str(), "adopted: {resolved}");
+}
+
+/// After a reboot a hidden plain shell is parked: no host, started on its first need. Its tab
+/// listed an empty title and no git branch until then, so every such row read differently than
+/// before the reboot and changed again when its shell started (250 of 1,000 rows, 2026-12-14).
+/// The parked tab lists the title its terminal showed last and the directory its shell starts
+/// in, and still does once the shell has started.
+#[test]
+fn a_parked_tab_lists_the_title_and_directory_its_shell_had() {
+    let _exclusive = exclusive_process_test();
+    let (mut harness, terminal_id, incarnation, listed) = kept_shell_with("parked-row", true);
+    new_shell(&harness, "front");
+    select(&harness, "front");
+    checkpoint(&harness);
+    reboot(&mut harness, 2);
+
+    let parked = wait_for_parked(&harness, "kept");
+    assert_eq!(title_and_directory(&harness, "kept"), listed, "parked: {parked}");
+    assert!(!host_of(&harness, &terminal_id), "the parked shell has a host");
+
+    // Its first need starts it; the row reads the same from the start on.
+    let surface = parked["surface"].as_u64().expect("the parked tab has a surface id");
+    let read = request(&harness.socket, serde_json::json!({"cmd":"read-screen","surface":surface}));
+    assert!(read["text"].is_string(), "{read}");
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        assert_eq!(title_and_directory(&harness, "kept"), listed, "after its first need");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    wait_for_respawn(&harness, &terminal_id, &incarnation);
+    assert_eq!(tab_named(&harness, "kept")["dead"], false);
+}
