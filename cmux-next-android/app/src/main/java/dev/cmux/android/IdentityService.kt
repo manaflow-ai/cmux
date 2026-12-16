@@ -510,6 +510,8 @@ internal class IdentityService(context: Context) {
             val records = arrayOf(
                 "chief.call.$id", AccountPreferencePolicy.record(id, false), AccountPreferencePolicy.record(id, true),
             )
+            // The server confirmed deletion of the entire account. Every login of
+            // that account is now invalid, even if its bearer was replaced meanwhile.
             if (vault.get(SESSION)?.text("id") == id) {
                 clearSession("phone.$id", *records, deleting = true)
             } else {

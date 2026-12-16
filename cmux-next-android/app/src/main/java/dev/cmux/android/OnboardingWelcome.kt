@@ -133,7 +133,7 @@ internal fun OnboardingWelcome(start: String, tryDemo: () -> Unit, verified: () 
     val controls = Modifier.graphicsLayer {
         alpha = (.35f + .65f * (intro.value / .22f)).coerceAtMost(1f)
     }
-    val providers = if (!BuildConfig.DEBUG || start == "welcome-apple") providerNames.keys.toList()
+    val providers = if (!BuildConfig.DEBUG || demo) providerNames.keys.toList()
         else listOf("google", "github", "email")
     fun choose(name: String) {
         if (busy != null) return

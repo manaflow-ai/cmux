@@ -237,7 +237,9 @@ private fun Timeline(
 
     fun submit(post: FeedPost, submission: FeedSubmission) {
         if (post.id in model.pending) return
-        shell.launch {
+        // Returning from Rust projection or transport can resume on a worker
+        // under the Compose test clock. Clearing Android focus requires Main.
+        shell.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
             if (model.submit(post, submission)) {
                 marks.mark(setOf(post.id))
                 if (replying == post.id) {

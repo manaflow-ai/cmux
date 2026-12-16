@@ -25,6 +25,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -239,7 +241,13 @@ class SceneCaptureTest {
             "agent-filter-menu" -> compose.onNodeWithContentDescription("Filter").performClick()
             "agent-search" -> compose.onNodeWithContentDescription("Search chats").performTextInput("Refactor")
             "feed-filter-menu" -> compose.onNodeWithContentDescription("Filter").performClick()
-            "feed-show-more" -> compose.onNodeWithTag("feed.row.showMore").performClick()
+            "feed-show-more" -> {
+                // The first long entry is initially outside LazyColumn's viewport.
+                tag("feed.list").performScrollToNode(hasTestTag("feed.row.showMore"))
+                compose.onAllNodesWithTag("feed.row.showMore", useUnmergedTree = true)[0]
+                    .performScrollTo().performClick()
+                compose.waitUntilAtLeastOneExists(androidx.compose.ui.test.hasText("Show less"), 10_000)
+            }
             "feed-reply-draft" -> compose.onNode(hasContentDescription("Reply")).performTextInput("A review reply")
             "feed-artifacts-menu" -> { compose.onNodeWithContentDescription("Filter").performClick(); text("Files").performClick() }
             "feed-new-events" -> compose.onNodeWithTag("feed.newPill").performClick()
@@ -362,7 +370,6 @@ class SceneCaptureTest {
         // Wait for Compose to consume the new intent before timing animations.
         // A traversal alone does not guarantee the render thread has submitted
         // this window's frame to the compositor.
-        awaitCommit(scenario)
         if (!afterInteraction) {
             compose.waitUntil(15_000) {
                 compose.onAllNodesWithTag("demo.entry.$scene", useUnmergedTree = true)
@@ -383,6 +390,7 @@ class SceneCaptureTest {
                 "terminal-claude-stream", "terminal-links", "terminal-streaming")
         val expectedLabel = if (afterInteraction) null else when (scene) {
             "agent-incoming" -> "Please check the report."
+            "chief" -> "Message Chief"
             "workspaces" -> "2 need you" // The list plan returns asynchronously from shared Rust.
             "settings" -> "Search Settings"
             "appearance" -> "Appearance"
@@ -396,7 +404,13 @@ class SceneCaptureTest {
             // The Compose test clock only advances when the test synchronizes.
             // In particular a WebView callback can enable the terminal keyboard
             // long after the first frame.
-            if (requiresTerminal || expectedLabel != null || attempt > 0) compose.waitForIdle()
+            compose.waitForIdle()
+            // Wait for the requested root to draw *after* it has composed. A
+            // commit from the outgoing scene can otherwise satisfy the latch.
+            if (attempt == 0) {
+                awaitCommit(scenario)
+                waitForFrame(0L)
+            }
             beforeScreenshot()
             var ready = false
             scenario.onActivity { activity ->

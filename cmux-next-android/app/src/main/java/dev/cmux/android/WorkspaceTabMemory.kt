@@ -13,15 +13,23 @@ import kotlinx.coroutines.withContext
 
 /** The phone's last tab is independent of selection on the Mac. As in
  * WorkspaceMemoryDatabase, changing one workspace writes just its row. */
-internal class WorkspaceTabMemory(context: Context, account: String, team: String) {
+internal class WorkspaceTabMemory(
+    context: Context,
+    account: String,
+    team: String,
+    private val sessionActive: () -> Boolean = { true },
+) {
     private val app = context.applicationContext
     private val owner = key(account)
     private val scope = key(team)
     private val generation = owners.computeIfAbsent(owner) { Any() }
     private val valid = account.isNotBlank() && team.isNotBlank()
+    // Check the lease on the serialized IO queue, after any pending writes.
+    // Signing in again can reuse the same owner without deleting the account.
+    private val current get() = valid && sessionActive() && owners[owner] === generation
 
     suspend fun load(): Map<Pair<String, String>, String> = serialized {
-        if (!valid || owners[owner] !== generation) return@serialized emptyMap()
+        if (!current) return@serialized emptyMap()
         access(app, emptyMap<Pair<String, String>, String>()) { db ->
             // REPLACE assigns a fresh rowid, so the oldest selections leave first.
             db.execSQL(
@@ -43,7 +51,7 @@ internal class WorkspaceTabMemory(context: Context, account: String, team: Strin
     }
 
     suspend fun set(macId: String, workspaceId: String, tabId: String?) = serialized {
-        if (!valid || owners[owner] !== generation || macId.isBlank() || workspaceId.isBlank()) return@serialized
+        if (!current || macId.isBlank() || workspaceId.isBlank()) return@serialized
         access(app, Unit) { db ->
             if (tabId == null) {
                 db.execSQL(
@@ -62,7 +70,7 @@ internal class WorkspaceTabMemory(context: Context, account: String, team: Strin
     /** Mac ids in these section keys are stable across teams. A verified owner
      * is still required, even if two accounts advertise the same Mac id. */
     suspend fun history(): WorkspaceHistoryState = serialized {
-        if (!valid || owners[owner] !== generation) return@serialized WorkspaceHistoryState()
+        if (!current) return@serialized WorkspaceHistoryState()
         access(app, WorkspaceHistoryState()) { db ->
             val folds = mutableSetOf<String>()
             db.rawQuery(
@@ -92,7 +100,7 @@ internal class WorkspaceTabMemory(context: Context, account: String, team: Strin
     }
 
     suspend fun saveHistory(changes: List<WorkspaceHistoryChange>): Boolean = serialized {
-        if (!valid || owners[owner] !== generation) return@serialized false
+        if (!current) return@serialized false
         access(app, false) { db ->
             db.beginTransaction()
             try {

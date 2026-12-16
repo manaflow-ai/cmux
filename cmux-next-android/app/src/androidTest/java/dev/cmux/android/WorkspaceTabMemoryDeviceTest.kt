@@ -75,6 +75,25 @@ class WorkspaceTabMemoryDeviceTest {
         assertEquals("new-owner", fresh.load()["mac" to "w"])
     }
 
+    @Test fun retiredSessionCannotOverwriteTheSameAccountsNextLogin() = isolated { app ->
+        val lease = AccountPreferenceLease(app.getSharedPreferences("test.retired", Context.MODE_PRIVATE), "old")
+        val old = WorkspaceTabMemory(app, "returning", "team") { lease.current }
+        old.set("mac", "w", "before")
+        lease.close()
+        val fresh = WorkspaceTabMemory(app, "returning", "team")
+        assertEquals("before", fresh.load()["mac" to "w"])
+        fresh.set("mac", "w", "fresh")
+        val fold = "group/mac/itm_g_x/nested"
+        assertTrue(fresh.saveHistory(listOf(WorkspaceHistoryChange(mapOf(fold to true)))))
+        old.set("mac", "w", "retired")
+        assertTrue(!old.saveHistory(listOf(WorkspaceHistoryChange(mapOf(fold to false), directory = "mac" to "/late"))))
+        assertTrue(old.load().isEmpty())
+        assertEquals(WorkspaceHistoryState(), old.history())
+        assertEquals("fresh", fresh.load()["mac" to "w"])
+        assertEquals(setOf(fold), fresh.history().folds)
+        assertTrue(fresh.history().folders.isEmpty())
+    }
+
     @Test fun historySurvivesReopenAndOldWritersCannotResurrectDeletedData() = isolated { app ->
         val first = WorkspaceTabMemory(app, "history-a", "team")
         val other = WorkspaceTabMemory(app, "history-b", "team")

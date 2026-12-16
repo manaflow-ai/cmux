@@ -74,6 +74,21 @@ class ChiefWindowTest {
         assertEquals(listOf(waiting), chiefSnapshotRows(previous, emptyList()))
     }
 
+    @Test fun replyPanStartsInsideTheBalloonAreaAndWithinEighteenDegrees() {
+        assertFalse(chiefReplyStarts(false, 27f, 220f, 40f, 0f))
+        assertTrue(chiefReplyStarts(false, 28f, 220f, 40f, 0f))
+        assertTrue(chiefReplyStarts(false, 183f, 96f, 40f, 0f))
+        assertFalse(chiefReplyStarts(false, 184f, 96f, 40f, 0f))
+        assertTrue(chiefReplyStarts(true, -60f, 96f, 40f, 0f))
+        assertFalse(chiefReplyStarts(true, 96f, 96f, 40f, 0f))
+        assertFalse(chiefReplyStarts(true, 50f, 180f, -60f, 0f))
+        assertFalse(chiefReplyStarts(true, 50f, 180f, 0f, 0f))
+        for (sign in listOf(-1f, 1f)) {
+            assertTrue(chiefReplyStarts(false, 32f, 180f, 100f, sign * 32f))
+            assertFalse(chiefReplyStarts(false, 32f, 180f, 100f, sign * 33f))
+        }
+    }
+
     @Test fun replyMotionOnlyCrossesTheCommitThresholdForDeliveredMessages() {
         assertEquals(0f, chiefReplyOffset(-40f, true), .001f)
         assertEquals(22f, chiefReplyOffset(22f, true), .001f)

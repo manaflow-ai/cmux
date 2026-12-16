@@ -5,6 +5,8 @@ import android.content.Intent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -25,7 +27,7 @@ import org.junit.runner.RunWith
 class ChiefComposerDeviceTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    private fun launch(scene: String, verify: () -> Unit) {
+    private fun launch(scene: String, verify: (ActivityScenario<MainActivity>) -> Unit) {
         check(BuildConfig.DEBUG)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
@@ -38,7 +40,7 @@ class ChiefComposerDeviceTest {
             }
             ActivityScenario.launch<MainActivity>(intent).use {
                 compose.waitForIdle()
-                verify()
+                verify(it)
             }
         } finally {
             prefs.edit().putString("tab", oldTab).apply()
@@ -53,15 +55,64 @@ class ChiefComposerDeviceTest {
         }
     }
 
+    private fun assertDocked(scenario: ActivityScenario<MainActivity>) {
+        val ime = WindowInsetsCompat.Type.ime()
+        compose.waitUntil(10_000) {
+            var keyboardTop = 0
+            scenario.onActivity { activity ->
+                val view = activity.window.decorView
+                val insets = ViewCompat.getRootWindowInsets(view)
+                if (insets != null && insets.isVisible(ime) && insets.getInsets(ime).bottom > 0) {
+                    keyboardTop = view.height - insets.getInsets(ime).bottom
+                }
+            }
+            val controls = tag("chief.controls").fetchSemanticsNode().boundsInWindow
+            keyboardTop > 0 && kotlin.math.abs(controls.bottom - keyboardTop) <= 2f
+        }
+        tag("shell.tab.chief").assertIsNotDisplayed()
+        tag("shell.search").assertIsNotDisplayed()
+        tag("chief.composer").assertIsDisplayed()
+    }
+
     /** CH-02, GE-09 chief-composer-keyboard-relayout */
-    @Test fun chiefComposerKeyboardRelayoutKeepsControlsAndTranscript() = launch("chief-keyboard") {
+    @Test fun chiefComposerKeyboardRelayoutKeepsControlsAndTranscript() = launch("chief-keyboard") { scenario ->
         awaitTag("chief.composer")
+        assertDocked(scenario)
+        tag("chief.composer").performTextInput("First line\nSecond line")
+        assertDocked(scenario)
         val field = tag("chief.field").fetchSemanticsNode().boundsInRoot
         val controls = tag("chief.controls").fetchSemanticsNode().boundsInRoot
         val transcript = tag("chief.transcript").fetchSemanticsNode().boundsInRoot
         assertTrue("field is above controls", field.bottom <= controls.bottom + 2f)
         assertTrue("transcript remains above composer", transcript.bottom <= field.top + 2f)
         assertTrue("composer is inside the visible window", field.top >= 0f && controls.bottom > controls.top)
+    }
+
+    @Test fun closingTheKeyboardRestoresTabsOnTheSameChiefDraft() = launch("chief") { scenario ->
+        awaitTag("chief.composer")
+        tag("shell.tab.chief").assertIsDisplayed().assertIsSelected()
+        tag("chief.composer").performClick().performTextInput("Keep my draft")
+        assertDocked(scenario)
+        val ime = WindowInsetsCompat.Type.ime()
+        scenario.onActivity { ViewCompat.getWindowInsetsController(it.window.decorView)?.hide(ime) }
+        compose.waitUntil(10_000) {
+            var hidden = false
+            scenario.onActivity {
+                hidden = ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(ime) == false
+            }
+            hidden && tag("shell.tab.chief").isDisplayed()
+        }
+        tag("shell.tab.chief").assertIsSelected()
+        tag("shell.search").assertIsDisplayed()
+        tag("chief.composer").assertTextContains("Keep my draft")
+        val bar = tag("shell.tab.chief").fetchSemanticsNode().boundsInWindow
+        val controls = tag("chief.controls").fetchSemanticsNode().boundsInWindow
+        assertTrue("composer clears the restored tabs", controls.bottom <= bar.top)
+    }
+
+    @Test fun failedTurnAlsoKeepsTheComposerAboveTheKeyboard() = launch("chief-turn-failed") { scenario ->
+        awaitTag("chief.composer")
+        assertDocked(scenario)
     }
 
     /** CH-02 chief-composer-second-line */

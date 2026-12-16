@@ -85,8 +85,10 @@ class OnboardingDeviceTest {
     }
 
     @Test fun demoWelcomeDoesNotStartOAuth() = launch("welcome") {
-        compose.onNodeWithText("Continue with Google").performClick()
-        compose.onNodeWithText("Sign-in is unavailable in the demo.", substring = true).assertIsDisplayed()
+        for (provider in listOf("Apple", "Google", "GitHub")) {
+            compose.onNodeWithText("Continue with $provider").performClick()
+            compose.onNodeWithText("Sign-in is unavailable in the demo.", substring = true).assertIsDisplayed()
+        }
         compose.onNodeWithText("Continue with email").performClick()
         compose.onNodeWithText("What's your email?").assertIsDisplayed()
     }

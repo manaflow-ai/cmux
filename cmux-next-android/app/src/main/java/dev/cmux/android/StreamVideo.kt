@@ -100,7 +100,6 @@ private class StreamVideoPlayer(
             yield()
         }
         // Finite playback can end with a picture still buffered in the decoder.
-        // A live channel that has gone idle is still open and must not be flushed.
         decoder.finish()
     }
 
@@ -159,6 +158,16 @@ private class StreamVideoCodec(
     private var needsIdr = true
     private var ended = false
     private var eosSent = false
+    private var drainingIdleFrame = false
+    private var hasRendered = false
+    private val drainFirstFrame = Runnable {
+        // Some decoders reorder even low-latency AVC. If the host draws one
+        // picture and then goes idle, no later packet will wake the decoder.
+        if (!ended && !hasRendered && !eosSent && pending.isEmpty()) {
+            drainingIdleFrame = true
+            codec?.let { feed(it) }
+        }
+    }
     private var lastRequest = -1000L
     private var lastTimestamp = 0L
 
@@ -177,6 +186,10 @@ private class StreamVideoCodec(
     }
 
     private fun reset() {
+        worker.removeCallbacks(drainFirstFrame)
+        drainingIdleFrame = false
+        hasRendered = false
+        eosSent = false
         val previous = codec
         codec = null
         runCatching { previous?.release() }
@@ -208,6 +221,10 @@ private class StreamVideoCodec(
             pps = unit.pps ?: pps
         }
         if (!unit.picture) return
+        // EOS ends this codec instance, never the live Rust stream. An IDR
+        // restarts it directly. Otherwise ask the host for a fresh keyframe.
+        if (drainingIdleFrame && eosSent) reset()
+        else drainingIdleFrame = false
         if (pending.size >= 4) lostFrame()
         if ((needsIdr && !unit.idr) || sps == null || pps == null) return requestFrame()
         needsIdr = false
@@ -275,8 +292,12 @@ private class StreamVideoCodec(
                 input.put(bytes)
                 lastTimestamp = maxOf(lastTimestamp + 1, SystemClock.elapsedRealtimeNanos() / 1000)
                 active.queueInputBuffer(index, 0, bytes.size, lastTimestamp, 0)
+                if (!hasRendered && !ended) {
+                    worker.removeCallbacks(drainFirstFrame)
+                    worker.postDelayed(drainFirstFrame, 500L)
+                }
             }
-            if (ended && !eosSent && pending.isEmpty() && inputs.isNotEmpty()) {
+            if ((ended || drainingIdleFrame) && !eosSent && pending.isEmpty() && inputs.isNotEmpty()) {
                 eosSent = true
                 active.queueInputBuffer(inputs.removeFirst(), 0, 0, lastTimestamp + 1, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             }
@@ -308,6 +329,8 @@ private class StreamVideoCodec(
             val show = !config && (!eos || info.size > 0) && w > 0 && h > 0
             active.releaseOutputBuffer(index, show)
             if (show) {
+                hasRendered = true
+                worker.removeCallbacks(drainFirstFrame)
                 val elapsed = SystemClock.elapsedRealtimeNanos() / 1000 - info.presentationTimeUs
                 rendered(source, w, h, elapsed.coerceIn(0, Int.MAX_VALUE.toLong()).toInt())
             }

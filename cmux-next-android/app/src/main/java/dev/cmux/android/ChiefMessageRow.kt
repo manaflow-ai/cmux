@@ -4,7 +4,10 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,7 +50,7 @@ private fun chiefText(body: String) = buildAnnotatedString {
 @Composable
 internal fun ChiefMessageRow(
     row: ChiefBubble, session: ChiefSession, quote: String?, accent: Color, zoom: Float,
-    offset: Float, showRead: Boolean, move: (Float) -> Unit, reply: () -> Unit, options: () -> Unit,
+    offset: Float, showRead: Boolean, reply: () -> Unit, options: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val chiefColors = LocalChiefColors.current
@@ -56,40 +59,44 @@ internal fun ChiefMessageRow(
     val shade = chiefColors.bubble(row.mine, fallbackShade)
     val messageText = chiefColors.text(row.mine, shade, if (row.mine) Color.White else colors.onBackground)
     val dragReply by rememberUpdatedState(reply)
-    val dragTimes by rememberUpdatedState(move)
     var replyOffset by remember(row.id) { mutableFloatStateOf(0f) }
     val view = LocalView.current
     val acceptsReply = !row.retracted && (session.demo || row.seq != null)
-    val swipe = Modifier.pointerInput(row.id, acceptsReply) {
-        var total = 0f
-        detectHorizontalDragGestures(
-            onDragStart = { total = 0f; replyOffset = 0f },
-            onDragCancel = {
-                if (total < 0f) dragTimes(0f)
-                replyOffset = 0f
-            },
-            onDragEnd = {
-                val threshold = 40.dp.toPx()
-                if (acceptsReply && total > threshold) dragReply()
-                if (total < 0f) dragTimes(0f)
-                replyOffset = 0f
-            },
-        ) { _, delta ->
-            val wasReady = total > 40.dp.toPx()
-            val wasRevealing = total < 0f
-            total += delta
-            if (acceptsReply && (total > 40.dp.toPx()) != wasReady) {
-                view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+    val swipe = Modifier.pointerInput(row.id, row.mine, acceptsReply) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var total = 0f
+            // Like ConversationViewController, claim only a rightward reply.
+            // Left drags anywhere, including on a bubble, go to the transcript.
+            val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                val motion = change.position - down.position
+                if (chiefReplyStarts(row.mine, change.position.x / density, size.width / density,
+                        motion.x, motion.y)) {
+                    total = over
+                    change.consume()
+                }
+            } ?: return@awaitEachGesture
+            var ready = false
+            fun updateReply() {
+                val distance = total / density
+                val crossed = acceptsReply && distance > 40f
+                if (ready != crossed) {
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    ready = crossed
+                }
+                replyOffset = chiefReplyOffset(distance, acceptsReply)
             }
-            if (total < 0f) {
-                // Timestamp reveal belongs to the shared transcript offset. A
-                // rightward reply swipe stays local to this row.
+            updateReply()
+            val finished = try {
+                horizontalDrag(start.id) { change ->
+                    total += change.position.x - change.previousPosition.x
+                    updateReply()
+                    change.consume()
+                }
+            } finally {
                 replyOffset = 0f
-                dragTimes((total / density).coerceIn(-76f, 0f))
-            } else {
-                if (wasRevealing) dragTimes(0f)
-                replyOffset = chiefReplyOffset(total / density, acceptsReply)
             }
+            if (finished && ready) dragReply()
         }
     }
     val returning by animateFloatAsState(replyOffset, tween(250, easing = FastOutSlowInEasing), label = "Return reply")

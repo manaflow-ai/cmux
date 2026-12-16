@@ -67,6 +67,17 @@ class AccountPreferencePolicyTest {
         assertEquals("personal", selectedTeamId(teams, null, "removed"))
     }
 
+    @Test fun staleConfirmationCannotRunAgainstADifferentLoginOrReviewAccount() {
+        val marker = AccountPreferencePolicy.marker("alice", false, "one")
+        val account = JSONObject().put("id", "alice").put("sessionId", "one")
+        assertTrue(matchesLiveLogin(account, marker))
+        assertFalse(matchesLiveLogin(account, null))
+        assertFalse(matchesLiveLogin(account, AccountPreferencePolicy.marker("bob", false, "one")))
+        assertFalse(matchesLiveLogin(account, AccountPreferencePolicy.marker("alice", false, "two")))
+        assertFalse(matchesLiveLogin(account.put("demo", true), marker))
+        assertFalse(matchesLiveLogin(JSONObject(), marker))
+    }
+
     @Test fun lateRegistrationCannotBelongToAnotherLogin() {
         fun login(owner: String, request: String) = JSONObject().put("id", owner).put("sessionId", request)
         val active = login("a", "current")

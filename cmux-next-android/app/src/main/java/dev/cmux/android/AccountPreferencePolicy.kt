@@ -80,6 +80,14 @@ internal object AccountPreferencePolicy {
         .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 }
 
+/** A confirmation or asynchronous write only belongs to the live login that opened it. */
+internal fun matchesLiveLogin(account: JSONObject, marker: String?): Boolean {
+    if (marker == null || account.optBoolean("demo")) return false
+    val id = account.text("id") ?: return false
+    val request = account.text("sessionId") ?: return false
+    return AccountPreferencePolicy.marker(id, false, request) == marker
+}
+
 internal fun selectedTeamId(teams: List<String>, selected: String?, remembered: String?): String =
     selected?.takeIf { it in teams } ?: remembered?.takeIf { it in teams } ?: teams.first()
 

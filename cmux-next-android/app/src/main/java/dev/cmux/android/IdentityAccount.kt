@@ -152,9 +152,13 @@ internal suspend fun IdentityService.deletionWarning(): String = identityIO {
 }
 
 /** Only invoked by the explicit final confirmation in Settings. */
-internal suspend fun IdentityService.deleteAccount() = identityIO {
+internal suspend fun IdentityService.deleteAccount(lease: AccountPreferenceLease?) = identityIO {
     val account = session()
+    if (lease == null || !lease.current || !matchesLiveLogin(account, lease.marker)) {
+        throw IdentityError("Sign in again to confirm account deletion.")
+    }
     request(account, IdentityServer.MOBILE, "/v1/me", "DELETE").value("Couldn’t remove your devices.")
+    requireCurrentLogin(account)
     val result = request(account, IdentityServer.ACCOUNT, "/api/account", "DELETE")
         .value("Couldn’t delete your account. Please try again.")
     if (result.optBoolean("deletionPending")) throw IdentityError("Couldn’t confirm deletion. Try again in a moment.")

@@ -96,7 +96,7 @@ val syncTerminal by tasks.registering(Sync::class) {
 tasks.named("preBuild") { dependsOn(verifySharedRustFfi, syncTerminal) }
 
 dependencies {
-    val bom = platform("androidx.compose:compose-bom:2024.12.01")
+    val bom = platform("androidx.compose:compose-bom:2025.06.01")
     implementation(bom)
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")

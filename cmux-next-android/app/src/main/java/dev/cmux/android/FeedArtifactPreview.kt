@@ -520,29 +520,33 @@ private fun SourcePreview(text: String, file: FeedArtifact) {
         var size by rememberSaveable { mutableFloatStateOf(13f) }
         val zoom = rememberTransformableState { change, _, _ -> size = (size * change).coerceIn(10f, 36f) }
         Column(Modifier.fillMaxSize().background(palette.surface)) {
-            SelectionContainer(Modifier.weight(1f)) {
-                LazyColumn(
-                    state = list,
-                    modifier = Modifier.fillMaxSize().transformable(state = zoom, canPan = { false })
-                        .then(if (wrap) Modifier else Modifier.horizontalScroll(horizontal)),
-                    contentPadding = PaddingValues(vertical = 12.dp, horizontal = 10.dp),
-                ) {
-                    items(lines.size) { index ->
-                        val line = lines[index]
-                        val tint = if (index + 1 == highlighted) Color.Yellow.copy(alpha = .15f) else Color.Transparent
-                        Row(Modifier.background(tint)) {
-                            Text(
-                                (index + 1).toString().padStart(lines.size.toString().length),
-                                color = palette.onSurfaceVariant, fontFamily = FontFamily.Monospace,
-                                fontSize = size.sp, lineHeight = (size * 1.5f).sp, modifier = Modifier.padding(end = 16.dp),
-                            )
-                            Text(
-                                remember(line, dark, code) {
-                                    if (code) highlightPreview(line, dark) else AnnotatedString(line)
-                                },
-                                fontFamily = FontFamily.Monospace, fontSize = size.sp, lineHeight = (size * 1.5f).sp,
-                                softWrap = wrap, color = palette.onSurface,
-                            )
+            // SelectionContainer owns an internal layout. Reserve the footer before
+            // measuring the scrollable code so the toggle retains its touch target.
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                SelectionContainer(Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = list,
+                        modifier = Modifier.fillMaxSize().transformable(state = zoom, canPan = { false })
+                            .then(if (wrap) Modifier else Modifier.horizontalScroll(horizontal)),
+                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 10.dp),
+                    ) {
+                        items(lines.size) { index ->
+                            val line = lines[index]
+                            val tint = if (index + 1 == highlighted) Color.Yellow.copy(alpha = .15f) else Color.Transparent
+                            Row(Modifier.background(tint)) {
+                                Text(
+                                    (index + 1).toString().padStart(lines.size.toString().length),
+                                    color = palette.onSurfaceVariant, fontFamily = FontFamily.Monospace,
+                                    fontSize = size.sp, lineHeight = (size * 1.5f).sp, modifier = Modifier.padding(end = 16.dp),
+                                )
+                                Text(
+                                    remember(line, dark, code) {
+                                        if (code) highlightPreview(line, dark) else AnnotatedString(line)
+                                    },
+                                    fontFamily = FontFamily.Monospace, fontSize = size.sp, lineHeight = (size * 1.5f).sp,
+                                    softWrap = wrap, color = palette.onSurface,
+                                )
+                            }
                         }
                     }
                 }

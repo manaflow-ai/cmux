@@ -351,7 +351,9 @@ private fun AppRoot(
                         },
                         tryDemo = { if (BuildConfig.DEBUG) { demo = true; entry = "chief" } },
                     )
-                    else -> key(verifiedOwner, demo) { LiveProvider {
+                    // A replacement login must also retire pending dialogs and drafts
+                    // when it belongs to the same owner. The marker survives recreation.
+                    else -> key(verifiedOwner, demo, (accountPrefs as? AccountPreferenceLease)?.marker) { LiveProvider {
                         ParityShell(entry, linkSequence, exit = { route ->
                             when (route) {
                                 "pair" -> entry = "pair-settings"

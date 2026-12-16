@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -40,9 +41,28 @@ class ChiefGestureDeviceTest {
         }
     }
 
+    @Test fun drawerWinsEvenOverTheLeadingEdgeOfAnIncomingMessage() = launch {
+        // The text bubble starts at 16 dp. swipeRight() starts exactly on
+        // that edge, inside TeamDrawerSwipe's 20-point priority strip.
+        val bubble = ui.onNodeWithTag("chief.message.approval", useUnmergedTree = true)
+        val left = bubble.fetchSemanticsNode().boundsInRoot.left -
+            ui.onNodeWithTag("chief.transcript").fetchSemanticsNode().boundsInRoot.left
+        bubble.assertIsDisplayed().performTouchInput {
+            assertTrue(left in 0f..20.dp.toPx())
+            swipeRight()
+        }
+        ui.onNodeWithText("Build Fleet").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        ui.onNodeWithText("Build Fleet").assertDoesNotExist()
+        bubble.assertIsDisplayed()
+        ui.onNodeWithContentDescription("Cancel reply").assertDoesNotExist()
+    }
+
     @Test fun edgeOpensTeamsAndBubbleGestureReplies() = launch {
+        // Start inside the incoming reply area (28 points into the bubble).
         ui.onNodeWithTag("chief.message.approval", useUnmergedTree = true)
-            .assertIsDisplayed().performTouchInput { swipeRight() }
+            .assertIsDisplayed().performTouchInput { swipeRight(startX = 32.dp.toPx()) }
+        ui.onNodeWithTag("chief.composer", useUnmergedTree = true).assertIsFocused()
         ui.onNodeWithContentDescription("Cancel reply").assertIsDisplayed().performClick()
         ui.onNodeWithText("Build Fleet").assertDoesNotExist()
         ui.onNodeWithTag("chief.transcript").performTouchInput {
@@ -58,10 +78,45 @@ class ChiefGestureDeviceTest {
         field.performTouchInput { swipeRight() }
         ui.onNodeWithText("Build Fleet").assertDoesNotExist()
         field.assertTextContains("Keep my draft")
+        field.assertIsFocused()
         ui.onNodeWithTag("chief.transcript").performTouchInput {
             swipe(Offset(width * .18f, height * .60f), Offset(width * .88f, height * .60f), 240)
         }
         ui.onNodeWithText("Build Fleet").assertIsDisplayed()
+    }
+
+    @Test fun reversingATimestampPullOnABubbleNeverTurnsItIntoAReply() = launch {
+        val bubble = ui.onNodeWithTag("chief.message.approval", useUnmergedTree = true)
+        bubble.performTouchInput {
+            down(center)
+            moveBy(Offset(-88.dp.toPx(), 0f))
+        }
+        try {
+            ui.onNodeWithText("5:55 AM").assertIsDisplayed()
+            bubble.performTouchInput { moveBy(Offset(160.dp.toPx(), 0f)) }
+        } finally {
+            bubble.performTouchInput { up() }
+        }
+        ui.onNodeWithText("5:55 AM").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Cancel reply").assertDoesNotExist()
+        ui.onNodeWithText("Build Fleet").assertDoesNotExist()
+    }
+
+    @Test fun cancelledReplyRestoresTheBubbleWithoutOpeningTeams() = launch {
+        val bubble = ui.onNodeWithTag("chief.message.approval", useUnmergedTree = true)
+        val rest = bubble.fetchSemanticsNode().boundsInRoot
+        bubble.performTouchInput {
+            down(center)
+            moveBy(Offset(82.dp.toPx(), 0f))
+        }
+        try {
+            assertTrue(bubble.fetchSemanticsNode().boundsInRoot.left > rest.left)
+        } finally {
+            bubble.performTouchInput { cancel() }
+        }
+        assertTrue(bubble.fetchSemanticsNode().boundsInRoot == rest)
+        ui.onNodeWithContentDescription("Cancel reply").assertDoesNotExist()
+        ui.onNodeWithText("Build Fleet").assertDoesNotExist()
     }
 
     @Test fun dragJustBelowHeaderScrollsIntoEarlierMessages() = launch("chief-history") {

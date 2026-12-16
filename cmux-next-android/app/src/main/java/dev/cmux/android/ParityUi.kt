@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
@@ -197,8 +198,52 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
     }
 }
 
+/** AppRoot has already removed max(navigation, IME) from the usable window.
+ * Chief's root bar rests just above navigation, so the keyboard covers it
+ * from the bottom up. Only the uncovered height separates the field and IME.
+ * Hardware or floating keyboards leave the bottom inset unchanged. */
+internal fun rootBarSpace(tab: RootTab, height: Int, imeBottom: Int, navigationBottom: Int): Int {
+    if (tab != RootTab.CHIEF) return height
+    val covered = (imeBottom - navigationBottom).coerceAtLeast(0)
+    return (height - covered).coerceAtLeast(0)
+}
+
+@Composable
+private fun RootBarSlot(tab: RootTab, content: @Composable () -> Unit) {
+    if (tab != RootTab.CHIEF) {
+        content()
+        return
+    }
+    val ime = WindowInsets.ime
+    val navigation = WindowInsets.navigationBars
+    // Measure in the same frame as AppRoot's imePadding. Keep the bar mounted
+    // across a press, but leave it unplaced when entirely behind the keyboard.
+    Layout(content = content) { children, constraints ->
+        val bar = children.single().measure(constraints)
+        val visible = rootBarSpace(tab, bar.height, ime.getBottom(this), navigation.getBottom(this))
+        layout(bar.width, visible) {
+            if (visible > 0) bar.placeRelative(0, 0)
+        }
+    }
+}
+
 @Composable
 private fun RootBar(
+    tab: RootTab,
+    feed: Boolean,
+    needsYou: Int,
+    feedCount: Int,
+    pressed: (Boolean) -> Unit,
+    choose: (RootTab) -> Unit,
+    search: () -> Unit,
+) {
+    RootBarSlot(tab) {
+        RootBarContent(tab, feed, needsYou, feedCount, pressed, choose, search)
+    }
+}
+
+@Composable
+private fun RootBarContent(
     tab: RootTab,
     feed: Boolean,
     needsYou: Int,

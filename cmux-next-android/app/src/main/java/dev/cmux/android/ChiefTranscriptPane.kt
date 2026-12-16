@@ -106,28 +106,35 @@ private fun ChiefThreadList(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (embedded) 10.dp else 106.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
         modifier = Modifier.fillMaxSize().testTag("chief.transcript").pointerInput(embedded, session.primary) {
-            if (embedded) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 var delta = 0f
-                var timestamps = false
                 val horizontal = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
-                    // Leave right drags in the root's empty space to
-                    // TeamContainer so the drawer follows the finger.
-                    // A bubble consumes its own swipe first.
-                    if (over < 0f || !session.primary && down.position.x <= 24.dp.toPx()) {
-                        timestamps = over < 0f
+                    // Bubbles get the first chance at a reply. A rightward
+                    // drag in empty space belongs to Teams at the root.
+                    val left = change.position.x < down.position.x
+                    if (left || !embedded && !session.primary && down.position.x <= 24.dp.toPx()) {
                         delta = over
                         change.consume()
                     }
                 } ?: return@awaitEachGesture
-                val finished = horizontalDrag(horizontal.id) { change ->
-                    delta += change.position.x - change.previousPosition.x
+                val timestamps = horizontal.position.x < down.position.x
+                fun revealTimes() {
                     if (timestamps) ui.movement = (delta / density).coerceIn(-76f, 0f)
-                    change.consume()
                 }
-                if (timestamps) ui.movement = 0f
-                else if (finished && delta >= 72.dp.toPx()) showMenu()
+                // Slop may be crossed by the only move before a hold or a lift.
+                // Reveal on that event, then keep the original direction's owner.
+                revealTimes()
+                val finished = try {
+                    horizontalDrag(horizontal.id) { change ->
+                        delta += change.position.x - change.previousPosition.x
+                        revealTimes()
+                        change.consume()
+                    }
+                } finally {
+                    if (timestamps) ui.movement = 0f
+                }
+                if (!timestamps && finished && delta >= 72.dp.toPx()) showMenu()
             }
         },
     ) {
@@ -149,7 +156,7 @@ private fun ChiefThreadList(
                 ChiefMessageRow(
                     row, session, quote, ui.accent, ui.zoom, offset,
                     showRead = row.mine && row == newest && (row.seq ?: Long.MAX_VALUE) <= session.peerRead,
-                    move = { ui.movement = it }, reply = { ui.answer(row) }, options = { ui.actions = row },
+                    reply = { ui.answer(row) }, options = { ui.actions = row },
                 )
             }
         }

@@ -88,10 +88,17 @@ class AgentReadingDeviceTest {
     }
 
     @Test fun questionChoiceThenMultipleSelectionsRenderAnOrderedSummary() = chat("agent") {
-        compose.onNodeWithText("WebRTC").performScrollTo().performClick()
-        compose.onNodeWithText("Debug menu only").performScrollTo().performClick()
-        compose.onNodeWithText("Settings → Connection").performScrollTo().performClick()
-        compose.onNodeWithText("Submit").performScrollTo().performClick()
+        // WebRTC also occurs in the Markdown comparison table above the question.
+        fun choose(label: String) {
+            val choice = hasText(label) and hasClickAction() and
+                hasAnyAncestor(hasTestTag("agent.row.question"))
+            compose.waitUntil(10_000) { compose.onAllNodes(choice).fetchSemanticsNodes().size == 1 }
+            compose.onNode(choice).performScrollTo().assertIsDisplayed().performClick()
+        }
+        choose("WebRTC")
+        choose("Debug menu only")
+        choose("Settings → Connection")
+        choose("Submit")
         compose.waitUntil(15_000) {
             compose.onAllNodesWithText("Settings → Connection, Debug menu only", substring = true)
                 .fetchSemanticsNodes().isNotEmpty()

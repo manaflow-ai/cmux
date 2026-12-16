@@ -1,6 +1,7 @@
 package dev.cmux.android
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.*
@@ -98,7 +100,12 @@ private fun ChiefAttachmentMenu(ui: ChiefThreadState, embedded: Boolean, open: (
 private fun RowScope.ChiefMessageField(ui: ChiefThreadState, title: String, submit: () -> Unit) {
     val session = ui.session
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.weight(1f).testTag("chief.field").heightIn(min = 42.dp).clip(RoundedCornerShape(22.dp))
+    Row(Modifier.weight(1f).testTag("chief.field").heightIn(min = 42.dp)
+        // Give BasicTextField first refusal on selection and cursor drags. If it
+        // leaves a horizontal drag unhandled, stop it here before TeamContainer.
+        // Taps and vertical scrolling still belong to the editor.
+        .pointerInput(Unit) { detectHorizontalDragGestures { _, _ -> } }
+        .clip(RoundedCornerShape(22.dp))
         .background(chiefCapsule).border(.5.dp, colors.onBackground.copy(alpha = .14f), RoundedCornerShape(22.dp))
         .padding(start = 16.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicTextField(

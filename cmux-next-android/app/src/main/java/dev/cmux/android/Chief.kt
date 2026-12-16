@@ -2,10 +2,7 @@ package dev.cmux.android
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -82,15 +79,7 @@ private fun ChiefDestinations(
     }
     var draft by remember { mutableStateOf("") }
     val immersive = LocalImmersive.current
-    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    // An already-open keyboard covers the tab bar during a failed turn.
-    // Keep that layout through a retry until the user dismisses the keyboard.
-    val failure = LocalChiefInbox.current?.session?.rows?.lastOrNull()?.failedTurn != null
-    var failureWithKeyboard by remember(keyboardOpen, scene) { mutableStateOf(false) }
-    LaunchedEffect(keyboardOpen, scene, failure) {
-        if (keyboardOpen && (failure || demo && scene == "chief-turn-failed")) failureWithKeyboard = true
-    }
-    val nested = failureWithKeyboard || conversation != null || scene.startsWith("chief-call") || scene.startsWith("chief-computer") ||
+    val nested = conversation != null || scene.startsWith("chief-call") || scene.startsWith("chief-computer") ||
         scene.startsWith("chief-compose") || scene.startsWith("chief-cloud")
     DisposableEffect(immersive, nested) {
         immersive(nested)

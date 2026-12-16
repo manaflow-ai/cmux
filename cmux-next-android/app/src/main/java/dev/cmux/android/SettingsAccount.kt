@@ -121,7 +121,7 @@ private fun AccountProfile(open: (String) -> Unit) {
     val identity = LocalIdentity.current
     val demo = LocalDemo.current
     val context = LocalContext.current
-    val clearSession = LocalOnSignOut.current
+    val lease = LocalLaunchPrefs.current as? AccountPreferenceLease
     val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
@@ -213,8 +213,9 @@ private fun AccountProfile(open: (String) -> Unit) {
                     busy = true
                     scope.launch {
                         try {
-                            identity.deleteAccount()
-                            clearSession()
+                            // IdentityService publishes expiry only for the deleted account.
+                            // Never clear a different login from this screen's late callback.
+                            identity.deleteAccount(lease)
                         } catch (e: IdentityError) {
                             actionError = e.message
                         } finally {

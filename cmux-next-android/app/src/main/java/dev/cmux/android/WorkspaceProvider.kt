@@ -121,17 +121,17 @@ internal fun WorkspaceProvider(content: @Composable () -> Unit) {
                 val session = identity.cachedSession() ?: return@LaunchedEffect
                 val account = session.text("id") ?: return@LaunchedEffect
                 val sessionId = session.text("sessionId") ?: return@LaunchedEffect
-                if (!lease.current || lease.marker != AccountPreferencePolicy.marker(account, false, sessionId)) {
+                if (!lease.current || !matchesLiveLogin(session, lease.marker)) {
                     return@LaunchedEffect
                 }
-                val memory = WorkspaceTabMemory(identity.app, account, team)
+                val memory = WorkspaceTabMemory(identity.app, account, team) { lease.current }
                 // A burst of paging needs only the latest choice in each workspace.
                 // The queue lives on the UI dispatcher, while the store does IO.
                 val changes = linkedMapOf<Pair<String, String>, String?>()
                 val signal = Channel<Unit>(Channel.CONFLATED)
                 val history = mutableListOf<WorkspaceHistoryChange>()
                 suspend fun flushHistory() {
-                    if (history.isEmpty()) return
+                    if (history.isEmpty() || !lease.current) return
                     val batch = history.toList()
                     history.clear()
                     withContext(NonCancellable) { memory.saveHistory(batch) }
@@ -145,9 +145,13 @@ internal fun WorkspaceProvider(content: @Composable () -> Unit) {
                             signal.trySend(Unit)
                         }
                     }
-                    source.restoreTabs(memory.load()) { key, value ->
-                        changes[key] = value
-                        signal.trySend(Unit)
+                    val tabs = memory.load()
+                    if (!lease.current) return@LaunchedEffect
+                    source.restoreTabs(tabs) { key, value ->
+                        if (lease.current) {
+                            changes[key] = value
+                            signal.trySend(Unit)
+                        }
                     }
                     for (event in signal) {
                         if (!lease.current || identity.cachedSession()?.text("sessionId") != sessionId) break
@@ -159,9 +163,10 @@ internal fun WorkspaceProvider(content: @Composable () -> Unit) {
                         }
                     }
                 } finally {
-                    // Preserve the last tap on navigation. The database generation
-                    // rejects this batch if the account has already been deleted.
-                    flushHistory()
+                    // Preserve the last tap on navigation only for this login.
+                    if (history.isNotEmpty() && lease.current) withContext(NonCancellable) {
+                        if (identity.cachedSession()?.text("sessionId") == sessionId) flushHistory()
+                    }
                 }
             } catch (_: IdentityError) {
                 // Selection stays in memory if this device cannot read its account vault.

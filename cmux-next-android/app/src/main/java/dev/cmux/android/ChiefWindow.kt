@@ -65,6 +65,16 @@ internal fun chiefSnapshotRows(previous: List<ChiefBubble>, incoming: List<Chief
     return previous.filter { it.seq == null || keepOld && it.seq < first }
 }
 
+/** ConversationReplyMotion.swipeArea at pan recognition, in bubble-local dp.
+ * An incoming reply starts 28 points into the balloon. A narrow outgoing
+ * balloon's area grows to the left. Only rightward motion within 18° counts. */
+internal fun chiefReplyStarts(mine: Boolean, x: Float, width: Float, dx: Float, dy: Float): Boolean {
+    if (dx <= 0f || kotlin.math.abs(dy) > dx * kotlin.math.tan(Math.toRadians(18.0))) return false
+    val span = max(156f, width)
+    val left = if (mine) width - span else 28f
+    return x >= left && x < left + span
+}
+
 /** ConversationReplyMotion's straight pull, post-threshold resistance, and
  * short pull for rows that don't accept replies. Values are in dp. */
 internal fun chiefReplyOffset(distance: Float, eligible: Boolean): Float {

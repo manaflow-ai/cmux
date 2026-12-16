@@ -10,8 +10,8 @@ import androidx.core.view.allViews
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -43,9 +43,10 @@ class StreamVideoDeviceTest {
         ActivityScenario.launch<MainActivity>(intent).use { scenario ->
             val output = ArrayBlockingQueue<Pair<Int, Int>>(1)
             val timing = ArrayBlockingQueue<Int>(1)
-            val frames = if (keepOpen) flow {
-                emit(accessUnit)
-                awaitCancellation()
+            val live = Channel<ByteArray>(1)
+            val frames = if (keepOpen) {
+                check(live.trySend(accessUnit).isSuccess)
+                live.receiveAsFlow()
             } else flowOf(accessUnit)
             val dropped = AtomicBoolean()
             scenario.onActivity { activity ->
@@ -74,6 +75,14 @@ class StreamVideoDeviceTest {
             assertNotEquals("Decoder reported an error", -1 to -1, result)
             assertEquals(160 to 96, result)
             assertTrue((timing.poll(5, TimeUnit.SECONDS) ?: -1) >= 0)
+            if (keepOpen) {
+                // A drain must not close the incoming stream or leave its codec unusable.
+                check(live.trySend(accessUnit).isSuccess)
+                assertEquals(160 to 96, output.poll(15, TimeUnit.SECONDS))
+                assertTrue((timing.poll(5, TimeUnit.SECONDS) ?: -1) >= 0)
+                assertTrue("A fresh keyframe was dropped", !dropped.get())
+            }
+            live.close()
         }
     }
 }

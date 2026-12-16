@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.*
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -76,8 +77,11 @@ class ChiefMediaDeviceTest {
                             MaterialTheme(colorScheme = if (theme == "dark") darkColorScheme() else lightColorScheme()) {
                                 Surface {
                                     Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
-                                        ChiefMessageRow(ChiefBubble("media", "Recorded it on the Mac.", attachment = attachment),
-                                            session, null, MaterialTheme.colorScheme.primary, 1f, 0f, false, {}, {}, {})
+                                        // The real loading spinner reads the host's per-role preferences.
+                                        CompositionLocalProvider(LocalPrefs provides prefs, LocalDemo provides true) {
+                                            ChiefMessageRow(ChiefBubble("media", "Recorded it on the Mac.", attachment = attachment),
+                                                session, null, MaterialTheme.colorScheme.primary, 1f, 0f, false, {}, {})
+                                        }
                                     }
                                 }
                             }
@@ -140,7 +144,10 @@ class ChiefMediaDeviceTest {
 
     @Test fun replyWorksWithoutLoadedParent() = bothThemes {
         val orphan = "Still can’t answer that."
-        compose.onNodeWithText(orphan).performTouchInput { swipeRight() }
+        // The merged node begins in the leading Teams strip. Swipe from the
+        // incoming balloon's reply area, as in ChiefGestureDeviceTest.
+        compose.onNodeWithText(orphan).performTouchInput { swipeRight(startX = 32.dp.toPx()) }
+        compose.onNodeWithText("Build Fleet").assertDoesNotExist()
         await(hasContentDescription("Cancel reply"))
         compose.onAllNodesWithText(orphan).assertCountEquals(2)
         compose.onNodeWithContentDescription("Cancel reply").performClick().assertDoesNotExist()
