@@ -492,6 +492,9 @@ impl JournalStore {
     ) -> Result<Self> {
         remove_checkpoint_temporaries(home);
         let local = LocalStore::new(home.join("sessions"), config.segment_bytes)?;
+        if let Some(min_bytes) = config.blob_offload_min_bytes {
+            local.set_blob_offload_min_bytes(min_bytes);
+        }
         let from = read_checkpoint(home)?;
         let marker = frozen_marker(home);
         let (journal, report, mut replay) =
@@ -745,17 +748,16 @@ impl Store for JournalStore {
     /// stripe lock, not a store-wide one: the journal's room is reserved first (so the record
     /// is taken once its line is written), and `order` is taken only for the bookkeeping after.
     fn append(&self, id: &str, record: &EventRecord) -> Result<()> {
-        let mut line = serde_json::to_string(record)?;
-        line.push('\n');
-        super::note_write_budget(record, line.len());
         let kind = record_class(record);
         let class = if kind == RecordClass::Acked { Class::Ack } else { Class::Stream };
-        let payload = encode_log(id, line.as_bytes());
         let inner = &self.inner;
         let _chat = inner.chat(id).lock_or_recover();
         let _appending = inner.appending.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         // A full disk: refused before anything is written ([`space`]).
         inner.space.refuse()?;
+        let line = inner.local.encode_record_line(id, record)?;
+        super::note_write_budget(record, line.len());
+        let payload = encode_log(id, line.as_bytes());
         // The record's room in the journal's queue, held until its append: refused here, before
         // the log write, never after it unless the writer stops in between.
         let room = inner.journal.reserve(payload.len()).map_err(JournalStore::journal_error)?;
@@ -825,6 +827,23 @@ impl Store for JournalStore {
     // (`Hub::scan_events`).
     fn events(&self, id: &str, after: u64, limit: usize) -> Result<Vec<EventRecord>> {
         self.inner.fenced(id, || Store::events(&self.inner.local, id, after, limit))
+    }
+    fn scan_preview(
+        &self,
+        id: &str,
+        after: u64,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.inner.fenced(id, || Store::scan_preview(&self.inner.local, id, after, visit))
+    }
+    fn events_preview(&self, id: &str, after: u64, limit: usize) -> Result<Vec<EventRecord>> {
+        self.inner.fenced(id, || Store::events_preview(&self.inner.local, id, after, limit))
+    }
+    fn read_blob(&self, id: &str, blake3_hex: &str) -> Result<String> {
+        self.inner.fenced(id, || Store::read_blob(&self.inner.local, id, blake3_hex))
+    }
+    fn hydrate_record(&self, id: &str, record: &mut EventRecord) -> Result<usize> {
+        self.inner.fenced(id, || Store::hydrate_record(&self.inner.local, id, record))
     }
     fn read_log(
         &self,

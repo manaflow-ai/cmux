@@ -505,6 +505,81 @@ impl Store for ForkView {
         }
         self.inner.scan(id, after.max(r.through_seq), visit)
     }
+    fn events_preview(&self, id: &str, after: u64, limit: usize) -> Result<Vec<EventRecord>> {
+        let _held = self.shared();
+        let Some(r) = self.reference(id)? else {
+            return self.inner.events_preview(id, after, limit);
+        };
+        let mut out = Vec::new();
+        if after < r.through_seq && limit > 0 {
+            self.scan_preview(&r.session, after, &mut |rec| {
+                if rec.seq > r.through_seq {
+                    return false;
+                }
+                if is_history(&rec.kind) {
+                    out.push(rec);
+                }
+                out.len() < limit
+            })?;
+        }
+        if out.len() < limit {
+            out.extend(self.inner.events_preview(
+                id,
+                after.max(r.through_seq),
+                limit - out.len(),
+            )?);
+        }
+        Ok(out)
+    }
+    fn scan_preview(
+        &self,
+        id: &str,
+        after: u64,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        let _held = self.shared();
+        let Some(r) = self.reference(id)? else {
+            return self.inner.scan_preview(id, after, visit);
+        };
+        let mut going = true;
+        if after < r.through_seq {
+            self.scan_preview(&r.session, after, &mut |rec| {
+                if rec.seq > r.through_seq {
+                    return false;
+                }
+                if is_history(&rec.kind) {
+                    going = visit(rec);
+                }
+                going
+            })?;
+        }
+        if !going {
+            return Ok(());
+        }
+        self.inner.scan_preview(id, after.max(r.through_seq), visit)
+    }
+    fn read_blob(&self, id: &str, blake3_hex: &str) -> Result<String> {
+        let _held = self.shared();
+        match self.inner.read_blob(id, blake3_hex) {
+            Ok(text) => Ok(text),
+            Err(err) => {
+                if let Some(r) = self.reference(id)? {
+                    self.read_blob(&r.session, blake3_hex)
+                } else {
+                    Err(err)
+                }
+            }
+        }
+    }
+    fn hydrate_record(&self, id: &str, record: &mut EventRecord) -> Result<usize> {
+        let _held = self.shared();
+        if let Some(r) = self.reference(id)?
+            && record.seq <= r.through_seq
+        {
+            return self.hydrate_record(&r.session, record);
+        }
+        self.inner.hydrate_record(id, record)
+    }
     fn scan_raw(&self, id: &str, after: u64, visit: &mut dyn FnMut(&[u8]) -> bool) -> Result<()> {
         // A fork's own log is read as its lines; one read from its source is read as `scan`
         // reads it, each record serialized.

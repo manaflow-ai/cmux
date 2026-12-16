@@ -656,12 +656,25 @@ impl Scan<'_> {
         {
             return Ok(true);
         }
-        let rec = match parse_record(line) {
-            Ok(rec) => rec,
-            Err(e) if self.strict => {
-                anyhow::bail!("{}: a record could not be read: {e}", path.display())
-            }
-            Err(_) => return Ok(true),
+        let session_dir = path.parent().and_then(Path::parent);
+        let rec = match session_dir {
+            Some(dir) => match blob_offload::parse_record_hydrated(dir, line, None) {
+                blob_offload::ParsedLine::Ok(rec) => rec,
+                blob_offload::ParsedLine::MalformedJson(e) if self.strict => {
+                    anyhow::bail!("{}: a record could not be read: {e}", path.display())
+                }
+                blob_offload::ParsedLine::MalformedJson(_) => return Ok(true),
+                blob_offload::ParsedLine::HydrateErr(e) => {
+                    anyhow::bail!("{}: failed to hydrate offloaded blob: {e:#}", path.display())
+                }
+            },
+            None => match parse_record(line) {
+                Ok(rec) => rec,
+                Err(e) if self.strict => {
+                    anyhow::bail!("{}: a record could not be read: {e}", path.display())
+                }
+                Err(_) => return Ok(true),
+            },
         };
         Ok(!(call || self.kinds.contains(&rec.kind.as_str())) || visit(rec))
     }
@@ -686,6 +699,9 @@ impl LocalStore {
         mode: ReadBackMode,
     ) -> Result<()> {
         let done = std::cell::Cell::new(false);
+        let session_dir = self.dir(id);
+        let hydrate_err = std::cell::RefCell::new(None::<anyhow::Error>);
+        let blob_cache = std::cell::RefCell::new(blob_offload::BlobReadCache::default());
         // The kinds of a segment read whole, noted for the next read back (`store/segment_kinds.rs`).
         let noting = std::cell::RefCell::new(None::<super::segment_kinds::Noting>);
         // One line, newest first: false once the read is over (`visit` stopped, or `after`).
@@ -706,7 +722,19 @@ impl LocalStore {
             {
                 return true;
             }
-            let Ok(rec) = parse_record(line) else { return true };
+            let rec = match blob_offload::parse_record_hydrated(
+                &session_dir,
+                line,
+                Some(&mut blob_cache.borrow_mut()),
+            ) {
+                blob_offload::ParsedLine::Ok(rec) => rec,
+                blob_offload::ParsedLine::MalformedJson(_) => return true,
+                blob_offload::ParsedLine::HydrateErr(e) => {
+                    *hydrate_err.borrow_mut() = Some(e);
+                    done.set(true);
+                    return false;
+                }
+            };
             if rec.seq >= before {
                 return true;
             }
@@ -794,8 +822,14 @@ impl LocalStore {
                 }
             }
             if done.get() {
+                if let Some(err) = hydrate_err.borrow_mut().take() {
+                    return Err(err);
+                }
                 return Ok(());
             }
+        }
+        if let Some(err) = hydrate_err.borrow_mut().take() {
+            return Err(err);
         }
         Ok(())
     }

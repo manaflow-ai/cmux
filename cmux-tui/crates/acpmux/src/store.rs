@@ -16,6 +16,11 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+pub(crate) mod blob_offload;
+pub use blob_offload::{
+    BlobRef, DEFAULT_MIN_BYTES as BLOB_OFFLOAD_DEFAULT_MIN_BYTES, has_blob_refs, list_blob_hashes,
+    parse_blob_ref,
+};
 mod compact;
 pub use compact::{CompactMode, Compaction, Staged};
 mod deferred;
@@ -252,6 +257,34 @@ pub trait Store: Send + Sync {
     }
     /// Events with `seq > after`, at most `limit`.
     fn events(&self, id: &str, after: u64, limit: usize) -> Result<Vec<EventRecord>>;
+    /// Lazy preview scan: visits records with `seq > after` without decompressing offloaded
+    /// `$acpmuxBlob` payloads (keeps bounded inline head/tail previews and BLAKE3 references).
+    fn scan_preview(
+        &self,
+        id: &str,
+        after: u64,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.scan(id, after, visit)
+    }
+    /// Lazy preview read of up to `limit` records with `seq > after` (no blob decompression).
+    fn events_preview(&self, id: &str, after: u64, limit: usize) -> Result<Vec<EventRecord>> {
+        let mut out = Vec::new();
+        self.scan_preview(id, after, &mut |rec| {
+            out.push(rec);
+            out.len() < limit
+        })?;
+        Ok(out)
+    }
+    /// Lossless on-demand read of a single offloaded blob by its 64-char hex BLAKE3 digest.
+    fn read_blob(&self, id: &str, blake3_hex: &str) -> Result<String> {
+        anyhow::bail!("blob {blake3_hex} not available in this store for session {id}")
+    }
+    /// Lossless on-demand hydration of all `$acpmuxBlob` references inside `record.msg`.
+    /// Returns the number of blob references hydrated.
+    fn hydrate_record(&self, _id: &str, _record: &mut EventRecord) -> Result<usize> {
+        Ok(0)
+    }
     /// Visit records with `seq > after` in order until `visit` returns false.
     fn scan(&self, id: &str, after: u64, visit: &mut dyn FnMut(EventRecord) -> bool) -> Result<()> {
         for rec in self.events(id, after, usize::MAX)? {
@@ -1020,6 +1053,8 @@ pub struct LocalStore {
     /// The kinds of the segments a read back walked whole (`store/segment_kinds.rs`).
     segment_kinds: segment_kinds::SegmentKinds,
     segment_table: segment_table::SegmentTable,
+    /// Minimum string byte length to offload to `<session>/blobs/` (`0` disables).
+    blob_offload_min_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     pub(crate) meta_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
@@ -1075,9 +1110,44 @@ impl LocalStore {
             segment_starts: Default::default(),
             segment_kinds: Default::default(),
             segment_table: Default::default(),
+            blob_offload_min_bytes: std::sync::atomic::AtomicUsize::new(
+                blob_offload::default_min_bytes(),
+            ),
             #[cfg(test)]
             meta_saves: Default::default(),
         })
+    }
+
+    /// Overrides the minimum string length (bytes) offloaded to `<session>/blobs/` (`0` disables).
+    pub fn with_blob_offload_min_bytes(self, min_bytes: usize) -> Self {
+        self.set_blob_offload_min_bytes(min_bytes);
+        self
+    }
+
+    /// Updates the minimum string length (bytes) offloaded to `<session>/blobs/` (`0` disables).
+    pub fn set_blob_offload_min_bytes(&self, min_bytes: usize) {
+        self.blob_offload_min_bytes.store(min_bytes, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Current minimum string length (bytes) offloaded to `<session>/blobs/` (`0` disables).
+    pub fn blob_offload_min_bytes(&self) -> usize {
+        self.blob_offload_min_bytes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Serializes `record` as a newline-terminated JSON line, offloading any string `>= threshold`
+    /// into `<session>/blobs/<hh>/<blake3>.zst` first. Refuses when the store is sealed.
+    pub(super) fn encode_record_line(&self, id: &str, record: &EventRecord) -> Result<String> {
+        let _open = self.writable()?;
+        let min_bytes = self.blob_offload_min_bytes();
+        let mut line = blob_offload::offload_record_to_line(&self.dir(id), record, min_bytes)?;
+        line.push('\n');
+        Ok(line)
+    }
+
+    /// Whether chat `id` has an on-disk `blobs/` directory.
+    pub(super) fn session_has_blobs(&self, id: &str) -> bool {
+        crate::home_fs::try_exists_nofollow(self.dir(id).join(blob_offload::BLOBS_DIR))
+            .unwrap_or(false)
     }
 
     /// Held through a write; refused once the store is sealed (`Store::seal`).
@@ -1395,8 +1465,7 @@ impl Store for LocalStore {
     }
 
     fn append(&self, id: &str, record: &EventRecord) -> Result<()> {
-        let mut line = serde_json::to_string(record)?;
-        line.push('\n');
+        let line = self.encode_record_line(id, record)?;
         note_write_budget(record, line.len());
         self.append_line(id, line.as_bytes())
     }
@@ -1475,7 +1544,34 @@ impl Store for LocalStore {
     }
 
     fn scan_raw(&self, id: &str, after: u64, visit: &mut dyn FnMut(&[u8]) -> bool) -> Result<()> {
-        self.log_lines(id, after, false, &mut |line, _| Ok(visit(line)))
+        let session_dir = self.dir(id);
+        let mut cache = blob_offload::BlobReadCache::default();
+        self.log_lines(id, after, false, &mut |line, _| {
+            if let Some(hydrated) =
+                blob_offload::hydrate_line_bytes(&session_dir, line, Some(&mut cache))?
+            {
+                Ok(visit(&hydrated))
+            } else {
+                Ok(visit(line))
+            }
+        })
+    }
+
+    fn scan_preview(
+        &self,
+        id: &str,
+        after: u64,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.scan_preview_lines(id, after, visit)
+    }
+
+    fn read_blob(&self, id: &str, blake3_hex: &str) -> Result<String> {
+        blob_offload::read_blob_str(&self.dir(id), blake3_hex, None)
+    }
+
+    fn hydrate_record(&self, id: &str, record: &mut EventRecord) -> Result<usize> {
+        blob_offload::hydrate_record_with_cache(&self.dir(id), record, None)
     }
 
     fn scan_strict(
@@ -1548,14 +1644,18 @@ impl Store for LocalStore {
                 {
                     true
                 } else {
-                    match RecordHead::read(&line) {
+                    let session_dir = self.dir(id);
+                    match RecordHead::read_in(&line, Some(&session_dir)) {
                         Some(head) => visit(&head, Some(at)),
-                        None => match parse_record(&line) {
-                            Ok(rec) if rec.seq >= from => {
-                                visit(&RecordHead::parsed(&rec), Some(at))
+                        None => {
+                            match blob_offload::parse_record_hydrated(&session_dir, &line, None) {
+                                blob_offload::ParsedLine::Ok(rec) if rec.seq >= from => {
+                                    visit(&RecordHead::parsed(&rec), Some(at))
+                                }
+                                blob_offload::ParsedLine::HydrateErr(e) => return Err(e),
+                                _ => true,
                             }
-                            _ => true,
-                        },
+                        }
                     }
                 };
                 line.clear();
@@ -1622,12 +1722,14 @@ impl Store for LocalStore {
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
-                let more = match RecordHead::read(&line) {
+                let session_dir = self.dir(id);
+                let more = match RecordHead::read_in(&line, Some(&session_dir)) {
                     Some(head) => visit(&head),
-                    None => {
-                        let Ok(rec) = parse_record(&line) else { continue };
-                        visit(&RecordHead::parsed(&rec))
-                    }
+                    None => match blob_offload::parse_record_hydrated(&session_dir, &line, None) {
+                        blob_offload::ParsedLine::Ok(rec) => visit(&RecordHead::parsed(&rec)),
+                        blob_offload::ParsedLine::MalformedJson(_) => continue,
+                        blob_offload::ParsedLine::HydrateErr(e) => return Err(e),
+                    },
                 };
                 if !more {
                     return Ok(());
