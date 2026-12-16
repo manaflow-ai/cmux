@@ -462,6 +462,11 @@ path = "tests/test_nightly_publication_marker.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_publication_recovery.py"
+lane = "manual"
+reason = "Opt-in offline fault injection for NIGHTLY publication and notarization. Run python3 tests/test_nightly_publication_recovery.py"
+
+[[test]]
 path = "tests/test_nightly_publish_gates.py"
 lane = "linux-guard"
 
