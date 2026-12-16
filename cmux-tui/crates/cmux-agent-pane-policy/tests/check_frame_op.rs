@@ -160,6 +160,50 @@ fn the_scope_decides_attach_and_a_foreign_source() {
 }
 
 #[test]
+fn a_hosted_start_keeps_its_mode_and_gets_the_same_checks_as_session_new() {
+    for (harness, mode) in [("cmux", "free"), ("cmux-models", "free_zdr"), ("cloud-v2", "zdr")] {
+        let mut msg = json!({"jsonrpc":"2.0","id":8,"method":"chat.inference.new","params":{
+            "cwd":"/tmp","mcpServers":[], "_meta":{"acpmux":{"harness":harness,
+            "model":"particle-ai/particle-1","inferenceMode":mode}}}});
+        for remote in [false, true] {
+            let state = json!({"remote_wire":remote});
+            let got = check(&msg.to_string(), state.clone());
+            let mut ordinary = msg.clone();
+            ordinary["method"] = json!("session/new");
+            let route = ordinary["params"]["_meta"]["acpmux"].as_object_mut().unwrap();
+            route.remove("inferenceMode");
+            let plain = check(&ordinary.to_string(), state);
+            assert_eq!(got["frame"]["method"], "session/new", "{got}");
+            assert_eq!(got["frame"]["params"], msg["params"]);
+            assert_eq!(got["facts"], plain["facts"]);
+            assert_eq!(got["facts"]["needs_path_check"], true);
+        }
+        // A stale page using the plain start cannot silently drop the mode.
+        msg["method"] = json!("session/new");
+        assert!(check(&msg.to_string(), json!({})).get("refuse").is_some());
+    }
+}
+
+#[test]
+fn a_hosted_start_requires_a_valid_route_and_cannot_bypass_the_start_rules() {
+    for meta in [
+        json!({}),
+        json!({"harness":"cmux"}),
+        json!({"harness":"cmux","inferenceMode":"auto"}),
+        json!({"harness":"claude","inferenceMode":"free"}),
+        json!({"harness":"cmux","inferenceMode":"free","peer":"other"}),
+        json!({"harness":"cloud-v2","inferenceMode":"free","cloudRegistryId":"other"}),
+        json!({"harness":"cloud-v2","inferenceMode":"free","adopt":{"harness":"claude"}}),
+        json!({"harness":"cmux","inferenceMode":"zdr","model":"--help"}),
+    ] {
+        let msg = json!({"jsonrpc":"2.0","id":8,"method":"chat.inference.new",
+            "params":{"_meta":{"acpmux":meta}}});
+        let got = check(&msg.to_string(), json!({}));
+        assert!(got.get("refuse").is_some(), "{got}");
+    }
+}
+
+#[test]
 fn a_session_new_starts_here_only_off_a_remote_wire() {
     let text = r#"{"jsonrpc":"2.0","id":8,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}"#;
     let local = check(text, json!({}));

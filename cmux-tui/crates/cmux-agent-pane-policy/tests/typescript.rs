@@ -141,6 +141,7 @@ fn the_allowlist_is_what_the_page_sends() {
     sent.insert(constant(&direct, "PREWARM_METHOD"));
     sent.insert(constant(&direct, "MCP_RECONNECT_METHOD"));
     sent.insert(constant(&direct, "PROJECT_NEW_METHOD"));
+    sent.insert(constant(&read(&dir, "pickRule.ts"), "PICK_NEXT_METHOD"));
     // Auto's Where (autoWhereModel.ts `PLACE_CHAT_METHOD`, sent through direct.ts `placeChat`).
     sent.insert(constant(&read(&dir, "autoWhereModel.ts"), "PLACE_CHAT_METHOD"));
     // A chat's typing (multiplayer/presenceClient.ts) and a failed subagent's, sub-session's or
@@ -169,6 +170,9 @@ fn the_allowlist_is_what_the_page_sends() {
         "the page now sends _acpmux/move_targets: drop this line"
     );
     sent.insert("_acpmux/move_targets".to_owned());
+    // The pinned app library must accept this method before the page can ship it (#85146).
+    // The caller removes this assertion when it starts negotiating inference routing.
+    assert!(sent.insert("chat.inference.new".to_owned()), "the page now sends chat.inference.new");
     // The action trace's status read and span upload (actionTrace.ts), a turn's frames
     // (liveFrames/turnFrames.ts `TURN_FRAMES_METHOD`, sent through direct.ts) and the request
     // checks direct.ts writes itself (`const method = "..."`, then its own frame).
