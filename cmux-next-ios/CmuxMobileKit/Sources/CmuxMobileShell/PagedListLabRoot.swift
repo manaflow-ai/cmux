@@ -93,7 +93,7 @@ public struct PagedListLabRoot: View {
         let row: (PagedLabItem) -> AnyView = { [direction] item in
             direction == .up ? AnyView(PagedLabBubble(item: item)) : AnyView(PagedLabRow(item: item))
         }
-        let empty = { AnyView(ContentUnavailableView("Nothing Here Yet", systemImage: "tray", description: Text("New items show here."))) }
+        let empty = { AnyView(ContentUnavailableView("Nothing Here Yet", systemImage: "tray", description: Text("New items show here.", bundle: .module))) }
         guard sectioned else { return decorate(PagedList(model, row: row, empty: empty)) }
         // Sections of up to 8 generated rows (live rows at the newest end are one "New" section; a
         // row inserted mid-list joins the run it lands in), so every change can add, split, empty or
@@ -148,7 +148,7 @@ public struct PagedListLabRoot: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if banner {
                     // placeholder-ok: the DEBUG lab's banner, a bar over the list that the tests toggle; nothing loads.
-                    Text("Updating…")
+                    Text("Updating…", bundle: .module)
                         .font(theme.type.meta)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -293,10 +293,10 @@ public struct PagedListLabRoot: View {
 
     private var composer: some View {
         HStack(spacing: 8) {
-            TextField("Message", text: $draft)
+            TextField(String(localized: "Message", bundle: .module), text: $draft)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("lab.composer")
-            Button("Send") {
+            Button(String(localized: "Send", bundle: .module)) {
                 source.insertNewest(mine: true, text: draft.isEmpty ? nil : draft)
                 draft = ""
             }
@@ -545,7 +545,7 @@ struct PagedLabRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Item \(item.id)")
+            Text("Item \(item.id)", bundle: .module)
                 .font(theme.type.rowTitle)
                 .foregroundStyle(theme.colors.label.color)
             Text(item.text)
@@ -570,7 +570,7 @@ struct PagedLabBubble: View {
         HStack {
             if item.mine { Spacer(minLength: 48) }
             VStack(alignment: .leading, spacing: 2) {
-                Text("#\(item.id)").font(theme.type.meta).opacity(0.7)
+                Text("#\(item.id)", bundle: .module).font(theme.type.meta).opacity(0.7)
                 Text(item.text).font(theme.type.body)
             }
             .padding(.horizontal, 12)

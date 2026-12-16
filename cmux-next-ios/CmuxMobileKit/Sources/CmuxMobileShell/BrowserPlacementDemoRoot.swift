@@ -98,7 +98,7 @@ public struct BrowserPlacementDemoRoot: View {
         let onPhone = fixture.isOnPhone
         let moved = (fixture.decision.target == .phone) != onPhone
         return VStack(alignment: .leading, spacing: 3) {
-            Text("Open New Pages: \(fixture.preference.title)")
+            Text("Open New Pages: \(fixture.preference.title)", bundle: .module)
                 .font(.caption.weight(.semibold))
             Text(fixture.kind == "localhost-restored"
                  // Not placed again: the rule's pick for a new tab does not apply.

@@ -81,7 +81,7 @@ public struct RecoveryGalleryRoot: View {
                        message: "Check that the Mac is awake and online.", retry: {})
             Divider()
             ContentUnavailableView {
-                Label("Couldn't load chats", systemImage: "exclamationmark.triangle")
+                Label(String(localized: "Couldn't load chats", bundle: .module), systemImage: "exclamationmark.triangle")
             } description: {
                 Text(ConnectionInterrupted.message)
             } actions: {
@@ -122,14 +122,14 @@ public struct RecoveryGalleryRoot: View {
                 galleryLabel("B")
                 VStack(spacing: 6) {
                     Image(systemName: "cloud").font(.title2).foregroundStyle(.secondary)
-                    Text("Connecting to atlas-dev").font(.headline)
-                    Text("Through Aziz's Mac Studio. Gives up after 40 s.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Connecting to atlas-dev", bundle: .module).font(.headline)
+                    Text("Through Aziz's Mac Studio. Gives up after 40 s.", bundle: .module).font(.footnote).foregroundStyle(.secondary)
                 }
                 galleryLabel("C")
                 HStack(spacing: 10) {
                     CmuxSpinner(role: .connecting).controlSize(.small)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("atlas-dev via Aziz's Mac Studio").font(.subheadline)
+                        Text("atlas-dev via Aziz's Mac Studio", bundle: .module).font(.subheadline)
                         ProgressView(value: 12, total: 40)
                     }
                 }
@@ -188,13 +188,13 @@ public struct RecoveryGalleryRoot: View {
                 galleryLabel("A · past the bound, rows kept")
                 list(.stale)
                 galleryLabel("A · empty list, connecting")
-                CmuxSpinner(label: Text("Connecting to your Mac…"), role: .connecting).frame(height: 120)
+                CmuxSpinner(label: Text("Connecting to your Mac…", bundle: .module), role: .connecting).frame(height: 120)
                 galleryLabel("B · floating pill")
                 list(nil)
                     .overlay(alignment: .bottom) {
                         HStack(spacing: 8) {
                             CmuxSpinner(role: .connecting).controlSize(.small)
-                            Text("Reconnecting…").font(.footnote.weight(.medium))
+                            Text("Reconnecting…", bundle: .module).font(.footnote.weight(.medium))
                         }
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .glassEffect(.regular, in: .capsule)
@@ -232,7 +232,7 @@ public struct RecoveryGalleryRoot: View {
             FailureCard(title: "Couldn't load your teams", message: "Check your connection, then retry.") {}
                 .padding(.horizontal, 20)
             VStack(spacing: 10) {
-                Text("The simulator closed on your Mac.").font(.footnote).foregroundStyle(.secondary)
+                Text("The simulator closed on your Mac.", bundle: .module).font(.footnote).foregroundStyle(.secondary)
                 RetryButton {}
             }
             .padding(.horizontal, 16).padding(.vertical, 12)

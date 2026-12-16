@@ -51,8 +51,8 @@ public struct PermissionsOnboardingDemoRoot: View {
             // Only the alert's buttons answer it (a dismissal never stands in for a tap).
             set: { _ in }
         )) {
-            Button("Don't Allow", role: .cancel) { fixture.system.answer(false) }
-            Button("Allow") { fixture.system.answer(true) }
+            Button(String(localized: "Don't Allow", bundle: .module), role: .cancel) { fixture.system.answer(false) }
+            Button(String(localized: "Allow", bundle: .module)) { fixture.system.answer(true) }
         } message: {
             Text(fixture.system.alertMessage)
         }
@@ -239,7 +239,7 @@ private struct PermissionsOnboardingDemoResult: View {
                 Text(verbatim: applied.wrote ? "The page wrote" : "Skipped: nothing written")
             }
             Section {
-                Button("Start Over") { fixture.restart() }
+                Button(String(localized: "Start Over", bundle: .module)) { fixture.restart() }
                     .accessibilityIdentifier("permissions.demo.again")
             }
         }

@@ -360,7 +360,7 @@ public final class PushReplies {
         await headlessSession.withCoordinator(create: { await self.headless() }, stop: { $0.stop() }) { coordinator in
             guard epoch == self.accountEpoch else { return }
             guard let coordinator else {
-                await self.postCouldNotReach(reply, reason: String(localized: "Open cmux to sign in."))
+                await self.postCouldNotReach(reply, reason: String(localized: "Open cmux to sign in.", bundle: .module))
                 return
             }
             await self.send(reply, on: coordinator, budget: Self.coldBudget, epoch: epoch)
@@ -400,7 +400,7 @@ public final class PushReplies {
                 guard epoch == accountEpoch else { return }
                 await postCouldNotReach(reply, reason: nil)
             case .refused(let message):
-                await postNotice(reply, title: String(localized: "Not sent to \(reply.macName ?? String(localized: "your Mac"))"), body: message)
+                await postNotice(reply, title: String(localized: "Not sent to \(reply.macName ?? String(localized: "your Mac", bundle: .module))", bundle: .module), body: message)
             }
         } catch {
             guard epoch == accountEpoch else { return }
@@ -427,7 +427,7 @@ public final class PushReplies {
             switch failure.reason {
             case .unreachable: return false
             case .refused(let message):
-                await postNotice(reply, title: String(localized: "Not sent to \(reply.macName ?? String(localized: "your Mac"))"), body: message)
+                await postNotice(reply, title: String(localized: "Not sent to \(reply.macName ?? String(localized: "your Mac", bundle: .module))", bundle: .module), body: message)
                 return true
             }
         } catch {
@@ -435,7 +435,7 @@ public final class PushReplies {
         }
         guard epoch == accountEpoch else { return true }
         if let eventId = reply.eventId { clearDelivered(eventId: eventId) }
-        let mac = reply.macName ?? String(localized: "your Mac")
+        let mac = reply.macName ?? String(localized: "your Mac", bundle: .module)
         var last: LiveAPI.MailboxState?
         for delay in Self.mailboxCheckDelays {
             try? await clock.sleep(for: delay)
@@ -447,10 +447,10 @@ public final class PushReplies {
             case .applied:
                 return true
             case .refused(let message):
-                await postNotice(reply, title: String(localized: "Not sent to \(mac)"), body: message)
+                await postNotice(reply, title: String(localized: "Not sent to \(mac)", bundle: .module), body: message)
                 return true
             case .expired:
-                await postCouldNotReach(reply, reason: String(localized: "\(mac) didn't pick up your reply in time."))
+                await postCouldNotReach(reply, reason: String(localized: "\(mac) didn't pick up your reply in time.", bundle: .module))
                 return true
             case .pending:
                 continue
@@ -459,8 +459,8 @@ public final class PushReplies {
         // The Mac has not said: the service holds it, but nobody confirmed it (review M3).
         guard epoch == accountEpoch else { return true }
         if outcome == .queued || last?.state == "queued" || last != nil {
-            await postNotice(reply, title: String(localized: "Not confirmed by \(mac)"),
-                             body: String(localized: "Your reply is waiting for \(mac) to come online. It expires in 10 minutes."))
+            await postNotice(reply, title: String(localized: "Not confirmed by \(mac)", bundle: .module),
+                             body: String(localized: "Your reply is waiting for \(mac) to come online. It expires in 10 minutes.", bundle: .module))
         }
         return true
     }
@@ -488,10 +488,10 @@ public final class PushReplies {
     /// nonce, a refusal (PR B security review M4).
     static func mailboxRefusal(_ reason: String?) -> String {
         switch reason {
-        case "expired": String(localized: "Your reply arrived too late.")
-        case "not_pending": String(localized: "This was already answered.")
-        case "not_paired": String(localized: "This \(CmuxMobileDevice.name) isn't paired with that Mac any more.")
-        default: String(localized: "Your Mac didn't accept the reply.")
+        case "expired": String(localized: "Your reply arrived too late.", bundle: .module)
+        case "not_pending": String(localized: "This was already answered.", bundle: .module)
+        case "not_paired": String(localized: "This \(CmuxMobileDevice.name) isn't paired with that Mac any more.", bundle: .module)
+        default: String(localized: "Your Mac didn't accept the reply.", bundle: .module)
         }
     }
 
@@ -507,10 +507,10 @@ public final class PushReplies {
 
     /// "Couldn't reach <Mac>" with Retry, carrying the reply.
     func postCouldNotReach(_ reply: PushReply, reason: String?) async {
-        let mac = reply.macName ?? String(localized: "your Mac")
+        let mac = reply.macName ?? String(localized: "your Mac", bundle: .module)
         log.error("push reply: couldn't reach the Mac")
-        await postNotice(reply, title: String(localized: "Couldn't reach \(mac)"),
-                         body: reason ?? String(localized: "Your reply wasn't sent. Tap Retry to send it again."), retry: true)
+        await postNotice(reply, title: String(localized: "Couldn't reach \(mac)", bundle: .module),
+                         body: reason ?? String(localized: "Your reply wasn't sent. Tap Retry to send it again.", bundle: .module), retry: true)
     }
 
     private func postNotice(_ reply: PushReply, title: String, body: String, retry: Bool = false) async {

@@ -193,8 +193,8 @@ extension NotificationTarget {
     /// on Home and the toast never names the Feed.
     static func fallbackToast(_ route: NotificationRoute, macName: String?, feedEnabled: Bool = FeedGate.isEnabled()) -> CmuxMobileToast? {
         guard route.kind != "chief", route.sessionID != nil || route.workspaceID != nil || route.tabID != nil else { return nil }
-        let mac = macName ?? String(localized: "your Mac")
-        let text = feedEnabled ? String(localized: "Couldn't open that on \(mac). Showing the Feed.") : String(localized: "Couldn't open that on \(mac).")
+        let mac = macName ?? String(localized: "your Mac", bundle: .module)
+        let text = feedEnabled ? String(localized: "Couldn't open that on \(mac). Showing the Feed.", bundle: .module) : String(localized: "Couldn't open that on \(mac).", bundle: .module)
         return CmuxMobileToast(symbol: ToastSymbol.warning, text: text)
     }
 }

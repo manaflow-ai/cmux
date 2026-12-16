@@ -570,7 +570,7 @@ final class ShellModel {
             }
             guard let self else { return }
             guard let mac = self.creator.targetMac else {
-                self.toast = CmuxMobileToast(symbol: "desktopcomputer", text: "Connect a Mac to start an agent chat")
+                self.toast = CmuxMobileToast(symbol: "desktopcomputer", text: String(localized: "Connect a Mac to start an agent chat", bundle: .module))
                 return
             }
             if let live = self.live, !self.creator.options(on: mac.id).agents.contains("") {
@@ -583,7 +583,7 @@ final class ShellModel {
     private func createAgentChat(on mac: MacDevice, prompt: String?) {
         guard creator.options(on: mac.id).agents.contains(""),
               let workspace = creator.create(start: .agent(""), directory: creator.recentDirectories(on: mac.id).first, macID: mac.id) else {
-            toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "\(mac.name) can't start an agent chat from here")
+            toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "\(mac.name) can't start an agent chat from here", bundle: .module))
             return
         }
         AgentSessionDirectory.shared.newChatDraft = prompt.map {
@@ -596,7 +596,7 @@ final class ShellModel {
     /// terminal tab (as a tap on the workspace row with that tab does).
     func openTerminal(_ item: FeedItem) {
         guard let workspace = store.workspace(id: item.workspaceID) else {
-            toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "That workspace is no longer open")
+            toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "That workspace is no longer open", bundle: .module))
             return
         }
         store.markSeen(workspace.id)
@@ -675,7 +675,7 @@ final class ShellModel {
             }
             // A Feed reply to a terminal agent goes to its own Mac's link, into that terminal.
             FeedRouting.shared.replyToTerminal = { [weak live] item, text in
-                guard let feed = live?.terminalFeed(macID: item.macID) else { return "Not connected to that Mac." }
+                guard let feed = live?.terminalFeed(macID: item.macID) else { return String(localized: "Not connected to that Mac.", bundle: .module) }
                 return await feed.reply(itemID: item.id, text: text)
             }
             StreamedBrowserDirectory.shared.opener = { [weak live] in await live?.browserLink() }
@@ -713,7 +713,7 @@ final class ShellModel {
                 macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.siteDataSwitchCapability) ?? false
             }
             NativeBrowserTabs.shared.macName = { [store] macID in
-                store.teams.lazy.flatMap(\.macs).first { $0.id == macID }?.name ?? String(localized: "the Mac")
+                store.teams.lazy.flatMap(\.macs).first { $0.id == macID }?.name ?? String(localized: "the Mac", bundle: .module)
             }
         } else {
             StreamedBrowserDirectory.shared.opener = nil
@@ -824,7 +824,7 @@ final class ShellModel {
             ?? WorkspaceCreationNotice(title: WorkspaceCreationNotice.failedTitle(mac: mac))
         // retry-prompt-ok: the create already sent itself again for up to a minute; a Retry makes a workspace and
         // starts a chat on the Mac, which the person may no longer want, so it is theirs to choose.
-        let retry = notice.offersRetry ? CmuxMobileToast.Action(String(localized: "Retry")) { [weak self] in
+        let retry = notice.offersRetry ? CmuxMobileToast.Action(String(localized: "Retry", bundle: .module)) { [weak self] in
             self?.retryWorkspaceCreation(placeholder.id)
         } : nil
         toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: notice.title, detail: notice.detail, action: retry)
@@ -846,7 +846,7 @@ final class ShellModel {
     /// photos included, waits in that chat's composer. Maybe sent or refused: the toast says
     /// so, and nothing is put back that could run it twice.
     private func taskNotDelivered(_ workspace: Workspace, task: AgentTask, failure: TaskDeliveryFailure) {
-        let agent = workspace.tabs.first(where: \.isAgent)?.agentName ?? "The agent"
+        let agent = workspace.tabs.first(where: \.isAgent)?.agentName ?? String(localized: "The agent", bundle: .module)
         let text: String
         switch failure {
         case .notSent:
@@ -858,12 +858,12 @@ final class ShellModel {
                     + task.files.map { AgentAttachment(id: $0.id, kind: .file, name: $0.name, data: $0.data) }
                 chat.returnedDraft = AgentChatStore.ReturnedDraft(text: task.prompt, attachments: attachments, promptID: nil)
             }
-            text = "Your task didn't reach \(agent). It's in the chat, ready to send."
+            text = String(localized: "Your task didn't reach \(agent). It's in the chat, ready to send.", bundle: .module)
         case .uncertain:
-            text = "The connection dropped while sending your task. Open \(workspace.title) to check that \(agent) got it."
+            text = String(localized: "The connection dropped while sending your task. Open \(workspace.title) to check that \(agent) got it.", bundle: .module)
         case .refused(let reason):
             // The agent's answer to the task (its turn may have run): said as its words, not a refusal.
-            text = "\(agent) reported a problem with your task: \(reason)"
+            text = String(localized: "\(agent) reported a problem with your task: \(reason)", bundle: .module)
         }
         toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: text)
         theme.haptics.error()
@@ -1130,7 +1130,7 @@ final class ShellModel {
             do {
                 try await live.saveAppearance(appearance, teamID: team.id)
             } catch {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Saved on this \(CmuxMobileDevice.name) only")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "Saved on this \(CmuxMobileDevice.name) only", bundle: .module))
             }
         }
     }
@@ -1144,10 +1144,10 @@ final class ShellModel {
             defer { isFetchingInvite = false }
             do {
                 try await live.invite(email: address, teamID: team.id)
-                toast = CmuxMobileToast(symbol: "envelope", text: "Invitation sent to \(address)")
+                toast = CmuxMobileToast(symbol: "envelope", text: String(localized: "Invitation sent to \(address)", bundle: .module))
                 theme.haptics.success()
             } catch {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Couldn't send the invitation")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "Couldn't send the invitation", bundle: .module))
                 theme.haptics.error()
             }
         }
@@ -1195,7 +1195,7 @@ final class ShellModel {
     func invite(to team: Team) {
         if live != nil {
             if team.id.hasPrefix("personal-") {
-                toast = CmuxMobileToast(symbol: "person.2", text: "Create a team to invite people")
+                toast = CmuxMobileToast(symbol: "person.2", text: String(localized: "Create a team to invite people", bundle: .module))
             } else {
                 invitingTeam = team
             }
@@ -1209,9 +1209,9 @@ final class ShellModel {
                 let url = try await auth.inviteLink(teamID: team.id)
                 shareURL = ShareItem(url: url)
             } catch CmuxMobileAuthModel.InviteError.serviceUnavailable {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Invite links need the cmux service")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "Invite links need the cmux service", bundle: .module))
             } catch {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Couldn't create an invite link")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "Couldn't create an invite link", bundle: .module))
                 theme.haptics.error()
             }
         }
@@ -1233,13 +1233,13 @@ final class ShellModel {
                 theme.haptics.success()
                 switchTeam(to: team.id)
             } catch ServiceTeamCreation.Failure.unavailable {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Your account can't create teams")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "Your account can't create teams", bundle: .module))
                 theme.haptics.error()
             } catch ServiceTeamCreation.Failure.invalidName {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Team names are 1 to 120 characters")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "Team names are 1 to 120 characters", bundle: .module))
                 theme.haptics.error()
             } catch {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Couldn't create the team")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "Couldn't create the team", bundle: .module))
                 theme.haptics.error()
             }
         }
@@ -1249,10 +1249,10 @@ final class ShellModel {
         Task {
             do {
                 try await auth.joinTeam(inviteLink: inviteLink)
-                toast = CmuxMobileToast(symbol: "checkmark", text: "Joined the team")
+                toast = CmuxMobileToast(symbol: "checkmark", text: String(localized: "Joined the team", bundle: .module))
                 theme.haptics.success()
             } catch {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "That invite link didn't work")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "That invite link didn't work", bundle: .module))
                 theme.haptics.error()
             }
         }

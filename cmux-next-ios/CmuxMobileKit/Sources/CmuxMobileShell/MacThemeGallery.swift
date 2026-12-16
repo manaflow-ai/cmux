@@ -42,16 +42,16 @@ struct MacThemeGallery: View {
                 .listRowBackground(theme.colors.bg.color)
                 Section {
                     HStack {
-                        Text("Send")
+                        Text("Send", bundle: .module)
                             .font(theme.type.rowTitle)
                             .foregroundStyle(theme.colors.onAccent)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 8)
                             .background(theme.colors.accent, in: .rect(cornerRadius: 10, style: .continuous))
                         Spacer()
-                        Text("Needs you").foregroundStyle(theme.colors.warning)
-                        Text("Failed").foregroundStyle(theme.colors.danger)
-                        Text("Done").foregroundStyle(theme.colors.success)
+                        Text("Needs you", bundle: .module).foregroundStyle(theme.colors.warning)
+                        Text("Failed", bundle: .module).foregroundStyle(theme.colors.danger)
+                        Text("Done", bundle: .module).foregroundStyle(theme.colors.success)
                     }
                     .padding(12)
                     .background(theme.colors.surface, in: .rect(cornerRadius: 12, style: .continuous))
