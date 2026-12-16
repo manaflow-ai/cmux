@@ -49,15 +49,12 @@ public struct AgentChatGalleryRoot: View {
                 // One scenario, as the UI test captures it: the chat is the whole screen.
                 AgentChatGalleryHost(scenario: scenario)
             } else {
-                #if targetEnvironment(simulator)
-                if let page = initial, page.hasPrefix("board-") {
-                    ComposerReviewPage(page: String(page.dropFirst(6)))
-                } else {
-                    galleryIndex
+                NavigationStack(path: $path) {
+                    index
+                        .navigationDestination(for: String.self) { id in
+                            if let scenario = AgentChatGalleryScenario.named(id) { AgentChatGalleryHost(scenario: scenario, pushed: true) }
+                        }
                 }
-                #else
-                galleryIndex
-                #endif
             }
         }
         .preferredColorScheme(scheme)
@@ -65,15 +62,6 @@ public struct AgentChatGalleryRoot: View {
             // The gallery replaces the shell, which starts the stall watchdog: a UI test that asks
             // for it (`CMUX_MOBILE_STALL_WATCHDOG=1`) reads the main thread's stalls here too.
             if ProcessInfo.processInfo.environment["CMUX_MOBILE_STALL_WATCHDOG"] == "1" { MainStallWatchdog.start() }
-        }
-    }
-
-    private var galleryIndex: some View {
-        NavigationStack(path: $path) {
-            index
-                .navigationDestination(for: String.self) { id in
-                    if let scenario = AgentChatGalleryScenario.named(id) { AgentChatGalleryHost(scenario: scenario, pushed: true) }
-                }
         }
     }
 
@@ -417,69 +405,4 @@ struct AgentChatGalleryScenario: Identifiable {
 
     @MainActor static let all: [AgentChatGalleryScenario] = AgentChatGalleryFixtures.scenarios()
 }
-
-#if targetEnvironment(simulator)
-/// Simulator review only. Present the shipping card at point widths larger
-/// than the current phone. Capture all rows in one screen on a 13-inch iPad.
-private struct ComposerReviewPage: View {
-    let page: String
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if page.hasPrefix("width"), let width = Int(page.dropFirst(5)) {
-                row("composer-collapsed", width, 112)
-                row("composer-draft", width, 148)
-                row("composer-plan-mode", width, 134)
-                row("composer-codex", width, 134)
-                row("composer-attachments", width, 208)
-                row("context-full", width, 134)
-                row("working", width, 112)
-                row("queue-draft", width, 134)
-            } else if page.hasPrefix("size"), let index = Int(page.dropFirst(4)) {
-                let sizes: [DynamicTypeSize] = [.xSmall, .small, .medium, .large, .xLarge, .xxLarge, .xxxLarge,
-                                                 .accessibility1, .accessibility2, .accessibility3, .accessibility4, .accessibility5]
-                let size = sizes[index]
-                row("composer-draft", 375, 488).dynamicTypeSize(size)
-                row("composer-attachments", 375, 508).dynamicTypeSize(size)
-                row("composer-collapsed", 375, 116).dynamicTypeSize(size)
-            } else if page.hasPrefix("rtl"), let width = Int(page.dropFirst(3)) {
-                row("composer-codex", width, 220, rtl: true)
-                row("composer-codex", width, 590, rtl: true).dynamicTypeSize(.accessibility5)
-            } else if page.hasPrefix("long"), let width = Int(page.dropFirst(4)) {
-                row("composer-draft", width, 292, long: true)
-                row("composer-draft", width, 292, long: true).dynamicTypeSize(.accessibility5)
-            } else if page.hasPrefix("fold"), let width = Int(page.dropFirst(4)) {
-                row("composer-codex", width, 318).dynamicTypeSize(.accessibility5)
-                row("composer-attachments", width, 497).dynamicTypeSize(.accessibility5)
-                row("composer-plan-mode", width, 390).dynamicTypeSize(.accessibility5)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemBackground))
-        .ignoresSafeArea()
-    }
-
-    private func makeStore(_ scene: AgentChatGalleryScenario) -> AgentChatStore {
-        let store = AgentChatStore(source: GallerySession(scenario: scene))
-        store.nextFrame = nil
-        store.apply(.batch(scene.harness.setup(usage: scene.usage) + scene.events))
-        return store
-    }
-
-    @ViewBuilder
-    private func row(_ id: String, _ width: Int, _ height: CGFloat, rtl: Bool = false, long: Bool = false) -> some View {
-        if let scene = AgentChatGalleryScenario.named(id) {
-            let store = makeStore(scene)
-            let message = long ? String(repeating: "Keep this line.\n", count: 12) : (rtl ? "راجع هذه التغييرات." : scene.draft ?? "")
-            BottomStackColumn(room: long ? 240 : 720, spacing: 12) {
-                ChatComposer(store: store, text: .constant(message), attachments: .constant(scene.attachments),
-                             focus: .constant(false), collapsible: true)
-                    .layoutValue(key: TakesStackRoom.self, value: true)
-            }
-            .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
-            .frame(width: CGFloat(width), height: height)
-        }
-    }
-}
-#endif
 #endif
