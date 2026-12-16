@@ -789,9 +789,9 @@ fn batch_stops_at_the_first_failure_and_refuses_what_cannot_batch() {
             {"action": "type_text", "text": "never"}
         ]}),
     );
-    assert_eq!(out.body["completed"], 1);
+    assert_eq!(out.body["completed"], 1, "{}", out.body);
     assert_eq!(out.body["stopped"], true);
-    assert_eq!(out.body["results"][1]["code"], "target_not_found");
+    assert_eq!(out.body["results"][1]["code"], "target_not_found", "{}", out.body);
     assert_eq!(out.body["results"][1]["status"], "failed");
     assert_eq!(out.body["results"][2]["status"], "not_run");
     assert_eq!(out.body["stopped_at"]["step"], 1);

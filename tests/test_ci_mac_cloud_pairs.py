@@ -65,8 +65,10 @@ class Plan(unittest.TestCase):
                 mock.patch.object(pairs, "as_acpmux", side_effect=lambda binary, work, label: binary), \
                 mock.patch.object(pairs, "run_cell", side_effect=fake_run):
             out, receipt = Path(tmp) / "out.txt", Path(tmp) / "r.json"
+            # The acpmux cells; the terminal-host cells are planned in test_ci_mac_cloud_terminal_pairs.py.
+            kinds = ["--kinds", "acpmux"] if hasattr(pairs, "KINDS") else []
             rc = pairs.main(["--head", HEAD, "--work", tmp, "--nightly-feed", "N", "--stable-feed", "S",
-                             "--out", str(out), "--json", str(receipt)])
+                             "--out", str(out), "--json", str(receipt), *kinds])
             return rc, ran, out.read_text(), json.loads(receipt.read_text())
 
     def test_every_shipped_build_meets_head_and_head_meets_the_channel(self):

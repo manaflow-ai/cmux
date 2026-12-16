@@ -704,10 +704,9 @@ fn a_result_that_reports_a_menu_is_not_no_visible_change() {
         shows: Some("value".into()),
         menu: true,
         settled_ms: Some(1000),
-        changes: Some(json!({
-            "pixels": "same", "elements_read": "all", "added": 0, "changed": 0, "removed": 0,
-            "renumbered": 0, "focus_moved": false, "windows_opened": 0, "windows_closed": 0
-        })),
+        changes: Some(json!({"pixels": "same", "elements_read": "all", "added": 0, "changed": 0,
+            "removed": 0, "renumbered": 0, "focus_moved": false, "windows_opened": 0,
+            "windows_closed": 0})),
         signals: Some(crate::desktop::Signals::default()),
         outside: Some(vec![]),
         already: false,
