@@ -16,6 +16,8 @@ This fails a `Task.sleep`, `Thread.sleep` or `usleep` in cmux-next-ios/CmuxMobil
 without one.
 
     python3 tests/test_ios_kit_live_test_sleeps.py
+
+It also runs KitTestWaitsSayWhy (tests/ios_kit_wall_clock_waits.py): no new unmarked wall-clock wait in any kit test.
 """
 
 from __future__ import annotations
@@ -24,6 +26,8 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+
+from ios_kit_wall_clock_waits import KitTestWaitsSayWhy  # noqa: F401  (unittest.main runs its cases here too)
 
 ROOT = Path(__file__).resolve().parents[1]
 LIVE_TESTS = ROOT / "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests"

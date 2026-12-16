@@ -17,11 +17,12 @@ A sleep or deadline that is still right says so on its line: `// test: <why>`, e
 work is expected to take", the poll interval of a guarded wait, a window for something that must not happen. The
 kit had many unmarked ones when this guard came: tests/ios_kit_wall_clock_waits_baseline.json counts them per file,
 and this fails a file that has more than its count (a new file: none). Removing one is always fine; lower the count
-with `python3 tests/test_ios_kit_wall_clock_waits.py --write-baseline`.
+with `python3 tests/ios_kit_wall_clock_waits.py --write-baseline`.
 
-CmuxMobileLiveTests' sleeps also have tests/test_ios_kit_live_test_sleeps.py (every one marked).
+tests/test_ios_kit_live_test_sleeps.py runs these cases with its own (CmuxMobileLiveTests: every sleep marked), so
+the guard rides that file's existing ci-guards step and registry entry.
 
-    python3 tests/test_ios_kit_wall_clock_waits.py
+    python3 tests/test_ios_kit_live_test_sleeps.py
 """
 
 from __future__ import annotations

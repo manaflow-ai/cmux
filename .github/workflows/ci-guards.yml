@@ -2099,10 +2099,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_kit_live_test_sleeps.py
 
-      - name: Validate registered ios kit wall clock waits
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ios_kit_wall_clock_waits.py
-
       - name: Validate registered kit sessions patient liveness
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_kit_sessions_patient_liveness.py

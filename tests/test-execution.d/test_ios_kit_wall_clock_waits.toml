@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_ios_kit_wall_clock_waits.py"
-lane = "linux-guard"
