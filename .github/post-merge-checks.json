@@ -136,6 +136,10 @@
       "kind": "publish",
       "why": "saves the base commit's live code DerivedData seed to the NEXT cache bucket (scripts/live-code/seed.sh); a publish to a live store, no verdict on a change"
     },
+    "sync-reviewed-release-producers.yml": {
+      "kind": "publish",
+      "why": "a bot that opens a pull request against main to sync the REVIEWED_PRODUCERS allowlist after a reviewed release producer lands (#85574); no verdict on a change"
+    },
     "pinned-files-mirror.yml": {
       "kind": "publish",
       "why": "publishes the pinned file blobs to the download mirror"

@@ -24,7 +24,7 @@ struct AgentIncomingCard: View {
             chiefBubble(message)
         } else if let rowID = foldedNoticeRow {
             // A long notice, folded: one line; opened, the card below with Show less.
-            NoticeFoldLine(summary: ChatLongFold.summary(incoming.messages[0].text), rowID: rowID)
+            NoticeFoldLine(summary: ChatLongFold.summary(incoming.messages[0].text), rowID: rowID, text: incoming.messages[0].text)
         } else {
             card
         }

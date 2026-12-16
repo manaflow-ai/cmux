@@ -1078,7 +1078,9 @@ def lease_free(s: dict, now: float) -> bool:
 
 def no_free_error(slots: list[dict], want_slot: str | None, now: float) -> str:
     """Why lease found nothing, in the slots' own words (the same phases `status` prints)."""
-    rows = [s for s in slots if not want_slot or s.get("slot") == want_slot]
+    # A host whose status probe failed (a timeout on a loaded Mac) has an error row and no slot rows: it is unread,
+    # never "not set up" (2026-12-16: three set-up slots were refused "no slot a set up" while their host was busy).
+    rows = [s for s in slots if not want_slot or s.get("slot") == want_slot or (not s.get("slot") and s.get("error"))]
     if not rows:
         return f"no slot {want_slot} set up on the asked host(s)" if want_slot else "no slot set up; `loop setup HOST`"
     parts = []
@@ -1087,6 +1089,8 @@ def no_free_error(slots: list[dict], want_slot: str | None, now: float) -> str:
         who = f"{s.get('host')}/{s.get('slot')}" if s.get("slot") else str(s.get("host"))
         if phase == "setup":
             parts.append(f"slot {who} is setting up ({detail}); retry in a minute or lease another slot")
+        elif phase == "none" and s.get("error"):
+            parts.append(f"{who} did not answer the status probe ({detail[-200:]}); its slots are unread, not unset")
         elif phase == "none":
             parts.append(f"{who}: {detail}")
         else:
@@ -1103,6 +1107,11 @@ def cmd_lease(args) -> int:
     slots = all_slots(hosts)
     now = time.time()
     free = [s for s in slots if lease_free(s, now) and (not args.slot or s.get("slot") == args.slot)]
+    # A named slot on a host whose probe did not answer is asked anyway: the host-side lease judges it by the slot's
+    # own record (ready, healthy, not leased) under the lease lock, and refuses with exit 4 if it is not free.
+    if args.host and args.slot and not any(s.get("slot") for s in slots if s.get("host") == args.host) \
+            and any(s.get("error") for s in slots if s.get("host") == args.host):
+        free.append({"host": args.host, "slot": args.slot, "unread": True})
     for s in slots:
         s["phase"], s["phase_detail"] = slot_phase(s, now)
     # Not mid-build first, then one already on the branch (cheapest rung), then the least loaded Mac.
@@ -1611,6 +1620,117 @@ def ensure_shim(p, state) -> None:
     state["_shim"] = True
 
 
+# ============================================================ the slot's stable signing identity
+# A side copy re-sealed ad hoc is a new app to macOS at every rebuild: its signature is only its cdhash, so the
+# Screen Recording grant a person gave the slot's app (System Settings, Privacy & Security) stops applying, its
+# next capture is denied and a prompt comes up with nobody to answer it. Each slot Mac gets one self-signed code
+# signing certificate, made here on the Mac, in a keychain of its own; the side copy's outer seal signs with it
+# (CMUX_SIDE_SIGN_IDENTITY, lib/adhoc-seal.sh), so its designated requirement (bundle id and certificate) stays the
+# same across rebuilds and a grant given once keeps applying. The certificate has no team (no OU), so the copy
+# still reads as unsigned to the daemon's install-key trust (CodeSigningTeam.current() is nil), as it did ad hoc.
+# Nothing Apple issued is used or copied. The keychain password is made on the Mac, kept 0600 beside the keychain's
+# folder, and never put on a command line or in a log: `security -i` reads it from stdin.
+SIGN_KEYCHAIN = Path.home() / "Library/Keychains/cmux-slot-sign.keychain-db"
+SIGN_SECRET = Path.home() / ".config/cmux-slot-sign/keychain-password"
+SIGN_CN = "cmux slot dev signing"
+SIGN_DAYS = 7300
+
+
+def _security_stdin(lines: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
+    """`security -i` with LINES on stdin: a password in them never reaches argv or ps."""
+    return subprocess.run(["security", "-i"], input="\n".join(lines) + "\n", capture_output=True, text=True,
+                          timeout=timeout)
+
+
+def _sign_secret() -> str:
+    if SIGN_SECRET.is_file():
+        return SIGN_SECRET.read_text().strip()
+    import secrets
+    SIGN_SECRET.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(SIGN_SECRET.parent, 0o700)
+    value = secrets.token_hex(24)
+    fd = os.open(str(SIGN_SECRET), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(value + "\n")
+    return value
+
+
+def _sign_hashes() -> list[str]:
+    """SHA-1s of the code signing identities in the slot keychain (trusted or not: a self-signed one never is)."""
+    res = subprocess.run(["security", "find-identity", "-p", "codesigning", str(SIGN_KEYCHAIN)],
+                         capture_output=True, text=True, timeout=30)
+    return re.findall(r"^\s*\d+\)\s+([0-9A-F]{40})\s+\"" + re.escape(SIGN_CN), res.stdout, re.M)
+
+
+def _make_sign_cert(secret: str) -> None:
+    """A self-signed code signing certificate and key, made with the system's openssl, imported for codesign only."""
+    import secrets
+    with tempfile.TemporaryDirectory(prefix="cmux-slot-sign.") as tmp:
+        t = Path(tmp)
+        os.chmod(tmp, 0o700)
+        (t / "req.cnf").write_text(
+            "[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ext\n"
+            f"[dn]\nCN={SIGN_CN}\n"
+            "[ext]\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\n"
+            "extendedKeyUsage=critical,codeSigning\nsubjectKeyIdentifier=hash\n")
+        run(["/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", str(SIGN_DAYS),
+             "-config", str(t / "req.cnf"), "-keyout", str(t / "key.pem"), "-out", str(t / "cert.pem")], timeout=60)
+        p12pass = secrets.token_hex(16)
+        (t / "p12pass").write_text(p12pass)
+        run(["/usr/bin/openssl", "pkcs12", "-export", "-inkey", str(t / "key.pem"), "-in", str(t / "cert.pem"),
+             "-name", SIGN_CN, "-out", str(t / "id.p12"), "-passout", f"file:{t / 'p12pass'}"], timeout=60)
+        # -T: codesign reads the key without a dialog; the partition list does the same for apple tools.
+        res = _security_stdin([f"import {shlex.quote(str(t / 'id.p12'))} -k {shlex.quote(str(SIGN_KEYCHAIN))} "
+                               f"-f pkcs12 -P {p12pass} -T /usr/bin/codesign",
+                               f"set-key-partition-list -S apple-tool:,apple:,codesign: -s -k {secret} "
+                               f"{shlex.quote(str(SIGN_KEYCHAIN))}"])
+        if res.returncode != 0 or "error" in (res.stdout + res.stderr).lower():
+            raise RuntimeError(f"importing the slot signing identity failed: "
+                               f"{(res.stderr or res.stdout).replace(secret, '***').replace(p12pass, '***')[-300:]}")
+
+
+def slot_sign_identity() -> dict:
+    """{"identity": SHA-1, "keychain": path} of this Mac's slot signing identity, made once and unlocked now, else
+    {"error": why}. Never raises: a slot that cannot have one seals ad hoc, as before, and says so."""
+    if sys.platform != "darwin" or os.environ.get("LOOP_SLOT_SIGN", "1") == "0":
+        return {"error": "off (not macOS, or LOOP_SLOT_SIGN=0)"}
+    try:
+        secret = _sign_secret()
+        kc = shlex.quote(str(SIGN_KEYCHAIN))
+        if not SIGN_KEYCHAIN.exists():
+            res = _security_stdin([f"create-keychain -p {secret} {kc}"])
+            if not SIGN_KEYCHAIN.exists():
+                return {"error": f"create-keychain failed: {(res.stderr or res.stdout).replace(secret, '***')[-200:]}"}
+        # No auto-lock timeout and no lock on sleep: a lease's seal never meets a locked keychain mid-day.
+        res = _security_stdin([f"unlock-keychain -p {secret} {kc}", f"set-keychain-settings {kc}"])
+        if res.returncode != 0 or "error" in (res.stdout + res.stderr).lower():
+            return {"error": f"unlocking {SIGN_KEYCHAIN.name} failed: "
+                             f"{(res.stderr or res.stdout).replace(secret, '***')[-200:]}"}
+        hashes = _sign_hashes()
+        if not hashes:
+            _make_sign_cert(secret)
+            hashes = _sign_hashes()
+        if not hashes:
+            return {"error": f"no '{SIGN_CN}' identity in {SIGN_KEYCHAIN} after making one"}
+        return {"identity": hashes[0], "keychain": str(SIGN_KEYCHAIN)}
+    except Exception as e:  # noqa: BLE001 - signing ad hoc is the fallback, never a failed lease
+        return {"error": f"{type(e).__name__}: {e}"[:300]}
+
+
+def slot_sign_env() -> dict:
+    """The env that has side-instance.sh seal the slot's copy with the stable identity, or {} (ad hoc)."""
+    got = slot_sign_identity()
+    if not got.get("identity"):
+        log(f"slot signing identity: {got.get('error')}; the side copy is sealed ad hoc (a rebuild drops its "
+            "Screen Recording grant)")
+        return {}
+    return {"CMUX_SIDE_SIGN_IDENTITY": got["identity"], "CMUX_SIDE_SIGN_KEYCHAIN": got["keychain"]}
+
+
+# side-instance.sh verbs that seal a copy (make, and the spare, clone and rollback copies it keeps).
+SEALING_SIDE_VERBS = ("make", "clone", "spare", "rollback")
+
+
 def side(p, *args, check=True, timeout=600, touch=True) -> subprocess.CompletedProcess:
     """side-instance.sh for the slot. touch=False: a call that is not use (status's health ping), so the app's
     cli-used mark, which the idle bound reads, stays as it was."""
@@ -1620,6 +1740,8 @@ def side(p, *args, check=True, timeout=600, touch=True) -> subprocess.CompletedP
         env = dict(os.environ, CMUX_SIDE_ROOT=str(root))
     if not touch:
         env = dict(env or os.environ, CMUX_SIDE_NO_TOUCH="1")
+    if args and args[0] in SEALING_SIDE_VERBS and (sign := slot_sign_env()):
+        env = dict(env or os.environ, **sign)
     return run([str(p["checkout"] / "scripts/cmux-next/side-instance.sh"), *args], check=check, timeout=timeout,
                cwd=p["checkout"], env=env)
 
@@ -1993,8 +2115,15 @@ def _resolve_daemons(p, state, sha: str, overlap: bool) -> str:
         state["tui_key"] = env["CMUX_TUI_TREE_KEY"] = key
     res = None
     if verdict != "none":
-        res = run([str(p["checkout"] / "scripts/cmux-next/resolve-acpmux.sh"), "--repo", str(p["checkout"])],
-                  check=False, env=env, cwd=p["checkout"], timeout=300)
+        try:
+            res = run([str(p["checkout"] / "scripts/cmux-next/resolve-acpmux.sh"), "--repo", str(p["checkout"])],
+                      check=False, env=env, cwd=p["checkout"], timeout=300)
+        except subprocess.TimeoutExpired:
+            # The published-acpmux fetch can sit past the bound (a slot Mac, 2026-12-16: a lease died with
+            # "resolve-acpmux.sh timed out after 300 seconds" and no slot lease at all). A timeout is a miss: the
+            # slot builds the daemons itself, as it does for any tree nobody published.
+            log("resolve-acpmux timed out after 300 s; building the daemons locally")
+            res = None
     state.pop("acpmux_bin", None)
     if (res is None or res.returncode != 0) and key and (bin_ := substitute_acpmux(p, env)):
         # build-acpmux.sh seeds its commit cache from this commit's own tree only, so a cold cache misses: the
@@ -2101,24 +2230,41 @@ def pinned_commit(p, want: str) -> str | None:
 
 
 def install_head_cli(p, state) -> dict:
-    """Make the slot's `cmux` CLI (the app bundle's Resources/bin/cmux, what `side-instance.sh cli` runs) the CLI this
-    checkout built, so a slot command is the head's: `cmux app inner` and every verb a PR adds. A Swift-only push left
-    the bundle's CLI at the base's build, and a slot's `app inner` answered with the base's usage (2026-12-16)."""
+    """Make the slot's `cmux` CLI the CLI this checkout built, so a slot command is the head's: `cmux app inner` and
+    every verb a PR adds. `side-instance.sh cli` runs the side instance's COPY of the app (`side-instance.sh path`),
+    not the build product in state["app"], so the copy is the target that counts; the build product is kept in step.
+    The first version wrote only the build product: the copy kept the base's CLI and a slot's `app inner` answered with
+    the base's usage (2026-12-16)."""
     built = cargo_out(p) / "cmux-tui"
-    app = state.get("app")
-    if not app or not built.is_file():
-        return {"installed": False, "why": "no built cmux-tui or no app"}
-    target = Path(app) / "Contents/Resources/bin/cmux"
+    if not built.is_file():
+        return {"installed": False, "why": "no built cmux-tui"}
+    apps = []
+    if state.get("app"):
+        apps.append(Path(state["app"]))
     try:
-        if target.is_file() and target.stat().st_size == built.stat().st_size \
-                and subprocess.run(["cmp", "-s", str(built), str(target)]).returncode == 0:
-            return {"installed": False, "why": "already the head's build"}
-        tmp = target.with_name(".cmux.loop-new")
-        shutil.copy2(built, tmp)
-        os.replace(tmp, target)  # renamed over, as rust_swap does: a running process keeps its old inode
-        return {"installed": True, "bytes": target.stat().st_size}
-    except OSError as e:
-        return {"installed": False, "why": f"{type(e).__name__}: {e}"[:200]}
+        copy = side(p, "path", side_name(state["slot"]), check=False, touch=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        copy = ""
+    if copy and Path(copy) not in apps:
+        apps.append(Path(copy))
+    if not apps:
+        return {"installed": False, "why": "no app"}
+    out = {"installed": False, "targets": {}}
+    for app in apps:
+        target = app / "Contents/Resources/bin/cmux"
+        try:
+            if target.is_file() and target.stat().st_size == built.stat().st_size \
+                    and subprocess.run(["cmp", "-s", str(built), str(target)]).returncode == 0:
+                out["targets"][str(app)] = "already the head's build"
+                continue
+            tmp = target.with_name(".cmux.loop-new")
+            shutil.copy2(built, tmp)
+            os.replace(tmp, target)  # renamed over, as rust_swap does: a running process keeps its old inode
+            out["targets"][str(app)] = f"installed {target.stat().st_size} bytes"
+            out["installed"] = True
+        except OSError as e:
+            out["targets"][str(app)] = f"{type(e).__name__}: {e}"[:200]
+    return out
 
 
 def cargo_build(p, state, force: bool = False) -> float | None:
@@ -2577,18 +2723,23 @@ def web_reload(p, state, files: list[str]) -> dict:
     """The checkout already holds the change; Vite's watcher sends the HMR update to every open page. Asking the dev
     server for each changed module waits until it has transformed it (the update is out), bounded at 30 s."""
     import urllib.request
+    from concurrent.futures import ThreadPoolExecutor
     port = state["web"]["port"]
     t = time.monotonic()
-    for f in files:
+
+    def wait_for_module(f: str) -> None:
         url = f"http://127.0.0.1:{port}/{f[len('webviews/'):]}"
         end = time.monotonic() + 30
         while time.monotonic() < end:
             try:
                 with urllib.request.urlopen(url, timeout=10) as r:  # user-agent: loopback Vite dev server
                     r.read()
-                break
+                return
             except OSError:
                 time.sleep(0.2)
+    if files:
+        with ThreadPoolExecutor(max_workers=len(files)) as executor:
+            list(executor.map(wait_for_module, files))
     return {"ok": True, "seconds": round(time.monotonic() - t, 2)}
 
 
@@ -3112,6 +3263,11 @@ def remote_setup(args) -> int:
         if f"{os.environ.get('USER')} " not in sessions or "console" not in sessions:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
         state["console_user"] = console
+        # The slot's stable signing identity, made once per Mac (slot_sign_identity): its side copy keeps one
+        # signature across rebuilds, so a Screen Recording grant survives them.
+        sign = slot_sign_identity()
+        state["sign_identity"] = sign.get("identity") or None
+        log(f"setup: slot signing identity {sign.get('identity') or 'none: ' + str(sign.get('error'))}")
         ensure_shim(p, state)
         # Fresh: no clone yet, or a first setup that died before its checkout finished (an ssh drop mid-clone left
         # a .git with no tree and no submodules, and every later setup then skipped the checkout and failed on
@@ -3285,7 +3441,7 @@ def remote_apply(args) -> int:
     lease = live_lease(p)
     if not lease_allows(lease, getattr(args, "lease", None), getattr(args, "holder", None)):
         out.update(error=f"slot-{args.slot} is leased to {lease.get('holder')} until "
-                         f"{time.strftime('%H:%M:%S', time.localtime(lease.get('expires_at')))}; push with --lease ID",
+                         f"{time.strftime('%H:%M:%SZ', time.gmtime(lease.get('expires_at')))}; push with --lease ID",
                    lease=lease)
         print(json.dumps(out))
         return EXIT_LEASED
@@ -3316,6 +3472,14 @@ def remote_apply(args) -> int:
     # state survives) and take the slot, never a refusal (2026-12-10: two pushes right after a warm Mac's reboot
     # both died in 22-28 s on "slot-a busy: keep-warm's background build"). keep-warm's own refresh never preempts.
     t_wait = time.monotonic()
+    if yields(owner) and os.getpgid(0) != os.getpid():
+        # A build a lease may stop leads a process group of its own (as keep-warm's tick does), so busy_pgid names it
+        # and preempt_keep_warm can stop it: warm-slot's reset push (`push feat-cmux-next --owner keep-warm`) runs
+        # here over ssh, in sshd's group, and a lease was refused "busy" behind it (2026-12-16, two slots).
+        try:
+            os.setpgid(0, 0)
+        except OSError:
+            pass
     if not args.background and not yields(owner):
         out["preempted"] = preempt_keep_warm(p)
     with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else (30 if out.get("preempted") else 0),
@@ -4773,15 +4937,44 @@ def remote_lease(args) -> int:
     """A lease that dies after it was written gives the slot back: the capture gate's FileNotFoundError left the
     lease file behind, so the slot read leased to a holder that had nothing for up to its TTL (2026-12-09)."""
     claimed: dict = {}
+    stop = threading.Event()
+    args.initial_beat = stop
+    beat = threading.Thread(target=keep_initial_lease, args=(slot_paths(args.slot), claimed, args.ttl, stop),
+                            name="initial-lease-beat", daemon=True)
+    beat.start()
     try:
         return _remote_lease(args, claimed)
     except Exception as e:  # noqa: BLE001 - failed setup must not strand its own claim
+        stop.set()
         p = slot_paths(args.slot)
         drop_initial_lease(p, claimed)
         print(json.dumps({"ok": False, "slot": args.slot,
                           "error": f"lease {args.id} failed; its claim was given back if still owned: "
                                    f"{type(e).__name__}: {e}"[-800:]}))
         return 1
+    finally:
+        stop.set()
+
+
+def keep_initial_lease(p, claimed: dict, ttl: float, stop: threading.Event) -> None:
+    """Hold the slot's own record of a lease alive while that lease's first build runs. The caller is blocked in
+    `lease` and cannot renew, so a TTL (warm-slot's 1200 s) shorter than the build let keep-warm lapse the claim and
+    the lease then failed "initial lease lost or expired" on a build that succeeded (2026-12-16: two slots, builds of
+    1320 s and 1246 s under a 1200 s TTL). Renews only the same claim (id, taken_at, holder) while it is still live,
+    and never after the lease's hand-over set STOP (checked under the lease lock, so a beat never follows it)."""
+    every = max(0.05, min(60.0, float(ttl) / 4))
+    while not stop.wait(every):
+        try:
+            with LeaseLock(p):
+                if stop.is_set():
+                    return
+                held = read_lease(p)
+                now = time.time()
+                if same_initial_lease(held, claimed) and (held.get("expires_at") or 0) > now:
+                    held["expires_at"] = max(held.get("expires_at") or 0, now + float(ttl))
+                    write_lease(p, held)
+        except (OSError, ValueError):
+            continue  # one missed beat; the next one renews
 
 
 def same_initial_lease(held: dict | None, claimed: dict) -> bool:
@@ -4916,8 +5109,13 @@ def _remote_lease(args, claimed: dict) -> int:
                          start_new_session=True)
         out["web"] = "starting"
     out["remote_total_s"] = round(time.monotonic() - T, 2)
+    if stop := getattr(args, "initial_beat", None):
+        stop.set()  # before the lock: a beat that takes the lock after this writes nothing
     with LeaseLock(p):
         held = require_initial_lease(p, claimed)
+        if out["ok"]:  # the TTL is the holder's time with the slot: it starts now, not when the build began
+            held["expires_at"] = max(held.get("expires_at") or 0, time.time() + float(args.ttl))
+            write_lease(p, held)
         # A failed lease keeps the slot only FAILED_LEASE_S unless renewed: `warm-slot lease` is told it failed (exit
         # 1) and remembers no lease, so the slot read leased to nobody for its whole TTL (one slot, 2026-12-10, a PR
         # whose build failed). A holder who pushes a fix (`loop push --lease`, `warm-slot edit`) renews it.

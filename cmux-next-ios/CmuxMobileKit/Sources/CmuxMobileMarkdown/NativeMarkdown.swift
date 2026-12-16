@@ -124,6 +124,17 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         return builder.finish()
     }
 
+    /// `make` for blocks already parsed: a run of a document's blocks laid out alone (the chat draws its code
+    /// blocks as its own card between such runs, `ChatNativeMarkdownBody`).
+    public static func make(blocks: [MarkdownBlock.Kind], width: CGFloat, styles: NativeTextStyles,
+                            lineSpacing: CGFloat? = nil) -> NativeMarkdownLayout {
+        if blocks.contains(where: \.needsWebRenderer) { return NativeMarkdownLayout(blocks: [], height: 0, needsWeb: true) }
+        var builder = Builder(width: width, styles: styles)
+        builder.lineSpacing = lineSpacing
+        for kind in blocks { builder.add(kind) }
+        return builder.finish()
+    }
+
     // MARK: Building
 
     /// markdown.css margins: (top, bottom) per block; adjacent margins collapse.

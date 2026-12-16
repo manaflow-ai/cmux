@@ -112,8 +112,6 @@ extension CEFEngine {
             guard let reply = try await devTools(browserID: browserID, method: method, params: arguments) else {
                 throw CEFPageProfileError.pageGone(browserID)
             }
-            // main-actor-ok: the heap, metrics and enable/disable replies are under a few KB; the CPU profile, which
-            // runs to MBs, is read by cpuProfileParts off the main actor.
             return (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] ?? [:]
         }
         var profile = CEFPageProfile()

@@ -38,6 +38,11 @@ import yaml
 from test_ci_nightly_labels_reserved import evaluate
 
 jobs = yaml.safe_load(Path(sys.argv[1]).read_text())["jobs"]
+probe = jobs["resolve-release-ghostty-cli-helper"]
+assert probe["permissions"] == {"contents": "read"}
+assert "environment" not in probe and probe["needs"] == "pick-sign-runner"
+assert "(github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build')" in probe["if"]
+
 helper = jobs["build-ghostty-cli-helper"]
 context = {
     "github.repository_owner": "manaflow-ai",
@@ -46,22 +51,25 @@ context = {
     "github.event_name": "workflow_dispatch",
     "github.ref": "refs/heads/rc/v2.0.0-latest",
     "github.run_attempt": 1,
-    "vars.RUNNER_POOLS.macos_15": "glaeda-std-xcode-27.2",
-    "vars.MACOS_RUNNER_15": "override",
+    "needs.pick-sign-runner.outputs.runner": "blacksmith-6vcpu-macos-26",
+    "needs.pick-sign-runner.outputs.alternate": "blacksmith-12vcpu-macos-26",
+    "vars.MACOS_RUNNER_26": "override-26",
+    "vars.RUNNER_POOLS.macos_26": "pool-26",
 }
 for changes, expected in [
-    ({}, ["cmux-mac", "xcode-27.2"]),
-    ({"github.repository_id": "12345"}, context["vars.RUNNER_POOLS.macos_15"]),
-    ({"github.run_attempt": 2}, context["vars.RUNNER_POOLS.macos_15"]),
-    ({"vars.CI_PAID_MACOS_OVERFLOW": "1"}, "override"),
+    ({}, "blacksmith-6vcpu-macos-26"),
+    ({"github.run_attempt": 2}, "blacksmith-12vcpu-macos-26"),
+    ({"needs.pick-sign-runner.outputs.runner": ""}, "override-26"),
+    ({"needs.pick-sign-runner.outputs.runner": "", "vars.MACOS_RUNNER_26": ""}, "pool-26"),
     ({"github.repository_owner": "fork", "github.repository": "fork/cmux"}, "macos-15"),
 ]:
     actual = evaluate(helper["runs-on"], {**context, **changes})
     assert actual == expected, (changes, actual, expected)
 
 assert helper["permissions"] == {"contents": "read"}
-assert "environment" not in helper and helper["needs"] == "pick-sign-runner"
+assert "environment" not in helper and set(helper["needs"]) == {"pick-sign-runner", "resolve-release-ghostty-cli-helper"}
 assert "(github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build')" in helper["if"]
+assert "needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true'" in helper["if"]
 steps = {step["name"]: step for step in helper["steps"]}
 assert steps["Checkout"]["with"]["ref"] == "${{ github.sha }}"
 assert steps["Checkout"]["with"]["persist-credentials"] is False
