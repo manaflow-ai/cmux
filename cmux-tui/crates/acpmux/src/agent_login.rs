@@ -1332,6 +1332,8 @@ pub async fn start_in_flow(
     if agent == Agent::Antigravity && cli.var("GEMINI_HOME").is_some() {
         // agy itself ignores GEMINI_HOME. Use the same explicit directory at chat launch.
         cmd.arg("--gemini-dir").arg(&store);
+    }
+    if agent == Agent::Antigravity && home.is_some() {
         // agy keeps a Google sign-in in the person's keychain whatever `--gemini-dir` says: an
         // added account signs in from a private home, so its token lands in its own store
         // (antigravity_home.rs) and the default login's is never replaced.

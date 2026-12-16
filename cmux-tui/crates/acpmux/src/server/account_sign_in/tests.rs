@@ -634,8 +634,13 @@ case " $* " in
     printf '%s\n' 'Open https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=s1'
     read code || exit 1
     test "$3" = "--gemini-dir" && test "$4" = "$GEMINI_HOME" || exit 2
-    mkdir -p "$4/antigravity-cli" || exit 3
-    printf '{"id_token_email":"%s@example.com"}' "$code" > "$4/antigravity-cli/antigravity-oauth-token" || exit 4
+    store="$4"
+    if [ "$code" = second ]; then
+        test -L "$HOME/.gemini" || exit 5
+        store="$HOME/.gemini"
+    fi
+    mkdir -p "$store/antigravity-cli" || exit 3
+    printf '{"id_token_email":"%s@example.com"}' "$code" > "$store/antigravity-cli/antigravity-oauth-token" || exit 4
     exit 0
     ;;
   *)
@@ -693,7 +698,8 @@ esac
 
     let lines = std::fs::read_to_string(&log).unwrap();
     assert!(lines.contains(&format!("{}|{}|", root.display(), first.display())), "{lines}");
-    assert!(lines.contains(&format!("{}|{}|", root.display(), second.display())), "{lines}");
+    let private = login::antigravity_home::private_home_of(&second);
+    assert!(lines.contains(&format!("{}|{}|", private.display(), second.display())), "{lines}");
 
     for store in [&first, &second] {
         assert!(lines.contains(&format!("--gemini-dir {}", store.display())), "{lines}");
