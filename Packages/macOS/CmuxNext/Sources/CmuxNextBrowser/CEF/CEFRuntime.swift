@@ -368,10 +368,12 @@ final class CEFRuntime {
         state = .ready; CEFZoomSync.observeSiteZoom(on: self)
     }
 
-    /// `cef_log_severity_t` for cef.log and every helper: ERROR (4) in every build, so idle helpers do not churn the log;
-    /// WARNING (3) with CMUX_CEF_LOG_WARNINGS=1. One setting for DEV and NIGHTLY (tests/test_dev_nightly_parity.py).
-    nonisolated static let logSeverity: Int32 =
-        ProcessInfo.processInfo.environment["CMUX_CEF_LOG_WARNINGS"] == "1" ? 3 : 4
+    /// `cef_log_severity_t` for cef.log and every helper: WARNING (3) in DEBUG, ERROR (4) in release to avoid idle log churn.
+    #if DEBUG
+    nonisolated static let logSeverity: Int32 = 3
+    #else
+    nonisolated static let logSeverity: Int32 = 4
+    #endif
 
     /// Process start, from the kernel (`kinfo_proc.p_starttime`).
     nonisolated static let launchUptime: Double = {
