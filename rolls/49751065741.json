@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49751065741",
+  "recorded_at": "2026-12-16T08:40:30Z",
+  "reason": "cmux-tui 9d3d56ca944b changes the image's cmux-tui (pinned 17a32446da04)",
+  "dry_run": false,
+  "cmux_tui": "9d3d56ca944b909d3adc324768aaf668606fdb37",
+  "fixes": [
+    {
+      "sha": "9d3d56ca944b909d3adc324768aaf668606fdb37",
+      "mergedAt": "2026-12-15T23:47:58-08:00",
+      "subject": "acpmux: added Antigravity accounts sign in and run from a private home, not the person's keychain (#85426)"
+    },
+    {
+      "sha": "111f05a5a046b4d1c278ce810a3806adee481d47",
+      "mergedAt": "2026-12-16T07:37:53Z",
+      "subject": "app-client contract: list the app's spawn sites as they are now (#85355)"
+    },
+    {
+      "sha": "3e28cdd3a03ae832b8622b442ee69045a58d3f1f",
+      "mergedAt": "2026-12-15T23:37:25-08:00",
+      "subject": "feat(acpmux): sign out grok, cursor, gemini cli and muse native sign-ins (#85417)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T08:40:30Z",
+    "snapshot_id": "sh-7f6e2f743fe7474f93f7156aa33b74ba",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49751065741): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c05bf314febedd4c4854bc7b7c7d01824ac64ab4",
+    "image": "cloud-native-auto-9d3d56ca-49751065741-1",
+    "revision": "ci-49751065741-1",
+    "at": "2026-12-16T08:40:30Z"
+  },
+  "rolled_back": false
+}
