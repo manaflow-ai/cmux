@@ -392,7 +392,7 @@ describe("cmux-machine-hygiene", () => {
   // The /proc scan runs once per run over every process on the host. A
   // readlink fork per fd and a cat fork per process took 25-30 s a run on a
   // busy shared CI host, past this file's per-test timeout.
-  test.skipIf(!existsSync("/proc/self/fd"))("reads /proc without a fork per process or fd", async () => {
+  (existsSync("/proc/self/fd") ? test : test.skip)("reads /proc without a fork per process or fd", async () => {
     const m = machine();
     age(project(m, "app", "node_modules", "package.json"), 30);
     const calls = path.join(m.root, "proc.calls");
