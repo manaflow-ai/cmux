@@ -101,7 +101,7 @@ final class BrowserTabService {
     /// Stored-history reads in flight, by tab id (cancelled with the page).
     var historyFetches: [String: Task<Void, Never>] = [:]
     /// Record addresses written with no page writer (``writeRecordURL(_:for:)``), awaited by ``flushRecords()``.
-    var recordWrites: [String: Task<Void, Never>] = [:]
+    let recordWrites = BrowserTabRecordWriteQueue()
     /// Restored pages that start once their saved history is read.
     let historyStarts = BrowserHistoryStarts()
     /// The App's incognito profiles (the engines' ``BrowserSharedStores``).

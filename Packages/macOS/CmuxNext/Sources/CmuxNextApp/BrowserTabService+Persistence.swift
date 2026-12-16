@@ -11,10 +11,9 @@ extension BrowserTabService {
     func writeRecordURL(_ url: URL, for tab: TabModel) {
         guard tab.isFrontendOwned, privacy.permitsPersistence(for: tab.id, incognito: isIncognitoTab(tab.id)),
               !ProvisionalTab.isProvisional(surface: tab.surface) else { return }
-        let update = update, daemon = daemonForTab(tab), surface = tab.surface, previous = recordWrites[tab.id]
-        recordWrites[tab.id] = Task {
-            await previous?.value
-            _ = await update(daemon, surface, BrowserRecordUpdate(url: url.absoluteString, title: nil, favicon: .unchanged))
+        let update = update, daemon = daemonForTab(tab), surface = tab.surface, url = url.absoluteString
+        recordWrites.enqueue(tab.id) {
+            _ = await update(daemon, surface, BrowserRecordUpdate(url: url, title: nil, favicon: .unchanged))
         }
     }
     func untrack(_ key: String) {
@@ -26,17 +25,8 @@ extension BrowserTabService {
     }
     /// Flushes every page change still waiting out the write-back delay before quit.
     func flushRecords() async {
-        for writer in writers.values { await writer.flushNow() }
-        // Each page is asked for its scroll position at once, not in turn.
-        // task-owner: every flush is awaited before quit goes on.
-        let flushes = historyWriters.values.map { writer in Task { await writer.flushNow() } }
-        for flush in flushes { await flush.value }
-        // Last, and until none is left: quit's run loop still takes input, and an address typed during any of
-        // the awaits above or below chains on (or adds) one. The function returns with no suspension after the
-        // final check, so no typed address of the flush's time is left behind.
-        while let (id, write) = recordWrites.first {
-            await write.value
-            if recordWrites[id] == write { recordWrites[id] = nil }
-        }
+        await BrowserTabPersistence.flush(records: writers.values.map { { await $0.flushNow() } },
+                                          histories: historyWriters.values.map { { await $0.flushNow() } },
+                                          recordWrites: recordWrites)
     }
 }

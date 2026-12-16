@@ -27,6 +27,11 @@ const AGENT_CLI_APP_PROVIDER_CAPABILITY: &str = "agent-cli-app-provider-v1";
 /// on `set-personal-workspace` and the personal workspace rows.
 pub const PERSONAL_REMOTE_LOCALHOST_CAPABILITY: &str = "personal-remote-localhost-v1";
 
+/// `machine` on `new-frontend-browser-tab` and the tab's `extra.machine`:
+/// the Cloud machine a frontend browser shows (RFD 0089), so a phone forwards
+/// its `localhost` pages through that machine.
+pub const FRONTEND_BROWSER_MACHINE_CAPABILITY: &str = "frontend-browser-machine-v1";
+
 /// A pinned column may be a screen's only column (the Home dock with nothing
 /// beside it): `move-tab-to-column` with a pinned `dock` makes it from a
 /// screen's only tab without a `respawn`, and closing the last column beside
