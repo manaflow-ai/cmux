@@ -1,0 +1,37 @@
+# The nightly's Screen Sharing helper (cmux-screen-sharing) is cmux-computer-use built for macOS. Its
+# platform/macos code is cfg(target_os = "macos"), so the linux job's compile never reads it and the Mac job
+# runs Swift only: #85807 split platform/macos/actions.rs with paths that no longer resolved, landed green,
+# and the 2026-12-16 18:39Z nightly shipped with no Screen Sharing helper (a stale part, 45 errors, fixed
+# forward by #85860). This checks the crate for aarch64-apple-darwin on Linux: `cargo check` links nothing,
+# and the macOS-only dependencies (objc2, block2) are pure Rust.
+[step.computer-use-macos-check]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 600
+title = "Computer Use (the Screen Sharing helper) compiles for macOS"
+about = "cargo check -p cmux-computer-use --target aarch64-apple-darwin: the macOS desktop code the nightly's Screen Sharing helper builds from compiles at the landing head"
+needs = ["rust"]
+inputs = [
+  "ci/steps.d/computer-use-macos-check.toml",
+  "cmux-tui/crates/cmux-computer-use/**",
+  "cmux-tui/crates/cmux-process/**",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
+]
+run = '''
+set -euo pipefail
+cd cmux-tui
+export CARGO_TERM_COLOR=never CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+rustup target add aarch64-apple-darwin --toolchain "$channel"
+if ! cargo check --locked -p cmux-computer-use --lib --target aarch64-apple-darwin; then
+  echo "::error title=Screen Sharing helper::cmux-computer-use does not compile for macOS; the nightly would ship without its Screen Sharing helper"
+  exit 1
+fi
+'''
