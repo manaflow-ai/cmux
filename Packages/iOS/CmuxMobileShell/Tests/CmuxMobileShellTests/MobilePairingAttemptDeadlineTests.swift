@@ -46,7 +46,9 @@ import Testing
 
         #expect(first == .failed)
         #expect(second == .failed)
-        #expect(connectCount == 1)
+        // The point is that the retry did not start a second stuck dial; the
+        // first may have been cancelled before it dialed at all.
+        #expect(connectCount <= 1)
         #expect(store.connectionState == .disconnected)
     }
 

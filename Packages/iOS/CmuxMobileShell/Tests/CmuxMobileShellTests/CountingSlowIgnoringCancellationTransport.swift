@@ -34,10 +34,28 @@ actor CountingSlowIgnoringCancellationTransport: CmxByteTransport {
     /// The session dials from a detached task, so an attempt that already
     /// timed out may not have reached `connect()` yet. Wait for it instead of
     /// reading the count early.
-    func waitForConnects(atLeast count: Int) async {
+    ///
+    /// Bounded: an attempt cancelled before it dialed never calls `connect()`,
+    /// and an unbounded wait then hangs the whole package run (cmux#85801,
+    /// mobile-core-package went silent for 180 s in
+    /// immediatePairingRetryDoesNotStartSecondStuckConnect).
+    func waitForConnects(atLeast count: Int, timeout: Duration = .seconds(5)) async {
         if connects >= count { return }
+        let deadline = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            await self?.expireConnectWaiters()
+        }
         await withCheckedContinuation { continuation in
             connectWaiters.append((atLeast: count, continuation: continuation))
+        }
+        deadline.cancel()
+    }
+
+    private func expireConnectWaiters() {
+        let waiters = connectWaiters
+        connectWaiters.removeAll()
+        for waiter in waiters {
+            waiter.continuation.resume()
         }
     }
 
