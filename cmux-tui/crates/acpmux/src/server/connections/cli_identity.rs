@@ -174,7 +174,7 @@ pub(super) fn muse_sign_in(store: &Path) -> Option<Option<String>> {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
 
