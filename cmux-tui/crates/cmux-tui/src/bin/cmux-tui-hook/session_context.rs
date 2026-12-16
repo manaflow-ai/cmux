@@ -48,6 +48,8 @@ pub(crate) struct Peer {
 
 /// The most peers the context names; `agent list` shows every one.
 const MAX_PEERS: usize = 12;
+/// Reserve room for named peers when many terminals have only opaque ids.
+const MAX_UNNAMED_PEERS: usize = 3;
 
 /// The session's agents other than `own_terminal`, from `agent.list` and
 /// `tab.list` records: terminal agents whose session did not end (the
@@ -55,21 +57,36 @@ const MAX_PEERS: usize = 12;
 /// agent name (`agent start NAME`) no other tab has, else by terminal id.
 /// A harness word outside the agent name rule is `agent`.
 pub(crate) fn peers_from(agents: &[Value], tabs: &[Value], own_terminal: &str) -> Vec<Peer> {
-    let unique = |name: &str| tabs.iter().filter(|tab| name_of(tab) == Some(name)).count() == 1;
-    let tab_name = |terminal: &str| {
-        tabs.iter()
-            .filter(|tab| tab.get("content_id").and_then(Value::as_str) == Some(terminal))
-            .find_map(|tab| name_of(tab).filter(|name| agent_name(name) && unique(name)))
-            .map(str::to_owned)
-    };
+    // A named peer can follow a long run of unnamed terminals. Index the tabs once.
+    let mut counts = std::collections::HashMap::new();
+    for name in tabs.iter().filter_map(name_of) {
+        *counts.entry(name).or_insert(0) += 1;
+    }
+    let mut names = std::collections::HashMap::new();
+    for tab in tabs {
+        let Some(name) = name_of(tab) else { continue };
+        let Some(id) = tab.get("content_id").and_then(Value::as_str) else { continue };
+        if agent_name(name) && counts.get(name) == Some(&1) {
+            names.entry(id).or_insert(name);
+        }
+    }
     let mut peers: Vec<Peer> = Vec::new();
     let mut seen = Vec::new();
+    let mut unnamed = 0;
     for agent in agents {
         let Some(terminal) = agent.get("terminal_id").and_then(Value::as_str) else { continue };
         let state = agent.get("state").and_then(Value::as_str).unwrap_or_default();
         if terminal == own_terminal || state == "done" || seen.contains(&terminal) {
             continue;
         }
+        let name = match names.get(terminal) {
+            Some(&name) => name.to_owned(),
+            None if unnamed == MAX_UNNAMED_PEERS => continue,
+            None => {
+                unnamed += 1;
+                terminal.to_owned()
+            }
+        };
         seen.push(terminal);
         let harness = agent
             .pointer("/extra/agent")
@@ -78,7 +95,6 @@ pub(crate) fn peers_from(agents: &[Value], tabs: &[Value], own_terminal: &str) -
             .filter(|harness| agent_name(harness))
             .unwrap_or("agent")
             .to_owned();
-        let name = tab_name(terminal).unwrap_or_else(|| terminal.to_owned());
         peers.push(Peer { name, harness });
         if peers.len() == MAX_PEERS {
             break;
@@ -192,7 +208,7 @@ pub(crate) fn text(place: &Place) -> String {
         Some(peers) => {
             let names: Vec<String> =
                 peers.iter().map(|peer| format!("{} ({})", peer.name, peer.harness)).collect();
-            format!("Other agents in this session: {}.", names.join(", "))
+            format!("Terminal peers at startup include {}.", names.join(", "))
         }
     };
     format!(
@@ -201,9 +217,10 @@ pub(crate) fn text(place: &Place) -> String {
          pane, not the one the person looks at. Check your location with `{cmux} --json identify` \
          and see `{cmux} skill show` for the guide. If the person reports a warning missing \
          from your tool output, read `{cmux} terminal current screen read` in your pane. \
-         A hook can fail even when the command succeeds. {peers} To talk to an \
-         agent of this session, use `{cmux} terminal NAME send --text '...' --wait idle` \
-         (`{cmux} agent list` names them); Claude Code's SendMessage and other cross-session \
+         A hook can fail even when the command succeeds. {peers} For the current list, \
+         use `{cmux} --json agent list` and select rows with `kind=terminal`. Send to the \
+         intended peer's `terminal_id` or unique tab name with `{cmux} terminal NAME send \
+         --text '...' --wait idle`. Claude Code's SendMessage and other cross-session \
          tools do not reach them and can reach another person's session. Do not move the \
          person's focus, type into your own terminal, or close panes you did not open.",
         id(&place.screen),

@@ -63,6 +63,9 @@ fn w5q_the_context_runs_the_sessions_own_cmux_and_names_its_peers() {
         "\"$CMUX_TUI_CLI\"",
         "/opt/cmux/bin/cmux",
         "`\"$CMUX_TUI_CLI\" terminal current screen read`",
+        "`\"$CMUX_TUI_CLI\" --json agent list`",
+        "kind=terminal",
+        "terminal_id",
         "alpha (claude)",
         "term_2 (codex)",
         "terminal NAME send",
@@ -115,6 +118,20 @@ fn w5q_peers_are_the_sessions_other_running_agents() {
             Peer { name: "term_3".into(), harness: "codex".into() },
         ]
     );
+}
+
+#[test]
+fn a_long_list_of_terminal_ids_leaves_room_for_named_peers() {
+    let mut agents: Vec<_> =
+        (0..MAX_PEERS).map(|i| json!({"terminal_id": format!("term_{i}")})).collect();
+    agents.push(json!({"terminal_id": "term_last", "agent": "codex"}));
+    let tabs = [json!({"content_id": "term_last", "name": "reviewer"})];
+    let peers = peers_from(&agents, &tabs, "term_self");
+    assert_eq!(peers.len(), MAX_UNNAMED_PEERS + 1);
+    assert_eq!(peers[MAX_UNNAMED_PEERS].name, "reviewer");
+    let note = text(&Place { peers: Some(peers), ..Place::default() });
+    assert!(note.contains("reviewer (codex)"), "{note}");
+    assert!(note.contains("`cmux --json agent list`"), "{note}");
 }
 
 /// W5-Q review (PR B finding 4): without an absolute `CMUX_TUI_CLI`
