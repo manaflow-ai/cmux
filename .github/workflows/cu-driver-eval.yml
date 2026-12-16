@@ -57,9 +57,9 @@ jobs:
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
-    # The fleet queue wait (bounded by QUEUE_TIMEOUT, 4 h), then the step (--timeout 7200), then 20 min for the
+    # The fleet queue wait (bounded by QUEUE_TIMEOUT, 1 h), then the step (--timeout 7200), then 20 min for the
     # checkout, the summary and the upload.
-    timeout-minutes: 400
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
@@ -87,8 +87,10 @@ jobs:
           TASKS: ${{ inputs.tasks || '' }}
           # The team's Claude route the VM's agent reaches through the worker (cu-driver-bench.sh base_url=).
           BASE_URL: ${{ vars.CU_EVAL_BASE_URL }}
-          # Seconds the step may wait in the fleet queue (see timeout-minutes above).
-          QUEUE_TIMEOUT: "14400"
+          # Seconds the step may wait in the fleet queue (see timeout-minutes above). The first restored run's step
+          # (f6b66eb17462de43aa76403e, run 49670836818) sat 2 h 15 min at the default agent rank behind 7 queued
+          # measurements on busy GUI Macs; an hour bounds that, and a run that gets no Mac fails red, never green.
+          QUEUE_TIMEOUT: "3600"
         run: |
           set -uo pipefail
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
@@ -108,6 +110,9 @@ jobs:
           [[ -n "$TASKS" ]] && args+=(--arg="arena_tasks=$TASKS")
           queue=()
           "$client" run --help 2>/dev/null | grep -q -- --queue-timeout && queue=(--queue-timeout "$QUEUE_TIMEOUT")
+          # The daily eval ranks above plain agent steps (--priority pr) and is due when its queue wait ends
+          # (--deadline: its tier runs earliest deadline first), as cmux-next-iphone-clips.yml's nightly steps do.
+          "$client" run --help 2>/dev/null | grep -q -- '--priority {' && queue+=(--priority pr --deadline "${QUEUE_TIMEOUT}s")
           # Any measure Mac with a console session: never one pinned host.
           "$client" run --class exclusive --measurement --label measure --label gui-session-v1 ${queue[@]+"${queue[@]}"} \
             --script scripts/measure/cu-driver-bench.sh --ref "$sha" --timeout 7200 \
