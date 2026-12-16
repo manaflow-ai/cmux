@@ -97,9 +97,6 @@ jobs:
     # as the RC build. Request that capability without a size restriction. Keep
     # the explicit override and use the original pool on a rerun. The stable
     # repository ID scopes this to manaflow-ai/cmux, even among sibling forks.
-    environment:
-      name: ci-routing-agent
-      deployment: false
     permissions:
       contents: read
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || github.repository_id == '1144115288' && github.run_attempt == 1 && fromJSON('["cmux-mac","xcode-27.2"]') || fromJSON(vars.RUNNER_POOLS).macos_15 }}
@@ -180,7 +177,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         env:
-          GH_TOKEN: ${{ secrets.CI_READ_POOL_TOKEN_1 || github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/cmux-next/release_ghostty_stage.py restore
 
       - name: Build universal Ghostty CLI helper

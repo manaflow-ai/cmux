@@ -622,9 +622,8 @@ class ZeroRestAndAppTokenRouting(unittest.TestCase):
 
         release = yaml.safe_load(release_path.read_text(encoding="utf-8"))["jobs"]
 
-        # build-ghostty-cli-helper: read-pool token preferred over github.token
-        rc_verify = next(s for s in release["build-ghostty-cli-helper"]["steps"] if s.get("id") == "rc-verify")
-        self.assertIn("CI_READ_POOL_TOKEN_1", rc_verify["env"]["GH_TOKEN"])
+        # build-ghostty-cli-helper stays secretless/environmentless (test_ci_release_sdk_lane.sh)
+        self.assertNotIn("environment", release["build-ghostty-cli-helper"])
 
         # resolve-release-cmux-tui-client: write-capable CI pool tokens (1 & 2 only) + spares
         resolve_steps = release["resolve-release-cmux-tui-client"]["steps"]
