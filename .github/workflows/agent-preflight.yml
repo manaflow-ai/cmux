@@ -206,7 +206,9 @@ jobs:
             merge_base=""
           fi
           if [ -z "$merge_base" ] || ! git -C pr-head cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null \
-            || [ "$(git -C pr-head merge-base "$merge_base" "$HEAD_SHA" 2>/dev/null)" != "$merge_base" ]; then
+            || [ "$(git -C pr-head merge-base "$merge_base" "$HEAD_SHA" 2>/dev/null)" != "$merge_base" ] \
+            || { [ "$(git -C pr-head rev-parse --is-shallow-repository 2>/dev/null)" = true ] \
+                 && ! git -C pr-head rev-parse --verify "${merge_base}^" >/dev/null 2>&1; }; then
             (
               n="${GIT_CONFIG_COUNT:-0}"
               export GIT_CONFIG_COUNT="$((n + 1))" "GIT_CONFIG_KEY_$n=http.https://github.com/.extraheader" "GIT_CONFIG_VALUE_$n=$auth"
