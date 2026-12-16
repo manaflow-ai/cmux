@@ -20388,10 +20388,19 @@
       "/limit": {
         "ty": "json"
       },
+      "/order": {
+        "ty": "json"
+      },
       "/recent": {
         "ty": "json"
       },
       "/sessionId": {
+        "ty": "json"
+      },
+      "/state": {
+        "ty": "json"
+      },
+      "/summary": {
         "ty": "json"
       }
     },
