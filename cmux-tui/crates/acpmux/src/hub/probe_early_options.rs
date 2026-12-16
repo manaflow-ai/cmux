@@ -35,9 +35,7 @@ impl EarlyOptions {
             return session_new;
         };
         let id = |o: &Value| o.get("id").and_then(Value::as_str).map(str::to_owned);
-        let entry = answer
-            .entry("configOptions")
-            .or_insert_with(|| Value::Array(Vec::new()));
+        let entry = answer.entry("configOptions").or_insert_with(|| Value::Array(Vec::new()));
         if entry.is_null() {
             *entry = Value::Array(Vec::new());
         }
@@ -45,11 +43,7 @@ impl EarlyOptions {
             return session_new;
         };
         let named: Vec<String> = options.iter().filter_map(id).collect();
-        options.extend(
-            early
-                .into_iter()
-                .filter(|o| id(o).is_some_and(|i| !named.contains(&i))),
-        );
+        options.extend(early.into_iter().filter(|o| id(o).is_some_and(|i| !named.contains(&i))));
         session_new
     }
 }

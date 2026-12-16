@@ -2051,7 +2051,7 @@ jobs:
       # them at a per-runner directory outside the workspace instead
       # (scripts/ci/owned_spm_scratch.py); anywhere else it does nothing.
       - name: Keep Swift package builds on this owned Mac
-        if: ${{ env.PACKAGE_TESTS_VIA_STEP != '1' && contains(runner.name, '-glaeda') }}
+        if: ${{ env.PACKAGE_TESTS_VIA_STEP != '1' && (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) }}
         continue-on-error: true
         run: python3 scripts/ci/owned_spm_scratch.py link "$GITHUB_WORKSPACE"
 

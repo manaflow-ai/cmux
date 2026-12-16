@@ -112,7 +112,10 @@ pub fn params_rule_violation(
         return None;
     }
     let harness = acpmux.get("harness").and_then(Value::as_str).unwrap_or_default();
-    if acpmux.get("model").is_some_and(|m| m.as_str().is_none_or(|id| !is_model_id(id, Some(harness)))) {
+    if acpmux
+        .get("model")
+        .is_some_and(|m| m.as_str().is_none_or(|id| !is_model_id(id, Some(harness))))
+    {
         return Some("_meta.acpmux.model is not a model id".into());
     }
     acpmux
