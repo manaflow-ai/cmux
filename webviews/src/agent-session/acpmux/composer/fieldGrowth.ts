@@ -205,7 +205,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
             return;
           }
           const field = scroller;
-          if (field && moving.has(field)) follow(undefined, false);
+          // The old move may have landed before this frame. The delete was observed while it was
+          // running, so the rest observer intentionally ignored it. Re-read once even when the
+          // animation has just gone away so the final shrink cannot be lost.
+          if (field) follow(undefined, false);
         });
       };
       // The height the field last drew at rest, kept as it changes for any reason (a rewrap, the
