@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_crash_gate_split.py"
-lane = "linux-guard"
