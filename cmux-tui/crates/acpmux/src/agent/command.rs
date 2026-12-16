@@ -8,6 +8,8 @@ use tokio::process::Command;
 
 #[cfg(unix)]
 mod grok_key;
+#[path = "local_sandbox_command.rs"]
+mod local_sandbox_command;
 
 /// A spawn-only profile marker: remote-origin harnesses start from the
 /// explicit base below, never the daemon's ambient environment. Removed
@@ -831,37 +833,7 @@ fn build_harness_command(
         names.dedup();
         cmd.env(crate::codex_pool::THREAD_ENV, names.join(","));
     }
-    cmd.env_remove(crate::local_sandbox::FLAG_ORIGIN);
-    // Derive the local boundary only after login, machine, profile, session and secret env
-    // have been applied. The settings and API route must be the ones the child receives.
-    // Do this before stdio, process-group and CwdPin setup so no spawn hooks are lost.
-    // Every local Claude Code launch for a session gets the boundary, a planned command line or
-    // not: `Hub::bg_launch` builds one with none to learn the boundary its chat's background
-    // and workflow tasks run in, and a gate on `claude_session` left those unsandboxed.
-    let sandbox_session =
-        profile.kind == crate::config::HarnessKind::ClaudeStdio && session.is_some();
-    if sandbox_session && !remote_environment {
-        let final_env = command_env(&cmd);
-        let mut final_env_map: std::collections::BTreeMap<_, _> =
-            final_env.iter().cloned().collect();
-        if let Some(origin) = profile.env.get(crate::local_sandbox::FLAG_ORIGIN) {
-            final_env_map.insert(crate::local_sandbox::FLAG_ORIGIN.into(), origin.clone());
-        }
-        let final_args: Vec<String> =
-            cmd.as_std().get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
-        if let Some((sandbox_program, sandbox_args)) =
-            crate::local_sandbox::prefix(&final_args, cwd, &final_env_map)?
-        {
-            cmd = wrap_local_sandbox_command(
-                cmd,
-                sandbox_program,
-                sandbox_args,
-                session.map(|(id, _)| id),
-                &env,
-                &final_env,
-            );
-        }
-    }
+    cmd = local_sandbox_command::apply(cmd, profile, cwd, session, &env, remote_environment)?;
     cmd
         // Claude refuses to nest inside another Claude session.
         .env_remove("CLAUDECODE")
@@ -882,28 +854,7 @@ fn build_harness_command(
     Ok((cmd, codex))
 }
 
-/// Prefix a launch with the local sandbox while preserving the exact environment the
-/// unwrapped command would receive. Reconstructing only `get_envs()` leaves a wrapper
-/// dependent on whatever ambient environment happens to be present when it starts.
-fn wrap_local_sandbox_command(
-    cmd: Command,
-    sandbox_program: &str,
-    sandbox_args: Vec<String>,
-    session: Option<&str>,
-    scope_env: &std::collections::BTreeMap<String, String>,
-    final_env: &[(String, String)],
-) -> Command {
-    let program = cmd.as_std().get_program().to_owned();
-    let args: Vec<_> = cmd.as_std().get_args().map(|arg| arg.to_owned()).collect();
-    let mut wrapped = crate::session_scope::command(sandbox_program, session, scope_env, false);
-    wrapped.env_clear();
-    wrapped
-        .args(sandbox_args)
-        .arg(program)
-        .args(args)
-        .envs(final_env.iter().map(|(key, value)| (key, value)));
-    wrapped
-}
+pub(super) use self::local_sandbox_command::wrap_local_sandbox_command;
 
 /// OpenCode asked to ask (`opencode_ask.rs`): the `OPENCODE_CONFIG_CONTENT`
 /// `cmd` gives its agent (the profile's, else the inherited one) asks before
