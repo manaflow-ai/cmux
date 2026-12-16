@@ -168,14 +168,18 @@ fn the_holder_writes_round_trip() {
 
 #[test]
 fn a_launch_check_round_trips() {
-    let request: LaunchCheckRequest = round_trip(r#"{ "harness": "codex", "cwd": "/work/project" }"#);
+    let request: LaunchCheckRequest =
+        round_trip(r#"{ "harness": "codex", "cwd": "/work/project" }"#);
     assert_eq!(request.harness, "codex");
     assert_eq!(request.cwd, std::path::PathBuf::from("/work/project"));
     assert_eq!(
         round_trip::<LaunchCheck>(r#"{ "ready": false, "words": "sign in first" }"#),
         LaunchCheck::refused("sign in first")
     );
-    assert_eq!(serde_json::to_value(LaunchCheck::ready()).expect("writes"), json!({ "ready": true }));
+    assert_eq!(
+        serde_json::to_value(LaunchCheck::ready()).expect("writes"),
+        json!({ "ready": true })
+    );
 }
 
 #[test]
