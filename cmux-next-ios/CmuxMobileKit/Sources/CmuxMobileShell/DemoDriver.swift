@@ -293,10 +293,18 @@ struct DemoDriver {
             // caret), sending (a draft with attachments whose upload takes
             // CMUX_MOBILE_DEMO_UPLOAD_SECONDS each, default 2), or attachments
             // (three lines with two photos and a file in the tray, the default).
+            // CMUX_MOBILE_DEMO_TERMINAL_THEME=light: its Mac sends a light terminal theme (Solarized
+            // Light's background), so the page and its composer take the light look.
             shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
             shell.tab = .workspaces
             await pause(0.6)
             guard let ws = shell.store.workspace(id: "ws-cmux") else { return }
+            if ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_TERMINAL_THEME"] == "light" {
+                let background = "#fdf6e3", foreground = "#586e75"
+                CmuxMobileTerminalThemes.shared.apply(CmuxMobileMacAppearance(
+                    theme: .init(background: background, foreground: foreground, palette: (0..<8).map { _ in foreground }),
+                    terminal: ["background = \(background)", "foreground = \(foreground)"]), macID: ws.macID)
+            }
             shell.workspacesPath = [ws]
             await pause(1.0)
             guard let model = shell.terminalTabs.model(forTabID: "t-zsh") else { return }
