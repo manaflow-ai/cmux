@@ -349,6 +349,11 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const field = scroller;
         if (!field) return;
         const running = moving.get(field);
+        // A retarget replaces the running effect before the next paint. Holding the field's
+        // current height here would add a visible still frame between the old and new effects
+        // (the attachment path's second shape read), which the one-motion judge correctly sees
+        // as a restart. The hold remains for a move first started by a post-layout observer.
+        const retargeting = running !== undefined;
         // Where the field is drawn now: mid-motion, the motion's height this frame.
         const from = running ? field.getBoundingClientRect().height : shown;
         // A hold from an earlier call is drawn in `from`; every read of the field's natural height below
@@ -380,7 +385,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         if (running && moves && Math.abs(to - running.to) < 0.5) {
           reattach(running.animation, effect ?? null, startTime);
           field.scrollTop = running.reveal ? scrolled : 0;
-          if (afterLayout) holdFirstFrame(field, from / scale);
+          if (afterLayout && !retargeting) holdFirstFrame(field, from / scale);
           return;
         }
         if (running) land(field);
@@ -451,7 +456,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         // flashThumbOnLength, told before this) is the motion's too: the draft fits where it lands.
         if (!capped) unmarkScrolling(field);
         run(field, motion);
-        if (afterLayout) holdFirstFrame(field, from / scale);
+        if (afterLayout && !retargeting) holdFirstFrame(field, from / scale);
         observer?.observe(view.dom);
         // Give the dock both endpoints and the identity of the animation it follows.
         let claimed = !outside;
