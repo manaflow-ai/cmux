@@ -11,7 +11,7 @@ struct CmuxAppLinksTests {
     private let scheme = "cmux-dev-mytag"
 
     private func link(_ text: String, chiefHost: String? = "chief:2e448bc2") -> DeepLink? {
-        CmuxAppLinks.link(for: URL(string: text)!, linkScheme: scheme, chiefHost: chiefHost)
+        DeepLink.appLink(for: URL(string: text)!, linkScheme: scheme, chiefHost: chiefHost)
     }
 
     @Test func aWorkspaceLinkInTheChiefsSchemeOrThisBuildsOpensThatWorkspace() {

@@ -1048,6 +1048,42 @@
           }
         }
       }
+    },
+    "artifactLink.noCLI" : {
+      "comment" : "Why an artifact link did not open; follows \"Could not open artifact ID:\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "this build does not include the cmux CLI"
+          }
+        }
+      }
+    },
+    "artifactLink.didNotFinish" : {
+      "comment" : "Why an artifact link did not open",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it did not finish in time"
+          }
+        }
+      }
+    },
+    "artifactLink.failed" : {
+      "comment" : "Toast: an artifact link did not open. 1: the artifact id, 2: why",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not open artifact %1$@: %2$@"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
