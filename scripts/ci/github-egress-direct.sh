@@ -27,7 +27,13 @@
 # github_egress_retry_direct LOG
 #   LOG is a failed fetch's output. When the proxy was the route and LOG shows
 #   a proxy- or tunnel-shaped failure, go direct and return 0: the caller tries
-#   once more. Otherwise (already direct, no proxy, another failure) return 1.
+#   once more. Otherwise (already direct, no proxy, another failure,
+#   CMUX_GITHUB_EGRESS_PROBE=0) return 1.
+#
+# CMUX_GITHUB_EGRESS_PROBE=0 keeps the proxy the only route: neither helper
+# goes direct. A GitHub-blocked drill (RFD 0265) sets it so a failure behind
+# the proxy stays a failure instead of reaching github.com around it;
+# scripts/cmux-next/lib/origin-net.sh reads it the same way.
 #
 # Going direct sets an empty http.proxy and http.https://github.com/.proxy
 # through GIT_CONFIG_COUNT (kept configs such as pack.threads or the
@@ -92,6 +98,7 @@ github_egress__proxy_failure() {
 
 github_egress_retry_direct() {
   local log="$1" line
+  [ "${CMUX_GITHUB_EGRESS_PROBE:-1}" != 0 ] || return 1
   [ "${CMUX_GITHUB_EGRESS_DIRECT:-0}" != 1 ] || return 1
   [ -n "$(github_egress__proxy)" ] || return 1
   github_egress__proxy_failure "$log" || return 1

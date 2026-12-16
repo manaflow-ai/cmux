@@ -95,6 +95,17 @@ grep -q 'second: no retry' "$TMP_DIR/out" || fail "a failure after going direct 
 grep -q '^proxy=\[\]$' "$TMP_DIR/out" || fail "retry_direct left the proxy in place"
 echo "PASS: a proxy-shaped fetch failure is retried once, direct"
 
+# 4b. CMUX_GITHUB_EGRESS_PROBE=0 (a GitHub-blocked drill's opt-out, RFD 0265): the same proxy-shaped failure
+# is not retried direct and the proxy stays the route.
+"${clean_env[@]}" CMUX_GITHUB_EGRESS_PROBE=0 bash -c '
+  set -euo pipefail; source "$1"
+  if github_egress_retry_direct "$2"; then echo "optout: retried"; else echo "optout: no retry"; fi
+  echo "proxy=[$(git config --get-urlmatch http.proxy https://github.com/ || true)] direct=${CMUX_GITHUB_EGRESS_DIRECT:-0}"
+' _ "$HELPER" "$TMP_DIR/fetch.log" > "$TMP_DIR/out" 2>&1 || fail "retry_direct with the opt-out exited nonzero"
+grep -q 'optout: no retry' "$TMP_DIR/out" || fail "CMUX_GITHUB_EGRESS_PROBE=0: a proxy-shaped failure went direct"
+grep -q '^proxy=\[http://127.0.0.1:18434\] direct=0$' "$TMP_DIR/out" || fail "CMUX_GITHUB_EGRESS_PROBE=0: the proxy was dropped"
+echo "PASS: CMUX_GITHUB_EGRESS_PROBE=0 never goes direct"
+
 # A fake `swift` and `xcodebuild` (as a command for the wrapper): they fail with the proxy's error while git
 # would route github.com through the proxy, and succeed once it would not. Each call is counted in CALLS.
 mkdir -p "$TMP_DIR/bin" "$TMP_DIR/pkg"
@@ -134,7 +145,7 @@ ln -sf fake-fetch "$TMP_DIR/bin/swift"
 # 5. swift package resolve through the proxy fails, then resolves direct at once (no backoff try spent).
 use_proxy "http://127.0.0.1:18434"
 rm -f "$TMP_DIR/calls"
-"${clean_env[@]}" PATH="$TMP_DIR/bin:$PATH" CALLS="$TMP_DIR/calls" CMUX_GITHUB_EGRESS_PROBE=0 \
+"${clean_env[@]}" PATH="$TMP_DIR/bin:$PATH" CALLS="$TMP_DIR/calls" CMUX_GITHUB_EGRESS_PROBED=1 \
   CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS="30 30" CMUX_SWIFTPM_SEED_ARTIFACTS=0 \
   bash -c 'set -euo pipefail; source "$1"; swiftpm_resolve_package "$2"; echo "resolve returned"' _ "$GUARD" "$TMP_DIR/pkg" \
   > "$TMP_DIR/out" 2>&1 || fail "swift package resolve did not recover direct"
@@ -144,7 +155,7 @@ echo "PASS: swift package resolve retries once, direct, on a proxy failure"
 
 # 6. The xcodebuild wrapper: a package resolve that failed on the proxy runs the build once more, direct.
 rm -f "$TMP_DIR/calls"
-"${clean_env[@]}" CALLS="$TMP_DIR/calls" CMUX_GITHUB_EGRESS_PROBE=0 CMUX_XCODEBUILD_HEARTBEAT_SECONDS=30 \
+"${clean_env[@]}" CALLS="$TMP_DIR/calls" CMUX_GITHUB_EGRESS_PROBED=1 CMUX_XCODEBUILD_HEARTBEAT_SECONDS=30 \
   RUNNER_TEMP="$TMP_DIR" "$WRAPPER" -- "$TMP_DIR/bin/fake-fetch" > "$TMP_DIR/out" 2>&1 \
   || fail "the wrapper did not recover from a proxy resolve failure"
 [ "$(cat "$TMP_DIR/calls")" -eq 2 ] || fail "wrapper: $(cat "$TMP_DIR/calls") build(s), expected 2"
@@ -154,7 +165,7 @@ echo "PASS: the xcodebuild wrapper reruns a proxy-failed package resolve once, d
 # 6b. The rerun clears the result bundle the first attempt wrote (xcodebuild refuses an existing one,
 # status 64; capture run 45909447010 failed that way).
 rm -rf "$TMP_DIR/calls" "$TMP_DIR/attempt-1.xcresult"
-"${clean_env[@]}" CALLS="$TMP_DIR/calls" CMUX_GITHUB_EGRESS_PROBE=0 CMUX_XCODEBUILD_HEARTBEAT_SECONDS=30 \
+"${clean_env[@]}" CALLS="$TMP_DIR/calls" CMUX_GITHUB_EGRESS_PROBED=1 CMUX_XCODEBUILD_HEARTBEAT_SECONDS=30 \
   RUNNER_TEMP="$TMP_DIR" "$WRAPPER" -- "$TMP_DIR/bin/fake-fetch" -resultBundlePath "$TMP_DIR/attempt-1.xcresult" \
   > "$TMP_DIR/out" 2>&1 || fail "wrapper: the direct rerun failed on the first attempt's result bundle: $(tail -3 "$TMP_DIR/out")"
 [ "$(cat "$TMP_DIR/calls")" -eq 2 ] || fail "wrapper with a result bundle: $(cat "$TMP_DIR/calls") build(s), expected 2"
