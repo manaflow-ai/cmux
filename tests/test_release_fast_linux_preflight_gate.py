@@ -6,6 +6,7 @@ import hashlib
 from pathlib import Path
 import sys
 import unittest
+import urllib.error
 
 import yaml
 
@@ -328,6 +329,98 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
                 {"build-ghostty-cli-helper", "resolve-release-cmux-tui-client", "resolve-variants"} <= sign_needs,
                 f"{sign_job} must wait for resolve-release-cmux-tui-client's Linux slice preflight",
             )
+
+    def test_retries_transient_read_timeout_and_caps_per_attempt_timeout(self) -> None:
+        manifest_url = f"http://127.0.0.1/cmux-tui/{COMMIT}/manifest.json"
+        seen_timeouts: list[float] = []
+        sleeps: list[float] = []
+
+        def fetch(url: str, timeout: float) -> dict:
+            self.assertEqual(url, manifest_url)
+            seen_timeouts.append(timeout)
+            if len(seen_timeouts) == 1:
+                raise TimeoutError("The read operation timed out")
+            return {
+                "commit": COMMIT,
+                "binaries": _binaries_for("aarch64-apple-darwin", "x86_64-apple-darwin"),
+            }
+
+        result = preflight.run_preflight(
+            commit=COMMIT,
+            key=KEY,
+            variants_raw="arm64 x86_64 universal",
+            event_name="push",
+            base_url="http://127.0.0.1/cmux-tui",
+            fetcher=fetch,
+            clock=FakeClock([0.0, 0.0, 8.0, 8.5, 9.0]),
+            sleep=sleeps.append,
+        )
+        self.assertEqual(result.status, "PASS")
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(len(seen_timeouts), 2)
+        self.assertTrue(all(t <= preflight.DEFAULT_ATTEMPT_TIMEOUT_SECONDS for t in seen_timeouts))
+        self.assertEqual(sleeps, [preflight.DEFAULT_RETRY_BACKOFF_SECONDS])
+
+    def test_does_not_retry_http_404_on_primary_manifest(self) -> None:
+        attempts = 0
+        sleeps: list[float] = []
+
+        def fetch(url: str, _t: float) -> dict:
+            nonlocal attempts
+            attempts += 1
+            raise urllib.error.HTTPError(url, 404, "Not Found", hdrs=None, fp=None)
+
+        result = preflight.run_preflight(
+            commit=COMMIT,
+            key=KEY,
+            variants_raw="arm64",
+            base_url="http://127.0.0.1/cmux-tui",
+            fetcher=fetch,
+            clock=FakeClock([0.0, 0.1, 0.2]),
+            sleep=sleeps.append,
+        )
+        self.assertEqual(result.status, "FAIL")
+        self.assertEqual(attempts, 1)
+        self.assertEqual(sleeps, [])
+
+    def test_retries_transient_http_503_on_universal_json(self) -> None:
+        docs = {
+            f"http://127.0.0.1/cmux-tui/{COMMIT}/manifest.json": {
+                "commit": COMMIT,
+                "binaries": _binaries_for("aarch64-apple-darwin"),
+            },
+            f"http://127.0.0.1/cmux-tui/tree/{KEY}/universal.json": {
+                "key": KEY,
+                "commit": COMMIT,
+                "binaries": _binaries_for("x86_64-apple-darwin"),
+            },
+        }
+        uni_attempts = 0
+        sleeps: list[float] = []
+
+        def fetch(url: str, _t: float) -> dict:
+            nonlocal uni_attempts
+            if url.endswith("/universal.json"):
+                uni_attempts += 1
+                if uni_attempts == 1:
+                    raise urllib.error.HTTPError(url, 503, "Service Unavailable", hdrs=None, fp=None)
+            if url not in docs:
+                raise urllib.error.HTTPError(url, 404, "Not Found", hdrs=None, fp=None)
+            return docs[url]
+
+        result = preflight.run_preflight(
+            commit=COMMIT,
+            key=KEY,
+            variants_raw="universal",
+            event_name="push",
+            base_url="http://127.0.0.1/cmux-tui",
+            fetcher=fetch,
+            clock=FakeClock([0.0, 0.1, 0.2, 0.3, 0.4, 1.0, 1.5, 2.0]),
+            sleep=sleeps.append,
+        )
+        self.assertEqual(result.status, "PASS")
+        self.assertEqual(uni_attempts, 2)
+        self.assertEqual(sleeps, [preflight.DEFAULT_RETRY_BACKOFF_SECONDS])
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ both leave nothing running past the step.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import subprocess
@@ -23,6 +24,11 @@ import unittest
 from pathlib import Path
 
 import yaml
+
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+_process_gone_spec = importlib.util.spec_from_file_location("process_gone", Path(__file__).resolve().parent / "process_gone.py")
+process_gone = importlib.util.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
@@ -125,8 +131,7 @@ sys.exit(1)
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("not finished", summary.read_text())
-            with self.assertRaises(ProcessLookupError):
-                os.kill(int((root / "pid").read_text()), 0)
+            self.assertTrue(process_gone.died(int((root / "pid").read_text())), "the stalled wait client outlived the step")
 
     def test_no_helper_runs_into_a_stray_process_fence(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]

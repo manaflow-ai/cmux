@@ -1,15 +1,53 @@
 public import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
+import CmuxNextCompat
 
 /// The empty Dock page (Austin 2026-12-10): what a dock with no tab shows, a fresh ⌥⌘B dock with nothing to restore
 /// or one whose last tab closed. It says what the Dock is and offers a first tab: New Chat (the composer, also Return)
-/// or New Terminal. One quiet color throughout: no accent, no default-button blue (Austin: "more monotone"). The dock
+/// or New Terminal, plus the existing Chief when available. One quiet color throughout: no accent, no default-button blue (Austin: "more monotone"). The dock
 /// never closes by itself; the line under the buttons says which keys hide it.
 @MainActor
 public final class DockEmptyView: NSView {
     /// A first tab: New Chat (false; also Return) opens the composer, New Terminal (true) a terminal.
     public var onNew: ((_ terminal: Bool) -> Void)?
+    /// The window supplies its localized Chief name only for the right Dock.
+    private var onChief: (@MainActor (String) -> Void)?
+    private var chiefConversation: (@MainActor @Sendable () -> String?)?
+    private var chiefWatch: Task<Void, Never>?
+
+    /// Keep the choice visible while the preferred Chief loads. Each click opens the current conversation.
+    public func configureChief(title: String?, conversation: @escaping @MainActor @Sendable () -> String?,
+                               open: @escaping @MainActor (String) -> Void) {
+        chiefTitle = title
+        chiefConversation = title == nil ? nil : conversation
+        onChief = title == nil ? nil : open
+        watchChief()
+    }
+
+    private func watchChief() {
+        chiefWatch?.cancel()
+        guard let conversation = chiefConversation else { return }
+        let (first, later) = ObservationStream.current { conversation() != nil }
+        chiefButton.isEnabled = first
+        guard window != nil else { return }
+        // task-owner: the empty page, cancelled when detached or configured for another edge.
+        chiefWatch = Task { [weak self] in
+            for await enabled in later {
+                guard let self, !Task.isCancelled else { return }
+                self.chiefButton.isEnabled = enabled
+            }
+        }
+    }
+    private var chiefTitle: String? {
+        didSet {
+            guard chiefTitle != oldValue else { return }
+            chiefButton.title = chiefTitle ?? ""
+            chiefButton.isHidden = chiefTitle == nil
+            needsLayout = true
+            applyColors()
+        }
+    }
     /// The Toggle Right Dock shortcut as the menu shows it (⌥⌘B by default); nil hides the line.
     public var hideShortcut: String? {
         didSet {
@@ -19,10 +57,31 @@ public final class DockEmptyView: NSView {
         }
     }
 
+    private var dropHighlight: DropHighlightView?
+
+    /// There is no layout overlay until the first pane arrives.
+    public func showDropTarget(_ visible: Bool) {
+        guard visible else {
+            dropHighlight?.removeFromSuperview()
+            dropHighlight = nil
+            return
+        }
+        if dropHighlight?.frame == bounds { return }
+        let highlight = dropHighlight ?? DropHighlightView()
+        if dropHighlight == nil { addSubview(highlight) }
+        dropHighlight = highlight
+        highlight.frame = bounds
+        let rect = highlight.bounds
+        _ = highlight.show(rect, region: rect, zone: .center, text: "", inset: Metrics.space2,
+                           cornerRadius: Metrics.space4, pointer: CGPoint(x: rect.midX, y: rect.midY), animated: false)
+    }
+
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: LayoutStrings.dockEmptyTitle)
     private let subtitleLabel = NSTextField(wrappingLabelWithString: LayoutStrings.dockEmptyExplainer)
     private let hintLabel = NSTextField(labelWithString: "")
+    private lazy var chiefButton = Self.button("", icon: .home, action: #selector(openChief), target: self)
+    private lazy var actionWidth = starts.widthAnchor.constraint(equalToConstant: 220)
     private lazy var starts = NSStackView(views: [chatButton, terminalButton])
     private lazy var chatButton = Self.button(LayoutStrings.dockEmptyNewChat, icon: .agentChat, action: #selector(newChat), target: self)
     private lazy var terminalButton = Self.button(LayoutStrings.dockEmptyNewTerminal, icon: .tabTerminal, action: #selector(newTerminal), target: self)
@@ -52,17 +111,20 @@ public final class DockEmptyView: NSView {
         hintLabel.alignment = .center
         hintLabel.isHidden = true
 
-        starts.orientation = .horizontal // side by side; stacked in a dock too narrow for both (`layout`)
+        starts.orientation = .horizontal
         starts.spacing = Metrics.space5
         starts.alignment = .centerY
         starts.distribution = .fillEqually
-        let stack = NSStackView(views: [iconView, titleLabel, subtitleLabel, starts, hintLabel])
+        let stack = NSStackView(views: [iconView, titleLabel, subtitleLabel, starts, chiefButton, hintLabel])
+        // Keep the width constraint attached on edges without a Chief button.
+        stack.detachesHiddenViews = false
+        chiefButton.isHidden = true
         stack.orientation = .vertical
         stack.spacing = Metrics.space4
         stack.alignment = .centerX
         stack.setCustomSpacing(Metrics.space5, after: iconView)
         stack.setCustomSpacing(Metrics.space6, after: subtitleLabel)
-        stack.setCustomSpacing(Metrics.space6, after: starts)
+        stack.setCustomSpacing(Metrics.space6, after: chiefButton)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -70,6 +132,7 @@ public final class DockEmptyView: NSView {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Metrics.space6),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Metrics.space6),
+            chiefButton.widthAnchor.constraint(equalTo: starts.widthAnchor),
             chatButton.widthAnchor.constraint(equalTo: terminalButton.widthAnchor),
             chatButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 128),
         ])
@@ -91,8 +154,16 @@ public final class DockEmptyView: NSView {
     override public func layout() {
         let width = min(280, max(0, bounds.width - 2 * Metrics.space6))
         if subtitleLabel.preferredMaxLayoutWidth != width { subtitleLabel.preferredMaxLayoutWidth = width }
-        let side: NSUserInterfaceLayoutOrientation = bounds.width < 2 * 128 + Metrics.space5 + 2 * Metrics.space6 ? .vertical : .horizontal
-        if starts.orientation != side { starts.orientation = side }
+        let stacked = chiefTitle != nil || width < 2 * 128 + Metrics.space5
+        let side: NSUserInterfaceLayoutOrientation = stacked ? .vertical : .horizontal
+        if starts.orientation != side {
+            starts.orientation = side
+            starts.alignment = stacked ? .width : .centerY
+            starts.spacing = stacked ? Metrics.space4 : Metrics.space5
+        }
+        actionWidth.constant = max(128, min(220, width))
+        actionWidth.isActive = stacked
+        if dropHighlight != nil { showDropTarget(true) }
         super.layout()
     }
 
@@ -103,6 +174,7 @@ public final class DockEmptyView: NSView {
 
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        watchChief()
         applyColors()
     }
 
@@ -118,7 +190,7 @@ public final class DockEmptyView: NSView {
             let tone = Palette.textSecondary
             for label in [titleLabel, subtitleLabel, hintLabel] { label.textColor = tone }
             iconView.contentTintColor = tone
-            for case let button as DockEmptyButton in [chatButton, terminalButton] {
+            for case let button as DockEmptyButton in [chatButton, terminalButton, chiefButton] {
                 (button.fill, button.hover) = (Palette.groupFill, Palette.hoverFill)
                 button.contentTintColor = tone
                 button.attributedTitle = NSAttributedString(string: button.title, attributes: [.foregroundColor: tone, .font: Typography.body])
@@ -126,6 +198,7 @@ public final class DockEmptyView: NSView {
         }
     }
 
+    @objc private func openChief() { if let id = chiefConversation?() { onChief?(id) } }
     @objc private func newChat() { onNew?(false) }
     @objc private func newTerminal() { onNew?(true) }
 
@@ -137,7 +210,7 @@ public final class DockEmptyView: NSView {
     }
 }
 
-/// One of the empty Dock page's two choices: a flat rounded pill on the page's quiet fill, a shade lighter under the
+/// One of the empty Dock page's choices: a flat rounded pill on the page's quiet fill, a shade lighter under the
 /// pointer; no bezel and no accent.
 @MainActor
 final class DockEmptyButton: NSButton {
