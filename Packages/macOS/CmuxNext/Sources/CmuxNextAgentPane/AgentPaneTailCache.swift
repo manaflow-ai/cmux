@@ -79,6 +79,8 @@ public final class AgentPaneTailCache {
     /// until its one disk read answers.
     private var comparisons: [UInt64: Task<Void, Never>] = [:]
     private var comparisonCount: UInt64 = 0
+    /// Tails changed while launch warmup reads disk. A foreground forget or hand-over wins.
+    private var prewarmChanges: Set<String>?
 
     /// ``shared`` is the one store both hosts answer from. A second one would split the cache: a
     /// tail handed to one would be invisible to the other, and a chat would open cold for no
@@ -105,6 +107,7 @@ public final class AgentPaneTailCache {
 
     /// Keeps `tail` in memory only: what the disk tier read back, which it already holds.
     private func hold(_ tail: JSONValue?, for sessionId: String) {
+        prewarmChanges?.insert(sessionId)
         reads[sessionId]?.changes &+= 1
         var kept = entries.filter { $0.sessionId != sessionId }
         if let tail { kept.append(Entry(sessionId: sessionId, tail: tail)) }
@@ -204,14 +207,18 @@ public final class AgentPaneTailCache {
     /// Warms up to `limit` recent chat tails from the disk tier into memory off the main thread so
     /// the first sidebar click after launch hands its tail over synchronously on `adoptSession`.
     public func prewarmRecentFromDisk(limit: Int = 24) {
-        guard let disk, acceptsTails else { return }
+        guard let disk, acceptsTails, prewarmChanges == nil else { return }
         let generation = generation
+        prewarmChanges = []
         // task-owner: one bounded launch prewarm of recent tails from disk into memory
         Task { [weak self] in
             let recent = await disk.readRecent(limit: limit)
-            guard let self, generation == self.generation, acceptsTails, !recent.isEmpty else { return }
+            guard let self else { return }
+            let changed = prewarmChanges ?? []
+            prewarmChanges = nil
+            guard generation == self.generation, acceptsTails else { return }
             for (sessionId, tail) in recent {
-                guard self.tail(for: sessionId) == nil, reads[sessionId] == nil else { continue }
+                guard !changed.contains(sessionId), self.tail(for: sessionId) == nil, reads[sessionId] == nil else { continue }
                 hold(tail, for: sessionId)
             }
         }
