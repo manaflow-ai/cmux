@@ -1338,7 +1338,11 @@ jobs:
           grep -q "<sparkle:minimumSystemVersion>${SPARKLE_MINIMUM_SYSTEM_VERSION}</sparkle:minimumSystemVersion>" "$APPCAST_OUT"
           if [ "$RELEASE_VARIANT" = arm64 ] || [ -n "${CMUX_TUI_ARM64_ONLY:-}" ]; then
             python3 tests/test_appcast_require_arm64.py
-            python3 scripts/cmux-next/appcast-require-arm64.py "$APPCAST_OUT"
+            if [ -n "$PREPARE_TAG" ] && [ "$RELEASE_VARIANT" = arm64 ]; then
+              python3 scripts/cmux-next/appcast-require-arm64.py "$APPCAST_OUT" --thin
+            else
+              python3 scripts/cmux-next/appcast-require-arm64.py "$APPCAST_OUT"
+            fi
             grep -q '<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>' "$APPCAST_OUT"
           fi
           mkdir -p release-handoff
@@ -1396,7 +1400,7 @@ jobs:
           PACKAGE_DIGEST: ${{ steps.package.outputs.artifact-digest }}
         run: python3 -I .github/scripts/public_release_prepare.py record
 
-      - name: Retain the prepared public release receipt
+      - name: Retain the prepared public release receipt for ${{ matrix.variant }}
         if: inputs.prepare_tag && steps.package.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
