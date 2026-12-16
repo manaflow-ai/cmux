@@ -9,6 +9,20 @@ import QuartzCore
 // edge; opening, it opens down and they move down with it. No member slides past another and nothing draws under the
 // rows below. The masks are render-server springs like the rows' (`SidebarDragSpring`): no layout per frame.
 extension SidebarListViewComponents {
+    /// The layout no longer owns a closing member. Keep its clip and its landing frame in step with the header.
+    func resizeGroupRowsAndLines() {
+        for (view, level) in geometryPass.foldingRows.values where view.superview === self {
+            guard var end = view.closingEnd else { continue }
+            let target = pillFrame(level: level, header: view.key.isGroupHeader, y: view.frame.minY, height: view.frame.height)
+            end.origin.x = target.minX
+            end.size.width = target.width
+            view.closingEnd = end
+            view.targetSize?.width = target.width
+            view.setSidebarFrame(target, in: self)
+        }
+        groupLineViews.resize(in: self)
+    }
+
     /// Masks `rows` (the members leaving or opening, at their own frames) to the slot from `top` (the group header's
     /// bottom edge, list coordinates) down: `start` tall now, `end` tall when the fold ends (0 for a collapse, the members'
     /// height for an open). Only where the fold's springs run (movement on, in a window that draws); else the rows land

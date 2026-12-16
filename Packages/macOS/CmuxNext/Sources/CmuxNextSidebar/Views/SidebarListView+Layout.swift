@@ -621,7 +621,7 @@ extension SidebarListViewComponents {
                 view.targetSize = target.size
                 view.setSidebarFrame(target, in: self)
             }
-            groupLineViews.resize(in: self)
+            resizeGroupRowsAndLines()
         }
         decorations.frame = bounds
         // The stuck header (set home above) takes the new width at its stuck place.

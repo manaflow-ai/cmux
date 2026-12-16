@@ -163,6 +163,56 @@ import Testing
                     if let rail = line.rail { #expect(frames.contains(rail)) }
                 }
             }
+
+            // The rows can disappear before the fade finishes. Retain the actual views and remove their anchors.
+            let views = list.groupLineViews.views(for: child.id)
+            let previous = list.displayed
+            let motion = list.groupLineViews.update([], from: list.groupLineViews.lines, in: list,
+                                                    above: list.decorations, animated: true)
+            defer { motion.leaving.forEach { $0.removeFromSuperview() } }
+            try #require(!views.isEmpty)
+            for view in views { try #require(motion.leaving.contains { $0 === view }) }
+            list.displayed = .empty
+            list.setFrameSize(NSSize(width: 155, height: list.frame.height))
+            list.displayed = previous
+            let expected = try #require(list.groupLines(previous).first { $0.group == child.id })
+            let frames = views.map(\.frame)
+            #expect(frames.contains(expected.frame))
+            if let rail = expected.rail { #expect(frames.contains(rail)) }
+        }
+    }
+
+    @Test(.enabled("needs an awake display for the closing spring") {
+        await SidebarInsertWhileDisplayAsleepTests.animatesHere()
+    })
+    func resizingWhileAMemberClosesPreservesItsFold() throws {
+        let previous = Motion.reduceMotionOverride
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = previous }
+        let (sidebar, window) = Self.sidebar()
+        defer { window.close() }
+        let list = sidebar.list
+        list.setFrameSize(NSSize(width: 224, height: list.frame.height))
+        let key = SidebarRowKey.workspace(Self.members[0])
+        let member = try #require(list.rowViews[key])
+        list.model.noteUserIntent()
+        list.model.setGroupCollapsed(Self.open, true)
+        try #require(list.rowViews[key] == nil && member.superview === list)
+        let clip = try #require(member.layer?.mask)
+        try #require(clip.name == SidebarListView.foldClipName)
+        let slot = clip.frame
+        let before = member.frame
+        for width in [CGFloat(360), 224] {
+            list.setFrameSize(NSSize(width: width, height: list.frame.height))
+            let header = try #require(list.rowViews[.group(Self.open)]).frame
+            #expect(member.frame.maxX == header.maxX)
+            #expect(member.closingEnd?.maxX == header.maxX)
+            #expect(member.frame.minY == before.minY)
+            #expect(member.frame.height == before.height)
+            #expect(member.layer?.mask === clip)
+            #expect(clip.frame.width == list.bounds.width)
+            #expect(clip.frame.minY == slot.minY)
+            #expect(clip.frame.height == slot.height)
         }
     }
 

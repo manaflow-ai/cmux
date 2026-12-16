@@ -285,9 +285,15 @@ extension SidebarGroupLine {
 extension SidebarGroupLine {
     /// The horizontal edges follow the header, including when a narrow list caps a nested group's indent.
     /// A drag or fold owns the vertical extent, which can still be moving.
-    mutating func resize(in list: SidebarListView) -> Bool {
-        guard let row = list.displayed.row(for: soleMember ?? .group(group)) else { return false }
-        let head = list.frame(for: row)
+    mutating func resize(in list: SidebarListView, departing: Bool = false) {
+        let head: CGRect
+        if !departing, let row = list.displayed.row(for: soleMember ?? .group(group)) {
+            head = list.frame(for: row)
+        } else {
+            // A parent fold removes a nested header before its outline finishes fading.
+            // Its previous depth still positions the outline even if the key has already reappeared.
+            head = list.pillFrame(level: level + 1, header: soleMember == nil, y: frame.minY, height: frame.height)
+        }
         if isBlock {
             let outset = background.drawsCard ? SidebarStyle.groupRailReach : 0
             frame.origin.x = head.minX - outset
@@ -298,7 +304,6 @@ extension SidebarGroupLine {
         } else {
             frame.origin.x = Self.railX(head)
         }
-        return true
     }
 
     private static func guideX(_ head: CGRect, width: CGFloat) -> CGFloat {

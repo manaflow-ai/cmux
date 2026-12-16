@@ -139,14 +139,15 @@ final class SidebarGroupLineViews {
     /// independent of the number of members, even when a group's header has scrolled out of view.
     func resize(in list: SidebarListView) {
         for index in lines.indices {
-            guard lines[index].resize(in: list) else { continue }
+            lines[index].resize(in: list)
             for part in Part.allCases {
                 guard let target = part.of(lines[index]) else { continue }
                 views[part]?[target.group]?.resizeLine(to: target.frame, in: list)
             }
         }
         for (view, var line) in leavingViews where view.superview === list {
-            if line.resize(in: list) { view.resizeLine(to: line.frame, in: list) }
+            line.resize(in: list, departing: true)
+            view.resizeLine(to: line.frame, in: list)
         }
     }
 
