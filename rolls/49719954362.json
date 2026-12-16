@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49719954362",
+  "recorded_at": "2026-12-16T04:55:28Z",
+  "reason": "cmux-tui 9e542a175d16 changes the image's cmux-tui (pinned 97c3fc349b28)",
+  "dry_run": false,
+  "cmux_tui": "9e542a175d16aa6bb78dba3554af208b6d8806e4",
+  "fixes": [
+    {
+      "sha": "55e6f1e000109e8e80b8f7ef7a8e110b067ec20c",
+      "mergedAt": "2026-12-16T04:13:05Z",
+      "subject": "acpmux tests: durable_agents reads a stopped daemon's chat as the next daemon does (#85044)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T04:55:28Z",
+    "snapshot_id": "sh-244323aa28b040a2a45abcd717575a0c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49719954362): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "054b029f572d2190f46386c2a83b9ca59679010d",
+    "image": "cloud-native-auto-9e542a17-49719954362-1",
+    "revision": "ci-49719954362-1",
+    "at": "2026-12-16T04:55:28Z"
+  },
+  "rolled_back": false
+}
