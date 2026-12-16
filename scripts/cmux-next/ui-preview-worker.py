@@ -907,7 +907,8 @@ class Gallery:
         raise LookError(f"gallery:dev did not answer in {GALLERY_UP_SECONDS} s")
 
     def stop(self) -> None:
-        if self.proc is not None and self.proc.poll() is None:
+        if self.proc is not None:
+            # Its own group, whatever the leader's state: a child of an exited leader goes too.
             with _suppress():
                 os.killpg(self.proc.pid, signal.SIGTERM)
             with _suppress():
@@ -1101,14 +1102,15 @@ class Gallery:
                     return answer["shots"]
 
     def stop_shooter(self) -> None:
-        if self.shooter is not None and self.shooter.poll() is None:
-            with _suppress():
-                self.shooter.stdin.close()
-            with _suppress():
-                self.shooter.wait(10)
+        if self.shooter is not None:
             if self.shooter.poll() is None:
                 with _suppress():
-                    os.killpg(self.shooter.pid, signal.SIGTERM)
+                    self.shooter.stdin.close()
+                with _suppress():
+                    self.shooter.wait(10)
+            # Its own group, whatever the leader's state: a child of an exited leader goes too.
+            with _suppress():
+                os.killpg(self.shooter.pid, signal.SIGTERM)
         if self.shooter is not None and self.shooter.stdout is not None:
             with _suppress():
                 self.shooter.stdout.close()

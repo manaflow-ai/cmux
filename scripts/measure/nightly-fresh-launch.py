@@ -383,8 +383,11 @@ def prewarm_until_main(smoke, root: Path, app: Path, executable: str, home_root:
                         seen = time.monotonic() - started
                         break
         finally:
-            if process.poll() is None:
-                process.kill()
+            # Its own group, whatever the leader's state: a child of an exited leader goes too.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)  # its own group (start_new_session): its children too
+            except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                pass
             process.wait(timeout=10)
             smoke.stop(smoke.own_pids(root))
     finally:
@@ -455,13 +458,21 @@ class LogStream:
         return False
 
     def stop(self) -> None:
-        if self.process is not None and self.process.poll() is None:
-            self.mark("stop")  # the last events of the launch have reached the stream once this marker has
-            self.process.terminate()
+        if self.process is not None:
+            if self.process.poll() is None:
+                self.mark("stop")  # the last events of the launch have reached the stream once this marker has
+            # Its own group, whatever the leader's state: a child of an exited leader goes too.
+            try:
+                os.killpg(self.process.pid, signal.SIGTERM)  # its own group (start_new_session): its children too
+            except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                pass
             try:
                 self.process.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                self.process.kill()
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)  # its own group (start_new_session): its children too
+                except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                    pass
                 self.process.wait(timeout=10)
         self.handle.close()
 

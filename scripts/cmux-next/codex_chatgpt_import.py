@@ -216,9 +216,15 @@ class Import:
     def _stop(self, proc) -> None:
         """Stops the import daemon's own session (start_new_session made its pid the group's id). A pid of 0 or less
         is never signalled as a group: os.killpg(0) is the caller's own group, which would end the probe itself."""
-        if proc.poll() is not None:
-            return
         own_group = isinstance(proc.pid, int) and proc.pid > 0
+        if proc.poll() is not None:
+            # The daemon exited; a child it left in its session still goes.
+            if own_group:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            return
         try:
             if not own_group:
                 raise ProcessLookupError
