@@ -49,6 +49,33 @@ struct AgentPaneStateLossTests {
         #expect(ended.withLock { $0 })
     }
 
+    /// The limit never drops a record the next launch's trust needs: with a paired-phones save in flight, a removed
+    /// phone could count again without its marker or record, so the end waits for them as it did before the limit.
+    @Test func aPairedPhonesSaveInFlightStillWaitsForItsRecord() async throws {
+        let directory = try AgentPaneStateFileTests.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = DispatchSemaphore(value: 0)
+        let loss = AgentPaneStateLoss(directory: directory)
+        let ended = Mutex(false)
+        let deadlineEnd = loss.deadlineEnd(files: AgentPaneStateFiles(), alsoCutOff: {
+            // concurrency-allow: test seam on the record's own thread; stands in for a marker write stuck on the disk.
+            disk.wait()
+            return [AgentPaneStateLoss.pairedPhonesFileName]
+        }, holdsTrust: { true }, recordLimit: .milliseconds(50), end: { ended.withLock { $0 = true } })
+        let (returned, signal) = AsyncStream<Void>.makeStream()
+        Thread {
+            deadlineEnd()
+            signal.finish()
+        }.start()
+        // Well past the limit: the end still waits for the record.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!ended.withLock { $0 }, "the deadline ended without the paired phones' record")
+        disk.signal()
+        for await _ in returned {}
+        #expect(ended.withLock { $0 })
+        #expect(await loss.take() == [AgentPaneStateLoss.pairedPhonesFileName])
+    }
+
     @Test func aQuitWithNothingStillSavingRecordsNothing() async throws {
         let directory = try AgentPaneStateFileTests.directory()
         defer { try? FileManager.default.removeItem(at: directory) }
