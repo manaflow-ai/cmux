@@ -15,6 +15,7 @@ mod context;
 mod create_marks;
 mod events;
 mod handoff_start;
+mod inference_route;
 mod info;
 mod initialize;
 pub(super) use initialize::note_initialize;
@@ -1551,21 +1552,8 @@ async fn fork_session(
     let workspace_id = crate::session_env::workspace_id(mux_meta(&params), &env)?;
     let through = super::fork_through::through(&params);
     let start_later = super::fork_through::starts_later(&params);
-    // A remote device's switch is its new chat (`hub/fork.rs` `Retarget::remote`); the
-    // owner's own daemon's is this machine's (`remote_guard::owner_control`).
-    let remote_switch = conn.origin.web_class()
-        && !super::remote_guard::owner_control(conn.origin, conn.auth, &params);
-    let retarget = super::fork_through::retarget(&params)?.map(|r| crate::hub::Retarget {
-        remote: remote_switch,
-        person: conn.is_person() && !conn.origin.web_class(),
-        ..r
-    });
-    crate::session_env::inference::record(
-        &mut env,
-        retarget.as_ref().map(|r| r.harness.as_str()),
-        mux_meta(&params),
-    )?;
-    let switched = retarget.is_some();
+    let retarget = inference_route::fork_target(conn, &params, &mut env)?;
+    let remote_switch = retarget.as_ref().is_some_and(|target| target.remote);
     // A subagent's own conversation, a model, a mode (`hub/fork_subagent.rs`). The mode
     // pick is the person's own on this Mac: one that does not ask widens a narrow policy
     // first, as their mode pick does (`SESSION_SET_MODE` below).
@@ -1635,7 +1623,7 @@ async fn fork_session(
     // Onto another harness from a remote device: the mode a chat that device starts runs
     // in (`session/new` above), its family's reviewed asking default, or the fork is
     // ended and refused. A plain fork keeps the chat's mode, which the guard checked.
-    if switched && remote_switch {
+    if remote_switch {
         let peer = super::remote_guard::settles_as_peer(conn.origin, conn.auth, &params);
         let cloud_mobile = super::remote_guard::cloud_mobile(&params);
         heap(|| super::remote_guard::settle_web_session_mode(hub, &new, peer, cloud_mobile))
@@ -2413,22 +2401,7 @@ async fn dispatch_method(
             // The app pane's effort pick is saved for the next new chat (start_defaults.rs).
             heap(|| hub.client_set_config(&s, id, value, conn.origin == Origin::LocalApp)).await
         }
-        method::SESSION_SET_MODEL => {
-            let s = hub.resolve(session_key(&params)?)?;
-            let model = str_param(&params, "modelId")
-                .ok_or_else(|| RpcError::invalid_params("modelId is required"))?;
-            let inference_mode = crate::session_env::inference::requested(mux_meta(&params))?;
-            // The app pane's model pick is saved for the next new chat (start_defaults.rs).
-            heap(|| {
-                hub.client_set_model_with_inference(
-                    &s,
-                    model,
-                    conn.origin == Origin::LocalApp,
-                    inference_mode,
-                )
-            })
-            .await
-        }
+        method::SESSION_SET_MODEL => heap(|| inference_route::set_model(hub, conn, &params)).await,
         method::MUX_SET_TOOLS => hub.set_tools(&hub.resolve(session_key(&params)?)?, &params).await,
         method::MUX_PROJECT_NEW => super::project_new::handle(hub, conn.origin, &params).await,
         method::MUX_SET_DIRECTORIES => {
