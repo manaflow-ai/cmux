@@ -3211,6 +3211,7 @@ jobs:
     strategy: *per-variant
     continue-on-error: *same-continue-on-error-20
     env:
+      CMUX_SIGNER_INPUTS_ADMITTED: "false"
       CMUX_CI_XCODE_APP: &xcode-26 ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: &required-sdk-major ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       NIGHTLY_VARIANT: ${{ matrix.variant }}
@@ -3248,14 +3249,22 @@ jobs:
         run: |
           set -euo pipefail
           # No checkout cleans a reused workspace. Even a failed download must leave no old keychain script.
+          # A runner's _work can point to a mounted volume. Compare directory identities and stay in cwd.
           ws="${GITHUB_WORKSPACE:?}"
-          [ "$ws" = "$PWD" ] && [ "$ws" != / ] && [ "$ws" != "$HOME" ] || exit 1
-          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          t="$RUNNER_TEMP/signing-inputs/inputs.tar"
-          [ "$DOWNLOADED" = success ] && [ -n "$WANT_SHA256" ] || exit 1
+          if [[ "$ws" != /* || ! "$ws" -ef . || . -ef / || ! -d "${HOME:?}" || . -ef "$HOME" ]]; then
+            echo "::error::Refusing signer cleanup (workspace=$ws, cwd=$(pwd -P))"
+            exit 1
+          fi
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          t="${RUNNER_TEMP:?}/signing-inputs/inputs.tar"
+          if [[ "$DOWNLOADED" != success || -z "$WANT_SHA256" || ! -f "$t" ]]; then
+            echo "::error::Missing signing inputs or expected digest (download=$DOWNLOADED, archive=$t)"
+            exit 1
+          fi
           got="$(shasum -a 256 "$t" | cut -d' ' -f1)"
           [ "$got" = "$WANT_SHA256" ] || { echo "::error::Signing input digest mismatch"; exit 1; }
-          tar -xf "$t" -C "$ws"
+          tar -xf "$t"
+          echo 'CMUX_SIGNER_INPUTS_ADMITTED=true' >> "$GITHUB_ENV"
       - name: Claim the signing slot
         run: bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh
       - name: Refuse stray processes before the manual signing reservation
@@ -3443,7 +3452,8 @@ jobs:
           overwrite: true
       - &x66
         name: Delete signing keychain before runtime checks
-        if: always()
+        # Only the no-checkout signer must admit this run's scripts before cleanup.
+        if: &admitted-keychain-cleanup always() && (github.job == 'nightly-next-one' || env.CMUX_SIGNER_INPUTS_ADMITTED == 'true')
         run: ./scripts/ci/signing-keychain.sh delete
       - name: Start the signed-app checks (they run during notarization)
         id: start-signed-app-checks
@@ -3538,7 +3548,7 @@ jobs:
         run: *nightly-notarize-dmg
       - &x69
         name: Delete signing keychain after the DMG signature
-        if: always()
+        if: *admitted-keychain-cleanup
         run: ./scripts/ci/signing-keychain.sh delete
       - name: Seal the notarized Nightly checkpoint
         id: checkpoint-seal
@@ -3715,7 +3725,7 @@ jobs:
           overwrite: true
       - &x72
         name: Cleanup keychain
-        if: always()
+        if: *admitted-keychain-cleanup
         run: |
           ./scripts/ci/signing-keychain.sh delete \
             || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
@@ -6801,7 +6811,7 @@ jobs:
           set -eo pipefail
           mkdir -p prepared-app-handoff
           compressor=(gzip -1)
-          if command -v pigz >/dev/null 2>&1; then compressor=(pigz -p 4 -6); fi
+          if command -v pigz >/dev/null 2>&1; then compressor=(pigz -p 8 -1); fi
           tar -C "$(dirname "$CHANNEL_APP_PATH")" -cf - "$(basename "$CHANNEL_APP_PATH")" |
             "${compressor[@]}" > prepared-app-handoff/cmux-prepared-app.tar.gz
       - name: Record unsigned app digest for signer shadow
@@ -6818,7 +6828,7 @@ jobs:
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           ref: ${{ github.sha }}
-          mode: sync
+          mode: start
       - name: Probe the cmux NEXT App ID and profile (read-only)
         if: needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT
         continue-on-error: true
@@ -6861,6 +6871,13 @@ jobs:
       - name: Join the Chromium fetch on checkpoint recovery
         if: steps.checkpoint.outputs.restored == 'true' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/sign-fetch-published-chromium.sh join "$RUNNER_TEMP/cef-reuse"
+      - name: Finish signer shadow upload before signing
+        if: *same-if-40
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/nightly-sign-shadow
+        with:
+          mode: join
       - name: Import signing cert
         if: &sign-fresh steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT
         env: *nightly-env-dup-1

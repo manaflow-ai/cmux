@@ -40,10 +40,10 @@ reset; echo /cache/hit/acpmux > "$repo/state/cached"
 [[ "$(resolve)" == /cache/hit/acpmux ]] || fail "cache hit: $(cat "$TMP/err")"
 [[ ! -f "$repo/state/log" ]] || fail "cache hit ran: $(cat "$repo/state/log")"
 
-# A build host's miss: Cargo, and the build's own output stays off stdout.
+# A build host's miss: one published lookup, then Cargo, and the build's own output stays off stdout.
 reset; touch "$repo/state/allow"
 [[ "$(resolve)" == /cache/built/acpmux ]] || fail "build host: $(cat "$TMP/err")"
-[[ "$(cat "$repo/state/log")" == cargo ]] || fail "build host log: $(cat "$repo/state/log")"
+[[ "$(cat "$repo/state/log")" == $'fetch wait=0\ncargo' ]] || fail "build host log: $(cat "$repo/state/log")"
 
 # The regression: a miss where Cargo never runs, the tree's acpmux published: fetched, looking once.
 reset; touch "$repo/state/published"
@@ -75,6 +75,11 @@ grep -q "architectures x86_64" "$TMP/err" || fail "untaken fetch lost build-acpm
 # 2026-12-15) compiled base 5fcc4814's acpmux for 2,800 s on the capture Mac although its tree was published, and the
 # side's 4,800 s build budget ran out before a round ran.
 pf() { (cd "$TMP" && "$TMP/resolve-acpmux.sh" --published-first --repo "$repo" 2>"$TMP/err") }
+# The default is also published-first: callers such as dev-build-try have a flat 300 s subprocess bound,
+# so a published tree must not enter a slow Cargo build merely because they did not pass the opt-in spelling.
+reset; touch "$repo/state/allow" "$repo/state/published"
+[[ "$(resolve)" == /cache/tree/acpmux ]] || fail "default published first, build host: $(cat "$TMP/err")"
+[[ "$(cat "$repo/state/log")" == "fetch wait=0" ]] || fail "default published first ran Cargo: $(cat "$repo/state/log")"
 reset; touch "$repo/state/allow" "$repo/state/published"
 [[ "$(pf)" == /cache/tree/acpmux ]] || fail "published first, build host: $(cat "$TMP/err")"
 [[ "$(cat "$repo/state/log")" == "fetch wait=0" ]] || fail "published first ran Cargo on a published tree: $(cat "$repo/state/log")"
@@ -89,6 +94,9 @@ reset; touch "$repo/state/allow" "$repo/state/published" "$repo/state/not-taken"
 reset
 if out="$(pf)"; then fail "published first resolved nothing to '$out'"; fi
 grep -q "no published acpmux of its cmux-tui tree" "$TMP/err" || fail "published first failure: $(cat "$TMP/err")"
+# An outer flat timeout must still name the active stage rather than fail bare.
+grep -q 'trap on_timeout TERM INT' "$TMP/resolve-acpmux.sh" || fail "timeout trap missing"
+grep -q 'timed out during \$stage' "$TMP/resolve-acpmux.sh" || fail "timeout stage message missing"
 # The measurement build asks for it.
 grep -q -- '"$resolve" --published-first --repo' "$ROOT/scripts/measure/nightly-fresh-launch.sh" \
   || fail "nightly-fresh-launch.sh build_dmg does not ask resolve-acpmux.sh for --published-first"

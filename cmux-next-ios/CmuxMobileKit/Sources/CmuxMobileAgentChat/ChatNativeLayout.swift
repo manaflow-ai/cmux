@@ -103,7 +103,20 @@ struct ChatNativeLayout: @unchecked Sendable {
         var capped: Bool
         var cardHeight: CGFloat
         var showAll: NSAttributedString
+        /// The code drawn as labels of `pieceLines` lines each, frames in the body's space: a long
+        /// card draws in layers of a screen or so, not one of 9,000 pt (past the largest texture at
+        /// 3x), and a capped card has only the pieces inside its cap, so it costs a short card's
+        /// drawing however long its code.
+        var pieces: [Piece] = []
+
+        struct Piece {
+            var text: NSAttributedString
+            var frame: CGRect
+        }
     }
+
+    /// Lines in each of a code card's labels.
+    static let pieceLines = 60
 
     struct Table {
         var cells: [Text]
@@ -235,11 +248,17 @@ struct ChatNativeLayout: @unchecked Sendable {
         let codeSize = styles.scaled(13, relativeTo: .footnote)
         let font = UIFont.monospacedSystemFont(ofSize: codeSize, weight: .regular)
         let lang = language?.lowercased() ?? ""
-        let body = codeText(code, language: lang, font: font, lineSpacing: codeSize * 0.46)
-        let bodySize = measure(body, width: wrapCode ? max(width - 32, 20) : .greatestFiniteMagnitude)
         let lineCount = code.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
         let maxHeight: CGFloat = 480
         let capped = !expanded && CGFloat(lineCount) * codeSize * 1.46 + 20 > maxHeight
+        // Capped, only the lines its first piece can show are coloured and laid out: a streaming
+        // 1,200-line block was highlighted whole with each token (the chat bench's giantstream).
+        let shownCode = capped ? Self.prefix(code, lines: pieceLines) : code
+        let body = codeText(shownCode, language: lang, font: font, lineSpacing: codeSize * 0.46)
+        let codeWidth = wrapCode ? max(width - 32, 20) : CGFloat.greatestFiniteMagnitude
+        // Capped, the pieces past the cap are never laid out or drawn.
+        let (pieces, bodySize) = codePieces(body, lineCount: capped ? min(lineCount, pieceLines) : lineCount, width: codeWidth, gap: codeSize * 0.46,
+                                            through: capped ? maxHeight : .greatestFiniteMagnitude)
         let scrollHeight = capped ? maxHeight - 40 : 4 + bodySize.height + 16
         let isShell = ["bash", "sh", "shell", "zsh", "console"].contains(lang)
         let symbol = lang == "diff" ? "plus.forwardslash.minus" : (isShell ? "terminal" : "chevron.left.forwardslash.chevron.right")
@@ -248,8 +267,58 @@ struct ChatNativeLayout: @unchecked Sendable {
         let showAll = NSAttributedString(string: "Show all \(lineCount) lines",
                                          attributes: [.font: styles.font(.subheadline, weight: .semibold), .foregroundColor: UIColor.label])
         let card = Code(code: code, language: language, symbol: symbol, title: title, body: body, bodySize: bodySize, lineCount: lineCount,
-                        capped: capped, cardHeight: 40 + scrollHeight, showAll: showAll)
+                        capped: capped, cardHeight: 40 + scrollHeight, showAll: showAll, pieces: pieces)
         return ChatNativeLayout(content: .code(card), height: card.cardHeight)
+    }
+
+    /// The first `lines` lines of `text`.
+    static func prefix(_ text: String, lines: Int) -> String {
+        var count = 0
+        var index = text.utf8.startIndex
+        while index != text.utf8.endIndex {
+            if text.utf8[index] == 0x0A {
+                count += 1
+                if count == lines { return String(text[..<index]) }
+            }
+            index = text.utf8.index(after: index)
+        }
+        return text
+    }
+
+    /// `body` cut into pieces of `pieceLines` lines, each measured at `width` and placed under the last
+    /// with the code's line spacing between them, up to the first piece that starts past `limit`.
+    /// The size is the pieces' (all of them when none is left out).
+    static func codePieces(_ body: NSAttributedString, lineCount: Int, width: CGFloat, gap: CGFloat,
+                           through limit: CGFloat) -> ([Code.Piece], CGSize) {
+        guard lineCount > pieceLines else {
+            let size = measure(body, width: width)
+            return ([Code.Piece(text: body, frame: CGRect(origin: .zero, size: size))], size)
+        }
+        let string = body.string as NSString
+        var pieces: [Code.Piece] = []
+        var start = 0
+        var y: CGFloat = 0
+        var widest: CGFloat = 0
+        while start < string.length, y < limit {
+            var end = start
+            var lines = 0
+            while end < string.length, lines < pieceLines {
+                let line = string.lineRange(for: NSRange(location: end, length: 0))
+                end = NSMaxRange(line)
+                lines += 1
+            }
+            // The piece's last line break is the gap to the next piece, not a blank line in it.
+            var length = end - start
+            if length > 0, end <= string.length, string.character(at: end - 1) == 0x0A { length -= 1 }
+            let text = body.attributedSubstring(from: NSRange(location: start, length: length))
+            let size = measure(text, width: width)
+            pieces.append(Code.Piece(text: text, frame: CGRect(x: 0, y: y, width: size.width, height: size.height)))
+            widest = max(widest, size.width)
+            y += size.height
+            start = end
+            if start < string.length { y += gap }
+        }
+        return (pieces, CGSize(width: widest, height: y))
     }
 
     private static func displayLanguage(_ language: String?) -> String {

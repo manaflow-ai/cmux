@@ -90,6 +90,7 @@ const settle = () =>
   });
 
 async function until(ready: () => boolean, what: string) {
+  // timeout: test-only wait for Milkdown editor mount in JSDOM
   const deadline = performance.now() + 10_000;
   while (!ready()) {
     if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`);

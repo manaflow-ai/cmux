@@ -24,6 +24,8 @@ fn the_context_names_every_id_and_the_guide() {
         "terminal term_1",
         "skill show",
         "--json identify",
+        "`cmux terminal current screen read`",
+        "A hook can fail even when the command succeeds",
     ] {
         assert!(text.contains(needle), "{needle}: {text}");
     }
@@ -60,6 +62,7 @@ fn w5q_the_context_runs_the_sessions_own_cmux_and_names_its_peers() {
     for needle in [
         "\"$CMUX_TUI_CLI\"",
         "/opt/cmux/bin/cmux",
+        "`\"$CMUX_TUI_CLI\" terminal current screen read`",
         "alpha (claude)",
         "term_2 (codex)",
         "terminal NAME send",
