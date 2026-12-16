@@ -1,3 +1,4 @@
+use anyhow::Context;
 use serde_json::json;
 
 use crate::mux::*;
@@ -9,10 +10,12 @@ use crate::surface::SurfaceOptions;
 /// on the tab snapshot and its `session.events` restatement, and refused on
 /// a tab that is not frontend-rendered.
 #[test]
-fn frontend_browser_owner_is_set_by_the_app_and_shown_on_the_tab() {
+fn frontend_browser_owner_is_set_by_the_app_and_shown_on_the_tab() -> anyhow::Result<()> {
     let mux = Mux::new_for_test("state-browser-owner", SurfaceOptions::default());
-    let terminal = mux.new_workspace(None, None).unwrap().id;
-    let pane = mux.with_state(|state| state.pane_of(terminal)).unwrap();
+    let terminal = mux.new_workspace(None, None)?.id;
+    let pane = mux
+        .with_state(|state| state.pane_of(terminal))
+        .context("workspace pane missing")?;
     let browser = mux
         .new_frontend_browser_tab(
             Some(pane),
@@ -27,16 +30,20 @@ fn frontend_browser_owner_is_set_by_the_app_and_shown_on_the_tab() {
             },
             None,
         )
-        .unwrap();
+        ?;
     let browser_tab = tab_id(&mux, browser.id);
     let terminal_tab = tab_id(&mux, terminal);
-    let tab_extra = |tab: &str| {
-        snapshot(&mux)["tabs"].as_array().unwrap().iter().find(|value| value["id"] == tab).unwrap()
-            ["extra"]
-            .clone()
+    let tab_extra = |tab: &str| -> anyhow::Result<Value> {
+        snapshot(&mux)["tabs"]
+            .as_array()
+            .context("tabs missing from snapshot")?
+            .iter()
+            .find(|value| value["id"] == tab)
+            .with_context(|| format!("tab missing from snapshot: {tab}"))
+            .map(|value| value["extra"].clone())
     };
-    assert_eq!(tab_extra(&browser_tab)["owner"], "install_mac_a");
-    assert!(tab_extra(&terminal_tab).get("owner").is_none());
+    assert_eq!(tab_extra(&browser_tab)?["owner"], "install_mac_a");
+    assert!(tab_extra(&terminal_tab)?.get("owner").is_none());
 
     let before = revision(&mux);
     let updated = mutate(
@@ -46,14 +53,20 @@ fn frontend_browser_owner_is_set_by_the_app_and_shown_on_the_tab() {
         "owner-b",
     );
     assert_eq!(updated["id"], browser_tab);
-    assert_eq!(tab_extra(&browser_tab)["owner"], "install_mac_b");
+    assert_eq!(tab_extra(&browser_tab)?["owner"], "install_mac_b");
     assert!(changes_after(&mux, before).iter().any(|change| {
         change["kind"] == "upsert"
             && change["resource"] == "tab"
             && change["id"] == browser_tab.as_str()
             && change["value"]["extra"]["owner"] == "install_mac_b"
     }));
-    assert_eq!(mux.frontend_browser(&browser).unwrap().owner.as_deref(), Some("install_mac_b"));
+    assert_eq!(
+        mux.frontend_browser(&browser)
+            .context("frontend browser record missing")?
+            .owner
+            .as_deref(),
+        Some("install_mac_b")
+    );
     // The app's raw record write restates the tab too (invariant 4).
     let before = revision(&mux);
     let (record, changed) = mux
@@ -64,10 +77,10 @@ fn frontend_browser_owner_is_set_by_the_app_and_shown_on_the_tab() {
             None,
             Some("install_mac_c".into()),
         )
-        .unwrap();
+        ?;
     assert!(changed);
     assert_eq!(record.owner.as_deref(), Some("install_mac_c"));
-    assert_eq!(tab_extra(&browser_tab)["owner"], "install_mac_c");
+    assert_eq!(tab_extra(&browser_tab)?["owner"], "install_mac_c");
     assert!(changes_after(&mux, before).iter().any(|change| {
         change["resource"] == "tab"
             && change["id"] == browser_tab.as_str()
@@ -91,4 +104,5 @@ fn frontend_browser_owner_is_set_by_the_app_and_shown_on_the_tab() {
         )),
         "validation.invalid"
     );
+    Ok(())
 }
