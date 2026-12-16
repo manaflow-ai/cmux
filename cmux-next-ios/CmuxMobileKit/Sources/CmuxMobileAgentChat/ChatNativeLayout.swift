@@ -265,6 +265,10 @@ struct ChatNativeLayout: @unchecked Sendable {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = lineSpacing
         paragraph.lineBreakMode = .byCharWrapping
+        // Code reads left to right in every language: `.natural` followed the phone's direction, so
+        // on an Arabic phone each line was right-aligned and a shorter line sat further right.
+        paragraph.alignment = .left
+        paragraph.baseWritingDirection = .leftToRight
         let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.label, .paragraphStyle: paragraph]
         let output = NSMutableAttributedString()
         if language == "diff" {

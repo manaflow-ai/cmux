@@ -432,6 +432,9 @@ extension NativeMarkdownLayout {
             paragraph.maximumLineHeight = lineHeight - max(0, font.leading)
         }
         paragraph.lineBreakMode = .byClipping
+        // Left to right in every language (code-card-rtl): `.natural` right-aligned code in Arabic.
+        paragraph.alignment = .left
+        paragraph.baseWritingDirection = .leftToRight
         let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.label, .paragraphStyle: paragraph,
                                                    .baselineOffset: 0]
         let output = NSMutableAttributedString()
