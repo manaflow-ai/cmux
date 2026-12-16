@@ -1080,7 +1080,7 @@ class SigningOwnedMacTests(unittest.TestCase):
         no pull request job carries; the pick never names a runner without it, however idle, and an idle shared
         nightly slot is never offered in its place."""
         signing = signing_runner.SIGNER_LABEL
-        self.assertEqual(signing, "glaeda-trusted-next-signing")
+        self.assertEqual(signing, "mac-trusted-signing")
         runners = [runner("ultra-glaeda", [SIDE]),
                    runner("ultra-glaeda-4", ["glaeda-nightly-std-xcode-26.6", "glaeda-runner-ultra-glaeda-4"]),
                    runner("host72-glaeda", [SIDE], busy=True),

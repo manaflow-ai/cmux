@@ -75,12 +75,11 @@ from nightly_build_runner import NIGHTLY_SLOT_LABEL, owned_label  # noqa: E402
 # hook refused them. Only a trusted-only mini carries it: its hook admits no pull request job, and glaeda gives a
 # trustedRef host no nightly slot or shared pool label. A shared PR mini's nightly slot cannot sign safely: its other
 # runners run pull request jobs as the same user, whose persistent state outlives a whole-Mac claim.
-SIGNER_LABEL = "glaeda-trusted-next-signing"
-# Compatibility export for the infra-side hedge and guard readers. The
-# version-free label remains accepted on trusted signing minis while callers
-# migrate to SIGNER_LABEL.
-CANONICAL_SIGNER_LABEL = "mac-trusted-signing"
-SIGNER_LABELS = (SIGNER_LABEL, CANONICAL_SIGNER_LABEL)
+SIGNER_LABEL = "mac-trusted-signing"
+CANONICAL_SIGNER_LABEL = SIGNER_LABEL
+# The old glaeda-* name stays accepted only while the signer minis still carry it (Leo, 2026-12-16: "GET RID OF THEM").
+LEGACY_SIGNER_LABEL = "glaeda-trusted-next-signing"
+SIGNER_LABELS = (SIGNER_LABEL, LEGACY_SIGNER_LABEL)
 
 
 def signing_route_label(label: str) -> bool:

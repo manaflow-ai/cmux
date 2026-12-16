@@ -34,9 +34,9 @@ def runner(name: str, status: str, *labels: str) -> dict:
 
 
 ROWS = [
-    runner("cmux75-glaeda-nightly-only-3", "online", "glaeda-nightly-only-m4pro", "glaeda-nightly-mini"),
-    runner("cmux67s-glaeda-nightly-only-3", "online", "glaeda-nightly-only-m4pro", "glaeda-nightly-mini"),
-    runner("cmux75-glaeda-nightly-only-1", "online", "glaeda-nightly-only-m4pro-builder"),
+    runner("cmux75-glaeda-nightly-only-3", "online", "mac-nightly-only", "glaeda-nightly-mini"),
+    runner("cmux67s-glaeda-nightly-only-3", "online", "mac-nightly-only", "glaeda-nightly-mini"),
+    runner("cmux75-glaeda-nightly-only-1", "online", "mac-nightly-only-builder"),
     runner("cmux75-glaeda", "online", "glaeda-trusted-next-signing"),
     runner("lead-mac-2", "offline", "glaeda-trusted-next-signing", "glaeda-nightly-mini-builder", "lead-mac-2"),
     runner("lead-mac-2-light-1", "offline", "lead-mac-2-light"),
@@ -53,7 +53,7 @@ def census(rows=ROWS, *, at: dt.datetime = NOW - dt.timedelta(minutes=3), comple
 
 
 def env(**overrides) -> dict:
-    out = {"CI_RUNNER_STATE": census(), "CI_NIGHTLY_ONLY_RUNNER": "glaeda-nightly-only-m4pro",
+    out = {"CI_RUNNER_STATE": census(), "CI_NIGHTLY_ONLY_RUNNER": "mac-nightly-only",
            "GITHUB_REF": "refs/heads/nightly-next", "GITHUB_EVENT_NAME": "push"}
     out.update(overrides)
     return out
@@ -69,16 +69,16 @@ class Preflight(unittest.TestCase):
         for name in ("CI_NIGHTLY_MINI=lead-mac-2-light", "CI_NIGHTLY_MINI_BUILDER=lead-mac-2"):
             self.assertTrue(any(name in l for l in errors), name)
         self.assertIn("gh variable delete CI_NIGHTLY_MINI -R manaflow-ai/cmux", errors[0])
-        self.assertIn("glaeda-nightly-only-m4pro", errors[0])
+        self.assertIn("mac-nightly-only", errors[0])
         self.assertIn("all 2 runners that carry it are offline", errors[0])
 
     def test_the_default_route_on_the_dedicated_macs_passes(self) -> None:
         ok, lines = preflight.judge(env(CI_NIGHTLY_SIGN_RUNNER="glaeda-trusted-next-signing"), NOW)
         self.assertTrue(ok, lines)
-        self.assertIn("CI_NIGHTLY_ONLY_RUNNER=glaeda-nightly-only-m4pro: 2 of 2 runners online", lines)
+        self.assertIn("CI_NIGHTLY_ONLY_RUNNER=mac-nightly-only: 2 of 2 runners online", lines)
         ok, lines = preflight.judge(env(CI_NIGHTLY_ONLY_RUNNER=""), NOW)
         self.assertTrue(ok, lines)
-        self.assertIn("the default label glaeda-nightly-only-m4pro: 2 of 2 runners online", lines)
+        self.assertIn("the default label mac-nightly-only: 2 of 2 runners online", lines)
 
     def test_a_label_no_runner_carries_fails(self) -> None:
         ok, lines = preflight.judge(env(CI_NIGHTLY_MINI="cmux-nowhere"), NOW)
@@ -89,14 +89,14 @@ class Preflight(unittest.TestCase):
         rows = [runner(r["name"], "offline", *[l["name"] for l in r["labels"]]) for r in ROWS]
         ok, lines = preflight.judge(env(CI_RUNNER_STATE=census(rows)), NOW)
         self.assertFalse(ok)
-        self.assertIn("bring the runners of glaeda-nightly-only-m4pro back", lines[0])
+        self.assertIn("bring the runners of mac-nightly-only back", lines[0])
 
     def test_the_builder_counts_only_on_its_route_and_the_signer_never(self) -> None:
         # Without CI_NIGHTLY_MINI build-nightly-app never reads CI_NIGHTLY_MINI_BUILDER; the cache-seed schedule builds
         # no app; CI_NIGHTLY_SIGN_RUNNER routes only the promote dispatch, which this preflight skips.
         quiet = env(CI_NIGHTLY_MINI_BUILDER="lead-mac-2", CI_NIGHTLY_SIGN_RUNNER="lead-mac-2")
         self.assertTrue(preflight.judge(quiet, NOW)[0])
-        mini = {**quiet, "CI_NIGHTLY_MINI": "glaeda-nightly-only-m4pro"}
+        mini = {**quiet, "CI_NIGHTLY_MINI": "mac-nightly-only"}
         ok, lines = preflight.judge(mini, NOW)
         self.assertFalse(ok)
         self.assertTrue(any("CI_NIGHTLY_MINI_BUILDER=lead-mac-2" in l for l in lines))
@@ -123,10 +123,10 @@ class Preflight(unittest.TestCase):
         self.assertFalse(preflight.judge({**bad, "CI_RUNNER_STATE": census(at=NOW - dt.timedelta(minutes=9))}, NOW)[0])
 
     def test_labels_match_case_insensitively(self) -> None:
-        ok, lines = preflight.judge(env(CI_NIGHTLY_ONLY_RUNNER="GLAEDA-Nightly-Only-M4Pro"), NOW)
+        ok, lines = preflight.judge(env(CI_NIGHTLY_ONLY_RUNNER="MAC-Nightly-Only"), NOW)
         self.assertTrue(ok, lines)
-        self.assertIn("CI_NIGHTLY_ONLY_RUNNER=GLAEDA-Nightly-Only-M4Pro: 2 of 2 runners online", lines)
-        rows = [runner("cmux75-glaeda-nightly-only-3", "online", "Glaeda-Nightly-Only-M4PRO")]
+        self.assertIn("CI_NIGHTLY_ONLY_RUNNER=MAC-Nightly-Only: 2 of 2 runners online", lines)
+        rows = [runner("cmux75-glaeda-nightly-only-3", "online", "Mac-Nightly-ONLY")]
         self.assertTrue(preflight.judge(env(CI_RUNNER_STATE=census(rows)), NOW)[0])
         self.assertTrue(preflight.judge(env(CI_NIGHTLY_MINI="Ubuntu-24.04", CI_RUNNER_STATE=""), NOW)[0])
 
@@ -160,7 +160,7 @@ class OwnRunner(unittest.TestCase):
         self.assertTrue(lines[0].startswith("::warning"), lines)
         self.assertEqual(preflight.label_state(env(CI_RUNNER_STATE=self.dead_census(),
                                                    RUNNER_NAME="cmux75-glaeda-nightly-only-3"), NOW,
-                                               "glaeda-nightly-only-m4pro"), "unknown")
+                                               "mac-nightly-only"), "unknown")
 
     def test_the_same_census_still_fails_from_a_runner_it_does_not_list(self) -> None:
         for name in ("", "some-hosted-runner"):
@@ -172,7 +172,7 @@ class OwnRunner(unittest.TestCase):
     def test_a_census_listing_this_jobs_runner_online_is_read(self) -> None:
         ok, lines = preflight.judge(env(RUNNER_NAME="cmux75-glaeda-nightly-only-3"), NOW)
         self.assertTrue(ok, lines)
-        self.assertIn("CI_NIGHTLY_ONLY_RUNNER=glaeda-nightly-only-m4pro: 2 of 2 runners online", lines)
+        self.assertIn("CI_NIGHTLY_ONLY_RUNNER=mac-nightly-only: 2 of 2 runners online", lines)
 
     def test_the_vm_pool_reads_the_live_list_when_the_census_contradicts_this_job(self) -> None:
         rows = ROWS[:4] + [runner(f"{label}-1", "offline", label) for label in RING]

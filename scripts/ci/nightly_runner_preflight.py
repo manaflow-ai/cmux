@@ -45,7 +45,7 @@ REPOSITORY = "manaflow-ai/cmux"
 # refreshing fail a run for a runner that had come back since (review of #40992; the pool readers allow 5).
 MAX_AGE_S = 10 * 60
 MAX_BYTES = 2 * 1024 * 1024
-DEDICATED = "glaeda-nightly-only-m4pro"  # leo-workspace machines/fleet-registry.json nightly_dedicated
+DEDICATED = "mac-nightly-only"  # leo-workspace machines/fleet-registry.json nightly_dedicated
 DEDICATED_HOSTS = "its two dedicated minis"
 CACHE_SEED_CRON = "17 */6 * * *"  # nightly.yml: the scheduled cache seed, which builds no app
 # GitHub's hosted families and Blacksmith only: a custom label that merely ends in -latest is ours to judge. Labels
@@ -135,7 +135,7 @@ def fix(variable: str, label: str) -> str:
     if variable.startswith("CI_NIGHTLY_MINI"):
         return (f"if {label} is not coming back, `gh variable delete {variable} -R {REPOSITORY}`: the nightly then "
                 f"takes its default route (the dedicated nightly Macs, {DEDICATED} on {DEDICATED_HOSTS})")
-    if variable == "CI_NIGHTLY_ONLY_RUNNER" and label not in (DEDICATED, "mac-nightly-only"):  # RFD 0185 twin
+    if variable == "CI_NIGHTLY_ONLY_RUNNER" and label not in (DEDICATED, "glaeda-nightly-only-m4pro"):  # glaeda alias while runners carry it
         return (f"`gh variable set {variable} -R {REPOSITORY} --body {DEDICATED}` (the dedicated nightly Macs on "
                 f"{DEDICATED_HOSTS}), or bring {label}'s runners back")
     return f"bring the runners of {label} back online ({DEDICATED_HOSTS} for {DEDICATED})"

@@ -629,12 +629,14 @@ class Settings:
 # whose job-started hook admits only nightly-next's app build and signed-app verify. It is one
 # machine, so the picker offers it only while it is online and free (nightly_build_runner.py), and
 # ci-owned-pool-rescue.yml moves a job queued on it past its budget, as on an owned pool.
-NIGHTLY_DEDICATED_LABEL = "glaeda-trusted-next-nightly"
+NIGHTLY_DEDICATED_LABEL = "mac-trusted-nightly"
+# The old glaeda-* name, accepted only while the builder still carries it.
+NIGHTLY_DEDICATED_LABELS = (NIGHTLY_DEDICATED_LABEL, "glaeda-trusted-next-nightly")
 
 
 def nightly_dedicated(label: str) -> bool:
     """The dedicated nightly-next builder's label."""
-    return (label or "") == NIGHTLY_DEDICATED_LABEL
+    return (label or "") in NIGHTLY_DEDICATED_LABELS
 
 
 def persistent(label: str) -> bool:

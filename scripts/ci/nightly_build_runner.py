@@ -383,17 +383,18 @@ def blacksmith_route(variable: str, snapshot: Mapping[str, Any] | None, now: dt.
 # also carries the builder label, so build-nightly-app lands on the runner whose workspace and caches it last left
 # warm. Any of the plain label's ten runners is cold the first time it builds: run 41340244486 on
 # a dedicated nightly Mac's nightly-only-3 runner took 452 s to check out (14 s warm) and 282 s for Swift packages (1 s warm).
-NIGHTLY_ONLY_LABEL = "glaeda-nightly-only-m4pro"
-NIGHTLY_ONLY_BUILDER_LABEL = "glaeda-nightly-only-m4pro-builder"
+NIGHTLY_ONLY_LABEL = "mac-nightly-only"
+NIGHTLY_ONLY_BUILDER_LABEL = "mac-nightly-only-builder"
 # RFD 0185 version-free twins (cmux-ci#1663 issues them beside the old labels; Leo, 2026-12-13: "we should deprecate
 # the galeda naming things"): either name of the pool takes the same route.
-NIGHTLY_ONLY_LABELS = (NIGHTLY_ONLY_LABEL, "mac-nightly-only")
-NIGHTLY_ONLY_BUILDER_LABELS = (NIGHTLY_ONLY_BUILDER_LABEL, "mac-nightly-only-builder")
+# The glaeda-* names are aliases while runners still carry them (Leo, 2026-12-16: "GET RID OF THEM").
+NIGHTLY_ONLY_LABELS = (NIGHTLY_ONLY_LABEL, "glaeda-nightly-only-m4pro")
+NIGHTLY_ONLY_BUILDER_LABELS = (NIGHTLY_ONLY_BUILDER_LABEL, "glaeda-nightly-only-m4pro-builder")
 # The xl Mac Studio's own warm builders (two runners), asked for ahead of the M4 Pro pair's builders while
 # one is idle: the same Release compile measured 7.8 min there against 11.0 min p50 on an M4 Pro. The M4 Pro
 # builders, then the plain label, stay the fallback, so the nightly never waits on this one host.
-NIGHTLY_ONLY_XL_BUILDER_LABEL = "glaeda-nightly-only-xl-builder"
-NIGHTLY_ONLY_XL_BUILDER_LABELS = (NIGHTLY_ONLY_XL_BUILDER_LABEL, "mac-nightly-only-xl-builder")
+NIGHTLY_ONLY_XL_BUILDER_LABEL = "mac-nightly-only-xl-builder"
+NIGHTLY_ONLY_XL_BUILDER_LABELS = (NIGHTLY_ONLY_XL_BUILDER_LABEL, "glaeda-nightly-only-xl-builder")
 
 
 # The builder read is the dedicated path's only network call: an org-wide runner list can page for minutes, and
@@ -435,7 +436,7 @@ def nightly_only_builder_route(builder: str, fallback: str,
         return [runner for runner in runners
                 if runner.get("status") == "online" and label in pool.runner_labels(runner)]
 
-    for xl_label in reversed(NIGHTLY_ONLY_XL_BUILDER_LABELS):
+    for xl_label in NIGHTLY_ONLY_XL_BUILDER_LABELS:
         xl = carrying(xl_label)
         if any(not runner.get("busy") for runner in xl):
             return xl_label, f"`{xl_label}` has an idle runner now"
@@ -453,7 +454,7 @@ def rc_xl_builder_route(runners: Sequence[Mapping[str, Any]] | None) -> tuple[st
     if runners is None:
         return "", f"runners could not be read, so not `{NIGHTLY_ONLY_XL_BUILDER_LABEL}`"
     any_online = False
-    for xl_label in reversed(NIGHTLY_ONLY_XL_BUILDER_LABELS):
+    for xl_label in NIGHTLY_ONLY_XL_BUILDER_LABELS:
         xl = [runner for runner in runners
               if runner.get("status") == "online" and xl_label in pool.runner_labels(runner)]
         any_online = any_online or bool(xl)

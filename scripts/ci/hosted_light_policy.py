@@ -52,7 +52,7 @@ def nightly_reservation(term: str) -> bool:
 # The owned nightly-only pool, by its glaeda- name and its RFD 0185 version-free twin (cmux-ci#1663 issues both on
 # every runner), so nightly.yml can move to mac-nightly-only. Leo, 2026-12-13: "we should deprecate the galeda naming
 # things".
-NIGHTLY_ONLY_LABELS = ("glaeda-nightly-only-m4pro", "mac-nightly-only")
+NIGHTLY_ONLY_LABELS = ("mac-nightly-only", "glaeda-nightly-only-m4pro")  # glaeda alias while runners carry it
 
 # What a picker gives a runs-on: a picker or placement job's output, or a label the caller of a reusable
 # workflow (or a dispatcher) chose. The capability map (`fromJSON(needs.runners.outputs.map).<key>`) is

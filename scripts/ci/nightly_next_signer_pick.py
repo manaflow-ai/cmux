@@ -7,7 +7,7 @@ With the label alone, GitHub can hand two in-flight builds to signer A's two run
 glaeda's start hook for the whole Mac while signer B sits idle. So nightly.yml's pick-nightly-next-signer runs this
 script, and nightly-next-one takes:
 
-- runs-on: the pin printed here, `["glaeda-trusted-next-signing","glaeda-runner-<runner>"]`. It ALWAYS starts with
+- runs-on: the pin printed here, `["mac-trusted-signing","glaeda-runner-<runner>"]`. It ALWAYS starts with
   the literal signer label, so it can only narrow within the signers, never widen past them (the pattern
   signing_runner.drained_runner(..., signer_only=True) prints for the split signing jobs).
 - concurrency: `nightly-next-one-push-<host>` for a push or the loop's retry (one build per Mac, never cancelled),
@@ -226,7 +226,7 @@ MAX_DRAIN_RUNS = 6
 # runner is a long drain by its name alone.
 TRUSTED_MAIN_RUNNER = re.compile(r"-trusted-main(?:-[0-9]+)?$")
 TRUSTED_MAIN_DRAIN = "a trusted-main job: a main seed or build, past the hook's 600 s drain bound"
-RUNNER_PIN = re.compile(r"^glaeda-runner-[a-z0-9._-]+$")
+RUNNER_PIN = re.compile(r"^(?:cmux|glaeda)-runner-[a-z0-9._-]+$")
 READ_TIMEOUT = 10.0
 # Off-signer builds plus post-feed tail jobs (build-live-code-variant, signer-shadow-compare)
 # routinely keep 7-12 nightly-next loop runs open at once; run 49694894161 had 8 open runs,

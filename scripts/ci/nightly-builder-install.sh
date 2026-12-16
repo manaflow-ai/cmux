@@ -15,7 +15,8 @@ name="${host}-nightly-next"
 # The Xcode label follows the pin (scripts/ci/xcode-pins.txt, newest macOS row), never a literal version.
 xcode="$(awk '$1 ~ /^[0-9]+$/ { v = $2 } END { print v }' "$(cd "$(dirname "$0")" && pwd)/xcode-pins.txt")"
 pool="glaeda-trusted-light-xcode-${xcode:?no pin in xcode-pins.txt}"
-labels="${pool},glaeda-runner-${name},glaeda-trusted-next-nightly"
+# Plain names first; the glaeda-* ones go once no workflow or variable asks for them (Leo, 2026-12-16: "GET RID OF THEM").
+labels="mac-trusted-light,cmux-runner-${name},mac-trusted-nightly,${pool},glaeda-runner-${name},glaeda-trusted-next-nightly"
 here="$(cd "$(dirname "$0")" && pwd)"
 
 version="$(gh api repos/actions/runner/releases/latest --jq .tag_name)"
