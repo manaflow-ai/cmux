@@ -195,8 +195,9 @@ public struct ArtifactUnavailable: Error, LocalizedError, Equatable {
 public struct UnavailableArtifactSource: ArtifactSource {
     public let message: String
 
-    public init(message: String = String(localized: "Connect to your Mac to preview this.", bundle: .module)) {
-        self.message = message
+    /// A public default argument can't name the module's bundle, so nil reads the catalog here.
+    public init(message: String? = nil) {
+        self.message = message ?? String(localized: "Connect to your Mac to preview this.", bundle: .module)
     }
 
     public func load(_ artifact: TerminalArtifact) async throws -> ArtifactContent {

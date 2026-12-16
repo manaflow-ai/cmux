@@ -517,10 +517,11 @@ public struct ZoomableImage: View {
 
     /// `onZoomChange`: zoomed in or back at the fitted size. `onDismissDrag`: a downward
     /// drag at the fitted size (translation, ended), for a swipe-to-dismiss host.
-    public init(image: UIImage?, label: String = String(localized: "Image", bundle: .module),
+    public init(image: UIImage?, label: String? = nil,
                 onZoomChange: ((Bool) -> Void)? = nil, onDismissDrag: ((CGFloat, Bool) -> Void)? = nil) {
         self.image = image
-        self.label = label
+        // A public default argument can't name the module's bundle, so nil reads the catalog here.
+        self.label = label ?? String(localized: "Image", bundle: .module)
         self.onZoomChange = onZoomChange
         self.onDismissDrag = onDismissDrag
     }
