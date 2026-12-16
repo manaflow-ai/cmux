@@ -471,6 +471,27 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         stop.set()
         self.assertEqual(loop.read_lease(self.p)["expires_at"], other["expires_at"])  # someone else's: untouched
 
+    def test_a_holders_push_keeps_its_lease_alive_through_its_build(self):
+        """2026-12-16: a 600 s lease lapsed at 17:16:42Z in its holder's rebuild that began 17:12:25Z."""
+        now = time.time()
+        mine = {"id": "h:a:1", "holder": "x", "taken_at": now, "expires_at": now + 0.3, "ttl": 0.3}
+        loop.write_lease(self.p, dict(mine))
+        saved = {k: getattr(loop, k) for k in ("slot_paths", "_remote_apply")}
+        seen = []
+        try:
+            loop.slot_paths = lambda slot: self.p
+            loop._remote_apply = lambda args: (time.sleep(1.0), seen.append(loop.live_lease(self.p)), 0)[-1]
+            code = loop.remote_apply(argparse.Namespace(slot="a", lease="h:a:1", owner=None))
+            self.assertEqual(code, 0)
+            self.assertIsNotNone(seen[0])  # three TTLs into the build, still held
+            loop.write_lease(self.p, dict(mine, expires_at=time.time() + 0.3))
+            seen.clear()
+            loop.remote_apply(argparse.Namespace(slot="a", lease="h:a:1", owner="lease x"))
+            self.assertIsNone(seen[0])  # the lease's own setup beats in remote_lease, not here
+        finally:
+            for k, v in saved.items():
+                setattr(loop, k, v)
+
 
 class ProbeTimeoutIsNotUnset(unittest.TestCase):
     """2026-12-16: three set-up slots were refused "no slot a set up" because their busy host's 30 s status probe
@@ -512,6 +533,92 @@ class ProbeTimeoutIsNotUnset(unittest.TestCase):
         self.assertNotIn("set up", out["error"])
         self.assertIn("did not answer the status probe", out["error"])
         self.assertIn("did not answer", loop.no_free_error(loop.all_slots(["busy"]), "a", time.time()))
+
+
+class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
+    """hosted#5527, 2026-12-16: the lease call's ssh exited 255 and the client said "no free slot" while the host had
+    taken the lease and was building for it. The host's own lease record now decides."""
+
+    def setUp(self):
+        self.saved = {k: getattr(loop, k) for k in ("all_slots", "remote", "remote_json")}
+        self.lease_ids = []
+        loop.all_slots = lambda hosts: [{"host": h, "slot": "a", "ready": True, "state": "free"} for h in hosts]
+
+        def remote(host, op, **kw):
+            self.lease_ids.append(op[op.index("--id") + 1])
+            return loop.subprocess.CompletedProcess(["ssh", host], loop.UNREACHABLE, "", "ssh: Operation timed out")
+        loop.remote = remote
+        self.sleeps = mock.patch.object(loop.time, "sleep", lambda _s: None)
+        self.sleeps.start()
+
+    def tearDown(self):
+        self.sleeps.stop()
+        for k, v in self.saved.items():
+            setattr(loop, k, v)
+
+    def lease(self, answers, **kw):
+        answers = iter(answers)
+        loop.remote_json = lambda host, op, timeout=60: (lambda a: a(self.lease_ids[-1]) if callable(a) else a)(
+            next(answers))
+        args = argparse.Namespace(**{"host": "slow", "slot": "a", "pr": None, "branch": None, "sha": "abc123",
+                                     "holder": "x", "ttl": 60, "release": False, "idle_release": None, "json": True,
+                                     **kw})
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = loop.cmd_lease(args)
+        return code, json.loads(buf.getvalue().strip().splitlines()[-1])
+
+    def test_a_lease_the_host_took_is_the_answer_after_its_build(self):
+        def row(busy):
+            return lambda lid: {"slots": [{"slot": "a", "busy": busy, "lease": {"id": lid},
+                                            "last": {"sha": "abc123", "ok": True, "rung": "rebuild"}}]}
+        code, out = self.lease([{"error": "no answer in 60 s"}, row(True), row(False)])
+        self.assertEqual(code, 0)
+        self.assertTrue(out["ok"] and out["shows_sha"])
+        self.assertEqual(out["lease"]["id"], self.lease_ids[-1])
+        self.assertIn("release --lease", out["release"])
+
+    @staticmethod
+    def row(busy=False, sha="abc123", ok=True, error=None, lease_sha=None):
+        return lambda lid: {"slots": [{"slot": "a", "busy": busy, "lease": {"id": lid, "sha": lease_sha},
+                                        "last": {"sha": sha, "ok": ok, "rung": "rebuild", "error": error}}]}
+
+    def test_f1_a_sha_mismatch_or_a_running_build_exits_1(self):
+        code, out = self.lease([self.row(sha="old999")])
+        self.assertEqual((code, out["ok"]), (1, False))
+        with mock.patch.object(loop, "LOST_LEASE_BUILD_WAIT_S", 0.0):
+            code, out = self.lease([self.row(busy=True)])
+        self.assertEqual((code, out["ok"]), (1, False))
+        self.assertIn("still running", out["error"])
+
+    def test_f2_under_a_branch_the_lease_is_judged_by_the_sha_the_host_resolved(self):
+        code, out = self.lease([self.row(sha="old999", lease_sha="new111")], sha=None, branch="b")
+        self.assertEqual((code, out["want_sha"]), (1, "new111"))
+        self.assertIn("not the lease's new111", out["error"])
+        code, out = self.lease([self.row(sha="new111", lease_sha="new111")], sha=None, branch="b")
+        self.assertEqual((code, out["ok"]), (0, True))
+
+    def test_f3_one_read_without_the_lease_is_not_never_taken(self):
+        code, out = self.lease([{"slots": [{"slot": "a", "lease": None}]}, self.row()])
+        self.assertEqual((code, out["ok"]), (0, True))
+        self.assertEqual(out["lease"]["id"], self.lease_ids[-1])
+
+    def test_f4_a_failed_build_keeps_the_sha_mismatch_in_its_error(self):
+        code, out = self.lease([self.row(sha="old999", ok=False, error="cargo failed")])
+        self.assertEqual(code, 1)
+        self.assertIn("not the lease's abc123", out["error"])
+        self.assertIn("cargo failed", out["error"])
+
+    def test_a_host_that_answers_without_the_lease_is_not_taken(self):
+        code, out = self.lease([{"slots": [{"slot": "a", "lease": None}]}] * loop.LOST_LEASE_ABSENT_READS)
+        self.assertEqual(code, loop.EXIT_NONE_FREE)
+        self.assertNotIn("maybe_lease", out)
+
+    def test_a_host_that_never_answers_names_the_lease_it_may_hold(self):
+        code, out = self.lease([{"error": "no answer"}] * loop.LOST_LEASE_READS)
+        self.assertEqual(code, loop.EXIT_NONE_FREE)
+        self.assertEqual(out["maybe_lease"], self.lease_ids[-1])
+        self.assertIn("may be held there", out["error"])
 
 
 class UnreachableHost(unittest.TestCase):
