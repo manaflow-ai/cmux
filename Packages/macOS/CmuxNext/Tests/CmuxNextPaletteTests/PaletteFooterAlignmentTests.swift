@@ -43,6 +43,16 @@ struct PaletteFooterAlignmentTests {
         }
     }
 
+    @Test func capCenteredYSizesFieldBeforeReadingBaseline() {
+        _ = NSApplication.shared
+        let field = NSTextField(labelWithString: "Run Command")
+        field.font = NSFont.systemFont(ofSize: 13)
+        let height = PaletteText.height(field)
+        let width: CGFloat = 123
+        _ = PaletteText.capCenteredY(field, width: width, height: height, midY: 20)
+        #expect(field.frame.size == NSSize(width: width, height: height))
+    }
+
     /// Only symbol keys center their own ink: a "," or "." keycap (⌥⌘, and ⌥⌘. switch focus, ⌘,
     /// opens Settings) keeps its glyph on the baseline, under the cap's middle, not floated into it.
     @Test func punctuationKeycapsKeepTheirBaseline() throws {
