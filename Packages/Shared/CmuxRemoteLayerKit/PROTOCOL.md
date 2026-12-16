@@ -82,7 +82,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 | `gesture` | `seq`, `kind`, `x`, `y`, `phase`, `magnification`, `rotation`, `dx`, `dy`, `pressure`, `stage`, `modifiers` | `kind` is `magnify` (`magnification`), `rotate` (`rotation`, degrees), `swipe` (`dx`, `dy`: -1, 0 or 1), `smartMagnify`, or `pressure` (`pressure` 0 to 1 within `stage`: 0 none, 1 click, 2 force click). Unused fields are 0. |
 | `key` | `seq`, `kind`, `keyCode`, `characters`, `charactersIgnoringModifiers`, `modifiers`, `isRepeat` | A raw key: `kind` is `down`, `up` or `flagsChanged`. Sent when the helper's focused view doesn't take text, and for shortcuts cmux doesn't own. |
 | `text` | `seq`, `op`, `text`, `command`, `selectedLocation`, `selectedLength`, `replacementLocation`, `replacementLength` | The result of cmux's input method, for a focused view that takes text. `op` is `insert`, `mark` (composition), `unmark`, or `command` (`command` is a selector such as `insertNewline:` or `deleteBackward:`). Ranges use `NSNotFound` for "none", as AppKit does. |
-| `edit` | `seq`, `action` | An Edit action aimed at the pane: `copy:`, `cut:`, `paste:`, `selectAll:`, `undo:`, `redo:` or `delete:`. Send it down your responder chain. |
+| `edit` | `seq`, `action` | An Edit action aimed at the pane: `copy:`, `cut:`, `paste:`, `selectAll:`, `undo:`, `redo:` or `delete:`. Send it down your responder chain; if nothing there takes it, treat it as its shortcut key. |
 | `drag` | `seq`, `phase`, `x`, `y`, `operations`, `items` | A drag over the pane. `phase` is `enter`, `update`, `exit` or `drop`. `operations` is what the source allows. `items` (on `enter` and `drop` only) holds the first pasteboard item, one entry per type: `{type, string?, base64?}`, with `type` a UTI such as `public.file-url`. |
 | `axAction` | `seq`, `id`, `verb` | An assistive app acted on node `id` of your last `axTree`. `verb` is `press`, `focus`, `increment` or `decrement`. |
 | `ping` | `seq` | A liveness check. Answer with `ack` from your main thread. |
@@ -294,7 +294,10 @@ can move without telling the pane), so anything the helper opens on input lands 
 
 - cmux keeps its own shortcuts. Its key router takes every key bound to a cmux action before the pane sees it. Only
   keys nothing in cmux took reach the helper.
-- Command-C, X, V, A, Z and Shift-Command-Z arrive as `edit` actions, since a helper may have no menu bar. Other
+- Command-C, X, V, A, Z and Shift-Command-Z arrive as `edit` actions, since a helper may have no menu bar. The SDK
+  does what an Edit menu would: the first responder up the chain (then the window's delegate, the application and
+  its delegate) that implements the action and does not disable it gets it; when none does, the helper gets the
+  shortcut as a key down, so a grid or canvas that reads Command-C or Command-Z in `keyDown` still gets it. Other
   Command or Control keys arrive as `key` down events; the SDK offers them to the window's key equivalents, then
   the main menu, then the first responder.
 - While `textState.accepts` is true, keys go through cmux's own input method. Dead keys, Pinyin, Kana, the emoji
