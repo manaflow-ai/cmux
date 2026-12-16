@@ -223,7 +223,7 @@ jobs:
     with:
       name: cmux-tui-windows-check
     secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   route:
     name: route (crate graph)

@@ -69,7 +69,7 @@ jobs:
     with:
       name: cmux-next-frame-pacing
     secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   resolve-ref:
     if: github.repository == 'manaflow-ai/cmux'

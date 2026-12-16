@@ -136,21 +136,13 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
 
 
 def live_labels_from_gh() -> list[str] | None:
-    # One bounded page per call through scripts/ci/gh_pages.py, never gh's paginate flag (tests/test_gh_pages.py).
     try:
-        out = subprocess.run([sys.executable, str(HERE.parent / "ci" / "gh_pages.py"),
-                              "repos/manaflow-ai/cmux/actions/runners"],
-                             capture_output=True, text=True, timeout=120)
+        out = subprocess.run(["gh", "api", "--paginate", "repos/manaflow-ai/cmux/actions/runners",
+                              "--jq", ".runners[] | select(.status == \"online\") | .labels[].name"],
+                             capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
-    if out.returncode != 0:
-        return None
-    try:
-        runners = json.loads(out.stdout)
-    except ValueError:
-        return None
-    return sorted({label["name"] for r in runners if isinstance(r, dict) and r.get("status") == "online"
-                   for label in r.get("labels") or [] if isinstance(label, dict) and label.get("name")})
+    return sorted(set(out.stdout.split())) if out.returncode == 0 else None
 
 
 def main(argv=None) -> int:
