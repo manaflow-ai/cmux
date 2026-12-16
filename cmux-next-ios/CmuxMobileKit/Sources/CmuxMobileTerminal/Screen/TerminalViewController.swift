@@ -4056,6 +4056,21 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             sizingLog.notice("scroll: a fling reached the bottom -> following (bounce kept)")
             #endif
             scroll.flingReachedBottom()
+            bandAtBottom = true
+        }
+        // The band is over once the end is below the page again, which output does within a few
+        // frames. What is left of the deceleration ran on short of a growing end: after the scroll
+        // indicator was let go at the newest rows the page went 1 to 4 pt a frame for two seconds,
+        // up to 119 rows behind them, and then jumped there. It ends here and the page follows,
+        // from rows the frame on screen shows (a frame behind, it ends a tick later).
+        if bandAtBottom, !settingOffset, scroll.isFollowing, scrollView.isDecelerating, !scrollView.isTracking,
+           scrollView.contentOffset.y < maxOffsetY - 0.5, scrollView.contentOffset.y <= frameReach + 0.5 {
+            endingSpring = true
+            settingOffset = true
+            scrollView.setContentOffset(scrollView.contentOffset, animated: false)
+            settingOffset = false
+            endingSpring = false
+            settleScroll()
         }
         // The rubber band past the top of a short scrollback is not a scroll
         // away from the prompt (verify/jump-button.md).
@@ -4075,6 +4090,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         fling = nil
         // A finger owns the offset until it lifts (or the deceleration ends).
         scroll.began()
+        bandAtBottom = false
         restoredMark = nil
         dropPendingRestore()
         placesFromReport = false
@@ -4121,8 +4137,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     /// The document grew without a measure during a gesture (updateDocument).
     private var measureAfterGesture = false
+    /// A fling reached the bottom and the page follows, while UIKit still has it in its rubber band there (`didScroll`).
+    private var bandAtBottom = false
 
     private func settleScroll() {
+        bandAtBottom = false
         #if DEBUG
         if scrollMeter.frames > 0 {
             sizingLog.notice("scroll pacing: \(self.scrollMeter.frames, privacy: .public) frames, longest \(String(format: "%.1f", self.scrollMeter.longestMs), privacy: .public) ms, \(self.scrollMeter.over17, privacy: .public) over 17 ms, longest main-thread step \(String(format: "%.1f", self.scrollMeter.longestStepMs), privacy: .public) ms")
