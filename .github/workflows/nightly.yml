@@ -8121,7 +8121,7 @@ jobs:
     timeout-minutes: ${{ 160 }}
     permissions:
       contents: read
-      actions: read # the grafted variant's artifact ZIP, over parallel range requests
+      actions: read
     outputs:
       signed: ${{ steps.signed-up.outcome == 'success' }}
     env: *live-code-variant-env
@@ -8134,8 +8134,6 @@ jobs:
           path: ${{ runner.temp }}/nightly-scripts
       - *admit-signer-scripts
       - *nightly-step-dup-8
-      # One actions/download-artifact stream read the ~550 MB variant at under 0.4 MB/s on a signing Mac, so the
-      # 8 and 15 min attempts both timed out; 16 range requests read the same digest-pinned ZIP.
       - name: Download the grafted variant (parallel ranges)
         id: grafted-parallel
         continue-on-error: true
