@@ -2287,6 +2287,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_release_product_key.py
 
+      - name: Validate the unsigned Stable compile export
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_compiled_product.py
+
       - name: Validate registered nightly release product reuse
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_release_product_reuse.py
