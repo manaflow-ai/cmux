@@ -1,5 +1,6 @@
 """Offline replay of the release helper handoff, including the real workflow fallback."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -28,7 +29,7 @@ class ReleaseGhosttyStage(unittest.TestCase):
         self.addCleanup(os.chdir, old)
         os.chdir(directory.name)
         env = patch.dict(os.environ, GITHUB_REF="refs/heads/rc/v2.0.0-latest",
-                         GITHUB_SHA="a" * 40, GITHUB_REPOSITORY="manaflow-ai/cmux")
+                         GITHUB_SHA="a" * 40, GITHUB_REPOSITORY="manaflow-ai/cmux", GITHUB_WORKFLOW_REF="manaflow-ai/cmux/.github/workflows/nightly.yml@refs/heads/rc/v2.0.0-latest")
         env.start()
         self.addCleanup(env.stop)
         self.inputs = dict(ghostty="cb1ef709", zig="0.16.0", zig_sha256="compiler", sdk="27.2",
@@ -37,7 +38,7 @@ class ReleaseGhosttyStage(unittest.TestCase):
         stage.SOURCE.write_bytes(b"unstripped universal")
         with patch.object(stage, "check_slices"):
             stage.prepare(self.inputs)
-        stage.BUNDLE.write_bytes(b"bundle")
+        stage.BUNDLE.write_bytes(b'{"signed":"bundle"}\n')
         os.environ["GITHUB_SHA"] = "b" * 40  # unrelated app commit
 
     def test_same_inputs_require_verified_producer_and_exact_bytes(self):
@@ -102,12 +103,50 @@ class ReleaseGhosttyStage(unittest.TestCase):
                     stage.restore(self.inputs)
                 self.assertFalse(stage.DEST.exists())
 
+    def test_private_offer_and_restore_preserve_exact_signed_bytes(self):
+        root = Path("toolchain")
+        root.mkdir()
+        with patch.object(stage, "STORE", root), patch.object(stage, "check_slices"), patch.object(stage, "command"):
+            stage.offer(self.inputs)
+            ident, wire = (root / "offer").read_bytes().split(b"\n", 1)
+            self.assertEqual(ident.decode(), stage.key(self.inputs))
+            path = root / ident.decode()
+            path.write_bytes(wire)
+            stage.pull(self.inputs)
+            self.assertEqual(stage.DEST.read_bytes(), stage.SOURCE.read_bytes())
+            self.assertFalse((root / "pull").exists())
+            self.assertEqual(wire.split(b"\n", 1)[0], stage.MANIFEST.read_bytes())
+
+    def test_missing_or_invalid_local_copy_requests_exact_private_pull(self):
+        root = Path("toolchain")
+        root.mkdir()
+        with patch.object(stage, "STORE", root), patch.object(stage, "check_slices"), patch.object(stage, "command"):
+            stage.offer(self.inputs)
+            ident, wire = (root / "offer").read_bytes().split(b"\n", 1)
+            path = root / ident.decode()
+            path.write_bytes(wire + b"tampered")
+            def worker(_):
+                self.assertEqual((root / "pull").read_bytes(), ident + b"\n")
+                path.write_bytes(wire)
+            with patch.object(stage.time, "sleep", side_effect=worker):
+                stage.pull(self.inputs)
+            self.assertEqual(stage.DEST.read_bytes(), stage.SOURCE.read_bytes())
+
+    def test_wrong_signer_never_installs(self):
+        doc = json.loads(stage.MANIFEST.read_bytes())
+        doc["producer"] = "other"
+        stage.MANIFEST.write_text(json.dumps(doc))
+        with self.assertRaises(ValueError):
+            stage.restore(self.inputs)
+        self.assertFalse(stage.DEST.exists())
+
     def test_stage_before_strip_and_build_once_on_miss(self):
         nightly = steps("nightly", "build-nightly-ghostty-cli-helper")
         names = list(nightly)
         self.assertLess(names.index("Stage the unstripped RC helper"), names.index("Strip the Ghostty CLI helper"))
         release = steps("release", "build-ghostty-cli-helper")
-        self.assertNotIn("restore-keys", release["Restore the exact RC helper"]["with"])
+        self.assertNotIn("Restore the exact RC helper", release)
+        self.assertIn("steps.rc-verify.outputs.hit != 'true'", release["Stage the freshly built Release helper"]["if"])
         build = release["Build universal Ghostty CLI helper"]
         Path("scripts").mkdir()
         fake_build = ('test "$CMUX_SKIP_ZIG_BUILD" = 0 || exit 1\n'
