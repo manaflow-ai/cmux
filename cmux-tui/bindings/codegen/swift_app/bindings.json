@@ -858,6 +858,9 @@
         "list-personal": {
           "name": "ListPersonalRequest",
           "order": [],
+          "omit": [
+            "known"
+          ],
           "response": "PersonalState"
         },
         "set-profile-follows": {
