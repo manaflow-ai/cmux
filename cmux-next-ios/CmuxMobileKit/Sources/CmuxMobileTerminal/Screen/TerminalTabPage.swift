@@ -24,6 +24,8 @@ public final class TerminalTabHost {
     private var handedPlace: TerminalScrollPlace?
     /// The pages that show the controller (`SharedContentHomes`).
     private var pageHomes = SharedContentHomes<TerminalPageHome>()
+    /// A turn of the main queue is asked for to settle the page's input (`settleInputAfterPass`).
+    private var settleOwed = false
 
     public init(model: TerminalModel) {
         self.model = model
@@ -58,20 +60,82 @@ public final class TerminalTabHost {
         if controllerMade { controller.restoreScrollPlace(place) } else { handedPlace = place }
     }
 
-    /// The tab grid is about to show this tab's card.
     /// Puts the page's views in (or out of) accessibility and hit-testing.
     /// SwiftUI's bridge reads a hosted view's `accessibilityElements`, so an
     /// empty list is set as well as the hidden flag.
     static func expose(_ view: UIView, _ exposed: Bool) {
+        exposeToAccessibility(view, exposed)
+        if view.isUserInteractionEnabled != exposed { view.isUserInteractionEnabled = exposed }
+    }
+
+    private static func exposeToAccessibility(_ view: UIView, _ exposed: Bool) {
         if view.accessibilityElementsHidden == exposed { view.accessibilityElementsHidden = !exposed }
         if exposed {
             if view.accessibilityElements != nil { view.accessibilityElements = nil }
         } else if (view.accessibilityElements?.isEmpty ?? false) == false {
             view.accessibilityElements = []
         }
-        if view.isUserInteractionEnabled != exposed { view.isUserInteractionEnabled = exposed }
     }
 
+    /// The same from inside SwiftUI's update of the page (`updateUIViewController`), where no
+    /// first responder may change, in either direction. UIKit changes it with a view's user
+    /// interaction: turned off over a first responder it ends the editing on the spot, and turned
+    /// back on it gives the keyboard back to the responder it took it from. A first responder
+    /// that changes inside the pass asks the hosting view, mid-update, whether it takes the
+    /// keyboard: the graph reads itself and the app hangs at 100 % CPU (the tab drawer opened
+    /// over a terminal holding the keyboard; a tab left with the keyboard up and come back to,
+    /// 2026-12-14).
+    ///
+    /// So the pass changes accessibility, and hit-testing only where that can move no keyboard
+    /// (off, over a page that holds none). Anything else is left to `settleInput`, and this
+    /// answers that it is owed.
+    static func exposeInPass(_ view: UIView, _ exposed: Bool) -> Bool {
+        exposeToAccessibility(view, exposed)
+        guard view.isUserInteractionEnabled != exposed else { return false }
+        if !exposed, !view.holdsFirstResponder {
+            view.isUserInteractionEnabled = false
+            return false
+        }
+        return true
+    }
+
+    /// The page's update left its keyboard or hit-testing owed: it is settled on the main queue's
+    /// next turn, once for however many updates asked. Not in the update, and not in an
+    /// `onChange` behind it either: SwiftUI can run the update from inside the change of an
+    /// observed value (the drawer's `chrome.drawerChrome`), and a keyboard let go there made the
+    /// views that read the value render the old one and keep it (the host's Back stayed over the
+    /// drawer's close button, 2026-12-14).
+    func settleInputAfterPass() {
+        guard !settleOwed else { return }
+        settleOwed = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.settleOwed = false
+            self.settleInput()
+        }
+    }
+
+    /// The page that shows the controller says whether it takes input (`TerminalPageHome`): a
+    /// page being replaced stops while the one that took its controller goes on. A page that
+    /// stopped taking input (a zoom to the grid, a swipe, the page menu or the tab drawer took
+    /// it) lets go of the keyboard its own composer or terminal holds (`hideKeyboard`), as in
+    /// Safari. A page built not taking input never stopped: the keyboard it raises stays (I24),
+    /// and its hit-testing with it until that keyboard goes.
+    func settleInput() {
+        guard controllerMade, let home = controller.parent as? TerminalPageHome, let takesInput = home.takesInput else { return }
+        if takesInput {
+            home.stoppedTakingInput = false
+            Self.expose(controller.view, true)
+            return
+        }
+        if home.stoppedTakingInput {
+            home.stoppedTakingInput = false
+            if controller.view.holdsFirstResponder { controller.hideKeyboard() }
+        }
+        if !controller.view.holdsFirstResponder { Self.expose(controller.view, false) }
+    }
+
+    /// The tab grid is about to show this tab's card.
     public func prepareCard() {
         model.captureSnapshot()
         // The grid opens: the page becomes a picture in its card. TabsKit
@@ -320,27 +384,24 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         // `accessibilityHidden` does not reach a representable's UIKit views,
         // so its composer, Return and Scroll to bottom stayed exposed and took
         // taps and VoiceOver focus inside the card (V3-4, T-TABS-14).
-        TerminalTabHost.expose(controller.view, isInteractive)
-        // A zoom to the grid, a swipe or the page menu takes the page: its
-        // keyboard goes, as in Safari. Only on the update the page stops taking
-        // input, and only a keyboard its own composer or terminal holds: every
-        // live page hears every keyboard, so the page sliding out took down the
-        // keyboard of the tab New Tab slid in, and that tab's own page, not yet
-        // taking input mid-slide, took down the keyboard its composer raised as
-        // it reached the window (I24: the keyboard rose and fell during the slide).
-        let wasInteractive = context.coordinator.wasInteractive
-        context.coordinator.wasInteractive = isInteractive
-        if TerminalTabPage.stopsTakingInput(wasInteractive: wasInteractive, isInteractive: isInteractive),
-           host.model.keyboardVisible, controller.view.holdsFirstResponder {
-            controller.hideKeyboard()
+        //
+        // Never a first responder change in here, in either direction: this runs inside
+        // SwiftUI's update, and a keyboard let go or taken back in it hangs the app
+        // (`TerminalTabHost.exposeInPass`). A zoom to the grid, a swipe, the page menu or the tab
+        // drawer takes the page and its keyboard goes, as in Safari, after the pass
+        // (`settleInput`). Only when the page stops taking input, and only a keyboard its own
+        // composer or terminal holds: every live page hears every keyboard, so the page sliding
+        // out took down the keyboard of the tab New Tab slid in, and that tab's own page, not yet
+        // taking input mid-slide, took down the keyboard its composer raised as it reached the
+        // window (I24: the keyboard rose and fell during the slide).
+        home.inPass = true
+        defer { home.inPass = false }
+        if TerminalTabPage.stopsTakingInput(wasInteractive: home.takesInput, isInteractive: isInteractive) {
+            home.stoppedTakingInput = true
         }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    /// Whether the page took input on its last update (nil before its first).
-    final class Coordinator {
-        var wasInteractive: Bool?
+        home.takesInput = isInteractive
+        let owed = TerminalTabHost.exposeInPass(controller.view, isInteractive)
+        if owed || home.stoppedTakingInput { host.settleInputAfterPass() }
     }
 
     static func dismantleUIViewController(_ home: TerminalPageHome, coordinator: Coordinator) {
@@ -351,6 +412,13 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
 /// One page's place for its tab's terminal controller (see `TerminalTabHost.claimPage`).
 final class TerminalPageHome: UIViewController {
     private(set) weak var host: TerminalTabHost?
+    /// Whether the page took input on its last update (nil before its first).
+    var takesInput: Bool?
+    /// The page stopped taking input and its keyboard is still to go (`TerminalTabHost.settleInput`).
+    var stoppedTakingInput = false
+    /// SwiftUI is updating the page (`updateUIViewController` is running): no first responder
+    /// changes while this is set.
+    fileprivate(set) var inPass = false
 
     init(host: TerminalTabHost) {
         self.host = host

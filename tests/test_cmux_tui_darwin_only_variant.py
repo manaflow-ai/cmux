@@ -9,6 +9,7 @@ import hashlib
 import tempfile
 import unittest
 import importlib.util
+import sys
 import json
 import re
 from pathlib import Path
@@ -25,7 +26,9 @@ def _load(name: str, relative: str):
     return module
 
 
-keys = _load("cmux_tui_tree_key", "scripts/ci/cmux_tui_tree_key.py")
+# One module object for cmux_tui_tree_key.py, whichever test imports it first (tests/test_script_module_loads.py).
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import cmux_tui_tree_key as keys  # noqa: E402
 publisher = _load("publish_cmux_tui_tree", "scripts/ci/publish-cmux-tui-tree.py")
 
 

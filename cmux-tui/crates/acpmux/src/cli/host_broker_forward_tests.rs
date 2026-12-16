@@ -310,6 +310,26 @@ fn a_much_slower_healthy_owner_goes_behind_a_fast_one() {
     assert_eq!(owners.order()[0], "datapacket-1", "within the band the given order holds");
 }
 
+/// The relay's route stalled (7-10 s), so an open to the home owner over it ran past lane-gh's
+/// 3 s ping while the standby, punched direct, answered in under 0.5 s; the forward kept sending
+/// to the home until its next check. Now one slow open moves the next connection to the faster
+/// owner, and the next check decides again.
+#[test]
+fn a_slow_open_puts_its_owner_behind_a_faster_one_before_the_next_check() {
+    let owners = Owners::new(&names(&["home", "standby"]), None);
+    owners.note("home", Ok(Duration::from_millis(320)));
+    owners.note("standby", Ok(Duration::from_millis(390)));
+    assert_eq!(owners.order()[0], "home");
+    owners.note_open("home", Duration::from_millis(300));
+    assert_eq!(owners.order()[0], "home", "a quick open changes nothing");
+    owners.note_open("home", Duration::from_millis(2_800));
+    assert_eq!(owners.order(), names(&["standby", "home"]), "the slow open moved it back");
+    owners.note_open("home", Duration::from_millis(1_200));
+    assert_eq!(owners.records()[0].rtt_ms, Some(2_800), "a slow open never lowers the round trip");
+    owners.note("home", Ok(Duration::from_millis(320)));
+    assert_eq!(owners.order()[0], "home", "the next check's round trip decides again");
+}
+
 #[test]
 fn the_held_socket_sits_beside_lane_ghs_default() {
     let held = held_socket_path();
@@ -646,4 +666,22 @@ fn only_an_absolute_path_is_a_direct_owner() {
     assert!(direct_owner("/tmp/lane-gh/ssh.sock").is_some());
     assert!(direct_owner("broker-a").is_none());
     assert!(direct_owner("broker-b").is_none());
+}
+
+/// An owner that fails three checks in a row is due a redial (a new circuit); one good check clears it.
+#[test]
+fn an_owner_failing_checks_in_a_row_is_due_a_redial() {
+    let owners = Owners::new(&["m".to_owned()], None);
+    for _ in 0..REDIAL_AFTER_MISSES - 1 {
+        owners.note("m", Err("no ping answer within 5 s".into()));
+    }
+    assert!(!owners.needs_redial("m"));
+    owners.note("m", Err("no ping answer within 5 s".into()));
+    assert!(owners.needs_redial("m"));
+    owners.note_redial("m");
+    assert!(!owners.needs_redial("m"));
+    owners.note("m", Err("x".into()));
+    owners.note("m", Ok(Duration::from_millis(5)));
+    owners.note("m", Err("x".into()));
+    assert!(!owners.needs_redial("m"), "a good check starts the count over");
 }

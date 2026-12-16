@@ -110,22 +110,35 @@ pub(super) fn turns(
 }
 
 /// The tool calls of `turn` the replay left running or pending, in the order they started.
-fn unsettled(turn: &LoadedTurn) -> Vec<String> {
-    let mut open: Vec<String> = Vec::new();
+pub(super) fn unsettled(turn: &LoadedTurn) -> Vec<String> {
+    let mut open: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut seq: usize = 0;
     for (_, msg) in &turn.updates {
         let Some(update) = update_of(msg) else { continue };
         let Some(id) = update.get("toolCallId").and_then(Value::as_str) else { continue };
         let status = update.get("status").and_then(Value::as_str);
         let starts = update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call");
         match status {
-            Some("completed" | "failed") => open.retain(|o| o != id),
+            Some("completed" | "failed") => {
+                open.remove(id);
+            }
             // A call with no status is pending (ACP's default); an update with none changes none.
             None if !starts => {}
-            _ if open.iter().any(|o| o == id) => {}
-            _ => open.push(id.to_owned()),
+            _ => {
+                open.entry(id).or_insert_with(|| {
+                    let order = seq;
+                    seq += 1;
+                    order
+                });
+            }
         }
     }
-    open
+    if open.is_empty() {
+        return Vec::new();
+    }
+    let mut ordered: Vec<(&str, usize)> = open.into_iter().collect();
+    ordered.sort_unstable_by_key(|&(_, order)| order);
+    ordered.into_iter().map(|(id, _)| id.to_owned()).collect()
 }
 
 /// The records `turn` shows as, oldest first, `turn_started` first (as `native_history`'s

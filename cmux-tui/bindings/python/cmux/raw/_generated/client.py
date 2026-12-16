@@ -21,6 +21,15 @@ class GeneratedClientMixin:
     def add_tabs_to_tab_group(self, group: str, surfaces: List[TabRef], *, transaction: Union[str, None, MissingType] = MISSING) -> TabGroupOutcome:
         return self._invoke_command('add-tabs-to-tab-group', AddTabsToTabGroupRequest(group=group, surfaces=surfaces, transaction=transaction))
 
+    def api_describe(self, method: str) -> JsonValue:
+        return self._invoke_command('api-describe', ApiDescribeRequest(method=method))
+
+    def api_list(self) -> JsonValue:
+        return self._invoke_command('api-list', ApiListRequest())
+
+    def api_llms(self) -> JsonValue:
+        return self._invoke_command('api-llms', ApiLlmsRequest())
+
     def apply_layout(self, layout: DeclarativeLayout, *, workspace: Union[Id, None, MissingType] = MISSING, name: Union[str, None, MissingType] = MISSING, cols: Union[int, None, MissingType] = MISSING, rows: Union[int, None, MissingType] = MISSING) -> ApplyLayoutResult:
         return self._invoke_command('apply-layout', ApplyLayoutRequest(layout=layout, workspace=workspace, name=name, cols=cols, rows=rows))
 
@@ -111,8 +120,8 @@ class GeneratedClientMixin:
     def close_tabs(self, surfaces: List[TabRef], *, close_sizing: Union[CloseSizingPolicy, None, MissingType] = MISSING, end_terminals: Union[bool, MissingType] = MISSING, expected_generation: Union[str, None, MissingType] = MISSING, expected_revision: Union[int, None, MissingType] = MISSING, mutation_id: Union[str, None, MissingType] = MISSING, origin: Union[str, None, MissingType] = MISSING, reason: Union[CloseReason, None, MissingType] = MISSING, transaction: Union[str, None, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('close-tabs', CloseTabsRequest(surfaces=surfaces, close_sizing=close_sizing, end_terminals=end_terminals, expected_generation=expected_generation, expected_revision=expected_revision, mutation_id=mutation_id, origin=origin, reason=reason, transaction=transaction))
 
-    def close_terminal(self, terminal_id: str, *, expected_generation: Union[str, None, MissingType] = MISSING, expected_revision: Union[int, None, MissingType] = MISSING, mutation_id: Union[str, None, MissingType] = MISSING, origin: Union[str, None, MissingType] = MISSING, terminal_incarnation: Union[str, None, MissingType] = MISSING) -> CloseTerminalResult:
-        return self._invoke_command('close-terminal', CloseTerminalRequest(terminal_id=terminal_id, expected_generation=expected_generation, expected_revision=expected_revision, mutation_id=mutation_id, origin=origin, terminal_incarnation=terminal_incarnation))
+    def close_terminal(self, *, terminal_id: Union[str, None, MissingType] = MISSING, expected_generation: Union[str, None, MissingType] = MISSING, expected_revision: Union[int, None, MissingType] = MISSING, mutation_id: Union[str, None, MissingType] = MISSING, origin: Union[str, None, MissingType] = MISSING, tab: Union[str, None, MissingType] = MISSING, terminal_incarnation: Union[str, None, MissingType] = MISSING) -> CloseTerminalResult:
+        return self._invoke_command('close-terminal', CloseTerminalRequest(terminal_id=terminal_id, expected_generation=expected_generation, expected_revision=expected_revision, mutation_id=mutation_id, origin=origin, tab=tab, terminal_incarnation=terminal_incarnation))
 
     def close_workspace(self, workspace: Union[Id, None, MissingType] = MISSING, *, key: Union[str, None, MissingType] = MISSING, expected_revision: Union[int, None, MissingType] = MISSING, expected_generation: Union[str, None, MissingType] = MISSING, origin: Union[str, None, MissingType] = MISSING, mutation_id: Union[str, None, MissingType] = MISSING, end_terminals: Union[bool, MissingType] = MISSING, if_empty: Union[bool, MissingType] = MISSING, reason: Union[CloseReason, None, MissingType] = MISSING, report_closed_ids: Union[bool, MissingType] = MISSING) -> WorkspaceMutationResult:
         return self._invoke_command('close-workspace', CloseWorkspaceRequest(workspace=workspace, key=key, expected_revision=expected_revision, expected_generation=expected_generation, origin=origin, mutation_id=mutation_id, end_terminals=end_terminals, if_empty=if_empty, reason=reason, report_closed_ids=report_closed_ids))
@@ -348,6 +357,9 @@ class GeneratedClientMixin:
     def delete_workspace_group(self, group: str) -> JsonValue:
         return self._invoke_command('delete-workspace-group', DeleteWorkspaceGroupRequest(group=group))
 
+    def describe_api(self) -> JsonValue:
+        return self._invoke_command('describe-api', DescribeApiRequest())
+
     def detach_attached_view(self, surface: Id, *, lease: Union[str, None, MissingType] = MISSING, view: Union[str, None, MissingType] = MISSING) -> AttachedViewOutcomeResult:
         return self._invoke_command('detach-attached-view', DetachAttachedViewRequest(surface=surface, lease=lease, view=view))
 
@@ -444,8 +456,8 @@ class GeneratedClientMixin:
     def list_notifications(self, *, limit: Union[int, None, MissingType] = MISSING, stats: Union[bool, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('list-notifications', ListNotificationsRequest(limit=limit, stats=stats))
 
-    def list_personal(self) -> JsonValue:
-        return self._invoke_command('list-personal', ListPersonalRequest())
+    def list_personal(self, *, known: Union[ListPersonalKnown, None, MissingType] = MISSING) -> JsonValue:
+        return self._invoke_command('list-personal', ListPersonalRequest(known=known))
 
     def list_saved_screen_groups(self) -> JsonValue:
         return self._invoke_command('list-saved-screen-groups', ListSavedScreenGroupsRequest())
@@ -465,8 +477,8 @@ class GeneratedClientMixin:
     def list_workspace_groups(self) -> JsonValue:
         return self._invoke_command('list-workspace-groups', ListWorkspaceGroupsRequest())
 
-    def list_workspaces(self, *, after: Union[int, None, MissingType] = MISSING, known: Union[ListWorkspacesKnown, None, MissingType] = MISSING, limit: Union[int, None, MissingType] = MISSING, since: Union[ListWorkspacesSince, None, MissingType] = MISSING, snapshot: Union[ListWorkspacesSnapshot, None, MissingType] = MISSING) -> Tree:
-        return self._invoke_command('list-workspaces', ListWorkspacesRequest(after=after, known=known, limit=limit, since=since, snapshot=snapshot))
+    def list_workspaces(self, *, after: Union[int, None, MissingType] = MISSING, have: Union[ListWorkspacesHave, None, MissingType] = MISSING, known: Union[ListWorkspacesKnown, None, MissingType] = MISSING, limit: Union[int, None, MissingType] = MISSING, since: Union[ListWorkspacesSince, None, MissingType] = MISSING, snapshot: Union[ListWorkspacesSnapshot, None, MissingType] = MISSING) -> Tree:
+        return self._invoke_command('list-workspaces', ListWorkspacesRequest(after=after, have=have, known=known, limit=limit, since=since, snapshot=snapshot))
 
     def live_auto(self, op: str, *, worktree: Union[str, None, MissingType] = MISSING) -> JsonValue:
         return self._invoke_command('live-auto', LiveAutoRequest(op=op, worktree=worktree))
@@ -708,8 +720,8 @@ class GeneratedClientMixin:
     def resize_surface(self, surface: Id, cols: int, rows: int) -> ResizeSurfaceResult:
         return self._invoke_command('resize-surface', ResizeSurfaceRequest(surface=surface, cols=cols, rows=rows))
 
-    def resolve_terminal(self, terminal_id: str) -> ResolveTerminalResult:
-        return self._invoke_command('resolve-terminal', ResolveTerminalRequest(terminal_id=terminal_id))
+    def resolve_terminal(self, *, terminal_id: Union[str, None, MissingType] = MISSING, tab: Union[str, None, MissingType] = MISSING) -> ResolveTerminalResult:
+        return self._invoke_command('resolve-terminal', ResolveTerminalRequest(terminal_id=terminal_id, tab=tab))
 
     def restart_tab(self, surface: TabRef) -> JsonValue:
         return self._invoke_command('restart-tab', RestartTabRequest(surface=surface))
@@ -973,6 +985,9 @@ class GeneratedClientMixin:
 GeneratedClientMixin.ack_tab_notifications.__cmux_command__ = COMMANDS['ack-tab-notifications']
 GeneratedClientMixin.add_screens_to_screen_group.__cmux_command__ = COMMANDS['add-screens-to-screen-group']
 GeneratedClientMixin.add_tabs_to_tab_group.__cmux_command__ = COMMANDS['add-tabs-to-tab-group']
+GeneratedClientMixin.api_describe.__cmux_command__ = COMMANDS['api-describe']
+GeneratedClientMixin.api_list.__cmux_command__ = COMMANDS['api-list']
+GeneratedClientMixin.api_llms.__cmux_command__ = COMMANDS['api-llms']
 GeneratedClientMixin.apply_layout.__cmux_command__ = COMMANDS['apply-layout']
 GeneratedClientMixin.attach_surface.__cmux_command__ = COMMANDS['attach-surface']
 GeneratedClientMixin.bind_conversation_tab_session.__cmux_command__ = COMMANDS['bind-conversation-tab-session']
@@ -1082,6 +1097,7 @@ GeneratedClientMixin.delete_saved_screen_group.__cmux_command__ = COMMANDS['dele
 GeneratedClientMixin.delete_saved_tab_group.__cmux_command__ = COMMANDS['delete-saved-tab-group']
 GeneratedClientMixin.delete_terminal_commands.__cmux_command__ = COMMANDS['delete-terminal-commands']
 GeneratedClientMixin.delete_workspace_group.__cmux_command__ = COMMANDS['delete-workspace-group']
+GeneratedClientMixin.describe_api.__cmux_command__ = COMMANDS['describe-api']
 GeneratedClientMixin.detach_attached_view.__cmux_command__ = COMMANDS['detach-attached-view']
 GeneratedClientMixin.detach_client.__cmux_command__ = COMMANDS['detach-client']
 GeneratedClientMixin.device_setup.__cmux_command__ = COMMANDS['device-setup']

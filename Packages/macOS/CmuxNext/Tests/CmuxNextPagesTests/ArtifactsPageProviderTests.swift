@@ -33,6 +33,10 @@ struct ArtifactsPageProviderTests {
         #expect(PageDescriptor.artifacts.actions == ["palette.auth.signIn"])
     }
 
+    @Test func artifactsPageOptsIntoFullFrameRate() {
+        #expect(ArtifactsPageProvider.engineOptions.fullFrameRate == true)
+    }
+
     @Test func opsBecomeTheExactReads() async throws {
         let log = ReadLog()
         let provider = Self.provider(log) { _ in ArtifactsReply(status: 200, body: Data(Self.tree.utf8)) }
