@@ -70,7 +70,7 @@ struct HomeRecipientSnapshot: Sendable {
 @MainActor
 final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeListing {
     static let newChiefAction = ConversationComposeAction(id: "newChief", title: String(localized: "New Chief…", bundle: .module), systemImage: "plus")
-    static let inviteAction = ConversationComposeAction(id: "invite", title: String(localized: "Invite to cmux…", bundle: .module), systemImage: "envelope")
+    static let inviteAction = ConversationComposeAction(id: "invite", title: String(localized: "mobile.chief.newMessage.inviteAction", defaultValue: "Invite to cmux…", bundle: .module), systemImage: "envelope")
     static let inviteToTeamPrefix = "inviteToTeam:"
 
     var snapshot: HomeRecipientSnapshot
