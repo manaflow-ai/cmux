@@ -1,4 +1,8 @@
 use super::*;
+
+#[path = "kept_keyring.rs"]
+mod kept_keyring;
+use kept_keyring::keyring_keeps;
 use std::os::unix::fs::PermissionsExt;
 
 #[tokio::test]

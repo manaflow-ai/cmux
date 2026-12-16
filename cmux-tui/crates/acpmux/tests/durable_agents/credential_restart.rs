@@ -7,6 +7,10 @@
 
 use super::*;
 
+#[path = "kept_keyring.rs"]
+mod kept_keyring;
+use kept_keyring::keyring_keeps;
+
 const TOKEN: &str = "sk-ant-oat01-journey-45776-token";
 const NAME: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 
