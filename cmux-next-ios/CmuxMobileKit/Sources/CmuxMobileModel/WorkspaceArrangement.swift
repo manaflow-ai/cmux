@@ -644,7 +644,7 @@ extension WorkspaceCreator {
             $0.isPinned = pinned
             $0.pinIndex = pinned ? pinIndex : nil
         }
-        arrange(workspace, old: old, failure: pinned ? "Couldn't pin \(workspace.title)" : "Couldn't unpin \(workspace.title)") {
+        arrange(workspace, old: old, failure: ManageFailureText.pin(workspace.title, pinned: pinned)) {
             try await arranger.setPinned(workspace, pinned)
         }
     }
@@ -653,7 +653,7 @@ extension WorkspaceCreator {
     public func setColor(_ workspace: Workspace, _ color: WorkspaceColor?) {
         guard canArrange(workspace), let arranger else { return }
         let old = store.updateWorkspace(workspace.id) { $0.colorHex = color?.rawValue }
-        arrange(workspace, old: old, failure: "Couldn't change the color of \(workspace.title)") {
+        arrange(workspace, old: old, failure: ManageFailureText.changeColor(workspace.title)) {
             try await arranger.setColor(workspace, color)
         }
     }
@@ -663,7 +663,7 @@ extension WorkspaceCreator {
         guard canArrange(workspace), let arranger else { return }
         let old = store.updateWorkspace(workspace.id) { $0.hasUnread = unread }
         if !unread { store.markSeen(workspace.id) }
-        arrange(workspace, old: old, failure: unread ? "Couldn't mark \(workspace.title) as unread" : "Couldn't mark \(workspace.title) as read") {
+        arrange(workspace, old: old, failure: ManageFailureText.mark(workspace.title, unread: unread)) {
             try await arranger.setUnread(workspace, unread)
         }
     }
@@ -672,7 +672,7 @@ extension WorkspaceCreator {
     public func setIcon(_ workspace: Workspace, _ icon: String?) {
         guard canArrange(workspace), let arranger else { return }
         let old = store.updateWorkspace(workspace.id) { $0.icon = icon }
-        arrange(workspace, old: old, failure: "Couldn't change the icon of \(workspace.title)") {
+        arrange(workspace, old: old, failure: ManageFailureText.changeIcon(workspace.title)) {
             try await arranger.setIcon(workspace, icon)
         }
     }
@@ -681,7 +681,7 @@ extension WorkspaceCreator {
     public func clearName(_ workspace: Workspace) {
         guard canArrange(workspace), workspace.hasCustomTitle, let arranger else { return }
         let old = store.updateWorkspace(workspace.id) { $0.hasCustomTitle = false }
-        arrange(workspace, old: old, failure: "Couldn't clear the name of \(workspace.title)") {
+        arrange(workspace, old: old, failure: ManageFailureText.clearName(workspace.title)) {
             try await arranger.clearName(workspace)
         }
     }
@@ -710,7 +710,7 @@ extension WorkspaceCreator {
                 try await arranger.move(workspace, by: offset, among: visible)
             } catch {
                 for row in old { self?.store.updateWorkspace(row.id) { $0.sidebarIndex = row.sidebarIndex } }
-                self?.onManageFailure?(workspace, "Couldn't move \(workspace.title)", Self.message(error))
+                self?.onManageFailure?(workspace, ManageFailureText.move(workspace.title), Self.message(error))
             }
         }
     }
@@ -771,7 +771,7 @@ extension WorkspaceCreator {
                 try await arranger.place(workspace, next: anchor, after: after)
             } catch {
                 self?.restore(old)
-                self?.onManageFailure?(workspace, "Couldn't move \(workspace.title)", Self.message(error))
+                self?.onManageFailure?(workspace, ManageFailureText.move(workspace.title), Self.message(error))
             }
         }
     }
@@ -788,7 +788,7 @@ extension WorkspaceCreator {
                 try await arranger.place(workspace, next: target, after: side == .below)
             } catch {
                 self?.restore(old)
-                self?.onManageFailure?(workspace, "Couldn't move \(workspace.title)", Self.message(error))
+                self?.onManageFailure?(workspace, ManageFailureText.move(workspace.title), Self.message(error))
             }
         }
     }
@@ -813,7 +813,7 @@ extension WorkspaceCreator {
                 // Nothing moved: the old places come back. Some moved: the Mac's list (already
                 // read after each move) is the truth, so nothing is put back over it.
                 if !moved { self?.restore(old) }
-                self?.onManageFailure?(first, "Couldn't sort the workspaces", Self.message(error))
+                self?.onManageFailure?(first, ManageFailureText.sortWorkspaces, Self.message(error))
             }
         }
     }

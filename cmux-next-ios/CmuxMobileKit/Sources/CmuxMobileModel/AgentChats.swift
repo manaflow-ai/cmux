@@ -323,12 +323,11 @@ public struct AgentChatsStopResult: Hashable, Sendable {
 
     /// The toast's line, in the Mac's wording ("Stopped 2 agents").
     public var summary: String {
-        var parts = [stopped.count == 1 ? "Stopped 1 agent." : "Stopped \(stopped.count) agents."]
+        var parts = [ManageFailureText.stopped(stopped.count)]
         if !refused.isEmpty {
-            parts.append(refused.count == 1 ? "1 started on the Mac keeps running: stop it on the Mac."
-                                            : "\(refused.count) started on the Mac keep running: stop them on the Mac.")
+            parts.append(ManageFailureText.keptRunning(refused.count))
         }
-        if !failed.isEmpty { parts.append(failed.count == 1 ? "Couldn't stop 1." : "Couldn't stop \(failed.count).") }
+        if !failed.isEmpty { parts.append(ManageFailureText.couldNotStop(failed.count)) }
         return parts.joined(separator: " ")
     }
 
