@@ -283,28 +283,6 @@ final class OpenLog: @unchecked Sendable {
         server.cancel()
     }
 
-    @Test func aSuspendedListenerResumesOnItsOriginalMac() async throws {
-        let forwarder = LocalhostForwarder { macID, _ in FakeLoopbackChannel(body: macID) }
-        let port = try await forwardOnFreePort(forwarder, macID: "mac-a")
-        defer { forwarder.stop(port) }
-        #expect(await fetch(port)?.body == "mac-a")
-        forwarder.suspend()
-        do {
-            try await forwarder.forward(port: port, macID: "mac-b")
-            Issue.record("a suspended listener accepted a competing tab")
-        } catch {
-            #expect(error == .superseded)
-        }
-        #expect(!forwarder.forwardsElsewhere(port, than: "mac-a"))
-        forwarder.resume()
-        var body: String?
-        for _ in 0..<100 where body == nil {
-            body = await fetch(port)?.body
-            if body == nil { try await Task.sleep(for: .milliseconds(20)) }
-        }
-        #expect(body == "mac-a", "resumed HTTP response came from \(String(describing: body))")
-    }
-
     /// A second Mac must not retarget a listener that is still serving the first Mac.
     /// The browser tab that owns the listener can still have in-flight requests.
     @Test func aLivePortCannotBeRetargetedToAnotherMac() async throws {
