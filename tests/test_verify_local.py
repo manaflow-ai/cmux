@@ -109,6 +109,20 @@ class PreflightTests(unittest.TestCase):
             self.assertIn("Source changed", output.getvalue())
             self.assertEqual(result["source"]["before"]["commit"], result["source"]["after"]["commit"])
 
+    def test_source_observation_timeout_reports_recovery_without_claiming_drift(self):
+        with repo_fixture() as repo:
+            (repo / "scripts/lint-xcstrings.py").write_text('print("ok")\n')
+            before = verify.receipt.observe(repo)
+            unavailable = {"commit": None, "tree": None, "clean": None,
+                           "reason": "git_observation_timeout"}
+            output = io.StringIO()
+            with patch.object(verify.receipt, "observe", side_effect=[before, unavailable]):
+                result = verify.run(repo, ["xcstrings"], 5, output)
+            self.assertEqual(result["outcome"]["status"], "unsupported")
+            self.assertEqual(result["evidence"]["executions"][0]["status"], "passed")
+            self.assertIn("Git source observation exceeded", output.getvalue())
+            self.assertNotIn("Source changed during checks", output.getvalue())
+
     def test_timeout_settles_process_and_reports_interrupted(self):
         with repo_fixture() as repo:
             (repo / "scripts/lint-xcstrings.py").write_text('import threading\nthreading.Event().wait()\n')
