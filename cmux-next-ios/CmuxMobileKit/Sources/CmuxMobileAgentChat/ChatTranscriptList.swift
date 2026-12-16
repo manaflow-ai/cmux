@@ -2635,6 +2635,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         streamUnmeasured = nil
         // Exact heights for the rows in the list that lack one.
         let start = CACurrentMediaTime()
+        let visible = collectionView.bounds
         let cellWidth = layout.columnWidth
         var budget = Self.steadySyncRows
         var late: [String] = []
@@ -2667,11 +2668,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     late.append(id)
                     continue
                 }
-                // A row of a turn already in the list that changed (a turn ending under a streaming chat) and whose
-                // long agent message is laid out off the main thread from now: it keeps the height it shows and is
-                // measured with the waiting rows, once its layout is there. Measured here, the layout took 13 to
-                // 18 ms of the frame (the chat bench's stream pass). Its text did not change, so neither does its height.
-                if committedTurns.contains(turnID), let shown = layout.height(of: id), !steady.bodyIsReady(row, width: cellWidth) {
+                // A row of a turn already in the list that changed (a turn ending under a streaming chat) keeps the
+                // height it shows and is measured with the waiting rows when it is screens away from the reader (its
+                // height lands off screen, where the held rows keep what they see), or when its long agent message is
+                // laid out off the main thread from now. Measured here, three such SwiftUI rows took 20 ms of one
+                // frame of a fling (the chat bench's stream pass), and a long message's layout 13 to 18 ms.
+                if committedTurns.contains(turnID), let shown = layout.height(of: id), let top = layout.top(of: id),
+                   top + shown < visible.minY - 2 * screen || top > visible.maxY + 2 * screen || !steady.bodyIsReady(row, width: cellWidth) {
                     turn.items[position].estimate = shown
                     late.append(id)
                     ChatPerfSignal.count("chat.bodyLate")
