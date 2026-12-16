@@ -74,3 +74,12 @@ fn someone_elses_layout_is_left_alone() {
     link_noindex(&root).unwrap();
     assert_eq!(std::fs::read_link(&root).unwrap(), other.path());
 }
+
+#[test]
+fn a_mounted_volume_is_the_new_worktree_root() {
+    let dir = Scratch::new();
+    let mount = dir.path().join(".cmux").join(VOLUME_MOUNT_NAME);
+    std::fs::create_dir_all(&mount).unwrap();
+    assert_eq!(worktree_root(dir.path()).unwrap(), mount);
+    assert!(!dir.path().join(".cmux").join(NOINDEX_NAME).exists());
+}

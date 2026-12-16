@@ -24,6 +24,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cmux_git::main_root;
+use cmux_worktree_care::{
+    admit::{Admission, Ledger},
+    disk,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -47,6 +51,7 @@ pub(super) const BRANCH_PREFIX: &str = worktree_names::DEFAULT_BRANCH_PREFIX;
 const MAX_NAME_CHARS: usize = 48;
 /// Suffixes tried after a taken name: `name-2` up to this.
 const MAX_SUFFIX: usize = 99;
+const DEFAULT_ADMISSION_BUDGET_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 
 /// A started create, as the journal keeps it.
 #[derive(Debug, Serialize, Deserialize)]
@@ -72,13 +77,20 @@ pub(super) fn dispatch(
         let repository = &target.repository;
         let git = UserGit { root: &repository.root, deadline };
         let journal = Journal::open(mux, &target.identity(), &key, OPERATION)?;
+        let mut admission = None;
         let attempt = match journal.attempt::<Attempt>(&fingerprint) {
             Some(attempt) => attempt,
             None => {
                 let names = Names::read(mux);
                 // The folder is chosen once: a retry reads the root the journal kept.
                 let folder = storage_folder(target.common_dir(), &names)?;
-                let attempt = plan(repository, &folder, &names.branch_prefix, &request.fields)?;
+                let mut attempt = plan(repository, &folder, &names.branch_prefix, &request.fields)?;
+                if let Some((fallback, reason)) =
+                    admit_or_fallback(&attempt, target.common_dir(), DEFAULT_ADMISSION_BUDGET_BYTES)
+                {
+                    admission = Some(reason);
+                    attempt = fallback;
+                }
                 journal.start(&fingerprint, &attempt)?;
                 attempt
             }
@@ -86,6 +98,9 @@ pub(super) fn dispatch(
         match create(repository, &git, &attempt, target.common_dir(), None) {
             Ok(()) => {
                 let mut value = described(&attempt, target.common_dir());
+                if let Some(admission) = admission {
+                    value.set("volumeAdmission", admission);
+                }
                 value.set("setup", setup(mux, &attempt, target.common_dir()));
                 let reply = ledger::commit(
                     mux,
@@ -109,6 +124,50 @@ pub(super) fn dispatch(
             }
         }
     })
+}
+
+/// Reserve a new mounted-volume worktree before `git worktree add`. A refusal
+/// deliberately keeps the operation working by selecting the legacy home
+/// volume, while custom and project locations are left untouched.
+fn admit_or_fallback(
+    attempt: &Attempt,
+    common_dir: &Path,
+    budget_bytes: u64,
+) -> Option<(Attempt, Value)> {
+    let home = crate::platform::home_dir()?;
+    let mounted = cmux_git::worktree_root::mounted_volume_path(&home)?;
+    if !attempt.root.starts_with(&mounted) {
+        return None;
+    }
+    let free = disk::usage(&mounted)?.available;
+    let ledger = Ledger::in_dir(&mounted);
+    let id = format!("{}:{}", common_dir.display(), attempt.branch);
+    match ledger.admit(&id, &attempt.root, budget_bytes, free, 0) {
+        Admission::Admitted { available_bytes } => Some((
+            attempt.clone(),
+            json!({
+                "state": "admitted",
+                "budgetBytes": budget_bytes,
+                "availableBytes": available_bytes,
+            }),
+        )),
+        Admission::Refused { available_bytes } => {
+            let legacy = cmux_git::worktree_root::worktree_root_path(&home)
+                .join(project(common_dir))
+                .join(attempt.root.file_name()?);
+            let mut fallback = attempt.clone();
+            fallback.root = legacy;
+            Some((
+                fallback,
+                json!({
+                    "state": "refused",
+                    "budgetBytes": budget_bytes,
+                    "availableBytes": available_bytes,
+                    "reason": "volume_admission",
+                }),
+            ))
+        }
+    }
 }
 
 /// The settings that place and name a new worktree.
