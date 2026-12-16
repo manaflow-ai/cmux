@@ -3441,7 +3441,7 @@ def remote_apply(args) -> int:
     lease = live_lease(p)
     if not lease_allows(lease, getattr(args, "lease", None), getattr(args, "holder", None)):
         out.update(error=f"slot-{args.slot} is leased to {lease.get('holder')} until "
-                         f"{time.strftime('%H:%M:%S', time.localtime(lease.get('expires_at')))}; push with --lease ID",
+                         f"{time.strftime('%H:%M:%SZ', time.gmtime(lease.get('expires_at')))}; push with --lease ID",
                    lease=lease)
         print(json.dumps(out))
         return EXIT_LEASED
