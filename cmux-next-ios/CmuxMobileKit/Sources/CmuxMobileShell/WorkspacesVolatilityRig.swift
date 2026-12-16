@@ -1312,7 +1312,9 @@ final class WorkspacesVolatilityRig: NSObject {
             "frameMs": round1(l.expected * 1000),
             "hitchMsPerS": round1(stats?.hitchMsPerSecond ?? 0), "hitches": stats?.hitches ?? 0,
             "hitchesByWho": ["app": l.appHitches, "harness": l.harnessHitches],
-            "lateStacks": ChiefBenchStackSampler.inclusive(l.lateSamples, top: 14).map { "\($0.samples) \($0.name)" },
+            "lateStacks": ChiefBenchStackSampler.inclusive(l.lateSamples, top: 60).map { "\($0.samples) \($0.name)" },
+            // The innermost frames of the app's late frames: where the time was spent itself.
+            "lateLeaves": ChiefBenchStackSampler.folded(l.lateSamples, innermost: 5, top: 30).split(separator: "\n").map(String.init),
             "p99FrameMs": round1(stats?.p99Ms ?? 0), "worstFrameMs": round1(stats?.maxMs ?? 0),
             "staleFrames": l.staleFrames, "staleRows": l.staleRows, "placeholderFrames": l.placeholderFrames,
             "order": ["samples": l.orderSamples, "offFrames": l.orderFrames, "offWhileMoving": l.orderFramesMoving],

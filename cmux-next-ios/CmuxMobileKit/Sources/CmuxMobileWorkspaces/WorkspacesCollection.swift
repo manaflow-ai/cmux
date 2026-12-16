@@ -2847,7 +2847,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// line at once, and the row itself jumped to its new height.
     private func animateGeometry(from before: [String: (top: CGFloat, height: CGFloat)]) {
         guard !before.isEmpty, let collectionView, let dataSource, !UIAccessibility.isReduceMotionEnabled else { return }
-        UIView.performWithoutAnimation { collectionView.layoutIfNeeded() }
+        Self.timed("ws.geo.layout") { UIView.performWithoutAnimation { collectionView.layoutIfNeeded() } }
         let offset = collectionView.contentOffset.y
         for indexPath in collectionView.indexPathsForVisibleItems {
             guard let id = dataSource.itemIdentifier(for: indexPath), let was = before[id],

@@ -237,7 +237,7 @@ public final class ChiefBenchStackSampler: @unchecked Sendable {
     /// Folds samples into `outer;...;inner count` lines, the most sampled first, leaving out
     /// the samples of a main thread waiting for work. `innermost`: only that many frames of
     /// each stack, from the innermost out (a late frame's stacks, short enough for a result).
-    static func folded(_ samples: [UInt], innermost: Int? = nil, top: Int = stacksWritten) -> String {
+    public static func folded(_ samples: [UInt], innermost: Int? = nil, top: Int = stacksWritten) -> String {
         var names: [UInt: String] = [:]
         func name(_ address: UInt, isReturnAddress: Bool) -> String {
             // A return address is the instruction after the call: the call itself is one before.
