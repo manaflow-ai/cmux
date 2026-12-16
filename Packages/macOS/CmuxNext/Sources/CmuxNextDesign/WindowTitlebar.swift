@@ -55,7 +55,6 @@ public struct WindowTitlebar {
     /// row (Home's header strip) also reaches the window's `sendEvent`, and a
     /// second zoom put the window back where it was (Leo, cosmic-gray 2026-10-13).
     public static func handleMouseDown(_ event: NSEvent, in window: NSWindow?) {
-        guard window?.isMovable != false else { return }
         let press = (event.windowNumber, event.timestamp, event.clickCount)
         if let handledPress, handledPress == press { return }
         handledPress = press

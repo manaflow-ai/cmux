@@ -57,16 +57,6 @@ extension SidebarViewComponents {
         }
         // The launch stops waiting for the document (it came, or never will): the bands lay out again.
         model.onAwaitsDocumentChange = { [weak self] in self?.bandsDirty = true; self?.needsLayout = true }
-        model.onOnboardingLockChange = { [weak self] in
-            guard let self else { return }
-            self.list.hoverCards.dismiss(.click)
-            if self.list.inlineRename.isActive { self.list.inlineRename.end(commit: false) }
-            for (key, view) in self.list.rowViews {
-                self.list.wire(view, key: key)
-                view.needsLayout = true
-            }
-            self.window?.resetCursorRects()
-        }
         SidebarPinDrops.install(self)
         // A Shift range runs from the tiles pinned above the list into its rows (#27701).
         list.leadingSelectionOrder = { [weak self] in self?.aboveRegion.content?.workspaceOrder ?? [] }

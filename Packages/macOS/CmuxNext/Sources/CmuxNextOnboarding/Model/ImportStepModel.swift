@@ -73,7 +73,7 @@ public final class ImportStepModel {
     @ObservationIgnored private let services: any OnboardingServices
     /// The first-run picker only offers installed browsers.
     @ObservationIgnored var browserFilter: ((ImportBrowser, URL?) -> Bool)?
-    @ObservationIgnored private var task: Task<Void, Never>?; @ObservationIgnored private var importRunID = 0
+    @ObservationIgnored private var task: Task<Void, Never>?
     /// The plan being run, and each started row's count so far (progress
     /// counts are cumulative over the plan; a row's first report is its base).
     @ObservationIgnored private var running: ImportPlan?
@@ -440,22 +440,23 @@ public final class ImportStepModel {
             return
         }
         let plan = plan
-        running = plan; bases = [:]; rowCounts = [:]
-        importRunID += 1; let runID = importRunID
+        running = plan
+        bases = [:]
+        rowCounts = [:]
         phase = .importing(nil)
         startedAt = .now
         task = Task { [weak self, services] in
             do {
                 let summary = try await services.runImport(plan) { progress in
-                    guard let self, self.importRunID == runID, case .importing = self.phase else { return }
+                    guard let self, case .importing = self.phase else { return }
                     self.record(progress)
                     self.phase = .importing(progress)
                 }
-                if let self, self.importRunID == runID { self.phase = .finished(summary) }
+                self?.phase = .finished(summary)
             } catch is CancellationError {
-                if let self, self.importRunID == runID { self.phase = .cancelled }
+                self?.phase = .cancelled
             } catch {
-                if let self, self.importRunID == runID { self.phase = .failed(error.localizedDescription) }
+                self?.phase = .failed(error.localizedDescription)
             }
         }
     }
@@ -498,7 +499,7 @@ public final class ImportStepModel {
     }
 
     public func cancel() {
-        importRunID += 1; endAuthorization()
+        endAuthorization()
         if explainingAccess != nil { cancelAccess() }
         guard let task else { return }
         task.cancel()

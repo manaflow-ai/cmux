@@ -19,11 +19,6 @@ Scenarios:
   wait-for-window         B waits for A's form with wait_ms while A works, and runs
                           when A's session ends. wait_wake_ms is the time from A's end
                           to B's call returning.
-  parallel-no-thrash      A and B fill their own forms at the same time, the person
-                          typing alongside, leases on only (scored on its own, not in
-                          the control proof): both finish with no thrash, that is no
-                          change of frontmost app, no focus or pointer taken from the
-                          person, no lease refusal and no failed call.
 
 Metrics per row: interference, throughput_tpm (finished tasks per minute of wall
 time), person_undisturbed (the background_safe check on the person fixture) and
@@ -204,19 +199,6 @@ def _scenario(name: str, arm: dict, arm_kind: str, out_dir: str, fake: bool, set
             ta.start(), tb.start()
             ta.join(), tb.join()
             owners = {"form_a": TEXT_A, "form_b": TEXT_B}
-        elif name == "parallel-no-thrash":
-            # Two agents, a form each, at the same time on one desktop, the person typing in a third window:
-            # neither waits on the other, takes the other's window, or moves the person's focus or pointer.
-            def go(agent: Agent, form: str) -> None:
-                try:
-                    agent.fill(form, pause=0.15)
-                except Exception as e:  # noqa: BLE001
-                    agent.error = f"{type(e).__name__}: {e}"
-
-            ta, tb = threading.Thread(target=go, args=(a, FORM_A)), threading.Thread(target=go, args=(b, FORM_B))
-            ta.start(), tb.start()
-            ta.join(), tb.join()
-            owners = {"form_a": TEXT_A, "form_b": TEXT_B}
         else:  # wait-for-window
             ended = {}
 
@@ -244,7 +226,7 @@ def _scenario(name: str, arm: dict, arm_kind: str, out_dir: str, fake: bool, set
         wall = max(time.monotonic() - start, 1e-6)
         time.sleep(settle)
         states = {k: env.read_state(k) for k in ("form_a", "form_b")}
-        if name in ("two-agents-one-window", "parallel-no-thrash"):
+        if name == "two-agents-one-window":
             bad = interference(states, owners)
             done = a.done and b.done and states["form_a"].get("saved_name") == TEXT_A \
                 and states["form_b"].get("saved_name") == TEXT_B
@@ -256,12 +238,8 @@ def _scenario(name: str, arm: dict, arm_kind: str, out_dir: str, fake: bool, set
         calls = a.ctx.ad.calls + b.ctx.ad.calls
         bg = env._background(Transcript(tool_calls=calls))
         finished = int(a.done) + int(b.done)
-        thrash = thrash_of(bg, env.front_apps, a.refusals + b.refusals, calls)
-        if name == "parallel-no-thrash":
-            done = done and thrash["thrash"] == 0
         row.update(
             ok=bool(done and bad == 0 and bg["ok"]),
-            **thrash,
             interference=bad,
             throughput_tpm=round(finished / wall * 60, 1),
             person_undisturbed=bool(bg["ok"]),
@@ -294,37 +272,21 @@ def _scenario(name: str, arm: dict, arm_kind: str, out_dir: str, fake: bool, set
 
 
 SCENARIOS = ("two-agents-one-window", "wait-for-window")
-# Scored on their own, with leases only: they hold whatever the control does.
-ABSOLUTE = ("parallel-no-thrash",)
-
-
-def thrash_of(bg: dict, front_apps: list | None, refusals: list, calls: list[dict]) -> dict:
-    """Fights over one desktop: the frontmost app changing, the person losing focus or the pointer, an agent
-    refused another's window, calls that failed. thrash is their sum; parallel-no-thrash needs it 0."""
-    front = max(len(front_apps or []) - 1, 0)  # the first entry is the person's app at arming
-    focus = bg.get("focus_lost") or 0
-    drift = 1 if bg.get("pointer_drift") else 0
-    failed = sum(bool(c.get("is_error")) for c in calls)
-    return {"front_changes": front, "focus_lost": focus, "pointer_moved": drift, "lease_refusals": len(refusals),
-            "failed_calls": failed, "thrash": front + focus + drift + len(refusals) + failed}
 
 
 def run(arm_id: str, out_dir: str, fake: bool = False, settle: float = 0.3) -> tuple[bool, list[dict]]:
-    """Every scenario in both arms, then the absolute ones with leases. True when each of SCENARIOS fails in
-    control and passes with leases, and each of ABSOLUTE passes."""
+    """Every scenario in both arms. True when each fails in control and passes with leases."""
     arm = armsmod.load_arm("fake" if fake else arm_id)
     os.makedirs(out_dir, exist_ok=True)
     rows = []
     for name in SCENARIOS:
         for kind in ("control", "leases"):
             rows.append(_scenario(name, arm, kind, out_dir, fake, settle))
-    for name in ABSOLUTE:
-        rows.append(_scenario(name, arm, "leases", out_dir, fake, settle))
     with open(os.path.join(out_dir, "multi-agent.jsonl"), "a") as f:
         for r in rows:
             f.write(json.dumps(r) + "\n")
     proven = all(
         any(r["scenario"] == n and r["leases"] == "control" and not r["ok"] for r in rows)
         and any(r["scenario"] == n and r["leases"] == "leases" and r["ok"] for r in rows)
-        for n in SCENARIOS) and all(r["ok"] for r in rows if r["scenario"] in ABSOLUTE)
+        for n in SCENARIOS)
     return proven, rows

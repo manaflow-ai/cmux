@@ -74,8 +74,6 @@ class GitRange(unittest.TestCase):
         self.write("schemas/settings/retired-keys.json",
                    json.dumps({"retired": [{"key": "ui.animations.bounce", "reason": "removed"}]}))
         self.write_exports("tabs.newTabApp", "tabs.position")
-        # The check reads which files are exports from the one list, as the repo's own.
-        self.write("scripts/cmux-next/settings-exports.txt", (SOURCE / "scripts/cmux-next/settings-exports.txt").read_text())
         # The gate runs the check only at a commit that has it (check_script).
         if SCRIPT.exists():
             self.write("scripts/cmux-next/settings-export-key-drift.py", SCRIPT.read_text())

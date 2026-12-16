@@ -9239,22 +9239,9 @@ button.cv-user__file-open:focus-visible {
 .cv-user__bubble::after {
   content: "";
   position: absolute;
-  inset-inline: 0 calc(-1 * var(--cv-action-inset));
+  inset-inline: 0;
   top: 100%;
   height: var(--cv-user-band, calc((var(--grid-gap-turn) + var(--cv-meta-row)) / 2));
-}
-/* Bridge the gap above the action row across its full width (including where a short bubble is
-   narrower than `just now` + buttons and across the trailing --cv-action-inset overhang), so
-   moving slowly from the bubble onto any action or pausing in the gap never drops .cv-user:hover. */
-.cv-user:not([data-steer-pending]) > .cv-user__actions::before,
-.cv-user > .cv-user__bubble ~ .cv-user__actions::before,
-.cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
-.cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  bottom: 100%;
-  height: max(var(--grid-half-step), calc((var(--grid-gap-turn) - var(--cv-meta-row)) / 2 + var(--grid-half-step)));
 }
 /* Over the live line the row sits in the block gap: the band stops where the gap does. */
 article.acpmux-row--before-indicator .cv-user__bubble {
@@ -9268,12 +9255,6 @@ article.acpmux-row--before-indicator .cv-user > .cv-user__bubble ~ .cv-user__act
 article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions,
 article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions {
   top: calc(100% + (var(--grid-gap-block) - var(--cv-meta-row)) / 2);
-}
-article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__actions::before,
-article.acpmux-row--before-indicator .cv-user > .cv-user__bubble ~ .cv-user__actions::before,
-article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
-article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
-  height: max(var(--grid-half-step), calc((var(--grid-gap-block) - var(--cv-meta-row)) / 2 + var(--grid-half-step)));
 }
 /* A person's own message right over another of theirs: the two stick together, the footer gap apart
    (transcriptGrid.ts), so the upper one's action row has no gap to sit in. It sits beside its bubble
@@ -9297,16 +9278,6 @@ article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubbl
     right: anchor(left);
     margin: 0 var(--grid-gap-footer) calc((var(--cv-line-height) + 2 * var(--grid-gap-footer) - var(--cv-meta-row)) / 2) 0;
     position-try-fallbacks: flip-inline;
-  }
-  article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__actions::before,
-  article.acpmux-row--before-own-message .cv-user > .cv-user__bubble ~ .cv-user__actions::before,
-  article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
-  article.acpmux-row--before-own-message .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
-    inset-inline: auto calc(-1 * var(--grid-gap-footer) - var(--grid-half-step));
-    top: 0;
-    bottom: 0;
-    width: calc(var(--grid-gap-footer) + var(--grid-half-step));
-    height: auto;
   }
 }
 
@@ -9824,9 +9795,6 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
 :root[data-transcript-timestamps="always"] :is(.cv-user__actions, .cv-reply-actions),
 :root[data-transcript-timestamps="always"] :is(.cv-user__time, .cv-turn-time) {
   opacity: 1;
-}
-:root[data-transcript-timestamps="always"] .cv-user__actions .cv-message-footer-row > :not(.cv-user__time) {
-  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
 }
 /* At rest the row carries --cv-footer-at-rest and its children's rule asks for it: a `:has()` before
    a subject that names nothing (`> :not(.cv-user__time)`) put "every element" in the restyle list

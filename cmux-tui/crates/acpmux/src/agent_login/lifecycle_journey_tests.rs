@@ -12,9 +12,8 @@ use crate::agent_login::*;
 use std::path::{Path, PathBuf};
 
 /// Agents whose sign-out cmux cannot run (no `logout_args`, no Google OAuth logout): the
-/// person has to find the CLI's own command or delete its files by hand. Grok and Cursor sign
-/// out with their own `logout` since Settings > Models disconnects their native sign-ins.
-const NO_SIGN_OUT: &[Agent] = &[Agent::OpenCode];
+/// person has to find the CLI's own command or delete its files by hand.
+const NO_SIGN_OUT: &[Agent] = &[Agent::Grok, Agent::Cursor, Agent::OpenCode];
 
 /// Agents whose sign-in reads as present whenever the token file exists, so a damaged or
 /// unreadable token still reads as signed in until a turn fails on it.
@@ -68,16 +67,11 @@ impl Home {
     fn install(&self, agent: Agent, version: &str) {
         use std::os::unix::fs::PermissionsExt as _;
         let path = self.program(agent);
-        let logout = match agent {
-            Agent::Grok => "rm -f \"$GROK_HOME/auth.json\"",
-            Agent::Cursor => "rm -f \"$XDG_CONFIG_HOME/cursor/auth.json\"",
-            _ => "rm -f \"$CODEX_HOME/auth.json\"",
-        };
         let script = format!(
             "#!/bin/sh\n\
              case \"$1 $2\" in\n\
              '--version '*) echo '{name} {version}' ;;\n\
-             'logout '*) {logout} ;;\n\
+             'logout '*) rm -f \"$CODEX_HOME/auth.json\" ;;\n\
              'auth logout') rm -f \"$CLAUDE_CONFIG_DIR/.credentials.json\" ;;\n\
              *) exit 9 ;;\n\
              esac\n",

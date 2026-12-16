@@ -29,10 +29,7 @@ import urllib.request
 
 SCHEMA_VERSION = "cmux-release-tui-slice-preflight/v1"
 DEFAULT_BASE_URL = "https://files.cmux.com/cmux-tui"
-DEFAULT_BUDGET_SECONDS = 30.0
-DEFAULT_ATTEMPT_TIMEOUT_SECONDS = 8.0
-DEFAULT_MAX_ATTEMPTS = 3
-DEFAULT_RETRY_BACKOFF_SECONDS = 0.5
+DEFAULT_BUDGET_SECONDS = 8.0
 
 REQUIRED_BINARIES: tuple[str, ...] = (
     "cmux-tui",
@@ -182,79 +179,20 @@ def fetch_json_url(url: str, timeout: float) -> dict[str, Any]:
     return data
 
 
-def _is_retryable_fetch_error(exc: BaseException) -> bool:
-    if isinstance(exc, urllib.error.HTTPError):
-        return exc.code in (408, 429) or 500 <= exc.code < 600
-    if isinstance(exc, (TimeoutError, urllib.error.URLError)):
-        return True
-    if isinstance(exc, OSError):
-        return "404" not in str(exc)
-    return False
-
-
-def _fetch_json_with_retry(
-    fetcher: Callable[[str, float], dict[str, Any]],
-    url: str,
-    deadline: float,
-    clock: Callable[[], float],
-    *,
-    sleep: Callable[[float], None] = time.sleep,
-    max_attempts: int = DEFAULT_MAX_ATTEMPTS,
-    attempt_timeout_seconds: float = DEFAULT_ATTEMPT_TIMEOUT_SECONDS,
-    retry_backoff_seconds: float = DEFAULT_RETRY_BACKOFF_SECONDS,
-) -> dict[str, Any]:
-    attempts = max(1, max_attempts)
-    last_exc: BaseException | None = None
-    for attempt in range(1, attempts + 1):
-        remaining = deadline - clock()
-        if remaining <= 0:
-            if last_exc is not None:
-                raise last_exc
-            raise TimeoutError(f"budget exceeded before reading {url}")
-        per_attempt_timeout = min(attempt_timeout_seconds, remaining)
-        try:
-            doc = fetcher(url, per_attempt_timeout)
-            if not isinstance(doc, dict):
-                raise ValueError(f"expected JSON object from {url}")
-            return doc
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-            last_exc = exc
-            if attempt >= attempts or not _is_retryable_fetch_error(exc):
-                raise
-            remaining_after = deadline - clock()
-            if remaining_after <= 0:
-                raise
-            delay = min(retry_backoff_seconds * attempt, remaining_after)
-            if delay > 0:
-                sleep(delay)
-    assert last_exc is not None
-    raise last_exc
-
-
 def _try_fetch_json(
     fetcher: Callable[[str, float], dict[str, Any]],
     url: str,
     deadline: float,
     clock: Callable[[], float],
-    *,
-    sleep: Callable[[float], None] = time.sleep,
-    max_attempts: int = DEFAULT_MAX_ATTEMPTS,
-    attempt_timeout_seconds: float = DEFAULT_ATTEMPT_TIMEOUT_SECONDS,
-    retry_backoff_seconds: float = DEFAULT_RETRY_BACKOFF_SECONDS,
 ) -> dict[str, Any] | None:
+    remaining = deadline - clock()
+    if remaining <= 0:
+        return None
     try:
-        return _fetch_json_with_retry(
-            fetcher,
-            url,
-            deadline,
-            clock,
-            sleep=sleep,
-            max_attempts=max_attempts,
-            attempt_timeout_seconds=attempt_timeout_seconds,
-            retry_backoff_seconds=retry_backoff_seconds,
-        )
+        doc = fetcher(url, remaining)
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         return None
+    return doc if isinstance(doc, dict) else None
 
 
 def run_preflight(
@@ -266,12 +204,8 @@ def run_preflight(
     prepare_tag: str = "",
     base_url: str = DEFAULT_BASE_URL,
     budget_seconds: float = DEFAULT_BUDGET_SECONDS,
-    attempt_timeout_seconds: float = DEFAULT_ATTEMPT_TIMEOUT_SECONDS,
-    max_attempts: int = DEFAULT_MAX_ATTEMPTS,
-    retry_backoff_seconds: float = DEFAULT_RETRY_BACKOFF_SECONDS,
     fetcher: Callable[[str, float], dict[str, Any]] = fetch_json_url,
     clock: Callable[[], float] = time.monotonic,
-    sleep: Callable[[float], None] = time.sleep,
 ) -> PreflightResult:
     started = clock()
     deadline = started + budget_seconds
@@ -313,17 +247,15 @@ def run_preflight(
         )
 
     manifest_url = f"{base}/{commit}/manifest.json"
-    try:
-        manifest = _fetch_json_with_retry(
-            fetcher,
-            manifest_url,
-            deadline,
-            clock,
-            sleep=sleep,
-            max_attempts=max_attempts,
-            attempt_timeout_seconds=attempt_timeout_seconds,
-            retry_backoff_seconds=retry_backoff_seconds,
+    remaining = deadline - clock()
+    if remaining <= 0:
+        return _fail(
+            f"budget exceeded ({budget_seconds:.2f}s) before reading {manifest_url}",
+            "Retry when files host responds within the preflight budget.",
         )
+
+    try:
+        manifest = fetcher(manifest_url, remaining)
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         return _fail(
             f"failed to fetch cmux-tui manifest {manifest_url}: {exc}",
@@ -346,16 +278,7 @@ def run_preflight(
         initial_x64 = _evaluate_target("x86_64-apple-darwin", primary_binaries, {})
         if initial_x64.status != "PASS":
             # 1. Check same-commit manifest-universal.json (matches install-cmux-tui-client.sh).
-            same_uni = _try_fetch_json(
-                fetcher,
-                f"{base}/{commit}/manifest-universal.json",
-                deadline,
-                clock,
-                sleep=sleep,
-                max_attempts=max_attempts,
-                attempt_timeout_seconds=attempt_timeout_seconds,
-                retry_backoff_seconds=retry_backoff_seconds,
-            )
+            same_uni = _try_fetch_json(fetcher, f"{base}/{commit}/manifest-universal.json", deadline, clock)
             if same_uni and isinstance(same_uni.get("binaries"), Mapping):
                 same_uni_bins = same_uni["binaries"]
                 if _evaluate_target("x86_64-apple-darwin", primary_binaries, same_uni_bins).status == "PASS":
@@ -364,16 +287,7 @@ def run_preflight(
 
             # 2. If still incomplete, follow tree/<key>/universal.json and its pinned "commit" manifest.
             if _evaluate_target("x86_64-apple-darwin", primary_binaries, supplement_binaries).status != "PASS" and key:
-                uni_doc = _try_fetch_json(
-                    fetcher,
-                    f"{base}/tree/{key}/universal.json",
-                    deadline,
-                    clock,
-                    sleep=sleep,
-                    max_attempts=max_attempts,
-                    attempt_timeout_seconds=attempt_timeout_seconds,
-                    retry_backoff_seconds=retry_backoff_seconds,
-                )
+                uni_doc = _try_fetch_json(fetcher, f"{base}/tree/{key}/universal.json", deadline, clock)
                 if uni_doc is not None:
                     uni_key = str(uni_doc.get("key") or "").strip()
                     key_matches = (not uni_key) or (uni_key == key)
@@ -387,14 +301,7 @@ def run_preflight(
                             and uni_commit != commit
                         ):
                             uni_manifest = _try_fetch_json(
-                                fetcher,
-                                f"{base}/{uni_commit}/{uni_manifest_name}",
-                                deadline,
-                                clock,
-                                sleep=sleep,
-                                max_attempts=max_attempts,
-                                attempt_timeout_seconds=attempt_timeout_seconds,
-                                retry_backoff_seconds=retry_backoff_seconds,
+                                fetcher, f"{base}/{uni_commit}/{uni_manifest_name}", deadline, clock
                             )
                             if uni_manifest is not None:
                                 manifest_commit = str(uni_manifest.get("commit") or "").strip()

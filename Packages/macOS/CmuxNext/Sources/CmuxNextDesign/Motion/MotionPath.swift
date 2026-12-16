@@ -30,7 +30,7 @@ public struct MotionPath {
     enum Curve {
         case spring(from: CGPoint, to: CGPoint, Spring)
         case basic(from: CGPoint, to: CGPoint, Ease?)
-        case keyframes(values: [CGPoint], times: [CGFloat], discrete: Bool, binary: Bool, Ease?)
+        case keyframes(values: [CGPoint], times: [CGFloat], discrete: Bool, Ease?)
     }
 
     /// A spring's constants, read once from its `CASpringAnimation`.
@@ -143,7 +143,7 @@ public struct MotionPath {
             let zeta = spring.damping / (2 * (spring.stiffness * spring.mass).squareRoot())
             guard zeta >= 1, spring.velocity == 0 else { return nil }
             return (min(from.x, to.x), max(from.x, to.x))
-        case let .keyframes(values, _, _, _, ease):
+        case let .keyframes(values, _, _, ease):
             guard !values.isEmpty else { return nil }
             let (pLo, pHi) = easeBounds(ease)
             guard pLo >= 0, pHi <= 1 else { return nil }
@@ -263,24 +263,7 @@ public struct MotionPath {
         let discrete = keyframes.calculationMode == .discrete
         let times = keyframes.keyTimes?.map { CGFloat($0.doubleValue) }
             ?? (0..<(discrete ? values.count + 1 : values.count)).map { CGFloat($0) / CGFloat(max(1, (discrete ? values.count : values.count - 1))) }
-        return .keyframes(values: values, times: times, discrete: discrete, binary: usesBinaryKeyTimeSearch(times), keyframes.timingFunction.map(Ease.init))
-    }
-
-    /// Searchable time arrays are checked once at decode, not at every sample.
-    static func usesBinaryKeyTimeSearch(_ times: [CGFloat]) -> Bool {
-        times.count > 8 && zip(times, times.dropFirst()).allSatisfy { $0.0 <= $0.1 }
-    }
-
-    /// Upper bound, with the same strict comparison as firstIndex. Equal
-    /// key times (stepped transitions) are all skipped at their boundary.
-    static func firstKeyTime(after progress: CGFloat, in times: [CGFloat], binary: Bool) -> Int? {
-        guard binary else { return times.firstIndex { $0 > progress } }
-        var lo = 0, hi = times.count
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2
-            if times[mid] > progress { hi = mid } else { lo = mid + 1 }
-        }
-        return lo < times.count ? lo : nil
+        return .keyframes(values: values, times: times, discrete: discrete, keyframes.timingFunction.map(Ease.init))
     }
 
     /// The curve's value at local time `local` (seconds into it), as (x, y); a scalar is in x.
@@ -292,9 +275,9 @@ public struct MotionPath {
         case let .basic(from, to, function):
             let progress = ease(function, duration > 0 ? local / duration : 1)
             return CGPoint(x: from.x + (to.x - from.x) * progress, y: from.y + (to.y - from.y) * progress)
-        case let .keyframes(values, times, discrete, binary, function):
+        case let .keyframes(values, times, discrete, function):
             let progress = ease(function, duration > 0 ? local / duration : 1)
-            guard let next = firstKeyTime(after: progress, in: times, binary: binary) else { return values[values.count - 1] }
+            guard let next = times.firstIndex(where: { $0 > progress }) else { return values[values.count - 1] }
             let index = max(0, next - 1)
             if discrete { return values[min(index, values.count - 1)] }
             guard index + 1 < values.count else { return values[values.count - 1] }

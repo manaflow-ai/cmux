@@ -29,16 +29,13 @@ export type PreCommitAnchor = {
   readonly preCommitScrollTop: number;
 };
 
-/// Snapshots the committed visual coordinates of currently mounted virtual rows so subsequent
-/// in-place mutations to `measurementsCache` (from ResizeObserver) never corrupt pre-commit anchor
-/// positions. Note: TanStack Virtual's `getVirtualItems()` ALREADY subtracts `holdOffset` from
-/// `item.start` and `item.end` (`measurementsCache[i].start - holdOffset`), so subtracting
-/// `holdOffset` here a second time caused a phantom `+holdOffset` snap-back on the next commit.
-/// O(mounted rows ≈ 20..40), zero DOM reads.
+/// Snapshots the committed document coordinates (`item.start - holdOffset`) of currently mounted
+/// virtual rows so subsequent in-place mutations to `measurementsCache` (from ResizeObserver) never
+/// corrupt pre-commit anchor positions. O(mounted rows ≈ 20..40), zero DOM reads.
 export function captureCommittedRows(
   virtualItems: readonly VirtualItem[],
   rows: readonly { readonly id: string }[],
-  _holdOffset = 0,
+  holdOffset: number,
 ): readonly CommittedRow[] {
   const out: CommittedRow[] = [];
   for (let i = 0; i < virtualItems.length; i += 1) {
@@ -47,8 +44,8 @@ export function captureCommittedRows(
     if (!row) continue;
     out.push({
       rowId: row.id,
-      start: item.start,
-      end: item.end,
+      start: item.start - holdOffset,
+      end: item.end - holdOffset,
     });
   }
   return out;
@@ -61,14 +58,9 @@ export function capturePreCommitAnchor(
   scrollTop: number,
   topInset: number,
   committedRows: readonly CommittedRow[],
-  virtualizerWriteDelta = 0,
 ): PreCommitAnchor | null {
   if (committedRows.length === 0 || !Number.isFinite(scrollTop)) return null;
-  // Strip any scrollTop delta that @tanstack/virtual-core already wrote between the previous commit
-  // and this <BeforeCommit> (e.g. `_flushHoldIfReady` releasing holdOffset or a ResizeObserver
-  // above-viewport correction) so the coordinate system matches `committedRows`.
-  const preCommitScrollTop = Math.max(0, scrollTop - virtualizerWriteDelta);
-  const threshold = preCommitScrollTop + topInset + 1;
+  const threshold = scrollTop + topInset + 1;
   let picked = committedRows[0]!;
   for (let i = 0; i < committedRows.length; i += 1) {
     const row = committedRows[i]!;
@@ -82,7 +74,7 @@ export function capturePreCommitAnchor(
     sessionId,
     rowId: picked.rowId,
     preCommitStart: picked.start,
-    preCommitScrollTop,
+    preCommitScrollTop: scrollTop,
   };
 }
 
@@ -92,16 +84,13 @@ export type RelativeAnchorInput = {
   readonly liveScrollTop: number;
   readonly olderRoomPx: number;
   readonly ceiling: number;
-  /** When false, skip writing when the anchor row itself did not move (preserves virtualizer resize writes on a straddling top row). */
-  readonly structuralChange?: boolean;
 };
 
 /// Computes the atomic post-commit `scrollTop` that keeps the anchored row visually fixed relative
 /// to the reader's live pre-commit `scrollTop`. Returns `undefined` when no write is needed.
 export function computeRelativeAnchorTarget(input: RelativeAnchorInput): number | undefined {
-  const { snapshot, postCommitStart, liveScrollTop, olderRoomPx, ceiling, structuralChange = true } = input;
+  const { snapshot, postCommitStart, liveScrollTop, olderRoomPx, ceiling } = input;
   const layoutShift = postCommitStart - snapshot.preCommitStart;
-  if (!structuralChange && Math.abs(layoutShift) <= 0.5) return undefined;
   const desired = Math.max(olderRoomPx, Math.min(ceiling, snapshot.preCommitScrollTop + layoutShift));
   if (Math.abs(liveScrollTop - desired) <= 0.5) return undefined;
   return desired;

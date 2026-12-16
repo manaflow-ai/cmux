@@ -61,35 +61,15 @@ def mdm_markdown_keys(data: bytes) -> set[str]:
 
 
 REFERENCE = "web/data/next-docs/settings-reference.generated.json"
-# The one list of the settings exports (#23915), read at each side's rev, so an export added there is checked here
-# too instead of this script keeping a copy that can fall short.
-LIST = "scripts/cmux-next/settings-exports.txt"
 
-
-def reader_of(path: str):
-    """How to read the keys of the listed export PATH, by its kind; None for one that lists no settings by key (the
-    Intune preference plist and the example .mobileconfig hold values, not a key manifest)."""
-    if path.endswith("/settings-schema.json"):
-        return schema_keys
-    if path.startswith("docs/mdm/") and path.endswith(".json"):
-        return mdm_json_keys
-    if path.startswith("docs/mdm/") and path.endswith(".plist") and not path.endswith(".intune.plist"):
-        return mdm_plist_keys
-    if path.startswith("docs/mdm/") and path.endswith(".md"):
-        return mdm_markdown_keys
-    return None
-
-
-def exports_of(listed: bytes | None) -> dict[str, object]:
-    """Every export that lists settings by key, and how to read its keys: the list's (LISTED, its bytes) plus the docs
-    reference, which another exporter writes. A missing or empty list is an error, never an empty check."""
-    paths = [line.split("#", 1)[0].strip() for line in (listed or b"").decode("utf-8").splitlines()]
-    paths = [path for path in paths if path]
-    if not paths:
-        raise ValueError("%s lists no export" % LIST)
-    exports = {path: reader for path in paths if (reader := reader_of(path)) is not None}
-    exports[REFERENCE] = reference_keys
-    return exports
+# Every export that lists settings by key, and how to read its keys.
+EXPORTS = {
+    "schemas/settings/settings-schema.json": schema_keys,
+    REFERENCE: reference_keys,
+    "docs/mdm/com.manaflow.cmux.json": mdm_json_keys,
+    "docs/mdm/com.manaflow.cmux.plist": mdm_plist_keys,
+    "docs/mdm/managed-preferences.md": mdm_markdown_keys,
+}
 
 
 def settings(keys: set[str]) -> set[str]:
@@ -170,9 +150,9 @@ def git_show_many(repo: str, rev: str, paths: list[str]) -> dict[str, bytes | No
     return found
 
 
-def exports_at(repo: str, rev: str, exports: dict[str, object]) -> dict[str, set[str]]:
-    texts = git_show_many(repo, rev, list(exports))
-    return {path: read(texts[path]) for path, read in exports.items() if texts[path] is not None}
+def exports_at(repo: str, rev: str) -> dict[str, set[str]]:
+    texts = git_show_many(repo, rev, list(EXPORTS))
+    return {path: read(texts[path]) for path, read in EXPORTS.items() if texts[path] is not None}
 
 
 def sources_at(repo: str, rev: str) -> dict[str, bytes]:
@@ -189,8 +169,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--head", required=True)
     args = parser.parse_args(argv)
     try:
-        exports = exports_of(git_show(args.repo, args.head, LIST))
-        found = drift(exports_at(args.repo, args.base, exports), exports_at(args.repo, args.head, exports),
+        found = drift(exports_at(args.repo, args.base), exports_at(args.repo, args.head),
                       source_rows(sources_at(args.repo, args.base)), source_rows(sources_at(args.repo, args.head)),
                       retired_keys(git_show(args.repo, args.head, RETIRED)))
     except (subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError,

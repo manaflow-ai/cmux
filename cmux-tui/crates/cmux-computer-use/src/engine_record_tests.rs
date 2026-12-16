@@ -260,7 +260,7 @@ fn turning_computer_use_off_or_stopping_the_session_ends_the_recording() {
     assert!(!started.is_error, "{:?}", started.body);
     let id = started.body["recording_id"].as_str().unwrap().to_string();
     let mut config = e.config();
-    config.mode = Mode::Off;
+    config.mode = policy::Mode::Off;
     e.set_config(config);
     let summary = e.recorder.wait(&id).unwrap();
     assert_eq!(summary.ended, "computer_use_off");

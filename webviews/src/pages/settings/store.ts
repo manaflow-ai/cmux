@@ -443,10 +443,9 @@ export class SettingsStore {
           void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "billing"] });
         }
       }),
-      this.listen("cmux.settings.harnesses.changed", (harnesses) => {
-        this.queryClient.setQueryData(settingsKeys.harnesses, harnesses);
-        void this.queryClient.invalidateQueries({ queryKey: settingsKeys.modelHarnesses });
-      }),
+      this.listen("cmux.settings.harnesses.changed", (harnesses) =>
+        this.queryClient.setQueryData(settingsKeys.harnesses, harnesses),
+      ),
       this.listen("cmux.settings.devices.changed", (devices) =>
         this.queryClient.setQueryData(settingsKeys.devices, devices),
       ),
@@ -2259,7 +2258,6 @@ export class SettingsStore {
    * cache, it made the section's `ensureQueryData` skip the read, so the card showed its error until
    * Try again. A later unavailable push re-reads quietly, as an unavailable read does. */
   private modelsPushed(models: ModelsState): void {
-    void this.queryClient.invalidateQueries({ queryKey: settingsKeys.modelHarnesses });
     if (models.personal.available) {
       this.modelsRead(true);
       this.queryClient.setQueryData(settingsKeys.models, models);

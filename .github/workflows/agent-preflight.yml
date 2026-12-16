@@ -220,7 +220,20 @@ jobs:
             fetch --deepen="$deepen" pr-head "$BASE_SHA" "$HEAD_SHA"
           done
           merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
-          if ! [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]]; then
+          shallow_file="$(git -C pr-head rev-parse --git-path shallow 2>/dev/null || true)"
+          case "$shallow_file" in
+            /*) ;;
+            *) shallow_file="pr-head/$shallow_file" ;;
+          esac
+          shallow_boundary() {
+            [[ -n "$1" && -s "$shallow_file" ]] && grep -Fqx "$1" "$shallow_file"
+          }
+          shallow_history_incomplete() {
+            [ "$(git -C pr-head rev-parse --is-shallow-repository 2>/dev/null)" = true ] || return 1
+            ! git -C pr-head rev-parse --verify "${merge_base}^" >/dev/null 2>&1 \
+              || shallow_boundary "$merge_base" || shallow_boundary "$BASE_SHA"
+          }
+          if ! [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] || shallow_history_incomplete; then
               # Last resort, the shared deepening script (64, 512, 4096, then whole). A merge base still out of
               # reach fails this step as infra (::error::), never as the PR's NEEDS_FIX.
               (
@@ -266,7 +279,10 @@ jobs:
           timeout 90 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
             -c core.hooksPath=/dev/null checkout --quiet --detach "$HEAD_SHA"
           if [ -s "$RUNNER_TEMP/changed-paths.txt" ]; then
-            mapfile -t changed_paths < "$RUNNER_TEMP/changed-paths.txt"
+            changed_paths=()
+            while IFS= read -r changed_path; do
+              changed_paths+=("$changed_path")
+            done < "$RUNNER_TEMP/changed-paths.txt"
             timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
               diff -U0 "$merge_base" "$HEAD_SHA" -- "${changed_paths[@]}" >/dev/null
           fi

@@ -93,7 +93,7 @@ class LayHungFetch(unittest.TestCase):
     def run_lay(self, budget: int | None = BUDGET_S, path: str | None = None) -> tuple[subprocess.CompletedProcess, float]:
         env = {**os.environ, "PATH": path or f"{self.bin}:{os.environ['PATH']}", "LAY_PATH": "scripts/ci",
                "LAY_WHAT": "scripts", "LAY_PIN": "", "LAY_TOKEN": "", "GIT_TERMINAL_PROMPT": "0",
-               "GIT_CONFIG_COUNT": "0", "GLAEDA_GIT_MIRROR_DIR": "/nonexistent", "CMUX_CI_INFRA_LAY_MIRRORS": "/nonexistent/cmux.git",
+               "GIT_CONFIG_COUNT": "0", "GLAEDA_GIT_MIRROR_DIR": "/nonexistent",
                "CMUX_CI_INFRA_CACHE": str(self.cache), "GITHUB_WORKSPACE": str(self.ws),
                "GITHUB_OUTPUT": str(self.out)}
         if budget is not None:

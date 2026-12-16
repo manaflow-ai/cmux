@@ -185,12 +185,6 @@ def main(mode):
     elif mode == "offer":
         offer(expected)
     elif mode == "restore":
-        # A host without the shared store (or a read-only job account) is a plain miss: the next
-        # step builds the helper. Raising here put "exit code 1" on a green job (run 49737796534:
-        # FileNotFoundError creating a temp dir in the missing store).
-        if not STORE.is_dir() or not os.access(STORE, os.W_OK):
-            print(f"no toolchain store at {STORE} on this host: the next step builds the helper")
-            return 0
         pull(expected)
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             print("hit=true", file=out)

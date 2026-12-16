@@ -468,7 +468,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         adapter.setActionLock(
             active: active,
             allowedActionIDs: allowedActionIDs,
-            isInternalAllowed: { [weak self] in self?.allowingInternalAction == true || OnboardingWindowLock.allowsExternalWindowAction(featuredWindow: self?.adapter.realAppWindow()) },
+            isInternalAllowed: { [weak self] in self?.allowingInternalAction == true },
             onBlocked: onBlockedAction
         )
     }

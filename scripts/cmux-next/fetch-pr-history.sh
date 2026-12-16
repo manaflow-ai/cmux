@@ -29,14 +29,34 @@ found() {
     git merge-base "$base" "$head" >/dev/null 2>&1
 }
 
+shallow_boundary() {
+  local tip="$1" shallow_file
+  shallow_file="$(git rev-parse --git-path shallow 2>/dev/null || true)"
+  [[ -n "$tip" && -s "$shallow_file" ]] && grep -Fqx "$tip" "$shallow_file"
+}
+
 # The guard also walks from the merge commit's base side (GitHub's first parent) back to BASE: the event's base
 # can be older than the base GitHub merged onto. A head already merged up to BASE finds its merge base at once,
 # while that base side lay 134 commits past BASE (cmux#50412, 2026-11-23): depth 64 stopped short, and the guard
 # read BASE as no ancestor of either side and exited 1 with no message.
 reached() {
   found || return 1
+  local merge_base
+  merge_base="$(git merge-base "$base" "$head")"
+  # Git may lazily provide a boundary commit's parent, so object existence alone does not prove that
+  # the history is complete. A listed shallow boundary still makes BASE..HEAD walk the wrong range.
+  shallow_boundary "$base" && return 1
+  shallow_boundary "$merge_base" && return 1
+  # A shallow fetch can contain the base tip while omitting its parent. Git then
+  # treats the tip as a boundary, so `git log BASE..HEAD` walks old commits that
+  # BASE should exclude. Require the parent before declaring the history ready.
+  git rev-parse --verify "$base^" >/dev/null 2>&1 || return 1
+  # A PR head may itself be a merge of the current base. In that shape BASE is
+  # the second parent, while an autofix merge has BASE on the first-parent side.
+  # Either parent proves that the fetched merge reaches the requested base.
   git cat-file -e "$merge^2" 2>/dev/null || return 0
-  git merge-base --is-ancestor "$base" "$merge^1" 2>/dev/null
+  git merge-base --is-ancestor "$base" "$merge^1" 2>/dev/null ||
+    git merge-base --is-ancestor "$base" "$merge^2" 2>/dev/null
 }
 
 fetch() {

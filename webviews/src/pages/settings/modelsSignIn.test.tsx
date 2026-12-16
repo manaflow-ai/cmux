@@ -198,12 +198,10 @@ test("Sign In Again renews a standalone ChatGPT plan through its device flow on 
   expect(rendered.provider.accountRuns).toEqual([]);
 });
 
-test("Add another ChatGPT account on an in-place host opens the Codex stack inline drawer and uses in-place sign-in", async () => {
+test("Connect with ChatGPT on an in-place host routes to the Codex stack inline drawer and uses in-place sign-in", async () => {
   const rendered = await open();
-  // ChatGPT has an account, so Connect providers leaves it out: the stack's + adds another.
   await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
-  expect(document.querySelector('[data-models-choice="chatgpt"]')).toBeNull();
-  await click(rendered.container.querySelector<HTMLButtonElement>('[data-stack-add="codex"]')!);
+  await click(document.querySelector<HTMLElement>('[data-models-choice="chatgpt"]')!);
   const drawer = rendered.container.querySelector<HTMLElement>(
     '[data-models-stack="codex"] .models-stack-children > [data-models-inline-add="codex"]',
   )!;
@@ -223,10 +221,11 @@ test("Add another ChatGPT account on an in-place host opens the Codex stack inli
   expect(rendered.provider.modelRuns.some((run) => run.action === "connectChatGPT")).toBe(false);
 });
 
-/** The inline add drawer a connected provider's header + opens in its stack (no Connect modal on the Mac). */
+/** The inline add drawer a provider choice opens in its stack (no Connect modal on the Mac). */
 async function addDrawer(rendered: Rendered, choice: "chatgpt" | "claude"): Promise<HTMLElement> {
+  await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
+  await click(document.querySelector<HTMLElement>(`[data-models-choice="${choice}"]`)!);
   const stack = choice === "chatgpt" ? "codex" : "claude";
-  await click(rendered.container.querySelector<HTMLButtonElement>(`[data-stack-add="${stack}"]`)!);
   return rendered.container.querySelector<HTMLElement>(
     `[data-models-stack="${stack}"] .models-stack-children > [data-models-inline-add="${stack}"]`,
   )!;

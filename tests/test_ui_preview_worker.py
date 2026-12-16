@@ -374,93 +374,6 @@ class LookTests(unittest.TestCase):
             self.assertIn("shoots web scenes only", receipt["error"])
 
 
-
-class PrSectionTests(unittest.TestCase):
-    """post_section: every look reaches its PR's body (the broker's pr_edit ui_preview_section), pictures or why not.
-    Leo, 2026-12-16: "they aren't being automatically done"; 0 of 356 looks in 36 h reached a PR before this."""
-
-    def worker(self, tmp):
-        worker = FakeWorker(Path(tmp))
-        worker.section_on = worker.media_on = True
-        worker.calls = []
-
-        def lane_gh(argv, stdin):
-            worker.calls.append((argv[1], json.loads(stdin)))
-            if argv[1] == "get":
-                return "4242\n"
-            if argv[1] == "media":
-                return f"https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/4242/{json.loads(stdin)['name']}\n"
-            return "{}"
-        worker.lane_gh = lane_gh
-        return worker
-
-    def test_a_branch_with_no_open_pr_is_no_pr_not_an_error(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            worker = self.worker(tmp)
-
-            def lane_gh(argv, stdin):
-                raise w.LookError("lane-gh get exited 1: lane-gh: --field 0.number: the data is a list of 0")
-            worker.lane_gh = lane_gh
-            self.assertIsNone(worker.open_pr("lane/x"))
-
-            def broken(argv, stdin):
-                raise w.LookError("lane-gh get exited 1: broker unreachable")
-            worker.lane_gh = broken
-            with self.assertRaises(w.LookError):
-                worker.open_pr("lane/x")
-
-    def test_a_look_writes_its_pictures_into_the_prs_section(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            worker = self.worker(tmp)
-            receipt = worker.look(request(ui_files=["webviews/src/a.tsx"]))
-            self.assertIsNotNone(receipt.get("section_posted_at"), receipt.get("section_error"))
-            [(tool, args)] = [c for c in worker.calls if c[0] == "pr_edit"]
-            self.assertEqual((args["number"], args["head_sha"]), (4242, HEAD))
-            text = args["ui_preview_section"]
-            self.assertTrue(text.startswith("## UI preview"))
-            self.assertRegex(text, r"\*\*web entry\.a[^*\n]*: before\*\*\n\n!\[")
-            self.assertIn("](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/4242/", text)
-            self.assertNotIn("|", text)  # pictures full width, never a table
-            self.assertNotIn("100.1.2.3", text)
-            self.assertNotIn("preview-test", text)
-            self.assertIn("cmux app try .", text)
-
-    def test_a_refused_look_writes_why_with_no_host(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            worker = self.worker(tmp)
-            receipt = worker.refuse(request(), "no ui-preview-swift-standby holder could be leased (cmux37, cmux38) "
-                                               "from /Users/cmux/x.log at 100.64.0.1:22")
-            worker.post_refusal_section(request(), receipt)
-            [(tool, args)] = [c for c in worker.calls if c[0] == "pr_edit"]
-            text = args["ui_preview_section"]
-            self.assertIn("Not pictured: no ui-preview-swift-standby holder could be leased", text)
-            for leak in ("cmux37", "/Users/", "100.64.0.1"):
-                self.assertNotIn(leak, text)
-            self.assertIn("ui-preview-worker.py", text)
-
-    def test_a_needs_build_push_says_a_dev_build_shows_it(self):
-        text = w.section_text(request(), [], {"error": "needs an app build (Swift outside the UI shell's modules)"})
-        self.assertIn("DEV build of this head", text)
-
-    def test_no_pr_or_a_refusal_is_kept_in_the_receipt(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            worker = self.worker(tmp)
-            worker.open_pr = lambda branch: None
-            receipt = worker.refuse(request(), "no scene shows these files")
-            worker.post_section(request(), receipt)
-            self.assertIn("no open PR", receipt["section_error"])
-            worker.open_pr = lambda branch: 7
-
-            def refused(argv, stdin):
-                raise w.LookError("lane-gh pr_edit exited 1: refused: PR 7's head is ffff")
-            worker.lane_gh = refused
-            worker.post_section(request(), receipt)
-            self.assertIn("head is ffff", receipt["section_error"])
-
-    def test_a_test_worker_posts_nothing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.assertFalse(FakeWorker(Path(tmp)).section_on)  # no --send: outbox only
-
 class SettledShotCacheTests(unittest.TestCase):
     """A web before shot the old way (a fixed 300 ms after ready, so mid-fade) is never paired with an after shot the
     settled way (ui-preview-settle.mjs): the chat-motion-pass scene showed the same false 7.22% diff on every
@@ -903,31 +816,6 @@ class FollowTests(unittest.TestCase):
                                lambda argv, **kw: mock.Mock(returncode=0, stdout=json.dumps(body), stderr="")):
             self.assertEqual(w.lane_gh_call("state_put", {"name": "now-census"}, 5, repo="manaflow-ai/cmuxterm-hq"),
                              body["data"])
-
-    def test_a_look_a_stopped_worker_left_started_is_looked_at_again_or_closed(self):
-        # 2026-12-15/16: 77 of 357 receipts ended started-only, the worker restarted mid-look: no post, no error.
-        with tempfile.TemporaryDirectory() as tmp:
-            worker = FakeWorker(Path(tmp))
-            web = ["webviews/src/a.tsx"]
-            old = (w.dt.datetime.now(w.dt.timezone.utc) - w.dt.timedelta(seconds=w.REPLAY_MAX_S + 60))
-            fresh = worker.new_receipt(request(head_sha="1" * 40, ui_files=web))
-            stale = worker.new_receipt(request(head_sha="2" * 40, ui_files=web,
-                                               pushed_at=old.strftime("%Y-%m-%dT%H:%M:%SZ")))
-            posted = dict(worker.new_receipt(request(head_sha="3" * 40, ui_files=web)),
-                          posted_at=w.utc_now(), stages={"queue": 0.0})
-            for r in (fresh, stale, posted):
-                worker.write_receipt(r)
-            jobs = w.queue.Queue()
-            self.assertEqual(sorted(w.resume_interrupted(worker, jobs)), ["1" * 40, "2" * 40])
-            req, _ = jobs.get_nowait()
-            self.assertEqual((req["head_sha"], req["schema"]), ("1" * 40, w.SCHEMA_REQUEST))
-            self.assertTrue(jobs.empty())
-            rows = {r["head_sha"]: r for r in json.loads(worker.receipts_path.read_text())["receipts"]}
-            self.assertIn("stopped mid-look", rows["2" * 40]["error"])
-            self.assertIn("REPLAY_MAX_S", rows["2" * 40]["error"])
-            self.assertIsNotNone(rows["2" * 40].get("stages"))
-            self.assertTrue(rows["3" * 40]["posted_at"])
-            self.assertEqual(w.resume_interrupted(worker, w.queue.Queue()), ["1" * 40])  # still started: once more
 
     def test_a_host_taking_the_lease_over_posts_nothing_its_predecessor_had(self):
         # Host A led and posted 7614..7616; host B, last leading at 7613, takes the lease over and resumes there.

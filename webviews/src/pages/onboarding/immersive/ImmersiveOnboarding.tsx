@@ -8,7 +8,6 @@ import { ImmersiveAgentsList, type ImmersiveAgentsState } from "./ImmersiveAgent
 import { DENSITY_BODY_POINTS, checkedStep, samplePoints, textSizeChoices } from "../../../ui/textSize";
 import { Button } from "../../../ui/Button";
 import { CMUX_DARK_ICON_DATA_URI, SplashBezelBounceStage } from "./SplashBezelBounceStage";
-import mobilePhonePreviewImg from "./assets/mobile-iphone-preview.webp";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { BrowserImportView } from "../BrowserImportView";
 import {
@@ -794,86 +793,29 @@ function PermissionsStage({ state, send, strings }: { state: ImmersivePayload; s
 function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
   const qrUrl =
     state.mobileQRURL || state.featureFlags?.mobileQRURL || "https://apps.apple.com/us/app/cmux/id6783338052";
-  const [copied, setCopied] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    };
-  }, []);
-
-  const handleCopyUrl = () => {
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText("https://cmux.com/ios").catch(() => {});
-    }
-    setCopied(true);
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => {
-      setCopied(false);
-      copyTimerRef.current = null;
-    }, 1500);
-  };
-
   return (
     <div className="imm-card-stage">
-      <div className="imm-glass-card imm-mobile-card">
-        <div className="imm-mobile-left">
-          <div className="imm-mobile-header">
-            <img
-              className="imm-card-icon imm-mobile-icon"
-              src={CMUX_DARK_ICON_DATA_URI}
-              alt="cmux"
-              width={36}
-              height={36}
-            />
-            <h1 className="imm-card-title imm-mobile-title">
-              {tr(strings, "onboarding.imm.mobile.title", "Get cmux on your phone")}
-            </h1>
-            <p className="imm-card-sub imm-mobile-sub">
-              {tr(strings, "onboarding.imm.mobile.sub", "Follow running agents and reply from anywhere.")}
-            </p>
-          </div>
+      <div className="imm-glass-card">
+        <div className="imm-card-header">
+          <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
+          <h1 className="imm-card-title">{tr(strings, "onboarding.imm.mobile.title", "cmux on iPhone")}</h1>
+          <p className="imm-card-sub">
+            {tr(
+              strings,
+              "onboarding.imm.mobile.sub",
+              "Scan with your iPhone camera to get cmux on the App Store and follow agents away from your desk.",
+            )}
+          </p>
+        </div>
 
-          <div className="imm-mobile-qr-hero">
-            <div className="imm-mobile-qr-plate">
-              {state.mobileQRDataURI && (
-                <img
-                  className="imm-qr-img"
-                  src={state.mobileQRDataURI}
-                  alt={`QR code for ${qrUrl}`}
-                  width={204}
-                  height={204}
-                />
-              )}
-            </div>
-            <Button bare type="button" className="imm-mobile-copy-btn" data-copied={copied} onClick={handleCopyUrl}>
-              <span className="imm-row-detail">
-                {copied ? tr(strings, "onboarding.imm.mobile.copied", "Copied") : "cmux.com/ios"}
-              </span>
-              {copied ? (
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path
-                    d="M3.5 8.5L6.5 11.5L12.5 4.8"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              ) : (
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.6" stroke="currentColor" strokeWidth="1.35" />
-                  <path
-                    d="M10.5 5.5V3.8C10.5 3.1 9.9 2.5 9.2 2.5H3.8C3.1 2.5 2.5 3.1 2.5 3.8V9.2C2.5 9.9 3.1 10.5 3.8 10.5H5.5"
-                    stroke="currentColor"
-                    strokeWidth="1.35"
-                  />
-                </svg>
-              )}
-            </Button>
-          </div>
+        <div className="imm-row imm-qr-box">
+          {state.mobileQRDataURI && (
+            <img className="imm-qr-img" src={state.mobileQRDataURI} alt={`QR code for ${qrUrl}`} />
+          )}
+          <span className="imm-row-detail">cmux.com/ios</span>
+        </div>
 
+        <div className="imm-perms-actions">
           <Button
             bare
             type="button"
@@ -886,19 +828,9 @@ function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send
               ↵
             </span>
           </Button>
-        </div>
-
-        <div className="imm-mobile-right" aria-hidden="true">
-          <div className="imm-mobile-phone-mask">
-            <img
-              className="imm-mobile-phone-img"
-              src={mobilePhonePreviewImg}
-              alt=""
-              width={214}
-              height={441}
-              draggable={false}
-            />
-          </div>
+          <Button bare type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
+            {tr(strings, "onboarding.computerUse.notNow", "Not Now")}
+          </Button>
         </div>
       </div>
 

@@ -74,10 +74,6 @@ public final class PlusButtonLook {
     public var showsChevron = false {
         didSet { if oldValue != showsChevron { host?.needsLayout = true } }
     }
-    /// Points the + leans toward the leading side (a ⌄ drawn inside the same box beside it); 0 centers it.
-    public var glyphLean: CGFloat = 0 {
-        didSet { if oldValue != glyphLean { host?.needsLayout = true } }
-    }
     /// A fixed ink for a + on a colored surface (a group header's bar draws every control in the group's ink); nil
     /// takes ``glyphInk(hovering:pressed:)``. The fill still shows hover and press.
     public var inkOverride: NSColor? {
@@ -117,15 +113,13 @@ public final class PlusButtonLook {
         glyphLayer.frame = bounds
         glyphLayer.contentsScale = scale
         let path = CGMutablePath()
-        let lean = (glyphLean * max(scale, 1)).rounded() / max(scale, 1)
-        let glyphCenter = CGPoint(x: geometry.glyphCenter.x - lean, y: geometry.glyphCenter.y)
-        path.addPath(CGPath.addGlyph(center: glyphCenter, scale: scale)) // plus-button-allow: the look itself
+        path.addPath(CGPath.addGlyph(center: geometry.glyphCenter, scale: scale)) // plus-button-allow: the look itself
         if showsChevron {
-            let x = glyphCenter.x + Metrics.addGlyphExtent / 2 + Metrics.space3
+            let x = geometry.glyphCenter.x + Metrics.addGlyphExtent / 2 + Metrics.space3
             let half = Self.chevronHalfWidth, rise = Self.chevronRise
-            path.move(to: CGPoint(x: x - half, y: glyphCenter.y - rise / 2))
-            path.addLine(to: CGPoint(x: x, y: glyphCenter.y + rise / 2))
-            path.addLine(to: CGPoint(x: x + half, y: glyphCenter.y - rise / 2))
+            path.move(to: CGPoint(x: x - half, y: geometry.glyphCenter.y - rise / 2))
+            path.addLine(to: CGPoint(x: x, y: geometry.glyphCenter.y + rise / 2))
+            path.addLine(to: CGPoint(x: x + half, y: geometry.glyphCenter.y - rise / 2))
         }
         glyphLayer.path = path
         CATransaction.commit()

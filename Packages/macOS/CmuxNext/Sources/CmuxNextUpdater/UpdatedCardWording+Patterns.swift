@@ -13,14 +13,7 @@ nonisolated struct WordingPattern: Sendable {
     }
 
     var regex: NSRegularExpression? {
-        let dict = Thread.current.threadDictionary
-        let key = "cmux.wordingPattern.\(options.rawValue).\(source)"
-        if let cached = dict[key] as? NSRegularExpression {
-            return cached
-        }
-        guard let compiled = try? NSRegularExpression(pattern: source, options: options) else { return nil }
-        dict[key] = compiled
-        return compiled
+        try? NSRegularExpression(pattern: source, options: options)
     }
 
     static func whole(_ text: String) -> NSRange { NSRange(location: 0, length: (text as NSString).length) }

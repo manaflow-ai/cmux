@@ -99,8 +99,6 @@ const FAMILY_DESCRIPTORS: Record<string, StackDescriptor> = {
   },
   "kimi-code": { id: "kimi-code", name: "Kimi Code", mark: { agent: "kimi" }, family: "kimi", catalogId: "kimi-code" },
   openrouter: { id: "openrouter", name: "OpenRouter", mark: { agent: "openrouter" }, catalogId: "openrouter" },
-  // Signs in through its own CLI only: no catalog provider, so its stack has no + to add another.
-  muse: { id: "muse", name: "Muse Code", mark: { agent: "meta" }, family: "muse" },
 };
 
 export function descriptorForConnection(c: ModelConnection): StackDescriptor {
@@ -112,8 +110,6 @@ export function descriptorForConnection(c: ModelConnection): StackDescriptor {
       return ANTIGRAVITY;
     }
     if (c.families.includes("grok") || hint.includes("grok")) return FAMILY_DESCRIPTORS.grok!;
-    // Muse Code's own sign-in: the daemon sends it with provider "openai", so it must stop here.
-    if (c.families.includes("muse")) return FAMILY_DESCRIPTORS.muse!;
     if (c.families.includes("claude")) return FAMILY_DESCRIPTORS.claude!;
     if (c.families.includes("codex")) return FAMILY_DESCRIPTORS.codex!;
   }

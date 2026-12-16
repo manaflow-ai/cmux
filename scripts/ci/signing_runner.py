@@ -76,26 +76,22 @@ from nightly_build_runner import NIGHTLY_SLOT_LABEL, owned_label  # noqa: E402
 # trustedRef host no nightly slot or shared pool label. A shared PR mini's nightly slot cannot sign safely: its other
 # runners run pull request jobs as the same user, whose persistent state outlives a whole-Mac claim.
 SIGNER_LABEL = "glaeda-trusted-next-signing"
-# RFD 0185 canonical version-free signing label (carried alongside SIGNER_LABEL on every trusted signing Mac).
-# Leo, 2026-12-15: "let's just deprecate glaeda etc it's too awkward to have them on labels at least".
-CANONICAL_SIGNER_LABEL = "mac-trusted-signing"
-SIGNER_LABELS = (SIGNER_LABEL, CANONICAL_SIGNER_LABEL)
 
 
 def signing_route_label(label: str) -> bool:
-    """A label nightly.yml's signing pick (`signing_runner.py owned`) may name: the signer's (canonical or legacy). A
-    drifted OWNED_LABELS naming a shared pool or nightly slot then yields no pick, and the job queues on the signer's label."""
-    return label in SIGNER_LABELS
+    """The one label nightly.yml's signing pick (`signing_runner.py owned`) may name: the signer's. A drifted
+    OWNED_LABELS naming a shared pool or nightly slot then yields no pick, and the job queues on the signer's label."""
+    return label == SIGNER_LABEL
 
 
 def owned_route_label(label: str) -> bool:
     """A label that puts a signing job on an owned Mac (for the at-most-one count): owned_label()'s, or the signer's."""
-    return owned_label(label) or label in SIGNER_LABELS
+    return owned_label(label) or label == SIGNER_LABEL
 
 
 def slot_label(label: str) -> bool:
     """A label the drain path offers: a nightly slot's, or the signer's (a nightly-only mini that runs no PR job)."""
-    return bool(NIGHTLY_SLOT_LABEL.fullmatch(label)) or label in SIGNER_LABELS
+    return bool(NIGHTLY_SLOT_LABEL.fullmatch(label)) or label == SIGNER_LABEL
 
 ENABLED_VALUE = "1"
 # The signing jobs glaeda gives the whole mini (glaeda SIGNING_JOBS): the workflow file and the job's display name

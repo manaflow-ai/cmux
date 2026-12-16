@@ -76,13 +76,6 @@ impl SpscFrameRing {
         }
     }
 
-    /// The slot a cursor position maps to. The mask keeps it under
-    /// `SPSC_RING_CAPACITY`, the length `new` gives `slots`, so it is always found.
-    #[inline]
-    fn slot(&self, position: usize) -> Option<&UnsafeCell<MaybeUninit<Frame>>> {
-        self.slots.get(position & SPSC_RING_MASK)
-    }
-
     #[inline]
     pub(super) fn try_push(&self, frame: Frame) -> Result<(), Frame> {
         let tail = self.producer.0.tail.load(Ordering::Relaxed);
@@ -94,9 +87,7 @@ impl SpscFrameRing {
                 return Err(frame);
             }
         }
-        let Some(slot) = self.slot(tail) else {
-            return Err(frame);
-        };
+        let slot = &self.slots[tail & SPSC_RING_MASK];
         // SAFETY: `tail - head < SPSC_RING_CAPACITY` guarantees the consumer
         // cannot access this slot until `tail` advances.
         unsafe { (*slot.get()).write(frame) };
@@ -117,7 +108,7 @@ impl SpscFrameRing {
                 return None;
             }
         }
-        let slot = self.slot(head)?;
+        let slot = &self.slots[head & SPSC_RING_MASK];
         // SAFETY: `head != tail` observed with Acquire on `tail` ensures the
         // producer wrote this slot before publishing `tail`.
         let frame = unsafe { (*slot.get()).assume_init_read() };
@@ -136,9 +127,7 @@ impl SpscFrameRing {
                 return PopIf::Empty;
             }
         }
-        let Some(slot) = self.slot(head) else {
-            return PopIf::Empty;
-        };
+        let slot = &self.slots[head & SPSC_RING_MASK];
         // SAFETY: Only the consumer advances `head`, so the slot stays valid
         // for the shared borrow across `admit` and the subsequent read.
         let admitted = unsafe { admit((*slot.get()).assume_init_ref()) };
@@ -171,9 +160,7 @@ impl Drop for SpscFrameRing {
         let mut head = *self.consumer.0.head.get_mut();
         let tail = *self.producer.0.tail.get_mut();
         while head != tail {
-            let Some(slot) = self.slot(head) else {
-                break;
-            };
+            let slot = &self.slots[head & SPSC_RING_MASK];
             // SAFETY: Every slot in `head..tail` was initialized by `try_push`.
             unsafe { (*slot.get()).assume_init_drop() };
             head = head.wrapping_add(1);

@@ -104,7 +104,7 @@ fn profile_frame_stages() {
             pixel.copy_from_slice(&[
                 ((x / 8 + y / 4) % 256) as u8,
                 ((x / 3 + y / 16) % 256) as u8,
-                if (x / 12 + y / 20).is_multiple_of(2) { 32 } else { 224 },
+                if (x / 12 + y / 20) % 2 == 0 { 32 } else { 224 },
                 255,
             ]);
         }
@@ -114,33 +114,33 @@ fn profile_frame_stages() {
             width: f64::from(width) / 8.0,
             height: f64::from(height) / 8.0,
         }];
-        let mut runs = [[0.0_f64; 7]; 7];
-        for run in &mut runs {
+        let mut timings = [[0.0_f64; 7]; 7];
+        for run in 0..7 {
             let mut raw = source.clone();
             let start = Instant::now();
             let cloned = black_box(raw.rgba.clone());
-            run[0] = start.elapsed().as_secs_f64() * 1000.0;
+            timings[0][run] = start.elapsed().as_secs_f64() * 1000.0;
             drop(cloned);
 
             let start = Instant::now();
             black_box(redact(&mut raw, &rects));
-            run[1] = start.elapsed().as_secs_f64() * 1000.0;
+            timings[1][run] = start.elapsed().as_secs_f64() * 1000.0;
 
             let start = Instant::now();
             let (w, h, pixels) = black_box(downscale_pixels(&raw, DEFAULT_MAX_EDGE));
-            run[2] = start.elapsed().as_secs_f64() * 1000.0;
+            timings[2][run] = start.elapsed().as_secs_f64() * 1000.0;
 
             let start = Instant::now();
             let digest = black_box(fnv(&pixels));
-            run[3] = start.elapsed().as_secs_f64() * 1000.0;
+            timings[3][run] = start.elapsed().as_secs_f64() * 1000.0;
 
             let start = Instant::now();
             let png = black_box(encode_png(w, h, &pixels).unwrap());
-            run[4] = start.elapsed().as_secs_f64() * 1000.0;
+            timings[4][run] = start.elapsed().as_secs_f64() * 1000.0;
 
             let start = Instant::now();
             let b64 = black_box(base64::engine::general_purpose::STANDARD.encode(&png));
-            run[5] = start.elapsed().as_secs_f64() * 1000.0;
+            timings[5][run] = start.elapsed().as_secs_f64() * 1000.0;
             drop(pixels);
             drop((png, b64, raw));
 
@@ -148,11 +148,9 @@ fn profile_frame_stages() {
             let start = Instant::now();
             let unchanged =
                 black_box(process(input, &rects, DEFAULT_MAX_EDGE, Some(digest), false).unwrap());
-            run[6] = start.elapsed().as_secs_f64() * 1000.0;
+            timings[6][run] = start.elapsed().as_secs_f64() * 1000.0;
             assert!(unchanged.unchanged && unchanged.png_base64.is_none());
         }
-        let mut timings: [[f64; 7]; 7] =
-            std::array::from_fn(|stage| std::array::from_fn(|r| runs[r][stage]));
         let names = ["clone", "redact", "resize", "hash", "png", "base64", "unchanged_pipeline"];
         for (name, samples) in names.into_iter().zip(&mut timings) {
             samples.sort_by(f64::total_cmp);

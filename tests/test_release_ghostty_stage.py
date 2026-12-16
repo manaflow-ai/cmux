@@ -132,17 +132,6 @@ class ReleaseGhosttyStage(unittest.TestCase):
                 stage.pull(self.inputs)
             self.assertEqual(stage.DEST.read_bytes(), stage.SOURCE.read_bytes())
 
-    def test_host_without_store_is_a_clean_miss(self):
-        out = Path("github-output")
-        out.write_text("")
-        with patch.object(stage, "STORE", Path("no-such-store")), \
-                patch.object(stage, "inputs", return_value=self.inputs), \
-                patch.dict(os.environ, GITHUB_OUTPUT=str(out.resolve())):
-            self.assertEqual(stage.main("restore"), 0)
-        self.assertNotIn("hit=true", out.read_text())
-        self.assertFalse(stage.DEST.exists())
-        self.assertFalse(Path("no-such-store").exists())
-
     def test_wrong_signer_never_installs(self):
         doc = json.loads(stage.MANIFEST.read_bytes())
         doc["producer"] = "release"

@@ -883,16 +883,7 @@ impl Hub {
             && let Some(store) = p.env.get("GEMINI_HOME")
             && (account_home.is_some() || meta.chat_store.as_deref() == Some(Path::new(store)))
         {
-            let store = store.clone();
             p.argv.extend(["--gemini-dir".to_owned(), store.clone()]);
-            // agy reads a Google sign-in from the person's keychain before `--gemini-dir`: the
-            // account's private home has none, so agy runs on this account's own token
-            // (agent_login/antigravity_home.rs), never the default login's.
-            let private = crate::agent_login::antigravity_home::private_home(Path::new(&store))
-                .map_err(|e| {
-                    RpcError::internal(format!("Antigravity account home {store}: {e}"))
-                })?;
-            p.env.insert("HOME".into(), private.display().to_string());
             // Never let a machine-wide key take precedence over the selected OAuth account.
             p.env.insert("GEMINI_API_KEY".into(), String::new());
             p.env.insert("GOOGLE_API_KEY".into(), String::new());

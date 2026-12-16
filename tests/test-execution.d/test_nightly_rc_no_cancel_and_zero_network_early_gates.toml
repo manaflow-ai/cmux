@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py"
-lane = "linux-guard"

@@ -75,8 +75,7 @@ impl ByteRing {
             return;
         }
         if output.len() >= budget {
-            let (_, tail) =
-                output.split_at_checked(output.len() - budget).unwrap_or(([].as_slice(), output));
+            let tail = &output[output.len() - budget..];
             if self.buf.len() == budget {
                 self.buf.copy_from_slice(tail);
             } else {
@@ -105,7 +104,7 @@ impl ByteRing {
                 self.buf.extend_from_slice(output);
             } else {
                 let mut next = Vec::with_capacity(budget);
-                next.extend_from_slice(self.buf.get(drop_prefix..).unwrap_or_default());
+                next.extend_from_slice(&self.buf[drop_prefix..]);
                 next.extend_from_slice(output);
                 self.buf = next;
             }
@@ -114,15 +113,10 @@ impl ByteRing {
         }
         // Steady-state circular overwrite in place: at most two `memcpy` calls.
         let first = (budget - self.head).min(output.len());
-        let (now, later) = output.split_at_checked(first).unwrap_or((output, [].as_slice()));
-        if let Some(slots) = self.buf.get_mut(self.head..self.head + first) {
-            slots.copy_from_slice(now);
-        }
+        self.buf[self.head..self.head + first].copy_from_slice(&output[..first]);
         let rest = output.len() - first;
         if rest > 0 {
-            if let Some(slots) = self.buf.get_mut(..rest) {
-                slots.copy_from_slice(later);
-            }
+            self.buf[..rest].copy_from_slice(&output[first..]);
             self.head = rest;
         } else {
             let next = self.head + first;
@@ -138,15 +132,15 @@ impl ByteRing {
         let count = len - skip;
         let mut out = Vec::with_capacity(count);
         if self.head == 0 {
-            out.extend_from_slice(self.buf.get(skip..len).unwrap_or_default());
+            out.extend_from_slice(&self.buf[skip..len]);
         } else {
             let sum = self.head + skip;
             let start = if sum >= len { sum - len } else { sum };
             let first = (len - start).min(count);
-            out.extend_from_slice(self.buf.get(start..start + first).unwrap_or_default());
+            out.extend_from_slice(&self.buf[start..start + first]);
             let rest = count - first;
             if rest > 0 {
-                out.extend_from_slice(self.buf.get(..rest).unwrap_or_default());
+                out.extend_from_slice(&self.buf[..rest]);
             }
         }
         out

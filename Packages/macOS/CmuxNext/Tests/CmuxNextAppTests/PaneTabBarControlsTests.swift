@@ -86,12 +86,7 @@ import Testing
         #expect(chooser.frame.minX >= plus.frame.maxX)
         #expect(chooser.frame.maxX <= strip.bounds.width)
         let chooserPoint = chooser.convert(NSPoint(x: chooser.bounds.midX, y: chooser.bounds.midY), to: strip)
-        #expect(chooser.alphaValue == 0, "the hover-only chooser stays hidden until + is hovered")
-        #expect(strip.titlebarHit(at: chooserPoint) == .empty, "hidden chooser space stays empty/draggable at rest")
-        let plusPoint = plus.convert(NSPoint(x: plus.bounds.midX, y: plus.bounds.midY), to: strip)
-        strip.updateHover(at: plusPoint, moved: true)
-        #expect(chooser.alphaValue == 1, "hovering + reveals the chooser beside it")
-        #expect(strip.titlebarHit(at: chooserPoint) == .strip, "the revealed chooser never drags the window")
+        #expect(strip.titlebarHit(at: chooserPoint) == .strip, "the chooser never drags the window")
 
         var intents: [TabStripIntent] = []
         strip.model.intentHandler = { intents.append($0) }

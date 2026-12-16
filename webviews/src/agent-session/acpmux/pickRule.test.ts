@@ -171,7 +171,7 @@ const catalog = {
   harnesses: [
     { id: "claude", name: "Claude Code", models: [], pickable: true, installed: false },
     { id: "codex", name: "Codex", models: [], pickable: true, installed: false },
-    { id: "grok", name: "Grok Build", models: [], pickable: true, installed: false },
+    { id: "gemini", name: "Gemini CLI", models: [], pickable: true, installed: false },
   ],
 } as unknown as PickerCatalog;
 
@@ -179,17 +179,17 @@ test("the Harnesses rows and the picker read acpmux's one verdict", () => {
   const health: Record<string, HarnessHealth> = {
     claude: { id: "claude", path: "/bin/claude", auth: "signedIn", verdict: "ready" },
     codex: { id: "codex", path: "/bin/codex", auth: "signedOut", verdict: "installed-signed-out" },
-    grok: { id: "grok", path: null, auth: "unknown", verdict: "missing" },
+    gemini: { id: "gemini", path: null, auth: "unknown", verdict: "missing" },
   };
   const rows = harnessRows(catalog, [], health);
   const status = Object.fromEntries(rows.map((row) => [row.harness, row.status]));
-  expect(status).toEqual({ claude: "ready", codex: "signIn", grok: "notInstalled" });
+  expect(status).toEqual({ claude: "ready", codex: "signIn", gemini: "notInstalled" });
   // The picker's entries say the same: only the missing one offers Install.
   const entries = composerPickerEntries(raw, catalog, true, health);
   const notInstalled = entries
     .filter((entry) => "notInstalled" in entry && entry.notInstalled)
     .map((entry) => entry.id);
-  expect(notInstalled).toEqual(["grok"]);
+  expect(notInstalled).toEqual(["gemini"]);
   // Without a verdict each keeps the catalog's word, as before.
   const before = composerPickerEntries(raw, catalog, true);
   expect(before.filter((entry) => "notInstalled" in entry && entry.notInstalled)).toHaveLength(3);
@@ -225,7 +225,7 @@ test("an acpmux lost while it answers the rule is asked again on the next client
 });
 
 test("an unavailable profile still offers Install when the health verdict says missing", () => {
-  for (const id of ["grok", "opencode", "pi", "kiro", "openclaw", "antigravity"]) {
+  for (const id of ["grok", "gemini", "opencode", "pi", "kiro", "openclaw", "antigravity"]) {
     const missing = { [id]: { id, verdict: "missing" as const } };
     const stale = {
       harnesses: [

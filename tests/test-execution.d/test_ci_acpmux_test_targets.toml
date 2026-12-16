@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_ci_acpmux_test_targets.py"
-lane = "linux-guard"

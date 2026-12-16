@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_nightly_sparse_checkout_scripts.py"
-lane = "linux-guard"

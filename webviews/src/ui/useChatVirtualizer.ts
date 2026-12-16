@@ -31,7 +31,7 @@ export type ChatVirtualizerOptions = {
   getItemGap?: (index: number) => number;
   /** Token whose identity changes whenever `getItemGap` may return different values. */
   itemGapToken?: unknown;
-  onProgrammaticWrite?: (landed: number, delta?: number) => void;
+  onProgrammaticWrite?: (landed: number) => void;
 };
 
 export type ChatVirtualizerApi = {
@@ -343,8 +343,6 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   // One offset read per ResizeObserver batch (`measureElement` below), cleared after the batch's task.
   const offsetReadRef = useRef(false);
   const visibleSizeChange = useRef(false);
-  const lastHoldOffsetRef = useRef(0);
-  const inCommitRef = useRef(false);
   const [, updatePlacement] = useState(0);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
@@ -414,18 +412,8 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     // TanStack notifies once after measuring the whole batch. Without a scroll correction
     // React can defer its render past paint while the next line still sits inside the reply.
     // Supply the callback on every render, including renders that suspend before commit.
-    onChange: (instance, sync) => {
-      const items = instance.getVirtualItems();
-      const firstItem = items[0];
-      const nextHold = firstItem
-        ? (instance.measurementsCache[firstItem.index]?.start ?? firstItem.start) - firstItem.start
-        : 0;
-      // When @tanstack/virtual-core._flushHoldIfReady(false) clears a non-zero holdOffset before
-      // writing `scrollTop += holdOffset`, synchronously commit the un-shifted DOM row positions
-      // in the same frame so the viewport never flashes blank for a frame.
-      const holdReleased = lastHoldOffsetRef.current !== 0 && nextHold === 0 && !inCommitRef.current;
-      if (holdReleased) lastHoldOffsetRef.current = 0;
-      if (!visibleSizeChange.current && !holdReleased) return;
+    onChange: (_instance, sync) => {
+      if (!visibleSizeChange.current) return;
       visibleSizeChange.current = false;
       if (!sync) flushSync(() => updatePlacement((revision) => revision + 1));
     },
@@ -478,10 +466,8 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       if (behavior === "smooth" && typeof el.scrollTo === "function" && motionMode(el.ownerDocument, el) === "full") {
         el.scrollTo({ top: target, behavior: "smooth" });
       } else {
-        const before = el.scrollTop;
         writeScrollTop(el, target, "anchor");
-        const landed = el.scrollTop;
-        onProgrammaticWriteRef.current?.(landed, landed - before);
+        onProgrammaticWriteRef.current?.(el.scrollTop);
       }
     },
   });
@@ -560,11 +546,6 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const measurementsCache = virtualizer.measurementsCache;
   const first = virtualItems[0];
   const holdOffset = first ? (measurementsCache[first.index]?.start ?? first.start) - first.start : 0;
-  inCommitRef.current = true;
-  useLayoutEffect(() => {
-    lastHoldOffsetRef.current = holdOffset;
-    inCommitRef.current = false;
-  });
 
   return {
     virtualItems,

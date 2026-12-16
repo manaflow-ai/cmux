@@ -45,7 +45,6 @@ const EXPECTED: Record<keyof typeof SIGN_IN_STATES, string[]> = {
   "code-not-copied": ["copy", "cancel"],
   approve: ["cancel"],
   paste: ["continue", "cancel"],
-  "paste-submitting": ["cancel"],
   "signed-in": ["done"],
   expired: ["newCode"],
   cancelled: ["tryAgain"],
@@ -224,21 +223,6 @@ test("a finished sign-in is titled by its provider, and the paste field says wha
   expect(document.body.querySelector(".signin-title")!.textContent).toBe("Claude");
   await draw(<DeviceSignInCard family="claude" view={SIGN_IN_STATES.paste} {...handlers} />);
   expect(document.body.querySelector(".signin-paste-field")!.getAttribute("placeholder")).toBe("One-time code");
-});
-
-test("submitting a pasted one-time code replaces the input with a loading state and keeps Cancel enabled", async () => {
-  for (const look of ["inline", "sheet", "strip"] as const) {
-    await draw(
-      <DeviceSignInCard family="antigravity" view={SIGN_IN_STATES["paste-submitting"]} look={look} {...handlers} />,
-    );
-    expect(document.body.querySelector(".signin-paste-field")).toBeNull();
-    expect(document.body.querySelector(".signin-line")?.textContent).toContain("Signing in…");
-    expect(document.body.querySelector(".signin-line svg")).not.toBeNull();
-    const cancel = document.body.querySelector<HTMLButtonElement>('[data-sign-in-action="cancel"]');
-    expect(cancel).not.toBeNull();
-    expect(cancel!.disabled).toBe(false);
-    expect(document.body.querySelector('[data-sign-in-action="continue"]')).toBeNull();
-  }
 });
 
 test("a ChatGPT sign-in follows OpenAI's guidance in every arm: its plan, Manage usage, one solid action", async () => {

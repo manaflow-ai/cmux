@@ -1569,8 +1569,9 @@ test("when the harness cannot steer mid-turn, the row action says Stop & send wh
   expect(btn!.getAttribute("aria-keyshortcuts")).toBe("Meta+Enter");
   expect(btn!.querySelector("span")?.textContent?.trim()).toBe("composer.queueStopAndSend");
   expect(btn!.querySelector('svg[data-icon="composer.steer"]')).toBeNull();
-  expect(btn!.querySelector("kbd.ui-key-hint")).toBeNull();
-  expect(btn!.textContent?.trim()).toBe("composer.queueStopAndSend");
+  const hint = btn!.querySelector("kbd.ui-key-hint");
+  expect(hint?.getAttribute("data-keys")).toBe("⌘↩");
+  expect(hint?.textContent).toBe("⌘return");
   // The action and what it stops are separate parts of the wrapping hover card.
   expect(btn!.hasAttribute("title")).toBe(false);
   expect(await tooltipOn(btn!)).toEqual({
@@ -1914,8 +1915,9 @@ test("transcript-rendered Stop & send omits the clashing steer arrow and uses un
     const stopBtn = target.querySelector<HTMLButtonElement>(".cv-user__stop-send")!;
     expect(stopBtn).not.toBeNull();
     expect(stopBtn.querySelector('svg[data-icon="composer.steer"]')).toBeNull();
-    expect(stopBtn.querySelector("kbd.ui-key-hint")).toBeNull();
-    expect(stopBtn.textContent?.trim()).toBe("composer.queueStopAndSend");
+    const hint = stopBtn.querySelector("kbd.ui-key-hint");
+    expect(hint?.getAttribute("data-keys")).toBe("⌘↩");
+    expect(hint?.textContent).toBe("⌘return");
     const hoverIcons = [...target.querySelectorAll<SVGSVGElement>(".cv-user__queued-hover svg[data-icon]")].map(
       (svg) => [svg.dataset.icon, svg.getAttribute("width")],
     );

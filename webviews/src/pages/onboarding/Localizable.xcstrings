@@ -35192,264 +35192,133 @@
         }
       }
     },
-    "onboarding.imm.mobile.copied": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copied"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "تم النسخ"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopirano"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopieret"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiert"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiado"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copié"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiato"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "コピーしました"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "បានចម្លង"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "복사됨"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiert"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skopiowano"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiado"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Скопировано"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "คัดลอกแล้ว"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopyalandı"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Скопійовано"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đã sao chép"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已复制"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已複製"
-          }
-        }
-      }
-    },
     "onboarding.imm.mobile.sub": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Follow running agents and reply from anywhere."
+            "value": "Scan with your iPhone camera to get cmux on the App Store and follow agents away from your desk."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تابع الوكلاء النشطين ورد من أي مكان."
+            "value": "امسح الرمز بكاميرا iPhone لتنزيل cmux من App Store ومتابعة الوكلاء أينما كنت."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pratite aktivne agente i odgovarajte s bilo kojeg mjesta."
+            "value": "Skenirajte kamerom iPhonea da preuzmete cmux na App Storeu i pratite agente dok ste u pokretu."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Følg kørende agenter og svar overalt fra."
+            "value": "Scan med dit iPhone-kamera for at hente cmux i App Store og følge agenter på farten."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Verfolge laufende Agenten und antworte von überall."
+            "value": "Scanne mit deiner iPhone-Kamera, um cmux im App Store zu laden und Agenten von unterwegs zu verfolgen."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sigue a tus agentes en curso y responde desde cualquier lugar."
+            "value": "Escanea con la cámara de tu iPhone para descargar cmux en el App Store y seguir a tus agentes."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Suivez vos agents en cours et répondez de partout."
+            "value": "Scannez avec l’appareil photo de votre iPhone pour télécharger cmux sur l’App Store et suivre vos agents."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Segui gli agenti in esecuzione e rispondi ovunque ti trovi."
+            "value": "Scansiona con la fotocamera dell’iPhone per scaricare cmux sull’App Store e seguire gli agenti ovunque."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "実行中のエージェントを確認し、どこからでも返信できます。"
+            "value": "iPhoneのカメラでスキャンしてApp Storeからcmuxを入手し、外出先からエージェントを確認できます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "តាមដានភ្នាក់ងារកំពុងដំណើរការ និងឆ្លើយតបពីគ្រប់ទីកន្លែង។"
+            "value": "ស្កេនដោយកាមេរ៉ា iPhone ដើម្បីទាញយក cmux ពី App Store និងតាមដានភ្នាក់ងារពីចម្ងាយ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "실행 중인 에이전트를 확인하고 어디서나 응답하세요."
+            "value": "iPhone 카메라로 스캔해 App Store에서 cmux를 받고 자리 밖에서도 에이전트를 확인하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Følg kjørende agenter og svar fra hvor som helst."
+            "value": "Skann med iPhone-kameraet for å laste ned cmux i App Store og følge agenter når du er borte."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Śledź działających agentów i odpowiadaj z dowolnego miejsca."
+            "value": "Zeskanuj aparatem iPhone’a, aby pobrać cmux w App Store i śledzić agentów z dala od biurka."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Acompanhe agentes em execução e responda de qualquer lugar."
+            "value": "Escaneie com a câmera do iPhone para baixar o cmux na App Store e acompanhar agentes de longe."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Следите за работающими агентами и отвечайте откуда угодно."
+            "value": "Отсканируйте камерой iPhone, чтобы скачать cmux в App Store и следить за агентами в дороге."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ติดตามเอเจนต์ที่กำลังทำงานและตอบกลับได้จากทุกที่"
+            "value": "สแกนด้วยกล้อง iPhone เพื่อดาวน์โหลด cmux บน App Store และติดตามเอเจนต์ได้ทุกที่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Çalışan ajanları izleyin ve her yerden yanıtlayın."
+            "value": "cmux’u App Store’dan indirmek ve ajanları masanızdan uzaktayken izlemek için iPhone kamerasıyla tarayın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Стежте за запущеними агентами та відповідайте звідусіль."
+            "value": "Відскануйте камерою iPhone, щоб завантажити cmux з App Store і стежити за агентами будь-де."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Theo dõi các tác nhân đang chạy và trả lời từ mọi nơi."
+            "value": "Quét bằng camera iPhone để tải cmux trên App Store và theo dõi tác nhân khi rời bàn làm việc."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "随时随地跟进运行中的智能体并回复。"
+            "value": "用 iPhone 相机扫描前往 App Store 获取 cmux，离开桌面也能随时跟进智能体。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "隨時隨地追蹤執行中的代理並回覆。"
+            "value": "使用 iPhone 相機掃描前往 App Store 取得 cmux，離開桌面也能隨時追蹤代理。"
           }
         }
       }
@@ -35460,127 +35329,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Get cmux on your phone"
+            "value": "cmux on iPhone"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "احصل على cmux على هاتفك"
+            "value": "cmux على iPhone"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Preuzmite cmux na telefonu"
+            "value": "cmux na iPhoneu"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hent cmux på din telefon"
+            "value": "cmux på iPhone"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hol dir cmux aufs Smartphone"
+            "value": "cmux auf dem iPhone"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Obtén cmux en tu teléfono"
+            "value": "cmux en iPhone"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Installez cmux sur votre téléphone"
+            "value": "cmux sur iPhone"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scarica cmux sul tuo telefono"
+            "value": "cmux su iPhone"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "スマホでcmuxを使う"
+            "value": "iPhone版 cmux"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ទទួលយក cmux លើទូរស័ព្ទរបស់អ្នក"
+            "value": "cmux លើ iPhone"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "휴대폰에서 cmux 받기"
+            "value": "iPhone용 cmux"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Få cmux på telefonen"
+            "value": "cmux på iPhone"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pobierz cmux na telefon"
+            "value": "cmux na iPhonie"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tenha o cmux no seu celular"
+            "value": "cmux no iPhone"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Установите cmux на телефон"
+            "value": "cmux на iPhone"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "รับ cmux บนโทรศัพท์ของคุณ"
+            "value": "cmux บน iPhone"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux’u telefonunuza indirin"
+            "value": "iPhone’da cmux"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Завантажте cmux на телефон"
+            "value": "cmux на iPhone"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tải cmux trên điện thoại"
+            "value": "cmux trên iPhone"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在手机上获取 cmux"
+            "value": "iPhone 版 cmux"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在手機上取得 cmux"
+            "value": "iPhone 版 cmux"
           }
         }
       }

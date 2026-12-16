@@ -448,7 +448,7 @@ final class SidebarBridge {
     }
 
     func contextMenu(for target: SidebarContextTarget) -> NSMenu? {
-        guard !model.isOnboardingLocked else { return nil }; return switch target {
+        switch target {
         // A pinned workspace's tile has its row's menu: name, colors, Unpin (a tile's
         // generic item menu had no colors, 2026-10-21), then the tile's Show/Hide Label.
         case .layoutItem(let id):

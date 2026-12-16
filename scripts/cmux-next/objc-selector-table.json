@@ -1,6 +1,5 @@
 {
  "macos": [
-  "26.3",
   "26.5.1",
   "26.5.2",
   "26.6",
@@ -1821,9 +1820,6 @@
    "26.5.1": true,
    "26.6": true
   },
-  "NSWindow call:center/0": {
-   "26.3": true
-  },
   "NSWindow call:close/0": {
    "26.5.2": true,
    "26.7": true,
@@ -1887,9 +1883,6 @@
    "27.2.1": true,
    "27.0": true
   },
-  "NSWindow call:performDrag/1": {
-   "26.3": true
-  },
   "NSWindow call:performKeyEquivalent/1": {
    "26.5.2": true,
    "26.7": true,
@@ -1939,9 +1932,6 @@
    "26.5.1": true,
    "26.6": true
   },
-  "NSWindow call:setContentSize/1": {
-   "26.3": true
-  },
   "NSWindow call:setFrame/2:display": {
    "26.5.2": true,
    "26.7": true,
@@ -1949,15 +1939,6 @@
    "27.0.1": true,
    "26.5.1": true,
    "26.6": true
-  },
-  "NSWindow call:setFrame/3:display,animate": {
-   "26.3": true
-  },
-  "NSWindow call:setFrameOrigin/1": {
-   "26.3": true
-  },
-  "NSWindow call:setFrameTopLeftPoint/1": {
-   "26.3": true
   },
   "NSWindow call:standardWindowButton/1": {
    "26.5.2": true,
