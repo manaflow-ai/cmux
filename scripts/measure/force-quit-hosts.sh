@@ -7,7 +7,7 @@
 #   cmux-ci run --class exclusive --measurement --label measure --display \
 #     --script scripts/measure/force-quit-hosts.sh --ref <sha> --arg=head=SHA --arg=base=SHA \
 #     [--arg=rounds=2] [--arg=states=midturn,tool] [--arg=paths=forcequit,forcequit-dock] [--arg=build_timeout=4800] \
-#     --artifact .build/force-quit-hosts/report.tgz --timeout 10800
+#     --artifact .build/force-quit-hosts/report.tgz --timeout 14400
 # build_timeout= is each side's build budget in seconds (quit-gamut.sh's; this wrapper's default 4800: a cold base
 # build outgrew 2400s in fleet job a02b23984bdaf046e4f8b9a8, and a fleet step cannot set GAMUT_BUILD_TIMEOUT_S).
 # Prints FQH-ROUND lines and quit-gamut's QG-AB medians; keeps gamut.json, app.log and the videos in report.tgz.

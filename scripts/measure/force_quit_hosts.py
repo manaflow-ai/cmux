@@ -136,7 +136,8 @@ def quit_app(app, path: str):
     why, _ = _quit_app(app, path)  # an unknown path only waits for the app's end (QuitFailed past 20 s)
     quit_ms = round((time.monotonic() - asked) * 1000)
     # Which of the run's processes the force quit itself ended: gone 1 s after the app was.
-    time.sleep(1)  # sleep-ok: macOS signals the app's responsible processes as the app ends
+    if not why:
+        time.sleep(1)  # sleep-ok: macOS signals the app's responsible processes as the app ends
     alive_now = process_rows(list(_before_quit))
     _attribution["ended_by_quit"] = [f"{p} {row}" for p, row in _before_quit.items() if p not in alive_now]
     return why, quit_ms
@@ -226,11 +227,19 @@ def round_(self, path: str, state: str, update_bundle, staged=None) -> dict:
             else:
                 row["video"] = f"none: {recorder.note}"
     row.update(_attribution)
-    # The run's processes of before the quit that ended later, by the round's end: the reopen's doing.
-    still = process_rows(list(_before_quit))
-    by_quit = {r.split(" ", 1)[0] for r in row.get("ended_by_quit") or []}
-    row["ended_after_quit"] = [f"{p} {r}" for p, r in _before_quit.items() if p not in still and str(p) not in by_quit]
-    row["logs"] = keep_logs(Path(self.root), self.out / f"logs-{path}-{state}-{row.get('round')}")
+    # The run's processes of before the quit that ended later, by the round's end: the reopen's doing. A ps or
+    # copy failure is this round's note, never the end of the run's other rounds.
+    try:
+        still = process_rows(list(_before_quit))
+        by_quit = {r.split(" ", 1)[0] for r in row.get("ended_by_quit") or []}
+        row["ended_after_quit"] = [f"{p} {r}" for p, r in _before_quit.items()
+                                   if p not in still and str(p) not in by_quit]
+    except (OSError, subprocess.SubprocessError) as error:
+        row["ended_after_quit"] = f"unread: {error}"
+    try:
+        row["logs"] = keep_logs(Path(self.root), self.out / f"logs-{path}-{state}-{row.get('round')}")
+    except OSError as error:
+        row["logs"] = f"not kept: {error}"
     print("FQH-PROCS " + q.json.dumps({k: row.get(k) for k in (
         "path", "state", "round", "agent_pid_before", "ended_by_quit", "ended_after_quit", "logs")}, default=str), flush=True)
     print("FQH-ROUND " + q.json.dumps({k: row.get(k) for k in (

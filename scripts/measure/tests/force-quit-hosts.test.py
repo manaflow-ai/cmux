@@ -76,7 +76,9 @@ def main():
     f._before_quit.update({gone.pid: f"1 {gone.pid} python3"})
     class Stub:
         out = Path(tempfile.mkdtemp())
-        root = str(out)
+        root = tempfile.mkdtemp()
+    (Path(Stub.root) / "acpmux").mkdir()
+    (Path(Stub.root) / "acpmux" / "daemon.log").write_text("host 7 ended: reopen\n")
     real_round = f._round
     f._round = lambda self, path, state, u, s=None: {"round": 9, "path": path, "state": state, "not_run": "no"}
     try:
@@ -85,6 +87,21 @@ def main():
         f._round = real_round
     expect(row.get("ended_after_quit") == [],
            "a round that did not quit reports no earlier round's processes")
+    kept = Stub.out / "logs-forcequit-dock-tool-9" / "acpmux" / "daemon.log"
+    expect(row.get("logs") == 1 and kept.read_text() == "host 7 ended: reopen\n",
+           "the round home's daemon log is kept in the report")
+    # A ps that fails after the quit is the round's note; the run's other rounds still run.
+    real_rows = f.process_rows
+    f._before_quit.update({gone.pid: f"1 {gone.pid} python3"})
+    f.process_rows = lambda pids: (_ for _ in ()).throw(subprocess.TimeoutExpired("ps", 10))
+    f._round = lambda self, path, state, u, s=None: {"round": 10, "path": path, "state": state}
+    try:
+        row = f.round_(Stub(), "forcequit-dock", "tool", None)
+    except subprocess.TimeoutExpired:
+        row = {"ended_after_quit": "raised"}
+    finally:
+        f._round, f.process_rows = real_round, real_rows
+    expect(str(row.get("ended_after_quit")).startswith("unread:"), "a failed ps is the round's note, not the run's end")
 
     return 1 if failures else 0
 
