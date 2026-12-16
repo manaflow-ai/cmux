@@ -3147,7 +3147,6 @@ html.cmux-immersive cmux-live-note {
   gap: var(--imm-gap-5);
   min-width: 112px;
   white-space: nowrap;
-  cursor: pointer;
   transition: color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
 }
 
