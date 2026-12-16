@@ -1,8 +1,11 @@
 //! The agent cursor of the Rust worker on macOS (the Screen Sharing
 //! helper's `__computer-use-worker`; cmux Remote's Swift worker draws its
-//! own, `AgentCursorOverlay.swift`): cmux Computer Use's blue kite (its logo
+//! own, `AgentCursorOverlay.swift`): cmux Computer Use's kite (its logo
 //! without the tile) in a borderless,
 //! click-through, non-activating panel above every window, on every Space.
+//! Every agent session doing Computer Use gets its own panel, in its own
+//! color ([`crate::cursor::session_color`]; the first color is the logo's
+//! blue), so two agents working side by side show two cursors.
 //! The process never activates (accessory policy, `orderFrontRegardless`),
 //! so drawing takes no focus from the person.
 //!
@@ -28,7 +31,7 @@ use objc2::runtime::{AnyClass, AnyObject, Bool};
 
 use super::cgwindows::{self, CgWindow};
 use super::sys::{CFRelease, CFTypeRef, CGDisplayBounds, CGMainDisplayID};
-use crate::cursor::{CursorEvent, CursorSink, NoCursor};
+use crate::cursor::{CMUX_BLUE, CursorEvent, CursorSink, NoCursor, session_color};
 use crate::cursor_draw::{Draw, LINGER, Track, codex_glide, first_show};
 use crate::desktop::Point;
 
@@ -304,15 +307,15 @@ impl CursorSink for Overlay {
 /// One change to the panel, run on the main queue.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Op {
-    /// Put the tip at this point (global desktop points, top-left origin) and show it,
-    /// z-ordered directly above `window_id` when set (hidden if occluded or off-screen),
-    /// or floating above every window only when `spotlight` is true.
-    Show {
-        tip: Point,
-        window_id: Option<u32>,
-        spotlight: bool,
-    },
-    Hide,
+    /// Put session `slot`'s tip at this point (global desktop points, top-left
+    /// origin) and show it in `color`, z-ordered directly above `window_id`
+    /// when set (hidden if occluded or off-screen), or floating above every
+    /// window only when `spotlight` is true.
+    Show { slot: u32, color: [u8; 3], tip: Point, window_id: Option<u32>, spotlight: bool },
+    /// Hide session `slot`'s cursor; `forget` drops its panel (its session ended).
+    Hide { slot: u32, forget: bool },
+    /// Hide and drop every panel (the event channel closed).
+    HideAll,
 }
 
 /// Where the cursor panel belongs in the window server's z-order.
@@ -344,10 +347,7 @@ fn contains_tip(w: &CgWindow, tip: Point) -> bool {
 /// The window an action at `tip` lands on: the frontmost visible window under
 /// it in `on_screen` (front to back), excluding this process's own panel.
 pub(super) fn window_at(tip: Point, on_screen: &[CgWindow], own_pid: i32) -> Option<u32> {
-    on_screen
-        .iter()
-        .find(|w| w.pid != own_pid && contains_tip(w, tip))
-        .map(|w| w.id)
+    on_screen.iter().find(|w| w.pid != own_pid && contains_tip(w, tip)).map(|w| w.id)
 }
 
 /// Decides whether and at what z-order to show the cursor at `tip`, given `on_screen`
@@ -377,35 +377,111 @@ pub(super) fn placement_for(
     }
 }
 
-/// Follows the events: a new point starts a glide from where the tip is now;
-/// frames step it until it arrives.
-fn glide_loop(rx: Receiver<Msg>) {
-    let mut track = Track::default();
-    let mut tip: Option<Point> = None;
-    let mut glide_from = Point::default();
-    let mut glide_to: Option<(Point, Instant)> = None;
-    let mut last_event = Instant::now();
-    let mut last_placement = Instant::now();
-    let mut session_windows: HashMap<String, u32> = HashMap::new();
-    let mut active_window: Option<u32> = None;
-    let mut active_spotlight = false;
-    loop {
-        let wait = match (glide_to.is_some(), track.shown()) {
-            (true, _) => FRAME,
-            // A drawn cursor's backstop (classic cmux's feed freshness): see LINGER.
-            // A cursor on a window re-checks visibility and z-order meanwhile: see REPLACE.
-            (false, true) => {
-                let linger = LINGER.saturating_sub(last_event.elapsed());
-                if tip.is_some() && active_window.is_some() {
-                    linger.min(REPLACE.saturating_sub(last_placement.elapsed()))
-                } else {
-                    linger
-                }
+/// One session's cursor in the glide thread.
+struct Cur {
+    slot: u32,
+    color: [u8; 3],
+    track: Track,
+    tip: Option<Point>,
+    glide_from: Point,
+    glide_to: Option<(Point, Instant)>,
+    last_event: Instant,
+    last_placement: Instant,
+    window: Option<u32>,
+    spotlight: bool,
+}
+
+impl Cur {
+    fn new(slot: u32, session: &str) -> Self {
+        Self {
+            slot,
+            color: session_color(session),
+            track: Track::default(),
+            tip: None,
+            glide_from: Point::default(),
+            glide_to: None,
+            last_event: Instant::now(),
+            last_placement: Instant::now(),
+            window: None,
+            spotlight: false,
+        }
+    }
+
+    fn show(&mut self, tip: Point) {
+        self.tip = Some(tip);
+        on_main(Op::Show {
+            slot: self.slot,
+            color: self.color,
+            tip,
+            window_id: self.window,
+            spotlight: self.spotlight,
+        });
+        self.last_placement = Instant::now();
+    }
+
+    fn hide(&mut self) {
+        self.tip = None;
+        self.glide_to = None;
+        self.window = None;
+        self.spotlight = false;
+        on_main(Op::Hide { slot: self.slot, forget: false });
+    }
+
+    /// How long until this cursor needs the loop again.
+    fn wait(&self) -> Option<Duration> {
+        if self.glide_to.is_some() {
+            return Some(FRAME);
+        }
+        if !self.track.shown() {
+            return None;
+        }
+        // A drawn cursor's backstop (classic cmux's feed freshness): see LINGER.
+        // A cursor on a window re-checks visibility and z-order meanwhile: see REPLACE.
+        let linger = LINGER.saturating_sub(self.last_event.elapsed());
+        Some(if self.tip.is_some() && self.window.is_some() {
+            linger.min(REPLACE.saturating_sub(self.last_placement.elapsed()))
+        } else {
+            linger
+        })
+    }
+
+    /// Steps a glide, expires a stale cursor, and re-places a resting one.
+    fn tick(&mut self) {
+        if self.glide_to.is_none()
+            && self.track.shown()
+            && self.last_event.elapsed() >= LINGER
+            && self.track.expire() == Draw::Hide
+        {
+            self.hide();
+        }
+        if let Some((to, start)) = self.glide_to {
+            let (at, settled) = codex_glide(self.glide_from, to, start.elapsed());
+            self.show(at);
+            if settled {
+                self.glide_to = None;
             }
-            (false, false) => Duration::from_secs(3600),
-        };
-        let received = rx.recv_timeout(wait);
-        match received {
+        } else if self.track.shown()
+            && !self.spotlight
+            && self.last_placement.elapsed() >= REPLACE
+            && let (Some(at), Some(_)) = (self.tip, self.window)
+        {
+            // Revalidate resting cursors even when other sessions keep the
+            // message channel busy enough to prevent a receive timeout.
+            self.show(at);
+        }
+    }
+}
+
+/// Follows the events: each session's cursor glides on its own; a new point
+/// starts a glide from where that cursor's tip is now, and frames step it
+/// until it arrives.
+fn glide_loop(rx: Receiver<Msg>) {
+    let mut curs: HashMap<String, Cur> = HashMap::new();
+    let mut next_slot: u32 = 0;
+    let mut session_windows: HashMap<String, u32> = HashMap::new();
+    loop {
+        let wait = curs.values().filter_map(Cur::wait).min().unwrap_or(Duration::from_secs(3600));
+        match rx.recv_timeout(wait) {
             Ok(Msg::TargetWindow { session, window_id }) => {
                 if let Some(wid) = window_id {
                     session_windows.insert(session, wid);
@@ -415,107 +491,67 @@ fn glide_loop(rx: Receiver<Msg>) {
             }
             Ok(Msg::Event(event)) => {
                 let session = event.session().to_string();
-                let target_window = session_windows.get(&session).copied();
-                let draw = track.apply(&event);
-                if track.owner() == Some(session.as_str()) {
-                    last_event = Instant::now();
+                let ends = matches!(
+                    event,
+                    CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. }
+                );
+                if ends {
+                    session_windows.remove(&session);
+                    if let Some(cur) = curs.remove(&session) {
+                        on_main(Op::Hide { slot: cur.slot, forget: true });
+                    }
+                    continue;
                 }
-                match draw {
-                    Draw::Glide(at) => {
-                        // Only Show Cursor's spotlight floats above every window. Any other
-                        // action stays pinned to its target window (or the window under `at`
-                        // for screen-coordinate calls) and hides if none is resolved.
-                        active_spotlight = session.starts_with(SPOTLIGHT_PREFIX);
-                        active_window = if active_spotlight {
-                            None
-                        } else {
-                            target_window.or_else(|| {
-                                window_at(at, &cgwindows::on_screen(), std::process::id() as i32)
-                            })
-                        };
-                        match tip {
-                            // First show: from the person's real pointer, z-ordered with the
-                            // target window from the first frame, then a glide to the point
-                            // (#74466). The spotlight shows where the cursor was, at once.
-                            None => {
-                                let pointer = if active_spotlight {
-                                    None
-                                } else {
-                                    super::idle::pointer_location()
-                                };
-                                let (start, to) = first_show(at, pointer);
-                                tip = Some(start);
-                                on_main(Op::Show {
-                                    tip: start,
-                                    window_id: active_window,
-                                    spotlight: active_spotlight,
-                                });
-                                last_placement = Instant::now();
-                                if let Some(to) = to {
-                                    glide_from = start;
-                                    glide_to = Some((to, Instant::now()));
-                                }
-                            }
-                            Some(now) => {
-                                glide_from = now;
-                                glide_to = Some((at, Instant::now()));
+                let target_window = session_windows.get(&session).copied();
+                let cur = curs.entry(session.clone()).or_insert_with(|| {
+                    next_slot = next_slot.wrapping_add(1);
+                    Cur::new(next_slot, &session)
+                });
+                let draw = cur.track.apply(&event);
+                cur.last_event = Instant::now();
+                if let Draw::Glide(at) = draw {
+                    // Only Show Cursor's spotlight floats above every window. Any other
+                    // action stays pinned to its target window (or the window under `at`
+                    // for screen-coordinate calls) and hides if none is resolved.
+                    cur.spotlight = session.starts_with(SPOTLIGHT_PREFIX);
+                    cur.window = if cur.spotlight {
+                        None
+                    } else {
+                        target_window.or_else(|| {
+                            window_at(at, &cgwindows::on_screen(), std::process::id() as i32)
+                        })
+                    };
+                    match cur.tip {
+                        // First show: from the person's real pointer, z-ordered with the
+                        // target window from the first frame, then a glide to the point
+                        // (#74466). The spotlight shows where the cursor was, at once.
+                        None => {
+                            let pointer =
+                                if cur.spotlight { None } else { super::idle::pointer_location() };
+                            let (start, to) = first_show(at, pointer);
+                            cur.show(start);
+                            if let Some(to) = to {
+                                cur.glide_from = start;
+                                cur.glide_to = Some((to, Instant::now()));
                             }
                         }
-                    }
-                    Draw::Hide => {
-                        session_windows.remove(&session);
-                        tip = None;
-                        glide_to = None;
-                        active_window = None;
-                        active_spotlight = false;
-                        on_main(Op::Hide);
-                    }
-                    Draw::Nothing => {
-                        if matches!(
-                            event,
-                            CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. }
-                        ) {
-                            session_windows.remove(&session);
+                        Some(now) => {
+                            cur.glide_from = now;
+                            cur.glide_to = Some((at, Instant::now()));
                         }
                     }
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
-                on_main(Op::Hide);
+                on_main(Op::HideAll);
                 return;
             }
         }
-        // Check expiry even when unrelated sessions keep the channel busy.
-        // Their events cannot extend the lifetime of the visible pointer.
-        if glide_to.is_none() && track.shown() && last_event.elapsed() >= LINGER {
-            if let Some(owner) = track.owner() {
-                session_windows.remove(owner);
-            }
-            if track.expire() == Draw::Hide {
-                tip = None;
-                active_window = None;
-                active_spotlight = false;
-                on_main(Op::Hide);
-            }
-        }
-        if let Some((to, start)) = glide_to {
-            let (at, settled) = codex_glide(glide_from, to, start.elapsed());
-            tip = Some(at);
-            on_main(Op::Show { tip: at, window_id: active_window, spotlight: active_spotlight });
-            last_placement = Instant::now();
-            if settled {
-                glide_to = None;
-            }
-        } else if track.shown()
-            && !active_spotlight
-            && last_placement.elapsed() >= REPLACE
-            && let (Some(at), Some(window_id)) = (tip, active_window)
-        {
-            // Revalidate resting cursors even when other sessions keep the
-            // message channel busy enough to prevent a receive timeout.
-            on_main(Op::Show { tip: at, window_id: Some(window_id), spotlight: false });
-            last_placement = Instant::now();
+        // Check every cursor even when unrelated sessions keep the channel busy:
+        // their events never extend another cursor's lifetime.
+        for cur in curs.values_mut() {
+            cur.tick();
         }
     }
 }
@@ -534,8 +570,15 @@ fn on_main(op: Op) {
 }
 
 thread_local! {
-    /// The panel (main thread only).
-    static PANEL: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    /// One panel per session's cursor, by slot (main thread only).
+    static PANELS: RefCell<HashMap<u32, Retained<AnyObject>>> = RefCell::new(HashMap::new());
+}
+
+fn order_out(p: &AnyObject) {
+    // SAFETY: -[NSWindow orderOut:] on the main thread.
+    unsafe {
+        let _: () = msg_send![p, orderOut: None::<&AnyObject>];
+    }
 }
 
 /// The panel's origin (AppKit: bottom-left of the primary screen, y up) that
@@ -545,18 +588,21 @@ fn panel_origin(tip: Point, primary_height: f64) -> (f64, f64) {
 }
 
 fn apply(op: Op) {
-    PANEL.with(|cell| {
-        let mut panel = cell.borrow_mut();
+    PANELS.with(|cell| {
+        let mut panels = cell.borrow_mut();
         match op {
-            Op::Hide => {
+            Op::Hide { slot, forget } => {
+                let panel = if forget { panels.remove(&slot) } else { panels.get(&slot).cloned() };
                 if let Some(p) = panel.as_deref() {
-                    // SAFETY: -[NSWindow orderOut:] on the main thread.
-                    unsafe {
-                        let _: () = msg_send![p, orderOut: None::<&AnyObject>];
-                    }
+                    order_out(p);
                 }
             }
-            Op::Show { tip, window_id, spotlight } => {
+            Op::HideAll => {
+                for (_, p) in panels.drain() {
+                    order_out(&p);
+                }
+            }
+            Op::Show { slot, color, tip, window_id, spotlight } => {
                 let placement = if spotlight {
                     Placement::AlwaysOnTop
                 } else {
@@ -571,18 +617,16 @@ fn apply(op: Op) {
                     }
                 };
                 if placement == Placement::Hidden {
-                    if let Some(p) = panel.as_deref() {
-                        // SAFETY: -[NSWindow orderOut:] on the main thread.
-                        unsafe {
-                            let _: () = msg_send![p, orderOut: None::<&AnyObject>];
-                        }
+                    if let Some(p) = panels.get(&slot) {
+                        order_out(p);
                     }
                     return;
                 }
-                if panel.is_none() {
-                    *panel = make_panel();
+                if !panels.contains_key(&slot) {
+                    let Some(made) = make_panel(color) else { return };
+                    panels.insert(slot, made);
                 }
-                let Some(p) = panel.as_deref() else { return };
+                let Some(p) = panels.get(&slot).map(|p| &**p) else { return };
                 // SAFETY: CGMainDisplayID and CGDisplayBounds are plain calls.
                 let primary = unsafe { CGDisplayBounds(CGMainDisplayID()) }.size.height;
                 let (x, y) = panel_origin(tip, primary);
@@ -625,7 +669,7 @@ fn apply(op: Op) {
     });
 }
 
-fn make_panel() -> Option<Retained<AnyObject>> {
+fn make_panel(color: [u8; 3]) -> Option<Retained<AnyObject>> {
     let panel_class = AnyClass::get(c"NSPanel")?;
     let color_class = AnyClass::get(c"NSColor")?;
     let rect =
@@ -659,7 +703,7 @@ fn make_panel() -> Option<Retained<AnyObject>> {
         if let Some(view) = view.as_deref() {
             let _: () = msg_send![view, setWantsLayer: Bool::YES];
             let layer: Option<Retained<AnyObject>> = msg_send![view, layer];
-            if let (Some(layer), Some(image)) = (layer.as_deref(), arrow_image()) {
+            if let (Some(layer), Some(image)) = (layer.as_deref(), arrow_image(color)) {
                 // A CGImage is a CF object, which -setContents: takes as an id.
                 let _: () = msg_send![layer, setContents: &*image.cast::<AnyObject>()];
                 let _: () = msg_send![layer, setContentsScale: SCALE];
@@ -670,16 +714,30 @@ fn make_panel() -> Option<Retained<AnyObject>> {
     }
 }
 
-/// The kite as a +1 CGImage on a clear background (no tile).
-fn arrow_image() -> Option<CFTypeRef> {
-    let (_, image) = kite_bitmap(true)?;
+/// The kite as a +1 CGImage on a clear background (no tile), in `color`.
+fn arrow_image(color: [u8; 3]) -> Option<CFTypeRef> {
+    let (_, image) = kite_bitmap(true, color)?;
     image
+}
+
+/// The kite's gradient for an agent's color: the logo's own stops for cmux
+/// blue, else the color lightened toward the top-left and deepened toward
+/// the bottom-right, the same shape of light as the logo.
+pub(super) fn kite_stops(color: [u8; 3]) -> [([u8; 3], f64); 3] {
+    if color == CMUX_BLUE {
+        return KITE_STOPS;
+    }
+    let mix = |to: f64, amount: f64| {
+        color.map(|c| (f64::from(c) + (to - f64::from(c)) * amount).round() as u8)
+    };
+    [(mix(255.0, 0.35), 0.0), (color, 0.45), (mix(0.0, 0.2), 1.0)]
 }
 
 /// Draws the kite into a fresh RGBA bitmap ([`SIZE`] points at [`SCALE`]):
 /// a +1 CGImage of it when `image`, else its pixels (premultiplied, rows
 /// top-down).
-fn kite_bitmap(image: bool) -> Option<(Vec<u8>, Option<CFTypeRef>)> {
+fn kite_bitmap(image: bool, color: [u8; 3]) -> Option<(Vec<u8>, Option<CFTypeRef>)> {
+    let stops = kite_stops(color);
     let px = (SIZE * SCALE) as usize;
     // The image's own memory when it makes one (the image may keep using it), else ours.
     let mut pixels = if image { Vec::new() } else { vec![0_u8; px * px * 4] };
@@ -729,7 +787,7 @@ fn kite_bitmap(image: bool) -> Option<(Vec<u8>, Option<CFTypeRef>)> {
             let (offset, blur) = (NsSize { width: 0.0, height: -0.5 * SCALE }, 1.5 * SCALE);
             CGContextSetShadowWithColor(ctx, offset, blur, shadow);
         }
-        let (deep, _) = KITE_STOPS[KITE_STOPS.len() - 1];
+        let (deep, _) = stops[stops.len() - 1];
         let [r, g, b] = deep.map(|c| f64::from(c) / 255.0);
         CGContextSetRGBFillColor(ctx, r, g, b, 1.0);
         add_kite();
@@ -740,9 +798,9 @@ fn kite_bitmap(image: bool) -> Option<(Vec<u8>, Option<CFTypeRef>)> {
             CFRelease(shadow);
         }
         // The logo's gradient, clipped to the kite.
-        let mut components = Vec::with_capacity(KITE_STOPS.len() * 4);
-        let mut locations = Vec::with_capacity(KITE_STOPS.len());
-        for (rgb, location) in KITE_STOPS {
+        let mut components = Vec::with_capacity(stops.len() * 4);
+        let mut locations = Vec::with_capacity(stops.len());
+        for (rgb, location) in stops {
             components.extend(rgb.map(|c| f64::from(c) / 255.0));
             components.push(1.0);
             locations.push(location);
@@ -751,7 +809,7 @@ fn kite_bitmap(image: bool) -> Option<(Vec<u8>, Option<CFTypeRef>)> {
             space,
             components.as_ptr(),
             locations.as_ptr(),
-            KITE_STOPS.len(),
+            stops.len(),
         );
         CFRelease(space);
         if !gradient.is_null() {
@@ -778,7 +836,7 @@ fn kite_bitmap(image: bool) -> Option<(Vec<u8>, Option<CFTypeRef>)> {
 /// The kite's pixels and side in pixels, for tests.
 #[cfg(test)]
 pub(super) fn kite_pixels_for_tests() -> Option<(Vec<u8>, usize)> {
-    kite_bitmap(false).map(|(pixels, _)| (pixels, (SIZE * SCALE) as usize))
+    kite_bitmap(false, CMUX_BLUE).map(|(pixels, _)| (pixels, (SIZE * SCALE) as usize))
 }
 
 /// The panel point (y down) a point of the tile's grid lands on, for tests.
@@ -794,7 +852,7 @@ pub(super) fn tip_origin_for_tests(tip: Point, primary_height: f64) -> (f64, f64
 
 #[cfg(test)]
 mod z_order_tests {
-    use super::{Placement, placement_for, window_at};
+    use super::{CMUX_BLUE, KITE_STOPS, Placement, kite_stops, placement_for, window_at};
     use crate::desktop::{Point, Rect};
     use crate::platform::macos::cgwindows::CgWindow;
 
@@ -825,6 +883,17 @@ mod z_order_tests {
         );
         assert_eq!(window_at(Point { x: 850.0, y: 200.0 }, &stacked, 999), Some(11));
         assert_eq!(window_at(Point { x: 970.0, y: 200.0 }, &stacked, 999), Some(20));
+    }
+
+    #[test]
+    fn each_agent_color_gets_its_own_kite_and_cmux_blue_keeps_the_logo() {
+        assert_eq!(kite_stops(CMUX_BLUE), KITE_STOPS);
+        for color in crate::cursor::AGENT_COLORS.iter().skip(1) {
+            let [light, mid, deep] = kite_stops(*color);
+            assert_eq!(mid.0, *color);
+            let sum = |c: [u8; 3]| c.iter().map(|v| u32::from(*v)).sum::<u32>();
+            assert!(sum(light.0) > sum(*color) && sum(deep.0) < sum(*color), "{color:?}");
+        }
     }
 
     #[test]

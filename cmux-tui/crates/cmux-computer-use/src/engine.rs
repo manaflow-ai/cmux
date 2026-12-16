@@ -1722,7 +1722,12 @@ impl Engine {
         }
         let excluded = match (&target, excluding) {
             (CaptureTarget::Display(display), true) => {
-                self.desktop.capture_display_excluding(display.as_deref(), &left_out).ok()
+                // The agent cursors are this process's own overlay panels: an
+                // agent's look never shows them, so it never takes another
+                // agent's cursor for part of the page. Recordings keep them.
+                let mut pids = left_out.clone();
+                pids.push(std::process::id());
+                self.desktop.capture_display_excluding(display.as_deref(), &pids).ok()
             }
             _ => None,
         };

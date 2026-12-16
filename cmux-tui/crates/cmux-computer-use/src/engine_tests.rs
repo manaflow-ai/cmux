@@ -397,11 +397,7 @@ fn quiet_semantic_settle_stops_repeated_unchanged_captures() {
         let d = Arc::new(d);
         let (e, _) = settling_engine(d.clone());
         assert!(!e.call(&ctx(None), "screenshot", &json!({"window_id": "1"})).is_error);
-        let out = e.call(
-            &ctx(None),
-            "type_text",
-            &json!({"window_id": "1", "text": "x"}),
-        );
+        let out = e.call(&ctx(None), "type_text", &json!({"window_id": "1", "text": "x"}));
         assert!(!out.is_error, "{}", out.body);
         assert_eq!(out.body["state"]["unchanged"], true, "{}", out.body);
         assert_eq!(out.body["state"]["waited_ms"], waited, "{}", out.body);
@@ -805,11 +801,7 @@ fn retry_receipt_projection_preserves_wire_format() {
         ToolOutput::ok(json!({"evidence": null, "outcome": "unknown"})),
     ] {
         for provisional in [false, true] {
-            let receipt = if provisional {
-                provisional_record(&out)
-            } else {
-                retry_record(&out)
-            };
+            let receipt = if provisional { provisional_record(&out) } else { retry_record(&out) };
             let decoded: Value = serde_json::from_str(&receipt).unwrap();
             assert_eq!(decoded, previous_record(&out, provisional));
             assert!(decoded["png"].is_null());
@@ -1254,7 +1246,8 @@ fn denied_apps_are_left_out_of_the_capture_where_the_desktop_can() {
     let shot = e.call(&ctx(None), "screenshot", &json!({}));
     assert_eq!(shot.body["redacted_windows"], 0);
     assert_eq!(shot.body["left_out_apps"], 1);
-    assert_eq!(*desktop.last_excluded.lock().unwrap(), vec![20]);
+    // The agent cursors (this process's overlay panels) are left out too.
+    assert_eq!(*desktop.last_excluded.lock().unwrap(), vec![20, std::process::id()]);
 }
 
 #[test]
