@@ -23,6 +23,9 @@ BARE = (
     # (`Button(String(localized: "Done", bundle: .module))`). Section and Menu are left out: modules
     # declare nested types of those names.
     re.compile(r'(?<![A-Za-z.])(?:Button|Toggle|Label|Picker|LabeledContent)\("(?:[^"\\]|\\.)*"(?=[,)])'),
+    # The same for the design system's buttons, whose key initializers resolve in Bundle.main too;
+    # their String initializers draw text already looked up. A name in backticks is a doc comment.
+    re.compile(r'(?<![A-Za-z.`])(?:PrimaryCapsule|SecondaryCapsule|TextCTA)\("(?:[^"\\]|\\.)*"(?=[,)])'),
 )
 
 
@@ -56,6 +59,10 @@ def test_patterns() -> None:
     assert bare_lookups('Label("Copy", systemImage: "doc")') == ['Label("Copy"']
     assert bare_lookups('Button(String(localized: "Done", bundle: .module)) { }') == []
     assert bare_lookups('UIButton("x")') == []
+    assert bare_lookups('PrimaryCapsule("Done") { }') == ['PrimaryCapsule("Done"']
+    assert bare_lookups('TextCTA("Not now", action: next)') == ['TextCTA("Not now"']
+    assert bare_lookups('PrimaryCapsule(String(localized: "Done", bundle: .module)) { }') == []
+    assert bare_lookups('/// `PrimaryCapsule("Continue")` and') == []
 
 
 def main() -> int:

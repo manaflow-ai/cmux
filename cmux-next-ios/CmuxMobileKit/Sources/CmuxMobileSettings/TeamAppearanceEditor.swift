@@ -108,7 +108,7 @@ public struct TeamAppearanceEditor: View {
             // keyboard's Done key) dismisses it and Done comes back.
             .safeAreaInset(edge: .bottom) {
                 if !customFocused {
-                    PrimaryCapsule("Done") {
+                    PrimaryCapsule(String(localized: "Done", bundle: .module)) {
                         onSave(appearance)
                         dismiss()
                     }
