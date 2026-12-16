@@ -7,7 +7,6 @@ drop only holds the slot until then. (scripts/ci/ios_sim_run.py has the same gua
 """
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -35,13 +34,7 @@ class LeaseDrop(unittest.TestCase):
 
         def stream(cmd, tag, env=None, timeout=None):
             return 1, done_line(1, "artifacts/none")
-        runner_patch = (mock.patch.object(ios_verify, "run_bounded", run)
-                        if hasattr(ios_verify, "run_bounded")
-                        else mock.patch.object(ios_verify.subprocess, "run", run))
-        with tempfile.NamedTemporaryFile() as live, \
-                mock.patch.object(ios_verify, "IOS_LIVE", Path(live.name)), \
-                runner_patch, \
-                mock.patch.object(ios_verify, "stream", stream):
+        with mock.patch.object(ios_verify, "run_bounded", run), mock.patch.object(ios_verify, "stream", stream):
             return ios_verify.slot_step(dict(STEP), HEAD, 7)
 
     def test_a_hung_drop_keeps_the_verdict(self):

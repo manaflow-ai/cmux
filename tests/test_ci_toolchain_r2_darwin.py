@@ -82,26 +82,40 @@ class DarwinRestore(unittest.TestCase):
         cls.node_name = "node-v9.9.9-darwin-arm64.tar.gz"
         with tarfile.open(t / cls.node_name, "w:gz") as tf:
             tf.add(t / "n" / "node-v9.9.9-darwin-arm64", "node-v9.9.9-darwin-arm64")
+        # The upstream Go tarball has a go/ root. Test both Mac cache namespaces.
+        cls.go_names = {}
+        for arch in ("arm64", "amd64"):
+            go_dir = t / arch / "go" / "bin"
+            go_dir.mkdir(parents=True)
+            go = go_dir / "go"
+            go.write_text(f"#!/bin/sh\necho go version go7.6.5 darwin/{arch}\n")
+            go.chmod(0o755)
+            name = f"go7.6.5.darwin-{arch}.tar.gz"
+            cls.go_names[arch] = name
+            with tarfile.open(t / name, "w:gz") as tf:
+                tf.add(go_dir.parent, "go")
         # A Linux one beside them, for the seed check.
         cls.linux_name = "bun-v8.8.8-linux-x64.zip"
         shutil.copy(t / cls.bun_name, t / cls.linux_name)
-        cls.sums = {n: sha256(t / n) for n in (cls.bun_name, cls.node_name, cls.linux_name)}
+        cls.sums = {n: sha256(t / n) for n in (cls.bun_name, cls.node_name, cls.linux_name, *cls.go_names.values())}
         (t / "pins").write_text("# test pins\n" + "".join(f"{s}  {n}\n" for n, s in cls.sums.items()))
         cls.put(cls.bun_name, "macOS-ARM64")
         cls.put(cls.node_name, "macOS-ARM64")
         cls.put(cls.linux_name, "Linux-X64")
+        cls.put(cls.go_names["arm64"], "macOS-ARM64")
+        cls.put(cls.go_names["amd64"], "macOS-X64")
         # A Rust key on this host's Linux namespace so `seed all` finds Rust held and downloads nothing.
         (t / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "7.7.7"\nprofile = "minimal"\ncomponents = []\n')
         # A fake uname saying Darwin arm64.
         (t / "fakebin").mkdir()
         (t / "fakebin" / "uname").write_text(
-            '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) echo Darwin ;; esac\n'
+            '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo "${FAKE_MAC_ARCH:-arm64}" ;; *) echo Darwin ;; esac\n'
         )
         (t / "fakebin" / "uname").chmod(0o755)
         handler = lambda *a, **k: _Quiet(*a, directory=str(cls.bucket), **k)  # noqa: E731
         cls.server = socketserver.TCPServer(("127.0.0.1", 0), handler)
         cls.port = cls.server.server_address[1]
-        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 
     @classmethod
     def put(cls, name: str, namespace: str, content: Path | None = None):
@@ -151,6 +165,55 @@ class DarwinRestore(unittest.TestCase):
         tool = self.home / "tool" / "node" / "9.9.9"
         self.assertTrue((tool / "arm64.complete").exists(), out.stdout + out.stderr)
         self.assertTrue((tool / "arm64" / "bin" / "node").exists())
+
+    def test_go_restores_both_mac_arches_into_setup_go_cache(self):
+        for arch, tool_arch, machine, runner_arch in (
+            ("arm64", "arm64", "arm64", "ARM64"), ("amd64", "x64", "x86_64", "X64"),
+        ):
+            with self.subTest(arch=arch):
+                out = self.run_script("restore", "go", "7.6.5", TOOLCHAIN_R2_ALL="1",
+                                      FAKE_MAC_ARCH=machine, RUNNER_ARCH=runner_arch)
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                tool = self.home / "tool" / "go" / "7.6.5"
+                self.assertTrue((tool / f"{tool_arch}.complete").exists(), out.stdout + out.stderr)
+                self.assertEqual(subprocess.check_output([str(tool / tool_arch / "bin/go"), "version"], text=True).strip(),
+                                 f"go version go7.6.5 darwin/{arch}")
+                self.assertIn("sha256 matches the pin", out.stdout)
+
+    def test_go_warm_cache_and_partial_cache_are_left_alone(self):
+        def prepare(home):
+            tool = home / "tool" / "go" / "7.6.5"
+            (tool / "arm64").mkdir(parents=True)
+            (tool / "arm64" / "owner").write_text("keep")
+        for complete in (True, False):
+            def setup(home):
+                prepare(home)
+                if complete:
+                    (home / "tool" / "go" / "7.6.5" / "arm64.complete").touch()
+            with self.subTest(complete=complete):
+                out = self.run_script("restore", "go", "7.6.5", TOOLCHAIN_R2_ALL="1", prepare=setup,
+                                      TOOLCHAIN_R2_URL="http://127.0.0.1:1")
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                tool = self.home / "tool" / "go" / "7.6.5"
+                self.assertEqual((tool / "arm64" / "owner").read_text(), "keep")
+                self.assertEqual((tool / "arm64.complete").exists(), complete)
+                self.assertNotIn("fetched", out.stdout)
+
+    def test_go_rejects_bad_bytes_and_unpinned_versions(self):
+        bad = self.tmp / "bad-go"
+        bad.write_bytes(b"tampered")
+        name = self.go_names["arm64"]
+        self.put(name, "macOS-ARM64", bad)
+        try:
+            out = self.run_script("restore", "go", "7.6.5", TOOLCHAIN_R2_ALL="1")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn("does not match its pin", out.stdout)
+            self.assertFalse((self.home / "tool" / "go" / "7.6.5").exists())
+        finally:
+            self.put(name, "macOS-ARM64")
+        out = self.run_script("restore", "go", "7.6.6", TOOLCHAIN_R2_ALL="1")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("no pin", out.stdout)
 
     def test_node_restores_on_a_self_hosted_mac_without_opt_in(self):
         # Run 46245088990: setup-node on a self-hosted Mac hit the installation API rate limit.
@@ -219,7 +282,7 @@ class DarwinRestore(unittest.TestCase):
             RUNNER_ARCH="X64" if machine == "x86_64" else "ARM64", **creds,
         )
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        for name in (self.bun_name, self.node_name, self.linux_name):
+        for name in (self.bun_name, self.node_name, self.linux_name, *self.go_names.values()):
             self.assertIn(f"already holds toolchain-{name}-", out.stdout, out.stdout + out.stderr)
 
 

@@ -41,7 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_route import PACKAGE, closure, load_graph, matches, route  # noqa: E402,F401
-from select_package_tests import input_prefixes, package_dirs, under  # noqa: E402
+from select_package_tests import dependency_reader, input_prefixes, package_dirs, under  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 CMUXNEXT = PACKAGE.rstrip("/")
@@ -66,15 +66,17 @@ def cmuxnext_targets(root: Path, changed: list[str]) -> list[str] | None:
     return None if targets == every else targets
 
 
-def plan(root: Path, changed: list[str], skip: frozenset[str] = frozenset()) -> list[tuple[str, list[str] | None]]:
+def plan(root: Path, changed: list[str], skip: frozenset[str] = frozenset(),
+         *, dirs: dict[str, str] | None = None) -> list[tuple[str, list[str] | None]]:
     """[(package directory, test targets or None for all)] for the changed files, without the `skip` directories."""
     changed = [path for path in changed if path and not path.endswith(".md")]
-    dirs = package_dirs(root)
+    dirs = package_dirs(root) if dirs is None else dirs
+    dependencies = dependency_reader(root)
     result: list[tuple[str, list[str] | None]] = []
     for name in [Path(CMUXNEXT).name, *lane_packages(root)]:
         if name not in dirs or dirs[name] in skip or any(directory == dirs[name] for directory, _ in result):
             continue
-        prefixes = input_prefixes(root, name, dirs)
+        prefixes = input_prefixes(root, name, dirs, dependencies=dependencies)
         hits = [path for path in changed if any(under(path, prefix) for prefix in prefixes)]
         if not hits:
             continue
@@ -96,11 +98,12 @@ def main(argv: list[str]) -> int:
                         help="leave this package directory out of the plan (repeatable)")
     args = parser.parse_args(argv)
     skip = frozenset(path.strip("/") for path in args.skip_package)
-    unknown = sorted(skip - set(package_dirs(args.root).values()))
+    dirs = package_dirs(args.root)
+    unknown = sorted(skip - set(dirs.values()))
     if unknown:
         parser.error(f"--skip-package: not a local package directory: {', '.join(unknown)}")
     changed = args.changed_files.read_text(encoding="utf-8").splitlines()
-    for directory, targets in plan(args.root, changed, skip):
+    for directory, targets in plan(args.root, changed, skip, dirs=dirs):
         print(" ".join([directory, *(targets or [])]))
     return 0
 

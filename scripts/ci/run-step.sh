@@ -19,4 +19,9 @@ if [ "$#" -ne 1 ] || ! [[ "$1" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
 fi
 step="$1"
 cd "$(dirname "$0")/../.."
+# A laid tree can hold scripts/ci modules from two trees (one laid from ci-stable, one the lay kept from the
+# checkout); a name one calls that the other's copy lacks crashes the step mid-run. Refuse it first, naming the pair
+# (overlay_imports.py; 2026-12-14: focused_tests.tracked_inventory failed every feat-cmux-next "swift isolation
+# typecheck").
+python3 scripts/ci/overlay_imports.py check --root . --entry ci/run --quiet
 exec python3 ci/run step "$step"

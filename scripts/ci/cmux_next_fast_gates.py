@@ -1110,13 +1110,76 @@ def ts_route(paths: list[str] | None) -> list[str]:
 
 
 TS_LOCATION = re.compile(r"\(\d+,\d+\)|:\d+:\d+")
+TS_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+# Wall-clock / thread timing suffix in summary lines like `(14.8s, 4 threads)` or `(320ms)`.
+TS_TIMING = re.compile(r"\(\s*\d+(?:\.\d+)?\s*m?s\b[^)]*\)")
+# Summary and runner-wrapper lines that carry `\berror\b` (and varying elapsed times) but are not individual diagnostics:
+# cmux#82762 (2026-12-13): `Found 1 error and 0 warnings in 9877 files (14.8s, 4 threads)` vs base's `(13.2s, 4 threads)`
+# falsely failed a base-red PR with "1 error line(s) the base does not have" while hiding the actual `× typescript(TS2345)`
+# diagnostic inside the collapsed group.
+TS_SUMMARY_NOISE = re.compile(
+    r"^\s*(?:Found\s+\d+\s+errors?\b|error:\s*(?:Type errors found|script\s+\"[^\"]+\"\s+exited with code\s+\d+)\s*$)",
+    re.IGNORECASE,
+)
+# oxlint / tsgolint / vp check diagnostic headers (`× typescript(TS2345): ...`) lack the word "error".
+TS_OX_DIAG = re.compile(r"^\s*[×✖x]\s*[\w@/-]+\([^)]+\):")
+TS_MIETTE_LOC = re.compile(r"^\s*[╭┌][─-]+\[([^\]]+)\]")
+TS_CODE = re.compile(r"\bTS\d{4,5}\b")
+
+
+def ts_diagnostic_pairs(output: str) -> list[tuple[str, str]]:
+    """[(normalized_key, display_line), ...] for each diagnostic in a typecheck's OUTPUT.
+
+    Handles both classic `tsc`/`tsgo` (`file(line,col): error TS2322: ...`) and `vp check`/`oxlint-tsgolint`
+    (`× typescript(TS2345): ...` followed by `╭─[path:line:col]`). Drops summary/timing lines (`Found N error(s) ...
+    (14.8s, 4 threads)`) and wrapper exit lines (`error: Type errors found`) when real diagnostics are present, so a
+    base-red error with a different elapsed time never reads as new.
+    """
+    lines = [TS_ANSI.sub("", line) for line in output.splitlines()]
+    pairs: list[tuple[str, str]] = []
+    for idx, line in enumerate(lines):
+        if TS_OX_DIAG.match(line):
+            loc = ""
+            for look in range(idx + 1, min(idx + 6, len(lines))):
+                if TS_OX_DIAG.match(lines[look]) or TS_SUMMARY_NOISE.match(lines[look]):
+                    break
+                m = TS_MIETTE_LOC.match(lines[look])
+                if m:
+                    loc = m.group(1).strip()
+                    break
+            raw = f"{loc}: {line.strip()}" if loc else line.strip()
+            key = TS_TIMING.sub("", TS_LOCATION.sub("", raw)).strip()
+            pairs.append((key, raw))
+        elif not TS_SUMMARY_NOISE.match(line) and (re.search(r"\berror\b", line, re.IGNORECASE) or TS_CODE.search(line)):
+            raw = line.strip()
+            key = TS_TIMING.sub("", TS_LOCATION.sub("", raw)).strip()
+            pairs.append((key, raw))
+    if not pairs:
+        # Fallback for a tool crash with no individual TS diagnostic (keep wrapper errors, still drop `Found N error` timing).
+        for line in lines:
+            if re.search(r"\berror\b", line, re.IGNORECASE) and not re.match(r"^\s*Found\s+\d+\s+errors?\b", line, re.IGNORECASE):
+                raw = line.strip()
+                key = TS_TIMING.sub("", TS_LOCATION.sub("", raw)).strip()
+                pairs.append((key, raw))
+    return pairs
 
 
 def ts_errors(output: str) -> set[str]:
-    """The error lines of a typecheck's output with their line and column dropped, so an error the base already has
-    still matches after the change moved it."""
-    return {TS_LOCATION.sub("", line).strip() for line in output.splitlines()
-            if re.search(r"\berror\b", line, re.IGNORECASE)}
+    """The error lines of a typecheck's output with their line, column, and timing dropped, so an error the base
+    already has still matches after the change moved it."""
+    return {key for key, _ in ts_diagnostic_pairs(output)}
+
+
+def ts_new_diagnostics(merge_out: str, base_out: str | None) -> list[str]:
+    """Human-readable display lines (with file:line:col intact) for diagnostics in MERGE_OUT absent from BASE_OUT."""
+    base_keys = ts_errors(base_out) if base_out else set()
+    seen: set[str] = set()
+    out: list[str] = []
+    for key, raw in ts_diagnostic_pairs(merge_out):
+        if key not in base_keys and raw not in seen:
+            seen.add(raw)
+            out.append(raw)
+    return out
 
 
 def run_ts_command(cwd: Path, script: str, bound: float) -> tuple[int, str]:
@@ -1258,7 +1321,7 @@ def ts_check(args: argparse.Namespace) -> int:
                                capture_output=True, check=False)
         else:
             log(f"ts check: no base worktree at {args.base}: {made.stderr.strip()}")
-    rows, failed = [], []
+    rows, failed, summary_blocks = [], [], []
     for name in names:
         code, out, seconds = merged[name]
         base = based.get(name)
@@ -1270,16 +1333,25 @@ def ts_check(args: argparse.Namespace) -> int:
             print("::endgroup::", flush=True)
         if verdict == "fail":
             failed.append(name)
-            for line in sorted(ts_errors(out) - (ts_errors(base[1]) if base else set()))[:20]:
+            diff_lines = ts_new_diagnostics(out, base[1] if base and base[0] != 0 else None)
+            for line in diff_lines[:20]:
                 print(f"  {line}", flush=True)
-            print(f"::error title=TypeScript compile ({directory})::{why}. Reproduce: cd {directory} && "
+            if diff_lines:
+                summary_blocks.append(f"\n### TypeScript errors ({directory})\n```\n" + "\n".join(diff_lines[:15]) + "\n```\n")
+            first = f" ({diff_lines[0][:240]})" if diff_lines else ""
+            print(f"::error title=TypeScript compile ({directory})::{why}{first}. Reproduce: cd {directory} && "
                   f"{TS_WORKSPACES[name][2]}", flush=True)
         elif verdict == "base-red":
+            inherited = list(dict.fromkeys(raw for _, raw in ts_diagnostic_pairs(out)))
+            for line in inherited[:5]:
+                print(f"  base-red: {line}", flush=True)
             print(f"::warning title=TypeScript compile ({directory})::{why}", flush=True)
         rows.append(f"| {directory} | {verdict} | {seconds:.0f} s | {why} |")
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as stream:
             stream.write("| workspace | verdict | time | why |\n|---|---|---|---|\n" + "\n".join(rows) + "\n")
+            for block in summary_blocks:
+                stream.write(block)
     print("\n".join(rows), flush=True)
     return 1 if failed else 0
 

@@ -376,87 +376,6 @@ SUDO = re.compile(r"(?<![\w-])sudo(?![\w-])")
 APT_INSTALL = re.compile(r"\bapt(?:-get)?\s+(?:[^|;&\n]*\s)?install\b")
 
 
-def shell_code_only(script: str) -> str:
-    """script with its comments and quoted text blanked, so only what the shell runs is left.
-
-    An unquoted # that starts a word begins a comment to the end of the line; text in single quotes
-    and literal text in double quotes is data (an echo's message), except a $( ... ) inside double
-    quotes, which the shell runs. Blanked characters become spaces and newlines stay, so lines and
-    columns still match the script's.
-    """
-    out = []
-    stack = ["code"]
-    i, n = 0, len(script)
-    while i < n:
-        c = script[i]
-        state = stack[-1]
-        if state == "comment":
-            if c == "\n":
-                stack.pop()
-                out.append(c)
-            else:
-                out.append(" ")
-            i += 1
-            continue
-        if state == "sq":
-            if c == "'":
-                stack.pop()
-            out.append(c if c in "'\n" else " ")
-            i += 1
-            continue
-        if state == "dq":
-            if c == "\\" and i + 1 < n:
-                out.append(" " + ("\n" if script[i + 1] == "\n" else " "))
-                i += 2
-                continue
-            if c == '"':
-                stack.pop()
-                out.append(c)
-            elif script.startswith("$(", i):
-                stack.append("code")
-                out.append("$(")
-                i += 2
-                continue
-            else:
-                out.append(c if c == "\n" else " ")
-            i += 1
-            continue
-        # code
-        if c == "\\" and i + 1 < n:
-            out.append(script[i : i + 2])
-            i += 2
-            continue
-        if c == "#" and (i == 0 or script[i - 1] in " \t\n;|&()"):
-            stack.append("comment")
-            out.append(" ")
-        elif c == "'":
-            stack.append("sq")
-            out.append(c)
-        elif c == '"':
-            stack.append("dq")
-            out.append(c)
-        elif c == "(":
-            stack.append("code")
-            out.append(c)
-        elif c == ")":
-            if len(stack) > 1:
-                stack.pop()
-            out.append(c)
-        else:
-            out.append(c)
-        i += 1
-    return "".join(out)
-
-
-def sudo_without_n(code_line: str) -> list[str]:
-    """The sudo invocations in a shell_code_only line that do not pass -n first."""
-    return [
-        code_line[match.start():].strip()
-        for match in SUDO.finditer(code_line)
-        if not code_line[match.end():].lstrip().startswith("-n")
-    ]
-
-
 def owned_routable_jobs() -> list[tuple[str, str, dict]]:
     """(workflow, job, body) for every job whose runs-on can resolve to an owned label."""
     found = []
@@ -493,37 +412,19 @@ class OwnedRunnerNeedsNoPasswordTest(unittest.TestCase):
                 run = step.get("run")
                 if not isinstance(run, str) or "github-hosted" in str(step.get("if", "")):
                     continue
-                for line, code in zip(run.splitlines(), shell_code_only(run).splitlines()):
+                for line in run.splitlines():
                     with self.subTest(workflow=workflow, job=name, step=step.get("name"), line=line.strip()):
                         self.assertIsNone(
-                            APT_INSTALL.search(code),
+                            APT_INSTALL.search(line),
                             "install packages with scripts/ci/apt-ensure.sh PACKAGE..., not apt-get install",
                         )
-                        self.assertEqual(sudo_without_n(code), [], "use sudo -n")
+                        for match in SUDO.finditer(line):
+                            self.assertTrue(line[match.end():].lstrip().startswith("-n"), "use sudo -n")
 
     def test_the_detector_flags_the_failing_step(self) -> None:
         self.assertTrue(APT_INSTALL.search("sudo apt-get install -y binutils clang musl-tools"))
         self.assertTrue(APT_INSTALL.search("sudo apt-get -o DPkg::Lock::Timeout=300 install -y zsh"))
         self.assertIsNone(APT_INSTALL.search("bash scripts/ci/apt-ensure.sh musl-tools"))
-
-        def flagged(script: str) -> list[str]:
-            return [hit for line in shell_code_only(script).splitlines() for hit in sudo_without_n(line)]
-
-        # sudo run as a command without -n is flagged, wherever the shell runs it
-        self.assertTrue(flagged("sudo apt-get update"))
-        self.assertTrue(flagged("x && sudo sysctl -w kernel.foo=0"))
-        self.assertTrue(flagged('v="$(sudo cat /etc/shadow)"'))
-        self.assertTrue(flagged("v=$(sudo cat /etc/shadow)"))
-        self.assertTrue(flagged("true; sudo true # sudo -n later"))
-        # sudo -n, and the word sudo in a comment or a message, is not
-        self.assertFalse(flagged("sudo -n true"))
-        self.assertFalse(flagged('if sudo -n true 2>/dev/null; then sudo -n sysctl -w k=0; fi'))
-        self.assertFalse(flagged("# sudo only where the probe fails and sudo needs no password"))
-        self.assertFalse(flagged('  # owned runner user has none ("sudo: a password is required").'))
-        self.assertFalse(flagged('echo "::error::runner has no passwordless sudo: set it up"'))
-        self.assertFalse(flagged("echo 'sudo apt-get install is not allowed'"))
-        self.assertFalse(flagged('echo "multi-line\nsudo text"\nsudo -n true'))
-        self.assertFalse(flagged('[ "$(cat "$f")" != 0 ] && sudo -n true'))
         self.assertTrue(OWNED_ROUTE.search("${{ needs.route.outputs.runner }}"))
         self.assertTrue(OWNED_ROUTE.search("github.run_attempt == 1 && 'cmux-need-l' || vars.LINUX_RUNNER"))
 

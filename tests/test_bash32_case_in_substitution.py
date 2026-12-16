@@ -36,7 +36,7 @@ def check(scripts: dict[str, str]) -> subprocess.CompletedProcess[str]:
     subprocess.run(["git", "init", "-q", tmp], check=True)
     subprocess.run(["git", "-C", tmp, "add", "."], check=True)
     return subprocess.run(["bash", str(CHECK), "--every", "--no-parse"], cwd=tmp, capture_output=True, text=True,
-                          env={"CMUX_PARSE_ROOT": tmp, "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"})
+                          env={"CMUX_PARSE_ROOT": tmp, "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"}, stdin=subprocess.DEVNULL, timeout=300)
 
 
 class CaseInSubstitution(unittest.TestCase):
@@ -55,15 +55,15 @@ class CaseInSubstitution(unittest.TestCase):
         self.assertNotIn("a case pattern without its (", done.stderr)
 
     @unittest.skipUnless(Path("/bin/bash").exists() and "3.2" in subprocess.run(
-        ["/bin/bash", "-c", "echo $BASH_VERSION"], capture_output=True, text=True).stdout, "needs macOS /bin/bash 3.2")
+        ["/bin/bash", "-c", "echo $BASH_VERSION"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300).stdout, "needs macOS /bin/bash 3.2")
     def test_bash32_really_fails_the_bad_line_and_runs_the_good_one(self):
         with tempfile.TemporaryDirectory() as tmp:
             for name, body in (("bad.sh", BAD), ("good.sh", GOOD)):
                 (Path(tmp) / name).write_text(body)
-            self.assertEqual(subprocess.run(["/bin/bash", "-n", f"{tmp}/bad.sh"]).returncode, 0)
-            bad = subprocess.run(["/bin/bash", f"{tmp}/bad.sh"], capture_output=True, text=True)
+            self.assertEqual(subprocess.run(["/bin/bash", "-n", f"{tmp}/bad.sh"], stdin=subprocess.DEVNULL, timeout=300).returncode, 0)
+            bad = subprocess.run(["/bin/bash", f"{tmp}/bad.sh"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
             self.assertIn("syntax error", bad.stderr)
-            good = subprocess.run(["/bin/bash", f"{tmp}/good.sh"], capture_output=True, text=True)
+            good = subprocess.run(["/bin/bash", f"{tmp}/good.sh"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
             self.assertEqual(good.stderr, "")
             self.assertEqual(good.stdout.split()[0], "5")
 

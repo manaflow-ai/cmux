@@ -59,6 +59,16 @@ class ReadRetry(unittest.TestCase):
         self.assertEqual(len(seen), 2)
 
 
+class TrustedBots(unittest.TestCase):
+    def test_every_pool_app_a_fleet_comment_posts_as_is_trusted(self):
+        # cmux#81518 2026-12-15: a passing look record posted by yap-goblin-9000[bot] never counted, so the gate
+        # kept its "no look result within 6 h" failure after the look had passed.
+        bots = pr.DEFAULT_BOTS.split(",")
+        for login in ("quota-goblin-9000[bot]", "yap-goblin-9000[bot]", "cmux-bot[bot]"):
+            self.assertTrue(pr.trusted({"user": {"login": login, "type": "Bot"}}, bots), login)
+        self.assertFalse(pr.trusted({"user": {"login": "other-app[bot]", "type": "Bot"}}, bots))
+
+
 class Record(unittest.TestCase):
     def test_round_trip(self):
         body = pr.render(RECORD, "summary")
@@ -305,7 +315,7 @@ class FromStep(unittest.TestCase):
         return mock.Mock(returncode=0, stdout=json.dumps(j))
 
     def read(self, proc):
-        with mock.patch.object(ios_verify.subprocess, "run", return_value=proc):
+        with mock.patch.object(ios_verify, "run_bounded", return_value=proc):
             return ios_verify.finished_step(self.STEP, self.HEAD, ["694304f17866e34a2c99d717"])
 
     def test_a_finished_green_step_is_a_pass_from_the_host_that_ran_it(self):
@@ -383,11 +393,11 @@ class Plan(unittest.TestCase):
     def test_leased_hosts_reads_the_active_leases(self):
         done = mock.Mock(returncode=0, stdout=json.dumps(
             {"leases": [{"hosts": ["w1.tail", "w2"]}, {"hosts": None}], "view": "active"}))
-        with mock.patch.object(ios_verify.subprocess, "run", return_value=done):
+        with mock.patch.object(ios_verify, "run_bounded", return_value=done):
             self.assertEqual(ios_verify.leased_hosts(), {"w1", "w2"})
-        with mock.patch.object(ios_verify.subprocess, "run", side_effect=OSError("no cmux-ci")):
+        with mock.patch.object(ios_verify, "run_bounded", side_effect=OSError("no cmux-ci")):
             self.assertEqual(ios_verify.leased_hosts(), set())
-        with mock.patch.object(ios_verify.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="")):
+        with mock.patch.object(ios_verify, "run_bounded", return_value=mock.Mock(returncode=1, stdout="")):
             self.assertEqual(ios_verify.leased_hosts(), set())
 
     def selection(self, **kw):

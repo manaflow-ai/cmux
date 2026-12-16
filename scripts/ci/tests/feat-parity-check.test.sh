@@ -11,7 +11,6 @@ TMP=$(mktemp -d); git_fixture_trap_exit 'rm -rf "$TMP"'
 fail() { echo "FAIL: $*"; exit 1; }
 python3 -c 'import tomllib' 2>/dev/null || { echo "SKIP: python3 has no tomllib"; exit 0; }
 mkdir -p "$TMP/bin"
-ln -s "$(command -v python3)" "$TMP/bin/python3"
 cat >"$TMP/bin/cargo" <<STUB
 #!/bin/bash
 # rust-workspaces.py's probes, unrecorded: no nextest here (so the tests are plain cargo test), metadata says nothing.
@@ -37,6 +36,9 @@ cat >"$TMP/bin/bun" <<STUB
 echo "bun \$(basename "\$PWD") \$*" >> "$TMP/calls"
 STUB
 chmod +x "$TMP/bin/"*
+# Linked after the chmod: chmod follows a symlink, so `chmod +x $TMP/bin/*` reached the runner's own python3 and
+# failed "Operation not permitted" wherever that file is not the runner user's (cmux#75908 put the link first).
+ln -s "$(command -v python3)" "$TMP/bin/python3"
 # A checkout with every input the modes read.
 W="$TMP/work"
 mkdir -p "$W/.github/workflows" "$W/Packages/Shared/Port/Tests" "$W/Packages/Shared/NoTests" "$W/.github/scripts" "$W/crates/ws" "$W/crates/pinned" "$W/crates/off" "$W/cmux-tui" "$W/scripts/cmux-next" "$W/web/scripts"
@@ -338,6 +340,7 @@ open("$TMP/calls", "a").write(
     "clippy-changed incremental=" + os.environ.get("CARGO_INCREMENTAL", "unset")
     + " jobs=" + jobs
     + " wrapper=" + os.environ.get("RUSTC_WRAPPER", "unset")
+    + " stamps=" + os.environ.get("ACPMUX_BUILD_OVERRIDE", "unset") + "/" + os.environ.get("CMUX_TUI_BUILD_COMMIT", "unset") + "/" + os.environ.get("CMUX_TUI_BUILD_TIME", "unset")
     + f" seed={seed_present} scope={scope_present} "
     + " ".join(a for a in sys.argv[1:] if a.startswith("--")) + "\\n"
 )
@@ -360,7 +363,18 @@ for f in cargo-mem-env.sh cargo-mem-jobs.sh cargo-giant-lock.sh; do cp "$ROOT/sc
 printf 'import sys\nsys.exit(0)\n' >"$C/.github/scripts/test_cmux_tui_clippy_changed.py"
 : >"$C/.github/scripts/cmux-tui-fmt-changed.py"
 printf 'import sys\nsys.exit(1)\n' >"$C/scripts/ci/cargo_test_verdict.py"
-printf '#!/bin/bash\necho "clippy-base-seed $*" >> "%s/calls"\n[[ "$1" != restore ]] || { mkdir -p "$2"; echo inputs > "$2/.cmux-clippy-workspace-seed"; }\n' "$TMP" >"$C/scripts/ci/clippy-base-seed.sh"
+cat >"$C/scripts/ci/clippy-base-seed.sh" <<SEEDSTUB
+#!/bin/bash
+echo "clippy-base-seed \$* cargo_home=\${CARGO_HOME:-unset}" >> "$TMP/calls"
+if [[ "\$1" == cargo-home-prepare ]]; then
+  want="\$PWD/.build/clippy-seed-cargo-home"
+  mkdir -p "\$want"
+  echo "\$want"
+  exit 0
+fi
+[[ "\$1" != restore ]] || { mkdir -p "\$2"; echo inputs > "\$2/.cmux-clippy-workspace-seed"; }
+SEEDSTUB
+chmod +x "$C/scripts/ci/clippy-base-seed.sh"
 : >"$C/ghostty-next/build.zig"
 echo 1.24.0 >"$C/cmux-tui/crates/cmux-tailnet/go-version"
 git_fixture_init "$C" && git -C "$C" add -A && git -C "$C" -c user.email=t@t -c user.name=t commit -qm base
@@ -388,6 +402,9 @@ grep -q '^Rust panic ratchet on changed cmux-tui packages *skip (clippy red)' < 
 out=$(crun) || fail "clippy-changed with a green clippy step: $out"
 grep -q -- '--panic-ratchet' "$TMP/calls" || fail "the ratchet did not run after a green clippy step: $(calls)"
 grep -q '^Rust panic ratchet on changed cmux-tui packages *pass' < <(printf '%s\n' "$out") || fail "no ratchet row: $out"
+# The seed CARGO_HOME is prepared before restore, and restore sees that prepared CARGO_HOME (never default ~/.cargo).
+[[ "$(grep -n -m1 -e '^clippy-base-seed cargo-home-prepare' -e '^clippy-base-seed restore' "$TMP/calls" | cut -d: -f2)" == "clippy-base-seed cargo-home-prepare "* ]] || fail "cargo-home-prepare must run before restore in clippy-changed: $(calls)"
+grep -q "^clippy-base-seed restore .* cargo_home=.*/\.build/clippy-seed-cargo-home$" "$TMP/calls" || fail "clippy-base-seed restore did not see prepared CARGO_HOME: $(calls)"
 # A cold target is seeded from the base's build before clippy runs.
 [[ "$(grep -n -m1 -e '^clippy-base-seed restore' -e '^clippy-changed' "$TMP/calls" | cut -d: -f2 | cut -c1-17)" == 'clippy-base-seed ' ]] || fail "clippy-base-seed must run before clippy: $(calls)"
 # Not incremental: sccache cannot cache an incremental unit, so each workspace crate would be checked from nothing.
@@ -405,18 +422,18 @@ echo "MemTotal:       $((256 * 1048576)) kB" >"$TMP/meminfo"
 out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k \
   CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo" \
   CLIPPY_KILL=parallel /bin/bash "$SCRIPT" clippy-changed "$cbase") 2>&1) || fail "clippy-changed SIGKILL retry failed: $out"
-grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset seed=1 scope=1 --repo --base$' "$TMP/calls" || fail "first clippy-changed pass did not cap jobs at 2 (10 GiB/job) or keep seed: $(calls)"
-grep -q '^clippy-changed incremental=0 jobs=1 wrapper=unset seed=1 scope=1 --repo --base$' "$TMP/calls" || fail "killed clippy-changed pass did not retry at -j1 with seed: $(calls)"
+grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset stamps=clippy-seed/clippy-seed/0 seed=1 scope=1 --repo --base$' "$TMP/calls" || fail "first clippy-changed pass did not cap jobs at 2 (10 GiB/job) or keep seed: $(calls)"
+grep -q '^clippy-changed incremental=0 jobs=1 wrapper=unset stamps=clippy-seed/clippy-seed/0 seed=1 scope=1 --repo --base$' "$TMP/calls" || fail "killed clippy-changed pass did not retry at -j1 with seed: $(calls)"
 grep -q 'running the rest at -j1' < <(printf '%s\n' "$out") || fail "the rerun notice is missing: $out"
-grep -q '^clippy-changed incremental=0 jobs=1 wrapper=unset seed=0 scope=1 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "panic ratchet did not stay at -j1 after kill recovery with seed marker cleaned: $(calls)"
+grep -q '^clippy-changed incremental=0 jobs=1 wrapper=unset stamps=clippy-seed/clippy-seed/0 seed=0 scope=1 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "panic ratchet did not stay at -j1 after kill recovery with seed marker cleaned: $(calls)"
 [[ ! -e "$C/.build/cmux-tui-clippy-target/.cmux-clippy-workspace-scope" ]] || fail "panic ratchet left .cmux-clippy-workspace-scope behind"
 # A panic ratchet killed at -j2 retries at -j1 while keeping .cmux-clippy-workspace-scope, then removes it.
 : >"$TMP/calls"
 out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k \
   CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo" \
   RATCHET_KILLED_FIRST=1 /bin/bash "$SCRIPT" clippy-changed "$cbase") 2>&1) || fail "panic ratchet SIGKILL retry failed: $out"
-grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset seed=0 scope=1 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "panic ratchet first pass did not run at -j2 with scope: $(calls)"
-grep -q '^clippy-changed incremental=0 jobs=1 wrapper=unset seed=0 scope=1 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "killed panic ratchet did not retry at -j1 with scope preserved: $(calls)"
+grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset stamps=clippy-seed/clippy-seed/0 seed=0 scope=1 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "panic ratchet first pass did not run at -j2 with scope: $(calls)"
+grep -q '^clippy-changed incremental=0 jobs=1 wrapper=unset stamps=clippy-seed/clippy-seed/0 seed=0 scope=1 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "killed panic ratchet did not retry at -j1 with scope preserved: $(calls)"
 [[ ! -e "$C/.build/cmux-tui-clippy-target/.cmux-clippy-workspace-scope" ]] || fail "panic ratchet retry left .cmux-clippy-workspace-scope behind"
 # Killed at -j1 too: no verdict (exit 3, a fault the controller retries), never the change's red (exit 1).
 : >"$TMP/calls"
@@ -438,7 +455,9 @@ status=0; out=$(crun CARGO_BUILD_JOBS=4 CLIPPY_FAKE_KILL_TEXT=1) || status=$?
 out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k \
   CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo" \
   /bin/bash "$SCRIPT" compile-rust "$cbase") 2>&1) || fail "compile-rust capped pass failed: $out"
-grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset seed=1 scope=1 --repo --base --lints-on-changed-lines$' "$TMP/calls" || fail "compile-rust did not cap jobs at 2 (10 GiB/job): $(calls)"
+grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset stamps=clippy-seed/clippy-seed/0 seed=1 scope=1 --repo --base --lints-on-changed-lines$' "$TMP/calls" || fail "compile-rust did not cap jobs at 2 (10 GiB/job): $(calls)"
+grep -q "^clippy-base-seed cargo-home-prepare " "$TMP/calls" || fail "compile-rust did not prepare seed CARGO_HOME: $(calls)"
+grep -q "^clippy-base-seed restore .* cargo_home=.*/\.build/clippy-seed-cargo-home$" "$TMP/calls" || fail "compile-rust restore did not see prepared CARGO_HOME: $(calls)"
 rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"
 ARGS=(deploy)
 run CMUX_CI_STEP_KEY=k >/dev/null && fail "accepted an unknown mode"

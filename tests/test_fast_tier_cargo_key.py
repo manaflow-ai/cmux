@@ -52,6 +52,13 @@ class CargoKeyTest(unittest.TestCase):
         self._tool("cargo", "printf 'cargo 1.94.0 (fixture)\\n'")
         self._tool("zig", "printf '0.17.0\\n'")
         self._tool("clang", "printf 'clang version 18.1.0\\n'")
+        self._tool(
+            "uname",
+            "if [ \"$1\" = \"-srm\" ]; then printf 'Linux %s x86_64\\n' \"${FAKE_KERNEL_RELEASE:-6.8.0-151-generic}\"; "
+            "else printf 'Linux x86_64\\n'; fi",
+        )
+        if not shutil.which("sha256sum"):
+            self._tool("sha256sum", 'exec shasum -a 256 "$@"')
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -61,11 +68,12 @@ class CargoKeyTest(unittest.TestCase):
         path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
         path.chmod(0o755)
 
-    def key(self, **extra: str) -> str:
+    def outputs(self, **extra: str) -> dict[str, str]:
         output = self.repo / "output.txt"
         env = {
             **os.environ,
             "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "HOME": "/home/runner",
             "GITHUB_WORKSPACE": str(self.repo),
             "GITHUB_OUTPUT": str(output),
             "GITHUB_SHA": "fixture-sha",
@@ -73,13 +81,34 @@ class CargoKeyTest(unittest.TestCase):
             "RUNNER_ARCH": "X64",
             "ImageOS": "ubuntu24",
             "ImageVersion": "fixture",
+            "CARGO_HOME": "/home/runner/.cargo",
             **extra,
         }
-        subprocess.run(["bash", str(SCRIPT.relative_to(ROOT))], cwd=self.repo, env=env, check=True)
-        return [line.split("=", 1)[1] for line in output.read_text().splitlines() if line.startswith("target-key=")][-1]
+        subprocess.run(["bash", str(SCRIPT.relative_to(ROOT))], cwd=self.repo, env=env, check=True, stdin=subprocess.DEVNULL)
+        return dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
+
+    def key(self, **extra: str) -> str:
+        return self.outputs(**extra)["target-key"]
 
     def test_build_flag_changes_key(self) -> None:
-        self.assertNotEqual(self.key(CARGO_BUILD_JOBS="2"), self.key(CARGO_BUILD_JOBS="3"))
+        self.assertNotEqual(self.key(RUSTFLAGS="-C debuginfo=0"), self.key(RUSTFLAGS="-C debuginfo=2"))
+
+    def test_cargo_build_jobs_does_not_split_key(self) -> None:
+        self.assertEqual(self.key(CARGO_BUILD_JOBS="2"), self.key(CARGO_BUILD_JOBS="9"))
+
+    def test_kernel_release_does_not_split_key(self) -> None:
+        self.assertEqual(
+            self.key(FAKE_KERNEL_RELEASE="6.8.0-151-generic"),
+            self.key(FAKE_KERNEL_RELEASE="6.11.0-1015-gcp"),
+        )
+
+    def test_cargo_home_isolates_workspace_prefix(self) -> None:
+        default = self.outputs(CARGO_HOME="/home/runner/.cargo")
+        slot = self.outputs(CARGO_HOME="/home/runner/work/.cargo-home")
+        self.assertNotEqual(default["target-prefix"], slot["target-prefix"])
+        self.assertNotEqual(default["target-key"], slot["target-key"])
+        self.assertNotEqual(default["ws-base"], slot["ws-base"])
+        self.assertNotEqual(default["ws-prefix"], slot["ws-prefix"])
 
     def test_cache_recipe_changes_key(self) -> None:
         first = self.key()

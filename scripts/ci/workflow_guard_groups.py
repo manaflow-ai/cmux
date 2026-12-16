@@ -422,6 +422,58 @@ def route_direct_paths(text: str) -> dict[str, frozenset[str]]:
     return {route: frozenset(paths) for route, paths in routes.items()}
 
 
+# Product trees no guard step runs directly. A change inside one is observed only by the group a step of which
+# names the tree in its own text or in a test or script it runs (a scanner reads the tree, as preflight and release-ios
+# read ios/), and by `ci`, the source scanners' group, always. Before this a product path no step named had no owner,
+# so groups_for_path answered None and classify_test_groups (the route for pull requests into main) ran every group: on 2026-12-14/15, 64 of 137 pull request heads into main
+# ran all 13 groups, and the groups had no red of their own in 3 days.
+PRODUCT_TREES = (
+    "Sources/", "CLI/", "Resources/", "Packages/", "cmuxTests/", "cmuxCLITests/", "cmuxCLITestSupport/",
+    "cmuxUITests/", "cmux.xcodeproj/", "cmux.xcworkspace/", "vendor/bonsplit/", "ios/", "web/", "webviews/",
+    "cmux-tui/",
+)
+ALWAYS_SCANS = "ci"
+
+
+def _names_tree(text: str, tree: str) -> bool:
+    """Whether text names tree as a path (`Sources/x`, `ROOT / "Sources"`, `"ios"`), not inside a longer name."""
+    name = re.escape(tree.rstrip("/"))
+    return re.search(rf"(?<![A-Za-z0-9_.-]){name}(?![A-Za-z0-9_.-])", text) is not None
+
+
+@lru_cache(maxsize=1)
+def _tree_readers() -> dict[str, frozenset[str]] | None:
+    """{product tree: the groups whose steps may read it}, or None when ci-guards.yml cannot be read.
+
+    A step that runs a file this cannot read counts as reading every tree: an unknown reader runs, never skips."""
+    root = GUARD_WORKFLOW.parents[2]
+    try:
+        steps = guard_steps(GUARD_WORKFLOW.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, GuardWorkflowError):
+        return None
+    readers: dict[str, set[str]] = {tree: set() for tree in PRODUCT_TREES}
+    for step in steps:
+        match = GROUP_CONDITION.fullmatch(step.get("if", ""))
+        if match is None:
+            continue
+        try:
+            paths = run_paths(step.get("run", ""))
+        except GuardWorkflowError:
+            return None
+        texts = [step.get("name", ""), step.get("run", "")]
+        unreadable = False
+        for path in paths:
+            try:
+                texts.append((root / path).read_text(encoding="utf-8", errors="replace"))
+            except (OSError, UnicodeError):
+                unreadable = True
+        text = "\n".join(texts)
+        for tree in PRODUCT_TREES:
+            if unreadable or _names_tree(text, tree):
+                readers[tree].add(match.group(1))
+    return {tree: frozenset(groups) for tree, groups in readers.items()}
+
+
 @lru_cache(maxsize=1)
 def _workflow_path_owners() -> dict[str, frozenset[str]] | None:
     try:
@@ -530,4 +582,16 @@ def groups_for_path(path: str) -> tuple[str, ...] | None:
 
     if not owners:
         return None
+    return tuple(group for group in GROUPS if group in owners)
+
+
+def product_tree_groups(path: str) -> tuple[str, ...] | None:
+    """The groups a pull request into main runs for a path groups_for_path has no owner for, when it is product source.
+
+    `ci` and the groups that scan the path's tree. None outside PRODUCT_TREES or when ci-guards.yml cannot be read."""
+    tree = next((tree for tree in PRODUCT_TREES if path.startswith(tree)), None)
+    readers = _tree_readers() if tree else None
+    if readers is None:
+        return None
+    owners = {ALWAYS_SCANS, *readers[tree]}
     return tuple(group for group in GROUPS if group in owners)

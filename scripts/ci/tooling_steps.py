@@ -57,6 +57,7 @@ from workflow_paths_cover_inputs import (  # noqa: E402
     INTERPRETERS, Repo, Walker, declared_runs, glob_regex, is_test, literal_env, load_yaml, mapping, python_facts,
     rooted_run, run_targets, shell_words,
 )
+from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 
 # Declared inputs for steps whose run text the walker cannot read whole (a shell `runs $t` loop, a run text that names
 # no test file): scripts/ci/tooling-step-inputs.json. A change to it runs every step, as a change to this router does.
@@ -564,7 +565,7 @@ def trace_step(repo: Repo, run: str, env: dict[str, str], timeout: int = 900) ->
         full_env = {**os.environ, "GITHUB_WORKSPACE": str(repo.root), "GITHUB_EVENT_NAME": "pull_request", **env}
         full_env.pop("BASH_ENV", None)
         try:
-            done = subprocess.run(cmd, cwd=repo.root, env=full_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            done = run_bounded(cmd, cwd=repo.root, env=full_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   timeout=timeout, check=False)
             code = done.returncode
         except subprocess.TimeoutExpired:
@@ -907,7 +908,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--workflow", required=True)
     run.add_argument("--job", required=True)
     run.add_argument("--selection", type=Path, help="the route step's output file; missing: every step runs")
-    run.add_argument("--jobs", type=int, default=min(os.cpu_count() or 2, 16))
+    run.add_argument("--jobs", type=int, default=min(usable_cpus(), 16))
     run.add_argument("--github-output", type=Path)
     run.add_argument("--summary", type=Path)
     args = parser.parse_args(argv)

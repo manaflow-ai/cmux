@@ -26,6 +26,23 @@ def table() -> ci_steps.Table:
     return ci_steps.parse(tomllib.loads(f'[jobs]\nlinux = "l"\nadvisory = "a"\n{steps}'))
 
 
+class StepGlobCacheTest(unittest.TestCase):
+    def test_compilation_is_reused_without_changing_matching(self) -> None:
+        pattern = ci_steps.glob_pattern
+        pattern.cache_clear()
+        self.addCleanup(pattern.cache_clear)
+        globs = ["pkg/**", "**/*.rs", "pkg/*.md", "pkg/?", "pkg/**/a.py", "literal.[x]"]
+        paths = ["pkg/NOTE.md", "pkg/keep.md", "pkg/deep/a.py", "pkg/a.py", "a.rs", "pkg/x", "literal.[x]"]
+        expected = [[bool(pattern.__wrapped__(g).match(p)) for p in paths] for g in globs]
+        for _ in range(5):
+            self.assertEqual([[bool(pattern(g).match(p)) for p in paths] for g in globs], expected)
+        info = pattern.cache_info()
+        self.assertEqual(info.misses, len(globs))
+        self.assertEqual(info.hits, 5 * len(globs) * len(paths) - len(globs))
+        self.assertEqual(info.maxsize, 4096)
+        self.assertIs(pattern("pkg/**"), pattern("pkg/**"))
+
+
 class StepKeyIgnoreTest(unittest.TestCase):
     def test_a_path_the_step_ignores_leaves_its_key_alone(self) -> None:
         t = table()

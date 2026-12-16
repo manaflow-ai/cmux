@@ -88,6 +88,7 @@ sys.path.insert(0, str(HERE))
 import gh_http  # noqa: E402
 import gate_read  # noqa: E402
 import proof_record  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 STATUS_CONTEXT = "cmux/ui-proof"
 GATE_JOB = "ui proof status"
@@ -96,11 +97,16 @@ MIN_GALLERY = 3
 # What a desktop user sees. iOS (cmux-next-ios, Packages/iOS) is cmux/ios-fast's.
 WEB_VISUAL = ("webviews/src/", "webviews/index.html", "webviews/*-page.html")
 APP_VISUAL = ("Packages/macOS/", "Packages/Shared/", "Native/", "Resources/", "Assets.xcassets/", "AppIcon.icon/",
-              "App/")
+              "App/",
+              # Rust that decides what a person sees in a browser tab: which tab an agent drives, the tab group it
+              # opens (name, colour). cmux#81424 and #81426 changed these and passed as "touches nothing a user sees".
+              "cmux-tui/crates/cmux-browser-host/*", "cmux-tui/crates/cmux-tui/src/cli/frontend_browser*",
+              "cmux-tui/crates/cmux-tui/src/cli/wire*", "cmux-tui/crates/cmux-tui/src/cli/mcp/transport.rs",
+              "cmux-tui/crates/cmux-tui-platform/src/browser_host_socket.rs")
 # Under a visual root, still nothing a user sees: tests, fixtures, benches, docs, copy (Leo's tier 0 keeps copy fast).
-NOT_VISUAL = ("*/Tests/*", "*Tests.swift", "*/test/*", "*/tests/*", "*/__tests__/*", "*.test.*", "*.spec.*",
+NOT_VISUAL = ("*_tests.rs", "*/tests.rs", "*/Tests/*", "*Tests.swift", "*/test/*", "*/tests/*", "*/__tests__/*", "*.test.*", "*.spec.*",
               "*/bench/*", "*.bench.*", "*/fixtures/*", "*.md", "*.xcstrings", "*.strings", "*/dev-server/*",
-              "Resources/Info.plist", "*.entitlements", "Packages/macOS/CmuxNext/app-ffi-pin.json")
+              "Resources/Info.plist", "*.entitlements", "Packages/macOS/CmuxNext/app-ffi-pin.json", "Native/**/*.rs")
 # app-ffi-pin.json is the release bot's FFI pin roll (app-ffi-release.yml): its Rust already merged in the PRs that
 # changed it (Rust is not visual here; hot-verify looks at it on that PR), and no look can run on the roll itself
 # (hot-verify needs a build for an xcframework), so the bot's pin PR stayed pending: cmux#60965 from 14:56Z 11-27,
@@ -138,6 +144,10 @@ PREVIEW = "preview: cmux app try {pr} | cmux customize use pr:{pr} | try-pr.sh {
 LOOK_FAILED = "UI look could not run"
 NO_LOOK = "Visual change, no look at this head"
 LOOK_WAIT = "Visual change, "
+# The failures a newer trusted record can answer: a look that could not run, and a record's own failure (verdict()).
+# The stale sweep reruns the gate over a record posted after any of them, so the newest record at the head decides.
+RECORD_FAILED = ("UI proof at this head failed", "UI proof failed: ")
+ANSWERABLE_FAILURES = (LOOK_FAILED, *RECORD_FAILED)
 # A look that could not run for the fleet's own reasons, not the change's: the display Mac's Screen Recording refused
 # (screencapture: "could not create image from window"), or the controller down (503, timeout, restarting). Its
 # record says the look did not run (run result "error") and the gate stays a LOOK_WAIT pending, never failure: the
@@ -240,6 +250,8 @@ def swift_draws(texts, path: str = "", modules: "SwiftModules | None" = None) ->
     when SwiftModules.file_draws says so: it imports a framework that draws, or names something in our modules (its
     own included) that can draw. Without MODULES, or for a file outside every target, any such import draws."""
     own = modules.module_of(path) if modules is not None and path else None
+    if len(texts) == 2 and same_code(*texts):
+        return False
     for text in texts:
         mods = {m.group("mod") for m in SWIFT_IMPORT.finditer(re.sub(r"/\*.*?\*/", "", text, flags=re.S))}
         if mods and mods <= NON_UI_IMPORTS:
@@ -325,6 +337,15 @@ _PKG_PATH = re.compile(r"\bpath:\s*\"([^\"]+)\"")
 
 
 _CODE: dict[str, str] = {}  # a file's text -> swift_code(text), for a process that judges many heads (a replay)
+
+
+def same_code(head: str, base: str) -> bool:
+    """Whether HEAD and BASE (one Swift file's two texts) differ only in comments and trailing spaces: no pixel can
+    change. cmux#80531 added only trailing `// timeout:` reasons to five CmuxNext files; the gate read them as a visual
+    change, a look shot Chief Home and failed, and the red held the PR and the PRs queued behind it (2026-12-11)."""
+    def norm(text: str) -> list[str]:
+        return [line.rstrip() for line in swift_code(text).splitlines()]
+    return head != base and norm(head) == norm(base)
 
 
 def swift_code(text: str) -> str:
@@ -577,7 +598,7 @@ class GitTree:
 
     def __init__(self, rev: str = "HEAD", timeout: float = 120):
         self.rev, self.deadline = rev, time.monotonic() + timeout
-        out = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", rev], check=True, capture_output=True,
+        out = run_bounded(["git", "ls-tree", "-r", "-z", "--full-tree", rev], check=True, capture_output=True,
                              timeout=timeout).stdout.decode("utf-8", "replace")
         self.blobs = {}
         for entry in out.split("\0"):
@@ -597,11 +618,11 @@ class GitTree:
             return
         env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
         try:
-            check = subprocess.run(["git", "cat-file", "--batch-check"], input="\n".join(oids) + "\n", env=env,
+            check = run_bounded(["git", "cat-file", "--batch-check"], input="\n".join(oids) + "\n", env=env,
                                    capture_output=True, text=True, timeout=self._left()).stdout
             missing = [line.split()[0] for line in check.splitlines() if line.endswith(" missing")]
             if missing:
-                subprocess.run(["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--no-tags",
+                run_bounded(["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--no-tags",
                                 "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin"],
                                input="\n".join(missing) + "\n", capture_output=True, text=True, timeout=self._left())
         except (OSError, subprocess.SubprocessError):
@@ -619,7 +640,7 @@ class GitTree:
             raise OSError(path)
         self._left()
         if self._proc is None:
-            self._proc = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self._proc = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
         self._proc.stdin.write(oid.encode() + b"\n")
         self._proc.stdin.flush()
         header = self._proc.stdout.readline().split()
@@ -668,13 +689,35 @@ def suites_for(need: str) -> tuple[str, ...]:
     return {"web": ("web-flows", "gui-flows", "mac-flows"), "app": ("gui-flows", "mac-flows")}.get(need, ())
 
 
-def new_ui(added: list[str], read=None) -> list[str]:
+# A top-level export of a .tsx file, and a definition of that name in the base text of the files a PR changes.
+TS_EXPORT = re.compile(r"^export\s+(?:default\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\*?|class|const|let)\s+"
+                       r"([A-Za-z_$][\w$]*)", re.M)
+TS_SOURCE_EXT = (".tsx", ".ts", ".jsx", ".js")
+
+
+def moved_component(text: str, before: str) -> bool:
+    """Whether every export of TEXT (a new .tsx) was already defined in BEFORE, the base text of the files the PR
+    changes: a component moved out of a file into its own, not new UI. cmux#81628 (2026-12-12) moved the existing
+    `BeforeCommit` class out of useListFolds.tsx for Fast Refresh, and the gate waited on the author for new UI."""
+    names = set(TS_EXPORT.findall(text or ""))
+    return bool(names and before) and all(
+        re.search(rf"(?:function\*?|class|const|let)\s+{re.escape(n)}(?![\w$])", before) for n in names)
+
+
+def new_ui(added: list[str], read=None, before: str = "") -> list[str]:
     """The ADDED paths that are new visible UI: a new component or stylesheet under webviews/src, or a new Swift file
-    under a visual root that declares a view (READ(path) gives its text; unread Swift counts)."""
+    under a visual root that declares a view (READ(path) gives its text; unread Swift counts). A .tsx whose exports
+    BEFORE (the base text of the PR's changed source files) already defined is a move, not new UI; unread counts."""
     out = []
     for path in added:
         if kind(path) == "" or not path.endswith(NEW_UI_EXT):
             continue
+        if path.endswith(".tsx") and read is not None and before:
+            try:
+                if moved_component(read(path), before):
+                    continue
+            except OSError:
+                pass
         if path.endswith(".swift"):
             text = None
             if read is not None:
@@ -688,6 +731,50 @@ def new_ui(added: list[str], read=None) -> list[str]:
     return out
 
 
+FLOW_AFTER = "flow/after-"
+
+
+def frame_failures(captures: list[dict], before: dict) -> list[str]:
+    """A change in one theme cannot excuse a duplicate in the other.
+
+    A look whose flow ran (hot-verify.py flow_pass: flow/before-NAME.png and flow/after-NAME.png) is judged by the
+    flow's pairs: they are the screens the change shows, and after/ is the launch screen the flow starts from. The
+    look fails when every flow pair is unchanged, never because the launch screen is. cmux#74932 (2026-12-14): its
+    chat-snapshot flow drove the changed screen, the verdict diffed only Chief Home and failed "before/after dark.png
+    unchanged" (Leo asked that such looks be caught before they land).
+
+    Step shots with a NIGHTLY pair (before/steps/NAME.png: hot-verify.py look runs the steps on both copies) judge
+    the look the same way: the click-through leaves the window on the change's screen, which the theme pair is not.
+    cmux#83006 (2026-12-15): steps/appearance-theme.png showed the new tiles, and the look failed "before/after
+    dark.png unchanged" and posted nothing."""
+    failures = []
+    after = {}
+    flow = [c for c in captures if str(c.get("name") or "").startswith(FLOW_AFTER)]
+    steps = [c for c in captures if str(c.get("name") or "").startswith("steps/")
+             and c.get("verdict") in ("same", "changed")]
+    for cap in captures:
+        name = cap.get("name")
+        if not isinstance(name, str) or not name.startswith("after/"):
+            continue
+        frame = name.removeprefix("after/")
+        after[frame] = cap.get("sha256")
+        if cap.get("verdict") == "same" and not flow and not steps:
+            failures.append(f"before/after {frame} unchanged")
+    paired = [c for c in flow if c.get("verdict") in ("same", "changed")]
+    if flow and not paired:
+        failures.append("look flow: no flow shot has a before to compare")
+    elif paired and all(c["verdict"] == "same" for c in paired):
+        names = ", ".join(str(c["name"]).removeprefix(FLOW_AFTER) for c in paired)
+        failures.append(f"look flow: every before/after flow shot unchanged ({names})")
+    if steps and not flow and all(c["verdict"] == "same" for c in steps):
+        names = ", ".join(str(c["name"]).removeprefix("steps/") for c in steps)
+        failures.append(f"steps: every before/after step shot unchanged ({names})")
+    for stage, hashes in (("before", before), ("after", after)):
+        if hashes.get("light.png") and hashes["light.png"] == hashes.get("dark.png"):
+            failures.append(f"{stage} light/dark identical")
+    return failures
+
+
 def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: list[str], pr: str | int = "N",
             off: bool = False, title: str = "") -> tuple[str, str]:
     """The (state, description) for a head. RECORDS: suite -> the newest trusted record at the head (proof_record.find)."""
@@ -698,11 +785,17 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
     m = DECLARED_NONE.search(body or "")
     if m:
         why = m.group("why").strip(" )") or "no reason given"
-        return "success", f"Declared no visual change: {why}"[:140]
+        return "success", f"{DECLARED_PREFIX}: {why}"[:140]
     preview = PREVIEW.format(pr=pr)
     got = [r for s in suites_for(need) if (r := records.get(s))]
-    passing = [r for r in got if r.get("verdict") == "pass"]
+    # A rerun can read a pass posted by an older engine. Check the evidence it actually recorded.
+    checked = [(r, frame_failures(r.get("captures") or [], (r.get("baseline") or {}).get("themes") or {}))
+               for r in got]
+    passing = [r for r, failures in checked if r.get("verdict") == "pass" and not failures]
     if got and not passing:
+        for _, failures in checked:
+            if failures:
+                return "failure", f"UI proof failed: {'; '.join(failures)}"[:140]
         if label := record_infra(got):
             return look_infra(label, pr)
         failed = [x["name"] for x in got[0].get("runs", []) if x.get("result") in ("fail", "error")]
@@ -894,6 +987,49 @@ def chief_only(receipt: dict) -> str | None:
         return None
 
 
+# What a look that could not reach the change's Settings page says next (scripts/cmux-next/ui_routes.py SURFACE_NEXT).
+SURFACE_NEXT = "next step: add click-through steps (state64) or `Visual: none (WHY)`"
+
+
+def shot_text(out: Path, name: str) -> str | None:
+    """The text read off shot NAME (the worker's OCR in text.json, else the shot's DOM snapshot), None unread."""
+    texts = read_json(out / "text.json")
+    entry = texts.get(name) if isinstance(texts, dict) else None
+    if isinstance(entry, dict) and isinstance(entry.get("text"), list):
+        return "\n".join(str(line) for line in entry["text"])
+    dom = read_json((out / name).with_suffix(".dom.json"))
+    return dom["text"] if isinstance(dom, dict) and isinstance(dom.get("text"), str) else None
+
+
+def surface_problem(receipt: dict, out: Path, captures: list[dict]) -> str | None:
+    """Why a look at a Settings page (receipt route.surface, hot-verify.py settings_route) is no look at the change,
+    or None. Never a silent pending: a page no one could name, a page the look did not get to, a shot that does not
+    show the page's row, and before and after shots of that page that are the same pixels each fail the record with
+    their reason. Leo, 2026-12-15, on cutting the gate's noise (cmux#83006, #83948, #84001: Settings opened on General, the
+    shots matched, and nothing was posted)."""
+    route = receipt.get("route") if isinstance(receipt, dict) else None
+    surface = route.get("surface") if isinstance(route, dict) else None
+    if not isinstance(surface, dict):
+        return None
+    name = surface.get("name") or "the change's Settings page"
+    if route.get("unreached"):
+        return str(route["unreached"])
+    if not route.get("arrived"):
+        why = route.get("note") or "the step that opens it did not answer"
+        return f"{LOOK_FAILED}: could not reach {name} ({why}); {SURFACE_NEXT}"
+    row = str(surface.get("row") or "")
+    shown = shot_text(out, "after/light.png")
+    if row and shown is not None and row.lower() not in " ".join(shown.split()).lower():
+        return (f"{LOOK_FAILED}: could not reach {name} (after/light.png does not show its row {row!r}); "
+                f"{SURFACE_NEXT}")
+    pairs = [c for c in captures if c.get("verdict") in ("same", "changed")]
+    if pairs and all(c["verdict"] == "same" for c in pairs):
+        return (f"the change is not visible on {name}: before and after are the same pixels "
+                f"({', '.join(c['name'] for c in pairs)}); show it with click-through steps (state64), or say "
+                "`Visual: none (WHY)`")
+    return None
+
+
 def suite_of(plan: dict | None) -> str:
     """gui-flows when the look put Rust in (NEXT's daemon and GUI), web-flows for a web-only layer, else mac-flows. A
     look that built the head app for its Swift (plan "build") shot that app: mac-flows, though its hot-swap layers
@@ -915,16 +1051,27 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
     receipt = json.loads(path.read_text()) if path.is_file() else {}
     plan = receipt.get("plan") or {}
     captures, baselined, changed = [], 0, 0
+    # Keep both before hashes even when a corresponding after shot is missing.
+    themes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in (out / "before/light.png", out / "before/dark.png") if p.is_file()}
     shots = sorted((out / "after").glob("*.png")) + sorted((out / "steps").glob("*.png"))
+    # A look flow's own screens, each against its before pass (frame_failures judges a flow look by these).
+    shots += sorted((out / "flow").glob("after-*.png"))
     for shot in shots:
         data = shot.read_bytes()
         name = f"{shot.parent.name}/{shot.name}"
-        before = out / "before" / shot.name if shot.parent.name == "after" else None
+        before = (out / "before" / shot.name if shot.parent.name == "after"
+                  else shot.with_name("before-" + shot.name.removeprefix("after-")) if shot.parent.name == "flow"
+                  # A step shot's pair: the same step on NIGHTLY's copy (hot-verify.py look runs the steps on both).
+                  else out / "before" / "steps" / shot.name
+                  if shot.parent.name == "steps" and (out / "before" / "steps" / shot.name).is_file()
+                  else None)
         cap = {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "verdict": "unbaselined", "diff_ratio": None}
         if before is not None and before.is_file():
             baselined += 1
-            ratio = diff_ratio(before.read_bytes(), data)
-            same = (ratio == 0.0) if ratio is not None else (before.read_bytes() == data)
+            baseline = before.read_bytes()
+            ratio = diff_ratio(baseline, data)
+            same = (ratio == 0.0) if ratio is not None else (baseline == data)
             cap["diff_ratio"] = ratio
             cap["verdict"] = "same" if same else "changed"
             changed += 0 if same else 1
@@ -935,15 +1082,20 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
     # Every error the look reported is a fleet fault: the look did not run, which is no verdict on the change.
     labels = [infra_reason(str(e)) for e in errors if not INFRA_FOLLOWS.search(str(e))]
     infra = labels[0] if labels and all(labels) else ""
-    if not (out / "after" / "light.png").is_file():
+    step_pairs = any(c["name"].startswith("steps/") and c["verdict"] in ("same", "changed") for c in captures)
+    if not (out / "after" / "light.png").is_file() and not step_pairs:
         # Name the file and the layout the gate reads: a fail with no note sends the reader into the CI log.
         found = ", ".join(sorted(p.name for p in (out / "after").glob("*.png"))) or "none"
         errors.insert(0, f"missing after/light.png (after/ has: {found}); expected layout: before/{{light,dark}}.png, "
                          "after/{light,dark}.png, optional steps/*.png, video.mp4, receipt.json")
     broken, unverified = load_check(out)
+    broken.extend(frame_failures(captures, themes))
     stuck = chief_only(receipt)
     if stuck:
         broken.append(stuck)
+    unseen = surface_problem(receipt, out, captures)
+    if unseen:
+        broken.insert(0, unseen)
     errors = broken + errors  # the load failure first: the note is cut at 300 characters
     looked = bool(shots) and not errors
     infra = "" if looked or broken else infra
@@ -974,7 +1126,7 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
         "pr": int(pr), "head_sha": head, "base_sha": base_sha or plan.get("base") or "", "merged_base": False,
         "selection": {"flows": [c["name"] for c in captures], "layers": plan.get("layers") or []},
         "runs": runs, "captures": captures,
-        "baseline": {"source": "nightly", "sha": (receipt.get("app") or {}).get("commit") or "",
+        "baseline": {"source": "nightly", "themes": themes, "sha": (receipt.get("app") or {}).get("commit") or "",
                      "version": (receipt.get("app") or {}).get("version") or ""},
         "visual": {"screens": len(captures), "baselined": baselined, "changed": changed, "video": video,
                    "diffed": baselined > 0},
@@ -1082,6 +1234,21 @@ def added_files() -> list[str]:
     return [p for p in out.split("\0") if p]
 
 
+def base_source(added: list[str]) -> str:
+    """The first parent's text of each web source file the merge commit changes or deletes (not ADDED), joined; the
+    place a component a PR moves into its own file came from. "" when unread."""
+    texts = []
+    for path in changed_files() or []:
+        if path in added or not path.startswith("webviews/") or not path.endswith(TS_SOURCE_EXT):
+            continue
+        try:
+            texts.append(run_bounded(["git", "show", f"HEAD^1:{path}"], check=True, capture_output=True, text=True,
+                                     errors="replace", timeout=60).stdout)
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            continue
+    return "\n".join(texts)
+
+
 def changed_files() -> list[str] | None:
     try:
         out = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"],
@@ -1094,7 +1261,7 @@ def changed_files() -> list[str] | None:
 def show(path: str) -> str:
     """PATH's text at HEAD (a sparse checkout has not got it on disk; the blob filter fetches it)."""
     try:
-        return subprocess.run(["git", "show", f"HEAD:{path}"], check=True, capture_output=True, text=True,
+        return run_bounded(["git", "show", f"HEAD:{path}"], check=True, capture_output=True, text=True,
                               errors="replace", timeout=60).stdout
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         raise OSError(str(e)) from e
@@ -1105,7 +1272,7 @@ def show_both(path: str) -> list[str]:
     out = []
     for rev in ("HEAD", "HEAD^1"):
         try:
-            out.append(subprocess.run(["git", "show", f"{rev}:{path}"], check=True, capture_output=True, text=True,
+            out.append(run_bounded(["git", "show", f"{rev}:{path}"], check=True, capture_output=True, text=True,
                                       errors="replace", timeout=60).stdout)
         except subprocess.CalledProcessError:
             continue  # absent at that rev: added or deleted
@@ -1217,6 +1384,19 @@ def settled_success(status: dict | None) -> bool:
     return bool(status and status.get("state") == "success")
 
 
+DECLARED_PREFIX = "Declared no visual change"
+
+
+def keeps_declared(state: str, status: dict | None) -> bool:
+    """Whether a route `pending` for this head must not be posted: the head's cmux/ui-proof already reads the PR
+    body's declared no visual change. The route's pending (pr_router.ui_status) is posted on every event, and the
+    gate job after it reposts the verdict, so the declared success flapped success -> pending -> success within
+    ~60 s on cmux#80531 (334fde8736ab, 23:41Z 2026-12-11) and land-judge read the pending: red_not_excused. The
+    gate job still runs after the route and rewrites the status if the declaration was removed."""
+    return bool(state == "pending" and status and status.get("state") == "success"
+                and (status.get("description") or "").startswith(DECLARED_PREFIX))
+
+
 def kept_look_failure(status: dict | None) -> tuple[str, str] | None:
     """A look failure already posted at this head (STATUS: the combined status' cmux/ui-proof entry), which a gate
     rerun with no record keeps: a body edit must not turn it back into a pending nothing will answer."""
@@ -1237,8 +1417,12 @@ def stale_pending(prs: list[dict], now: dt.datetime, hours: float = STALE_HOURS)
     for pr in prs:
         ctx = (((pr.get("commits") or {}).get("nodes") or [{}])[0].get("commit") or {}).get("status") or {}
         ctx = ctx.get("context") or {}
-        # Only a pending that waits on a look ("Visual change, ..."); "say Visible-UI: complete" waits on the author.
-        if ctx.get("state") != "PENDING" or not ctx.get("createdAt") or not str(ctx.get("description") or "").startswith(LOOK_WAIT):
+        # Only a pending that waits on a look: "Visual change, ...", or a look that could not run while one more look
+        # runs (look_failed(again=True)); "say Visible-UI: complete" waits on the author. cmux#77485 (2026-12-12): the
+        # second look sat queued with no display worker free, and its "UI look could not run" pending had no bound.
+        desc = str(ctx.get("description") or "")
+        if ctx.get("state") != "PENDING" or not ctx.get("createdAt") or \
+                not (desc.startswith(LOOK_WAIT) or desc.startswith(LOOK_FAILED)):
             continue
         at = dt.datetime.fromisoformat(ctx["createdAt"].replace("Z", "+00:00"))
         if now - at > dt.timedelta(hours=hours):
@@ -1288,8 +1472,14 @@ def rerun_run(repo: str, run: str, tokens: list[str]) -> str:
 
 
 def answered_failures(prs: list[dict]) -> list[dict]:
-    """The open PRs (as stale_pending reads them) whose cmux/ui-proof is a look failure (LOOK_FAILED): a record
-    posted after it answers it, and only a gate rerun reads that record. 2026-11-28, cmux#63752: the sweep posted
+    """The open PRs (as stale_pending reads them) whose cmux/ui-proof is a look failure (LOOK_FAILED) or a record's
+    failure (RECORD_FAILED): a record posted after it answers it, and only a gate rerun reads that record.
+    2026-12-14, cmux#81988 (fde3a4199f): the gate posted "UI proof at this head failed: look" at 22:45Z over a failing
+    web-flows record, a hot-verify look passed and its trusted record landed at 23:38Z, and nothing reran the gate:
+    the sweep reread only look failures, so the older record's failure stood over the newer pass.
+    Only a PR updated after its failure is read: a record is a comment, and a comment moves the PR's updatedAt. Every
+    open PR's record failure read the comments each pass and ran the sweep past its job's 5 min (2026-12-15).
+    2026-11-28, cmux#63752: the sweep posted
     "no look result within 6 h" at 11:25Z, a fleet look passed and its record landed at 11:37Z, and the gate was
     never rerun (the record was posted by hand after the look's own post queued); the sweep reread only pendings, so
     the failure stood and land-judge refused the merge with every other check green."""
@@ -1298,7 +1488,8 @@ def answered_failures(prs: list[dict]) -> list[dict]:
         ctx = (((pr.get("commits") or {}).get("nodes") or [{}])[0].get("commit") or {}).get("status") or {}
         ctx = ctx.get("context") or {}
         if ctx.get("state") == "FAILURE" and ctx.get("createdAt") and \
-                str(ctx.get("description") or "").startswith(LOOK_FAILED):
+                str(ctx.get("description") or "").startswith(ANSWERABLE_FAILURES) and \
+                (pr.get("updatedAt") or "9") > ctx["createdAt"]:
             out.append({"pr": pr["number"], "sha": pr["headRefOid"], "since": ctx["createdAt"],
                         "description": ctx.get("description") or ""})
     return out
@@ -1309,7 +1500,7 @@ SWEEP_QUERY = """query($owner: String!, $name: String!, $after: String) {
     pullRequests(states: OPEN, baseRefName: "feat-cmux-next", first: 100, after: $after,
                  orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
-      nodes { number headRefOid
+      nodes { number headRefOid updatedAt
         commits(last: 1) { nodes { commit { status { context(name: "cmux/ui-proof") {
           state description createdAt targetUrl } } } } } }
     }
@@ -1575,7 +1766,8 @@ def gate_now(repo: str, pr: str, sha: str, token: str, bots: list[str]) -> tuple
     comments = proof_record.pr_comments(repo, pr, token)
     can_write = proof_record.writer_check(repo, proof_record.read_tokens() or [token])
     records = {s: answer_record(comments, s, sha, bots, can_write) for s in suites_for(need)}
-    ui = new_ui(added_files(), read=show)
+    added = added_files()
+    ui = new_ui(added, read=show, before=base_source(added))
     state, desc = verdict(need, body, records, ui, pr, title=title)
     if state == "pending" and desc.startswith(NO_LOOK) and files:
         older, carried = carried_records(repo, sha, comments, suites_for(need), bots, can_write, files, token)
@@ -1785,6 +1977,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "status":
         tokens = [t for t in os.environ.get("TOKENS", "").split() if t]
+        if args.state == "pending":
+            for token in tokens:
+                try:
+                    current = current_status(os.environ.get("REPO", ""), os.environ.get("SHA", ""), token)
+                except Exception:  # noqa: BLE001 - an unread status posts the pending as before
+                    continue
+                if keeps_declared(args.state, current):
+                    print(f"{STATUS_CONTEXT}: keeps success ({current.get('description')}); the pending is not posted")
+                    return 0
+                break
         ok = post_status(args.state, args.description, os.environ.get("REPO", ""), os.environ.get("SHA", ""), tokens,
                          os.environ.get("RUN_URL", ""))
         print(f"{STATUS_CONTEXT}: {args.state}: {args.description}" + ("" if ok else " (NOT posted)"))

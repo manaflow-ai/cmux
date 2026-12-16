@@ -10,11 +10,9 @@ before it deletes the root.
 """
 from __future__ import annotations
 
-import os
-import sys
-import importlib.util
 from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -22,8 +20,11 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE = ROOT / "scripts" / "ci" / "fresh_home_launch_smoke.py"
 NFL = ROOT / "scripts" / "measure" / "nightly-fresh-launch.py"
-sys.path.insert(0, os.path.dirname(str(SMOKE)))
-import fresh_home_launch_smoke as smoke  # by name: one module object per file (tests/test_script_module_loads.py)
+# Imported by name, never loaded by path: another test imports it, and a second module object of one file is what
+# tests/test_script_module_loads.py refuses.
+if str(SMOKE.parent) not in sys.path:
+    sys.path.insert(0, str(SMOKE.parent))
+import fresh_home_launch_smoke as smoke  # noqa: E402
 
 
 class ForgetApps(unittest.TestCase):
@@ -37,7 +38,7 @@ class ForgetApps(unittest.TestCase):
                 bundle.mkdir(parents=True)
             (root / "not-an-app").mkdir()
             with mock.patch.object(smoke.os.path, "exists", side_effect=lambda p: p == smoke.LSREGISTER or Path(p).exists()), \
-                    mock.patch.object(smoke.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+                    mock.patch.object(smoke, "run_bounded", return_value=mock.Mock(returncode=0)) as run:
                 forgotten = smoke.forget_apps(root)
         called = [c.args[0] for c in run.call_args_list]
         self.assertEqual(sorted(called), sorted([[smoke.LSREGISTER, "-u", str(p)] for p in (outer, nested, helper)]))
@@ -49,12 +50,12 @@ class ForgetApps(unittest.TestCase):
             target.mkdir()
             (Path(raw) / "Link.app").symlink_to(target)
             with mock.patch.object(smoke.os.path, "exists", side_effect=lambda p: p == smoke.LSREGISTER or Path(p).exists()), \
-                    mock.patch.object(smoke.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+                    mock.patch.object(smoke, "run_bounded", return_value=mock.Mock(returncode=0)) as run:
                 self.assertEqual(smoke.forget_apps(Path(raw)), [])
         run.assert_not_called()
 
     def test_without_lsregister_or_a_root_it_does_nothing_and_never_raises(self) -> None:
-        with mock.patch.object(smoke.subprocess, "run") as run:
+        with mock.patch.object(smoke, "run_bounded") as run:
             self.assertEqual(smoke.forget_apps(Path("/nonexistent/cmux-fresh-x")), [])
             with tempfile.TemporaryDirectory() as raw, \
                     mock.patch.object(smoke.os.path, "exists", return_value=False):
@@ -67,7 +68,7 @@ class ForgetApps(unittest.TestCase):
             (Path(raw) / "a.app").mkdir()
             (Path(raw) / "b.app").mkdir()
             with mock.patch.object(smoke.os.path, "exists", return_value=True), \
-                    mock.patch.object(smoke.subprocess, "run", side_effect=OSError("boom")) as run:
+                    mock.patch.object(smoke, "run_bounded", side_effect=OSError("boom")) as run:
                 self.assertEqual(smoke.forget_apps(Path(raw)), [])
             self.assertEqual(run.call_count, 2)
 

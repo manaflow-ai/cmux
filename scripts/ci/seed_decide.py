@@ -61,6 +61,7 @@ from typing import Callable, Iterable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import warm_distance  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 WORKFLOW = "seed-derived-data.yml"
 SEED_JOB = "seed"
@@ -73,7 +74,7 @@ Api = Callable[[str], dict]
 
 
 def gh_api(path: str) -> dict:
-    return json.loads(subprocess.check_output(["gh", "api", path], text=True, timeout=20))
+    return json.loads(run_bounded(["gh", "api", path], text=True, timeout=20, stdout=subprocess.PIPE, check=True).stdout)
 
 
 def lineage(limit: int = ANCESTOR_LIMIT) -> list[str]:
@@ -141,8 +142,8 @@ def warm_tier(ancestor: str) -> str:
     Unknown package interface changes count as interface changes, as in
     warm_distance.tier; a git failure raises, and the caller keeps the near lane.
     """
-    names = subprocess.check_output(
-        ["git", "diff", "--name-only", "--no-renames", ancestor, "HEAD"], text=True, timeout=20)
+    names = run_bounded(
+        ["git", "diff", "--name-only", "--no-renames", ancestor, "HEAD"], text=True, timeout=20, stdout=subprocess.PIPE, check=True).stdout
     paths = [path for path in names.splitlines() if warm_distance.app_swift(path)]
     packages = [path for path in paths if warm_distance.package_swift(path)]
     interface = warm_distance.diff_interface(Path.cwd(), ancestor, "HEAD", packages)

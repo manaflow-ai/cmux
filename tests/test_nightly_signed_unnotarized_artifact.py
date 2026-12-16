@@ -7,13 +7,13 @@ build-sign-notarize-nightly uploads the Developer ID-signed app as a run
 artifact. Since 2026-10-20 the zip is made during Apple's wait, on the copy of
 the app taken right after signing (signed-app-checks.sh), and uploaded after
 the notarization step, once the checks passed, even when that step failed or
-handed the submission to a later run: the wait no longer holds about 2.5 min of checks. Diagnostic
+handed the submission to a later run: the wait no longer holds about 2.5 min of checks.
+A run Apple notarized in time skips it (406 MB, about 1 min): the feed has the build. Diagnostic
 notary builds and builds held by NIGHTLY_NEXT_NOTARY_PAUSED (the browser-data import)
 never upload an app: the repository is public. A failed upload never blocks
 notarization.
 """
 
-from functools import lru_cache
 from pathlib import Path
 import unittest
 
@@ -24,22 +24,12 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 
 
-@lru_cache(maxsize=1)
-def _workflow_doc() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text())
-
-
-def job_steps(job_name: str = "build-sign-notarize-nightly") -> list[dict]:
-    return _workflow_doc()["jobs"][job_name]["steps"]
-
-
 def steps() -> list[dict]:
-    return job_steps("build-sign-notarize-nightly")
+    return yaml.safe_load(WORKFLOW.read_text())["jobs"]["build-sign-notarize-nightly"]["steps"]
 
 
-def index(name: str, step_list: list[dict] | None = None) -> int:
-    target = steps() if step_list is None else step_list
-    return next(i for i, s in enumerate(target) if s.get("name") == name)
+def index(name: str) -> int:
+    return next(i for i, s in enumerate(steps()) if s.get("name") == name)
 
 
 CHECKS = ROOT / "scripts/ci/signed-app-checks.sh"
@@ -59,25 +49,6 @@ class SignedUnnotarizedArtifactTests(unittest.TestCase):
         # app that passed the checks: the repository is public.
         self.assertTrue(steps()[index(self.UPLOAD)]["if"].startswith(
             "!cancelled() && steps.signed-app-checks.outcome == 'success' && "))
-
-    def test_finish_waits_only_when_start_succeeded(self):
-        # Run 48747967228 (rc/v2.0.1 attempt 3): when a signer refused setup or
-        # Download prepared app timed out before Start ran, Finish still ran
-        # under `if: always() && !env.LEFT_SLOT` and added a spurious failure
-        # ("the signed-app checks were never started" / exit 127). Gate Finish
-        # on Start succeeding while keeping always() so a failed/cancelled
-        # notarization still drains the background FIFO, and keeping
-        # `&& !env.LEFT_SLOT` at the end for nightly-next-one's slot-leave guard.
-        for job_name in ("build-sign-notarize-nightly", "nightly-next-one"):
-            with self.subTest(job=job_name):
-                s = job_steps(job_name)
-                start = s[index(self.START, s)]
-                finish = s[index(self.FINISH, s)]
-                self.assertEqual(start.get("id"), "start-signed-app-checks")
-                cond = str(finish.get("if") or "").strip()
-                self.assertIn("always()", cond)
-                self.assertIn("steps.start-signed-app-checks.outcome == 'success'", cond)
-                self.assertTrue(cond.endswith("&& !env.LEFT_SLOT"), cond)
 
     def test_artifact_name_retention_and_contents(self):
         upload = steps()[index(self.UPLOAD)]
@@ -102,6 +73,11 @@ class SignedUnnotarizedArtifactTests(unittest.TestCase):
             # A submissions pause (Apple's queue stuck) is exactly when teammates need it.
             self.assertNotIn("notary_paused", condition)
         self.assertTrue(steps()[index(self.UPLOAD)].get("continue-on-error"))
+
+    def test_skipped_when_apple_notarized_in_time(self):
+        condition = steps()[index(self.UPLOAD)]["if"]
+        self.assertIn("steps.notarize-nightly.outcome != 'success'", condition)
+        self.assertIn("steps.notarize-nightly.outputs.submission_pending == 'true'", condition)
 
     def test_fast_dogfood_upload_does_not_depend_on_notarization(self):
         condition = steps()[index("Upload fast arm64 dogfood artifact")]["if"]

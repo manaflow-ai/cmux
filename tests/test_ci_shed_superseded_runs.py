@@ -248,11 +248,11 @@ class UnstartedTests(unittest.TestCase):
         self.assertEqual(shed.needs_jobs([a, b], REPO, TIPS, -1), [])
 
     def test_protected_workflows_are_kept(self):
-        for name in ("Nightly NEXT", "Dev build", "Promote", "Release", "TestFlight", "App Store upload",
-                     "Deploy web", "Publish", "Sign and notarize"):
+        for name in ("Web validation", "Nightly NEXT", "Dev build", "Promote", "Release", "TestFlight",
+                     "App Store upload", "Deploy web", "Publish", "Sign and notarize"):
             self.assertEqual(why(run(name=name)), "keep:protected-workflow", name)
         self.assertEqual(why(run(path=".github/workflows/nightly-next-tick.yml")), "keep:protected-workflow")
-        self.assertEqual(why(run(name="Web validation")), "superseded")
+        self.assertEqual(why(run(path=".github/workflows/web-validation.yml")), "keep:protected-workflow")
 
 
 class BaseStartedTests(unittest.TestCase):
@@ -289,6 +289,26 @@ class BaseStartedTests(unittest.TestCase):
         picks, counts = shed.plan([r, newer_push(r)], REPO, TIPS, 10, jobs)
         self.assertEqual(picks, [])
         self.assertEqual(counts["keep:base-started"], 1)
+
+    def test_a_started_base_run_stuck_on_a_runner_past_the_cap_is_shed(self):
+        """A started base run whose last job waits on a runner holds its group (no cancel on base, cmux#75047) for
+        up to GitHub's 24 h queue limit; past BASE_STUCK_MINUTES behind a newer push of its workflow it is shed."""
+        now = dt.datetime(2026, 12, 13, 4, 0, tzinfo=dt.timezone.utc)
+        old, young = ((now - dt.timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                      for m in (shed.BASE_STUCK_MINUTES + 1, 5))
+        r = self.backend()
+        newest = shed.newest_base_runs([r, newer_push(r)])
+        stuck = {r["id"]: [job("completed", runner_id=3, created_at=old), job(name="mac", created_at=old)]}
+        self.assertEqual(shed.verdict(r, REPO, TIPS, stuck, newest, now), "superseded-base-stuck")
+        picks, _ = shed.plan([r, newer_push(r)], REPO, TIPS, 10, stuck, now)
+        self.assertEqual([w for _, w in picks], ["superseded-base-stuck"])
+        waiting = {r["id"]: [job("completed", runner_id=3, created_at=old), job(name="mac", created_at=young)]}
+        self.assertEqual(shed.verdict(r, REPO, TIPS, waiting, newest, now), "keep:base-started")
+        self.assertEqual(shed.verdict(r, REPO, TIPS, stuck, shed.newest_base_runs([r]), now), "keep:base-started")
+        running = {r["id"]: [job("in_progress", runner_id=3, created_at=old), job(created_at=old)]}
+        self.assertEqual(shed.verdict(r, REPO, TIPS, running, newest, now), "keep:running")
+        self.assertEqual(shed.verdict(r, REPO, TIPS, stuck, newest), "keep:base-started")  # no clock: never shed
+        self.assertFalse(shed.base_stuck([job("completed", created_at=old), job(created_at=None)], now))
 
     def test_a_base_push_run_that_never_started_is_still_shed(self):
         r = self.backend()

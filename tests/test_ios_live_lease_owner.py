@@ -234,7 +234,7 @@ class IosLiveLeaseOwner(unittest.TestCase):
                    FAKE_STEP_GO=str(self.tmp / "go"), **extra)
         client = subprocess.Popen(["bash", "-c", '"$0" "$@"', str(self.client), "test", "--ref", extra.pop("REF", sha),
                                    "test"], cwd=self.checkouts["a"], env=env, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, text=True, start_new_session=True)
+                                  stderr=subprocess.PIPE, text=True, start_new_session=True, stdin=subprocess.DEVNULL)
         self.addCleanup(lambda: (self.tmp / "go").touch())  # a step left waiting ends with the test
         self.addCleanup(self.stop_client, client)
         return client, self.host_home / "ios-live" / "slots" / "1" / "tests"
@@ -432,7 +432,7 @@ class IosLiveLeaseOwner(unittest.TestCase):
         runtime_py = ROOT / "scripts" / "ci" / "ios_sim_runtime.py"
         # The bug, on this listing: no device named is the Duo.
         picked = subprocess.run([sys.executable, "-I", str(runtime_py), "--with-name"], input=listing_file.read_text(),
-                                capture_output=True, text=True, check=True).stdout.split(None, 2)[2].strip()
+                                capture_output=True, text=True, check=True, timeout=60).stdout.split(None, 2)[2].strip()
         self.assertEqual(picked, "iPhone Duo")
         env = dict(FAKE_SIMCTL=str(listing_file), IOS_LIVE_TEST_POLL="0.2")
         self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "fakehost/1")
@@ -440,6 +440,7 @@ class IosLiveLeaseOwner(unittest.TestCase):
         ci = self.host_home / "ios-live" / "slots" / "1" / "src" / "scripts" / "ci"
         ci.mkdir(parents=True)
         shutil.copy(runtime_py, ci / "ios_sim_runtime.py")
+        shutil.copy(runtime_py.with_name("ci_process_tree.py"), ci / "ci_process_tree.py")
         sha = subprocess.run(["git", "-C", str(self.client.parents[2]), "rev-parse", "HEAD"], capture_output=True,
                              text=True, check=True).stdout.strip()
         tests = self.host_home / "ios-live" / "slots" / "1" / "tests"

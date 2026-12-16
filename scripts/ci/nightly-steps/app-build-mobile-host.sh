@@ -17,8 +17,13 @@ set -euo pipefail
 # the Screen Sharing helper 65-106 s. An owned runner keeps them per host, outside any checkout and shared by
 # every runner slot on the Mac, so a push that changes neither key reuses them. Writes stage and mv, so two
 # slots building at once never see a half-written binary; each root keeps its 8 newest keys.
-case "${RUNNER_NAME:-}" in
-  *-glaeda|*-glaeda-*)
+is_owned_mac=0
+case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) is_owned_mac=1 ;; esac
+if [ "$is_owned_mac" = 0 ] && [ "${RUNNER_OS:-$(uname -s | sed 's/^Darwin$/macOS/')}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ] && [ -n "${RUNNER_NAME:-}" ] && [[ "${RUNNER_NAME}" != blacksmith-* ]] && [[ "${RUNNER_NAME}" != "GitHub Actions"* ]] && [[ "${RUNNER_ENVIRONMENT:-self-hosted}" == self-hosted ]]; then
+  is_owned_mac=1
+fi
+case "$is_owned_mac" in
+  1)
     helper_cache="$HOME/Library/Caches/cmux-nightly-next/host-caches"
     : "${CMUX_NEXT_MOBILE_HOST_CACHE:=$helper_cache/cmux-mobile-host}"
     : "${CMUX_NEXT_SCREEN_HELPER_CACHE:=$helper_cache/screen-sharing-helper}"

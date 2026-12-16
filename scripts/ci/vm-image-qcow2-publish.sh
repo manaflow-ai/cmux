@@ -72,11 +72,17 @@ fi
 work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/qcow2-$TAG"
 mkdir -p "$work"
 trap 'rm -rf "$work"' EXIT
-curl -fsS --retry 5 --retry-all-errors -o "$work/rootfs.tar.zst" "$(presign rootfs.tar.zst GET)"
-echo "$tar_sha  $work/rootfs.tar.zst" | sha256sum -c -
 name="cmux-vm-$TAG.qcow2"
-bash "$root/scripts/ci/vm-image-qcow2.sh" --rootfs-tar "$work/rootfs.tar.zst" --out "$work/$name" | tee -a "$OUT_DIR/qcow2-export.out"
-rm -f "$work/rootfs.tar.zst"
+# The tarball streams from R2 straight into the unpack, hashed on the way: no staged copy on the runner's disk
+# (run 48832713518: curl 23, a full disk, six times while staging the 2.65 GB tarball). No curl --retry inside
+# the pipe (a retry would append a second copy to the stream); a bad stream fails the sha check before upload.
+df -h "$work" | tail -1
+get_url="$(presign rootfs.tar.zst GET)"
+curl -fsS "$get_url" | tee >(sha256sum | cut -d" " -f1 > "$work/rootfs.sha256") \
+  | bash "$root/scripts/ci/vm-image-qcow2.sh" --rootfs-tar - --decompress zst --out "$work/$name" | tee -a "$OUT_DIR/qcow2-export.out"
+wait $! 2>/dev/null || true
+got_sha="$(cat "$work/rootfs.sha256")"
+[ "$got_sha" = "$tar_sha" ] || { echo "::error title=qcow2 export::rootfs.tar.zst streamed from R2 has sha256 $got_sha, the export wrote $tar_sha"; exit 1; }
 curl -fsS --retry 5 --retry-all-errors -T "$work/$name" "$(presign "$name" PUT)"
 curl -fsS --retry 5 --retry-all-errors -T "$work/$name.sha256" "$(presign "$name.sha256" PUT)"
 cp "$work/$name.sha256" "$OUT_DIR/"

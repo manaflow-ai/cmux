@@ -28,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import paths_tree_key  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 COMPARE_FILE_CAP = 300  # the compare API lists at most this many files; a longer list may hide a Worker input
 
@@ -59,7 +60,7 @@ def decide(files: list[str] | None, worker_patterns: list[str] | None, last_conc
 
 
 def gh_json(endpoint: str) -> object:
-    done = subprocess.run(["gh", "api", endpoint], capture_output=True, text=True, timeout=60, check=True)
+    done = run_bounded(["gh", "api", endpoint], capture_output=True, text=True, timeout=60, check=True)
     return json.loads(done.stdout)
 
 

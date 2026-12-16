@@ -34,6 +34,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -82,16 +83,28 @@ def object_path(bucket: str, namespace: str, sha: str) -> str:
     return f"{bucket}/v1/{namespace}/pinned/{sha}"
 
 
-def edge_has(url: str, size: int | None) -> bool:
+EDGE_TRIES = 4
+
+
+def edge_has(url: str, size: int | None, *, tries: int = EDGE_TRIES, sleep=time.sleep) -> bool:
+    """One dropped connect is not a missing file: run 49210463586 (owned runner, 2026-12-14 04:16Z) died on a single
+    `[Errno 101] Network is unreachable` after five minutes of good HEADs, and the rerun passed. A connection error is
+    retried with backoff; an HTTP answer (404 or another status) is final."""
     request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            length = response.headers.get("content-length")
-            return response.status == 200 and (size is None or length is None or int(length) == size)
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return False
-        raise
+    for attempt in range(tries):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                length = response.headers.get("content-length")
+                return response.status == 200 and (size is None or length is None or int(length) == size)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return False
+            raise
+        except (urllib.error.URLError, OSError):
+            if attempt + 1 >= tries:
+                raise
+            sleep(2 ** attempt)
+    raise AssertionError("unreachable")
 
 
 def download(entry: dict, dest: Path) -> None:

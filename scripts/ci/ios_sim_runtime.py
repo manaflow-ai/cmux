@@ -45,8 +45,8 @@ other families it takes are the iPad mini: its window (744 x 1133 pt) stands in 
 foldable iPhone's nearly square screen, which the app's Debug build lays out for (cmuxterm-hq
 docs/design/ios-foldable.md); and the iPads App Review judges the app on (IPAD_REVIEW: the iPad Air
 11-inch (M3) of the 2026-12-03 rejection and the 13-inch ones, IPAD_13, the same list as
-ios-review-gate.yml's iPad leg, cmux-next-ios/scripts/app_review_pick_simulator.py), which
-cmux-next-ios-sim.sh builds iPhone-only for, as that leg does. `--device ipad-13` takes the first of
+ios-review-gate.yml's iPad leg, cmux-next-ios/scripts/app_review_pick_simulator.py), using the
+same native device families as that leg. `--device ipad-13` takes the first of
 IPAD_13 the runtime has, `--device ipad-air-11` the iPad Air 11-inch (M3) (fleet step arguments hold no
 parentheses). No other iPad. NAME
 is the device type's name ("iPhone 16e"), the same with commas for spaces ("iPhone,16e",
@@ -67,6 +67,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ENV = "CMUX_CI_IOS_SIM_RUNTIME"
 PREFER_ENV = "CMUX_CI_IOS_SIM_RUNTIME_PREFER"
@@ -192,14 +194,14 @@ def probe_create(runtime_id, device_type, timeout=120):
     scratch = tempfile.mkdtemp(prefix="cmux-sim-probe-")
     try:
         try:
-            out = subprocess.run(
+            out = run_bounded(
                 ["xcrun", "simctl", "--set", scratch, "create", "cmux-runtime-probe", device_type, runtime_id],
                 capture_output=True, text=True, timeout=timeout,
             )
         except (OSError, subprocess.TimeoutExpired) as e:
             return f"simctl create did not finish: {e}"
         if out.returncode == 0:
-            subprocess.run(["xcrun", "simctl", "--set", scratch, "delete", "all"], capture_output=True, timeout=timeout)
+            run_bounded(["xcrun", "simctl", "--set", scratch, "delete", "all"], capture_output=True, timeout=timeout)
             return ""
         lines = [l.strip() for l in (out.stderr or out.stdout).splitlines() if l.strip()]
         return f"simctl create exited {out.returncode}: " + " / ".join(lines[-3:])

@@ -7,6 +7,8 @@ compile-check reply and records each status post.
 
 from __future__ import annotations
 
+import copy
+import functools
 import http.server
 import json
 import os
@@ -20,6 +22,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
@@ -35,6 +38,7 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_step_text import inline_steps  # noqa: E402
+import busy_host  # noqa: E402
 # CMUX_NEXT_WORKFLOW: run the checks against another copy (the detector against an older workflow).
 WORKFLOW = Path(os.environ.get("CMUX_NEXT_WORKFLOW") or ROOT / ".github" / "workflows" / "cmux-next.yml")
 SHA = "a" * 40
@@ -101,12 +105,43 @@ def write_fakes(bin_dir: Path) -> None:
 
 # Fast gaps for the fake: the step's probe, re-read and bad-answer bounds are 30 s, 30 s and 300 s.
 GAPS = {"PROBE_GAP": "0", "READ_GAP": "0", "POST_GAP": "0", "LIMIT_GAP": "0"}
+# Fake results never block on HTTP. Opt in only for polling-deadline cases:
+# keep SECONDS as an ordinary shell variable, advancing it by each requested
+# sleep. Real HTTP and status-post retry tests retain their wall clock.
+VIRTUAL_WAIT = r'''unset SECONDS
+SECONDS=0
+sleep() {
+    [[ $# == 1 && "$1" =~ ^[0-9]+$ ]] || { echo "invalid simulated sleep" >&2; exit 97; }
+    printf '%s\n' "$1" >> "$WAIT_LOG"
+    SECONDS=$((SECONDS + $1))
+}
+'''
 # autoland's and base_red_excuse.py's no-verdict line (NO_VERDICT): a red that names no compile failure.
 NO_VERDICT_LINE = re.compile(r"cmux-next/compile is not a pass for \S+ \((?!fail\))")
 
 
+@functools.lru_cache(maxsize=2)
+def _parse_jobs(expanded: str) -> dict:
+    return yaml.load(expanded, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))["jobs"]
+
+
+def _workflow_jobs_snapshot(path: Path | None = None) -> dict:
+    # The expanded text includes each referenced script's current contents.
+    # Caching only the workflow file would miss an edit to a moved step.
+    expanded = inline_steps((path if path is not None else WORKFLOW).read_text(encoding="utf-8"))
+    return _parse_jobs(expanded)
+
+
+def workflow_jobs(path: Path | None = None) -> dict:
+    return copy.deepcopy(_workflow_jobs_snapshot(path))
+
+
+def workflow_job(name: str, path: Path | None = None) -> dict:
+    return copy.deepcopy(_workflow_jobs_snapshot(path)[name])
+
+
 def job() -> dict:
-    return yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["compile-status"]
+    return workflow_job("compile-status")
 
 
 def main_step(j: dict) -> dict:
@@ -132,23 +167,27 @@ def without_no_state(text):
 
 
 class StatusMapping(unittest.TestCase):
-    def run_step(self, reply: dict | None, **env: str) -> tuple[int, list[dict], list[str]]:
+    def run_step(self, reply: dict | None, *, virtual_time: bool = False, **env: str) -> tuple[int, list[dict], list[str]]:
         if reply is None or reply.get("state") == "running":
             env = {"WAIT_SECONDS": "5", "READ_GAP": "1", **env}  # no terminal answer until the deadline: keep it short
         env = {**GAPS, "FALLBACK": "false", **env}
+        if virtual_time and int(env["READ_GAP"]) <= 0:
+            raise ValueError("virtual polling requires a positive read gap")
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp, "bin")
             bin_dir.mkdir()
             write_fakes(bin_dir)
             if reply is not None:
                 Path(tmp, "reply.json").write_text(json.dumps(reply))
-            done = subprocess.run(
-                ["bash", "-e", "-c", step_script()], capture_output=True, text=True, timeout=60,
+            done = busy_host.run(
+                ["bash", "-e", "-c", (VIRTUAL_WAIT if virtual_time else "") + step_script()],
+                capture_output=True, text=True, hang_guard=60,
                 env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": tmp, "GH_TOKEN": "t", "SHA": SHA,
                      "REPO": REPO, "API": f"https://api.github.com/repos/{REPO}", "RUN_URL": "https://github.com/run/1",
                      "RESULTS": "https://results/v1", "REPLY": str(Path(tmp, "reply.json")),
                      "POSTS": str(Path(tmp, "posts")), "READS": str(Path(tmp, "reads")),
-                     "GITHUB_OUTPUT": str(Path(tmp, "output")), **env})
+                     "GITHUB_OUTPUT": str(Path(tmp, "output")), "WAIT_LOG": str(Path(tmp, "waits")), **env})
+            self.waits = Path(tmp, "waits").read_text().splitlines() if Path(tmp, "waits").exists() else []
             self.stdout, self.output = done.stdout, without_no_state(Path(tmp, "output").read_text()
                                                                      if Path(tmp, "output").exists() else "")
             self.tries = [json.loads(line)["state"] for line in Path(tmp, "posts.tries").read_text().splitlines()] \
@@ -177,7 +216,8 @@ class StatusMapping(unittest.TestCase):
             (None, "failure", False),
         ):
             with self.subTest(reply=reply):
-                code, posts, _ = self.run_step(reply)
+                # Keep the missing-reply case on the real clock as a canary.
+                code, posts, _ = self.run_step(reply, virtual_time=reply is not None and reply["state"] == "running")
                 self.assertEqual(code == 0, ok)
                 self.assertEqual([(post["state"], post["context"]) for post in posts],
                                  [("pending", "cmux-next/compile"), (state, "cmux-next/compile")])
@@ -231,7 +271,8 @@ class StatusMapping(unittest.TestCase):
         for env, git_reads in (({"HEAD_SHA": SHA}, 1), ({}, 1), ({"HEAD_SHA": "b" * 40, "PR": "28059"}, 0),
                                ({"HEAD_SHA": "b" * 40, "SUPERSEDED_GATE": "0"}, 0)):
             with self.subTest(env=env):
-                code, posts, reads = self.run_step(self.reply("superseded"), WAIT_SECONDS="5", READ_GAP="1", **env)
+                code, posts, reads = self.run_step(self.reply("superseded"), virtual_time=True,
+                                                    WAIT_SECONDS="5", READ_GAP="1", **env)
                 self.assertEqual((code, posts[-1]["state"]), (1, "failure"))
                 self.assertTrue(posts[-1]["description"].startswith("[no-verdict] No compile result for this head"))
                 self.assertGreaterEqual(len(reads), 2)
@@ -239,14 +280,14 @@ class StatusMapping(unittest.TestCase):
 
     def test_the_superseded_gate_is_a_repo_variable_defaulting_on(self):
         for name in ("compile-status", "release-compile-fast"):
-            job = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"][name]
+            job = workflow_job(name)
             env = next(step["env"] for step in job["steps"] if "run" in step and "SUPERSEDED_GATE" in step.get("env", {}))
             self.assertEqual(env["SUPERSEDED_GATE"], "${{ vars.CMUX_NEXT_SUPERSEDED_COMPILE_GATE || '1' }}")
-        admission = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile-fast-admission"]
+        admission = workflow_job("release-compile-fast-admission")
         self.assertIn("needs.release-compile-fast.outputs.verdict != 'superseded'", admission["if"])
 
     def test_a_stale_push_without_a_verdict_skips_the_mac_fallback_behind_a_repo_variable(self):
-        job = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile-fast"]
+        job = workflow_job("release-compile-fast")
         env = next(step["env"] for step in job["steps"] if "run" in step and "STALE_PUSH_GATE" in step.get("env", {}))
         self.assertEqual(env["STALE_PUSH_GATE"], "${{ vars.CMUX_NEXT_STALE_PUSH_MAC_FALLBACK || '1' }}")
         script = (WORKFLOW.parents[2] / "scripts/ci/cmux-next-steps/fast-fleet-compile-check.sh").read_text(encoding="utf-8")
@@ -264,11 +305,12 @@ class StatusMapping(unittest.TestCase):
                 code, posts, _ = self.run_step(self.reply("running", status_poster="controller", **bad), PR="28059")
                 self.assertEqual((code, posts[-1]["state"]), (1, "failure"))
         # A push head has no pull request for the controller to post on: the mark is ignored and the job waits.
-        code, posts, reads = self.run_step(self.reply("running", status_poster="controller"))
+        code, posts, reads = self.run_step(self.reply("running", status_poster="controller"), virtual_time=True)
         self.assertEqual((code, posts[-1]["state"]), (1, "failure"))
         self.assertTrue(reads and not reads[0].endswith("&wait=1"), reads)
         # An unmarked pull request receipt drops back to the long blocking read after the first look.
-        _, _, reads = self.run_step(self.reply("running"), PR="28059", WAIT_SECONDS="8", READ_GAP="1")
+        _, _, reads = self.run_step(self.reply("running"), virtual_time=True, PR="28059",
+                                    WAIT_SECONDS="8", READ_GAP="1")
         self.assertTrue(len(reads) >= 3 and reads[0].endswith("&phase=tip") and reads[1].endswith("&wait=1")
                         and not reads[2].endswith("&wait=1"), reads)
 
@@ -293,8 +335,9 @@ class StatusMapping(unittest.TestCase):
         _, _, reads = self.run_step(self.reply("pass"), BAD_BOUND="3000")
         self.assertEqual(reads, [f"https://results/v1/{SHA}?repo=manaflow-ai%2Fcmux&wait=1800"])
         # Every read asks for no more than what is left of the overall deadline, and gets --max-time of it.
-        _, posts, reads = self.run_step(self.reply("running"), WAIT_SECONDS="12")
-        self.assertTrue(reads and all(int(read.rsplit("=", 1)[1]) <= 6 for read in reads), reads)
+        _, posts, reads = self.run_step(self.reply("running"), virtual_time=True, WAIT_SECONDS="12")
+        self.assertEqual([int(read.rsplit("=", 1)[1]) for read in reads], [6, 5, 5, 4, 4, 3, 3, 2, 2, 1, 1])
+        self.assertEqual(self.waits, ["1"] * 11)
         self.assertEqual(posts[-1]["state"], "failure")
         self.assertTrue(posts[-1]["description"].startswith("[no-verdict] No compile result for this head"))
 
@@ -398,8 +441,8 @@ class StatusMapping(unittest.TestCase):
             curl = bin_dir / "curl"
             curl.write_text(FAKE_CURL)
             curl.chmod(0o755)
-            done = subprocess.run(
-                ["bash", "-e", "-c", script], capture_output=True, text=True, timeout=60,
+            done = busy_host.run(
+                ["bash", "-e", "-c", script], capture_output=True, text=True, hang_guard=60,
                 env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": tmp, "GH_TOKEN": "t", "SHA": SHA,
                      "API": f"https://api.github.com/repos/{REPO}", "RUN_URL": "https://github.com/run/1",
                      "DOWN": "HTTP 530", "FAST": fast, "MAC": mac, "POSTS": str(Path(tmp, "posts")),
@@ -446,7 +489,7 @@ class StatusMapping(unittest.TestCase):
     def test_every_cmux_next_compile_post_waits_out_a_rate_limit(self):
         """The detector of this class: every step that posts cmux-next/compile uses the one post(), which reads the
         answer, names it, and waits out a GitHub rate limit; no bare curl to the statuses API sits beside it."""
-        workflow = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
+        workflow = workflow_jobs()
         posters = {name: step["run"] for name, j in workflow.items() for step in j.get("steps", [])
                    if '"cmux-next/compile"' in step.get("run", "")}
         self.assertEqual(sorted(posters), ["compile-status", "compile-status-handoff"])
@@ -501,8 +544,8 @@ class StatusMapping(unittest.TestCase):
                 self.assertRegex(said, base_red_excuse().COMPILE_STATUS_NO_VERDICT)
                 self.assertNotRegex(self.stdout, NO_VERDICT_LINE)
         # Down after the bad-answer bound, too.
-        code, posts, _ = self.run_step(None, CODES="503", BAD_BOUND="2", READ_GAP="1", WAIT_SECONDS="2400",
-                                       HEAD_SHA=newer)
+        code, posts, _ = self.run_step(None, virtual_time=True, CODES="503", BAD_BOUND="2", READ_GAP="1",
+                                       WAIT_SECONDS="2400", HEAD_SHA=newer)
         self.assertEqual(code, 0)
         self.assertTrue(posts[-1]["description"].startswith("[no-verdict] [superseded] Results service down (HTTP 503 for "))
         # The head not moved, unreadable, or the gate off: no verdict and a red, as before.
@@ -521,15 +564,17 @@ class StatusMapping(unittest.TestCase):
         # Probes see a 404 (the service up), then every read is a 503 or a 530: handed off after BAD_BOUND.
         for bad in ("503", "530", "000", "403"):
             with self.subTest(code=bad):
-                started = time.monotonic()
-                code, posts, reads = self.run_step(None, CODES=bad, BAD_BOUND="3", READ_GAP="1", FALLBACK="true",
-                                                   WAIT_SECONDS="2400")
-                self.assertLess(time.monotonic() - started, 20)
+                with busy_host.StallWatch() as watch:
+                    code, posts, reads = self.run_step(None, virtual_time=True, CODES=bad, BAD_BOUND="3", READ_GAP="1",
+                                                       FALLBACK="true", WAIT_SECONDS="2400")
+                self.assertLess(watch.running(), 20)
                 self.assertEqual(code, 0)
-                self.assertTrue(self.output.startswith(f"handoff=HTTP {bad} for "), self.output)
-                self.assertGreaterEqual(len(reads), 1)
+                self.assertEqual(self.output.strip(), f"handoff=HTTP {bad} for 2 s")
+                self.assertEqual(self.waits, ["1", "1"])
+                self.assertEqual(len(reads), 2)
         # A deadline shorter than the bound still hands a bad last answer off, never "no compile result".
-        code, posts, _ = self.run_step(None, CODES="530", WAIT_SECONDS="3", READ_GAP="1", FALLBACK="true")
+        code, posts, _ = self.run_step(None, virtual_time=True, CODES="530", WAIT_SECONDS="3",
+                                       READ_GAP="1", FALLBACK="true")
         self.assertEqual((code, [p["state"] for p in posts]), (0, ["pending", "pending"]))
         self.assertTrue(self.output.startswith("handoff=HTTP 530 for "), self.output)
         # A 404 (no result yet) is the service up: read again, and the pass that follows is the verdict.
@@ -553,7 +598,7 @@ class Placement(unittest.TestCase):
         self.assertEqual(job()["outputs"]["handoff"], "${{ steps.wait.outputs.handoff }}")
         # The fallback's own conditions: release-compile runs for a push (when release-compile-fast has no verdict)
         # and for a full-ci or mac_release same-repository pull request.
-        release = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile"]["if"]
+        release = workflow_job("release-compile")["if"]
         for needle in ("github.event_name != 'pull_request'", "contains(needs.path_route.outputs.labels, ',full-ci,')",
                        "needs.path_route.outputs.mac_release == 'true'", "(github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true')"):
             self.assertIn(needle, release)
@@ -578,12 +623,14 @@ class FastCheckLinuxRoute(unittest.TestCase):
     two hours while this result had passed both). Pass and fail are verdicts; anything else is unavailable, and
     the Mac fallback runs. A fail keeps the step red, as the gateway path's does."""
 
-    def run_step(self, reply: dict | None, gateway: str = "", **env: str) -> tuple[int, str, list[str]]:
+    def run_step(self, reply: dict | None, gateway: str = "", *, virtual_time: bool = False,
+                 **env: str) -> tuple[int, str, list[str]]:
         if reply is None or reply.get("state") == "running":
             env = {**env, "WAIT_SECONDS": "5", "READ_GAP": "1"}  # no terminal answer until the deadline: keep it short
         env = {**GAPS, **env}
-        step = next(step for step in yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
-                    ["release-compile-fast"]["steps"] if step.get("id") == "compile")
+        if virtual_time and int(env["READ_GAP"]) <= 0:
+            raise ValueError("virtual polling requires a positive read gap")
+        step = next(step for step in workflow_job("release-compile-fast")["steps"] if step.get("id") == "compile")
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp, "bin")
             bin_dir.mkdir()
@@ -591,12 +638,16 @@ class FastCheckLinuxRoute(unittest.TestCase):
             if reply is not None:
                 Path(tmp, "reply.json").write_text(json.dumps(reply))
             output = Path(tmp, "output")
-            done = subprocess.run(
-                ["bash", "-e", "-c", step["run"]], capture_output=True, text=True, timeout=60,
+            done = busy_host.run(
+                ["bash", "-e", "-c", (VIRTUAL_WAIT if virtual_time else "") + step["run"]],
+                capture_output=True, text=True, hang_guard=60,
                 env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": tmp, "REF": SHA, "REPO": REPO,
                      "GATEWAY": gateway, "RESULTS": "https://results/v1", "GITHUB_OUTPUT": str(output),
                      "HOME": tmp, "RUNNER_NAME": "r", "REPLY": str(Path(tmp, "reply.json")),
-                     "POSTS": str(Path(tmp, "posts")), "READS": str(Path(tmp, "reads")), **env})
+                     "POSTS": str(Path(tmp, "posts")), "READS": str(Path(tmp, "reads")),
+                     "WAIT_LOG": str(Path(tmp, "waits")), **env})
+            self.waits = Path(tmp, "waits").read_text().splitlines() if Path(tmp, "waits").exists() else []
+            self.stdout = done.stdout
             verdict = dict(line.split("=", 1) for line in output.read_text().splitlines()).get("verdict", "") \
                 if output.exists() else ""
             reads = Path(tmp, "reads").read_text().splitlines() if Path(tmp, "reads").exists() else []
@@ -620,10 +671,16 @@ class FastCheckLinuxRoute(unittest.TestCase):
             (None, "unavailable", True),
         ):
             with self.subTest(reply=reply):
-                code, got, reads = self.run_step(reply, WAIT_SECONDS="400")
+                # Keep the missing-reply case as a wall-clock canary; a
+                # synthetic running result can advance the same logical clock.
+                running = reply is not None and reply["state"] == "running"
+                code, got, reads = self.run_step(reply, virtual_time=running, WAIT_SECONDS="400")
                 self.assertEqual((got, code == 0), (verdict, ok))
                 self.assertTrue(reads and all(read.startswith(f"https://results/v1/{SHA}?repo=manaflow-ai%2Fcmux&wait=")
                                               for read in reads), reads)
+                if running:
+                    self.assertEqual([int(read.rsplit("=", 1)[1]) for read in reads], [2, 2, 1, 1])
+                    self.assertEqual(self.waits, ["1"] * 4)
 
     def test_a_superseded_push_whose_branch_moved_skips_the_mac_fallback(self):
         """note-554: superseded and the branch moved on is its own verdict, so neither admission nor the Mac Release
@@ -635,7 +692,7 @@ class FastCheckLinuxRoute(unittest.TestCase):
             with self.subTest(env=env):
                 code, verdict, reads = self.run_step(self.reply("superseded"), WAIT_SECONDS="400", **env)
                 self.assertEqual((code, verdict, len(reads)), (0, "unavailable", 1))
-        release = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile"]["if"]
+        release = workflow_job("release-compile")["if"]
         self.assertIn("needs.release-compile-fast.outputs.verdict == 'unavailable'", release)
 
     def test_a_gateway_runner_submits_its_own_check_and_never_reads_the_result(self):
@@ -644,16 +701,17 @@ class FastCheckLinuxRoute(unittest.TestCase):
         self.assertEqual((code, verdict, reads), (0, "unavailable", []))
 
     def test_a_service_down_after_the_probes_hands_off_after_the_bound(self):
-        started = time.monotonic()
-        code, verdict, reads = self.run_step(self.reply("pass"), CODES="530", BAD_BOUND="3", READ_GAP="1")
-        self.assertLess(time.monotonic() - started, 20)
+        code, verdict, reads = self.run_step(self.reply("pass"), virtual_time=True,
+                                             CODES="530", BAD_BOUND="3", READ_GAP="1")
         self.assertEqual((code, verdict), (0, "unavailable"))
-        self.assertGreaterEqual(len(reads), 1)
+        self.assertEqual([int(read.rsplit("=", 1)[1]) for read in reads], [1, 1])
+        self.assertEqual(self.waits, ["1", "1"])
+        self.assertIn("HTTP 530 for 2 s", self.stdout)
         code, verdict, reads = self.run_step(self.reply("pass"), PROBE_CODE="530")
         self.assertEqual((code, verdict, reads), (0, "unavailable", []))
 
     def test_the_wait_fits_the_job(self):
-        job = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile-fast"]
+        job = workflow_job("release-compile-fast")
         run = next(step["run"] for step in job["steps"] if step.get("id") == "compile")
         self.assertIn("WAIT_SECONDS:-1200", run)
         self.assertLessEqual(1200 + 120, job["timeout-minutes"] * 60 - 300)
@@ -667,7 +725,7 @@ def base_red_excuse():
 
 
 def handoff_job() -> dict:
-    return yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["compile-status-handoff"]
+    return workflow_job("compile-status-handoff")
 
 
 class ResultsServer(http.server.ThreadingHTTPServer):
@@ -708,7 +766,7 @@ class ResultsServer(http.server.ThreadingHTTPServer):
                 self.wfile.write(b"{}")
 
         super().__init__(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.serve_forever, daemon=True).start()
+        threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 
     @property
     def url(self) -> str:
@@ -729,8 +787,8 @@ class ResultsServiceDown(unittest.TestCase):
     def bash(self, script: str, **env: str) -> tuple[int, str, str]:
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp, "output")
-            done = subprocess.run(
-                ["bash", "-e", "-c", script], capture_output=True, text=True, timeout=120,
+            done = busy_host.run(
+                ["bash", "-e", "-c", script], capture_output=True, text=True, hang_guard=120,
                 env={"PATH": os.environ["PATH"], "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(output), "GH_TOKEN": "t",
                      "SHA": SHA, "REPO": REPO, "API": f"{self.server.url}/repos/{REPO}",
                      "RUN_URL": "https://github.com/run/1", "RESULTS": f"{self.server.url}/v1", **env})
@@ -744,9 +802,9 @@ class ResultsServiceDown(unittest.TestCase):
         return self.bash(script, DOWN=down, FAST=fast, MAC=mac)
 
     def test_a_pull_request_with_a_fallback_gets_the_fallbacks_verdict(self):
-        started = time.monotonic()
-        code, _, output = self.compile_status(FALLBACK="true", PR="40600")
-        self.assertLess(time.monotonic() - started, 15)  # two probes 1 s apart, not 40 minutes
+        with busy_host.StallWatch() as watch:
+            code, _, output = self.compile_status(FALLBACK="true", PR="40600")
+        self.assertLess(watch.running(), 15)  # two probes 1 s apart, not 40 minutes
         self.assertEqual(code, 0)
         self.assertEqual(output.strip(), "handoff=HTTP 530")
         self.assertEqual(len(self.server.reads), 2)
@@ -801,23 +859,21 @@ class ResultsServiceDown(unittest.TestCase):
         """A service that takes the connection and never answers: the read gets --max-time of what is left of the
         bound, not a 30-minute long poll, and the step hands off when it expires."""
         self.server.stall, self.server.probe_code = True, 404
-        started = time.monotonic()
-        code, _, output = self.compile_status(FALLBACK="true", BAD_BOUND="4")
-        self.assertLess(time.monotonic() - started, 15)
+        with busy_host.StallWatch() as watch:
+            code, _, output = self.compile_status(FALLBACK="true", BAD_BOUND="4")
+        self.assertLess(watch.running(), 15)
         self.assertEqual(code, 0)
         self.assertRegex(output.strip(), r"^handoff=HTTP 000 for [3-9] s$")
         self.assertEqual([p["state"] for p in self.server.posts], ["pending", "pending"])
-        step = next(step for step in yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
-                    ["release-compile-fast"]["steps"] if step.get("id") == "compile")
+        step = next(step for step in workflow_job("release-compile-fast")["steps"] if step.get("id") == "compile")
         self.server.reads.clear()
-        started = time.monotonic()
-        code, _, output = self.bash(step["run"], REF=SHA, GATEWAY="", PROBE_GAP="1", BAD_BOUND="4", SUPERSEDED_GATE="0")
-        self.assertLess(time.monotonic() - started, 15)
+        with busy_host.StallWatch() as watch:
+            code, _, output = self.bash(step["run"], REF=SHA, GATEWAY="", PROBE_GAP="1", BAD_BOUND="4", SUPERSEDED_GATE="0")
+        self.assertLess(watch.running(), 15)
         self.assertEqual((code, output.strip()), (0, "verdict=unavailable"))
 
     def test_the_fast_checks_route_hands_the_push_to_the_mac(self):
-        step = next(step for step in yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
-                    ["release-compile-fast"]["steps"] if step.get("id") == "compile")
+        step = next(step for step in workflow_job("release-compile-fast")["steps"] if step.get("id") == "compile")
         code, _, output = self.bash(step["run"], REF=SHA, GATEWAY="", PROBE_GAP="1", SUPERSEDED_GATE="0")
         self.assertEqual((code, output.strip()), (0, "verdict=unavailable"))
 
@@ -845,9 +901,7 @@ def assert_only_step_scripts_checked_out(case: unittest.TestCase, j: dict) -> No
     for retry in checkouts[1:]:
         case.assertEqual(retry.get("if"), CHECKOUT_FAILED)
     for checkout in checkouts:
-        # .github/actions/ci-infra-lay rides along once the job lays ci-stable itself (RFD 0284, #81601's batches).
-        lay = ".github/actions/ci-infra-lay"
-        case.assertEqual([p for p in checkout["with"]["sparse-checkout"].split() if p.strip("/") != lay], ["scripts/ci"])
+        case.assertEqual(checkout["with"]["sparse-checkout"].split(), ["scripts/ci"])
         case.assertIs(checkout["with"]["persist-credentials"], False)
 
 
@@ -1238,15 +1292,15 @@ class RetryAfterBound(unittest.TestCase):
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         server.daemon_threads = True
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         self.url = f"http://127.0.0.1:{server.server_address[1]}/x"
 
     def took(self, *argv: str) -> float:
-        started = time.monotonic()
-        subprocess.run([*argv, self.url], capture_output=True, timeout=60)
-        return time.monotonic() - started
+        with busy_host.StallWatch() as watch:
+            busy_host.run([*argv, self.url], capture_output=True, hang_guard=60)
+        return watch.running()
 
     def curl(self, *flags: str) -> list[str]:
         return ["curl", "-sS", "-o", "/dev/null", *flags]
@@ -1290,6 +1344,103 @@ class MovedStepScriptsFindTheirWrapper(unittest.TestCase):
                      if "BASH_SOURCE" in line and not line.lstrip().startswith("#")]
         self.assertEqual(offenders, [], "inlined as `bash -c`, ${BASH_SOURCE[0]} is empty: name the path from the "
                          "workspace root (scripts/ci/...)")
+
+
+class CompileStatusWorkflowParseTests(unittest.TestCase):
+    def test_moved_step_expansion_reuses_exact_text_and_tracks_dependencies(self):
+        import cmux_next_step_text as steps
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            rel = "scripts/ci/cmux-next-steps/sample.sh"
+            script = root / rel
+            script.parent.mkdir(parents=True)
+            manifest = root / steps.SLOW_CHECKS
+            script.write_text("#!/bin/bash\n# header\necho one\n\ncat " + steps.SLOW_CHECKS + "\n")
+            manifest.write_text("# header\nfirst-check\n\n")
+            text = ("jobs:\n  first:\n    run: bash -e " + rel
+                    + "\n  second:\n    steps:\n      - name: sample\n        run: bash -e ../" + rel + "\n")
+            steps._inline_plan.cache_clear()
+            steps._expanded_text.cache_clear()
+            self.addCleanup(steps._inline_plan.cache_clear)
+            self.addCleanup(steps._expanded_text.cache_clear)
+            with mock.patch.object(steps, "ROOT", root):
+                def reference(raw):
+                    def old(match):
+                        indent = match.group(1) + "  "
+                        body = "".join(indent + line if line.strip() else line
+                                       for line in steps.step_body(match.group(2)).splitlines(keepends=True))
+                        return f"{match.group(1)}run: |\n{body.rstrip(chr(10))}"
+                    return steps.STEP_CALL_LINE.sub(old, raw)
+
+                expected = reference(text)
+                with mock.patch.object(steps, "step_body", wraps=steps.step_body) as read:
+                    first = steps.inline_steps(text)
+                    self.assertEqual(first, expected)
+                    self.assertIs(steps.inline_steps(text), first)
+                    self.assertEqual(read.call_count, 2)  # one fresh body read per invocation, not per occurrence
+                    self.assertEqual(steps._expanded_text.cache_info().misses, 1)
+                manifest.write_text("second-check\n")
+                updated = steps.inline_steps(text)
+                self.assertEqual(updated, reference(text))
+                self.assertNotEqual(updated, first)
+                self.assertIn("second-check", updated)
+                script.write_text("echo changed\n")
+                self.assertEqual(steps.inline_steps(text), reference(text))
+                edited = text.replace("first:", "renamed:")
+                self.assertEqual(steps.inline_steps(edited), reference(edited))
+                self.assertEqual(steps._expanded_text.cache_info().misses, 4)
+                script.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    steps.inline_steps(text)
+
+    def test_selected_job_copy_is_isolated_without_copying_unrelated_jobs(self):
+        class Unrelated:
+            def __deepcopy__(self, memo):
+                raise AssertionError("unrelated job was copied")
+
+        with tempfile.TemporaryDirectory() as folder:
+            workflow = Path(folder) / "workflow.yml"
+            workflow.write_text("fixture", encoding="utf-8")
+            shared = {"steps": [{"run": "echo original"}]}
+            jobs = {"first": shared, "alias": shared, "unrelated": Unrelated()}
+            with mock.patch.object(sys.modules[__name__], "inline_steps", side_effect=lambda raw: raw), \
+                    mock.patch.object(sys.modules[__name__], "_parse_jobs", return_value=jobs):
+                first = workflow_job("first", workflow)
+                first["steps"][0]["run"] = "changed"
+                self.assertEqual(workflow_job("first", workflow), shared)
+                self.assertEqual(workflow_job("alias", workflow), shared)
+                self.assertEqual(shared["steps"][0]["run"], "echo original")
+                with self.assertRaises(KeyError):
+                    workflow_job("missing", workflow)
+
+    def test_expanded_content_cache_preserves_semantics_and_isolation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            workflow = root / "workflow.yml"
+            script = root / "step.sh"
+            text = "jobs:\n  first: &job\n    if: true\n    run: SCRIPT\n  second: *job\n"
+            workflow.write_text(text, encoding="utf-8")
+            script.write_text("echo one", encoding="utf-8")
+
+            def expand(raw):
+                return raw.replace("SCRIPT", script.read_text(encoding="utf-8"))
+
+            _parse_jobs.cache_clear()
+            self.addCleanup(_parse_jobs.cache_clear)
+            with mock.patch.object(sys.modules[__name__], "inline_steps", side_effect=expand):
+                expected = yaml.safe_load(expand(text))["jobs"]
+                first = workflow_jobs(workflow)
+                self.assertEqual(first, expected)
+                first["first"]["run"] = "changed by caller"
+                self.assertEqual(workflow_jobs(workflow), expected)
+                info = _parse_jobs.cache_info()
+                self.assertEqual((info.hits, info.misses), (1, 1))
+                script.write_text("echo two", encoding="utf-8")
+                self.assertEqual(workflow_jobs(workflow)["second"]["run"], "echo two")
+                self.assertEqual(_parse_jobs.cache_info().misses, 2)
+                workflow.write_text(text.replace("if: true", "if: false"), encoding="utf-8")
+                self.assertIs(workflow_jobs(workflow)["first"]["if"], False)
+                self.assertEqual(_parse_jobs.cache_info().misses, 3)
 
 
 if __name__ == "__main__":

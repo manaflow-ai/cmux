@@ -142,12 +142,19 @@ def owned(runner: str) -> bool:
     # whose admission hook runs only this build. Without it the dedicated
     # builder compiled every head cold (425 cache misses, xcodebuild 505 s
     # against 254 s on the signer Mac, run 39396919366).
-    return re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda(?:-[0-9]+)?|nightly-next)', runner) is not None
+    if re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda(?:-[0-9]+)?|nightly-next)', runner) is not None:
+        return True
+    return (
+        os.environ.get('RUNNER_ENVIRONMENT', '').strip() == 'self-hosted'
+        and bool(runner)
+        and os.environ.get('RUNNER_NAME', '') == runner
+        and not runner.lower().startswith(('blacksmith-', 'github actions'))
+    )
 
 
 def nightly_only(runner: str) -> bool:
-    """A runner of the dedicated nightly-only Macs (<member>-glaeda-nightly-only[-xl]-K)."""
-    return re.fullmatch(r'[a-zA-Z0-9._-]+-glaeda-nightly-only-(?:xl-)?[0-9]+', runner) is not None
+    """A runner of the dedicated nightly-only Macs (<member>-[glaeda-]nightly-only[-xl]-K)."""
+    return re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda-)?nightly-only-(?:xl-)?[0-9]+', runner) is not None
 
 
 def dedicated(runner: str) -> bool:
@@ -933,6 +940,30 @@ def prune_host(root: Path, workspace: Path | None = None) -> str:
     return why
 
 
+def report_host_selection(root: Path, clean: str, note: str, after_failure: bool, pruned: bool) -> None:
+    """Checks API receipt for the actual host tree. Reasons can contain source paths, so use fixed codes."""
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        return
+    tree = {ONE_JOB_STATE: 'primary', OVERLAP_STATE: 'overlap'}.get(root.parent.name, 'shared')
+    mode = 'clean' if clean else 'incremental'
+    if clean:
+        reason = 'no_prior_build' if clean == 'no earlier build on this builder' else 'unknown'
+    elif after_failure:
+        reason = 'after_failure'
+    elif note == 'the toolchain, a build setting, a lockfile or a submodule changed':
+        reason = 'inputs_changed'
+    elif note in ('no readable record of the last build', 'the last built commit cannot be compared'):
+        reason = 'prior_unknown'
+    else:
+        reason = 'structure_changed' if note else 'kept'
+    try:
+        load = f'{os.getloadavg()[0]:.2f}'
+    except (AttributeError, OSError):
+        load = 'unknown'
+    print(f'::notice title=Nightly Release state::v=1 mode={mode} reason={reason} '
+          f'cas_pruned={int(pruned)} tree={tree} load1_prepare={load} cpus={os.cpu_count() or "unknown"}')
+
+
 def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]:
     """Ready ROOT/DerivedData for the tree cloned into ROOT/src; returns (mode, reason). The caller
     holds ROOT's lock."""
@@ -940,7 +971,7 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     state_file = root / HOST_STATE
     state = read_state(state_file)
     key = input_key(src, toolchain)
-    prune_host(root, workspace)
+    pruned = bool(prune_host(root, workspace))
     reason = clean_reason(state, key, src)
     note = '' if reason else change_note(state, key, src)
     derived_data = root / 'DerivedData'
@@ -971,6 +1002,7 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     temporary = state_file.with_suffix('.tmp')
     temporary.write_text(json.dumps(state, sort_keys=True))
     temporary.replace(state_file)
+    report_host_selection(root, reason, note, state['after_failure'], pruned)
     if reason:
         log_build(root, 'clean', reason, head)
         return 'clean', reason

@@ -19,8 +19,13 @@ chief_bin="$RUNNER_TEMP/cmux-next-optchat-chief/optchat-chief"
 # consecutive promotions on 2026-10-19/20 left these inputs unchanged.
 export CMUX_NEXT_OPTCHAT_CHIEF_INPUT_KEYED=1
 if [[ -z "${CMUX_NEXT_OPTCHAT_CHIEF_CACHE:-}" ]]; then
-  case "${RUNNER_NAME:-}" in
-    *-glaeda|*-glaeda-*)
+is_owned_mac=0
+case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) is_owned_mac=1 ;; esac
+if [ "$is_owned_mac" = 0 ] && [ "${RUNNER_OS:-$(uname -s | sed 's/^Darwin$/macOS/')}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ] && [ -n "${RUNNER_NAME:-}" ] && [[ "${RUNNER_NAME}" != blacksmith-* ]] && [[ "${RUNNER_NAME}" != "GitHub Actions"* ]] && [[ "${RUNNER_ENVIRONMENT:-self-hosted}" == self-hosted ]]; then
+  is_owned_mac=1
+fi
+  case "$is_owned_mac" in
+    1)
       # The nightly runners are named <host>-glaeda-nightly-only[-xl]-N; the old *-glaeda-[0-9]* pattern matched
       # none of them, so the Chief's cache fell back into the checkout and was cleaned away every run.
       # Per host, not per runner slot: a nightly Mac rotates up to 8 runner slots, so a per-slot cache missed the

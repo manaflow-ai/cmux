@@ -10,11 +10,32 @@ set -euo pipefail
 # files.cmux.com trickled at 6 KB/s, a slice that build would have thrown away.
 client_arch=universal
 [[ "${NIGHTLY_COMPILE_ARCHS:-}" == arm64 ]] && client_arch=arm64
-scripts/cmux-next/pin-cmux-tui.sh fetch-acpmux
-acpmux_bin="$(scripts/cmux-next/pin-cmux-tui.sh acpmux-path)"
-[[ -x "$acpmux_bin" ]] || { echo "error: fetched tree has no executable acpmux companion" >&2; exit 1; }
-echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
-echo "Using attested same-tree acpmux companion: $acpmux_bin"
+fetch_acpmux() {
+  scripts/cmux-next/pin-cmux-tui.sh fetch-acpmux
+  acpmux_bin="$(scripts/cmux-next/pin-cmux-tui.sh acpmux-path)"
+  [[ -x "$acpmux_bin" ]] || { echo "error: fetched tree has no executable acpmux companion" >&2; exit 1; }
+  echo "Using attested same-tree acpmux companion: $acpmux_bin"
+}
+if [[ "${1:-}" == verify-acpmux ]]; then
+  fetch_acpmux
+  exit 0
+fi
+
+# The arm64 builder's Xcode phase only creates bin/acpmux -> cmux. Use the
+# same input as a pending tree during compilation. The mandatory fetch joins
+# before the real client install, separately from the optional prefetch below.
+if [[ "${GITHUB_JOB:-}" == nightly-next-build && "${TRACK:-}" == nightly-next &&
+      "$client_arch" == arm64 && "${CMUX_TUI_TREE_TARGET:-}" == aarch64-apple-darwin &&
+      "${CMUX_TUI_TREE_KEY:-}" =~ ^[0-9a-f]{40}$ && "${CMUX_TUI_CLIENT_COMMIT:-}" =~ ^[0-9a-f]{40}$ ]] &&
+    grep -qx 'mode=alias-to-cmux' scripts/cmux-next/bundle-acpmux.sh &&
+    python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" tree-acpmux -- \
+      bash "$0" verify-acpmux; then
+  bash scripts/ci/nightly-steps/inline-07-stand-in-for-the-acpmux-compan.sh
+  echo "NIGHTLY_ACPMUX_FETCH=$CMUX_TUI_TREE_KEY:$CMUX_TUI_CLIENT_COMMIT" >> "$GITHUB_ENV"
+else
+  fetch_acpmux
+  echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
+fi
 
 # The resolved client "Bundle the cmux-tui client" installs after the compile: fetch and verify it into
 # CMUX_TUI_CLIENT_CACHE now, in the background beside the compile, on a scratch bundle. Its downloads took
@@ -26,7 +47,7 @@ if [[ "${CMUX_TUI_CLIENT_COMMIT:-}" =~ ^[0-9a-f]{40}$ && -n "${CMUX_TUI_CLIENT_C
   rm -rf "${scratch%/*}"
   mkdir -p "$scratch/Contents"
   # The token reaches only the prefetch (its attestation check), never the fetch above.
-  GH_TOKEN="${PREFETCH_GH_TOKEN:-}" \
+  CMUX_TUI_CLIENT_LOCAL="" GH_TOKEN="${PREFETCH_GH_TOKEN:-}" \
     python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" cmux-tui-client -- \
     ./scripts/install-cmux-tui-client.sh "$scratch" \
     --arch "$client_arch" \
@@ -34,5 +55,6 @@ if [[ "${CMUX_TUI_CLIENT_COMMIT:-}" =~ ^[0-9a-f]{40}$ && -n "${CMUX_TUI_CLIENT_C
     --expected-commit "$CMUX_TUI_CLIENT_COMMIT" \
     --require-capability wireguard-hub \
     --require-acpmux \
+    --require-companions \
     || echo "::warning title=cmux-tui prefetch::could not start; Bundle the cmux-tui client downloads it"
 fi

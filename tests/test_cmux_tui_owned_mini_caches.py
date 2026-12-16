@@ -25,7 +25,10 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-tui.yml"
-OWNED = "contains(runner.name, '-glaeda')"
+OWNED_FORMS = (
+    "contains(runner.name, '-glaeda')",
+    "(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))",
+)
 
 
 def macos_steps() -> list[dict]:
@@ -51,14 +54,14 @@ class OwnedMiniCaches(unittest.TestCase):
     def test_setup_go_has_no_actions_cache_on_an_owned_mini(self) -> None:
         step = step_using(self.steps, "actions/setup-go@")
         cache = squash((step.get("with") or {}).get("cache", ""))
-        self.assertEqual(cache, "${{ !" + OWNED + " }}", f"setup-go cache is {cache!r}")
+        self.assertIn(cache, tuple("${{ !" + o + " }}" for o in OWNED_FORMS), f"setup-go cache is {cache!r}")
 
     def test_rust_cache_saves_from_an_owned_mini_only_on_feat_cmux_next(self) -> None:
         step = step_using(self.steps, "swatinem/rust-cache@")
         save_if = squash((step.get("with") or {}).get("save-if", ""))
-        self.assertEqual(
+        self.assertIn(
             save_if,
-            "${{ !" + OWNED + " || github.ref == 'refs/heads/feat-cmux-next' }}",
+            tuple("${{ !" + o + " || github.ref == 'refs/heads/feat-cmux-next' }}" for o in OWNED_FORMS),
             f"rust-cache save-if is {save_if!r}",
         )
 

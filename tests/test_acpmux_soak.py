@@ -88,6 +88,12 @@ if args[:2] in (["daemon", "start"], ["daemon", "status"]):
             {"name": "login environment", "atMs": 2100, "ms": 9900},
             {"name": "agents may spawn", "atMs": 12000, "ms": 0}]}}))
         sys.exit(0)
+    if mode == "leak" and args[1] == "start":
+        stray = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(120)"],
+                                 cwd=home, start_new_session=True, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(sys.argv[0] + ".leaked", "a") as record:
+            print(stray.pid, file=record)
     if args[1] == "start" and not os.path.exists(pidfile):
         daemon = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -115,6 +121,18 @@ if mode == "stall":
     open(os.path.join(home, "stalls", "stall-1.txt"), "w").write("stacks")
 sys.exit(0)
 '''
+
+
+def alive(pid: int) -> bool:
+    """A process that exists and is no zombie (a reaped child of init is gone; ps shows a zombie as Z)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith("Z")
 
 
 class AcpmuxSoakTests(unittest.TestCase):
@@ -161,6 +179,22 @@ class AcpmuxSoakTests(unittest.TestCase):
         self.assertEqual((again_status, json.dumps(again), again_out, self.stderr),
                          (status, expected, out, stderr))
         self.assertTrue((out / "report.json").is_file())
+
+    def test_what_the_soak_started_is_gone_when_it_returns(self) -> None:
+        """Runs 49045229526 and 49140538771 (2026-12-13): the soak's harness updater left `brew upgrade` running in
+        the soak's home past `daemon stop --end-agents`, and "Refuse stray processes before the Sparkle key" failed
+        the nightly on it. The soak ends what it started, even what ignores SIGTERM, and says so."""
+        status, report, out = self.soak("leak")
+        self.assertEqual(status, 0, report)
+        leaked = [int(line) for line in (out.parent / "acpmux.leaked").read_text().split()]
+        self.assertTrue(leaked)
+        for pid in leaked:
+            with self.subTest(pid=pid):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and alive(pid):
+                    time.sleep(0.1)
+                self.assertFalse(alive(pid), f"pid {pid} outlived the soak")
+        self.assertEqual(sorted(row["pid"] for row in report["leftovers"]), sorted(leaked))
 
     def test_an_acpmux_that_answers_passes(self) -> None:
         status, report, _ = self.observe("ok")

@@ -273,7 +273,10 @@ class Workflow(unittest.TestCase):
         jobs = self.doc["jobs"]
         for job in ("fast-tier", "generated-files", "daemon-test", "swift-test", "swift-canary"):
             text = yaml.safe_dump(jobs[job])
-            self.assertTrue(any(f"needs.path_route.outputs.{tier}" in text for tier in carry.CARRIED_TIERS), job)
+            # A job that runs only on the feat-cmux-next push (fast-tier since cmux#72420: pull requests compile no
+            # Mac app on our machines) never meets a carried tier: a push runs every tier.
+            push_only = "&& ((github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')))" in str(jobs[job].get("if", ""))
+            self.assertTrue(push_only or any(f"needs.path_route.outputs.{tier}" in text for tier in carry.CARRIED_TIERS), job)
 
     def test_new_files_start_the_workflow(self):
         paths = self.doc[True]["pull_request"]["paths"] if True in self.doc else self.doc["on"]["pull_request"]["paths"]

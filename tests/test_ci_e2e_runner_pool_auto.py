@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """`e2e_runner_pool.py --requested auto` answers with a pool, as its callers' gates expect.
 
-cmux-next-frame-pacing.yml and iroh-release-gate.yml ask it for a runner with
+Its gates (iroh-release-gate.yml, the iOS suites) ask it for a runner with
 `--requested auto` and take an owned Mac only when it answers with a glaeda
-label. A merge from main brought back a `ui_run(args.test_filter)` check whose
+label. cmux-next-frame-pacing.yml asked too until CI v2 step 9 (cmux#75263):
+its bench now asks RFD 0185's mac-gui (#81072, #81279), checked below. A merge from main brought back a `ui_run(args.test_filter)` check whose
 function and flag feat-cmux-next had removed, so every auto pick raised
 NameError, the gates read the empty answer as "no owned Mac free", and the
 frame pacing bench never ran (cx-v9hdp).
@@ -61,18 +62,17 @@ def test_an_auto_pick_with_no_owned_mac_free_names_a_blacksmith_pool() -> None:
 
 AWS = "glaeda-aws-std-xcode-26.6"
 MINI = "glaeda-std-xcode-26.6"
+GUI_GRANT = "mac-gui"
+FRAME_PACING = ROOT / ".github/workflows/cmux-next-frame-pacing.yml"
 
 
-def frame_pacing_pick(labels: list[str], *, busy: tuple[str, ...] = (), fork: bool = False,
-                      gui_setting: str | None = None) -> str:
-    """Drive the workflow's actual gate environment through the real observer and picker."""
-    workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-frame-pacing.yml").read_text())
-    gate = next(step for step in workflow["jobs"]["gate"]["steps"] if step.get("id") == "decide")
-    env = {key: str(value) for key, value in gate["env"].items() if "${{" not in str(value)}
-    env.update({"GH_REPO": "manaflow-ai/cmux", "GITHUB_REPOSITORY": "manaflow-ai/cmux",
-                "ROUTE_TOKEN": "fixture", "FORK_PULL_REQUEST": str(fork).lower()})
-    if gui_setting is not None:
-        env["CMUX_CI_GUI_REQUIRED"] = gui_setting
+def gui_suite_pick(labels: list[str], *, busy: tuple[str, ...] = (), fork: bool = False,
+                   full_suite: bool = True) -> str:
+    """Drive a GUI suite's pick (RUN_FULL_SUITE, State.gui_required) through the real observer and picker."""
+    env = {"GH_REPO": "manaflow-ai/cmux", "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+           "ROUTE_TOKEN": "fixture", "FORK_PULL_REQUEST": str(fork).lower()}
+    if full_suite:
+        env["RUN_FULL_SUITE"] = "true"
     runners = [{"name": label, "status": "online", "busy": label in busy,
                 "labels": [{"name": label}]} for label in labels]
     with mock.patch.object(simple_pool_picker.LiveState, "runners", return_value=runners), \
@@ -85,27 +85,54 @@ def frame_pacing_pick(labels: list[str], *, busy: tuple[str, ...] = (), fork: bo
     return out.getvalue().strip()
 
 
-def test_frame_pacing_skips_an_idle_headless_pool() -> None:
-    label = frame_pacing_pick([AWS])
+def test_a_gui_suite_skips_an_idle_headless_pool() -> None:
+    label = gui_suite_pick([AWS])
     assert not label.startswith("glaeda-"), label
 
 
-def test_frame_pacing_selects_available_gui_pool_beside_headless_pool() -> None:
-    assert frame_pacing_pick([AWS, MINI]) == MINI
+def test_a_gui_suite_selects_available_gui_pool_beside_headless_pool() -> None:
+    assert gui_suite_pick([AWS, MINI]) == MINI
 
 
-def test_frame_pacing_skips_when_gui_pool_is_busy_even_with_headless_capacity() -> None:
-    label = frame_pacing_pick([AWS, MINI], busy=(MINI,))
+def test_a_gui_suite_skips_when_gui_pool_is_busy_even_with_headless_capacity() -> None:
+    label = gui_suite_pick([AWS, MINI], busy=(MINI,))
     assert not label.startswith("glaeda-"), label
 
 
-def test_frame_pacing_fork_never_selects_owned_pool() -> None:
-    label = frame_pacing_pick([AWS, MINI], fork=True)
+def test_a_fork_never_selects_owned_pool() -> None:
+    label = gui_suite_pick([AWS, MINI], fork=True)
     assert not label.startswith("glaeda-"), label
 
 
 def test_non_gui_work_can_still_select_headless_capacity() -> None:
-    assert frame_pacing_pick([AWS], gui_setting="false") == AWS
+    assert gui_suite_pick([AWS], full_suite=False) == AWS
+
+
+def bench_runs_on(*, owned: str = "1", attempt: int = 1, owner: str = "manaflow-ai") -> str:
+    """cmux#75263 (CI v2 step 9) and #81072/#81279: the frame pacing gate no longer picks a pool; the bench asks
+    RFD 0185's mac-gui (GUI-session runners only, never a headless or AWS pool) on attempt 1 with owned Macs on."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    from test_seed_derived_data import evaluate, github_context
+    pools = json.loads((ROOT / ".github" / "runners.json").read_text(encoding="utf-8"))["pools"]
+    expression = yaml.safe_load(FRAME_PACING.read_text())["jobs"]["bench"]["runs-on"]
+    expression = expression.replace("fromJSON(vars.RUNNER_POOLS).macos_26", f"'{pools['macos_26']['members'][0]}'")
+    context = github_context("push", ref="refs/heads/feat-cmux-next", CI_PR_POOL_OWNED=owned)
+    context["vars"].pop("MACOS_RUNNER_26", None)
+    context["github"].update(repository="manaflow-ai/cmux", repository_owner=owner, run_attempt=attempt)
+    return evaluate(expression, context)
+
+
+def test_frame_pacing_bench_takes_only_the_gui_label() -> None:
+    assert bench_runs_on() == GUI_GRANT
+    gate = yaml.safe_load(FRAME_PACING.read_text())["jobs"]["gate"]
+    assert "e2e_runner_pool" not in json.dumps(gate), "the gate picks no pool: the CI controller places the bench"
+
+
+def test_frame_pacing_bench_never_takes_a_headless_or_aws_pool() -> None:
+    for label in (bench_runs_on(), bench_runs_on(attempt=2), bench_runs_on(owned="0"), bench_runs_on(owner="someone")):
+        assert not label.startswith("glaeda-") and "aws" not in label, label
+    assert bench_runs_on(owner="someone") == "macos-26"
+    assert bench_runs_on(attempt=2) != GUI_GRANT and bench_runs_on(owned="0") != GUI_GRANT
 
 
 def load_tests(loader, tests, pattern):

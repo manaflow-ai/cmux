@@ -200,10 +200,12 @@ jobs:
             # (cmux-infra#3491): the one label's expression without vars.CI_OVERFLOW_LINUX.
             sys.path.insert(0, str(ROOT / "scripts" / "ci"))
             import one_linux_label
-            owned_only = (f"${{{{ {one_linux_label.OWNER_GUARD} || {one_linux_label.FORK_PR} || "
-                          f"'{one_linux_label.LABEL}' }}}}")
-            self.assertEqual(label, owned_only)
-            self.assertNotIn("CI_OVERFLOW_LINUX", label)
+            # RFD 0272: the fork branch may still name GitHub-hosted where the pool pick has not landed yet.
+            sys.path.insert(0, str(ROOT / "tests"))
+            import fork_pool
+            # A job reads the overflow switch before the label (CANONICAL); a feed or credentialed job keeps the plain tail.
+            shapes = {one_linux_label.CANONICAL, one_linux_label.CANONICAL.replace(f" || {one_linux_label.OVERFLOW}", "")}
+            self.assertIn(label, shapes | {fork_pool.as_github_hosted(shape) for shape in shapes})
         elif pool:
             self.assertEqual(pool.group(1), "linux_32")
             runners = json.loads((ROOT / ".github" / "runners.json").read_text(encoding="utf-8"))

@@ -535,7 +535,7 @@ class DistanceRouting(unittest.TestCase):
             def fake_run(args, **_kwargs):
                 calls.append(args)
                 return subprocess.CompletedProcess(args, 128, stdout="", stderr="fatal: the remote hung up")
-            with unittest.mock.patch.object(wd.subprocess, "run", side_effect=fake_run), \
+            with unittest.mock.patch.object(wd, "run_bounded", side_effect=fake_run), \
                     unittest.mock.patch.object(wd, "have_tree", return_value=False), \
                     unittest.mock.patch.object(wd, "is_shallow", return_value=True):
                 wd._deadline[0] = time.monotonic() + 30
@@ -716,7 +716,7 @@ class Refit(unittest.TestCase):
         self.assertFalse(wd.usable(failed))
 
     def test_collect_reads_every_log_without_a_glob(self):
-        with unittest.mock.patch.object(wd.subprocess, "run") as run:
+        with unittest.mock.patch.object(wd, "run_bounded") as run:
             run.return_value.stdout = json.dumps({"at": "x"}) + "\n"
             self.assertEqual(wd.collect_rows(["cmux14"]), [{"at": "x"}])
         command = run.call_args[0][0][-1]

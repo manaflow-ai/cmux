@@ -38,7 +38,9 @@ segment, and only the cmux NEXT classification accepts ring-tagged items. Every 
       feed is fine: the feed keeps 2 builds, so a nightly published an hour later drops the picked one.
   record-pulled --pulled PULLED.json --builds B[,B...] --reason R --out OUT.json
       The stable pulled.json with these builds added; pick never takes a build listed there again.
-  write-feed --feed OUT --expect-sha256 HEX|absent
+  stable-signature --feed XML --archive DMG
+      Recreate an existing immutable signature sidecar with its original signing timestamp.
+  write-feed --feed OUT --expect-sha256 HEX|absent [--publish-build B]
       Writes the file to R2 as <NIGHTLY_NEXT_R2_PREFIX><basename> (only the stable prefix) only
       while the live object still has the bytes that were read (compare and swap).
   crash-delta --base-tree DIR --head-tree DIR
@@ -87,6 +89,7 @@ SHORT = re.compile(r"<sparkle:shortVersionString>\s*([^<]*?)\s*</sparkle:shortVe
 MINIMUM = re.compile(r"<sparkle:minimumSystemVersion>\s*([^<]*?)\s*</sparkle:minimumSystemVersion>")
 CHANNEL = re.compile(r"<sparkle:channel>\s*([^<]*?)\s*</sparkle:channel>")
 PUBDATE = re.compile(r"<pubDate>\s*([^<]*?)\s*</pubDate>")
+SOURCE_COMMIT = re.compile(r"<cmux:sourceCommit\b[^>]*>\s*([0-9a-f]{40})\s*</cmux:sourceCommit>")
 ENCLOSURE = re.compile(r"<enclosure\b[^>]*>")
 ATTR = re.compile(r'([\w:]+)="([^"]*)"')
 
@@ -183,16 +186,29 @@ def read_verdict(source: str | None, build: int) -> str | None:
     return json.loads(path.read_text()).get("verdict") if path.is_file() else None
 
 
-def pulled_builds_text(text: str | None) -> set[int]:
-    doc = json.loads(text) if text and text.strip() else []
-    entries = doc if isinstance(doc, list) else [doc]
-    return {int(entry["build"]) for entry in entries if str(entry.get("build", "")).isdigit()}
+def source_commit_of(item: str) -> str:
+    match = SOURCE_COMMIT.search(item)
+    return match.group(1) if match else ""
+
+
+def pulled_builds_text(text: str | bytes) -> set[int]:
+    try:
+        entries = json.loads(text)
+    except ValueError as error:
+        raise Refused("invalid pulled.json") from error
+    if not isinstance(entries, list):
+        raise Refused("pulled.json must be a list")
+    builds = set()
+    for entry in entries:
+        build = entry.get("build") if isinstance(entry, dict) else None
+        if not re.fullmatch("[1-9][0-9]*", str(build)):
+            raise Refused("pulled.json contains an invalid build")
+        builds.add(int(build))
+    return builds
 
 
 def pulled_builds(path: str | None) -> set[int]:
-    if not path or not Path(path).is_file():
-        return set()
-    return pulled_builds_text(Path(path).read_text())
+    return pulled_builds_text(Path(path).read_text()) if path else set()
 
 
 def pick(feed: str, stable: str | None, pulled: set[int], verdict_of, build: int | None,
@@ -216,7 +232,7 @@ def pick(feed: str, stable: str | None, pulled: set[int], verdict_of, build: int
     # 47503262052, 2026-12-05), though the build before it was a candidate. An explicit --build is still refused.
     passed, refused, found, verdict = [], [], None, None
     for match, candidate in offered:
-        if has_notes is not None and not has_notes(candidate):
+        if has_notes is not None and not source_commit_of(match.group(0)) and not has_notes(candidate):
             passed.append(candidate)
             continue
         if candidate in pulled:
@@ -251,6 +267,7 @@ def pick(feed: str, stable: str | None, pulled: set[int], verdict_of, build: int
         # nightly.yml's build number is <run id><two-digit attempt>.
         "run_id": str(chosen)[:-2],
         "short_version": short.group(1) if short else "",
+        "source_commit": source_commit_of(item),
         "url": url,
         "length": length,
         "minimum_system_version": minimum.group(1) if minimum else "",
@@ -383,7 +400,44 @@ def _r2_module():
     return module
 
 
-def write_feed(feed: Path, expect: str) -> int:
+def stable_signature(feed: Path, archive: Path) -> int:
+    """On retry regenerate the complete sidecar, retaining only its original timestamp."""
+    r2 = _r2_module()
+    out = archive.with_name(archive.name + ".signature.json")
+    key = "nightly-next/stable/" + out.name
+    r2.guard_key(key)
+    prior = r2.read_live(key)
+    signed_at = None
+    if prior is not None:
+        payload = json.loads(prior)
+        signed_at = payload.get("signedAt") if isinstance(payload, dict) else None
+        if type(signed_at) is not int or signed_at <= 0:
+            raise Refused("invalid existing Stable signature timestamp")
+    status = r2.signature([feed], archive.name, out, archive=archive, signed_at=signed_at)
+    if status == 0 and prior is not None and out.read_bytes() != prior:
+        raise Refused("existing Stable signature does not match this archive")
+    return status
+
+
+def check_publication(r2, build: int) -> None:
+    # Read from the same bucket as the writers, bypassing the public CDN after the upload.
+    nightly = r2.read_live("nightly-next/next/pulled.json")
+    if nightly is None:
+        raise Refused("missing Nightly pulled.json")
+    pulled = pulled_builds_text(nightly)
+    stable = r2.read_live("nightly-next/stable/pulled.json")
+    if stable is not None:  # Absent until the first Stable rollback.
+        pulled.update(pulled_builds_text(stable))
+    if build in pulled:
+        raise Refused(f"build {build} was pulled")
+    raw = r2.read_live(f"nightly-next/next/verdicts/{build}.json")
+    if raw is not None:  # An unpublished verdict is allowed. A malformed one is not.
+        verdict = json.loads(raw)
+        if not isinstance(verdict, dict) or verdict.get("build") != str(build) or verdict.get("verdict") != "pass":
+            raise Refused(f"build {build} has a failed or invalid canary verdict")
+
+
+def write_feed(feed: Path, expect: str, publish_build: int | None = None) -> int:
     r2 = _r2_module()
     prefix = r2.env("NIGHTLY_NEXT_R2_PREFIX")
     if prefix != "nightly-next/stable/":
@@ -396,6 +450,11 @@ def write_feed(feed: Path, expect: str) -> int:
         raise Refused(f"{key} changed since it was read ({actual} != {expect}); run again")
     mode = ["--write-once"] if live is None else ["--replace-sha256", expect]
     content_type = "application/json" if feed.suffix == ".json" else "application/xml"
+    if publish_build is not None:
+        versions = [version for _, version in items(feed.read_text())]
+        if not versions or versions[0] != publish_build or max(versions) != publish_build:
+            raise Refused("publication build differs from the new Stable feed")
+        check_publication(r2, publish_build)
     result = subprocess.run(r2.uploader_args(feed, key, r2.FEED_CACHE, content_type) + mode)
     if result.returncode == 0:
         print(f"{feed.name}: live at {r2.public_base()}{feed.name}")
@@ -519,7 +578,11 @@ def main(argv: list[str]) -> int:
     rp.add_argument("--builds", required=True)
     rp.add_argument("--reason", required=True)
     rp.add_argument("--out", required=True)
+    sig = sub.add_parser("stable-signature")
+    sig.add_argument("--feed", type=Path, required=True)
+    sig.add_argument("--archive", type=Path, required=True)
     f = sub.add_parser("write-feed")
+    f.add_argument("--publish-build", type=int)
     f.add_argument("--feed", required=True, type=Path)
     f.add_argument("--expect-sha256", required=True)
     cd = sub.add_parser("crash-delta")
@@ -563,8 +626,10 @@ def main(argv: list[str]) -> int:
             when = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             builds = [int(b) for b in args.builds.split(",") if b.strip()]
             Path(args.out).write_text(record_pulled(read_optional(args.pulled), builds, args.reason, when), encoding="utf-8")
+        elif args.command == "stable-signature":
+            return stable_signature(args.feed, args.archive)
         elif args.command == "write-feed":
-            return write_feed(args.feed, args.expect_sha256)
+            return write_feed(args.feed, args.expect_sha256, args.publish_build)
         elif args.command == "crash-delta":
             risen = crash_delta(args.base_tree, args.head_tree)
             for line in risen:

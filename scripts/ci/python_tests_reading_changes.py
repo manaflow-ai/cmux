@@ -18,6 +18,7 @@ parent. Nothing selected is a pass.
 from __future__ import annotations
 
 import argparse
+import inspect
 import os
 import re
 import subprocess
@@ -54,6 +55,35 @@ _RED_LINE_RE = re.compile(r"^red: ")
 _TEST_ID_RE = re.compile(r"^(?:(FAIL|ERROR): |(FAILED|ERROR) [^ ]+::|not ok [0-9]+)")
 
 
+def _supports_keyword(function: object, keyword: str) -> bool:
+    """Whether a focused-tests helper accepts a keyword added after older cmux trees."""
+    try:
+        return keyword in inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _tracked_inventory(root: Path) -> list[str] | None:
+    """Use the shared Git listing when the checkout has the newer focused-tests API."""
+    getter = getattr(focused_tests, "tracked_inventory", None)
+    return getter(root) if callable(getter) else None
+
+
+def _python_modules(root: Path, inventory: list[str] | None) -> dict[str, list[str]]:
+    helper = focused_tests.python_modules
+    if inventory is not None and _supports_keyword(helper, "inventory"):
+        return helper(root, inventory=inventory)
+    return helper(root)
+
+
+def _test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]],
+                inventory: list[str] | None) -> dict[str, set[str]]:
+    helper = focused_tests.test_reads
+    if inventory is not None and _supports_keyword(helper, "inventory"):
+        return helper(root, corpus, modules, inventory=inventory)
+    return helper(root, corpus, modules)
+
+
 def derived_inputs(root: Path = ROOT) -> list[str]:
     """The globs the step routes on: a file a linux-guard test reads, `dir/**` for a small folder it enumerates."""
     registry = focused_tests.lanes(root)
@@ -65,9 +95,9 @@ def derived_inputs(root: Path = ROOT) -> list[str]:
     # that is itself unregistered or registered in another lane.
     # Only the module index, from git's listing: no scripts/ file is read, so a route job's sparse checkout
     # (ci_steps.BUILT_INPUTS_SPARSE) derives the same list as a full one.
-    inventory = focused_tests.tracked_inventory(root)
-    modules = focused_tests.python_modules(root, inventory=inventory)
-    reads = focused_tests.test_reads(root, corpus, modules, inventory=inventory)
+    inventory = _tracked_inventory(root)
+    modules = _python_modules(root, inventory)
+    reads = _test_reads(root, corpus, modules, inventory)
     paths = set().union(*reads.values())
     files = set(inventory if inventory is not None else focused_tests.tracked(root, "."))
     return sorted(f"{p}/**" if ((p not in files) if files else (root / p).is_dir()) else p for p in paths)
@@ -108,7 +138,10 @@ def changed(paths_file: str | None) -> list[str]:
 
 
 def select(files: list[str], root: Path = ROOT) -> list[dict]:
-    plan = focused_tests.plan(root, files, names_data=False)
+    kwargs = {"names_data": False}
+    if _supports_keyword(focused_tests.plan, "python_only"):
+        kwargs["python_only"] = True
+    plan = focused_tests.plan(root, files, **kwargs)
     return [t for t in plan["python"] if t["lane"] == LANE]
 
 

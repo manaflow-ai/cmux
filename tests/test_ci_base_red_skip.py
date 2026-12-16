@@ -89,7 +89,7 @@ class BaseRedSkip(unittest.TestCase):
     def test_workflows_pass_a_fallback_token(self):
         # name: (decide sites, of which mint the routing App as the 403 fallback while BASE_RED_READ_TOKEN is unset)
         sites = {"cmux-next-guards.yml": (1, 1), "cloud-journey-pr.yml": (1, 1), "cmux-next.yml": (2, 2),
-                 "pr-pipeline.yml": (0, 0), "cmux-next-pr-pipeline-linux-batch.yml": (1, 0)}
+                 "pr-pipeline.yml": (1, 0), "cmux-next-pr-pipeline-linux-batch.yml": (1, 0)}
         for name, (count, mints) in sites.items():
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
                 text = fh.read()

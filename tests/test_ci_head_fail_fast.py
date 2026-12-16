@@ -145,9 +145,6 @@ class CheapGateTests(unittest.TestCase):
     ROUTER_UNGATED = ("size-budget", "classic-api-guard")
     # #72470: a pull request does not run Swift package tests, so this job's `if` opens with this, the gate after it.
     ROUTER_PR_OFF = {"swift-linux-packages": "github.event_name != 'pull_request' && "}
-    # The pr pipeline also waits for the Swift logic ratchet, a cheap check of its own that is red on about a quarter of
-    # the pull request runs that route it (Leo, 2026-12-15: "accelerate our checks to fail fast and loud").
-    ROUTER_NEEDS = {"pipeline": "needs: [route, fast-gates, swift-logic-ratchet]\n"}
     CARGO = ("(github.event_name != 'pull_request' || needs.fast-tier-cargo.result == 'success' "
              "|| needs.fast-tier-cargo.result == 'skipped')")
 
@@ -156,10 +153,9 @@ class CheapGateTests(unittest.TestCase):
             return fh.read()
 
     @staticmethod
-    def ev(cond, fast_gates, event="pull_request", fork=False, labels=(), switch="", ratchet="skipped"):
+    def ev(cond, fast_gates, event="pull_request", fork=False, labels=(), switch=""):
         """The gate prefix of COND (everything before the router's start-list test), evaluated."""
         gate = cond.split(" && contains(fromJSON(needs.route.outputs.start", 1)[0]
-        gate = gate.replace("needs.swift-logic-ratchet.result", repr(ratchet))
         gate = gate.replace("!cancelled()", "True").replace("needs.route.result", "'success'")
         gate = gate.replace("needs.fast-gates.result", repr(fast_gates)).replace("github.event_name", repr(event))
         gate = gate.replace("github.event.pull_request.head.repo.full_name != github.repository", repr(fork))
@@ -176,25 +172,13 @@ class CheapGateTests(unittest.TestCase):
         for job in self.ROUTER_GATED:
             with self.subTest(job=job):
                 body = _job(text, job)
-                self.assertIn(self.ROUTER_NEEDS.get(job, "needs: [route, fast-gates]\n"), body)
+                self.assertIn("needs: [route, fast-gates]\n", body)
                 self.assertIn("note-cheap-gate", body)
                 cond = _if(body)
                 self.assertTrue(cond.startswith(self.ROUTER_PR_OFF.get(job, "")
                                                 + "!cancelled() && needs.route.result == 'success' && "), cond)
                 # The router's own start-list test is kept, untouched.
                 self.assertIn("contains(fromJSON(needs.route.outputs.start || '[]'), ", cond)
-
-    def test_pipeline_waits_for_the_swift_logic_ratchet(self):
-        cond = _if(_job(self.read("pr-router.yml"), "pipeline"))
-        # A red ratchet keeps the pipeline off a pull request, as a red fast gate does.
-        self.assertFalse(self.ev(cond, "success", ratchet="failure"))
-        for result in ("success", "skipped", "cancelled", ""):
-            self.assertTrue(self.ev(cond, "success", ratchet=result), result)
-        # The fast gates' escapes open it too: a push, a fork, full-ci, the switch off.
-        self.assertTrue(self.ev(cond, "success", ratchet="failure", event="push"))
-        self.assertTrue(self.ev(cond, "success", ratchet="failure", fork=True))
-        self.assertTrue(self.ev(cond, "success", ratchet="failure", labels=("full-ci",)))
-        self.assertTrue(self.ev(cond, "success", ratchet="failure", switch="0"))
 
     def test_router_gate_cases(self):
         text = self.read("pr-router.yml")

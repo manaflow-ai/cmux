@@ -71,10 +71,11 @@ def test_the_bundle_step_waits_through_the_owner_aware_wait() -> None:
 
 def test_the_wait_reads_the_publishers_jobs_and_bounds_a_stall() -> None:
     wait = AWAIT.read_text()
-    # The wait and the resolver that decides to wait share one reading of the publisher
-    # (2026-11-18: the resolver alone still took a stalled owner as a publisher).
-    for script in (AWAIT, ROOT / "scripts/ci/nightly-steps/resolve-tree-pending.sh"):
-        assert "pin-cmux-tui.sh tree-publisher" in script.read_text(), f"{script.name} judges the publisher on its own"
+    # The wait reads the publisher through pin-cmux-tui.sh tree-publisher. The resolver no longer judges the
+    # publisher at all: with the tip's tree unpublished the tip builds, and the bundle step builds its client
+    # set in the run if the tree is not published in time (RFD 0021's in-run tree; Leo, 2026-12-10: "ok in
+    # these cases i hope you're just building off the latest").
+    assert "pin-cmux-tui.sh tree-publisher" in AWAIT.read_text(), f"{AWAIT.name} judges the publisher on its own"
     pin = PIN.read_text()
     reading = pin.split("tree_publisher() {", 1)[1].split("\n}\n", 1)[0]
     assert "artifacts_run_progress" in reading, "tree-publisher counts any not-completed run as building"

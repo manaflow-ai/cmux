@@ -88,8 +88,7 @@ class AptEnsureTest(unittest.TestCase):
     def test_missing_with_sudo_installs_only_the_missing_ones(self) -> None:
         result, calls = self.run_script({"clang-19"}, True, "clang-19", "lld-19", "llvm-19")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        # Through apt-retry.sh: bounded, with its Acquire and lock options before the packages.
-        self.assertTrue(any(c.startswith("apt-get install ") and c.endswith(" -y lld-19 llvm-19") for c in calls), calls)
+        self.assertIn("apt-get install -y lld-19 llvm-19", calls)
         self.assertNotIn("clang-19", " ".join(call for call in calls if "install" in call))
 
     def test_two_callers_side_by_side_take_turns_and_the_second_installs_nothing(self) -> None:
@@ -127,10 +126,37 @@ class AptEnsureTest(unittest.TestCase):
             for caller, output in zip(callers, outputs):
                 self.assertEqual(caller.returncode, 0, output)
             log = calls.read_text(encoding="utf-8").splitlines()
-            installs = [call for call in log if call.startswith("apt-get install ")]
-            self.assertEqual(len(installs), 1, log)
-            self.assertTrue(installs[0].endswith(" -y zsh"), log)
+            self.assertEqual([call for call in log if " install " in f" {call} "], ["apt-get install -y zsh"], log)
             self.assertTrue(any("already installed: zsh" in output for output in outputs), outputs)
+
+    def test_install_sets_dpkg_lock_timeout_and_configures_dpkg_before_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stubs = Path(tmp) / "bin"
+            stubs.mkdir()
+            calls = Path(tmp) / "calls"
+            state = Path(tmp) / "installed"
+            state.write_text("", encoding="utf-8")
+            marker = Path(tmp) / "failed-once"
+            write_stub(stubs, "dpkg-query",
+                       f'grep -qx -- "${{@: -1}}" {state} && printf installed || exit 1\n')
+            write_stub(stubs, "dpkg",
+                       f'echo "dpkg $*" >> {calls}\n')
+            write_stub(stubs, "apt-get",
+                       f'echo "apt-get $*" >> {calls}\n'
+                       + STRIP_APT_OPTIONS
+                       + f'if [ "$1" = install ]; then\n'
+                       + f'  if [ ! -f {marker} ]; then : > {marker}; exit 124; fi\n'
+                       + f'  shift 2; printf "%s\\n" "$@" >> {state}\n'
+                       + f'fi\n')
+            write_stub(stubs, "sudo", '[ "$1" = -n ] && shift; [ "$1" = true ] && exit 0; exec "$@"\n')
+            write_stub(stubs, "id", '[ "$1" = -u ] && echo 1010 || echo ghrun\n')
+            env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "RUNNER_NAME": "elastic-1"}
+            result = subprocess.run(["bash", str(SCRIPT), "musl-tools"], env=env, text=True,
+                                    capture_output=True, check=False, stdin=subprocess.DEVNULL)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            log = calls.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any("-o DPkg::Lock::Timeout=60" in line for line in log if line.startswith("apt-get ")), log)
+            self.assertIn("dpkg --configure -a", log)
 
     def test_the_tree_workflows_never_run_apt_get_under_sudo(self) -> None:
         for name in TREE_WORKFLOWS:

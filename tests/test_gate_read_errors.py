@@ -160,7 +160,8 @@ class MergedBeforeCompileTest(unittest.TestCase):
     }
 
     def client(self, clock):
-        return mbc.GitHub("manaflow-ai/cmux", "cmux-bot[bot]", read_budget_s=120, sleep=clock.sleep)
+        return mbc.GitHub("manaflow-ai/cmux", "cmux-bot[bot]", read_budget_s=120,
+                          sleep=clock.sleep, now=clock.now)
 
     def act(self, client, clock):
         logs = []
@@ -185,7 +186,9 @@ class MergedBeforeCompileTest(unittest.TestCase):
             what, logs = self.act(self.client(clock), clock)
         self.assertEqual(what, gate_read.UNKNOWN)
         self.assertEqual(mbc.exit_code(what), 0)  # not red
-        self.assertGreater(len(gh.calls()), 2)  # retried
+        self.assertEqual(len(gh.calls()), 7)  # initial read plus six bounded retries
+        self.assertEqual(clock.slept, [5.0, 10.0, 20.0, 40.0, 40.0, 5.0])
+        self.assertEqual(clock.t, 120.0)
         self.assertFalse([c for c in gh.calls() if "POST" in c])  # no page, no warning, no revert
         note = "\n".join(logs)
         self.assertIn("::warning title=Merged before compile: unknown", note)

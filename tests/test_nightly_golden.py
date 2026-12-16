@@ -2,6 +2,7 @@
 """scripts/ci/nightly_golden.py: the golden compile record and the fail-fast alert (Leo, 2026-12-04)."""
 from __future__ import annotations
 
+import base64
 import importlib.util
 import subprocess
 import sys
@@ -12,6 +13,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import nightly_golden as golden  # noqa: E402
+import runpy  # noqa: E402
+own_sleep = runpy.run_path(str(Path(__file__).resolve().parent / "own_clock.py"))["own_sleep"]  # patches one module's time.sleep, never the process-wide one
 
 SWIFT_ERROR = (
     "2026-12-04T03:33:30.1039050Z /Users/cmux/Library/Caches/cmux-nightly-next/one-job/host/src/Packages/macOS/"
@@ -39,6 +42,81 @@ class ErrorLineTest(unittest.TestCase):
 
     def test_rustc_error_with_a_code(self):
         self.assertEqual(golden.error_line("error[E0425]: cannot find value `x`\n"), "error[E0425]: cannot find value `x`")
+
+
+# 2026-12-12 21:57Z, nightly-next run 49031424916: the CEF header's static assertion comes first, from a cache
+# outside the checkout; the repo file that broke is the second error.
+CEF_ERRORS = (
+    "2026-12-12T22:20:01.1Z /Users/cmux/actions-runner-glaeda-nightly-only-6/_work/_temp/cef-cache/cef-159.0.0-cmux.2/"
+    "include/base/internal/cef_bind_internal.h:1470:11: error: static assertion failed: Capturing lambdas\n"
+    "2026-12-12T22:20:01.2Z /Users/cmux/Library/Caches/cmux-nightly-next/one-job/host/src/Packages/macOS/CmuxNext/"
+    "CEFShim/src/browser_host_main.mm:132:3: error: no matching function for call to 'CefPostDelayedTask'\n"
+)
+# 2026-12-13 01:44Z, nightly-next run 49052704281: cargo names the Chief's file from its crate.
+RUSTC_ERROR = (
+    "2026-12-13T02:06:05.9041250Z error[E0609]: no field `load1` on type `Sample`\n"
+    "2026-12-13T02:06:05.9041250Z    --> src/machine_limits.rs:124:18\n"
+    "2026-12-13T02:06:05.9043350Z error: could not compile `optchat-chief` (lib) due to 1 previous error\n"
+)
+
+
+class TipCompileRedLineTest(unittest.TestCase):
+    """nightly tip-compile-red: the line names the repo file that failed, so the tick can tell a fix from a bystander."""
+
+    def test_a_repo_file_error_goes_before_a_header_outside_the_checkout(self):
+        self.assertEqual(
+            golden.error_line(CEF_ERRORS),
+            "Packages/macOS/CmuxNext/CEFShim/src/browser_host_main.mm:132:3: error: no matching function for call to "
+            "'CefPostDelayedTask'",
+        )
+
+    def test_only_an_outside_error_is_still_named(self):
+        self.assertTrue(golden.error_line(CEF_ERRORS.splitlines(True)[0]).startswith("/Users/cmux/"))
+
+    def test_rustc_error_names_the_file_cargo_points_at(self):
+        self.assertEqual(golden.error_line(RUSTC_ERROR),
+                         "src/machine_limits.rs:124:18: error[E0609]: no field `load1` on type `Sample`")
+
+    def test_a_crate_relative_path_resolves_to_the_one_tracked_file(self):
+        with mock.patch.object(golden.os.path, "exists", return_value=False), \
+                mock.patch.object(golden, "_git", return_value=subprocess.CompletedProcess(
+                    [], 0, "Native/OptChat/optchat-chief/src/machine_limits.rs\n", "")):
+            self.assertEqual(golden.resolve_paths("src/machine_limits.rs:124:18: error[E0609]: x"),
+                             "Native/OptChat/optchat-chief/src/machine_limits.rs:124:18: error[E0609]: x")
+
+    def test_an_ambiguous_path_is_left_alone(self):
+        with mock.patch.object(golden.os.path, "exists", return_value=False), \
+                mock.patch.object(golden, "_git", return_value=subprocess.CompletedProcess(
+                    [], 0, "a/src/lib.rs\nb/src/lib.rs\n", "")):
+            self.assertEqual(golden.resolve_paths("src/lib.rs:1:1: error: x"), "src/lib.rs:1:1: error: x")
+
+    def test_red_records_the_tip_compile_red_status_and_alerts(self):
+        calls = []
+        with mock.patch.object(golden, "gh_call", side_effect=lambda *a, **k: calls.append(a) or True), \
+                mock.patch.object(golden, "alert", return_value=0) as alert:
+            self.assertEqual(golden.red("o/r", "a" * 40, "Packages/x.mm:1:1: error: y", "nightly", "https://run",
+                                        also_alert=True), 0)
+        self.assertEqual(calls[0][0], "repos/o/r/statuses/" + "a" * 40)
+        self.assertIn("context=nightly-next/tip-compile-red", calls[0])
+        self.assertIn("state=failure", calls[0])
+        alert.assert_called_once()
+
+    def test_every_nightly_next_build_job_records_its_final_compile_red(self):
+        text = (ROOT / "scripts/ci/nightly-steps/app-build-release.sh").read_text()
+        fn = text[text.index("nightly_next_build_job() {"):]
+        fn = fn[:fn.index("\n}\n")]
+        for job in ("nightly-next-one", "nightly-next-build", "nightly-next-prebuild"):
+            self.assertIn(job, fn)
+        # Final only: with no retry left, or after the retry failed, never before a cache retry.
+        self.assertIn('[[ "$release_status" -eq 0 || -n "$release_retry" ]] || nightly_compile_red', text)
+        self.assertIn('nightly_compile_red "$RUNNER_TEMP/nightly-release-build-retry.log"', text)
+        chief = (ROOT / "scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh").read_text()
+        self.assertIn("nightly_golden.py red", chief)
+
+    def test_red_without_a_compiler_error_records_nothing(self):
+        with mock.patch.object(golden, "gh_call") as call:
+            self.assertEqual(golden.main(["red", "--sha", "a" * 40, "--log", "/nonexistent"]), 0)
+        call.assert_not_called()
 
 
 class RecordTest(unittest.TestCase):
@@ -138,7 +216,7 @@ class MoveGoldenTest(unittest.TestCase):
                 mock.patch.object(golden, "push_ref", side_effect=push_ref), \
                 mock.patch.object(golden, "gh_json", side_effect=lambda path: {
                     "status": compare if f"/compare/{self.A}...{self.B}" in path else "behind"}), \
-                mock.patch.object(golden.time, "sleep") as nap:
+                own_sleep(golden) as nap:
             ok = golden.move_golden("o/r", self.B)
             self.naps = [c.args[0] for c in nap.call_args_list]
             return ok, writes
@@ -209,8 +287,9 @@ class MoveGoldenTest(unittest.TestCase):
 
     def test_push_ref_fetches_without_a_depth_into_a_full_clone(self):
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(golden, "_local_has", return_value=False), \
                 mock.patch.object(golden, "_is_shallow", return_value=False), \
-                mock.patch.object(golden.subprocess, "run",
+                mock.patch.object(golden, "run_bounded",
                                   return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             self.assertTrue(golden.push_ref("o/r", self.B, self.A))
         fetch = run.call_args_list[0].args[0]
@@ -218,8 +297,9 @@ class MoveGoldenTest(unittest.TestCase):
 
     def test_push_ref_leases_the_ref_and_keeps_the_token_off_the_command_line(self):
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "tok-secret"}), \
+                mock.patch.object(golden, "_local_has", return_value=False), \
                 mock.patch.object(golden, "_is_shallow", return_value=True), \
-                mock.patch.object(golden.subprocess, "run",
+                mock.patch.object(golden, "run_bounded",
                                   return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             self.assertTrue(golden.push_ref("o/r", self.B, self.A))
         fetch, push = [c.args[0] for c in run.call_args_list]
@@ -234,25 +314,41 @@ class MoveGoldenTest(unittest.TestCase):
         self.assertTrue(kw["env"]["GIT_CONFIG_VALUE_0"].startswith("AUTHORIZATION: basic "))
 
     def test_push_ref_fails_soft(self):
+        local = mock.patch.object(golden, "_local_has", return_value=False)
+        local.start()
+        self.addCleanup(local.stop)
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
-                mock.patch.object(golden.subprocess, "run",
+                mock.patch.object(golden, "run_bounded",
                                   return_value=subprocess.CompletedProcess([], 1, "", "! [rejected] (stale info)")):
             self.assertFalse(golden.push_ref("o/r", self.B, self.A))
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
-                mock.patch.object(golden.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 90)):
+                mock.patch.object(golden, "run_bounded", side_effect=subprocess.TimeoutExpired("git", 90)):
             self.assertFalse(golden.push_ref("o/r", self.B, self.A))
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "", "GITHUB_TOKEN": ""}), \
-                mock.patch.object(golden.subprocess, "run") as run:
+                mock.patch.object(golden, "run_bounded") as run:
             self.assertFalse(golden.push_ref("o/r", self.B, self.A))
             run.assert_not_called()
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
-                mock.patch.object(golden.subprocess, "run",
+                mock.patch.object(golden, "run_bounded",
                                   return_value=subprocess.CompletedProcess([], 128, "", "fatal: 503")) as run:
             self.assertFalse(golden.push_ref("o/r", self.B, self.A))
             self.assertEqual(run.call_count, 1)  # a failed fetch never pushes the whole tree
-        with mock.patch.object(golden.subprocess, "run") as run:
+        with mock.patch.object(golden, "run_bounded") as run:
             self.assertFalse(golden.push_ref("o/r", self.B, ""))
             run.assert_not_called()
+
+    def test_push_ref_sends_the_app_token_first_then_the_job_token(self):
+        """Run 49390988611: the push as github.token (no Workflows write) was refused; the minted App token holds it."""
+        tried = []
+
+        def run(cmd, **kw):
+            tried.append(base64.b64decode(kw["env"]["GIT_CONFIG_VALUE_0"].split()[-1]).decode())
+            return subprocess.CompletedProcess(cmd, 0 if len(tried) == 2 else 1, "", "refusing to allow ... workflows")
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "job", "GH_APP_TOKEN": "app"}), \
+                mock.patch.object(golden, "_local_has", return_value=True), \
+                mock.patch.object(golden, "run_bounded", side_effect=run), mock.patch("sys.stderr"):
+            self.assertTrue(golden.push_ref("o/r", self.B, self.A))
+        self.assertEqual(tried, ["x-access-token:app", "x-access-token:job"])
 
     def test_a_lost_ref_move_fails_the_step(self):
         with mock.patch.object(golden, "gh_call", return_value=True), \
@@ -261,31 +357,178 @@ class MoveGoldenTest(unittest.TestCase):
             self.assertEqual(golden.record("o/r", self.B, "success", "", "https://run"), 1)
 
 
+HELD = ("gh: API rate limit exceeded: this token's hour has 0 core calls left, held for NIGHTLY attest and publish "
+        "until 1797285929 (scripts/ci/api_call_log/gh, API_CALL_LOG_RESERVE_FLOOR=200)")
+
+
+class GoldenRefWithoutCoreCallsTest(unittest.TestCase):
+    """12-14 21:44Z, cmux run 49397634875 (job 152047547332): cf49c547 compiled green, but every REST call of the
+    verdict job came back "0 core calls left, held for NIGHTLY attest and publish" (the gh shim's reserve), so
+    refs/golden/compile never moved and feat-cmux-next read red. Here gh answers only that refusal; the ref still
+    moves, read and written by git alone, in a real repository against a real remote."""
+
+    def git(self, *args: str, cwd: Path) -> str:
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp(prefix="golden-ref-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        work = self.tmp / "work"
+        (work / "scripts" / "ci").mkdir(parents=True)
+        for name in ("nightly_golden.py", "ci_process_tree.py", "job_deadline.py", "github_refusal.py"):
+            if (ROOT / "scripts" / "ci" / name).exists():
+                shutil.copy(ROOT / "scripts" / "ci" / name, work / "scripts" / "ci" / name)
+        ident = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        self.git("init", "-q", "-b", "main", cwd=work)
+        shas = []
+        for n in range(3):
+            self.git(*ident, "commit", "-q", "--allow-empty", "-m", f"c{n}", cwd=work)
+            shas.append(self.git("rev-parse", "HEAD", cwd=work))
+        self.old, self.new = shas[0], shas[2]
+        remote = self.tmp / "remote.git"
+        self.git("init", "-q", "--bare", str(remote), cwd=self.tmp)
+        self.git("push", "-q", str(remote), f"{self.old}:refs/golden/compile", "main", cwd=work)
+        self.remote = remote
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        gh = bin_dir / "gh"
+        gh.write_text("#!/bin/sh\necho \"$*\" >>\"$GH_STUB_LOG\"\necho \"%s\" >&2\nexit 1\n" % HELD)
+        gh.chmod(0o755)
+        self.gh_log = self.tmp / "gh.log"
+        spec = importlib.util.spec_from_file_location("nightly_golden_copy", work / "scripts" / "ci" / "nightly_golden.py")
+        sys.path.insert(0, str(work / "scripts" / "ci"))
+        self.addCleanup(sys.path.remove, str(work / "scripts" / "ci"))
+        self.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mod)
+        # The local bare remote stands in for https://github.com/o/r.git.
+        self.mod._remote_url = lambda repo: str(remote)
+        self.env = {"PATH": f"{bin_dir}:{golden.os.environ.get('PATH', '')}", "GH_TOKEN": "tok",
+                    "GH_STUB_LOG": str(self.gh_log), "NIGHTLY_GOLDEN_RATE_WAIT_SECONDS": "0"}
+
+    def test_the_ref_moves_while_every_rest_call_is_held_for_nightly(self):
+        with mock.patch.dict(golden.os.environ, self.env), own_sleep(self.mod), mock.patch("sys.stderr"):
+            ok = self.mod.move_golden("o/r", self.new)
+        self.assertTrue(ok)
+        self.assertEqual(self.git("rev-parse", "refs/golden/compile", cwd=self.remote), self.new)
+        calls = self.gh_log.read_text() if self.gh_log.exists() else ""
+        self.assertEqual(calls, "", f"the ref move spent REST calls: {calls}")
+
+    def test_an_older_commit_leaves_the_ref_with_no_rest_call(self):
+        work = self.tmp / "work"
+        self.git("push", "-q", "--force", str(self.remote), f"{self.new}:refs/golden/compile", cwd=work)
+        with mock.patch.dict(golden.os.environ, self.env), own_sleep(self.mod), mock.patch("sys.stderr"):
+            self.assertTrue(self.mod.move_golden("o/r", self.old))
+        self.assertEqual(self.git("rev-parse", "refs/golden/compile", cwd=self.remote), self.new)
+        self.assertFalse(self.gh_log.exists())
+
+
+class InfraFaultTitleTest(unittest.TestCase):
+    """12-14 21:44Z, cmux run 49397634875 (job 152047547332): cf49c547 compiled green, every REST call of the verdict
+    job was refused by the job token's spent hour, and the step's annotations "nightly golden verdict lost" and
+    "nightly golden ref not moved" carried no `infra fault` title, so NOW's cause key (cmuxterm-hq
+    now_base_red_causes.INFRA_FAULT, which reads only that title) blamed cf49c547 for 13 h. A verdict or ref move
+    lost to GitHub refusing or not answering carries the shared title; a bad request and a real compile error do not.
+    """
+    SHA = "c" * 40
+
+    def proc(self, rc, err=""):
+        return subprocess.CompletedProcess(["x"], rc, "", err)
+
+    def annotations(self, fn, runs):
+        import io
+        out = io.StringIO()
+        with mock.patch.object(golden, "run_bounded", side_effect=runs), mock.patch.dict(
+                golden.os.environ, {"NIGHTLY_GOLDEN_RATE_WAIT_SECONDS": "0"}), own_sleep(golden), \
+                mock.patch("sys.stdout", out), mock.patch("sys.stderr"):
+            code = fn()
+        return code, [line for line in out.getvalue().splitlines() if line.startswith("::error")]
+
+    def test_a_verdict_lost_to_the_spent_hour_is_an_infra_fault(self):
+        code, notes = self.annotations(lambda: golden.record("o/r", self.SHA, "success", "", "https://run",
+                                                             defer_ref=True),
+                                       lambda *a, **k: self.proc(1, HELD))
+        self.assertEqual(code, 1)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("::error title=infra fault::nightly golden verdict lost: "), notes)
+        self.assertIn("0 core calls left", notes[0])
+        self.assertEqual(notes[0].count("::"), 2, notes)
+
+    def test_a_ref_move_lost_to_the_api_is_an_infra_fault(self):
+        # git cannot reach GitHub and every REST read is held: the ref is never read, never moved.
+        def run(cmd, **k):
+            if cmd[0] == "git":
+                return self.proc(128, "fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host")
+            return self.proc(1, HELD)
+        code, notes = self.annotations(lambda: golden.move_golden("o/r", self.SHA), run)
+        self.assertFalse(code)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("::error title=infra fault::nightly golden ref not moved: "), notes)
+
+    def test_a_verdict_lost_to_a_bad_request_keeps_its_own_title(self):
+        code, notes = self.annotations(lambda: golden.record("o/r", self.SHA, "success", "", "https://run",
+                                                             defer_ref=True),
+                                       lambda *a, **k: self.proc(1, "gh: Validation Failed (HTTP 422)"))
+        self.assertEqual(code, 1)
+        self.assertEqual(notes, [f"::error title=nightly golden verdict lost::{golden.STATUS_CONTEXT}=success on "
+                                 f"{self.SHA} could not be written; the promote cannot see this compile. "
+                                 "Re-run the verdict job."])
+
+    def test_a_ref_move_refused_by_a_racing_writer_keeps_its_own_title(self):
+        def run(cmd, **k):
+            if cmd[:2] == ["git", "ls-remote"]:
+                return self.proc(0, "")
+            if cmd[0] == "git":
+                return self.proc(1, "! [rejected] refs/golden/compile (stale info)")
+            return self.proc(1, "gh: Reference update failed (HTTP 422)")
+        with mock.patch.object(golden, "read_golden", return_value=("ok", "a" * 40)), \
+                mock.patch.object(golden, "compare", side_effect=lambda r, base, head: (
+                    "ahead" if head == self.SHA else "behind")), \
+                mock.patch.object(golden, "_local_has", return_value=True), \
+                mock.patch.dict(golden.os.environ, {"GH_TOKEN": "tok"}):
+            code, notes = self.annotations(lambda: golden.move_golden("o/r", self.SHA), run)
+        self.assertFalse(code)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("::error title=nightly golden ref not moved::"), notes)
+
+    def test_a_real_compile_error_still_blames_the_commit(self):
+        # The status write works: the red is the compile error's own annotation, never an infra fault.
+        with mock.patch.object(golden, "gh_json", return_value=None):
+            code, notes = self.annotations(
+                lambda: golden.record("o/r", self.SHA, "failure", golden.error_line(SWIFT_ERROR), "https://run"),
+                lambda *a, **k: self.proc(0, ""))
+        self.assertEqual(code, 0)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith(f"::error title={golden.ANNOTATION_TITLE}::{self.SHA[:12]} "), notes)
+        self.assertNotIn("infra fault", notes[0])
+
+
 class GhCallTest(unittest.TestCase):
     def proc(self, rc, err=""):
         return mock.Mock(returncode=rc, stdout="", stderr=err)
 
     def test_a_rate_limited_write_waits_and_tries_again(self):
         runs = [self.proc(1, "gh: API rate limit exceeded for installation ID 1. (HTTP 403)"), self.proc(0)]
-        with mock.patch.object(golden.subprocess, "run", side_effect=runs), \
+        with mock.patch.object(golden, "run_bounded", side_effect=runs), \
                 mock.patch.object(golden, "rate_reset_in", return_value=7), \
-                mock.patch.object(golden.time, "sleep") as nap:
+                own_sleep(golden) as nap:
             self.assertTrue(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
         nap.assert_called_once_with(7)
 
     def test_another_failure_is_not_retried(self):
         for error in ("HTTP 422 Validation Failed", "HTTP 403 Resource not accessible by integration"):
             with self.subTest(error=error), \
-                    mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, error)) as run, \
-                    mock.patch.object(golden.time, "sleep") as nap:
+                    mock.patch.object(golden, "run_bounded", return_value=self.proc(1, error)) as run, \
+                    own_sleep(golden) as nap:
                 self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
                 run.assert_called_once()
                 nap.assert_not_called()
 
     def test_the_wait_is_bounded(self):
-        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")) as run, \
+        with mock.patch.object(golden, "run_bounded", return_value=self.proc(1, "API rate limit exceeded")) as run, \
                 mock.patch.object(golden, "rate_reset_in", return_value=3600), \
-                mock.patch.object(golden.time, "sleep") as nap:
+                own_sleep(golden) as nap:
             self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=10))
         run.assert_called_once()
         nap.assert_not_called()
@@ -293,13 +536,32 @@ class GhCallTest(unittest.TestCase):
 
     def test_a_wait_past_the_jobs_deadline_gives_up_naming_the_reset(self):
         # JOB_END_EPOCH (scripts/ci/job_deadline.py): a wait the runner would kill mid-sleep fails now instead.
-        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")) as run, \
+        with mock.patch.object(golden, "run_bounded", return_value=self.proc(1, "API rate limit exceeded")) as run, \
                 mock.patch.object(golden, "rate_reset_in", return_value=600), \
                 mock.patch.dict(golden.os.environ, {"JOB_END_EPOCH": str(int(golden.time.time()) + 120)}), \
-                mock.patch.object(golden.time, "sleep") as nap:
+                own_sleep(golden) as nap:
             self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=1200))
         run.assert_called_once()
         nap.assert_not_called()
+
+    def test_the_default_wait_is_the_jobs_room_so_a_full_reset_fits(self):
+        # 2026-12-13, run 49120685533: a reset 1297 s away met a flat 1200 s budget inside a 70 min job.
+        env = {"JOB_END_EPOCH": str(int(golden.time.time()) + 4200)}
+        with mock.patch.dict(golden.os.environ, env):
+            golden.os.environ.pop("NIGHTLY_GOLDEN_RATE_WAIT_SECONDS", None)
+            self.assertGreater(golden.wait_budget(), 3700)
+            runs = [self.proc(1, "API rate limit exceeded"), self.proc(0)]
+            # gh_run calls run_bounded (Popen), so subprocess.run is not the seam: patching it let a real gh run.
+            with mock.patch.object(golden, "run_bounded", side_effect=runs), \
+                    mock.patch.object(golden, "rate_reset_in", return_value=1297), \
+                    own_sleep(golden) as nap:
+                self.assertTrue(golden.gh_call("repos/o/r/statuses/x"))
+            nap.assert_called_once_with(1297)
+
+    def test_an_explicit_wait_setting_still_wins(self):
+        with mock.patch.dict(golden.os.environ, {"NIGHTLY_GOLDEN_RATE_WAIT_SECONDS": "30",
+                                                 "JOB_END_EPOCH": str(int(golden.time.time()) + 4200)}):
+            self.assertEqual(golden.wait_budget(), 30)
 
 class GhRunTransientTest(unittest.TestCase):
     """Every gh api call (reads, writes, the rate-limit probe) retries GitHub's transient 5xx and timeouts, bounded."""
@@ -311,25 +573,25 @@ class GhRunTransientTest(unittest.TestCase):
         runs = [self.proc(1, err="gh: HTTP 504: We couldn't respond to your request in time."),
                 self.proc(1, err="Get \"https://api.github.com/...\": net/http: TLS handshake timeout"),
                 self.proc(0, out='{"object": {"sha": "%s"}}' % ("a" * 40))]
-        with mock.patch.object(golden.subprocess, "run", side_effect=runs), \
-                mock.patch.object(golden.time, "sleep") as nap:
+        with mock.patch.object(golden, "run_bounded", side_effect=runs), \
+                mock.patch.object(golden, "_ls_remote_golden", return_value=None), own_sleep(golden) as nap:
             self.assertEqual(golden.read_golden("o/r"), ("ok", "a" * 40))
         self.assertEqual([c.args[0] for c in nap.call_args_list], list(golden.TRANSIENT_WAITS[:2]))
 
     def test_a_hung_gh_is_a_retry_not_a_crash(self):
         runs = [subprocess.TimeoutExpired(["gh"], 60), self.proc(0, out='{"status": "ahead"}')]
-        with mock.patch.object(golden.subprocess, "run", side_effect=runs), mock.patch.object(golden.time, "sleep"):
+        with mock.patch.object(golden, "run_bounded", side_effect=runs), mock.patch.object(golden.time, "sleep"):
             self.assertEqual(golden.gh_json("repos/o/r/compare/a...b"), {"status": "ahead"})
 
     def test_a_502_write_is_retried(self):
         runs = [self.proc(1, err="HTTP 502: Bad Gateway"), self.proc(0)]
-        with mock.patch.object(golden.subprocess, "run", side_effect=runs) as run, \
+        with mock.patch.object(golden, "run_bounded", side_effect=runs) as run, \
                 mock.patch.object(golden.time, "sleep"):
             self.assertTrue(golden.gh_call("repos/o/r/git/refs/golden/compile", "-X", "PATCH", wait_s=0))
         self.assertEqual(run.call_count, 2)
 
     def test_the_retries_are_bounded(self):
-        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, err="HTTP 503")) as run, \
+        with mock.patch.object(golden, "run_bounded", return_value=self.proc(1, err="HTTP 503")) as run, \
                 mock.patch.object(golden.time, "sleep"):
             with self.assertRaises(RuntimeError):
                 golden.gh_json("repos/o/r/compare/a...b")
@@ -337,8 +599,8 @@ class GhRunTransientTest(unittest.TestCase):
         self.assertLessEqual(run.call_count, 4)
 
     def test_a_404_is_not_retried(self):
-        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, err="HTTP 404: Not Found")) as run, \
-                mock.patch.object(golden.time, "sleep") as nap:
+        with mock.patch.object(golden, "run_bounded", return_value=self.proc(1, err="HTTP 404: Not Found")) as run, \
+                mock.patch.object(golden, "_ls_remote_golden", return_value=None), own_sleep(golden) as nap:
             self.assertEqual(golden.read_golden("o/r"), ("missing", ""))
         self.assertEqual(run.call_count, 1)
         nap.assert_not_called()
@@ -346,8 +608,8 @@ class GhRunTransientTest(unittest.TestCase):
     def test_no_gh_api_call_bypasses_the_retry(self):
         src = (Path(golden.__file__)).read_text()
         # the one inside gh_run, plus _git's, which runs only git (the push_ref ref move), never gh
-        self.assertEqual(src.count("subprocess.run("), 2)
-        self.assertEqual(src.count('subprocess.run(["git", *args]'), 1)
+        self.assertEqual(src.count("run_bounded("), 2)
+        self.assertEqual(src.count('run_bounded(["git", *args]'), 1)
 
 class AlertTest(unittest.TestCase):
     def test_alert_names_the_error_and_the_likeliest_pr(self):
@@ -434,8 +696,8 @@ class WorkflowWiringTest(unittest.TestCase):
         compile_job = workflow["jobs"]["compile"]
         verdict = workflow["jobs"]["verdict"]
         self.assertEqual(verdict["needs"], "compile")
-        # The compile job waits only on the ci-stable scripts/ci overlay (RFD 0284), never on another verdict.
-        self.assertEqual(compile_job.get("needs", "ci-infra-overlay"), "ci-infra-overlay")
+        # The compile job waits on nothing, never on another verdict.
+        self.assertIsNone(compile_job.get("needs"))
         self.assertEqual(verdict["runs-on"], "cmux-need-secret-nightly")
         self.assertIs(workflow["concurrency"]["cancel-in-progress"], False)
         # actions: write only for the golden wake: one dispatch of main's nightly-next tick with this commit.
@@ -487,7 +749,7 @@ class WorkflowWiringTest(unittest.TestCase):
                     (Path(tmp) / "gh").chmod(0o755)
                     env = {"PATH": f"{tmp}:{os.environ['PATH']}", "BUILD_SHA": "a" * 40, "COMPILED_SHA": sha,
                            "GITHUB_REPOSITORY": "manaflow-ai/cmux", "RUN_URL": "https://example.invalid/run"}
-                    run = subprocess.run(["bash", "-ec", step["run"]], check=False, capture_output=True, env=env)
+                    run = subprocess.run(["bash", "-ec", step["run"]], check=False, capture_output=True, env=env, stdin=subprocess.DEVNULL, timeout=300)
                     self.assertEqual(run.returncode, 0, run.stderr)
                     self.assertEqual(log.exists(), writes)
                     if writes:
@@ -499,7 +761,7 @@ class WorkflowWiringTest(unittest.TestCase):
         for sha, status in [("a" * 40, 0), ("b" * 40, 1), ("", 1), ("a" * 12, 1)]:
             with self.subTest(sha=sha):
                 run = subprocess.run(["bash", "-ec", verify["run"]], check=False, capture_output=True,
-                                     env={"BUILD_SHA": sha, "EXPECTED_SHA": expected})
+                                     env={"BUILD_SHA": sha, "EXPECTED_SHA": expected}, stdin=subprocess.DEVNULL, timeout=300)
                 self.assertEqual(run.returncode, status)
 
 if __name__ == "__main__":

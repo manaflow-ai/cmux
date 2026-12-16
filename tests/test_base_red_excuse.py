@@ -128,6 +128,21 @@ class CrashClassRuleSignature(unittest.TestCase):
         self.assertNotEqual(tests, other)
 
 
+class CheckFindingPattern(unittest.TestCase):
+    LINE = "static check: cmux-tui/crates/acpmux/src/cli/send_relay.rs:9: new short timeout"
+
+    def test_matches_a_nested_file_finding(self):
+        found = excuse.CHECK_FINDING.search(self.LINE)
+        self.assertIsNotNone(found)
+        self.assertEqual(found.group(), "cmux-tui/crates/acpmux/src/cli/send_relay.rs:9: ")
+
+    def test_compiles_in_the_interpreter_used_by_the_classifier(self):
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", "import re, sys; re.compile(sys.argv[1])", excuse.CHECK_FINDING.pattern],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+
 class FakeGitHub:
     """The head run 10 (workflow 7) and feat-cmux-next's latest completed run 20 of the same workflow."""
 
@@ -480,6 +495,70 @@ class FixedAfterTestedBase(unittest.TestCase):
                 self.assertEqual(verdict, "refused")
                 self.assertIn(f"'{SWIFT}' tested a stale base", said)
                 self.assertIn("not fixed after its tested base", said)
+
+
+class LostRunnerAtTestedBaseGitHub(FixedAfterTestedBaseGitHub):
+    """hq#54736 at 825d3551, 2026-12-14: the head's run merged it into main 43d312d3, whose own push run 48949148038
+    (attempt 1, its only one) has job 150551955706 concluded `failure` with no step failed: its runner went away
+    mid-step, and GitHub stored no log for it (HTTP 404). Here the tested base's run 31 completed `failure` with such a
+    job (5); its log read raises the 404 as a read that never happened."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        lost = failed_job(5, 31, STALE_TESTED_BASE)
+        lost["steps"][2].update(status="in_progress", conclusion=None)
+        self.jobs[5] = lost
+
+    def json(self, route, *, paginate=False):
+        said = super().json(route, paginate=paginate)
+        if isinstance(said, dict) and "/actions/workflows/7/runs?" in route:
+            for run in said.get("workflow_runs") or []:
+                if run.get("id") == 31:
+                    run.update(conclusion="failure", check_suite_id=None)
+        return said
+
+    def log(self, repo, job):
+        if job.get("id") == 5:
+            raise excuse.UnreadRead(f"gh api repos/{repo}/actions/jobs/5/logs: HTTP 404: Not Found")
+        return super().log(repo, job)
+
+
+class LostRunnerAtTestedBaseIsNoVerdict(unittest.TestCase):
+    """A base job its runner lost (failed, no step failed) is no verdict on every path that picks a base verdict, the
+    tested base's (fixed_after_tested_base) included: it is passed over, so its log (a 404) is never read and never
+    turns the judgement into a read that never happened (exit 3, retried forever by the land queue). Detector for
+    hq#54736's page (2026-12-14 03:08Z)."""
+
+    def test_a_lost_runner_job_at_the_tested_base_is_passed_over_for_an_older_verdict(self):
+        gh = LostRunnerAtTestedBaseGitHub()
+        said = excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+        self.assertIn(f"excused '{SWIFT}': red on its tested base, fixed after it", "\n".join(said))
+
+    def test_main_never_exits_3_on_the_lost_runner_jobs_404(self):
+        gh = LostRunnerAtTestedBaseGitHub()
+        with unittest.mock.patch.object(excuse, "GitHub", return_value=gh), \
+                unittest.mock.patch.object(excuse.test_reds, "load_flake_state", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = excuse.main(["--repo", REPO, "--base", "feat-cmux-next", "--sha", HEAD, "--run", "10"])
+        self.assertEqual(code, 0, err.getvalue())
+
+    def test_a_404_on_the_heads_own_red_job_log_stays_loud(self):
+        gh = LostRunnerAtTestedBaseGitHub()
+        log = gh.log
+
+        def gone(repo, job):
+            if job.get("id") == 1:
+                raise excuse.UnreadRead(f"gh api repos/{repo}/actions/jobs/1/logs: HTTP 404: Not Found")
+            return log(repo, job)
+        gh.log = gone
+        with self.assertRaises(excuse.unread_classes()):
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+
+    def test_runner_lost_jobs_are_no_base_verdict(self):
+        lost = failed_job(5, 31, STALE_TESTED_BASE)
+        lost["steps"][2]["conclusion"] = None
+        self.assertFalse(excuse.base_verdict(lost))
+        self.assertTrue(excuse.base_verdict(failed_job(3, 30, STALE_TESTED_BASE)))
 
 
 class FixedAfterTestedBaseRedElsewhere(unittest.TestCase):
@@ -3587,6 +3666,35 @@ class StatusOnlyChecks(unittest.TestCase):
         self.assertIn("cmux-ci hot-verify N --look --record", why)
         self.assertNotIn("which tested", why)
         self.assertFalse([r for r in self.gh.routes if r.endswith("/actions/runs/10")])  # the status decides
+
+    def test_a_warm_compile_with_no_verdict_is_the_lanes_not_the_changes(self):
+        """cmux#82598 at 249d1e57 (2026-12-13): tip-compile-watch posted `cmux-next/warm-compile` error "no verdict
+        (the warm lane could not build; not a compile error)" and the land stopped red_not_excused. Before: refused.
+        After: ignored, named, on a PR into feat-cmux-next (an advisory compile the watcher retries) and on one into
+        main (a merge onto feat-cmux-next is no verdict on it at all); a compile failure into feat-cmux-next stays
+        refused."""
+        self.status = {"context": excuse.WARM_COMPILE_STATUS, "state": "error", "target_url": "",
+                       "description": "no verdict (the warm lane could not build; not a compile error)"}
+        for base in ("feat-cmux-next", "main"):
+            with self.subTest(base=base):
+                excused = excuse.judge(REPO, base, HEAD, [], self.gh, checks=[excuse.WARM_COMPILE_STATUS])
+                self.assertTrue([line for line in excused
+                                 if line.startswith(f"ignored '{excuse.WARM_COMPILE_STATUS}'")], excused)
+        self.status = dict(self.status, state="failure",
+                           description="compile failed merged onto the tip: Foo.swift:1: error: x")
+        excused = excuse.judge(REPO, "main", HEAD, [], self.gh, checks=[excuse.WARM_COMPILE_STATUS])
+        self.assertTrue([line for line in excused if line.startswith(f"ignored '{excuse.WARM_COMPILE_STATUS}'")])
+        original = self.gh.json
+
+        def json(route, *, paginate=False):
+            if "/commits?sha=feat-cmux-next&" in route:
+                self.gh.routes.append(route)
+                return []
+            return original(route, paginate=paginate)
+
+        self.gh.json = json
+        with self.assertRaises(excuse.Refused):
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[excuse.WARM_COMPILE_STATUS])
 
     def test_a_status_whose_run_has_no_such_job_is_refused_with_its_description(self):
         # same-tree-cmux-tui posts a failure when the tree is unavailable: no daemon tests ran.
@@ -7845,18 +7953,25 @@ KIT_TEST = ("✘ Test silentDropDetectionBenchmark() recorded an issue at LinkRe
 KIT_CRATES = ("cmux-mobile-link", "cmux-wg", "cmux-transport")
 KIT_LOCK = "\n".join(f'[[package]]\nname = "{name}"\nversion = "0.1.0"\n' for name in KIT_CRATES) + (
     '[[package]]\nname = "tokio"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n')
+PHONE_CRATES = ("cmux-mobile-api", "cmux-mobile-auto", "cmux-mobile-host", "cmux-mobile-link", "cmux-mobile-link-ffi",
+                "cmux-mobile-tailnet", "cmux-region-pick")
+# The joined layout (RFD 0240): the phone's crates are members of cmux-tui's workspace and name it as theirs; one lock.
 KIT_FILES = {
     "cmux-next-ios/CmuxMobileKit/Package.swift": '.package(path: "../../Packages/Shared/CmuxGhosttyKit"),\n'
                                                  '.package(path: "../../vendor/stack-auth-swift-sdk-prerelease"),',
     "Packages/Shared/CmuxGhosttyKit/Package.swift": '.package(name: "CmuxTabsKit", path: "../../iOS/CmuxTabsKit")',
     "Packages/iOS/CmuxTabsKit/Package.swift": "",
     "vendor/stack-auth-swift-sdk-prerelease/Package.swift": "",
-    "cmux-next-ios/rust/Cargo.lock": KIT_LOCK,
-    "cmux-next-ios/rust/Cargo.toml": '[workspace]\nmembers = ["crates/cmux-mobile-link"]\n'
-                                     '[workspace.dependencies]\ncmux-wg = { path = "../../cmux-tui/crates/cmux-wg" }\n',
+    "cmux-tui/Cargo.lock": KIT_LOCK,
+    "cmux-next-ios/rust/Cargo.toml": '[package]\nname = "cmux-phone-workspace"\nworkspace = "../../cmux-tui"\n',
+    **{f"cmux-next-ios/rust/crates/{name}/Cargo.toml": f'[package]\nname = "{name}"\nworkspace = "../../../../cmux-tui"\n'
+       for name in PHONE_CRATES},
     "cmux-next-ios/rust/crates/cmux-mobile-link/Cargo.toml": '[package]\nname = "cmux-mobile-link"\n'
+                                                             'workspace = "../../../../cmux-tui"\n'
                                                              '[dependencies]\ncmux-wg.workspace = true\n',
-    "cmux-tui/Cargo.toml": '[workspace]\nmembers = ["crates/cmux-wg"]\n[workspace.dependencies]\ntokio = "1"\n'
+    "cmux-tui/Cargo.toml": '[workspace]\nmembers = ["crates/cmux-wg", "../cmux-next-ios/rust", '
+                           + ", ".join(f'"../cmux-next-ios/rust/crates/{name}"' for name in PHONE_CRATES) + ']\n'
+                           '[workspace.dependencies]\ntokio = "1"\ncmux-wg = { path = "crates/cmux-wg" }\n'
                            'cmux-transport = { path = "crates/cmux-transport" }\n',
     "cmux-tui/crates/cmux-wg/Cargo.toml": '[package]\nname = "cmux-wg"\n[dependencies]\ntokio.workspace = true\n'
                                           'cmux-transport.workspace = true\n',
@@ -8001,14 +8116,28 @@ class PackageFixedOnBase(unittest.TestCase):
             self.judge(KitFixedOnBaseGitHub(files=files))
 
     def test_a_locked_path_crate_no_manifest_reaches_is_refused(self):
+        # A whole-workspace walk (no roots) still holds every locked path crate to a manifest that reaches it.
         files = dict(KIT_FILES)
-        files["cmux-next-ios/rust/Cargo.lock"] = KIT_LOCK + '[[package]]\nname = "cmux-agent-pane-policy"\n'
+        files["cmux-tui/Cargo.lock"] = KIT_LOCK + '[[package]]\nname = "cmux-agent-pane-policy"\n'
         with self.assertRaisesRegex(excuse.Refused, "path crates its manifests do not reach: cmux-agent-pane-policy"):
-            self.judge(KitFixedOnBaseGitHub(files=files))
+            excuse.cargo_crates(REPO, HEAD, "cmux-tui/Cargo.lock", KitFixedOnBaseGitHub(files=files))
+
+    def test_the_phone_roots_reach_only_the_crates_they_build(self):
+        # RFD 0240: in cmux-tui's workspace the walk starts at the phone's crates, so a desktop-only member is not
+        # one of the kit job's crates, and the workspace dependency they name resolves in cmux-tui.
+        files = dict(KIT_FILES)
+        files["cmux-tui/Cargo.toml"] = files["cmux-tui/Cargo.toml"].replace(
+            '"crates/cmux-wg", ', '"crates/cmux-wg", "crates/cmux-desktop-only", ')
+        files["cmux-tui/crates/cmux-desktop-only/Cargo.toml"] = '[package]\nname = "cmux-desktop-only"\n'
+        package = excuse.PACKAGE_JOBS[KIT]
+        crates = excuse.cargo_crates(REPO, HEAD, package["cargo_lock"], KitFixedOnBaseGitHub(files=files),
+                                     package["cargo_roots"])
+        self.assertEqual(sorted(crates.values()), sorted(PHONE_CRATES + ("cmux-phone-workspace", "cmux-wg",
+                                                                         "cmux-transport")))
 
     def test_a_glob_member_is_refused(self):
         files = dict(KIT_FILES)
-        files["cmux-next-ios/rust/Cargo.toml"] = '[workspace]\nmembers = ["crates/*"]\n'
+        files["cmux-tui/Cargo.toml"] = '[workspace]\nmembers = ["crates/*"]\n'
         with self.assertRaisesRegex(excuse.Refused, "names its members by a glob"):
             self.judge(KitFixedOnBaseGitHub(files=files))
 
@@ -8060,7 +8189,7 @@ class PackageFixedOnBase(unittest.TestCase):
             self.judge(github)
 
     def test_an_unreadable_manifest_is_refused(self):
-        for path in ("cmux-next-ios/rust/Cargo.lock", "Packages/iOS/CmuxTabsKit/Package.swift",
+        for path in ("cmux-next-ios/rust/crates/cmux-region-pick/Cargo.toml", "Packages/iOS/CmuxTabsKit/Package.swift",
                      "cmux-tui/crates/cmux-wg/Cargo.toml"):
             files = {key: value for key, value in KIT_FILES.items() if key != path}
             with self.subTest(path=path), self.assertRaisesRegex(excuse.Refused, f"{path} could not be read"):
@@ -8100,8 +8229,13 @@ class PackageFixedOnBase(unittest.TestCase):
         # The cargo roots and crates are the ones cargo_crates discovers, so a new root needs no list here.
         tree = git_tree.GitTree(ROOT)
         self.addCleanup(tree.close)
+        # cmux-infra's own checkout carries this guard and its fixtures, while the full product tree is supplied only
+        # when run_guards.py overlays it onto a cmux checkout. Keep the integrity check active there and skip the
+        # product-tree portion in the infra-only mirror used by its focused fast-check command.
+        if not tree.is_file("cmux-tui/Cargo.toml"):
+            self.skipTest("the cmux product tree is not present in this cmux-infra checkout")
         github.blob = tree_blob(tree)
-        crates = sorted(excuse.cargo_crates(REPO, HEAD, package["cargo_lock"], github))
+        crates = sorted(excuse.cargo_crates(REPO, HEAD, package["cargo_lock"], github, package["cargo_roots"]))
         self.assertIn("cmux-tui/crates/cmux-wg", crates)
         # cmux-build-space (the dev build's cloud space) reads its bundle rule from cmux-agent-pane-policy (#43648)
         self.assertIn("cmux-tui/crates/cmux-agent-pane-policy", crates)
@@ -9438,7 +9572,7 @@ class GitHubQuotaJobRed(unittest.TestCase):
             env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "GH_TOKEN": "t"}
             produced = subprocess.run(
                 [sys.executable, str(handoff_script), "--repo", "o/r", "--run-id", "10", "--key", "k", "--published"],
-                capture_output=True, text=True, env=env)
+                capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         annotation = next(line for line in produced.stdout.splitlines()
                            if line.startswith("::error title=deferred runs not re-run::"))
         live_error = annotation.replace("::error title=deferred runs not re-run::", "##[error]", 1)
@@ -9780,61 +9914,6 @@ class PushBranchIsTheBase(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next run of its workflow has a verdict"):
             self.judge(github)
         self.assertFalse(any("branch=nightly-next" in route for route in github.routes))
-
-
-class PrOnlyWorkflowIsThePrsOwnRed(unittest.TestCase):
-    """2026-12-13, cmux#81134: a workflow triggered by pull requests alone (changed-tests.yml) has no base run by design,
-    so its red with no peer to share it is judged the PR's own (pr_only_workflow, pr_only_check_refusal), not refused as
-    a base gap still waiting for a verdict. The triggers are read at the base; any other trigger keeps the old refusal."""
-
-    PR_ONLY = PushBranchGitHub.WORKFLOW.replace("  push:\n    branches:\n      - nightly-next\n", "")
-
-    def judge(self, github):
-        return "\n".join(excuse.judge(REPO, "feat-cmux-next", HEAD, [10], github))
-
-    def test_a_pull_request_only_workflows_red_is_the_prs_own(self):
-        github = PushBranchGitHub(workflow=self.PR_ONLY)
-        github.push_runs = []
-        self.assertTrue(excuse.pr_only_workflow(REPO, "feat-cmux-next", github.run_record, github))
-        with self.assertRaisesRegex(excuse.Refused, r"a PR-only workflow \(cmux-next degenerate lab runs on pull "
-                                                    r"requests alone, so no feat-cmux-next run of its workflow has a "
-                                                    r"verdict for it .*its red is not a base red but this PR's own"):
-            self.judge(github)
-
-    def test_a_workflow_with_a_push_keeps_the_base_gap_refusal(self):
-        github = PushBranchGitHub()
-        github.push_runs = []
-        self.assertFalse(excuse.pr_only_workflow(REPO, "feat-cmux-next", github.run_record, github))
-        with self.assertRaises(excuse.Refused) as refused:
-            self.judge(github)
-        self.assertNotIn("a PR-only workflow", str(refused.exception))
-
-    def test_which_triggers_make_a_workflow_pull_request_only(self):
-        for on, expected in (("on:\n  pull_request:\n", True),
-                             ("on:\n  pull_request_target:\n", True),
-                             ("on: [pull_request, workflow_call]\n", True),
-                             ("on: pull_request\n", True),
-                             ("on:\n  pull_request:\n  push:\n    branches: [feat-cmux-next]\n", False),
-                             ("on:\n  pull_request:\n  workflow_dispatch:\n", False),
-                             ("on:\n  pull_request:\n  schedule:\n    - cron: '0 * * * *'\n", False),
-                             ("on:\n  workflow_call:\n", False),
-                             ("on:\n  push:\n", False)):
-            with self.subTest(on=on):
-                github = PushBranchGitHub(workflow=f"name: x\n{on}jobs: {{}}\n")
-                self.assertEqual(excuse.pr_only_workflow(REPO, "feat-cmux-next", github.run_record, github), expected)
-
-    def test_the_pr_heads_copy_never_makes_a_workflow_pull_request_only(self):
-        github = PushBranchGitHub()
-        github.files = {(HEAD, PushBranchGitHub.PATH): self.PR_ONLY}
-        self.assertFalse(excuse.pr_only_workflow(REPO, "feat-cmux-next", github.run_record, github))
-        with self.assertRaises(excuse.Refused) as refused:
-            self.judge(github)
-        self.assertNotIn("a PR-only workflow", str(refused.exception))
-
-    def test_a_cla_check_keeps_its_own_fix(self):
-        said = excuse.pr_only_check_refusal("CLA Assistant", {"name": "CLA Assistant"}, "no peers", pr_only=True)
-        self.assertIn("each committer signs the CLA", said)
-        self.assertIsNone(excuse.pr_only_check_refusal("build", {"name": "ci"}, "no peers"))
 
 
 class RedFromTheOldBaseAfterRetarget(unittest.TestCase):
@@ -18484,7 +18563,6 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cloudflare-relay.yml", "device-hub.yml", "cmux-cloud-cli.yml", "cmux-next-crash-class.yml",
             "cmux-next-media.yml", "cmux-next-hot-verify.yml", "cmux-next-motion-golden.yml", "cmux-next-remote-daemon.yml",
             "cmux-next-shell-integration.yml", "cmux-next-shim-cpp.yml", "cmux-tui-sdks.yml", "cmux-tui-spec.yml",
-            "cmux-tui-linux-bench.yml",
             "cmux-tui-windows-check.yml", "cmux-vm-clients.yml", "cmux-vm-cloud.yml", "cmux-vm.yml", "cmux-vnc.yml",
             "fleet-test-compile.yml", "fleet-rd-host-macos.yml", "gallery-advisory.yml",
             "gallery-health.yml",
@@ -18504,6 +18582,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-react-doctor.yml",
             # Changed test files (#75390): runs the test files a pull request changes; a red is the PR's own tests.
             "changed-tests.yml",
+            # The cmux-tui Linux bench (cmux#81828 gives it a path-filtered pull_request trigger): a measurement of
+            # product code, never a guard.
+            "cmux-tui-linux-bench.yml",
             # The tab switch check: a display Mac measures the pull request head's tab switches (advisory).
             "cmux-next-tab-switch.yml",
             # The scale fixture gate (#63279): a display Mac times main-thread blocks at 1,100 workspaces (advisory).
@@ -18560,10 +18641,18 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "intro-walk-check.yml",
             # Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
             # (#57443) and the pause-policy A/B on staging (#54833).
-            "ios-launch-tti-hosted.yml", "pause-ab.yml"),
+            "ios-launch-tti-hosted.yml", "pause-ab.yml",
+            # The Computer Use eval (cmux#84824: cueval on the newest NEXT Nightly in a GUI-session VM) runs only
+            # when dispatched; on its own pull requests its job is skipped.
+            "cu-driver-eval.yml",
+            # Replays base-red webviews files once per feat-cmux-next commit (cmux#78472); on PRs it triggers
+            # only when this workflow changes so the PR can judge its own merge parent.
+            "webviews-base-verdict.yml"),
         "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
             "labels-sync.yml",
             "merge-freeze.yml", "pr-body-checks.yml", "cmux-next-pr-autofix-closed-cancel.yml", "cmux-next-pr-autofix.yml",
+            # Machine-readable preflight Check Run (cmux#84421) and opt-in format autofix (cmux#84423) for hookless MCP agents.
+            "agent-preflight.yml", "pr-format-autofix.yml",
             "cmux-next-pr-closed-cancel.yml", "language-boundaries.yml",
             "required-checks-drift.yml",
             "cmux-next-chromium-currency.yml",
@@ -18583,8 +18672,6 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
-            # Proves the ci-infra overlay action lays one stable scripts/ci and tests revision, so its red reads the action placement.
-            "ci-infra-lay-smoke.yml",
             # Simulates the pull request's nightly workflow and checks the CI-scripts ref it names.
             "nightly-sim.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
@@ -18595,10 +18682,36 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # Simulates nightly.yml's job graph and lints it (scripts/nightly-sim): reads the pull request's own tree,
             # no cmux-infra overlay, so a red is the change's own.
             "nightly-sim.yml",
-            # The ci-infra lay smoke (#81419): path-gated on .github/actions/ci-infra-lay, it lays ci-infra/stable's
-            # scripts/ci and tests and checks both name one commit; a red is that action's or that ref's.
+            # Proves .github/actions/ci-infra-lay lays ci-infra/stable (cmux#81419, RFD 0284); runs only on a pull
+            # request that changes the action, so a red is that change's own.
             "ci-infra-lay-smoke.yml"),
     }
+
+    # Entries a cmux pull request deletes together with the workflow file. The overlay (ci-infra/stable) runs on that
+    # pull request's merge and on feat-cmux-next before it lands, so the entry must be listed while the file exists
+    # (`unclassified`) and may be absent once it is gone (`removed`). Drop an entry once its pull request has landed.
+    RETIRING = {
+        # cmux#76370 (RFD 0217) deletes .github/workflows/cmux-next-batch.yml; land-gates on it read "a classified
+        # workflow is gone: ['cmux-next-batch.yml']" until this table existed (2026-12-13).
+        "cmux-next-batch.yml": "cmux#76370 deletes it",
+        # cmux#78472 introduces .github/workflows/webviews-base-verdict.yml; allow absent before merge and
+        # classified once present so neither feat-cmux-next nor #78472 goes red across the landing.
+        "webviews-base-verdict.yml": "cmux#78472 adds it",
+        # cmux#84421 introduces .github/workflows/agent-preflight.yml; allow absent before merge and
+        # classified once present so neither feat-cmux-next nor #84421 goes red across the landing.
+        "agent-preflight.yml": "cmux#84421 adds it",
+        # cmux#84423 introduces .github/workflows/pr-format-autofix.yml; allow absent before merge and
+        # classified once present so neither feat-cmux-next nor #84423 goes red across the landing.
+        "pr-format-autofix.yml": "cmux#84423 adds it",
+        # cmux#84824 introduces .github/workflows/cu-driver-eval.yml; allow absent before merge and
+        # classified once present so neither feat-cmux-next nor #84824 goes red across the landing.
+        "cu-driver-eval.yml": "cmux#84824 adds it",
+    }
+
+    @classmethod
+    def gone(cls, listed, workflows):
+        """The classified workflows missing from WORKFLOWS, less the RETIRING ones."""
+        return sorted(set(listed) - set(workflows) - set(cls.RETIRING))
 
     @classmethod
     def setUpClass(cls):
@@ -18653,9 +18766,22 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
                              "a workflow that runs on pull requests is neither in excuse.GUARD_WORKFLOWS nor "
                              "NOT_GUARD_WORKFLOWS: classify its jobs")
         with self.subTest(check="removed"):
-            self.assertEqual(sorted(set(listed) - set(self.workflows)), [], "a classified workflow is gone")
+            self.assertEqual(self.gone(listed, self.workflows), [], "a classified workflow is gone")
         with self.subTest(check="conflicting"):
             self.assertEqual(sorted(set(listed) & guard), [], "a guard workflow is listed as not one")
+
+    def test_a_retiring_workflow_passes_present_or_gone(self):
+        listed = {file for files in self.NOT_GUARD_WORKFLOWS.values() for file in files}
+        for file, why in self.RETIRING.items():
+            with self.subTest(file=file):
+                self.assertTrue(why.strip(), "a RETIRING entry needs its reason")
+                # Still classified, so `unclassified` passes while the file exists.
+                self.assertIn(file, listed, "a RETIRING workflow must stay in NOT_GUARD_WORKFLOWS until it is gone")
+                # Absent or present, `removed` passes.
+                self.assertEqual(self.gone({file}, set()), [])
+                self.assertEqual(self.gone({file}, {file}), [])
+        # Any other classified workflow that is gone still fails.
+        self.assertEqual(self.gone({"no-such-workflow.yml", *self.RETIRING}, set()), ["no-such-workflow.yml"])
 
     def test_every_job_of_a_guard_workflow_is_declared_or_excluded_with_a_reason(self):
         declared = set(excuse.GUARD_JOB_IDS)
@@ -18666,7 +18792,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
                 self.assertEqual(sorted(jobs - ours - set(excluded)), [],
                                  f"{file}: a job is neither declared (GUARD_JOB_IDS) nor excluded (GUARD_WORKFLOWS)")
                 # ci-infra-overlay may be gone: the workflow's jobs lay ci-stable themselves (.github/actions/ci-infra-lay,
-                # RFD 0284, cmux#81601's batches); its classification goes with the last overlay job.
+                # RFD 0284, cmux#81601's batches); its classification goes with the last overlay job (promoted from cmux#82512).
                 self.assertEqual(sorted((ours | set(excluded)) - jobs - {"ci-infra-overlay"}), [],
                                  f"{file}: a classified job is gone")
                 self.assertEqual(sorted(ours & set(excluded)), [], f"{file}: a job is declared and excluded")
@@ -19494,9 +19620,10 @@ class OtherPrPeerVerdict(unittest.TestCase):
 
     MAIN_SHA = "9" * 40  # the default branch's tip
 
-    def github(self, peers, *, changed=(), event="pull_request", main_only=False):
+    def github(self, peers, *, changed=(), event="pull_request", main_only=False, setup_candidates=True):
         """EVENT: the pull-request event every run of the workflow has, and the one its `on:` names. MAIN_ONLY: the
-        workflow is on the default branch alone (MAIN_SHA), absent at every PR head and merge-base."""
+        workflow is on the default branch alone (MAIN_SHA), absent at every PR head and merge-base.
+        SETUP_CANDIDATES=False models an empty earlier setup-error search; the completed-run peer list is unchanged."""
         case = self
         head_job, head_log = OtherPrSetupRed.fixture(self, self.HEAD_JOB)
         peer_job, peer_log = OtherPrSetupRed.fixture(self, self.PEER_JOB)
@@ -19544,6 +19671,8 @@ class OtherPrPeerVerdict(unittest.TestCase):
                 if f"/actions/workflows/{case.WORKFLOW}/runs?" in route:
                     if f"event={event}&" not in route:
                         return {"workflow_runs": []}  # it never runs on feat-cmux-next, nor on the other PR event
+                    if not setup_candidates and "status=failure" in route:
+                        return {"workflow_runs": []}
                     return {"workflow_runs": [
                         {"event": event, "status": "completed", "path": case.PATH,
                          "workflow_id": case.WORKFLOW, "updated_at": "2026-11-15T17:17:00Z",
@@ -19618,6 +19747,52 @@ class OtherPrPeerVerdict(unittest.TestCase):
                       "workflow has a verdict, and 'backend' failed at step 'Join tailnet' the same way on #44001 at "
                       f"{'1' * 12}, #44002 at {'2' * 12}, #44003 at {'3' * 12}", said)
         self.assertIn(f"change none of the workflow's 17 file(s) ({self.PATH} and the paths it names)", said)
+
+    @staticmethod
+    def side_by_side(github, runs):
+        """GITHUB, where each of RUNS' job lists waits until all of them are asked at once: read one after another,
+        the first waits out the barrier and the judgement fails."""
+        import threading
+        barrier, real = threading.Barrier(len(runs), timeout=10), github.json
+
+        def json(route, *, paginate=False):
+            found = re.search(r"/actions/runs/(\d+)/jobs\?", route)
+            if found and int(found[1]) in runs:
+                barrier.wait()
+            return real(route, paginate=paginate)
+        github.json = json
+        return github
+
+    def peer_job_reads(self, github):
+        return sorted(int(found[1]) - 50000 for route in github.routes
+                      if (found := re.search(r"/actions/runs/(5\d{4})/jobs\?", route)))
+
+    def test_peer_job_lists_are_read_side_by_side(self):
+        # cmux#71931, 2026-12-13: the peers' job lists were read one after another, each a second or more through a
+        # loaded gh chain, and the land missed its merge deadline. Leo: "if it's slow, it's not good enough."
+        # The earlier setup-error reader is serial and has a separate test
+        # suite. Its candidate list must be empty here, otherwise it reaches
+        # the barrier before the parallel peer reader can start.
+        github = self.side_by_side(self.github([self.peer(i) for i in (1, 2, 3, 4)], setup_candidates=False),
+                                   {50001, 50002, 50003})
+        self.assertIn("excused 'backend': not this PR (its workflow's red on other PRs)", self.judge(github))
+        self.assertEqual(self.peer_job_reads(github), [1, 2, 3])  # no read added: the fourth is never asked
+
+    def test_a_missing_witness_reads_only_the_ones_still_needed(self):
+        github = self.github([self.peer(1), self.peer(2), self.peer(3, step="Start per-run backend"), self.peer(4),
+                              self.peer(5)], setup_candidates=False)
+        self.assertIn("excused 'backend': not this PR (its workflow's red on other PRs)", self.judge(github))
+        self.assertEqual(self.peer_job_reads(github), [1, 2, 3, 4])
+
+    def test_peer_read_fixture_keeps_completed_runs_when_setup_search_is_empty(self):
+        peers = [self.peer(i) for i in (1, 2, 3)]
+        setup = f"repos/{REPO}/actions/workflows/{self.WORKFLOW}/runs?event=pull_request&status=failure"
+        completed = f"repos/{REPO}/actions/workflows/{self.WORKFLOW}/runs?event=pull_request&status=completed"
+        ordinary = self.github(peers)
+        isolated = self.github(peers, setup_candidates=False)
+        self.assertTrue(ordinary.json(setup)["workflow_runs"])
+        self.assertEqual(isolated.json(setup)["workflow_runs"], [])
+        self.assertEqual(isolated.json(completed), ordinary.json(completed))
 
     def test_two_matching_peers_do_not(self):
         with self.assertRaisesRegex(excuse.Refused, f"{self.REFUSED}.*not the workflow's red on other PRs: 'backend' "

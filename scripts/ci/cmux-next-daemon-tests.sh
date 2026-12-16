@@ -21,16 +21,14 @@ export CARGO_INCREMENTAL=0 CMUX_GHOSTTY_SRC="" GHOSTTY_ZIG_SOURCE=ghostty-next
 unset CMUX_ZIG ZIG
 # A small VM disk (a 67 GB loop volume held 4.9 GB at start) fills with the test binaries' debug info: job 147935090938
 # (artifacts run 48195657000) had 62 GiB free at the floor check and lost its compile to "No space left on device"
-# 14 min in (rustc-LLVM IO failure, ld Bus error), so the daemon-tests marker for that tree never came. Under
-# CMUX_DAEMON_TESTS_SLIM_BELOW_GIB (default 100) free GiB on the target's volume, build the tests with line tables
-# only, which cuts each test binary by a few times; a roomy runner keeps full debug info and its warm cache.
-# A caller's CARGO_PROFILE_DEV_DEBUG wins.
-slim_below="${CMUX_DAEMON_TESTS_SLIM_BELOW_GIB:-100}"
-free_gib=$(df -Pk "$root/cmux-tui" 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }' || true)
-if [[ -z "${CARGO_PROFILE_DEV_DEBUG:-}" && "$slim_below" =~ ^[0-9]+$ && "$free_gib" =~ ^[0-9]+$ ]] && (( free_gib < slim_below )); then
-  export CARGO_PROFILE_DEV_DEBUG=line-tables-only
-  echo "cmux_next tests: ${free_gib} GiB free here (under ${slim_below}); building the test binaries with line tables only, not full debug info"
-fi
+# 14 min in (rustc-LLVM IO failure, ld Bus error), so the daemon-tests marker for that tree never came. The tests
+# build with no debug info on every runner: a test failure's panic message keeps its file:line (a panic's Location
+# needs no DWARF), and the build is faster and the target smaller. Same job, same 30-core pool slot, a rebuild after
+# an acpmux edit: 575 s with line tables, 533 s with none (cmux-ci jobs 2986a64e, 2026-12-13); full debug info, which
+# a runner with 100 GiB free used to keep, is slower and bigger still, and a target over the R2 cache's 28 GiB cap
+# is not saved (cmux-tui-test-target.sh), so the next run rebuilds cold. A caller's CARGO_PROFILE_DEV_DEBUG wins.
+export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
+echo "cmux_next tests: building the test binaries with debug=${CARGO_PROFILE_DEV_DEBUG}"
 # The acpmux lib test rustc alone peaked at 19.8 GiB (max RSS, `cargo test -p acpmux --no-run -j1`, run 46182122708),
 # past this job's memory.max of 14 GiB, so it was SIGKILLed at every job count (runs 46173475162, 46179078616: jobs
 # 3, 2, then 1). It is already opt-level 0. Without line tables and with 16 codegen units in place of 256 the same

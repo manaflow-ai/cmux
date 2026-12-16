@@ -151,18 +151,54 @@ rm -rf "$incoming"
 if [ "$move_packages" = true ] && { [ -e "$workspace/.ci-source-packages" ] || [ -L "$workspace/.ci-source-packages" ]; }; then
   mv "$workspace/.ci-source-packages" "$incoming"
 fi
-rm -rf "$src"
-# One clonefile(2) of the whole tree first: about a tenth of cp's per-file
-# clone time (scripts/ci/apfs_clone.py). Directories then carry the copy's
-# time instead of the checkout's, which the seed replay restores where it
-# matters.
-if python3 "$(dirname "${BASH_SOURCE[0]}")/apfs_clone.py" "$workspace" "$src"; then
-  :
-elif ! clone_error="$(cp -cpR "$workspace"/. "$src" 2>&1)"; then
-  echo "canonical-build-root: clone failed (${clone_error%%$'\n'*}); copying with rsync" >&2
+# A root on another volume than the workspace cannot take a clone: cp then
+# copied the whole checkout, every run. The NIGHTLY publisher's workspace has a
+# volume of its own and its kept host build root sits on the data volume: the
+# removal took 12 s and the copy 110 s of a 197,000-file tree that changed in a
+# few hundred files. There the kept tree is brought to the workspace in place
+# (scripts/ci/sync_tree.py: one walk of both trees, only changed files copied,
+# extra entries removed, so the result is exact), 5 s with nothing changed.
+# CMUX_CI_CANONICAL_SYNC=1 always syncs, 0 never; CMUX_CI_CANONICAL_KEEP names
+# top-level entries the caller owns in the tree (the sync neither copies nor
+# removes them). CMUX_CI_CANONICAL_VERIFY_CONTENT=1 compares bytes on in-place
+# metadata hits. The clone path and the default in-place path remain unchanged.
+here="$(dirname "${BASH_SOURCE[0]}")"
+sync_in_place=false
+case "${CMUX_CI_CANONICAL_SYNC:-auto}" in
+  1) sync_in_place=true ;;
+  0) ;;
+  *)
+    if [ "$(python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_dev != os.stat(sys.argv[2]).st_dev)' "$workspace" "$root" 2>/dev/null)" = True ]; then
+      sync_in_place=true
+    fi
+    ;;
+esac
+synced=false
+if [ "$sync_in_place" = true ]; then
+  sync_args=()
+  if [ "${CMUX_CI_CANONICAL_VERIFY_CONTENT:-}" = 1 ]; then sync_args+=(--verify-content); fi
+  for name in ${CMUX_CI_CANONICAL_KEEP:-}; do sync_args+=(--keep "$name"); done
+  if [ "$move_packages" = true ]; then sync_args+=(--keep .ci-source-packages); fi
+  if python3 "$here/sync_tree.py" "$workspace" "$src" ${sync_args[@]+"${sync_args[@]}"}; then
+    synced=true
+  else
+    echo "canonical-build-root: in-place sync failed; copying the tree whole" >&2
+  fi
+fi
+if [ "$synced" != true ]; then
   rm -rf "$src"
-  mkdir -p "$src"
-  rsync -a --delete "$workspace"/ "$src"/
+  # One clonefile(2) of the whole tree first: about a tenth of cp's per-file
+  # clone time (scripts/ci/apfs_clone.py). Directories then carry the copy's
+  # time instead of the checkout's, which the seed replay restores where it
+  # matters.
+  if python3 "$here/apfs_clone.py" "$workspace" "$src"; then
+    :
+  elif ! clone_error="$(cp -cpR "$workspace"/. "$src" 2>&1)"; then
+    echo "canonical-build-root: clone failed (${clone_error%%$'\n'*}); copying with rsync" >&2
+    rm -rf "$src"
+    mkdir -p "$src"
+    rsync -a --delete "$workspace"/ "$src"/
+  fi
 fi
 if [ "$move_packages" = true ]; then
   rm -rf "$src/.ci-source-packages"

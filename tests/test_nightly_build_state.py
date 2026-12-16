@@ -80,6 +80,36 @@ class NightlyBuildState(unittest.TestCase):
         self.assertEqual(sorted(self.retained().glob('*/DerivedData')), [])
         self.assertEqual(checkout.read_text(), 'kept')
 
+    def test_host_product_handoff_reports_clone_and_copy_without_aliasing(self):
+        host = self.root / 'host'
+        source = host / 'DerivedData/Build/Products/Release/cmux.app/binary'
+        source.parent.mkdir(parents=True)
+        source.write_text('original')
+        destination = self.workspace / 'build-universal/Build/Products/Release/cmux.app/binary'
+
+        def simulate_clone(source_dir, target_dir):
+            state.shutil.copytree(source_dir, target_dir, symlinks=True)
+            return True
+
+        for method in ('clone', 'copy'):
+            with self.subTest(method=method):
+                helper = mock.Mock()
+                if method == 'clone':
+                    helper.clone_directory.side_effect = simulate_clone
+                else:
+                    helper.clone_directory.return_value = False
+                with mock.patch.dict(sys.modules, {'apfs_clone': helper}), mock.patch('builtins.print') as output:
+                    state.finish_host(host, self.workspace, self.home, 'runner')
+                helper.clone_directory.assert_called_once()
+                line = output.call_args.args[0]
+                self.assertRegex(line, rf'^NEXT host product handoff: method={method} cleanup_seconds=\d+\.\d{{3}} '
+                                       r'clone_attempt_seconds=\d+\.\d{3} fallback_copy_seconds=\d+\.\d{3}$')
+                if method == 'clone':
+                    self.assertTrue(line.endswith('fallback_copy_seconds=0.000'))
+                self.assertEqual(destination.read_text(), 'original')
+                destination.write_text('changed by packaging')
+                self.assertEqual(source.read_text(), 'original')
+
     def test_hosted_and_classic_do_not_acquire_next_state(self):
         self.assertFalse(self.prepare(runner='blacksmith-12vcpu-macos-26-1'))
         self.assertFalse(state.prepare(self.workspace, self.home, 'cmux15-glaeda', 'nightly', 'Xcode 26.6'))
@@ -307,12 +337,14 @@ class DedicatedBuilder(unittest.TestCase):
         # Swift packages from R2 (280-320 s) and compiled cold. No builder label is needed any more.
         nightly_only = 'cmux7s-mac-mini-glaeda-nightly-only-3'
         self.assertTrue(state.nightly_only(nightly_only))
-        self.assertTrue(state.nightly_only('builder-glaeda-nightly-only-xl-1'))
-        self.assertTrue(state.nightly_only('builder-a-glaeda-nightly-only-xl-3'))
-        self.assertTrue(state.keeps_state('builder-glaeda-nightly-only-xl-1'))
-        self.assertTrue(state.dedicated('builder-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.nightly_only('ultra2-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.nightly_only('ultra1-glaeda-nightly-only-xl-3'))
+        self.assertTrue(state.nightly_only('host72s-mac-mini-nightly-only-3'))
+        self.assertTrue(state.nightly_only('ultra2-nightly-only-xl-1'))
+        self.assertTrue(state.keeps_state('ultra2-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.dedicated('ultra2-glaeda-nightly-only-xl-1'))
         self.assertFalse(state.nightly_only('cmux15-glaeda-nightly-only-'))
-        self.assertFalse(state.nightly_only('builder-glaeda-nightly-only-xl-'))
+        self.assertFalse(state.nightly_only('ultra2-glaeda-nightly-only-xl-'))
         self.assertTrue(state.keeps_state(nightly_only))
         self.assertTrue(state.dedicated(nightly_only))
         self.assertFalse(state.dedicated('blacksmith-6vcpu-macos-26-x'))
@@ -348,12 +380,12 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertIn('CMUX_NEXT_NOTICES_CACHE=', github_env.read_text())
 
     def test_prepare_offers_the_host_build_root_to_rc_xl_builder_slot(self):
-        """RC builds routed to glaeda-nightly-only-xl-builder (builder-glaeda-nightly-only-xl-K)
+        """RC builds routed to glaeda-nightly-only-xl-builder (ultra2-glaeda-nightly-only-xl-K)
         get warm kept state and the RC host build root instead of compiling cold."""
         github_env = self.root / 'env-rc'
         github_env.write_text('')
         self.outputs.write_text('')
-        environ = git_fixture_env.fixture_env({'RUNNER_NAME': 'builder-glaeda-nightly-only-xl-3', 'GITHUB_ENV': str(github_env),
+        environ = git_fixture_env.fixture_env({'RUNNER_NAME': 'ultra2-glaeda-nightly-only-xl-3', 'GITHUB_ENV': str(github_env),
                    'GITHUB_WORKSPACE': str(self.workspace), 'HOME': str(self.home)})
         with mock.patch.dict(os.environ, environ), mock.patch.object(state, 'toolchain_identity',
                                                                    return_value='Xcode 27.2'):
@@ -362,7 +394,7 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertIn('CMUX_NIGHTLY_HOST_BUILD_ROOT=1', github_env.read_text())
         self.assertIn('CMUX_NEXT_NOTICES_CACHE=', github_env.read_text())
         self.assertTrue((self.workspace / 'build-universal').is_symlink())
-        self.assertIn('rc-builder-glaeda-nightly-only-xl-3', str((self.workspace / 'build-universal').resolve()))
+        self.assertIn('rc-ultra2-glaeda-nightly-only-xl-3', str((self.workspace / 'build-universal').resolve()))
 
     def test_kept_package_state_is_not_sanitized_away(self):
         """The warm builder skips the R2 package restore, so its kept workspace-state.json names this
@@ -574,6 +606,8 @@ class HostBuildRoot(unittest.TestCase):
         self.assertIn(f'root={self.host}', first)
         self.assertIn('NEXT Release build: clean', first)
         self.assertIn('kept=no', first)
+        self.assertRegex(first, r'NEXT host product cleanup: mode=(clean|missing) bundle_candidates=0 elapsed_seconds=\d+\.\d{3}')
+        self.assertRegex(first, r'NEXT host product handoff: method=(clone|copy)')
         # The workspace gets its own copy of the products; the slot's own DerivedData is gone.
         products = self.slots['1'] / 'build-universal/Build/Products/Release/cmux.app/binary'
         self.assertEqual(products.read_text(), 'app\n')
@@ -588,6 +622,8 @@ class HostBuildRoot(unittest.TestCase):
         second = self.build('2')
         self.assertIn('NEXT Release build: incremental', second)
         self.assertIn('kept=yes', second)
+        self.assertRegex(second, r'NEXT host product cleanup: mode=incremental bundle_candidates=1 elapsed_seconds=\d+\.\d{3}')
+        self.assertRegex(second, r'NEXT host product handoff: method=(clone|copy)')
 
     def test_a_structure_change_since_the_hosts_last_build_builds_on_it(self):
         self.build('1')
@@ -794,7 +830,7 @@ class HostBuildRoot(unittest.TestCase):
     def test_rc_track_uses_isolated_derived_data_and_seeds_packages_from_nightly_next(self):
         """RC keeps its own incremental DerivedData (different ARCHS/defines/icon from nightly-next) while sharing
         the notices crate cache, seeding SourcePackages from nightly-next, and sharing the R2 compilation cache key."""
-        nightly_only = 'builder-mac-mini-glaeda-nightly-only-6'
+        nightly_only = 'cmux7s-mac-mini-glaeda-nightly-only-6'
         self.assertTrue(state.prepare(self.slots['1'], self.home, nightly_only, 'rc', 'Xcode 26.6'))
         derived = self.slots['1'] / 'build-universal'
         self.assertTrue(derived.is_symlink())
@@ -825,7 +861,7 @@ class HostBuildRoot(unittest.TestCase):
             out_file = self.root / f'out-{track}.txt'
             out_file.write_text('')
             env = {'PATH': f'{fake_bin}:{os.environ.get("PATH", "/usr/bin:/bin")}',
-                   'RUNNER_NAME': 'builder-glaeda-1', 'GITHUB_WORKSPACE': '/w/cmux',
+                   'RUNNER_NAME': 'cmux7s-glaeda-1', 'GITHUB_WORKSPACE': '/w/cmux',
                    'CACHE_KEY_TRACK': track, 'GITHUB_OUTPUT': str(out_file)}
             subprocess.run(['bash', str(ROOT / 'scripts/ci/nightly-steps/app-compilation-cache-key.sh')],
                            env=env, check=True, stdin=subprocess.DEVNULL, timeout=30)

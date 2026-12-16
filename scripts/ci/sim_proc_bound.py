@@ -23,6 +23,8 @@ import re
 import subprocess
 import sys
 import time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 # The device folder: `.../Devices/UDID/data/...` in the default set, `SET/UDID/data/...` in a step's own set.
 UDID = re.compile(r"/([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})/data/", re.I)
@@ -85,13 +87,13 @@ def shutdown(udid: str, set_dir: str) -> None:
     for argv in (["xcrun", "simctl", "--set", set_dir, "shutdown", udid] if set_dir else None,
                  ["xcrun", "simctl", "shutdown", udid]):
         if argv:
-            subprocess.run(argv, capture_output=True, timeout=120, check=False)
+            run_bounded(argv, capture_output=True, timeout=120, check=False)
 
 
 def watch(a) -> int:
     while True:
         try:
-            ps = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=60)
+            ps = run_bounded(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.SubprocessError):
             ps = None
         if ps is not None and ps.returncode == 0:

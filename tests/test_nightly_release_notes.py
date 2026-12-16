@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 import nightly_workflow_text as workflow_text  # noqa: E402
+from own_clock import own_sleep  # noqa: E402
 SPEC = importlib.util.spec_from_file_location(
     "nightly_release_notes", ROOT / "scripts/ci/nightly_release_notes.py"
 )
@@ -322,14 +323,14 @@ class CollectionTests(unittest.TestCase):
             code, out, err = next(responses)
             return Mock(returncode=code, stdout=out, stderr=err)
 
-        with unittest.mock.patch.object(NOTES.subprocess, "run", side_effect=run), \
-                unittest.mock.patch.object(NOTES.time, "sleep"):
+        with unittest.mock.patch.object(NOTES, "run_bounded", side_effect=run), \
+                own_sleep(NOTES):
             self.assertEqual(NOTES.GitHub.request(["graphql"]), {"ok": True})
 
     def test_request_fails_at_once_on_a_client_error(self):
-        with unittest.mock.patch.object(NOTES.subprocess, "run",
+        with unittest.mock.patch.object(NOTES, "run_bounded",
                                         return_value=Mock(returncode=1, stdout="", stderr="gh: HTTP 403")), \
-                unittest.mock.patch.object(NOTES.time, "sleep") as sleep:
+                own_sleep(NOTES) as sleep:
             with self.assertRaisesRegex(RuntimeError, "metadata request failed"):
                 NOTES.GitHub.request(["graphql"])
             sleep.assert_not_called()

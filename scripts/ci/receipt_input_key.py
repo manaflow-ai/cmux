@@ -43,6 +43,8 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 INPUTS_DIR = ROOT / "scripts" / "ci" / "receipt-inputs"
@@ -97,8 +99,8 @@ KIND_RANK = {"exists": 0, "names": 1, "blob": 2, "tree": 2}
 
 
 def git(*args: str) -> str:
-    return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True, env=GIT_ENV,
-                                   stderr=subprocess.DEVNULL, timeout=60).strip()
+    return run_bounded(["git", "-C", str(ROOT), *args], text=True, env=GIT_ENV,
+                                   stderr=subprocess.DEVNULL, timeout=60, stdout=subprocess.PIPE, check=True).stdout.strip()
 
 
 def load_inputs(check: str, path: Path | None = None) -> list[tuple[str, str, str]]:
@@ -128,7 +130,7 @@ def object_ids(revision: str, rels: list[str]) -> dict[str, str | None]:
         return {}
     if object_id is not _OBJECT_ID:  # replaced (a test's fixed ids): one call per path, as before
         return {rel: object_id(revision, rel) for rel in rels}
-    out = subprocess.run(["git", "-C", str(ROOT), "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+    out = run_bounded(["git", "-C", str(ROOT), "cat-file", "--batch-check=%(objectname) %(objecttype)"],
                          input="".join(f"{revision}:{'' if rel == '.' else rel}\n" for rel in rels), capture_output=True, text=True,
                          env=GIT_ENV, timeout=120, check=True).stdout.splitlines()
     if len(out) != len(rels):
@@ -144,7 +146,7 @@ def object_types(revision: str, rels: list[str]) -> dict[str, str]:
     """The git object type (tree, blob, commit) of each path present at REVISION, in one git process."""
     if not rels:
         return {}
-    out = subprocess.run(["git", "-C", str(ROOT), "cat-file", "--batch-check=%(objecttype)"],
+    out = run_bounded(["git", "-C", str(ROOT), "cat-file", "--batch-check=%(objecttype)"],
                          input="".join(f"{revision}:{rel}\n" for rel in rels), capture_output=True, text=True,
                          env=GIT_ENV, timeout=120, check=True).stdout.splitlines()
     if len(out) != len(rels):
@@ -157,7 +159,7 @@ def names_id(revision: str, rel: str, oid: str | None) -> str | None:
     if oid is None:
         return None
     try:
-        listing = subprocess.run(["git", "-C", str(ROOT), "ls-tree", "-z", oid], capture_output=True, env=GIT_ENV,
+        listing = run_bounded(["git", "-C", str(ROOT), "ls-tree", "-z", oid], capture_output=True, env=GIT_ENV,
                                  timeout=60, check=True).stdout
     except subprocess.CalledProcessError:
         return oid  # not a tree: a file (or a gitlink) where the check listed a directory
@@ -231,7 +233,7 @@ def tree_listings(revision: str, rels: list[str]) -> dict[str, list[bytes] | Non
     """`type name` of each REL directory's entries from one recursive ls-tree (many names rows: one git call, not one
     each). None marks a path that is not a tree (names_id keys it on its object id)."""
     want = {("" if r == "." else r).encode() for r in rels}
-    raw = subprocess.run(["git", "-C", str(ROOT), "ls-tree", "-r", "-t", "-z", "--full-tree", revision],
+    raw = run_bounded(["git", "-C", str(ROOT), "ls-tree", "-r", "-t", "-z", "--full-tree", revision],
                          capture_output=True, env=GIT_ENV, timeout=120, check=True).stdout
     found: dict[bytes, list[bytes]] = {w: [] for w in want}
     trees: set[bytes] = {b""}

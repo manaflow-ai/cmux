@@ -7,7 +7,8 @@ module.exports = async ({require, __original_require__, github, octokit, getOcto
 // fail the nightly: run 41153241702's decide died on "API rate limit exceeded for installation".
 // A rate-limited read first goes again on the spare token (another installation's budget), when the
 // job minted one. Otherwise every request waits for the limit's reset (Retry-After, else
-// x-ratelimit-reset) and tries again; any other error is unchanged. The core budget resets hourly, so
+// x-ratelimit-reset) and tries again. Transient HTTP failures on reads have a separate, short retry budget.
+// The core budget resets hourly, so
 // one 65-minute window covers the whole decision: every reset and Retry-After wait of every request
 // comes out of it (run 44849687076 gave up at a 20-minute cap at 01:42Z; the reset was 01:51Z).
 const spareReader = process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : null;
@@ -16,6 +17,7 @@ const spareReader = process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_
 const jobEnd = Number(process.env.JOB_END_EPOCH) * 1000 - 90 * 1000;
 const deadline = Math.min(Date.now() + 65 * 60 * 1000, Number.isFinite(jobEnd) && jobEnd > 0 ? jobEnd : Infinity);
 if (github.hook && typeof github.hook.wrap === 'function') github.hook.wrap('request', async (request, options) => {
+  let transientRetries = 0;
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await request(options);
@@ -25,7 +27,18 @@ if (github.hook && typeof github.hook.wrap === 'function') github.hook.wrap('req
       const message = String((error && error.message) || '');
       const limited = (status === 403 || status === 429) &&
         (headers['x-ratelimit-remaining'] === '0' || headers['retry-after'] !== undefined || /rate limit/i.test(message));
-      if (!limited) throw error;
+      if (!limited) {
+        // Octokit reports a connection timeout as status 500, even without a
+        // response. Retry only reads: never replay a potentially committed write.
+        const method = String(options.method || 'GET').toUpperCase();
+        const delay = [1000, 3000][transientRetries];
+        if (method !== 'GET' || ![408, 500, 502, 503, 504].includes(status) ||
+            delay === undefined || Date.now() + delay >= deadline) throw error;
+        transientRetries += 1;
+        core.warning(`GitHub API transient error (${status}) on GET ${options.url}; retrying in ${delay / 1000} s (${transientRetries}/2)`);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        continue;
+      }
       if (spareReader && String(options.method || 'GET').toUpperCase() === 'GET') {
         try {
           const { headers: { authorization, ...spareHeaders } = {}, request: _hooks, ...route } = options;
@@ -84,7 +97,7 @@ if (loopRetry && (context.eventName !== 'workflow_dispatch' || context.ref !== '
 // The loop retries its own failed run (retry-nightly-next): an unsigned resume from anywhere else
 // (main's feed watch) would only take the nightly mini beside the loop, so it builds nothing.
 const resumeOutsideLoop = unsignedResume;
-const forceBuild = unsignedResume || republish || process.env.FORCE_BUILD === 'true';
+let forceBuild = unsignedResume || republish || process.env.FORCE_BUILD === 'true';
 const seedOnly = process.env.SEED_ONLY === 'true';
 // A build-only run measures the unsigned universal app build (cold
 // or warm cache) and stops there: no helper, signing, notarization,
@@ -143,22 +156,78 @@ const track = isRcRef ? 'rc' : isNextRef ? 'nightly-next' : 'nightly';
 // nightly-next ships thin arm64 and x86_64 DMGs. Intel is optional there, so a
 // slow or failed Intel leg never holds the arm64 publication. Main NIGHTLY
 // remains arm64-only, while RC keeps its universal and thin architecture set.
-// RC (`rc/*`) builds universal + thin arm64 + thin x86_64 so both Apple silicon and Intel Macs can test RCs
-// before stable release.yml ships universal.
+// RC (`rc/*`) supports triggering split (`arm64` + `x86_64`), all 3 (`arm64`, `x86_64`, `universal`)
+// in parallel, or any single variant individually via workflow_dispatch input `variants` (RC_VARIANTS).
+// Leo, 2026-12-15: "i guess we'll want to be doing all 3 for the upcoming release tho so just make
+// sure it's easy to trigger each!!! either individually or... in parallel...?"
+const rawRcVariants = context.eventName === 'workflow_dispatch'
+  ? (process.env.RC_VARIANTS || '').trim().toLowerCase()
+  : '';
+const VALID_RC_VARIANTS = new Set(['', 'auto', 'all', 'split', 'arm64', 'x86_64', 'universal']);
+if (!VALID_RC_VARIANTS.has(rawRcVariants)) {
+  core.setFailed(`variants must be one of auto, all, split, arm64, x86_64, universal (got '${rawRcVariants}')`);
+  return;
+}
+// A pin is an assertion about the dispatch commit, never a checkout override.
+// Only a workflow that supplies this input can request signing without publication.
+const rcPrepareSha = process.env.RC_PREPARE_SHA || '';
+const rcPrepareOnly = rcPrepareSha !== '';
+if (rcPrepareOnly) {
+  if (context.eventName !== 'workflow_dispatch' || !isRcVersionRef ||
+      !/^[0-9a-f]{40}$/.test(rcPrepareSha) || rcPrepareSha !== context.sha) {
+    core.setFailed('RC preparation requires a manual rc/vX.Y.Z dispatch pinned to its full commit SHA.');
+    return;
+  }
+  if (!['arm64', 'x86_64', 'universal', 'all'].includes(rawRcVariants)) {
+    core.setFailed('RC preparation requires variants=arm64, x86_64, universal or all.');
+    return;
+  }
+  if (isRcDryRun || fastBuild || buildOnly || seedOnly || process.env.CONTINUE_ONLY === 'true' ||
+      process.env.NOTARY_TEST_PASSWORDS === 'true' || process.env.NOTARY_TEST_BROWSER_DATA === 'true' ||
+      process.env.NOTARY_PROBE === 'true' || (process.env.NOTARY_IMPORT_PART || 'none') !== 'none') {
+    core.setFailed('RC preparation cannot be combined with another build or notary mode.');
+    return;
+  }
+}
+core.setOutput('rc_prepare_only', rcPrepareOnly ? 'true' : 'false');
+if (isRcDryRun && rawRcVariants === 'arm64') {
+  core.setFailed('An RC dry run must compile Intel; variants=arm64 skips x86_64.');
+  return;
+}
+const rcMode = rawRcVariants && rawRcVariants !== 'auto'
+  ? rawRcVariants
+  : (process.env.RC_INCLUDE_UNIVERSAL === 'true' ? 'all' : 'split');
+if (track === 'rc' && rawRcVariants && rawRcVariants !== 'auto') {
+  // Explicit single/all variant dispatch on an already-published RC commit builds without needing force=true.
+  forceBuild = true;
+}
+const rcVariantMap = {
+  all: ['arm64', 'x86_64', 'universal'],
+  split: ['arm64', 'x86_64'],
+  arm64: ['arm64'],
+  x86_64: ['x86_64'],
+  universal: ['universal'],
+};
 const variants = fastBuild
   ? ['arm64']
   : track === 'nightly-next'
     ? ['arm64', 'x86_64']
     : track === 'rc'
-      ? ['universal', 'arm64', 'x86_64']
+      ? rcVariantMap[rcMode]
       : ['arm64'];
-const optionalVariants = !fastBuild && track === 'nightly-next' ? ['x86_64'] : [];
-// Compile only the slices these variants consume.
-const compileArchs = variants.includes('x86_64') || variants.includes('universal') ? ['arm64', 'x86_64'] : variants;
+// On live publishing multi-variant RC runs (not rc-dry and not an explicit single-variant dispatch),
+// non-arm64 legs are optional so an Intel or universal flake never blocks Apple silicon RC testers.
+const optionalVariants = !fastBuild && track === 'nightly-next'
+  ? ['x86_64']
+  : !fastBuild && track === 'rc' && !isRcDryRun && !rcPrepareOnly && variants.length > 1
+    ? variants.filter((v) => v !== 'arm64')
+    : [];
+// Compile only the slices these variants consume (single-arch arm64 or x86_64 compiles only that arch).
+const compileArchs = variants.includes('universal') ? ['arm64', 'x86_64'] : variants;
 const feeds = track === 'nightly-next'
   ? ['appcast-arm64.xml', 'appcast-x86_64.xml']
   : track === 'rc' && !fastBuild
-    ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml']
+    ? variants.map((v) => (v === 'universal' ? 'appcast.xml' : `appcast-${v}.xml`))
     : ['appcast-arm64.xml'];
 // variants, optional_variants, compile_archs and feeds are set once oneJob is known (below).
 core.setOutput('legacy_variant', 'universal');
@@ -508,6 +577,8 @@ if (resumeOutsideLoop) {
   decisionReason = 'Manual fast dogfood build: build an arm64 artifact without publishing the Nightly feed.';
 } else if (republish) {
   decisionReason = `Republish run ${process.env.REPUBLISH_RUN} attempt ${process.env.REPUBLISH_ATTEMPT}: build nothing; publish its verified DMG with this run's publication tooling.`;
+} else if (rcPrepareOnly) {
+  decisionReason = `Prepare RC ${rcMode} at ${headSha} for signing and notarization without publishing.`;
 } else if (context.eventName === 'workflow_dispatch') {
   decisionReason = 'Manual dispatch bypasses the push throttle; build the selected revision.';
 } else {
@@ -515,7 +586,7 @@ if (resumeOutsideLoop) {
 }
 core.notice(decisionReason);
 
-const shouldPublish = !seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;
+const shouldPublish = !rcPrepareOnly && !seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;
 if (isRcDryRun) {
   core.notice(`RC dry run (${requestedRef}): builds unsigned RC variants and publishes nothing.`);
 }
@@ -607,7 +678,7 @@ core.setOutput('import_paused', importPaused ? 'true' : 'false');
 core.setOutput('notary_test', notaryTest ? 'true' : 'false');
 // Kept name: the browser-data absence proof runs for this output.
 core.setOutput('notary_test_browser_data', browserDataOut ? 'true' : 'false');
-core.setOutput('no_publish', notaryPaused || notaryTest ? 'true' : 'false');
+core.setOutput('no_publish', rcPrepareOnly || notaryPaused || notaryTest ? 'true' : 'false');
 // NIGHTLY_NEXT_ONE_JOB defaults to on: nightly-next-one builds, signs, notarizes and publishes in one job on one Mac.
 // Set the repository variable to off to use the split build/sign path (Leo, 2026-11-12).
 // A plain manual dispatch of nightly-next takes the one-Mac path too, once the workflow's gates read one_job

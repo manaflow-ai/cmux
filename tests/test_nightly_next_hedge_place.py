@@ -50,6 +50,8 @@ class Place(unittest.TestCase):
 
     def test_a_label_alone_is_never_a_hedge_pin(self):
         self.assertFalse(place_mod.runner_pin('["glaeda-trusted-next-signing"]'))
+        self.assertTrue(place_mod.runner_pin('["mac-trusted-signing","glaeda-runner-cmux75-glaeda"]'))
+        self.assertFalse(place_mod.runner_pin('["mac-trusted-signing"]'))
         self.assertFalse(place_mod.runner_pin('["macos-26","glaeda-runner-ultra1-glaeda"]'))
         self.assertTrue(place_mod.runner_pin(ULTRA))
 
@@ -187,8 +189,6 @@ class Wiring(unittest.TestCase):
         self.assertIn("nightly_next_hedge_place.py", place_job)
         self.assertIn("actions: read", place_job)
         self.assertIn("toJSON(needs.pick-nightly-next-signer.outputs)", place_job)
-        self.assertIn("nightly-next-build", place_job.split("needs:", 1)[1].split("\n", 1)[0])
-        self.assertIn("needs.nightly-next-build.result == 'skipped'", place_job)
         verdict = text[text.index("\n  nightly-next-hedge-verdict:\n"):]
         self.assertIn("needs.nightly-next-hedge.result != 'skipped'", verdict.split("steps:", 1)[0])
 
@@ -206,14 +206,36 @@ class Wiring(unittest.TestCase):
         self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'", one)
 
 
+class Reader(unittest.TestCase):
+    """The poll reads on the CI pool's hours first and falls back to the job token only when every pool refuses."""
 
-class PoolWiring(unittest.TestCase):
-    """The placer polls on the CI pool tokens first (cmux-infra nightly_next_hedge_place.py read_tokens)."""
+    def run_reader(self, answers):
+        import io
+        import urllib.error
+        from unittest import mock
+        seen = []
 
-    def test_workflow_passes_the_pool(self):
-        text = WORKFLOW.read_text(encoding="utf-8")
-        step = text[text.index("place-nightly-next-hedge:"):text.index("nightly_next_hedge_place.py")]
-        self.assertIn("POOL_TOKENS: *pool-tokens", step)
+        def fake(request, *_a, **_k):
+            token = request.get_header("Authorization").split()[-1]
+            seen.append(token)
+            code = answers.get(token, 200)
+            if code != 200:
+                raise urllib.error.HTTPError(request.full_url, code, "refused", {}, io.BytesIO(b"{}"))
+            return 200, b'{"jobs": []}', {}
+        with mock.patch.object(place_mod.gh_http, "request", side_effect=fake):
+            get = place_mod.reader(place_mod.read_tokens({"POOL_TOKENS": "pool1 pool2", "GITHUB_TOKEN": "job"}))
+            self.assertEqual(get("repos/o/r/actions/runs/1/attempts/1/jobs"), {"jobs": []})
+            self.assertEqual(get("repos/o/r/actions/runs/1/attempts/1/jobs"), {"jobs": []})
+        return seen
+
+    def test_pool_token_first(self):
+        self.assertEqual(self.run_reader({}), ["pool1", "pool1"])
+
+    def test_spent_pool_moves_on_and_job_token_is_last(self):
+        self.assertEqual(self.run_reader({"pool1": 403, "pool2": 429}), ["pool1", "pool2", "job", "job"])
+
+    def test_no_pool_reads_on_the_job_token(self):
+        self.assertEqual(place_mod.read_tokens({"GITHUB_TOKEN": "job"}), ["job"])
 
 
 if __name__ == "__main__":

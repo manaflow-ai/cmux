@@ -11,47 +11,124 @@ echo "::add-mask::$fetch_auth"
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" \
   GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $fetch_auth"
 cd "$GITHUB_WORKSPACE"
-[ -d .git ] || git init -q .
-git config gc.auto 0
-if git remote get-url origin >/dev/null 2>&1; then git remote set-url origin "$REPO_URL"; else git remote add origin "$REPO_URL"; fi
 mirror="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
 trace_dir="$RUNNER_TEMP/checkout-git-trace2"
 rm -rf "$trace_dir"
 mkdir -p "$trace_dir"
 export GIT_TRACE2_EVENT="$trace_dir"
 source=""
+stage=""
 report() {
+  if [ -n "${stage:-}" ] && [ -d "$stage" ]; then rm -rf -- "$stage" || true; fi
   n=$(cat "$trace_dir"/* 2>/dev/null | grep '"event":"child_start"' | grep '"child_class":"remote-https"' | grep -c 'github\.com' || true)
   echo "checkout-git-fetches: github.com=${n:-0} commit=$BUILD_SHA source=${source:-none}"
   echo "::notice title=checkout git fetches::github.com git fetches in this checkout: ${n:-0}; commit from ${source:-none}"
   printf '### Checkout build ref\n\ngithub.com git fetches: %s; commit %s from %s\n' "${n:-0}" "$BUILD_SHA" "${source:-none}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 }
 trap report EXIT
-slot_mib=$(( $(du -sk .git/objects/pack 2>/dev/null | cut -f1 || echo 0) / 1024 ))
+# Pre-reuse integrity check: a partial/corrupt .git (e.g. aborted borrow with no .git/index, missing HEAD tree,
+# or dead alternates) is cleared so the atomic cold-clone path below rebuilds it cleanly instead of failing.
+if [ -d .git ]; then
+  corrupt_why=""
+  if ! git rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1; then
+    corrupt_why="no readable HEAD commit"
+  elif ! git cat-file -e 'HEAD^{tree}' 2>/dev/null; then
+    corrupt_why="HEAD tree unreadable (missing objects/packs)"
+  elif [ ! -f .git/index ]; then
+    corrupt_why="no .git/index"
+  elif [ -f .git/objects/info/alternates ]; then
+    while IFS= read -r alt; do
+      [ -n "$alt" ] || continue
+      [ -d "$alt" ] || { corrupt_why="dead alternate $alt"; break; }
+    done < .git/objects/info/alternates
+  fi
+  if [ -n "$corrupt_why" ]; then
+    echo "::warning title=warm checkout::workspace .git is corrupt or partial (${corrupt_why}); clearing .git for a fresh atomic clone"
+    rm -rf -- .git
+  fi
+fi
+cold=0
+git_work="$GITHUB_WORKSPACE"
+if [ ! -d .git ]; then
+  # Atomic cold clone/borrow: build and verify .git (borrow record, alternates, objects, HEAD^{tree}, .git/index)
+  # in a sibling temp dir and move .git into place only once verified complete.
+  cold=1
+  stage="${GITHUB_WORKSPACE}.warm-init.$$"
+  rm -rf -- "$stage"
+  git init -q "$stage"
+  git_work="$stage"
+fi
+git -C "$git_work" config gc.auto 0
+if git -C "$git_work" remote get-url origin >/dev/null 2>&1; then
+  git -C "$git_work" remote set-url origin "$REPO_URL"
+else
+  git -C "$git_work" remote add origin "$REPO_URL"
+fi
+slot_mib=$(( $(du -sk "$git_work/.git/objects/pack" 2>/dev/null | cut -f1 || echo 0) / 1024 ))
 mirror_ok=""
 if [ -d "$mirror/objects" ] && [ ! -L "$mirror/objects" ] && [ ! -L "$mirror" ] && [ -f "$mirror/HEAD" ] \
     && [ -f "$mirror/glaeda-verified" ] && [ ! -e "$mirror/glaeda-repair-pending" ] && [ ! -e "$mirror/shallow" ]; then
   mirror_ok=1
 fi
+write_borrow_record() {
+  local dest_git="$1" ids dev ino birth=""
+  if ids=$(stat -f '%d %i %B' "$mirror/objects" 2>/dev/null) && [[ "$ids" =~ ^[0-9]+\ [0-9]+\ [0-9]+(\.[0-9]+)?$ ]]; then
+    read -r dev ino birth < <(printf '%s\n' "$ids")
+    printf '{"objects": "%s", "dev": %s, "ino": %s, "birth": %s}\n' "$mirror/objects" "$dev" "$ino" "$birth" > "$dest_git/.glaeda-mirror-borrow.json.tmp"
+  elif ids=$(stat -c '%d %i' "$mirror/objects" 2>/dev/null || stat -f '%d %i' "$mirror/objects" 2>/dev/null) && [[ "$ids" =~ ^[0-9]+\ [0-9]+$ ]]; then
+    printf '{"objects": "%s", "dev": %s, "ino": %s}\n' "$mirror/objects" "${ids% *}" "${ids#* }" > "$dest_git/.glaeda-mirror-borrow.json.tmp"
+  else
+    return 1
+  fi
+  mv -f "$dest_git/.glaeda-mirror-borrow.json.tmp" "$dest_git/glaeda-mirror-borrow.json"
+}
 if [ -n "$mirror_ok" ] \
-    && ! grep -qxF "$mirror/objects" .git/objects/info/alternates 2>/dev/null \
-    && ids=$(stat -c '%d %i' "$mirror/objects" 2>/dev/null || stat -f '%d %i' "$mirror/objects") \
-    && [[ "$ids" =~ ^[0-9]+\ [0-9]+$ ]]; then
-  printf '{"objects": "%s", "dev": %s, "ino": %s}\n' "$mirror/objects" "${ids% *}" "${ids#* }" > .git/.glaeda-mirror-borrow.json.tmp
-  mv -f .git/.glaeda-mirror-borrow.json.tmp .git/glaeda-mirror-borrow.json
-  mkdir -p .git/objects/info
-  echo "$mirror/objects" >> .git/objects/info/alternates
+    && ! grep -qxF "$mirror/objects" "$git_work/.git/objects/info/alternates" 2>/dev/null \
+    && write_borrow_record "$git_work/.git"; then
+  mkdir -p "$git_work/.git/objects/info"
+  echo "$mirror/objects" >> "$git_work/.git/objects/info/alternates"
   echo "cold slot: borrowing $mirror/objects (slot packs before the fetch: $slot_mib MiB)"
 else
-  echo "slot packs before the fetch: $slot_mib MiB; alternates: $(tr '\n' ' ' < .git/objects/info/alternates 2>/dev/null || echo none)"
+  echo "slot packs before the fetch: $slot_mib MiB; alternates: $(tr '\n' ' ' < "$git_work/.git/objects/info/alternates" 2>/dev/null || echo none)"
 fi
-if git rev-parse -q --verify HEAD >/dev/null; then
-  git update-ref refs/remotes/origin/nightly-warm-base HEAD
+if git -C "$git_work" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+  git -C "$git_work" update-ref refs/remotes/origin/nightly-warm-base HEAD
 fi
 in_mirror() { [ -n "$mirror_ok" ] && git --git-dir="$mirror" cat-file -e "$1^{commit}" 2>/dev/null; }
+borrowed_mirror_has_build() {
+  # The verified full mirror is already the slot's object store via alternates.
+  # Do not start upload-pack just to negotiate objects we can read locally.
+  # A checkout still materializes the requested tree and validates HEAD below.
+  [ -n "$mirror_ok" ] && [ -f "$git_work/.git/glaeda-mirror-borrow.json" ] \
+    && grep -qxF "$mirror/objects" "$git_work/.git/objects/info/alternates" 2>/dev/null \
+    && GIT_NO_LAZY_FETCH=1 git -C "$git_work" cat-file -e "$BUILD_SHA^{commit}" 2>/dev/null \
+    && GIT_NO_LAZY_FETCH=1 git -C "$git_work" cat-file -e "$BUILD_SHA^{tree}" 2>/dev/null
+}
 from_mirror() {
-  git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch -q --no-tags --no-recurse-submodules "$mirror" "$BUILD_SHA" \
-    && git cat-file -e "$BUILD_SHA^{commit}" && source=mirror
+  local try
+  if borrowed_mirror_has_build; then
+    source=mirror
+    echo "using borrowed mirror objects without a fetch"
+    return 0
+  fi
+  for try in 1 2; do
+    if git -C "$git_work" -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch -q --no-tags --no-recurse-submodules "$mirror" "$BUILD_SHA" \
+        && git -C "$git_work" cat-file -e "$BUILD_SHA^{commit}" 2>/dev/null \
+        && git -C "$git_work" cat-file -e "$BUILD_SHA^{tree}" 2>/dev/null; then
+      source=mirror
+      return 0
+    fi
+    # If the mirror is already borrowed via alternates and holds the full commit+tree locally, a transient
+    # mirror repack/lock race during local fetch still needs no network fetch.
+    if grep -qxF "$mirror/objects" "$git_work/.git/objects/info/alternates" 2>/dev/null \
+        && git -C "$git_work" cat-file -e "$BUILD_SHA^{commit}" 2>/dev/null \
+        && git -C "$git_work" cat-file -e "$BUILD_SHA^{tree}" 2>/dev/null; then
+      source=mirror
+      return 0
+    fi
+    [ "$try" -lt 2 ] && sleep 2
+  done
+  return 1
 }
 mirror_tool="${GLAEDA_GIT_MIRROR_TOOL:-$HOME/.local/bin/glaeda-git-mirror}"
 wait_for_mirror() {
@@ -88,26 +165,30 @@ elif [ -n "$mirror_ok" ] && [ -x "$mirror_tool" ]; then
 fi
 fetch_retry="$RUNNER_TEMP/git_fetch_retry.py"
 rm -f "$fetch_retry"
-git show "$WORKFLOW_SHA:scripts/ci/git_fetch_retry.py" > "$fetch_retry" 2>/dev/null \
+# git_fetch_retry.py imports ci_process_tree from beside itself, so the helper goes to the same folder first.
+git -C "$git_work" show "$WORKFLOW_SHA:scripts/ci/ci_process_tree.py" > "$RUNNER_TEMP/ci_process_tree.py" 2>/dev/null \
+  || cp scripts/ci/ci_process_tree.py "$RUNNER_TEMP/" 2>/dev/null \
+  || rm -f "$RUNNER_TEMP/ci_process_tree.py"
+git -C "$git_work" show "$WORKFLOW_SHA:scripts/ci/git_fetch_retry.py" > "$fetch_retry" 2>/dev/null \
   || { [ -n "$mirror_ok" ] && git --git-dir="$mirror" show "$WORKFLOW_SHA:scripts/ci/git_fetch_retry.py" > "$fetch_retry" 2>/dev/null; } \
-  || git show "$BUILD_SHA:scripts/ci/git_fetch_retry.py" > "$fetch_retry" 2>/dev/null \
-  || cp scripts/ci/git_fetch_retry.py "$fetch_retry" 2>/dev/null \
+  || git -C "$git_work" show "$BUILD_SHA:scripts/ci/git_fetch_retry.py" > "$fetch_retry" 2>/dev/null \
+  || cp scripts/ci/git_fetch_retry.py scripts/ci/ci_process_tree.py "$RUNNER_TEMP/" 2>/dev/null \
   || rm -f "$fetch_retry"
 retry() {
-  if [ -s "$fetch_retry" ]; then python3 "$fetch_retry" --tries 3 --timeout 600 --repo "$GITHUB_WORKSPACE" -- "$@"
+  if [ -s "$fetch_retry" ]; then (cd "$git_work" && python3 "$fetch_retry" --tries 3 --timeout 600 --repo "$git_work" -- "$@")
   else
     echo "::warning title=warm checkout::git_fetch_retry.py unavailable; running git up to 3 times with the low-speed abort"
     local try
     for try in 1 2 3; do
-      "$1" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "${@:2}" && return 0
+      "$1" -C "$git_work" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "${@:2}" && return 0
       [ "$try" -lt 3 ] && sleep $((try * 30))
     done
     return 1
   fi
 }
 once() {
-  if [ -s "$fetch_retry" ]; then python3 "$fetch_retry" --tries 1 --timeout 600 --repo "$GITHUB_WORKSPACE" -- "$@"
-  else "$1" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "${@:2}"; fi
+  if [ -s "$fetch_retry" ]; then (cd "$git_work" && python3 "$fetch_retry" --tries 1 --timeout 600 --repo "$git_work" -- "$@")
+  else "$1" -C "$git_work" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "${@:2}"; fi
 }
 if [ -z "$source" ] && [ -z "${FETCH_TOKEN:-}" ]; then
   echo "::error title=warm checkout::the mirror lacks $BUILD_SHA and this job has no token; refusing an anonymous fetch from GitHub"
@@ -126,6 +207,20 @@ if [ -z "$source" ]; then
   [ -n "$source" ] || { echo "::error title=warm checkout::$BUILD_SHA is in neither the mirror nor GitHub's answer after 5 tries"; exit 1; }
 fi
 echo "fetched $BUILD_SHA from $source in $((SECONDS - started)) s"
+git -C "$git_work" cat-file -e "$BUILD_SHA^{commit}" && git -C "$git_work" cat-file -e "$BUILD_SHA^{tree}"
+if [ "$cold" -eq 1 ]; then
+  # Keep the index and HEAD in staging, but materialize files in the final
+  # workspace. The old checkout wrote every file twice and deleted the first
+  # copy. A failed checkout may leave partial files, never a promoted .git:
+  # the next cold attempt can repair them with the same forced checkout.
+  git --git-dir="$stage/.git" --work-tree="$GITHUB_WORKSPACE" \
+    -c core.hooksPath=/dev/null checkout -q --force --detach "$BUILD_SHA"
+  [ -f "$stage/.git/index" ] && git -C "$stage" cat-file -e 'HEAD^{tree}'
+  mv "$stage/.git" "$GITHUB_WORKSPACE/.git"
+  rm -rf -- "$stage"
+  stage=""
+  git_work="$GITHUB_WORKSPACE"
+fi
 git_dir="${GITHUB_WORKSPACE:?}/.git"
 for key in core.sparseCheckout core.sparseCheckoutCone index.sparse; do
   git config --local --unset-all "$key" || true
@@ -140,7 +235,7 @@ fi
 git -c core.hooksPath=/dev/null checkout -q --force --detach "$BUILD_SHA"
 git update-ref refs/remotes/origin/nightly-warm-base "$BUILD_SHA"
 chmod -R u+w .build/go-path 2>/dev/null || true
-git clean -ffdxq -e /cmux-tui/target/ -e /Native/OptChat/optchat-chief/target/ -e /cmux-next-ios/rust/target/ -e /.publish-tooling/
+git clean -ffdxq -e /cmux-tui/target/ -e /Native/OptChat/optchat-chief/target/ -e /cmux-next-ios/rust/target/ -e /webviews/node_modules/ -e /.publish-tooling/
 git reset -q --hard "$BUILD_SHA"
 git submodule sync -q --recursive
 sm_root=${mirror%/*}/submodules
@@ -167,22 +262,28 @@ map_submodules() {  # GIT_DIR COMMIT
       map_submodules "$m" "$gitlink" || true
     done
 }
-n=$GIT_CONFIG_COUNT sm_unmapped=$GIT_CONFIG_COUNT
-while IFS=$'\t' read -r m url; do
-  [ -n "$m" ] || continue
-  echo "submodule $url: from the fleet mirror $m"
-  export "GIT_CONFIG_KEY_$n=url.file://$m.insteadOf" "GIT_CONFIG_VALUE_$n=$url"
-  n=$((n + 1))
-done < <(map_submodules "$GITHUB_WORKSPACE/.git" "$BUILD_SHA" | sort -u)
-if [ "$n" -gt "$GIT_CONFIG_COUNT" ]; then
-  export "GIT_CONFIG_KEY_$n=protocol.file.allow" "GIT_CONFIG_VALUE_$n=always"
-  export GIT_CONFIG_COUNT=$((n + 1))
-fi
+configure_submodule_mirrors() {
+  local n="$GIT_CONFIG_COUNT" m url
+  while IFS=$'\t' read -r m url; do
+    [ -n "$m" ] || continue
+    echo "submodule $url: from the fleet mirror $m"
+    export "GIT_CONFIG_KEY_$n=url.file://$m.insteadOf" "GIT_CONFIG_VALUE_$n=$url"
+    n=$((n + 1))
+  done < <(map_submodules "$GITHUB_WORKSPACE/.git" "$BUILD_SHA" | sort -u)
+  if [ "$n" -gt "$GIT_CONFIG_COUNT" ]; then
+    export "GIT_CONFIG_KEY_$n=protocol.file.allow" "GIT_CONFIG_VALUE_$n=always"
+    export GIT_CONFIG_COUNT=$((n + 1))
+  fi
+}
+# Resident submodules already have their exact gitlinks. Avoid walking and
+# querying every mirror for a URL map that the offline attempt never consumes.
+sm_unmapped=$GIT_CONFIG_COUNT
 started=$SECONDS
-if GIT_CONFIG_COUNT=$sm_unmapped git -c protocol.https.allow=never -c core.hooksPath=/dev/null submodule update --init --force --no-fetch --recursive \
+if GIT_CONFIG_COUNT=$sm_unmapped git -c protocol.https.allow=never -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 -c core.hooksPath=/dev/null submodule update --init --force --no-fetch --recursive \
     > "$RUNNER_TEMP/submodule-local.log" 2>&1; then
   echo "updated submodules from local objects in $((SECONDS - started)) s"
 elif [ -n "${FETCH_TOKEN:-}" ]; then
+  configure_submodule_mirrors
   retry git -c protocol.version=2 -c core.hooksPath=/dev/null submodule update --init --force --depth=1 --recursive
   echo "updated submodules from GitHub with the release App token in $((SECONDS - started)) s"
 else
@@ -197,6 +298,8 @@ if [ "$packs" -gt 40 ]; then
   git repack -a -d -l -q
 fi
 test "$(git rev-parse HEAD)" = "$BUILD_SHA"
+test -f .git/index
+git cat-file -e 'HEAD^{tree}'
 git status --short | head -20
 # The checkout put the build sha's pinned scripts/ci back over cmux-infra's (run 48388771012): lay it again.
 relay="$(dirname "${BASH_SOURCE[0]}")/relay-infra-overlay.sh"

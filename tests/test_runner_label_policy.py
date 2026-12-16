@@ -22,7 +22,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import workflow_jobs
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -157,6 +158,18 @@ class ForbiddenLabelsAreCaught(unittest.TestCase):
 
 
 class DriftReportingOverVariables(unittest.TestCase):
+    def test_dedicated_nightly_reservations_accept_only_their_own_aliases(self):
+        pool = ("glaeda-nightly-only-m4pro", "mac-nightly-only")
+        builders = tuple(label + "-builder" for label in pool)
+        for name, allowed, wrong_role in (("CI_NIGHTLY_ONLY_RUNNER", pool, builders),
+                                          ("CI_NIGHTLY_ONLY_BUILDER_RUNNER", builders, pool)):
+            for label in ("", *allowed):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(drifted_runner_variables({name: label}), [])
+            for label in (*wrong_role, "mac-nightly", "mac-trusted-signing", "mac-gateway", "cmux-mac"):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual([v[0] for v in drifted_runner_variables({name: label})], [name])
+
     def test_only_runner_variables_are_inspected(self) -> None:
         drifted = drifted_runner_variables(
             {
@@ -375,7 +388,7 @@ class NightlySigningPoolVariable(unittest.TestCase):
                 self.only_the_signer(name)
 
     def only_the_signer(self, name: str) -> None:
-        for label in ("glaeda-trusted-next-signing", ""):
+        for label in ("glaeda-trusted-next-signing", "mac-trusted-signing", ""):
             with self.subTest(label=label):
                 self.assertEqual(drifted_runner_variables({name: label}), [])
         for label in ("glaeda-nightly-std-xcode-26.6", "glaeda-side-std-xcode-26.6", "glaeda-std-xcode-26.6",

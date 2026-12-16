@@ -33,6 +33,8 @@ import sys
 import threading
 import time
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -231,11 +233,11 @@ def check(args) -> int:
                 topo = inst.topology() or {}
                 (out / "topology.json").write_text(json.dumps(topo, indent=1, default=str))
                 try:
-                    subprocess.run(["screencapture", "-x", str(out / "open.png")], check=False, timeout=20)
+                    run_bounded(["screencapture", "-x", str(out / "open.png")], check=False, timeout=20)
                     # The projection's own trace (WebProjection logs each document load and reload) and the
                     # pages and windows the app reports.
                     with open(out / "projection.log", "w") as trace:
-                        subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--info", "--last", "5m", "--predicate",
+                        run_bounded(["/usr/bin/log", "show", "--style", "compact", "--info", "--last", "5m", "--predicate",
                                         f'processID == {int(process.pid)} AND subsystem == "com.cmuxterm.app.next" '
                                         'AND (category == "projection" OR category == "page" OR category BEGINSWITH "page-host")'],
                                        stdout=trace, stderr=subprocess.STDOUT, check=False, timeout=60)

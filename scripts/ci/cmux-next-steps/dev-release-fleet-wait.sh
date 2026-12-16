@@ -27,6 +27,7 @@ sdk=26
 status=0
 "$client" run --class isolated --script scripts/ci/cmux-next-steps/dev-release-fleet-step.sh --ref "$REF" \
   --artifact .build/artifacts/cmux-next-dev-release.app.zip --timeout 4200 --queue-timeout 1800 \
+  --env "CMUX_DEV_RUN_ID=${GITHUB_RUN_ID:-}" --env "CMUX_DEV_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT:-1}" \
   --env "DEV_DAILY_SHA=$REF" --env "CMUX_TUI_TREE_KEY=${TREE_KEY:-}" \
   --env "CMUX_TUI_TREE_PUBLISHER_SHA=${PUBLISHER_SHA:-}" --env "CMUX_CI_XCODE_APP=${XCODE_APP:-}" \
   --env "CMUX_CI_REQUIRED_MACOS_SDK_MAJOR=$sdk" --env "CMUX_NEXT_SWIFT_COMPILATION_MODE=${SWIFT_MODE:-auto}" \

@@ -68,11 +68,11 @@ class RetryExhausted(unittest.TestCase):
             calls.append(cmd)
             return subprocess.CompletedProcess(cmd, 0, "\x1b[36;1mline\x1b[0m\n", "")
 
-        real, mod.subprocess.run = mod.subprocess.run, run
+        real, mod.run_bounded = mod.run_bounded, run
         try:
             lines = mod.GitHub("o/r").job_log(7)
         finally:
-            mod.subprocess.run = real
+            mod.run_bounded = real
         self.assertEqual(lines, ["\x1b[36;1mline\x1b[0m\n"])
         [cmd] = calls
         self.assertIn("--allow-escape-sequences", cmd)
@@ -131,8 +131,12 @@ class RetryExhausted(unittest.TestCase):
             f"n=$(grep -c '^workflow run' {tmp}/calls)\n"
             f"if [ \"$n\" -le {dispatch_failures} ]; then echo 'could not create workflow dispatch event: HTTP 500' >&2; exit 1; fi\n")
         fake.chmod(0o755)
+        # GITHUB_EVENT_NAME is pinned, not inherited: on a push run of cmux-guards the runner's own "push" turned on
+        # the sealed-checkpoint suppress read (#9216, tested in test_nightly_sealed_checkpoint_suppress.py) and
+        # changed the gh calls this asserts (main run 49716322880).
         env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", RETRY="0", SHA=SHA, RUN_ID="7",
-                   RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r", RETRY_BACKOFF_SECONDS=backoff)
+                   RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r", RETRY_BACKOFF_SECONDS=backoff,
+                   GITHUB_EVENT_NAME="workflow_dispatch")
         return subprocess.run(["bash", str(RETRY)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_a_failed_dispatch_backs_off_and_tries_again(self):
@@ -180,6 +184,58 @@ def retry_calls(next_head: str, tip: str | None, tick_ok: bool = True) -> tuple[
         proc = subprocess.run(["bash", str(RETRY)], env=env, check=True, capture_output=True, text=True, timeout=60)
         calls = Path(tmp) / "calls"
         return (calls.read_text().splitlines() if calls.exists() else []), proc.stdout
+
+
+class RetryDispatchReserve(unittest.TestCase):
+    # Run 49398687440 had 560 s left on the API hour at the first refusal. Advance a fake clock
+    # only on sleep, so even the default four backoffs cost no wall time.
+    def replay(self, reset="1797285929", cap=300, move=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "now").write_text("1797285369\n")
+            scripts = {
+                "date": 'cat now',
+                "sleep": 'echo "$(( $(cat now) + $1 ))" > now',
+                # The separate same-commit suite covers the probes. Record when the dispatch guard ran.
+                "python3": 'case "$1" in */nightly_next_retry_guard.py) cat now >> probes;; esac\nexit 1',
+                "git": 'if [ "$MOVE" = True ] && [ "$(cat now)" -ge 1797285929 ]; then '
+                       'echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; else echo "$SHA"; fi',
+                "gh": """[ "$1 $2 $3" = "workflow run nightly.yml" ] || exit 1
+cat now >> dispatches
+if [ "$(cat now)" -ge 1797285929 ]; then exit 0; fi
+echo "gh: API rate limit exceeded: this token's hour has 0 core calls left, held for NIGHTLY attest and publish until $RESET (scripts/ci/api_call_log/gh, API_CALL_LOG_RESERVE_FLOOR=200)" >&2
+exit 1""",
+            }
+            for name, script in scripts.items():
+                (root / name).write_text(f"#!/bin/sh\n{script}\n")
+                (root / name).chmod(0o755)
+            env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", RETRY="0", SHA=SHA, RUN_ID="7",
+                       RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r", RETRY_BACKOFF_SECONDS="",
+                       RETRY_GH_WAIT_SECONDS=str(cap), RESET=reset, MOVE=str(move))
+            result = subprocess.run(["bash", str(RETRY)], env=env, cwd=root, capture_output=True,
+                                    text=True, stdin=subprocess.DEVNULL, timeout=20)
+            self.assertEqual((root / "probes").read_text(), (root / "dispatches").read_text())
+            times = [int(t) - 1797285369 for t in (root / "dispatches").read_text().splitlines()]
+            return result, times
+
+    def test_last_attempt_can_reach_a_nearby_reserve_reset(self):
+        result, times = self.replay()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(times, [0, 30, 90, 210, 562])
+
+    def test_new_head_during_reserve_wait_takes_the_slot(self):
+        result, times = self.replay(move=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("nightly-next moved", result.stdout)
+        self.assertEqual(times, [0, 30, 90, 210])
+
+    def test_unusable_resets_keep_the_normal_backoff(self):
+        for reset, cap in [("1797285929", 0), ("1797285929", 111), ("1797288999", 3600),
+                           ("unknown", 300), ("1797285368", 300)]:
+            with self.subTest(reset=reset, cap=cap):
+                result, times = self.replay(reset, cap)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(times, [0, 30, 90, 210, 450])
 
 
 class RetryBuildsTheTip(unittest.TestCase):

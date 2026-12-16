@@ -39,6 +39,8 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 RUNNER_PROCESSES = {"Runner.Worker", "Runner.Listener", "run.sh", "run-helper.sh", "runsvc.sh"}
 HOOK_VARIABLES = ("ACTIONS_RUNNER_HOOK_JOB_STARTED", "ACTIONS_RUNNER_HOOK_JOB_COMPLETED")
@@ -143,10 +145,10 @@ def linux_table(tracking: str) -> dict[int, Proc] | None:
 def mac_table(tracking: str) -> dict[int, Proc] | None:
     uid = str(os.getuid())
     try:
-        listing = subprocess.run(["/bin/ps", "-E", "-U", uid, "-ww", "-o", "pid=,ppid=,command="],
+        listing = run_bounded(["/bin/ps", "-E", "-U", uid, "-ww", "-o", "pid=,ppid=,command="],
                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
                                  env={"LC_ALL": "C"}, errors="replace")
-        cwds = subprocess.run(["/usr/sbin/lsof", "-nP", "-w", "-a", "-u", uid, "-d", "cwd", "-Fpn"],
+        cwds = run_bounded(["/usr/sbin/lsof", "-nP", "-w", "-a", "-u", uid, "-d", "cwd", "-Fpn"],
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20, errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -183,7 +185,7 @@ def developer_dir() -> str:
     if chosen:
         return chosen
     try:
-        return subprocess.run(["/usr/bin/xcode-select", "-p"], stdin=subprocess.DEVNULL, capture_output=True,
+        return run_bounded(["/usr/bin/xcode-select", "-p"], stdin=subprocess.DEVNULL, capture_output=True,
                               text=True, timeout=20).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -231,6 +233,15 @@ def describe(table: dict[int, Proc], pid: int) -> str:
     return f"  pid {pid} (parent {proc.ppid}){' tracked' if proc.tracked else ''} cwd {proc.cwd}: {command}"
 
 
+def workspace_root(workspace: str) -> str:
+    """Return the runner's _work directory on GitHub Actions runners (where RUNNER_WORKSPACE is .../_work/<repo>),
+    or RUNNER_WORKSPACE itself when its parent is not _work so a standalone workspace (such as <volume>/ws) does
+    not widen the stray check to sibling services on the same volume."""
+    resolved = os.path.realpath(workspace.rstrip("/") or "/")
+    parent = os.path.dirname(resolved)
+    return parent if os.path.basename(parent) == "_work" else resolved
+
+
 def main(end_daemons: bool = False) -> int:
     tracking = os.environ.get("RUNNER_TRACKING_ID", "")
     temp = os.environ.get("RUNNER_TEMP", "")
@@ -238,7 +249,7 @@ def main(end_daemons: bool = False) -> int:
     if not tracking or not temp or not workspace:
         print("::error::refuse_stray_processes: RUNNER_TRACKING_ID, RUNNER_TEMP and RUNNER_WORKSPACE must be set")
         return 1
-    roots = sorted({os.path.realpath(os.path.dirname(workspace.rstrip("/"))), os.path.realpath(temp)})
+    roots = sorted({workspace_root(workspace), os.path.realpath(temp)})
     read = linux_table if sys.platform.startswith("linux") else mac_table
     if end_daemons:
         return end_build_daemons(read, tracking, roots)

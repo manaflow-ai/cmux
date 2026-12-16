@@ -164,7 +164,42 @@ host_fetch() { # <relative object path> <destination file>
     echo "r2-cache: host store hit ${1##*/}"
   fi
   touch -c "$path" 2>/dev/null # last use, for host_prune's LRU order
-  ln -f "$path" "$2" 2>/dev/null || cp -f "$path" "$2" || return 1
+  host_materialize "$path" "$2" || return 1
+  host_prune
+  return 0
+}
+# Materialize an immutable host-store object with zero-copy hardlink or CoW clone when supported,
+# falling back to a plain copy across filesystems that support neither.
+host_materialize() { # <source> <dest>
+  ln -f "$1" "$2" 2>/dev/null && return 0
+  cp --reflink=auto -f "$1" "$2" 2>/dev/null && return 0
+  cp -c -f "$1" "$2" 2>/dev/null && return 0
+  cp -f "$1" "$2"
+}
+# Write-through a freshly uploaded archive into CMUX_HOST_OBJECT_CACHE so later jobs on this host
+# hit local SSD without downloading back from R2. Best-effort: never fails save().
+host_put() { # <relative object path> <source archive>
+  local path part lock
+  [[ -n "${CMUX_HOST_OBJECT_CACHE:-}" && -d "$CMUX_HOST_OBJECT_CACHE" && -w "$CMUX_HOST_OBJECT_CACHE" ]] \
+    && [[ -s "$2" ]] && command -v flock >/dev/null 2>&1 || return 0
+  path="$(host_object_path "$1")" || return 0
+  mkdir -p "$(dirname "$path")" 2>/dev/null || return 0
+  if [[ -s "$path" ]]; then
+    touch -c "$path" 2>/dev/null || true
+    return 0
+  fi
+  exec {lock}>"$path.lock" 2>/dev/null || return 0  # bash32-parse: ok (the Linux runner pool's host store)
+  if flock -w 5 "$lock"; then
+    if [[ ! -s "$path" ]]; then
+      part="$path.part.$$"
+      if host_materialize "$2" "$part" && [[ -s "$part" ]] && mv -f "$part" "$path"; then
+        echo "r2-cache: host store seeded ${1##*/} ($(wc -c <"$path" | tr -d ' ') bytes)"
+      else
+        rm -f "$part"
+      fi
+    fi
+  fi
+  exec {lock}>&-  # bash32-parse: ok (the Linux runner pool's host store)
   host_prune
   return 0
 }
@@ -535,7 +570,7 @@ save() {
     return
   fi
 
-  local extension="tar.gz" work status generation url
+  local extension="tar.gz" work status generation url uploaded_here=0
   command -v zstd >/dev/null 2>&1 && extension="tar.zst"
   # GITHUB_RUN_ID increases across every workflow in the repository, in the
   # order runs were created. Run numbers count per workflow, and nightly.yml
@@ -581,7 +616,10 @@ save() {
     if (($(wc -c < "$work/archive" | tr -d ' ') > multipart_bytes)); then
       status="$(multipart_upload "$work/archive" "$url" "$generation" "$work")"
       # Read the stored generation back, as after a 412: another writer may have completed first.
-      [[ "$status" != 200 ]] || status=412
+      if [[ "$status" == 200 ]]; then
+        uploaded_here=1
+        status=412
+      fi
     else
       for attempt in 1 2 3; do
         status="$(request -H 'If-None-Match: *' -H "x-amz-meta-generation: $generation" \
@@ -594,6 +632,7 @@ save() {
     if [[ "$status" == 412 ]]; then
       status="$(request --head --dump-header "$work/headers" "$url")" || status=000
     elif [[ "$status" == 200 ]]; then
+      uploaded_here=1
       # The archive was created by this run; no metadata read is needed.
       printf 'x-amz-meta-generation: %s\n' "$generation" > "$work/headers"
     fi
@@ -624,6 +663,9 @@ save() {
     publish_pointer "$prefix" "$work" "$generation" \
       || missed="$missed $prefix"
   done
+  if [[ "${uploaded_here:-0}" == 1 && -s "$work/archive" ]]; then
+    host_put "$namespace/objects/$key.$extension" "$work/archive" || true
+  fi
   rm -rf "$work"
   # A reader restores by prefix through these pointers: one left behind hides this save from it.
   [[ -z "$missed" ]] || { not_saved "pointer(s)$missed not updated"; return; }

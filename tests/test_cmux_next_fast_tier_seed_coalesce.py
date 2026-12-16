@@ -17,6 +17,11 @@ SEED = ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml"
 PER_PUSH = ("due", "ghostty-next-gitdir", "toolchains", "playwright-apt")
 
 
+def needs_of(job: dict) -> list[str]:
+    needs = job.get("needs")
+    return [needs] if isinstance(needs, str) else list(needs or [])
+
+
 def jobs() -> dict:
     return yaml.safe_load(SEED.read_text())["jobs"]
 
@@ -38,7 +43,7 @@ class FastTierSeedCoalesceTests(unittest.TestCase):
         for name in PER_PUSH:
             with self.subTest(job=name):
                 job = all_jobs[name]
-                self.assertEqual(job["needs"], "coalesce")
+                self.assertEqual(needs_of(job), ["coalesce"])
                 self.assertIn("!cancelled()", job["if"])
                 self.assertIn("needs.coalesce.outputs.run != 'false'", job["if"])
                 self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", job["if"])
@@ -48,8 +53,7 @@ class FastTierSeedCoalesceTests(unittest.TestCase):
             if name == "coalesce":
                 continue
             with self.subTest(job=name):
-                needs = job.get("needs")
-                needs = [needs] if isinstance(needs, str) else (needs or [])
+                needs = needs_of(job)
                 self.assertTrue("coalesce" in needs or any(n in PER_PUSH for n in needs), name)
 
 

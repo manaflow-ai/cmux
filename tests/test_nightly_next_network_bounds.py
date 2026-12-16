@@ -12,7 +12,10 @@ the job's budget. #45916 bounded that clone; this checks the class across the jo
   low-speed abort (`http.lowSpeedLimit`/`GIT_HTTP_LOW_SPEED_*`, on the line or exported by the
   script), under `net_retry` (scripts/cmux-next/lib/origin-net.sh, which sets one), under
   scripts/ci/git_fetch_retry.py, or under a `timeout`;
-- every Python `urlopen(` passes `timeout=`.
+- every Python `urlopen(` passes `timeout=`;
+- no try's own bound (`--max-time N`, `-m N`, a Python `timeout=N`) is at or over its job's timeout: such a
+  try can use up the job, so its retries and the next route never run (over_the_job). The golden compile's
+  scripts are held to its 1800 s job the same way.
 
 It also runs the two retried paths against a fake git whose first fetch dies the way run
 44232805509's did, and checks the second try lands with the low-speed abort set.
@@ -57,6 +60,15 @@ FILE_LOW_SPEED = re.compile(r"^export GIT_HTTP_LOW_SPEED_LIMIT=\S+ GIT_HTTP_LOW_
 GH_DOWNLOAD = re.compile(r"(?<![\w./-])gh\s+release\s+download\b")
 # The end of one command on a logical line: a pipe, a list operator or a semicolon.
 COMMAND_END = re.compile(r"\s(?:\|\|?|&&|;)\s")
+# A try's own bound: curl's --max-time or -m in a script or an argv list, and a Python process timeout=.
+TRY_BOUND = re.compile(r"--max-time[\s=\"',]+(\d+)\b|(?<![\w.-])-m\s+(\d+)\b")
+PY_TIMEOUT = re.compile(r"\btimeout=(\d+)\b")
+# The golden Release compile: its job's bound and the scripts that download inside it. On 2026-12-14 (run
+# 49372187640) its swiftpm prefetch's last try and release-proxy try each allowed 1800 s inside this 1800 s job, so
+# one crawl used the job up and no retry ran (cmux-infra#8438 bounded only the GitHub floor routes).
+GOLDEN_JOB_SECONDS = 1800
+GOLDEN_SOURCES = ("scripts/ci/nightly-golden-compile.sh", "scripts/ci/lib/swiftpm-seed.sh",
+                  "scripts/ci/swiftpm_prefetch_binary_artifacts.py")
 
 
 def job_steps() -> list[dict]:
@@ -140,6 +152,26 @@ def unbounded(name: str, text: str) -> list[str]:
     return problems
 
 
+def over_the_job(name: str, text: str, job_seconds: int) -> list[str]:
+    """Each try bound in `text` at or over `job_seconds`: a try that may run as long as its job leaves no time to
+    retry it or take another route."""
+    problems = []
+    for number, line in logical_lines(text):
+        found = [int(a or b) for a, b in TRY_BOUND.findall(line)]
+        if name.endswith(".py"):
+            found += [int(value) for value in PY_TIMEOUT.findall(line)]
+        for value in found:
+            if value >= job_seconds:
+                problems.append(f"a try bound of {value} s is not under its job's {job_seconds} s "
+                                f"({name}:{number}: {line.strip()[:160]})")
+    return problems
+
+
+def job_seconds() -> int | None:
+    minutes = yaml.safe_load(NIGHTLY.read_text())["jobs"][JOB].get("timeout-minutes")
+    return int(minutes) * 60 if isinstance(minutes, int) else None
+
+
 def write_executable(path: Path, text: str) -> None:
     path.write_text(text)
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
@@ -189,6 +221,30 @@ class NightlyNextNetworkBoundsTest(unittest.TestCase):
         good = ('GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 git clone "$u" "$d"\n'
                 'curl -fsSL --max-time 60 \\\n  "$url"\necho "install it: curl -fsSL https://x | sh"\n')
         self.assertEqual(unbounded("x.sh", good), [])
+
+    def test_no_try_on_the_job_path_may_use_up_its_job(self):
+        seconds = job_seconds()
+        if seconds is None:
+            self.skipTest(f"{JOB} sets no literal timeout-minutes")
+        problems = [problem for name, text in job_sources().items() for problem in over_the_job(name, text, seconds)]
+        self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_no_golden_compile_download_try_may_use_up_its_job(self):
+        problems = [problem for name in GOLDEN_SOURCES
+                    for problem in over_the_job(name, (ROOT / name).read_text(), GOLDEN_JOB_SECONDS)]
+        self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_the_scan_flags_a_try_bound_at_or_over_the_job(self):
+        # Both shapes the prefetch had before this check: an argv literal and a process timeout.
+        bad_py = ('CURL = ["curl", "--max-time", "1800"]\n'
+                  'run(args, check=True, timeout=1800)\n')
+        self.assertEqual(len(over_the_job("x.py", bad_py, 1800)), 2)
+        self.assertEqual(len(over_the_job("x.sh", 'curl -fsS --max-time 3600 "$u"\ncurl -m 1800 "$u"\n', 1800)), 2)
+        good = ('CURL = ["curl", "--max-time", "300"]\nrun(args, timeout=600)\ncurl --max-time=60 "$u"\n'
+                '# a comment naming --max-time 1800 is no try\n')
+        self.assertEqual(over_the_job("x.py", good, 1800), [])
+        # A shell variable named timeout is not a process bound.
+        self.assertEqual(over_the_job("x.sh", "timeout=3600\n", 1800), [])
 
     def run_with_fake_git(self, command: list[str]) -> tuple[subprocess.CompletedProcess, list[str]]:
         with tempfile.TemporaryDirectory() as tmp:

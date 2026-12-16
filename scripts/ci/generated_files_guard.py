@@ -24,7 +24,7 @@ What is generated, in one place:
                                        the generated files git still tracks that no
                                        "committed" generator covers. It may only shrink.
 
-  generated_files_guard.py check --repo DIR --base REV --head REV
+  generated_files_guard.py check --repo DIR --base REV --head REV [--trusted-overlay-root DIR]
       The pull request's change from REV to REV (a merge commit and its first parent), with
       DIR's working tree at --head. Rules are read from --base, so a pull request cannot
       loosen them for itself. Fails (exit 1) when the change
@@ -44,7 +44,7 @@ What is generated, in one place:
           timeout is the runner's, not the change's. A busy runner makes the guard slower, never red;
         - leaves a tracked generated file at --head that neither a committed generator nor the
           baseline covers.
-  generated_files_guard.py added --repo DIR --base REV --head REV
+  generated_files_guard.py added --repo DIR --base REV --head REV [--trusted-overlay-root DIR]
       The first rule above alone (a new committed generated file), read from git objects only: no
       working tree, no generator check. Seconds; the pre-push gate runs it on every push.
   generated_files_guard.py baseline --repo DIR
@@ -227,14 +227,69 @@ def show(repo: Path, rev: str, path: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
-def rules_at(repo: Path, rev: str, exports=None) -> Rules | None:
-    """The rules at `rev`, with that revision's own generated_outputs.py exports unless given."""
+class TrustedOverlayUnavailable(RuntimeError):
+    """The explicit trusted rules snapshot cannot supply migration policy."""
+
+
+def trusted_overlay_file(root: Path, path: str) -> Path:
+    """Locate one rules file in a trusted installed snapshot.
+
+    The overlay step can leave a snapshot rooted at the checkout (where PATH is
+    ``scripts/ci/generated-files.json``) or at its installed ``scripts/ci``
+    directory (where PATH is just ``generated-files.json``).  Only these two
+    fixed locations are accepted.  A caller opts into this lookup explicitly;
+    revision blobs always take precedence in ``rules_at``.
+    """
+    root = root.resolve()
+    relative = Path(path)
+    candidates = (root / relative, root / relative.name)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise TrustedOverlayUnavailable(
+        f"trusted overlay is missing {path} under {root}; install the canonical ci-infra/stable rules"
+    )
+
+
+def trusted_overlay_text(root: Path, path: str) -> str:
+    try:
+        return trusted_overlay_file(root, path).read_text(encoding="utf-8")
+    except TrustedOverlayUnavailable:
+        raise
+    except (OSError, UnicodeError) as exc:
+        raise TrustedOverlayUnavailable(f"trusted overlay cannot read {path} under {root}: {exc}") from exc
+
+
+def rules_at(repo: Path, rev: str, exports=None, trusted_overlay_root: Path | None = None) -> Rules | None:
+    """The rules at `rev`, with that revision's own generated_outputs.py exports unless given.
+
+    A migration may remove the CI-copy manifest and baseline from the public
+    revision while the trusted overlay still supplies them.  In that mode the
+    explicit snapshot is consulted only for blobs absent from the revision.  A
+    missing or malformed trusted snapshot is an infrastructure failure rather
+    than a successful empty policy.
+    """
     manifest = show(repo, rev, MANIFEST)
+    used_trusted_overlay = False
+    if manifest is None and trusted_overlay_root is not None:
+        manifest = trusted_overlay_text(trusted_overlay_root, MANIFEST)
+        used_trusted_overlay = True
     if manifest is None:
         return None
+    baseline = show(repo, rev, BASELINE)
+    if baseline is None and trusted_overlay_root is not None:
+        baseline = trusted_overlay_text(trusted_overlay_root, BASELINE)
+        used_trusted_overlay = True
     if exports is None:
         exports = load_exports(show(repo, rev, OUTPUTS), show(repo, rev, SETTINGS_EXPORTS))
-    return parse_rules(manifest, show(repo, rev, BASELINE) or "", exports)
+    try:
+        return parse_rules(manifest, baseline or "", exports)
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        if used_trusted_overlay:
+            raise TrustedOverlayUnavailable(
+                f"trusted overlay has invalid generated-file rules for {rev}: {exc}"
+            ) from exc
+        raise
 
 
 def generated_header(head: bytes) -> bool:
@@ -471,27 +526,30 @@ def new_generated(base: Rules, head: Rules | None, repo: Path, added: list[str],
     return errors
 
 
-def added_generated(repo: Path, base_rev: str, head_rev: str) -> list[str]:
+def added_generated(repo: Path, base_rev: str, head_rev: str,
+                    trusted_overlay_root: Path | None = None) -> list[str]:
     """check()'s first rule alone, from git objects only (no working tree, no generator runs): the pre-push gate's
     fast pass, so a direct push or a merge meets it before it lands (2026-11-22: #49757 committed
     SettingsSchema+Appearance5.generated.swift, a settings-sources output the build plugin makes, and the package
     stopped compiling; the full check runs on a pull request into feat-cmux-next only with full-ci)."""
-    base = rules_at(repo, base_rev)
+    base = rules_at(repo, base_rev, trusted_overlay_root=trusted_overlay_root)
     if base is None:
         return []
     added = [path for status, path in changes(repo, base_rev, head_rev) if status == "A"]
     added = [path for path in added if not base.covered(path)]
     if not added:
         return []
-    return [error for _, error in new_generated(base, rules_at(repo, head_rev), repo, added,
+    return [error for _, error in new_generated(base, rules_at(repo, head_rev,
+                                                              trusted_overlay_root=trusted_overlay_root), repo, added,
                                                 blob_heads(repo, head_rev, added))]
 
 
-def check(repo: Path, base_rev: str, head_rev: str, exports=None) -> tuple[list[str], list[str]]:
-    base = rules_at(repo, base_rev, exports)
+def check(repo: Path, base_rev: str, head_rev: str, exports=None,
+          trusted_overlay_root: Path | None = None) -> tuple[list[str], list[str]]:
+    base = rules_at(repo, base_rev, exports, trusted_overlay_root)
     if base is None:
         return [], [f"The base has no {MANIFEST} yet; nothing to check."]
-    head = rules_at(repo, head_rev, exports)
+    head = rules_at(repo, head_rev, exports, trusted_overlay_root)
     if head is None:
         return [f"{MANIFEST} is deleted. It is the list of generators this guard reads; keep it."], []
     changed = changes(repo, base_rev, head_rev)
@@ -533,31 +591,39 @@ def main(argv: list[str]) -> int:
     run.add_argument("--repo", type=Path, default=Path("."))
     run.add_argument("--base", required=True)
     run.add_argument("--head", required=True)
+    run.add_argument("--trusted-overlay-root", type=Path,
+                     help="trusted ci-infra/stable scripts/ci snapshot for deleted rules files")
     sub.add_parser("baseline").add_argument("--repo", type=Path, default=Path("."))
     fast = sub.add_parser("added", help="only the new-generated-file rule, from git objects (the pre-push gate)")
     fast.add_argument("--repo", type=Path, default=Path("."))
     fast.add_argument("--base", required=True)
     fast.add_argument("--head", required=True)
+    fast.add_argument("--trusted-overlay-root", type=Path,
+                      help="trusted ci-infra/stable scripts/ci snapshot for deleted rules files")
     args = parser.parse_args(argv)
     repo = args.repo.resolve()
-    if args.command == "added":
-        errors = added_generated(repo, args.base, args.head)
-        for error in errors:
-            print(f"error: {error}")
-        return 1 if errors else 0
-    if args.command == "baseline":
-        manifest = (repo / MANIFEST).read_text(encoding="utf-8")
-        outputs = repo / OUTPUTS
-        listed = repo / SETTINGS_EXPORTS
-        exports = load_exports(outputs.read_text(encoding="utf-8") if outputs.is_file() else None,
-                               listed.read_text(encoding="utf-8") if listed.is_file() else None)
-        rules = parse_rules(manifest, "", exports)
-        print("# Generated files git still tracks that no \"committed\" generator in generated-files.json covers.")
-        print("# Shrink only: a cutover removes lines; nothing adds one (generated_files_guard.py).")
-        for path in uncovered_generated(rules, repo):
-            print(path)
-        return 0
-    errors, notes = check(repo, args.base, args.head)
+    try:
+        if args.command == "added":
+            errors = added_generated(repo, args.base, args.head, args.trusted_overlay_root)
+            for error in errors:
+                print(f"error: {error}")
+            return 1 if errors else 0
+        if args.command == "baseline":
+            manifest = (repo / MANIFEST).read_text(encoding="utf-8")
+            outputs = repo / OUTPUTS
+            listed = repo / SETTINGS_EXPORTS
+            exports = load_exports(outputs.read_text(encoding="utf-8") if outputs.is_file() else None,
+                                   listed.read_text(encoding="utf-8") if listed.is_file() else None)
+            rules = parse_rules(manifest, "", exports)
+            print("# Generated files git still tracks that no \"committed\" generator in generated-files.json covers.")
+            print("# Shrink only: a cutover removes lines; nothing adds one (generated_files_guard.py).")
+            for path in uncovered_generated(rules, repo):
+                print(path)
+            return 0
+        errors, notes = check(repo, args.base, args.head, trusted_overlay_root=args.trusted_overlay_root)
+    except TrustedOverlayUnavailable as exc:
+        print(f"error: generated files guard cannot load trusted overlay: {exc}")
+        return 2
     warning = "::warning::" if os.environ.get("GITHUB_ACTIONS") == "true" else "warning: "
     for note in notes:
         print(f"{warning}generated files guard: {note[len(TIMED_OUT):]}" if note.startswith(TIMED_OUT)

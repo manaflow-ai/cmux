@@ -8,6 +8,13 @@
 # install-cmux-tui-client.sh verifies the manifest's build-provenance
 # attestation with gh before trusting it.
 set -euo pipefail
+if [[ -n "${NIGHTLY_ACPMUX_FETCH:-}" ]]; then
+  [[ "$GITHUB_JOB" == nightly-next-build && "$TRACK" == nightly-next &&
+     "$NIGHTLY_COMPILE_ARCHS" == arm64 && "$TREE_PENDING" != true && "${CMUX_PREBUILT_APP:-}" != 1 &&
+     "$NIGHTLY_ACPMUX_FETCH" == "$CMUX_TUI_CLIENT_KEY:$CMUX_TUI_CLIENT_COMMIT" ]] ||
+    { echo "::error::resolved acpmux fetch no longer matches the build"; exit 1; }
+  python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" tree-acpmux --cancel-on-failure
+fi
 # nightly-next compiles arm64 only (NIGHTLY_COMPILE_ARCHS); thin-app-bundle.sh drops any x86_64 slice
 # before signing, so fetch only the slices the variants ship. Run 42675465011 failed on an x86_64 slice
 # files.cmux.com trickled at 6 KB/s, a slice that build would have thrown away.
@@ -230,18 +237,47 @@ search_fallback_now() {
 # (request-tree-publish.sh: cmux-tui-tree-request.yml, then cmux-tui-artifacts.yml on the branch), wait up to
 # CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS (default 1500, inside the nightly's 30 min bound) for the build
 # commit's tree, and search for an older one again. Sets cmux_tui_commit, client_key and tree_used.
+# Last-resort local universal fallback for RC builds (client_arch=universal): when remote universal
+# publication stalls or fails (RC run 49401538246 threw away a 62-min build after its sibling artifacts run
+# 49401538525 queued 75+ min), build this exact commit's universal client set locally instead of aborting.
+in_run_universal_fallback() {
+  [[ "${CMUX_TUI_TREE_IN_RUN:-on}" != off && "$client_arch" == universal ]] || return 1
+  [[ -f scripts/cmux-next/build-cmux-tui-client.sh ]] || return 1
+  grep -q -- '--arch' scripts/cmux-next/build-cmux-tui-client.sh || return 1
+  echo "::warning title=cmux-tui client::no published universal cmux-tui tree is available; building universal client set locally (build-cmux-tui-client.sh --arch universal)" >&2
+  local path=""
+  path="$(CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CMUX_TUI_IN_RUN_CODEGEN_UNITS:-256}" CARGO_PROFILE_RELEASE_LTO=off \
+    CARGO_PROFILE_RELEASE_INCREMENTAL=true CARGO_INCREMENTAL=1 \
+    RUSTC_WRAPPER="$PWD/scripts/ci/nightly-steps/rustc-parallel-acpmux.sh" \
+    CARGO_BUILD_RUSTC_WRAPPER="$PWD/scripts/ci/nightly-steps/rustc-parallel-acpmux.sh" \
+    bash scripts/cmux-next/build-cmux-tui-client.sh --arch universal --print-path | tail -n 1)" || return 1
+  [[ -x "$path" ]] || return 1
+  if command -v lipo >/dev/null 2>&1; then
+    lipo "$path" -verify_arch arm64 >/dev/null 2>&1 \
+      && lipo "$path" -verify_arch x86_64 >/dev/null 2>&1 \
+      || { echo "::error title=cmux-tui client::local universal fallback build $path is missing arm64 or x86_64 slice" >&2; return 1; }
+  fi
+  in_run_path="$path"
+  cmux_tui_commit="$(git rev-parse HEAD)"
+  client_key="$CMUX_TUI_CLIENT_KEY"
+  tree_used=in-run
+  echo "::notice title=cmux-tui client::universal tree $CMUX_TUI_CLIENT_KEY was unavailable remotely; bundling locally built universal client set from ${cmux_tui_commit:0:12} (in-run tree)"
+}
 request_own_tree() {
   local wait_s="${CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS:-1500}"
-  [[ "$wait_s" =~ ^[0-9]+$ ]] && (( wait_s > 0 )) || return 1
-  (( ${#c[@]} > 0 )) || return 1
-  scripts/cmux-next/request-tree-publish.sh "$CMUX_TUI_CLIENT_KEY" "${c[${#c[@]}-1]}" || return 1
-  if cmux_tui_commit="$(unreadable_checks=0 await_tree "$wait_s")"; then
-    echo "::warning title=cmux-tui client::tree $CMUX_TUI_CLIENT_KEY was not published and had no publisher; this nightly requested one and bundles it"
-    tree_used=exact
-    return 0
+  if [[ "$wait_s" =~ ^[0-9]+$ ]] && (( wait_s > 0 )) && (( ${#c[@]} > 0 )) \
+    && scripts/cmux-next/request-tree-publish.sh "$CMUX_TUI_CLIENT_KEY" "${c[${#c[@]}-1]}"; then
+    if cmux_tui_commit="$(unreadable_checks=0 await_tree "$wait_s")"; then
+      echo "::warning title=cmux-tui client::tree $CMUX_TUI_CLIENT_KEY was not published and had no publisher; this nightly requested one and bundles it"
+      tree_used=exact
+      return 0
+    fi
+    if search_fallback_now "the requested publisher of tree $CMUX_TUI_CLIENT_KEY ended"; then
+      cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
+      return 0
+    fi
   fi
-  search_fallback_now "the requested publisher of tree $CMUX_TUI_CLIENT_KEY ended" || return 1
-  cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
+  in_run_universal_fallback
 }
 # A successful prefetch already found and installed this exact tree beside the compile. The receipt
 # only avoids repeating discovery: install_client still verifies the commit and all required companions.
@@ -389,7 +425,7 @@ install_client() {
     done
     return 0
   fi
-  ./scripts/install-cmux-tui-client.sh \
+  CMUX_TUI_CLIENT_LOCAL="" ./scripts/install-cmux-tui-client.sh \
     "$app" \
     --arch "$client_arch" \
     --manifest-url "https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest.json" \

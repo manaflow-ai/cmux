@@ -23,6 +23,8 @@ import sys
 import time
 import urllib.request
 from datetime import datetime
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
 BRANCH = "feat-cmux-next"
@@ -35,7 +37,7 @@ def api(path: str) -> object:
     if not token:
         # A lane VM's broker sheds reads when busy ("retry after Ns"): back off, bounded.
         for wait in (15, 30, 60, 120, 0):
-            out = subprocess.run(["gh", "api", f"repos/{REPO}/{path}"], capture_output=True, text=True, timeout=180)
+            out = run_bounded(["gh", "api", f"repos/{REPO}/{path}"], capture_output=True, text=True, timeout=180)
             if out.returncode == 0:
                 return json.loads(out.stdout)
             if "HTTP 404" in out.stderr:

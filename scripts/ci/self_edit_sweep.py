@@ -35,12 +35,12 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from pr_merge_diff import changed_files  # noqa: E402
 import workflow_paths_cover_inputs as filters  # noqa: E402
 
 # A change that edits this many workflow files is a sweep. Each gated workflow's caller job pre-filters on the pull
@@ -53,21 +53,6 @@ FULL_CI = "full-ci"
 
 def is_workflow_file(path: str) -> bool:
     return path.startswith(WORKFLOW_DIR)
-
-
-def changed_files(cwd: str | None = None) -> list[str] | None:
-    """Every path the merge commit changes against its first parent (the base tip), as pr_router.py reads them;
-    None when there is no merge commit or git fails."""
-    try:
-        parents = subprocess.run(["git", "rev-list", "--parents", "-n", "1", "HEAD"], cwd=cwd, check=True,
-                                 capture_output=True, text=True).stdout.split()
-        if len(parents) != 3:
-            return None
-        out = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"], cwd=cwd,
-                             check=True, capture_output=True, text=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return [p for p in out.split("\0") if p]
 
 
 def _unquote(value: str) -> str:

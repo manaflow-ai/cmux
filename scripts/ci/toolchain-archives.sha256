@@ -22,3 +22,6 @@ c9e1dbc748b33ed2d14f42445191ecaf14c56259c7a9a26d0042c49ec2b66428  node-v22.23.4-
 efcc2b0db6f94bf53eddb038fe2b370277a042bd29e4f19b8f8e23598795b819  node-v22.23.4-darwin-x64.tar.gz
 b05aa3a66efe680023f930bd5af3fdbbd542794da5644ca2ad711d68cbd4dc35  node-v24.11.1-darwin-arm64.tar.gz
 096081b6d6fcdd3f5ba0f5f1d44a47e83037ad2e78eada26671c252fe64dd111  node-v24.11.1-darwin-x64.tar.gz
+# Go 1.26.10: daemon/remote/go.mod exact toolchain, from https://go.dev/dl/ (Darwin archives).
+0b5183492292ada170f9b561a834863808dd02edba599e4ad0e89899330020b3  go1.26.10.darwin-arm64.tar.gz
+e820ab780c273ae4a340b79d0f3c4313b74ee029aa3874792145d44b9f4f91da  go1.26.10.darwin-amd64.tar.gz

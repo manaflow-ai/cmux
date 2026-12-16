@@ -297,7 +297,12 @@ def check(root: Path) -> list[str]:
 
     # 1. Method-shaped literals anywhere in the app's sources.
     for path in sorted((root / SOURCES).rglob("*.swift")):
-        text = strip_comments(path.read_text(errors="ignore"))
+        raw = path.read_text(errors="ignore")
+        # Stripping comments only removes text, so a file with no method-shaped literal has none after it:
+        # skip the character scan of strip_comments for the ~99% of files that have none.
+        if not METHOD_SHAPE.search(raw):
+            continue
+        text = strip_comments(raw)
         rel = path.relative_to(root)
         for lineno, line in enumerate(text.splitlines(), 1):
             for name in METHOD_SHAPE.findall(line):

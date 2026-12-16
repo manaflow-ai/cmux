@@ -227,7 +227,7 @@ def verified_artifact_pair(provenance: dict) -> tuple[bytes, bytes]:
     if run.get("status") != "completed":
         fail("original source run is not completed")
     source_jobs = _gh_json(f"{run_path}/jobs?per_page=100")
-    if not any(job.get("name") in {"nightly-next-one", "publish-nightly"}
+    if not any(job.get("name") in {"nightly-next-one-publish", "nightly-next-one", "publish-nightly"}
                and job.get("conclusion") == "success" for job in source_jobs.get("jobs", [])):
         fail("original source run has no successful nightly publication job")
     source_artifact = _gh_json(f"repos/{repository}/actions/artifacts/{source_record_artifact_id}")

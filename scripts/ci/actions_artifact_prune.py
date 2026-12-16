@@ -67,6 +67,9 @@ def rules() -> dict[str, int]:
     for family in ("cmux-relay", "chatmux-relay", "cmux-agent-screen-detection"):
         names.update({f"{family}-{t}": BUILD_DAYS for t in TARGETS})
     names.update({"npm-packages": BUILD_DAYS, "pypi-wheels": BUILD_DAYS})
+    # Every name a finished run drops of its own (run_drop_names) has a rule too: a drop stopped on the API limit
+    # leaves the rest to this scheduled pass, which reclaims only names it has a rule for (cmux#45526).
+    names.update({name: BUILD_DAYS for name in run_drop_names()})
     return names
 
 
@@ -250,6 +253,15 @@ def drop_run(api, run_id: int, *, delete: bool) -> dict:
     return summary
 
 
+def stopped_line(summary: dict) -> str:
+    """What a run drop stopped on the API limit says it did: nothing, or how many it deleted first (cmux#45526)."""
+    if not summary["capped"]:
+        return ""
+    if not summary["deleted"]:
+        return "; stopped on the API limit; nothing was deleted"
+    return f"; stopped on the API limit after deleting {summary['deleted']} artifacts"
+
+
 def low_quota(api) -> bool:
     remaining = getattr(api, "remaining", None)
     return remaining is not None and remaining < QUOTA_FLOOR
@@ -289,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
         gib = summary["deleted_bytes" if args.delete else "candidate_bytes"] / 1024 ** 3
         print(f"run {args.run_id}: {'deleted' if args.delete else 'would delete'} "
               f"{summary['deleted'] if args.delete else summary['candidates']} of {summary['candidates']} "
-              f"build artifacts, {gib:.2f} GiB" + ("; stopped on the API limit" if summary["capped"] else ""))
+              f"build artifacts, {gib:.2f} GiB" + stopped_line(summary))
         print(f"API calls: {api.calls}")
         return 0
     summary = prune(api, dt.datetime.now(dt.timezone.utc), delete=args.delete, max_deletes=args.max_deletes)

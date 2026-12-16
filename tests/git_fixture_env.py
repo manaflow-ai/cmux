@@ -318,9 +318,11 @@ else:
 
     # Every git fixture test passes through here: on a fleet host that runs no tests (a person's own Mac),
     # refuse and name the fleet command instead (tests/fleet_test_host.py; lead-mac-3, 2026-11-10).
-    import sys as _sys
+    # A plain `sys.path.insert` before the sibling import (not an alias): tools/isolated_imports.py reads that
+    # spelling as the self-heal, so `python3 -I` loads of this file stay importable.
+    import sys
 
-    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import fleet_test_host as _fleet_test_host
 
     _fleet_test_host.refuse_here()

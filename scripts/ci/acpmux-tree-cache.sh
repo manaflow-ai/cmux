@@ -4,7 +4,7 @@
 #   acpmux-tree-cache.sh restore <output>   exit 0: <output> is this tree's acpmux; 1: a miss, build it
 #   acpmux-tree-cache.sh save    <output>   uploads <output>; never fails the step
 #
-# The app compile jobs (cmux-next.yml cmux-scheme-compile, dev-landing-compile) bundle this commit's
+# The app compile jobs (cmux-next.yml cmux-scheme-compile, cmux-next-dev-landing.yml dev-landing-compile) bundle this commit's
 # acpmux. When their cmux-tui tree is not published yet they run on an older published tree
 # (CMUX_TUI_TREE_KEY) whose acpmux is another commit's, so they compiled acpmux with Cargo, about 20 min
 # on a Mac, on every run: consecutive feat-cmux-next commits that change no cmux-tui input, and the Debug

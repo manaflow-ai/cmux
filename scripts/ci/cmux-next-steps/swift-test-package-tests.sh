@@ -5,6 +5,11 @@
 # the step's env: still sets every input, and the step runs it with `bash -e` as GitHub's default `bash -e {0}`
 # ran the inline block.
 set -euo pipefail
+swift_test_debug_info_args=()
+if [[ "${CMUX_SWIFT_TEST_USE_DEBUG_INFO_ARGS:-}" == 1 && -f ../../../scripts/ci/swift-test-debug-info.sh ]]; then
+  # shellcheck source=../swift-test-debug-info.sh
+  source ../../../scripts/ci/swift-test-debug-info.sh
+fi
 echo "Test targets: $SWIFT_TARGETS"
 # Why: docs/ci/cmux-next-workflow-notes/2026-11-24-swift-test-7.md
 deadline=$(( $(date +%s) + 2280 ))
@@ -15,7 +20,7 @@ priority_skip=()
 priority_status=0
 if [[ -n "$SWIFT_PRIORITY_FILTER" ]]; then
   echo "Changed Swift suites first: $SWIFT_PRIORITY_FILTER"
-  if ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter "$SWIFT_PRIORITY_FILTER" \
+  if ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --skip-build --no-parallel --filter "$SWIFT_PRIORITY_FILTER" \
       ${heavy_skip[@]+"${heavy_skip[@]}"}; then
     :
   else
@@ -36,7 +41,7 @@ broad_status=0
 if CMUX_NEXT_TUI_TREE_PATH="$tree_path" python3 ../../../scripts/cmux-next/swift-test-shards.py run --targets "$SWIFT_TARGETS" \
     --exclude CmuxNextControlTests --wrapper ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh \
     --deadline "$deadline" --spill "$RUNNER_TEMP/cmux-next-spilled-shards.json" \
-    -- ${priority_skip[@]+"${priority_skip[@]}"} --skip BranchStateResourcesTests \
+    -- ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} ${priority_skip[@]+"${priority_skip[@]}"} --skip BranchStateResourcesTests \
     --skip CommitBoundaryAppKitTests ${heavy_skip[@]+"${heavy_skip[@]}"}; then
   :
 else

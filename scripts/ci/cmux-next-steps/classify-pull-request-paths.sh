@@ -9,10 +9,18 @@ if [[ "$EVENT_NAME" == pull_request ]]; then
   git diff --no-renames --name-only HEAD^1 HEAD > "$changed"
   # Live labels on every attempt (docs/ci/cmux-next-workflow-notes.md#note-97): a late synchronize event carries
   # the labels from before full-ci was added and, sharing the concurrency group, cancels the labeled run.
-  labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '[.[].name] | join(",")' 2>/dev/null)" || {
+  # On the cmux-bot App's hour (LABELS_TOKEN) first; the job token every workflow shares only when it is missing or
+  # refused.
+  labels="$( { [[ -n "${LABELS_TOKEN:-}" ]] && GH_TOKEN="$LABELS_TOKEN" gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '[.[].name] | join(",")'; } 2>/dev/null ||
+    gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '[.[].name] | join(",")' 2>/dev/null)" || {
     echo "::warning::could not read the pull request labels; routing on the event's labels (${EVENT_LABELS:-none})"
     labels="$EVENT_LABELS"
   }
+  # A labeled run routes on the label that fired it, even when a bot already took it off again: the full-ci quota
+  # consumes the label seconds after it lands, and the live read then dropped the Mac tier the label asked for.
+  if [[ "${EVENT_ACTION:-}" == labeled && -n "${EVENT_LABEL:-}" && ",$labels," != *",$EVENT_LABEL,"* ]]; then
+    labels="${labels:+$labels,}$EVENT_LABEL"
+  fi
   # full-ci into feat-cmux-next is one-shot (head_tier.py): only its own labeled event runs the full tier.
   if [[ "${CI_FULL_CI_ONE_SHOT:-1}" != 0 && "${PR_BASE_REF:-}" == feat-cmux-next ]] &&
     ! [[ "${EVENT_ACTION:-}" == labeled && "${EVENT_LABEL:-}" == full-ci ]]; then

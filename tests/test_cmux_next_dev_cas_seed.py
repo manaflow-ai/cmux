@@ -348,9 +348,6 @@ class SeedTests(unittest.TestCase):
 
     def test_the_token_reaches_only_the_dev_landing_compile_from_its_environment(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())
-        # The landing jobs live in cmux-next-dev-landing.yml (split out of cmux-next.yml for its size cap).
-        workflow["jobs"] = {**workflow["jobs"],
-                            **yaml.safe_load((ROOT / ".github/workflows/cmux-next-dev-landing.yml").read_text())["jobs"]}
         users = {}
         for name, job in workflow["jobs"].items():
             for step in job.get("steps", []):

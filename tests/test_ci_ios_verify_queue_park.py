@@ -228,6 +228,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(job["steps"][0]["with"]["ref"], "feat-cmux-next")
         self.assertIn("ios_verify_requeue.py", job["steps"][-1]["run"])
         for name, other in self.wf["jobs"].items():
+            if other.get("uses") == "./.github/workflows/ci-infra-overlay.yml":
+                continue  # the ci-infra-overlay call (RFD 0284): it lays scripts/ci for the jobs that run
             with self.subTest(job=name):
                 self.assertIn("github.event_name == '", other["if"])
 

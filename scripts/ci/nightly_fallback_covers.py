@@ -68,7 +68,7 @@ def start_app_references(checkout: Path) -> subprocess.Popen | None:
         return None
     script = HERE.parent / "cmux-next" / "check-app-capability-references.py"
     return subprocess.Popen([sys.executable, "-I", str(script), "--repo", str(checkout)],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
 
 
 def app_references_fail(started: subprocess.Popen | None) -> str | None:

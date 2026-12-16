@@ -177,6 +177,7 @@ class TestPinCmuxTuiRequireX86_64(unittest.TestCase):
                 "scripts/cmux-next/pin-cmux-tui.sh",
                 "scripts/cmux-next/cmux-tui-build-profiles.json",
                 "scripts/ci/cmux_tui_tree_key.py",
+                "scripts/ci/ci_process_tree.py",
                 "scripts/ci/cmux-tui-darwin-builder",
             ):
                 src = ROOT / rel
@@ -195,7 +196,7 @@ class TestPinCmuxTuiRequireX86_64(unittest.TestCase):
             c2 = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
 
             key = subprocess.check_output(
-                ["python3", "scripts/ci/cmux_tui_tree_key.py", "--version", "v2", "HEAD"], cwd=repo, text=True
+                ["python3", "scripts/ci/cmux_tui_tree_key.py", "--version", "v2", "HEAD"], cwd=repo, text=True, stdin=subprocess.DEVNULL
             ).strip()
 
             store = tmp / "store"
@@ -240,6 +241,7 @@ if write_out:
                 **git_env,
                 "PATH": f"{stubs}:{os.environ['PATH']}",
                 "FAKE_STORE": str(store),
+                # short knob: pin-cmux-tui.sh reads 0 as "skip the wait" (resolve once, no publisher poll)
                 "CMUX_TUI_TREE_TIP_WAIT_SECONDS": "0",
                 "CMUX_TUI_TREE_REQUIRE_X86_64": "1",
             }
@@ -249,7 +251,7 @@ if write_out:
                 cwd=repo,
                 env=env,
                 capture_output=True,
-                text=True,
+                text=True, stdin=subprocess.DEVNULL,
             )
             self.assertNotEqual(miss.returncode, 0)
             self.assertIn("arm64-only", miss.stderr)
@@ -274,7 +276,7 @@ if write_out:
                 env=env,
                 capture_output=True,
                 text=True,
-                check=True,
+                check=True, stdin=subprocess.DEVNULL,
             )
             out = dict(line.split("=", 1) for line in hit.stdout.splitlines() if "=" in line)
             self.assertEqual(out["commit"], c2)
@@ -300,7 +302,7 @@ class TestRcPublishScripts(unittest.TestCase):
                 "CHANNEL_DMG_PREFIX": "cmux-rc-macos",
                 "NIGHTLY_FEEDS": "appcast-arm64.xml appcast-x86_64.xml appcast.xml",
             }
-            subprocess.run(["bash", str(script)], cwd=tmp, env=env, check=True)
+            subprocess.run(["bash", str(script)], cwd=tmp, env=env, check=True, stdin=subprocess.DEVNULL)
             self.assertEqual((out / "cmux-rc-macos.dmg").read_text(encoding="utf-8"), "universal")
 
 
@@ -319,7 +321,7 @@ class TestRequireCefArchs(unittest.TestCase):
             write_exec(stubs / "lipo", f'#!/bin/sh\n[ "$1" = -archs ] && echo "{slices or ""}"\n')
             env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}"}
             return subprocess.run(["bash", str(ROOT / "scripts/cmux-next/require-cef-archs.sh"), str(app), archs],
-                                  env=env, capture_output=True, text=True)
+                                  env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_passes_with_every_slice(self) -> None:
         for archs in ("arm64 x86_64", "x86_64,aarch64", "arm64"):
@@ -345,7 +347,12 @@ class TestIntelGuardsInWorkflows(unittest.TestCase):
     def steps(workflow: str) -> list[dict]:
         import yaml
 
-        data = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8"))
+        if workflow == "nightly.yml":
+            from nightly_workflow_text import nightly_source  # build-nightly-app lives in nightly-build-app.yml
+
+            data = yaml.safe_load(nightly_source())
+        else:
+            data = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8"))
         return [step for job in data["jobs"].values() for step in job.get("steps", [])]
 
     @staticmethod
@@ -354,10 +361,17 @@ class TestIntelGuardsInWorkflows(unittest.TestCase):
 
     def test_release_pins_a_universal_app_ffi_before_the_build(self) -> None:
         steps = self.steps("release.yml")
-        pin = self.index(steps, "Pin the app FFI to this commit's FFI sources (arm64 + x86_64)")
-        self.assertLess(pin, self.index(steps, "Build universal app (Release)"))
+        pin = next(
+            i for i, step in enumerate(steps)
+            if "check_app_ffi_ops.py --check-modified" in step.get("run", "")
+        )
+        build = next(
+            i for i, step in enumerate(steps)
+            if step.get("name") in ("Build universal app (Release)", "Build app (Release)")
+        )
+        self.assertLess(pin, build)
         step = steps[pin]
-        self.assertEqual(step["env"]["NIGHTLY_COMPILE_ARCHS"], "arm64 x86_64")
+        self.assertIn(step["env"]["NIGHTLY_COMPILE_ARCHS"], ("arm64 x86_64", "${{ matrix.arch }}"))
         self.assertIn("check_app_ffi_ops.py --check-modified", step["run"])
         self.assertIn("nightly-app-ffi-tip-pin.sh", step["run"])
         self.assertIn("--prepare-app-ffi", step["run"])
@@ -365,7 +379,12 @@ class TestIntelGuardsInWorkflows(unittest.TestCase):
     def test_release_requires_both_engine_slices(self) -> None:
         steps = self.steps("release.yml")
         report = steps[self.index(steps, "Report the embedded Chromium engine")]
-        self.assertIn('require-cef-archs.sh "$app" "arm64 x86_64"', report["run"])
+        self.assertTrue(
+            'require-cef-archs.sh "$app" "arm64 x86_64"' in report["run"]
+            or 'require-cef-archs.sh "$app" "$NIGHTLY_COMPILE_ARCHS"' in report["run"]
+            or 'require-cef-archs.sh "$app" "${{ matrix.arch }}"' in report["run"],
+            report["run"],
+        )
         self.assertNotIn("ships the browser as unavailable", report["run"])
 
     def test_release_tag_refuses_an_arm64_only_cli(self) -> None:

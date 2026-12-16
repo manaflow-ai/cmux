@@ -35,6 +35,9 @@ client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
 queue_limit="${TIP_QUEUE_LIMIT_SECONDS:-2700}"
 poll="${TIP_POLL_SECONDS:-30}"
 step_timeout="${TIP_STEP_TIMEOUT:-2400}"
+# How long the client may take to return after this script cancels its queued step. Run 49068474539's
+# client never returned and the job sat until its 95-minute timeout: a no-verdict run went red.
+cancel_grace="${TIP_CANCEL_GRACE_SECONDS:-120}"
 out="${OUT_DIR:-${RUNNER_TEMP:-/tmp}}"
 log="$out/tip-test-compile.log"
 marker='compile-tests: a test target did not compile'
@@ -97,7 +100,16 @@ print(next((r["head_sha"] for r in runs if r["id"] > me and r["status"] in ("pen
   else
     continue
   fi
-  "$client" cancel "$step" > /dev/null 2>&1 || true
+  # The cancel itself runs in the background, so neither it nor the run can hold the job past the grace.
+  "$client" cancel "$step" > /dev/null 2>&1 &
+  cancel_pid=$!
+  deadline=$((SECONDS + cancel_grace))
+  while kill -0 "$pid" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do sleep "$poll"; done
+  if kill -0 "$pid" 2>/dev/null; then
+    ( trap '' PIPE; echo "tip test-compile: the client did not return ${cancel_grace}s after cancelling step $step; stopping it" ) || true
+    kill "$pid" 2>/dev/null || true
+  fi
+  kill "$cancel_pid" 2>/dev/null || true
   break
 done
 wait "$pid"

@@ -36,6 +36,15 @@ VERIFY_METADATA_TOOL="${CMUX_VERIFY_METADATA_TOOL:-$ROOT_DIR/scripts/verify-app-
 # them in a separate job that holds no secrets (scripts/ci/smoke-dmg.sh on the
 # final DMG), so no bundle code runs in a job that signs, notarizes or publishes.
 DEFER_LAUNCH_SMOKES="${CMUX_DEFER_LAUNCH_SMOKES:-false}"
+# CMUX_DEFER_DMG_VERIFY=true: after stapling and validating the DMG ticket,
+# defer the mounted-DMG attach/Gatekeeper/metadata/license/unreadable-entry pass
+# to verify-dmg-artifact.sh (which mounts the same final DMG immediately after
+# notarization in nightly.yml). Default false preserves standalone callers.
+DEFER_DMG_VERIFY="${CMUX_DEFER_DMG_VERIFY:-false}"
+case "$DEFER_DMG_VERIFY" in
+  true|false) ;;
+  *) echo "CMUX_DEFER_DMG_VERIFY must be true or false, got: $DEFER_DMG_VERIFY" >&2; exit 2 ;;
+esac
 launch_smokes() {
   if [ "$DEFER_LAUNCH_SMOKES" = true ]; then
     echo "Launch smokes for $1 run in the secret-free verify job"
@@ -166,10 +175,14 @@ detach_mounted_dmg() {
   MOUNT_DIR=""
 }
 RESTAPLE_KEYCHAIN_OPEN=false
+verify_pids=()
 cleanup() {
   # Keep the script's own exit status: the trap must never turn a failure into
   # a success.
-  local status=$?
+  local status=$? pid
+  for pid in ${verify_pids[@]+"${verify_pids[@]}"}; do
+    kill "$pid" 2>/dev/null || true
+  done
   if [ -n "$MOUNT_DIR" ]; then
     detach_mounted_dmg || true
   fi
@@ -192,11 +205,31 @@ elif [ "$SKIP_NOTARIZATION" = true ]; then
   echo "Skipping outer notarization for internal dogfood artifact"
 fi
 
-# package_signed_dmg <app> <out-dmg> <empty work dir> [create-keychain]:
-# create-dmg, LZMA, sign. create-keychain makes the signing keychain just
-# before the signature (the DMG around the stapled app, after Apple's wait).
+# create_dmg_attempt <app> <work>: one create-dmg run with a new, empty TMPDIR
+# of its own; on failure, print that dir and the attached images, then fail.
+create_dmg_attempt() {
+  local app="$1" work="$2" tmp status=0
+  tmp="$(mktemp -d "$DMG_TMP_DIR/create-dmg-tmp.XXXXXX")" || return 1
+  TMPDIR="$tmp/" "$CREATE_DMG_TOOL" --no-code-sign "$app" "$work" || status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "create-dmg exited $status; its TMPDIR $tmp held:" >&2
+    ls -laR "$tmp" >&2 || true
+    echo "attached images:" >&2
+    "$HDIUTIL_TOOL" info >&2 || true
+  fi
+  rm -rf "$tmp"
+  return "$status"
+}
+
+# package_signed_dmg <app> <out-dmg> <empty work dir> [create-keychain] [skip-ulmo]:
+# create-dmg, optional LZMA (ULMO) re-encode, sign. create-keychain makes the
+# signing keychain just before the signature (the DMG around the stapled app,
+# after Apple's wait). skip-ulmo keeps create-dmg's native LZFSE (ULFO) image
+# for the throwaway Round 1 DMG in two-round mode (STAPLE_APP_IN_DMG=true),
+# avoiding a redundant single-threaded LZMA encode before Round 2 builds the
+# shipped ULMO DMG (saving ~14 s on arm64 and ~45-60 s on universal).
 package_signed_dmg() {
-  local app="$1" out="$2" work="$3" keychain="${4:-}" created format saved_umask
+  local app="$1" out="$2" work="$3" keychain="${4:-}" ulmo_mode="${5:-ulmo}" created format saved_umask
   # create-dmg copies the app with the process umask. The notary sidecar
   # writers set 077, and an app copied under it is readable only by its owner.
   saved_umask="$(umask)"
@@ -207,20 +240,46 @@ package_signed_dmg() {
   # app and codesign --verify failed with Permission denied. Modes are not
   # part of the signature, so this keeps the seal.
   chmod -R u+rwX,go+rX,go-w "$app"
-  "$CREATE_DMG_TOOL" --no-code-sign "$app" "$work"
+  # create-dmg (appdmg) makes its scratch image with fs-temp in os.tmpdir() and
+  # hdiutil works next to it. Nightly-next run 48981756705 (2026-12-12) lost a
+  # notarized build to `hdiutil create <runner temp>/E5QKVS8.dmg -ov -fs APFS
+  # ...: create failed - Directory not empty` on the DMG around the stapled
+  # app, 5 minutes after the same step passed in that job; that TMPDIR was the
+  # runner's shared _work/_temp, which other steps and the host's disk passes
+  # also walk and write. Each attempt now gets its own new, empty TMPDIR inside
+  # this script's private temp dir, so nothing else shares that directory, and
+  # a failure prints what was in it and what was attached. One more attempt on
+  # a fresh dir stays as a stopgap until a recurrence's diagnostics name the
+  # writer.
+  if ! create_dmg_attempt "$app" "$work"; then
+    echo "::warning title=nightly DMG::create-dmg failed once for $app; trying again on an empty work dir and a new TMPDIR"
+    # The first work dir also holds notary/ and the submission inputs.
+    # Leave it intact and never select an image from the failed attempt.
+    work="$(mktemp -d "$DMG_TMP_DIR/create-dmg-output.XXXXXX")"
+    sleep "${CMUX_CREATE_DMG_RETRY_SECONDS:-5}"
+    create_dmg_attempt "$app" "$work"
+  fi
   created="$(find "$work" -maxdepth 1 -name '*.dmg' -print -quit)"
   if [ -z "$created" ]; then
     echo "Failed to locate created DMG for $app" >&2
     exit 1
   fi
-  # create-dmg emits an LZFSE (ULFO) image. Re-encode to LZMA (ULMO): same bundle,
-  # about a quarter smaller download, and every supported macOS (14+) mounts it.
-  "$HDIUTIL_TOOL" convert "$created" -quiet -format ULMO -ov -o "$out"
-  rm -f "$created"
-  format="$("$HDIUTIL_TOOL" imageinfo "$out" | awk -F': *' '/^Format:/ {print $2; exit}')"
-  if [ "$format" != "ULMO" ]; then
-    echo "Expected ULMO (LZMA) DMG after conversion, got: ${format:-unknown}" >&2
-    exit 1
+  if [ "$ulmo_mode" = skip-ulmo ]; then
+    # Throwaway Round 1 DMG (STAPLE_APP_IN_DMG=true): keep create-dmg's native
+    # LZFSE (ULFO) image (mounted natively on macOS 14+ even in the rare 6 h
+    # fallback) and reserve single-threaded ULMO LZMA compression for Round 2's
+    # shipped FINAL_DMG.
+    /bin/mv -f "$created" "$out"
+  else
+    # create-dmg emits an LZFSE (ULFO) image. Re-encode to LZMA (ULMO): same bundle,
+    # about a quarter smaller download, and every supported macOS (14+) mounts it.
+    "$HDIUTIL_TOOL" convert "$created" -quiet -format ULMO -ov -o "$out"
+    rm -f "$created"
+    format="$("$HDIUTIL_TOOL" imageinfo "$out" | awk -F': *' '/^Format:/ {print $2; exit}')"
+    if [ "$format" != "ULMO" ]; then
+      echo "Expected ULMO (LZMA) DMG after conversion, got: ${format:-unknown}" >&2
+      exit 1
+    fi
   fi
 
   if [ "$keychain" = create-keychain ]; then
@@ -239,13 +298,19 @@ package_signed_dmg() {
 }
 
 if [ -z "$CONTINUE_STATE" ]; then
+  # Round 1 in two-round notarization (STAPLE_APP_IN_DMG=true) is a throwaway
+  # DMG around the unstapled app; Round 2 produces the shipped ULMO DMG.
+  first_dmg_ulmo_mode=ulmo
+  if [ "$SKIP_NOTARIZATION" != true ] && [ "$STAPLE_APP_IN_DMG" = true ]; then
+    first_dmg_ulmo_mode=skip-ulmo
+  fi
   # CMUX_PACKAGE_CREATES_KEYCHAIN=true: make the signing keychain just before
   # this signature (resume-stapled-app-notarization.sh, which passes the
   # certificate only to this tool).
   if [ "${CMUX_PACKAGE_CREATES_KEYCHAIN:-false}" = true ]; then
-    package_signed_dmg "$APP_PATH" "$DMG_RELEASE" "$DMG_TMP_DIR" create-keychain
+    package_signed_dmg "$APP_PATH" "$DMG_RELEASE" "$DMG_TMP_DIR" create-keychain "$first_dmg_ulmo_mode"
   else
-    package_signed_dmg "$APP_PATH" "$DMG_RELEASE" "$DMG_TMP_DIR"
+    package_signed_dmg "$APP_PATH" "$DMG_RELEASE" "$DMG_TMP_DIR" "" "$first_dmg_ulmo_mode"
   fi
 fi
 # This is the last signature. Delete the CI signing keychain before Apple's
@@ -295,6 +360,15 @@ else
 fi >"$NOTARY_SUBMIT_OUTPUT" 2>&1
 NOTARY_SUBMIT_EXIT=$?
 set -e
+# A later run already checked the saved final DMG's digest. If its info
+# request lost the connection, reuse the bounded readback for that UUID.
+# Here the entire output is the single failed request, so its offset is 0.
+if [ -n "$CONTINUE_STATE" ] && [ "${CONTINUE_STAPLED_APP:-}" = true ] && [ "$STAPLE_APP_IN_DMG" = true ] \
+  && [ "$NOTARY_SUBMIT_EXIT" -gt 0 ] && [ "$NOTARY_SUBMIT_EXIT" -lt 128 ] \
+  && notary_confirm_lost_wait "$NOTARY_SUBMIT_OUTPUT" "$CONTINUE_SUBMISSION_ID" 0; then
+  echo "Confirmed saved stapled-app submission $CONTINUE_SUBMISSION_ID after a lost status reply" >&2
+  NOTARY_SUBMIT_EXIT=0
+fi
 # A submit that never reached Apple (no submission named, a connect failure) is submitted again.
 if [ "$NOTARY_SUBMIT_EXIT" -ne 0 ] && [ -z "$CONTINUE_STATE" ]; then
   submit_wait=()
@@ -468,9 +542,26 @@ save_notary_output() {
   umask 077
   /bin/cp "$NOTARY_SUBMIT_OUTPUT" "$NOTARY_OUTPUT_FILE"
   if [ -n "$DMG_SUBMIT_ID" ] && [ "${CMUX_SKIP_NOTARY_LOG:-false}" != true ]; then
+    local cached_log="$NOTARY_DIR/dmg-ticket.json"
     {
       printf '\n--- notarytool log for submission %s ---\n' "$DMG_SUBMIT_ID"
-      "$XCRUN_TOOL" notarytool log "$DMG_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" || true
+      if "$XCRUN_TOOL" notarytool log "$DMG_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" >"$cached_log.tmp" 2>&1; then
+        cat "$cached_log.tmp"
+        # Keep valid Accepted JSON so the helper-slice check reuses it without a second Apple API call.
+        if python3 - "$cached_log.tmp" <<'PY' >/dev/null 2>&1
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+assert isinstance(data, dict) and data.get("status") == "Accepted"
+PY
+        then
+          /bin/mv -f "$cached_log.tmp" "$cached_log"
+        else
+          rm -f "$cached_log.tmp"
+        fi
+      else
+        cat "$cached_log.tmp" || true
+        rm -f "$cached_log.tmp"
+      fi
     } >> "$NOTARY_OUTPUT_FILE" 2>&1
   fi
   )
@@ -668,6 +759,11 @@ elif [ "$STAPLE_APP_IN_DMG" = true ]; then
   package_signed_dmg "$APP_PATH" "$FINAL_DMG" "$restaple_dir/work" create-keychain
   "$SIGNING_KEYCHAIN_TOOL" delete
   RESTAPLE_KEYCHAIN_OPEN=false
+  # The stapled app is now immutable and the signing keychain is gone. Let callers overlap
+  # keyless work (such as nearest Sparkle delta prebuilds) with the ~5 min Round 2 Apple wait.
+  if [ -n "${CMUX_POST_STAPLE_APP_HOOK:-}" ] && [ -z "$STAPLED_DMG_HANDOFF_FILE" ]; then
+    env -u ASC_API_KEY_ID -u ASC_API_ISSUER_ID -u ASC_API_KEY_P8_BASE64       -u APPLE_SIGNING_IDENTITY -u APPLE_CERTIFICATE_BASE64 -u APPLE_CERTIFICATE_PASSWORD       -u SPARKLE_PRIVATE_KEY -u NEXT_SPARKLE_PRIVATE_KEY -u NIGHTLY_SPARKLE_PRIVATE_KEY       -u SHARED_SPARKLE_PRIVATE_KEY -u GH_TOKEN -u GITHUB_TOKEN       CMUX_STAPLED_APP_PATH="$APP_PATH"       bash "$CMUX_POST_STAPLE_APP_HOOK" deltas-start-early || true
+  fi
   restaple_output="$NOTARY_DIR/stapled-app-dmg-submit-output"
   restaple_submitted_at="$(date +%s)"
   restaple_wait=(--wait --timeout "$STAPLED_DMG_WAIT_TIMEOUT")
@@ -763,6 +859,9 @@ fi
 staple_with_retry "$XCRUN_TOOL" "$FINAL_DMG"
 "$XCRUN_TOOL" stapler validate "$FINAL_DMG"
 
+if [ "$DEFER_DMG_VERIFY" = true ]; then
+  echo "Mounted DMG verification for $FINAL_DMG deferred to verify-dmg-artifact.sh"
+else
 # Validate the delivered app inside the final stapled DMG, not only the source
 # bundle that create-dmg consumed.
 if [ -n "${CMUX_NIGHTLY_MOUNT_DIR:-}" ]; then
@@ -777,39 +876,83 @@ if [ -z "$MOUNTED_APP" ]; then
   echo "No app found in mounted $CHANNEL DMG" >&2
   exit 1
 fi
-# Every user on the Mac must be able to read the shipped app (detector for
-# owner-only bundles, hq handbook
-# step-run-as-another-user-handed-a-dir-it-cannot-enter.md).
-unreadable="$(find "$MOUNTED_APP" ! -type l \( ! -perm -o=r -o \( -type d ! -perm -o=x \) \) -print -quit)"
-if [ -n "$unreadable" ]; then
-  printf 'Shipped app has entries other users cannot read, first: %s\n' "$unreadable" >&2
-  exit 1
-fi
+# Run the read-only mounted-app verification checks concurrently: on a universal
+# DMG (650 MB), spctl (~20 s), metadata/codesign (~12 s), and licenses (~11 s)
+# are independent read-only scans against the mounted volume.
+verify_mount_dir="$DMG_TMP_DIR/verify-mounted"
+mkdir -p "$verify_mount_dir"
+verify_pids=()
+verify_logs=()
+start_mount_check() {
+  local name="$1" log="$verify_mount_dir/$1.log"
+  shift
+  verify_logs+=("$log")
+  "$@" >"$log" 2>&1 &
+  verify_pids+=("$!")
+}
+
+check_mounted_readable() {
+  # Every user on the Mac must be able to read the shipped app (detector for
+  # owner-only bundles, hq handbook
+  # step-run-as-another-user-handed-a-dir-it-cannot-enter.md).
+  local unreadable
+  unreadable="$(find "$MOUNTED_APP" ! -type l \( ! -perm -o=r -o \( -type d ! -perm -o=x \) \) -print -quit)"
+  if [ -n "$unreadable" ]; then
+    printf 'Shipped app has entries other users cannot read, first: %s\n' "$unreadable" >&2
+    return 1
+  fi
+}
+
+check_mounted_gatekeeper() {
+  local assessment
+  if [ "$STAPLE_APP_IN_DMG" = false ]; then
+    # One-round mode packages the DMG before Apple's ticket exists, so the app
+    # inside it was copied unstapled and a DMG staple cannot change it: only the
+    # source app and the DMG carry the ticket. nightly-next run 48510828754
+    # (2026-12-10) failed here with exit 65 ("does not have a ticket stapled to
+    # it") when this asked the mounted app for a staple. Gatekeeper must still
+    # call the delivered app notarized, Apple's online answer for its hash, the
+    # same check as verify-dmg-artifact.sh --app-ticket-online.
+    assessment="$("$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP" 2>&1)" || { printf '%s\n' "$assessment" >&2; return 1; }
+    printf '%s\n' "$assessment"
+    if ! grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$assessment"); then
+      echo "Gatekeeper accepted $MOUNTED_APP, but not as notarized (an app without its own ticket must be)" >&2
+      return 1
+    fi
+  else
+    "$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP"
+  fi
+}
+
+start_mount_check readable check_mounted_readable
 if [ "$STAPLE_APP_IN_DMG" = true ] && [ "$STAPLED_APP_FALLBACK" != true ]; then
   # The shipped app has its own ticket, not only the DMG's.
-  "$XCRUN_TOOL" stapler validate "$MOUNTED_APP"
+  start_mount_check stapler "$XCRUN_TOOL" stapler validate "$MOUNTED_APP"
 fi
-if [ "$STAPLE_APP_IN_DMG" = false ]; then
-  # One-round mode packages the DMG before Apple's ticket exists, so the app
-  # inside it was copied unstapled and a DMG staple cannot change it: only the
-  # source app and the DMG carry the ticket. nightly-next run 48510828754
-  # (2026-12-10) failed here with exit 65 ("does not have a ticket stapled to
-  # it") when this asked the mounted app for a staple. Gatekeeper must still
-  # call the delivered app notarized, Apple's online answer for its hash, the
-  # same check as verify-dmg-artifact.sh --app-ticket-online.
-  assessment="$("$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP" 2>&1)" || { printf '%s\n' "$assessment" >&2; exit 1; }
-  printf '%s\n' "$assessment"
-  if ! grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$assessment"); then
-    echo "Gatekeeper accepted $MOUNTED_APP, but not as notarized (an app without its own ticket must be)" >&2
-    exit 1
+start_mount_check gatekeeper check_mounted_gatekeeper
+start_mount_check metadata "$VERIFY_METADATA_TOOL" "$MOUNTED_APP" "$CHANNEL"
+start_mount_check licenses "$VERIFY_LICENSES_TOOL" "$MOUNTED_APP"
+
+verify_failed=false
+for verify_idx in "${!verify_pids[@]}"; do
+  set +e
+  wait "${verify_pids[$verify_idx]}"
+  verify_rc=$?
+  set -e
+  if [ "$verify_rc" -ne 0 ]; then
+    cat "${verify_logs[$verify_idx]}" >&2 || true
+    verify_failed=true
+  else
+    cat "${verify_logs[$verify_idx]}" || true
   fi
-else
-  "$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP"
+done
+verify_pids=()
+if [ "$verify_failed" = true ]; then
+  exit 1
 fi
 launch_smokes "$MOUNTED_APP"
-"$VERIFY_METADATA_TOOL" "$MOUNTED_APP" "$CHANNEL"
-"$VERIFY_LICENSES_TOOL" "$MOUNTED_APP"
 detach_mounted_dmg
+fi
 
 if [ "$FINAL_DMG" != "$DMG_RELEASE" ]; then
   /bin/mv -f "$FINAL_DMG" "$DMG_RELEASE"

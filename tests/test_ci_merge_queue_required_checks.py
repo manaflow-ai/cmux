@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""No workflow triggers on merge_group: the repository has no merge queue (RFD 0217 row R27).
+"""Every required check of the branch this tree targets must also report for merge queue runs.
 
-No ruleset turns a merge queue on and the last merge_group run was 2026-09-30, so the trigger
-was deleted from every workflow. This guard keeps it gone: a merge_group trigger would bring back
-a second event shape every job has to handle. The required checks themselves are owned by
-scripts/ci/required_status_checks.py; this file checks that copy against the
-ruleset snapshots below (required-checks-drift.yml retakes them when GitHub changes).
+GitHub waits for each required check on the merge group commit. A check whose
+workflow does not trigger on merge_group never reports there, and the queue
+entry waits until it times out.
 
-scripts/ci/workloads/ci-guard.sh (a cmux-infra copy) runs this file by path.
+The list of required checks is not this file's to declare: it is a copy of a
+repository ruleset, and it is owned by scripts/ci/required_status_checks.py,
+which reconciles that copy against GitHub. This file reads the copy and the
+workflows, so it can only see disagreements inside the tree.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 from pathlib import Path
 
@@ -25,6 +27,11 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 if str(ROOT / "scripts/ci") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/ci"))
 import required_status_checks as _required_status_checks  # noqa: E402
+
+# Required checks are per branch: this tree's branch (required_status_checks.checkout_branch) and its list.
+# Each must report for merge queue runs.
+BRANCH = _required_status_checks.checkout_branch(ROOT)
+REQUIRED_NAMES = _required_status_checks.required_checks_for(ROOT)
 
 # Snapshots of each branch's live rules (gh api repos/manaflow-ai/cmux/rules/branches/BRANCH, the
 # required_status_checks rule's contexts and every other rule's type only). REQUIRED_CHECKS_BY_BRANCH must say what
@@ -55,26 +62,73 @@ def snapshot_problems() -> list[str]:
         problems.append("main's entry is not REQUIRED_CHECKS, the list required-checks-drift.yml reconciles")
     return problems
 
+def triggers(document: dict) -> set[str]:
+    """Return workflow event names from GitHub Actions YAML."""
+    # PyYAML reads the bare key `on` as boolean True.
+    on = document.get("on", document.get(True))
+    if isinstance(on, str):
+        return {on}
+    if isinstance(on, list):
+        return set(on)
+    if isinstance(on, dict):
+        return set(on)
+    return set()
 
-def triggers(doc: dict) -> object:
-    # PyYAML reads a bare `on:` key as True.
-    return doc.get("on", doc.get(True)) if isinstance(doc, dict) else None
+
+def merge_group_check_names() -> dict[str, list[str]]:
+    """Collect check names that can be emitted for merge-group runs."""
+    names: dict[str, list[str]] = {}
+    for path in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(document, dict) or "merge_group" not in triggers(document):
+            continue
+        for job_id, job in (document.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            # A job that excludes merge_group in its `if` never reports there.
+            condition = str(job.get("if", ""))
+            if "merge_group" in condition and "!=" in condition:
+                continue
+            name = str(job.get("name", job_id))
+            if "${{" in name:
+                # A name that differs only on a title or body edit (pattern pr-edit-fans-out-ci) is
+                # its merge-group name with the event's own context. An unknown expression stays as
+                # written, so it matches nothing.
+                from test_ci_pr_runs_cancel_superseded import ExpressionError, pr_context, resolve
+
+                context = pr_context(document, "pull_request", 101, 1)
+                context["github"]["event_name"] = "merge_group"
+                context["github"]["event"] = {"merge_group": {"head_sha": "a" * 40, "base_sha": "b" * 40}}
+                try:
+                    name = str(resolve(name, context))
+                except (ExpressionError, KeyError, IndexError, TypeError, ValueError):
+                    pass
+            names.setdefault(name, []).append(path.name)
+    return names
 
 
 def main() -> int:
+    """Validate required merge-queue check ownership and uniqueness."""
     problems = snapshot_problems()
     if problems:
         print("FAIL: the per-branch required checks disagree with the ruleset snapshots: " + "; ".join(problems))
         return 1
-    offenders = []
-    for path in sorted(list(WORKFLOWS.glob("*.yml")) + list(WORKFLOWS.glob("*.yaml"))):
-        on = triggers(yaml.safe_load(path.read_text(encoding="utf-8")))
-        if on == "merge_group" or (isinstance(on, (list, dict)) and "merge_group" in on):
-            offenders.append(path.name)
-    if offenders:
-        print("FAIL: these workflows trigger on merge_group, but the repository has no merge queue: " + ", ".join(offenders))
+    reported = merge_group_check_names()
+    missing = [name for name in REQUIRED_NAMES if name not in reported]
+    if missing:
+        print(
+            "FAIL: these required checks never report on merge_group, so a merge "
+            f"queue entry would wait forever: {', '.join(missing)}"
+        )
         return 1
-    print("PASS: no workflow triggers on merge_group")
+    duplicated = {
+        name: files for name, files in reported.items()
+        if name in REQUIRED_NAMES and len(files) > 1
+    }
+    if duplicated:
+        print(f"FAIL: more than one merge_group job reports the same required check: {duplicated}")
+        return 1
+    print(f"PASS: every required check on {BRANCH} ({len(REQUIRED_NAMES)}) reports on merge_group exactly once")
     return 0
 
 

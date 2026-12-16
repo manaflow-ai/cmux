@@ -2,7 +2,6 @@
 """python3 -m unittest discover -s scripts/ci/tests -p test_fleet_compile_result.py"""
 import sys
 import unittest
-from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -46,22 +45,6 @@ def run(answers, wait=1500, no_record=600, per_read=5, queued_max=0, phase=""):
 
 
 class ReadTest(unittest.TestCase):
-    def test_cli_passes_down_after_override_to_read(self):
-        original = f.read
-        captured = {}
-
-        def fake_read(*args, **kwargs):
-            captured.update(kwargs)
-            return "none", "test"
-
-        try:
-            f.read = fake_read
-            with mock.patch("sys.stdout"):
-                f.main(["--sha", SHA, "--repo", REPO, "--down-after", "17"])
-        finally:
-            f.read = original
-        self.assertEqual(captured["down_after"], 17)
-
     def test_pass_and_fail_are_verdicts(self):
         self.assertEqual(run([(200, rec("pass"))])[0], "pass")
         self.assertEqual(run([(200, rec("fail"))])[0], "fail")
@@ -328,6 +311,36 @@ class ReadTest(unittest.TestCase):
         word, _ = f.read(SHA, REPO, "12", 600, 300, fetch=lambda u, t: (200, rec("pass", configuration="debug")),
                          now=clock.now, sleep=clock.sleep, phase="test-compile", packages="A")
         self.assertEqual(word, "none")
+
+    def test_test_compile_read_outlasts_an_unreachable_service(self):
+        # cmux#80302 at c77f6946 (2026-12-13 00:07Z): the push run's test-target read got the tunnel's 530 for 60 s,
+        # said "none (results service down (HTTP 530))" and ended green with a warning. Nothing reached the
+        # controller, so nothing submitted the compile or posted cmux-next/test-compile, and land-judge held the PR
+        # on compile_missing. No caller compiles test targets itself on "none", so an unreachable service is retried
+        # for the whole --wait: the first read that gets through submits the compile.
+        clock, urls = Clock(), []
+
+        def fetch(url, timeout):
+            urls.append(url)
+            clock.t += 1
+            if clock.t < 600:
+                return 530, None, None
+            return 200, rec("running", configuration="test-compile", status_poster="controller"), None
+
+        word, why = f.read(SHA, REPO, "12", 1500, 600, fetch=fetch, now=clock.now, sleep=clock.sleep,
+                           phase="test-compile", packages="CmuxNext", handoff=True)
+        self.assertEqual(word, "handed_off", why)
+        self.assertGreaterEqual(clock.t, 600)
+        # Unreachable for all of --wait is still no verdict, never a pass, and it ends by the deadline.
+        clock = Clock()
+        word, why = f.read(SHA, REPO, "12", 1500, 600, fetch=lambda u, t: (530, None, None), now=clock.now,
+                           sleep=clock.sleep, phase="test-compile", packages="CmuxNext", handoff=True)
+        self.assertEqual(word, "none")
+        self.assertIn("530", why)
+        self.assertLessEqual(clock.t, 1500 + 60)
+        # The app compile's read still hands back at once: its callers compile themselves on "none".
+        self.assertEqual(run([(530, None, None, 1)])[0], "none")
+        self.assertLess(run([(530, None, None, 1)])[3], 100)
 
     def test_test_compile_without_packages_is_no_verdict(self):
         import contextlib

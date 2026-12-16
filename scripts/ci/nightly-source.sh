@@ -121,7 +121,7 @@ unpack() {
   git config extensions.partialClone origin
   git config remote.origin.promisor true
   git config remote.origin.partialclonefilter blob:none
-  git index-pack --stdin --promisor="nightly-source $sha" <"$src/source.pack" >/dev/null
+  git index-pack --threads=0 --stdin --promisor="nightly-source $sha" <"$src/source.pack" >/dev/null
   git cat-file -e "$sha^{commit}"
   # Shallow only when a parent is absent: a reused workspace that holds the history stays complete.
   local parent
@@ -145,7 +145,7 @@ unpack() {
     fi
   fi
   cp "$src/sparse-checkout" .git/info/sparse-checkout
-  git -c advice.detachedHead=false checkout -q --force --detach "$sha"
+  git -c advice.detachedHead=false -c checkout.workers=0 -c checkout.thresholdForParallelism=100 checkout -q --force --detach "$sha"
   git clean -ffdxq
   [[ "$(git rev-parse HEAD)" == "$sha" ]]
   trap - ERR INT TERM
@@ -302,7 +302,7 @@ mirror() {
   fi
   git config core.sparseCheckout true
   git config core.sparseCheckoutCone false
-  git -c advice.detachedHead=false checkout -q --force --detach "$sha"
+  git -c advice.detachedHead=false -c checkout.workers=0 -c checkout.thresholdForParallelism=100 checkout -q --force --detach "$sha"
   git clean -ffdxq
   [[ "$(git rev-parse HEAD)" == "$sha" ]]
   trap - ERR INT TERM

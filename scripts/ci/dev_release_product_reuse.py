@@ -45,6 +45,7 @@ from pathlib import Path
 # cmux-next.yml runs this with -I, which leaves its own directory off sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 SCHEMA = "cmux-next-dev-release-product/v1"
 # Bump to invalidate every recorded product (a change to how the product is built or packed that
@@ -53,6 +54,9 @@ RECIPE = "dev-release-product-v1"
 RECORD_PREFIX = "cmux-next-dev-release-product-"
 PRODUCT_PREFIX = "cmux-next-dev-daily-unsigned-"
 WORKFLOW_PATH = ".github/workflows/cmux-next.yml"
+# The push landing compile (dev-landing-compile) runs in its own workflow file, split out of cmux-next.yml to keep
+# that file under GitHub's size limit; its records and products are the same DEV lane's.
+LANDING_WORKFLOW_PATH = ".github/workflows/cmux-next-dev-landing.yml"
 BRANCH = "feat-cmux-next"
 TRUSTED_EVENTS = ("push", "workflow_dispatch")
 KEY = re.compile(r"^[0-9a-f]{64}$")
@@ -85,10 +89,16 @@ class Lane:
     producer_jobs: tuple[str, ...]
     # Take only records whose producer job ran on a fresh VM from a clean start (check_builder).
     fresh_builder: bool = False
+    # Other workflow files of the same lane (a job split out of workflow_path), trusted the same.
+    also_workflow_paths: tuple[str, ...] = ()
+
+    @property
+    def workflow_paths(self) -> tuple[str, ...]:
+        return (self.workflow_path, *self.also_workflow_paths)
 
 
 DEV = Lane("DEV", SCHEMA, RECIPE, RECORD_PREFIX, PRODUCT_PREFIX, ".app.zip", WORKFLOW_PATH, BRANCH,
-           TRUSTED_EVENTS, PRODUCER_JOBS)
+           TRUSTED_EVENTS, PRODUCER_JOBS, also_workflow_paths=(LANDING_WORKFLOW_PATH,))
 # cmux NEXT Nightly's unsigned app before stamping (keyed by job_input_fingerprint.py nightly-release-product): nightly.yml's
 # build-nightly-app on nightly-next push runs only. Nothing here is a DEV name.
 NIGHTLY_NEXT_RECIPE = "nightly-release-product-v1"
@@ -102,7 +112,7 @@ NIGHTLY_NEXT = Lane(
     workflow_path=".github/workflows/nightly.yml",
     branch="nightly-next",
     events=("push",),
-    producer_jobs=("build-nightly-app",),
+    producer_jobs=("build-nightly-app", "build-nightly-app / build-nightly-app"),
     fresh_builder=True,
 )
 
@@ -196,7 +206,7 @@ class Api:
         command = ["curl", "-fsSL", "--retry", "2", "--connect-timeout", "10",
                    "--max-time", str(int(self.left())), "-H", "@-", "-o", str(dest), url]
         try:
-            result = subprocess.run(command, input=f"Authorization: Bearer {self.token}\n", text=True,
+            result = run_bounded(command, input=f"Authorization: Bearer {self.token}\n", text=True,
                                     capture_output=True, timeout=self.left() + 5)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise Miss(f"download failed: {error}") from error
@@ -212,8 +222,8 @@ def lane_guard(env: dict[str, str], lane: Lane = DEV) -> None:
     """Only the lane's own workflow on its own branch may take a reused product. The DEV lane is
     cmux-next.yml on feat-cmux-next: never nightly or stable."""
     repo = env.get("GITHUB_REPOSITORY", "")
-    expected = f"{repo}/{lane.workflow_path}@refs/heads/{lane.branch}"
-    if not repo or env.get("GITHUB_WORKFLOW_REF", "") != expected:
+    expected = {f"{repo}/{path}@refs/heads/{lane.branch}" for path in lane.workflow_paths}
+    if not repo or env.get("GITHUB_WORKFLOW_REF", "") not in expected:
         raise Miss(f"not the {lane.name} lane ({env.get('GITHUB_WORKFLOW_REF') or 'no GITHUB_WORKFLOW_REF'}); "
                    f"only {lane.workflow_path} on {lane.branch} reuses a product")
 
@@ -236,7 +246,7 @@ def trusted_records(artifacts: list[dict], key: str, repository_id: str, lane: L
 def check_run(run: dict, repo: str, lane: Lane = DEV) -> None:
     if run.get("event") not in lane.events:
         raise Miss(f"run {run.get('id')} is a {run.get('event')} run, not {' or '.join(lane.events)}")
-    if run.get("path") != lane.workflow_path or run.get("head_branch") != lane.branch:
+    if run.get("path") not in lane.workflow_paths or run.get("head_branch") != lane.branch:
         raise Miss(f"run {run.get('id')} is {run.get('path')} on {run.get('head_branch')}, "
                    f"not {lane.workflow_path} on {lane.branch}")
     if (run.get("repository") or {}).get("full_name") != repo or (run.get("head_repository") or {}).get("full_name") != repo:

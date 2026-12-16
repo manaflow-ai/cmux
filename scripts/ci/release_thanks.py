@@ -22,6 +22,9 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = ROOT / ".github/release-thanks.json"
@@ -66,7 +69,7 @@ def fetch_authors(repo, numbers):
             for n in numbers[start:start + BATCH])
         query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {fields} }} }}'
         try:
-            result = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}"],
+            result = run_bounded(["gh", "api", "graphql", "-f", f"query={query}"],
                                     capture_output=True, text=True, timeout=GH_TIMEOUT_S)
         except subprocess.TimeoutExpired as error:
             raise RuntimeError(f"gh api graphql timed out after {GH_TIMEOUT_S} s") from error

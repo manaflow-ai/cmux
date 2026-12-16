@@ -11,6 +11,27 @@
     {"class": "infra", "step": "Notarize"},
     {"class": "product", "step": "Launch smoke|Finish the signed-app checks|Every Discover listing"},
     {"class": "product", "step": "Build nightly app \\(Release\\)|Build the web bundles|Generate third-party notices|Bundle the|Build Ghostty|live code overlay|covered by the notices"},
+    {"class": "gate-infra", "step": "^Claim the whole Mac for signing$", "text": "Set output 'refused'"},
+    {"class": "infra", "step": "^Run cmux-infra's CI scripts at ci-stable", "text": "curl 28 Operation too slow"},
+    {"class": "product", "step": "^Webview checks on the build commit$", "text": "typecheck fails on this commit"},
     {"class": "other", "step": "."}
+  ],
+  "kinds_why": "The failure class a person reads first: one word per root cause, from 7 days of failed nightly.yml runs (2026-12-08..15, cmuxterm-hq docs/handbook/nightly-spof.md 'Failure classes'). report-nightly-failure.cjs writes it to the run summary and as an error annotation; `class` above stays the coarse owner area. First matching kind wins; job, step and text are case-insensitive regexes as in rules.",
+  "kinds": [
+    {"kind": "runner-lost", "text": "lost communication with the server|received a shutdown signal|work_machine_lost|worker lost"},
+    {"kind": "disk-full", "text": "No space left on device|ENOSPC|refused: disk full"},
+    {"kind": "npm-proxy", "text": "ECONNREFUSED 127\\.0\\.0\\.1|npm error +code: 'ECONNREFUSED'"},
+    {"kind": "create-dmg", "text": "Building the DMG failed|hdiutil (create|attach|detach)|create-dmg"},
+    {"kind": "notarization", "step": "Notariz"},
+    {"kind": "notarization", "text": "notarytool|notarization"},
+    {"kind": "signing-keychain", "step": "Codesign|Sparkle key|Claim the whole Mac for signing"},
+    {"kind": "signing-keychain", "text": "errSec|keychain|SIGNING_PACK|would run beside the secrets"},
+    {"kind": "github-infra", "text": "codeload\\.github\\.com|FinalizeArtifact|Unable to download artifact|HTTP Error 403|API rate limit|rate limit exceeded|gh api timed out|Connect Timeout"},
+    {"kind": "tooling-skew", "text": "No such file or directory|invalid choice:|could not be staged|requested URL returned error: 404"},
+    {"kind": "superseded", "text": "still building .* after [0-9]+ min"},
+    {"kind": "tip-compile-red", "step": "Build nightly app|Bundle the|Build the web bundles|Build Ghostty|Generate the third-party notices"},
+    {"kind": "tip-compile-red", "text": "could not compile|xcodebuild failed|static assertion failed|error\\[E[0-9]+\\]|error TS[0-9]+"},
+    {"kind": "macos-matrix-red", "job": "macos-matrix"},
+    {"kind": "timeout", "text": "has timed out after|did not finish within|timed out"}
   ]
 }

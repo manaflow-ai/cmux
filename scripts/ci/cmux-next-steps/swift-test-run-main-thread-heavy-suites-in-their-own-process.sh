@@ -11,6 +11,11 @@
 set -uo pipefail
 # shellcheck source=../job_deadline.sh
 source ../../../scripts/ci/job_deadline.sh
+swift_test_debug_info_args=()
+if [[ "${CMUX_SWIFT_TEST_USE_DEBUG_INFO_ARGS:-}" == 1 && -f ../../../scripts/ci/swift-test-debug-info.sh ]]; then
+  # shellcheck source=../swift-test-debug-info.sh
+  source ../../../scripts/ci/swift-test-debug-info.sh
+fi
 status=0
 skipped=()
 runs="$(python3 ../../../scripts/cmux-next/main-thread-heavy-suites.py Tests --targets "$SWIFT_TARGETS" --runs)" || exit 1
@@ -23,7 +28,7 @@ while read -r suite hang stuck; do
   fi
   echo "::group::$suite (run limit ${hang} s, stuck limit ${stuck} s)"
   if ! CMUX_NEXT_TEST_HANG_SECONDS="$hang" CMUX_NEXT_TEST_STUCK_SECONDS="$stuck" \
-      ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter "${suite//./\\.}\\b" < /dev/null; then
+      ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --skip-build --no-parallel --filter "${suite//./\\.}\\b" < /dev/null; then
     status=1
     echo "::error title=main-thread-heavy suite red::$suite"
   fi

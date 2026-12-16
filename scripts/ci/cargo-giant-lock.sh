@@ -21,9 +21,28 @@ if [[ -n "$crate" && -n "${CARGO_GROUPS_GIANT_LOCK:-}" && " ${CARGO_GROUPS_GIANT
   # `exec {var}>>`, because macOS's /bin/bash 3.2 has no {var} redirection.
   lock_fd=10
   while { true >&"$lock_fd"; } 2>/dev/null || { true <&"$lock_fd"; } 2>/dev/null; do lock_fd=$((lock_fd + 1)); done
-  eval "exec $lock_fd>>\"\$CARGO_GROUPS_GIANT_LOCK\""
+  # CARGO_GROUPS_GIANT_SLOTS (default 1): how many giants may compile at once, each holding one of the lock files
+  # LOCK, LOCK.1, ... LOCK.(N-1). The caller sizes it from memory: the cmux_next_ member tests on a 92 GiB host ran
+  # acpmux, cmux-tui-core and cmux-tui (peaks 12.3, 5.3, 5.5 GiB) strictly one after another, waited 254 + 196 + 381 s
+  # on this lock and ran past their 2700 s bound still compiling (step 551aec026056, cmux#80165, 2026-12-11).
+  slots="${CARGO_GROUPS_GIANT_SLOTS:-1}"
+  [[ "$slots" =~ ^[1-9][0-9]*$ ]] || slots=1
   start=$(date +%s)
-  flock "$lock_fd"
+  if ((slots == 1)); then
+    eval "exec $lock_fd>>\"\$CARGO_GROUPS_GIANT_LOCK\""
+    flock "$lock_fd"
+  else
+    got=""
+    while [[ -z "$got" ]]; do
+      for ((slot = 0; slot < slots; slot++)); do
+        file="$CARGO_GROUPS_GIANT_LOCK"; ((slot == 0)) || file="$CARGO_GROUPS_GIANT_LOCK.$slot"
+        eval "exec $lock_fd>>\"\$file\""
+        if flock -n "$lock_fd"; then got=1; break; fi
+        eval "exec $lock_fd>&-"
+      done
+      [[ -n "$got" ]] || sleep 1
+    done
+  fi
   waited=$(($(date +%s) - start))
   ((waited < 1)) || echo "cargo groups: $crate waited ${waited} s for the other giant (GIANTS_ONE_AT_A_TIME)" >&2
   # Peak RSS: each giant's rustc runs as a child and the wrapper prints its peak resident memory and wall time, so

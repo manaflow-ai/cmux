@@ -5,7 +5,7 @@ keeps the verdict and the history.
 
 Leo, 2026-11-12: "we need to start freaking enforcing, like, the speed, you know?" The budget is merge to feed: from
 the landing of a nightly's head commit on feat-cmux-next (its committer time on the first-parent line) to the end of
-its appcast upload, p95 under BUDGET_MIN (30 min). The 8 builds published on 2026-11-12 took p50 104 min, p95 151;
+its appcast upload, p95 under BUDGET_MIN (15 min; Leo, 2026-12-13: "It is 15"). The 8 builds published on 2026-11-12 took p50 104 min, p95 151;
 the job-started hook (step "Set up runner") alone held jobs on the signer Mac up to 23.5 min each, so a record keeps every
 job's queue time (started - created) and hook time with its runner host, not only the stage walls.
 
@@ -26,13 +26,19 @@ publish-nightly, and the build number is <push run><attempt as 2 digits>. The st
   i_publish      publish-nightly started -> feed time
   job:<name>     every job that ran, start to end, by its name in the run; a sign-run job whose name the push run
                  also has is job:<name> (sign run), and a name repeated in one run is numbered #2, #3 by start
+  queue:<name>   measured created-to-start wait for those jobs which started by feed upload; overlapping waits
+                 are independent diagnostics, never added to the elapsed stage sum
 
-A one-job nightly is one run: the push run itself uploads the feed and no sign run names it. It is found as a push
+A single-run nightly uploads the feed in its push run and no sign run names it. It is found as a push
 run that succeeded with no sign run, and its record carries promote, a_push_wait, then:
 
   b_pre_build    first job created -> the job with FEED_STEP started
   j_one_job      that job started -> feed time; c1_compile and g1_notarize are its steps, when it has them
-  step:<name>    every step of that job that took STEP_FLOOR_MIN or more
+  step:<name>    every step of the signing or publishing job that took STEP_FLOOR_MIN or more
+
+When that run has a separate nightly-next-build job, b_pre_build ends at its start, c_build is its wall,
+and f_pre_sign is the interval from its completion to signing. If nightly-next-one-publish publishes separately,
+g_sign is the signer wall, h_verify is the sign-to-publish interval, and i_publish is the publisher's time to feed.
 
 The named stages follow today's job graph; the job:<name> walls follow whatever jobs a run has, so when the
 pipeline changes shape (build, sign, notarize and publish in one job on one Mac is next) its new jobs are recorded
@@ -54,7 +60,7 @@ written, succeeded; a skipped read-back is "no fresh write" (a refused, supersed
 tail-only dispatch), and a run with no receipt is one unpublished line with its conclusion and the minutes it was
 open, the waste account. A failed sign run with no receipt costs that one read. The list shows a run's newest
 attempt only, so up to EARLIER_ATTEMPTS earlier attempts no pass saw are read too, and one that published adds its
-feed; a run with more earlier attempts than that stays unclassified. A run that started before the oldest record is not read; "started" is its newest attempt's (run_started_at),
+feed; a run with more earlier attempts than that stays unclassified until later bounded reads finish. A run that started before the oldest record is not read; "started" is its newest attempt's (run_started_at),
 since a rerun keeps the run's created_at. The runs it has classified are kept as one span (classified_span), which
 is what proves the PR window covered. Each new or unidentified feed entry (NOTES_PER_PASS a pass) is checked against
 the publisher's signed release notes (signed_head: two HTTPS reads, no GitHub quota), which name the published head.
@@ -100,8 +106,11 @@ import subprocess
 import sys
 import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode
 from typing import Any, Callable, Dict, List, Optional, Tuple
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 SCHEMA = 2
 REPO = "manaflow-ai/cmux"
@@ -109,7 +118,7 @@ HQ_REPO = "manaflow-ai/cmuxterm-hq"
 WORKFLOW = "nightly.yml"
 BRANCH = "nightly-next"
 BASE_REF = "origin/feat-cmux-next"
-BUDGET_MIN = 30.0
+BUDGET_MIN = 15.0
 SLOW_RATIO = 1.5
 SLOW_FLOOR_MIN = 1.0
 TRAILING = 20
@@ -210,6 +219,7 @@ NOTES_TIMEOUT_S = 20
 # Notes read per pass (two plain HTTPS reads each, no GitHub quota): newest unidentified entries first, so a seeded
 # list is identified over a few passes.
 NOTES_PER_PASS = 16
+NOTES_WORKERS = 4
 
 
 class SourceError(Exception):
@@ -245,13 +255,18 @@ def quantile(values: List[float], p: float) -> Optional[float]:
 
 
 def host_of(runner_name: Optional[str]) -> str:
-    """The machine of a runner: HOST-glaeda-nightly-only-4 -> HOST; a hosted runner is github-hosted."""
+    """The machine of a runner: HOST-[glaeda-]nightly-only-4 -> HOST; a hosted runner is github-hosted."""
     name = runner_name or ""
     if not name:
         return "?"
     if name.startswith("GitHub Actions"):
         return "github-hosted"
-    return re.sub(r"-glaeda.*$", "", name)
+    if "-glaeda" in name:
+        return re.sub(r"-glaeda.*$", "", name)
+    cleaned = re.sub(r"-(?:nightly-only(?:-xl)?-[0-9]+|nightly-next)$", "", name)
+    if cleaned != name:
+        return cleaned
+    return re.sub(r"-[0-9]+$", "", name)
 
 
 # GitHub and git
@@ -386,15 +401,21 @@ def _contains_commit(git_dir: str, commit: str, head: str,
     return None
 
 
-def _ancestors_since(git_dir: str, head: str, since: float, run: Callable = subprocess.run) -> Optional[set]:
+def _ancestors_since(git_dir: str, head: str, since: float, run: Callable = subprocess.run,
+                     candidates: Optional[set] = None) -> Optional[set]:
     """One ancestry list per feed, without a date filter: provider merge time can differ from commit time.
-    Missing git history returns None, never proof that a feed excludes a merge."""
+    Missing git history returns None, never proof that a feed excludes a merge.
+    When candidates are supplied, retain only those merge SHAs. The entire ancestry is still read."""
     try:
         done = run(["git", "-C", git_dir, "rev-list", head],
                    capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return None
-    return set(done.stdout.split()) if done.returncode == 0 else None
+    if done.returncode != 0:
+        return None
+    if candidates is None:
+        return set(done.stdout.split())
+    return {sha for sha in done.stdout.split() if sha in candidates}
 
 
 def feed_entry(r: Dict[str, Any]) -> Dict[str, Any]:
@@ -446,9 +467,9 @@ def signed_head(build: str, fetch: Optional[Callable[[str], bytes]] = None,
                                               bytes.fromhex("302a300506032b6570032100") + base64.b64decode(key))):
                 with open(path, "wb") as f:
                     f.write(data)
-            subprocess.run(["openssl", "pkey", "-pubin", "-inform", "DER", "-in", paths[2], "-out", paths[3]],
+            run_bounded(["openssl", "pkey", "-pubin", "-inform", "DER", "-in", paths[2], "-out", paths[3]],
                            check=True, capture_output=True, timeout=NOTES_TIMEOUT_S)
-            if subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", paths[3], "-rawin", "-in",
+            if run_bounded(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", paths[3], "-rawin", "-in",
                                paths[0], "-sigfile", paths[1]], capture_output=True,
                               timeout=NOTES_TIMEOUT_S).returncode != 0:
                 return None
@@ -460,13 +481,22 @@ def signed_head(build: str, fetch: Optional[Callable[[str], bytes]] = None,
 
 
 def identify(feeds: List[Dict[str, Any]], notes: Callable[[str], Optional[str]],
-             limit: int = NOTES_PER_PASS) -> List[Dict[str, Any]]:
-    """The feed list with up to ``limit`` unidentified entries, newest first, checked against their signed notes:
-    one whose notes verify takes the notes' head as its sha and is identity-confirmed."""
+             limit: int = NOTES_PER_PASS, *, workers: int = 1) -> List[Dict[str, Any]]:
+    """Check up to ``limit`` unidentified entries, newest first, against signed notes.
+    The production verifier is independent per build; bounded workers overlap its network waits.
+    Apply the results in selection order and keep unverified entries unchanged."""
     out = list(feeds)
     todo = [i for i, e in enumerate(out) if not e.get("confirmed_identity")][::-1][:limit]
-    for i in todo:
-        head = notes(out[i]["build"])
+
+    def verify(i: int) -> Tuple[int, Optional[str]]:
+        return i, notes(out[i]["build"])
+
+    if workers > 1 and len(todo) > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(todo))) as pool:
+            heads = list(pool.map(verify, todo))
+    else:
+        heads = [verify(i) for i in todo]
+    for i, head in heads:
         if head:
             out[i] = {**out[i], "sha": head, "sha_source": "signed_notes", "confirmed_identity": True}
     return out
@@ -500,18 +530,6 @@ def pr_attribution(records: List[Dict[str, Any]], git_dir: str, base_ref: str = 
         if entry.get("confirmed") and entry.get("confirmed_identity") and entry["sha"] not in verified_sources:
             verified_sources.add(entry["sha"])
             eligible_feeds.append((feed_ts, entry))
-    held: Dict[str, Optional[set]] = {}
-
-    def contains(commit: str, head: str) -> Optional[bool]:
-        if head not in held:
-            held[head] = _ancestors_since(git_dir, head, since, run)
-        if held[head] is None:
-            answer = _contains_commit(git_dir, commit, head, run)
-            return None if answer is False and not history_complete else answer
-        if commit in held[head]:
-            return True
-        return False if history_complete else None
-
     rows: List[Dict[str, Any]] = []
     provider = provider_merges or {"rows": [], "complete": False, "reason": "no provider merge records"}
     identities = {(r["pr"], r["sha"]): r for r in provider.get("rows", [])
@@ -519,6 +537,21 @@ def pr_attribution(records: List[Dict[str, Any]], git_dir: str, base_ref: str = 
                   and ts(r.get("merged_at")) is not None and since <= ts(r["merged_at"]) <= end}
     canonical = {number: sha for number, sha in identities}
     by_sha = {sha: r for (_, sha), r in identities.items()}
+    # Only provider-verified merge candidates reach contains(). Retaining every
+    # historical commit for every feed wastes memory proportional to repo age.
+    candidate_shas = set(by_sha)
+    held: Dict[str, Optional[set]] = {}
+
+    def contains(commit: str, head: str) -> Optional[bool]:
+        if head not in held:
+            held[head] = _ancestors_since(git_dir, head, since, run, candidates=candidate_shas)
+        if held[head] is None:
+            answer = _contains_commit(git_dir, commit, head, run)
+            return None if answer is False and not history_complete else answer
+        if commit in held[head]:
+            return True
+        return False if history_complete else None
+
     seen = {m["sha"] for m in merges}
     # Include provider merges even if the subject has no PR number or its commit date is outside the window.
     for sha, identity in by_sha.items():
@@ -656,10 +689,13 @@ def pr_summary(data: Optional[Dict[str, Any]], shown: int = PR_SUMMARY_ROWS) -> 
 # One record
 
 def find_job(jobs: List[Dict[str, Any]], name: str) -> Optional[Dict[str, Any]]:
-    """The first job that ran under `name`, or a matrix leg of it ("build-sign-notarize-nightly (arm64)")."""
+    """The first job that ran under `name`, or a matrix leg of it ("build-sign-notarize-nightly (arm64)"), or the
+    job of that id in a reusable workflow its caller job of the same id calls ("build-nightly-app / build-nightly-app")."""
+    called = f"{name} / {name}"
     for j in jobs:
         n = j.get("name") or ""
-        if (n == name or n.startswith(name + " (")) and j.get("conclusion") != "skipped":
+        if (n in (name, called) or n.startswith(name + " (") or n.startswith(called + " (")) \
+                and j.get("conclusion") != "skipped":
             return j
     return None
 
@@ -759,15 +795,59 @@ def build_record(sign: Dict[str, Any], push: Dict[str, Any], sign_jobs: List[Dic
         "i_publish": minutes(pub_start, feed),
     }
     if one_job:
-        # One job builds, signs and publishes: the wait for it, its wall up to the feed, and its steps. The compile
-        # and notarize steps keep their names so their medians carry over from the two-run pipeline.
+        # One workflow run may contain a separate build job, a signing job and a
+        # separate publisher. Charge each elapsed interval to its actual phase.
+        split_publish = (pub or {}).get("name") == "nightly-next-one-publish"
+        next_signer = find_job(push_jobs, "nightly-next-one") if split_publish else pub
+        next_build = (find_job(push_jobs, "nightly-next-build")
+                      if split_publish or (pub or {}).get("name") == "nightly-next-one" else None)
+        signer_start = ts((next_signer or {}).get("started_at"))
+        signer_end = ts((next_signer or {}).get("completed_at"))
+
+        def elapsed(a: Optional[float], b: Optional[float]) -> Optional[float]:
+            return minutes(a, b) if a is not None and b is not None and a <= b else None
+
+        def ran_step(job: Optional[Dict[str, Any]], name: str) -> Optional[float]:
+            step = find_step(job, name)
+            return span(step) if step and step.get("conclusion") != "skipped" else None
+
+        # A failed off-signer attempt can be followed by a real signer compile.
+        # Attribute the compile sample and build host to that last actual step.
+        compile_on_signer = ran_step(next_signer, BUILD_STEP)
+        compile_on_build = ran_step(next_build, BUILD_STEP)
+        build = next_signer if compile_on_signer is not None else next_build or next_signer
         stages = {"promote": stages["promote"], "a_push_wait": stages["a_push_wait"],
-                  "b_pre_build": minutes(p_first, pub_start), "j_one_job": minutes(pub_start, feed),
-                  "c1_compile": span(find_step(pub, BUILD_STEP)), "g1_notarize": span(find_step(pub, NOTARIZE_STEP))}
-        for step in (pub or {}).get("steps") or []:
-            wall = span(step) if step.get("conclusion") != "skipped" else None
-            if wall is not None and wall >= STEP_FLOOR_MIN and step.get("name") not in (BUILD_STEP, NOTARIZE_STEP):
-                stages.setdefault(f"step:{(step.get('name') or '?')[:60]}", wall)
+                  "b_pre_build": elapsed(p_first, signer_start),
+                  "c1_compile": compile_on_signer if compile_on_signer is not None else compile_on_build,
+                  "g1_notarize": ran_step(next_signer, NOTARIZE_STEP)}
+        if next_build:
+            b_start = ts(next_build.get("started_at"))
+            b_end = ts(next_build.get("completed_at"))
+            stages.update({"b_pre_build": elapsed(p_first, b_start),
+                           "c_build": elapsed(b_start, b_end),
+                           "f_pre_sign": elapsed(b_end, signer_start)})
+        if split_publish:
+            stages.update({"g_sign": elapsed(signer_start, signer_end),
+                           "h_verify": elapsed(signer_end, pub_start),
+                           "i_publish": elapsed(pub_start, feed)})
+        else:
+            stages["j_one_job"] = elapsed(pub_start, feed)
+        # Retain the old sign-and-publish step keys after the split. Distinguish
+        # publisher steps with the same name so neither host's work disappears.
+        signer = next_signer if split_publish or next_build else None
+        step_jobs = [(next_signer, "")] if not split_publish else [(next_signer, ""), (pub, "publish / ")]
+        # Builder details need stable keys independent of signer/publisher step names.
+        if next_build:
+            step_jobs.append((next_build, "build / "))
+        for job, prefix in step_jobs:
+            for step in (job or {}).get("steps") or []:
+                wall = span(step) if step.get("conclusion") != "skipped" else None
+                if wall is not None and wall >= STEP_FLOOR_MIN and step.get("name") not in (BUILD_STEP, NOTARIZE_STEP):
+                    name = (step.get("name") or "?")[:60]
+                    key = f"step:{name}"
+                    if prefix and (prefix == "build / " or key in stages):
+                        key = f"step:{(prefix + name)[:60]}"
+                    stages.setdefault(key, wall)
     # Both runs have jobs of one name (build-nightly-app), and a matrix repeats one in a run: the push run's first keeps
     # the plain key (the history's), a sign run's copy says so, and later ones are numbered in start order.
     push_names = {(j.get("name") or "?")[:60] for j in push_jobs}
@@ -779,7 +859,14 @@ def build_record(sign: Dict[str, Any], push: Dict[str, Any], sign_jobs: List[Dic
                 continue
             name = (j.get("name") or "?")[:60]
             n = count[name] = count.get(name, 0) + 1
-            stages[f"job:{name}{suffix if name in push_names else ''}{f' #{n}' if n > 1 else ''}"] = wall
+            key = f"{name}{suffix if name in push_names else ''}{f' #{n}' if n > 1 else ''}"
+            stages[f"job:{key}"] = wall
+            # Track queue regressions by job identity, not just host totals. A
+            # job starting after publication cannot delay this publication;
+            # missing or reversed timestamps are unknown, not zero.
+            created, began = ts(j.get("created_at")), ts(j.get("started_at"))
+            if created is not None and began is not None and created <= began <= feed:
+                stages[f"queue:{key}"] = minutes(created, began)
     lines = job_lines(push_jobs) + job_lines(sign_jobs)
     return {
         "build": f"{push_run}{push_attempt:02d}", "sha": push.get("head_sha"),
@@ -790,7 +877,7 @@ def build_record(sign: Dict[str, Any], push: Dict[str, Any], sign_jobs: List[Dic
         "merge_to_feed": minutes(landed, feed), "push_to_feed": minutes(p_created, feed),
         "stages": {k: v for k, v in stages.items() if v is not None},
         "runners": {k: host_of((j or {}).get("runner_name")) for k, j in
-                    (("build", pub if one_job else build), ("sign", signer), ("publish", pub)) if j},
+                    (("build", build), ("sign", signer), ("publish", pub)) if j},
         "hosts": host_sums(lines), "jobs": lines,
     }, None
 
@@ -888,9 +975,10 @@ def parse_history(body: str) -> Dict[str, Any]:
     span = doc.get("classified") if isinstance(doc, dict) else None
     if sound_span(span):
         out["classified"] = {"from": span["from"], "to": span["to"]}
-        complete = span.get("complete")
-        if isinstance(complete, list):
-            out["classified"]["complete"] = [c for c in complete if sound_attempt(c)]
+        for key in ("complete", "examined"):
+            entries = span.get(key)
+            if isinstance(entries, list):
+                out["classified"][key] = [c for c in entries if sound_attempt(c)]
     attribution = doc.get("pr_attribution") if isinstance(doc, dict) else None
     if isinstance(attribution, dict):
         out["pr_attribution"] = pr_summary(attribution, 0)
@@ -946,10 +1034,14 @@ def sound_attempt(c: Any) -> bool:
     return (isinstance(c, list) and len(c) == 2 and all(type(x) is int and x > 0 for x in c))
 
 
-def attempts_complete(prev: Optional[Dict[str, Any]]) -> set:
-    """(run id, attempt) of every run whose earlier attempts were all examined (the span's ``complete``)."""
-    v = prev.get("complete") if isinstance(prev, dict) else None
+def attempt_pairs(prev: Optional[Dict[str, Any]], key: str) -> set:
+    v = prev.get(key) if isinstance(prev, dict) else None
     return {(c[0], c[1]) for c in v if sound_attempt(c)} if isinstance(v, list) else set()
+
+
+def attempts_complete(prev: Optional[Dict[str, Any]]) -> set:
+    """(run id, attempt) of every run whose earlier attempts were all examined."""
+    return attempt_pairs(prev, "complete")
 
 
 def superseded_line(u: Dict[str, Any], records: List[Dict[str, Any]]) -> bool:
@@ -959,7 +1051,8 @@ def superseded_line(u: Dict[str, Any], records: List[Dict[str, Any]]) -> bool:
 
 
 def classified_span(prev: Optional[Dict[str, Any]], runs: List[Dict[str, Any]], signed: set, state: Dict[str, Any],
-                    oldest: str, now: str, complete: Optional[set] = None) -> Dict[str, Any]:
+                    oldest: str, now: str, complete: Optional[set] = None,
+                    examined: Optional[set] = None) -> Dict[str, Any]:
     """The span {from, to} in which every nightly run (nightly_run: any run but one a sign run names) is classified,
     recorded or unpublished with its reason. The run list covers back to its oldest run (everything, when it is not a
     full page); it extends the stored span when it reaches back to that span's end, and otherwise starts a new one (at
@@ -985,6 +1078,13 @@ def classified_span(prev: Optional[Dict[str, Any]], runs: List[Dict[str, Any]], 
     kept = sorted([k[0], k[1]] for k in done & listed_keys if k[1] > 1)
     if kept:
         out["complete"] = kept
+    # Retain only evidence for earlier attempts of runs still in the listed window.
+    # Successful reads survive a quiet poll, a transient error and the per-pass read cap.
+    latest = dict(listed_keys)
+    earlier = attempt_pairs(prev, "examined") | (examined or set())
+    kept_earlier = sorted([rid, k] for rid, k in earlier if k < latest.get(rid, 0))
+    if kept_earlier:
+        out["examined"] = kept_earlier
     return out
 
 
@@ -995,7 +1095,8 @@ def sound_span(v: Any) -> bool:
 
 def record(repo: str, hq_repo: str, newest: int, git_dir: str, base_ref: str, token: Optional[str],
            hq_token: Optional[str], run: Callable = subprocess.run,
-           notes: Optional[Callable[[str], Optional[str]]] = None) -> Dict[str, Any]:
+           notes: Optional[Callable[[str], Optional[str]]] = None, *,
+           note_workers: int = 1) -> Dict[str, Any]:
     """``notes`` names a build's published head from its signed release notes (signed_head; the CLI passes it):
     feed entries it confirms prove their identity. Without it no entry is identity-confirmed."""
     history_why = None
@@ -1007,6 +1108,9 @@ def record(repo: str, hq_repo: str, newest: int, git_dir: str, base_ref: str, to
     # GitHub keeps a run's id when it is re-run, so a run is known only at the attempt it was seen at (a line or record
     # from before attempts were kept saw attempt 1): a rerun of a published run may publish again.
     seen = attempts_known(hist)
+    prev_span = hist.get("classified")
+    prior_complete = attempts_complete(prev_span)
+    examined = attempt_pairs(prev_span, "examined")
 
     def known(r: Dict[str, Any]) -> bool:
         return (r.get("id"), r.get("run_attempt") or 1) in seen
@@ -1028,9 +1132,16 @@ def record(repo: str, hq_repo: str, newest: int, git_dir: str, base_ref: str, to
     # (write_receipt). Only a run a sign run names is left out: its sign run publishes it, and a two-run push run
     # that succeeded has dispatched its sign run before it ends; one listed before that is forgotten once it is.
     signed = {int(SIGN_RE.match(r["display_title"]).group(1)) for r in runs if SIGN_RE.match(r.get("display_title") or "")}
-    signs = [r for r in runs if nightly_run(r, signed) and r.get("status") == "completed"
-             and not known(r) and started(r) >= oldest]
-    signs.sort(key=started, reverse=True)
+    candidates = [r for r in runs if nightly_run(r, signed) and r.get("status") == "completed"
+                  and started(r) >= oldest]
+    signs = sorted((r for r in candidates if not known(r)), key=started, reverse=True)[:newest]
+    # Reserve one bounded backfill per pass for already-recorded reruns whose
+    # earlier receipts were not all read. Do not delay new publication receipts.
+    # Legacy history without a span gets one through the ordinary recording path.
+    if newest > 0 and sound_span(prev_span):
+        pending = sorted((r for r in candidates if known(r) and (r.get("run_attempt") or 1) > 1
+                          and (r.get("id"), r.get("run_attempt") or 1) not in prior_complete), key=started)
+        signs += pending[:1]
     landed = landing_times(git_dir, base_ref, run) if signs else {}
     new_recs, new_unp, whys, extra_feeds, complete = [], [], [], [], set()
 
@@ -1038,34 +1149,46 @@ def record(repo: str, hq_repo: str, newest: int, git_dir: str, base_ref: str, to
         return gh_api(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100",
                       token, run).get("jobs") or []
 
-    for sign in signs[:newest]:
+    for sign in signs:
         ok = sign.get("conclusion") == "success"
         m = SIGN_RE.match(sign.get("display_title") or "")
-        push_id, push_attempt = m.groups() if m else (sign["id"], sign.get("run_attempt") or 1)
+        attempt = sign.get("run_attempt") or 1
+        push_id, push_attempt = m.groups() if m else (sign["id"], attempt)
         try:
-            sign_jobs = jobs_of(sign["id"], sign.get("run_attempt") or 1) if m else []
-            if m and not ok and not write_receipt(sign_jobs):  # a failed sign run that wrote no feed: one read
-                new_unp.append(unpublished_line(sign))
-                continue
-            push = by_id.get(int(push_id)) or gh_api(f"repos/{repo}/actions/runs/{push_id}", token, run)
-            push_jobs = jobs_of(push_id, push_attempt)
+            # A backfill must not re-record the latest attempt or re-read its jobs.
+            push, push_jobs = sign, []
+            if not known(sign):
+                sign_jobs = jobs_of(sign["id"], attempt) if m else []
+                if m and not ok and not write_receipt(sign_jobs):
+                    new_unp.append(unpublished_line(sign))
+                    if attempt == 1:
+                        continue  # failed first sign attempt: one read, as before
+                    push = by_id.get(int(push_id)) or gh_api(f"repos/{repo}/actions/runs/{push_id}", token, run)
+                    push_jobs = jobs_of(push_id, push_attempt)
+                else:
+                    push = by_id.get(int(push_id)) or gh_api(f"repos/{repo}/actions/runs/{push_id}", token, run)
+                    push_jobs = jobs_of(push_id, push_attempt)
+                    rec, why = build_record(sign, push, sign_jobs, push_jobs, landed.get(push.get("head_sha") or ""))
+                    if rec and (ok or rec["confirmed"]):
+                        new_recs.append(rec)
+                    elif ok:
+                        new_unp.append(unpublished_line(sign, f"success, {why}"))
+                    else:
+                        new_unp.append(unpublished_line(sign))
+            elif m:
+                push = by_id.get(int(push_id)) or gh_api(f"repos/{repo}/actions/runs/{push_id}", token, run)
+                push_jobs = jobs_of(push_id, push_attempt)
         except (SourceError, AttributeError) as e:
             whys.append(f"sign run {sign.get('id')}: {e}")
             continue
-        rec, why = build_record(sign, push, sign_jobs, push_jobs, landed.get(push.get("head_sha") or ""))
-        if rec and (ok or rec["confirmed"]):
-            new_recs.append(rec)
-        elif ok:
-            new_unp.append(unpublished_line(sign, f"success, {why}"))
-        else:
-            new_unp.append(unpublished_line(sign))
         # The list shows a run's newest attempt only: an earlier one no pass saw may have published. Its feed (not a
         # record: a run keeps one) joins the feed list; at most EARLIER_ATTEMPTS more reads per run. A run whose every
         # earlier attempt is known or read is complete; one with more is left unclassified (classified_span).
-        attempt = sign.get("run_attempt") or 1
         reads, whole = 0, True
         for k in range(attempt - 1, 0, -1):
-            if (sign.get("id"), k) in seen:
+            key = (sign.get("id"), k)
+            if key in seen or key in examined:
+                examined.add(key)
                 continue
             if reads >= EARLIER_ATTEMPTS:
                 whole = False
@@ -1083,6 +1206,7 @@ def record(repo: str, hq_repo: str, newest: int, git_dir: str, base_ref: str, to
             e_rec, _ = build_record(earlier, e_push, e_sign_jobs, e_push_jobs, landed.get(push.get("head_sha") or ""))
             if e_rec and e_rec["confirmed"]:
                 extra_feeds.append(feed_entry(e_rec))
+            examined.add(key)
         if whole and attempt > 1:
             complete.add((sign.get("id"), attempt))
     state["records"] = merge(state["records"], new_recs, "feed_at", HISTORY_KEEP)
@@ -1093,10 +1217,10 @@ def record(repo: str, hq_repo: str, newest: int, git_dir: str, base_ref: str, to
     state["new_unpublished"] = [u["sign_run"] for u in new_unp]
     # Whole seconds: the span's end is stored as iso(now), so a fractional now would read past it (covered).
     now = float(int(time.time()))
-    state["classified"] = classified_span(hist.get("classified"), runs, signed, state, oldest, iso(now), complete)
+    state["classified"] = classified_span(prev_span, runs, signed, state, oldest, iso(now), complete, examined)
     state["feeds"] = feed_list((hist.get("feeds") or []) + extra_feeds, state["records"], now)
     if notes:
-        state["feeds"] = identify(state["feeds"], notes)
+        state["feeds"] = identify(state["feeds"], notes, workers=note_workers)
     state["pr_attribution"] = pr_attribution(state["records"], git_dir, base_ref, run=run, now=now,
                                              feeds=state["feeds"], classified=state["classified"],
                                              provider_merges=provider_pr_merges(
@@ -1113,12 +1237,30 @@ def stage_keys(records: List[Dict[str, Any]]) -> List[str]:
     return [k for k, _, _ in STAGES] + sorted(seen - set(STAGE_LABEL))
 
 
+def comparable_stages(record: Dict[str, Any]) -> Dict[str, Any]:
+    """Exclude the old signer's skipped compile from off-signer build samples.
+
+    Before split timing attribution, a one-job record read BUILD_STEP from
+    the signer even when nightly-next-build had done the compilation. The
+    skipped step's equal timestamps became 0.0, while the builder appeared
+    only as a job wall. Do not infer its compile duration from that wall.
+    A current record with an attributed build phase (or a genuine one-job
+    record without an external builder) keeps its zero.
+    """
+    stages = record.get("stages") or {}
+    if (stages.get("c1_compile") == 0 and "j_one_job" in stages and "c_build" not in stages
+            and is_num(stages.get("job:nightly-next-build")) and stages["job:nightly-next-build"] > 0):
+        return {key: value for key, value in stages.items() if key != "c1_compile"}
+    return stages
+
+
 def trailing_medians(records: List[Dict[str, Any]], i: int) -> Dict[str, float]:
     """Each stage's median over the TRAILING records before records[i] that have it (MIN_TRAILING or more)."""
     window = records[max(0, i - TRAILING):i]
+    samples = [comparable_stages(r) for r in window]
     out = {}
     for k in stage_keys(window):
-        vals = [r["stages"][k] for r in window if isinstance((r.get("stages") or {}).get(k), (int, float))]
+        vals = [stages[k] for stages in samples if is_num(stages.get(k))]
         if len(vals) >= MIN_TRAILING:
             out[k] = quantile(vals, 0.5)
     return out
@@ -1130,8 +1272,9 @@ def judge(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     for i, r in enumerate(records):
         med = trailing_medians(records, i)
         slow = {}
+        stages = comparable_stages(r)
         for k, m in med.items():
-            v = (r.get("stages") or {}).get(k)
+            v = stages.get(k)
             if isinstance(v, (int, float)) and v > SLOW_RATIO * m and v - m >= SLOW_FLOOR_MIN:
                 slow[k] = [v, round(m, 2)]
         mtf = r.get("merge_to_feed")
@@ -1169,8 +1312,9 @@ def code_files_by_dir(git_dir: str, a: str, b: str, run: Callable = subprocess.r
 def diff(ref: Dict[str, Any], cur: Dict[str, Any], medians: Dict[str, float], git_dir: str,
          run: Callable = subprocess.run) -> Dict[str, Any]:
     stages = []
+    ref_stages, cur_stages = comparable_stages(ref), comparable_stages(cur)
     for k in stage_keys([ref, cur]):
-        a, b = (ref.get("stages") or {}).get(k), (cur.get("stages") or {}).get(k)
+        a, b = ref_stages.get(k), cur_stages.get(k)
         if a is None and b is None:
             continue
         stages.append({"stage": k, "now": b, "ref": a, "delta": None if a is None or b is None else round(b - a, 2),
@@ -1203,7 +1347,10 @@ def bisect(records: List[Dict[str, Any]], verdicts: List[Dict[str, Any]], i: int
     first = i
     while first > 0 and stage in verdicts[first - 1]["slow"]:
         first -= 1
+    # A missing observation is not evidence that the stage was healthy.
     last_ok = records[first - 1] if first > 0 else None
+    if last_ok is not None and not is_num(comparable_stages(last_ok).get(stage)):
+        last_ok = None
     bad = records[first]
     out: Dict[str, Any] = {"stage": stage, "streak": i - first + 1,
                            "first_slow": {"build": bad["build"], "sha": bad.get("sha"), "value": bad["stages"].get(stage)},
@@ -1242,16 +1389,23 @@ def check(records: List[Dict[str, Any]], git_dir: str, run: Callable = subproces
     else:
         verdict = "in budget" if v["over"] is False else "no landing time"
     rows = [{"build": r["build"], "sha": r.get("sha"), "feed_at": r.get("feed_at"), "merge_to_feed": r.get("merge_to_feed"),
-             "stages": r.get("stages") or {}, "build_runner": (r.get("runners") or {}).get("build"),
+             "stages": comparable_stages(r), "build_runner": (r.get("runners") or {}).get("build"),
              "over": verdicts[j]["over"], "slow": sorted(verdicts[j]["slow"])}
             for j, r in enumerate(records)][-TABLE_ROWS:]
     over_now = [r["merge_to_feed"] for r in records[-TRAILING:] if r.get("merge_to_feed") is not None]
     prs = pr_data if pr_data is not None else pr_attribution(records, git_dir, base_ref, run=run, now=pr_now)
+    # The first new-format record has no comparable queue baseline. Expose
+    # large absolute waits immediately, separately from slow-stage judgments.
+    queue_waits = sorted(
+        ((k[len("queue:"):], v) for k, v in comparable_stages(cur).items()
+         if k.startswith("queue:") and is_num(v) and v >= 1),
+        key=lambda pair: (-pair[1], pair[0]),
+    )[:5]
     return {"build": cur["build"], "sha": cur.get("sha"), "feed_at": cur.get("feed_at"), "verdict": verdict,
             "merge_to_feed": cur.get("merge_to_feed"), "budget_min": BUDGET_MIN, "over": v["over"], "slow": v["slow"],
             "ref_kind": ref_kind if ref_i is not None else None,
             "diff": diff(records[ref_i], cur, v["medians"], git_dir, run) if ref_i is not None else None,
-            "bisect": bisects, "rows": rows,
+            "bisect": bisects, "rows": rows, "queue_waits": queue_waits,
             "p50": quantile(over_now, 0.5), "p95": quantile(over_now, 0.95), "window": len(over_now),
             "pr_attribution": prs}
 
@@ -1282,6 +1436,9 @@ def render_verdict(c: Dict[str, Any], repo: str = REPO) -> str:
     if c["slow"]:
         out += ["", "Slow stages (over 1.5x their trailing median and 1 min over it): " + ", ".join(
             f"`{STAGE_LABEL.get(k, k)}` {val:.1f} min (median {m:.1f})" for k, (val, m) in sorted(c["slow"].items()))]
+    if c.get("queue_waits"):
+        out += ["", "Longest observed pre-feed job queue waits (at least 1 min; overlapping waits, not additive): "
+                + ", ".join(f"`{name}` {wait:.1f} min" for name, wait in c["queue_waits"])]
     if c["verdict"] == "in budget":
         out += ["", "In budget, no slow stage."]
     prs = c.get("pr_attribution")
@@ -1333,8 +1490,8 @@ def render_verdict(c: Dict[str, Any], repo: str = REPO) -> str:
                     f"merge to feed {num(d['ref_merge_to_feed'], ' min')}", "",
                 "| Stage | Now | Then | Delta | Trailing median |", "| --- | --- | --- | --- | --- |"]
         for s in d["stages"]:
-            # A job wall or a step is shown when it is slow or moved a minute; the named stages always.
-            if s["stage"].startswith(("job:", "step:")) and s["stage"] not in c["slow"] \
+            # A job wall, queue wait or step is shown when slow or moved a minute; named stages always.
+            if s["stage"].startswith(("job:", "queue:", "step:")) and s["stage"] not in c["slow"] \
                     and abs(s["delta"] or 0) < SLOW_FLOOR_MIN:
                 continue
             mark = " **slow**" if s["stage"] in c["slow"] else ""
@@ -1454,14 +1611,24 @@ def issue_body(records: List[Dict[str, Any]], unpublished: List[Dict[str, Any]],
 def write_issue(state: Dict[str, Any], hq_repo: str, token: Optional[str], git_dir: str,
                 run: Callable = subprocess.run) -> str:
     issue = find_issue(hq_repo, token, run)
-    if issue and not state.get("new") and not state.get("new_unpublished"):
-        return f"#{issue['number']} (nothing new, not written)"
     old = parse_history(issue["body"]) if issue else {"records": [], "unpublished": []}
     records = merge(old["records"], state.get("records") or [], "feed_at", HISTORY_KEEP)
     unpublished = [u for u in merge(old["unpublished"], state.get("unpublished") or [], "created_at", UNPUBLISHED_KEEP)
                    if not superseded_line(u, records)]
     feeds = feed_list((old.get("feeds") or []) + (state.get("feeds") or []), records)
     span = state.get("classified") if sound_span(state.get("classified")) else old.get("classified")
+    if issue and not state.get("new") and not state.get("new_unpublished"):
+        # A pass can establish a published build's identity even with no new run.
+        # Persist that evidence once, without rewriting the issue on unchanged polls.
+        def verified_ids(entries):
+            return {(e["build"], e["sha"]) for e in entries
+                    if sound_feed(e) and e.get("confirmed") is True
+                    and e.get("confirmed_identity") is True and e.get("sha_source") == "signed_notes"}
+        previous = old.get("classified")
+        new_evidence = any(attempt_pairs(span, key) - attempt_pairs(previous, key)
+                           for key in ("examined", "complete"))
+        if not new_evidence and not verified_ids(feeds) - verified_ids(old.get("feeds") or []):
+            return f"#{issue['number']} (nothing new, not written)"
     body = issue_body(records, unpublished, git_dir, run, state.get("pr_attribution"), feeds, span)
     env = {**os.environ, "GH_TOKEN": token or ""}
     if issue:
@@ -1500,7 +1667,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
     if args.cmd == "record":
         state = record(args.repo, args.hq_repo, args.newest, args.git_dir, args.base_ref,
-                       os.environ.get("GH_TOKEN") or None, os.environ.get("HQ_GH_TOKEN") or None, notes=signed_head)
+                       os.environ.get("GH_TOKEN") or None, os.environ.get("HQ_GH_TOKEN") or None,
+                       notes=signed_head, note_workers=NOTES_WORKERS)
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump(state, f, separators=(",", ":"))
         print(f"nightly-speed: {len(state['new'])} new published, {len(state['new_unpublished'])} new unpublished, "

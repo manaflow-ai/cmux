@@ -84,8 +84,6 @@ ALLOWED: dict[str, str] = {
         "whole script); its one jobs read is not in a loop",
     'cmux-next.yml: Probe the same-tree cmux-tui':
         'a same-repository PR whose merge has its own unpublished cmux-tui tree waits for an active trusted publisher (pin-cmux-tui.sh await_outside_publisher): two run reads every 10 s, at most 10 passes; forks look once; pushes and DEV dispatches look once, then re-check once after 20 s',
-    'cmux-next-dev-landing.yml: Probe the same-tree cmux-tui':
-        'a same-repository PR whose merge has its own unpublished cmux-tui tree waits for an active trusted publisher (pin-cmux-tui.sh await_outside_publisher): two run reads every 10 s, at most 10 passes; forks look once; pushes and DEV dispatches look once, then re-check once after 20 s',
     'cmux-tui-artifacts.yml: Re-check the owner after leaving the marker':
         'only when this run deferred to a same-key owner whose hand-off job has started and the CDN does not show the tree: one owner-run read every 45 s, at most 4 passes (was every 15 s, 12 passes)',
     'cmux-next-generated-catch-up.yml: Select PRs that conflict with feat-cmux-next':
@@ -119,8 +117,6 @@ ALLOWED: dict[str, str] = {
     'cmux-next-perf-budgets.yml: Store the part, compare, keep the regression issue':
         "the scan reads every loop of a script the step runs; perf-cron.py's sleeping loop is in run-part, which this step never runs",
     'cmux-next.yml: Fetch the same-tree cmux-tui':
-        'the scan reads every loop of a script the step runs; pin-cmux-tui.sh fetch waits on files.cmux.com; its GitHub run check is every 300 s inside a 120 s wait, so at most one',
-    'cmux-next-dev-landing.yml: Fetch the same-tree cmux-tui':
         'the scan reads every loop of a script the step runs; pin-cmux-tui.sh fetch waits on files.cmux.com; its GitHub run check is every 300 s inside a 120 s wait, so at most one',
     'cmux-next.yml: Probe the same-tree cmux-tui after the marker':
         'the scan reads every loop of a script the step runs; CMUX_TUI_TREE_PUBLISHER_WAIT_SECONDS=0 and CMUX_TUI_TREE_RECHECK_SECONDS=0: one look, no sleep',
@@ -227,6 +223,10 @@ ALLOWED: dict[str, str] = {
         "the DEV compile's wait for its cmux-tui tree: one pin-cmux-tui.sh probe every 60 s, up to 55 min; the probe "
         "runs through a path in a variable ($probe), which the reader cannot follow",
     'nightly.yml: Bundle the cmux-tui client':
+        "await-tree-client.sh: files.cmux.com every 20 s for up to 45 min, and a GitHub run check (pin-cmux-tui.sh "
+        "runs-state, through a path in a variable) every 300 s",
+    # build-nightly-app's copy, in the workflow nightly.yml calls it from.
+    'nightly-build-app.yml: Bundle the cmux-tui client':
         "await-tree-client.sh: files.cmux.com every 20 s for up to 45 min, and a GitHub run check (pin-cmux-tui.sh "
         "runs-state, through a path in a variable) every 300 s",
     'nightly-next-canary.yml: Write the verdict to R2':
@@ -353,6 +353,10 @@ ALLOWED: dict[str, str] = {
     'screen-share-remote-commands-timing.yml: Install the matching published cmux-tui client':
         'retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps',
 }
+# The nightly-build-app.yml entries hold once nightly.yml calls build-nightly-app from that file; a tree from before
+# that move has no such file, and its nightly.yml entry covers the step.
+if not (ROOT / ".github" / "workflows" / "nightly-build-app.yml").is_file():
+    ALLOWED = {k: v for k, v in ALLOWED.items() if not k.startswith("nightly-build-app.yml: ")}
 
 
 class GithubTokenPollingTests(unittest.TestCase):
@@ -653,6 +657,12 @@ class TokenTests(unittest.TestCase):
             self.assertIn("scripts/wait.py", step_polls({"run": "python3 scripts/wait.py\n", "env": own}, {}, {}, scripts))
             app = {"GH_TOKEN": "${{ steps.app.outputs.token }}"}
             self.assertIsNone(step_polls({"run": calls, "env": app}, {}, {}, scripts))
+
+    def test_a_wrapper_script_is_followed_into_the_command_it_runs(self) -> None:
+        from github_token_polling import script_paths
+        self.assertEqual(script_paths("bash scripts/create-dmg-kit.sh run bash scripts/ci/nightly-steps/x.sh"),
+                         ["scripts/create-dmg-kit.sh", "scripts/ci/nightly-steps/x.sh"])
+        self.assertEqual(script_paths("bash scripts/a.sh --flag"), ["scripts/a.sh"])
 
     def test_a_followed_script_sees_the_callers_api_url(self) -> None:
         import tempfile

@@ -29,7 +29,29 @@ total="${2:-12}"
 
 n=$(nproc); [ "$n" -gt 3 ] && n=3
 report="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/api-workerd-$shard-$$.json"
-VITEST_JSON_OUT="$report" bun run test --shard="$shard/$total" --maxWorkers="$n" && exit 0
+
+# Makespan-optimal KK-LDM / Graham LPT shard assignment (falls back to vitest --shard when absent or on error).
+shard_args=(--shard="$shard/$total")
+if [[ -f "scripts/shard-workerd-tests.py" ]] && command -v python3 >/dev/null 2>&1; then
+  shard_list_file="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/api-workerd-files-$shard-$$.nul"
+  if python3 scripts/shard-workerd-tests.py --shard "$shard/$total" --timings shard-timings.json --nul --stats > "$shard_list_file"; then
+    shard_files=()
+    while IFS= read -r -d '' f; do
+      [[ -n "$f" ]] && shard_files+=("$f")
+    done < "$shard_list_file"
+    rm -f "$shard_list_file"
+    if [ "${#shard_files[@]}" -eq 0 ]; then
+      echo "api-workerd shard $shard/$total: 0 files assigned"
+      exit 0
+    fi
+    shard_args=("${shard_files[@]}")
+  else
+    rm -f "$shard_list_file"
+    echo "::warning::api-workerd shard $shard/$total: shard-workerd-tests.py failed; falling back to vitest --shard"
+  fi
+fi
+
+VITEST_JSON_OUT="$report" bun run test --maxWorkers="$n" "${shard_args[@]}" && exit 0
 failed=(); while IFS= read -r f; do failed+=("$f"); done < <(node -e 'for (const f of require(process.argv[1]).testResults) if (f.status === "failed") console.log(f.name)' "$report" 2>/dev/null || true)
 # Every test passed and vitest still exited 1: errors outside the tests. On a packed slow host that is the pool
 # timing out starting a runner ("Timeout starting cloudflare-pool runner") and the teardown that follows; shard
@@ -46,7 +68,7 @@ fi
 [ -n "${API_WORKERD_RETRIED_FILE:-}" ] && : > "$API_WORKERD_RETRIED_FILE"
 if [ "${#failed[@]}" -eq 0 ]; then
   echo "::warning::api-workerd shard $shard/$total failed once with no failed file in its report; running the whole shard again"
-  bun run test --shard="$shard/$total" --maxWorkers="$n"
+  bun run test --maxWorkers="$n" "${shard_args[@]}"
   exit
 fi
 w=1; [ "${#failed[@]}" -gt 6 ] && w="$n"

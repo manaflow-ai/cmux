@@ -14,7 +14,7 @@
 # same-inputs reuse lookup and its record, the Blacksmith compile cache and the host cache record. The step
 # compiles with the compilation cache off (compile-dev-release.sh's non-host path, whole-module).
 #
-# Inputs (env, `cmux-ci run --env`): DEV_DAILY_SHA, CMUX_TUI_TREE_KEY, CMUX_TUI_TREE_PUBLISHER_SHA,
+# Inputs (env, `cmux-ci run --env`): CMUX_DEV_RUN_ID, CMUX_DEV_RUN_ATTEMPT, DEV_DAILY_SHA, CMUX_TUI_TREE_KEY, CMUX_TUI_TREE_PUBLISHER_SHA,
 # CMUX_CI_XCODE_APP, CMUX_CI_REQUIRED_MACOS_SDK_MAJOR, CMUX_NEXT_SWIFT_COMPILATION_MODE.
 # Exit 0 only when every step passed; the summary names each step and its exit.
 set -uo pipefail
@@ -93,5 +93,11 @@ mkdir -p .build/artifacts
 archive="$root/.build/artifacts/cmux-next-dev-release.app.zip"
 rm -f -- "$archive"
 step "Compile the cmux NEXT DEV Release app" 45 scripts/cmux-next/compile-dev-release.sh "$archive" || finish
-[[ -s "$archive" ]] || { results+=("Release app zip: missing"); failed=1; }
+if [[ -s "$archive" ]]; then
+  GITHUB_RUN_ID="${CMUX_DEV_RUN_ID:-}" GITHUB_RUN_ATTEMPT="${CMUX_DEV_RUN_ATTEMPT:-1}" GITHUB_JOB=dev-release-fleet \
+    python3 scripts/ci/builder_products.py dev "$archive" "$DEV_DAILY_SHA" || true
+else
+  results+=("Release app zip: missing")
+  failed=1
+fi
 finish

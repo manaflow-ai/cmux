@@ -49,6 +49,7 @@ RECOVERY_FALLBACK = "|| vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}"
 # The secret-bearing jobs end on the signer's label alone (a trusted-only mini that runs no pull request job), never a
 # label they share with nightly builds or PR side lanes.
 SIGNING_FALLBACK = "|| 'glaeda-trusted-next-signing' }}"
+SIGNING_FALLBACKS = ("|| 'glaeda-trusted-next-signing' }}", "|| 'mac-trusted-signing' }}")
 # Parser anchors: a regression that empties the derived sets would empty the route checks with them.
 SIGNING_ANCHORS = {"recover-nightly-next-notarization", "verify-recovered-nightly-next"}
 SECRET_ANCHORS = {"recover-nightly-next-notarization"}
@@ -117,7 +118,8 @@ def owned_route_failures(jobs: dict) -> dict[str, str]:
                     failures[name] = f"runs-on reads {needle}"
                     break
             else:
-                if not runs_on.endswith(ending):
+                accepted = SIGNING_FALLBACKS if ending == SIGNING_FALLBACK else (ending,)
+                if not runs_on.endswith(accepted):
                     failures[name] = f"runs-on does not end {ending!r}" + (
                         " (it holds a secret: the signer's label alone)" if ending == SIGNING_FALLBACK else "")
             if name in failures:
@@ -157,7 +159,7 @@ def signer_route_failure(job: dict) -> str | None:
         needle = next((needle for needle in SIGNER_ROUTE_NEEDLES if needle in runs_on), None)
         if needle:
             return f"runs-on reads {needle}"
-        if not runs_on.endswith(SIGNING_FALLBACK):
+        if not runs_on.endswith(SIGNING_FALLBACKS):
             return f"runs-on does not end {SIGNING_FALLBACK!r}"
     return None
 
@@ -647,7 +649,7 @@ class Workflow(unittest.TestCase):
         jobs = WORKFLOW["jobs"]
         for name in SECRET_JOBS:
             with self.subTest(job=name):
-                self.assertTrue(runs_on_text(jobs[name], name).endswith(SIGNING_FALLBACK))
+                self.assertTrue(runs_on_text(jobs[name], name).endswith(SIGNING_FALLBACKS))
 
     def test_every_mac_job_with_signing_material_is_placed_by_a_sign_picker_or_named(self) -> None:
         jobs = WORKFLOW["jobs"]

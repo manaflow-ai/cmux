@@ -49,21 +49,6 @@ class RetryPolicyTests(unittest.TestCase):
         decision = retry.decide(run(), tree_jobs(job(1, "success"), job(2, "failure")), {2: []})
         self.assertEqual(decision.action, "rerun-failed-jobs")
 
-    def test_a_titled_preflight_refusal_is_not_retried(self):
-        # SAME_FAILURE_SKIP: run 48692109182's preflight refused an arm64-only commit manifest; a rerun cannot change it.
-        refused = {**PREFLIGHT, "conclusion": "failure"}
-        note = {"annotation_level": "failure", "title": "arm64-only commit manifest",
-                "message": "https://files.cmux.com/cmux-tui/e1a1/manifest.json was already published without x86_64"}
-        decision = retry.decide(run(), [refused], {99: [note]})
-        self.assertEqual(decision.action, "skip")
-        self.assertIn("SAME_FAILURE_SKIP", decision.reason)
-
-    def test_a_preflight_that_failed_on_the_platform_is_retried(self):
-        refused = {**PREFLIGHT, "conclusion": "failure"}
-        note = {"annotation_level": "failure", "title": "GitHub API",
-                "message": "gh api repos/o/r/git/refs got a GitHub server error on all 4 tries"}
-        self.assertEqual(retry.decide(run(), [refused], {99: [note]}).action, "rerun-failed-jobs")
-
     def test_immutable_conflict_is_never_retried(self):
         annotations = {2: [{"title": "immutable-r2-conflict", "message": "manifest.json differs"}]}
         decision = retry.decide(run(), tree_jobs(job(2, "failure"), job(3, "failure")), {**annotations, 3: []})
@@ -149,6 +134,17 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertEqual(retry.decide(run(run_attempt=2), tree_jobs(linux, job(7, "failure")), {5: [], 7: []}).action,
                          "skip")
 
+    def test_a_rerun_build_leg_its_vm_had_no_disk_for_is_retried(self):
+        # Run 48855745452 (2026-12-11): pool-disk-need.sh --r2 ends a leg whose VM has no room for its R2 restore;
+        # that says nothing of the commit, so the leg reruns on another VM past attempt 1, up to the cap.
+        leg = {"id": 5, "name": "build-linux / build x86_64-unknown-linux-musl", "conclusion": "failure"}
+        short = {5: [{"title": "pool-disk-short", "annotation_level": "failure",
+                      "message": 'its restore would die "No space left on device"'}]}
+        self.assertEqual(retry.decide(run(run_attempt=2), tree_jobs(leg), short).action, "rerun-failed-jobs")
+        self.assertEqual(retry.decide(run(run_attempt=3), tree_jobs(leg), short).action, "skip")
+        other = {"id": 6, "name": "build / build aarch64-apple-darwin", "conclusion": "failure"}
+        self.assertEqual(retry.decide(run(run_attempt=2), tree_jobs(leg, other), {**short, 6: []}).action, "skip")
+
     def test_a_rerun_build_leg_that_timed_out_and_other_rerun_reds_are_still_retried(self):
         # #42380: a timed-out build leg is retried, or a nightly waits for a tree nobody builds.
         for conclusion in ("cancelled", "timed_out"):
@@ -162,6 +158,26 @@ class RetryPolicyTests(unittest.TestCase):
 COMPILE_LOG = ("2026-11-23T20:45:31.0255786Z error[E0599]: no method named `lock_or_recover` found for struct `ChatLocks`\n"
                "2026-11-23T20:45:31.0263638Z error: could not compile `acpmux` (lib) due to 1 previous error\n")
 LEG = {"id": 5, "name": "build / build aarch64-unknown-linux-musl", "conclusion": "failure"}
+
+
+class QueuedLegStallTests(unittest.TestCase):
+    WATCH = {"id": 7, "name": retry.STALL_WATCH_JOB, "conclusion": "failure",
+             "steps": [{"name": retry.STALL_WATCH_STEP, "conclusion": "failure"}]}
+
+    def test_a_run_the_queued_leg_watch_cancelled_is_retried(self):
+        for branch in ("nightly-next", "feat-cmux-next"):
+            with self.subTest(branch=branch):
+                decision = retry.decide(run(conclusion="cancelled", head_branch=branch),
+                                        tree_jobs(self.WATCH, job(2, "cancelled")), {})
+                self.assertEqual(decision.action, "rerun-failed-jobs")
+
+    def test_a_cancel_without_the_marker_or_past_the_cap_stays(self):
+        self.assertEqual(retry.decide(run(conclusion="cancelled", head_branch="nightly-next"),
+                                      tree_jobs(job(2, "cancelled")), {}).action, "skip")
+        self.assertEqual(retry.decide(run(conclusion="cancelled", head_branch="nightly-next", run_attempt=3),
+                                      tree_jobs(self.WATCH, job(2, "cancelled")), {}).action, "skip")
+        self.assertEqual(retry.decide(run(conclusion="cancelled", head_branch="lane/x"),
+                                      tree_jobs(self.WATCH, job(2, "cancelled")), {}).action, "skip")
 
 
 class CompileErrorTests(unittest.TestCase):

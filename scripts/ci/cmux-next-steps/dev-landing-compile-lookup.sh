@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cmux-next.yml dev-landing-compile: "Look up the DEV Release app compiled on the same inputs".
+# cmux-next-dev-landing.yml dev-landing-compile: "Look up the DEV Release app compiled on the same inputs".
 # Moved out of the workflow to keep cmux-next.yml under its size budget (tests/test_ci_workflow_file_size.py);
 # the step's env: still sets every input, and the step runs it with `bash -e` as GitHub's default `bash -e {0}`
 # ran the inline block.

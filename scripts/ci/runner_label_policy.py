@@ -230,7 +230,7 @@ def nightly_next_build_reason(label: str) -> str | None:
 # is a drift report (ci-health-report.yml, ci-repo-variables.yml), not enforcement: a drifted value is reported, and
 # the routes still read it.
 NIGHTLY_SIGNING_POOL_VARIABLE = "CI_NIGHTLY_SIGNING_POOL"
-NIGHTLY_SIGNING_POOL_LABEL = re.compile(r"glaeda-trusted-next-signing")
+NIGHTLY_SIGNING_POOL_LABEL = re.compile(r"glaeda-trusted-next-signing|mac-trusted-signing")
 
 
 FAST_LANE_VARIABLE = "CI_FAST_LANE_RUNNER"
@@ -385,7 +385,7 @@ def forbidden_reason(label: str) -> str | None:
 NO_HOSTED_MAC_VARIABLES = frozenset({
     "CI_CONTROL_RUNNER", "CI_IOS_INTERNAL_RUNNER", "CI_NIGHTLY_NEXT_BUILD_RUNNER", "CI_SIDE_LANE_RUNNER",
     "LINUX_RUNNER", "CI_NIGHTLY_ONLY_RUNNER", "CI_NIGHTLY_ONLY_BUILDER_RUNNER", "CI_NIGHTLY_SIGN_RUNNER",
-    "CI_NIGHTLY_MINI", "CI_NIGHTLY_MINI_BUILDER",
+    "CI_NIGHTLY_MINI", "CI_NIGHTLY_MINI_BUILDER", "CI_NIGHTLY_LINUX_RUNNER",
     "RUNNER_POOLS",
     "MACOS_RUNNER_15", "MACOS_RUNNER_26", "NIGHTLY_NEXT_TRAIN_RUNNER",
 })
@@ -523,10 +523,10 @@ def drifted_runner_variables(
         if name == POOL_ORDER_VARIABLE:
             reason = pool_order_reason(value.strip())
         elif name == "CI_NIGHTLY_ONLY_RUNNER":
-            reason = (None if value.strip() in ("", "glaeda-nightly-only-m4pro") else
+            reason = (None if value.strip() in ("", "glaeda-nightly-only-m4pro", "mac-nightly-only") else
                       "must name the enrolled all-nightly reservation or be unset")
         elif name == "CI_NIGHTLY_ONLY_BUILDER_RUNNER":
-            reason = (None if value.strip() in ("", "glaeda-nightly-only-m4pro-builder") else
+            reason = (None if value.strip() in ("", "glaeda-nightly-only-m4pro-builder", "mac-nightly-only-builder") else
                       "must name the all-nightly reservation's warm builder or be unset")
         elif name == "CI_NIGHTLY_MINI":
             # The one-mini nightly (tests/test_nightly_one_mini.py): only the nightly mini's own label.
@@ -543,7 +543,7 @@ def drifted_runner_variables(
             reason = nightly_next_build_reason(value.strip())
         elif name in (NIGHTLY_SIGNING_POOL_VARIABLE, "CI_NIGHTLY_SIGN_RUNNER"):
             reason = (None if not value.strip() or NIGHTLY_SIGNING_POOL_LABEL.fullmatch(value.strip()) else
-                      "must name the signer's label (glaeda-trusted-next-signing) or be unset")
+                      "must name the signer's label (mac-trusted-signing or glaeda-trusted-next-signing) or be unset")
         elif name == FAST_LANE_VARIABLE:
             reason = fast_lane_reason(value.strip())
         elif name == SESSION_LANE_VARIABLE:

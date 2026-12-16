@@ -33,6 +33,24 @@ cat > "$FAKE_BIN/create-dmg" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'create-dmg %s\n' "$*" >> "$CMUX_TEST_CALL_LOG"
+# Every create-dmg run must get a new, empty TMPDIR of its own (appdmg's scratch image lives there).
+if [ -n "$(ls -A "${TMPDIR:?}" 2>/dev/null)" ]; then
+  printf 'create-dmg-tmpdir-dirty %s\n' "$TMPDIR" >> "$CMUX_TEST_CALL_LOG"
+fi
+printf 'create-dmg-tmpdir %s\n' "$TMPDIR" >> "$CMUX_TEST_CALL_LOG"
+printf 'scratch\n' > "${TMPDIR%/}/scratch.dmg"
+# CMUX_TEST_CREATE_DMG_FAILS=N: the first N runs fail the way hdiutil did in run 48981756705.
+if [ -n "${CMUX_TEST_CREATE_DMG_FAILS:-}" ] \
+  && { [ "${CMUX_TEST_CREATE_DMG_STAPLED_ONLY:-}" != true ] || [ -f "$2/Contents/CodeResources" ]; }; then
+  [ ! -e "${@: -1}/partial.dmg" ] || exit 90
+  n="$(cat "$CMUX_TEST_CREATE_DMG_COUNT" 2>/dev/null || echo 0)"
+  printf '%s\n' "$((n + 1))" > "$CMUX_TEST_CREATE_DMG_COUNT"
+  if [ "$n" -lt "$CMUX_TEST_CREATE_DMG_FAILS" ]; then
+    mkdir -p "${@: -1}" && printf 'partial\n' > "${@: -1}/partial.dmg"
+    echo "hdiutil: create failed - Directory not empty" >&2
+    exit 1
+  fi
+fi
 # The DMG holds the app as it is when packaged: a staple added later is not inside it.
 if [ -n "${CMUX_TEST_DMG_APP_SNAPSHOT:-}" ]; then
   rm -rf "$CMUX_TEST_DMG_APP_SNAPSHOT"
@@ -110,14 +128,20 @@ if [ "${1:-}" = "notarytool" ]; then
   [ "$key_id" = FIXTUREKEY ] && [ "$issuer" = fixture-issuer ] || { echo "fake xcrun: key id or issuer" >&2; exit 94; }
   printf 'notary-key %s\n' "$key" >> "$CMUX_TEST_CALL_LOG"
 fi
+# A signed second DMG reaches Apple, but the submit and every wait lose their replies.
+if [ -n "${CMUX_TEST_LOST_SECOND:-}" ] && [ "${1:-}" = notarytool ] && \
+  { [ "${2:-}" = wait ] || { [ "${2:-}" = submit ] && [[ "${3:-}" == */stapled-app/* ]]; }; }; then
+  echo "NSURLErrorDomain Code=-1200 https://appstoreconnect.apple.com/notary/v2/submissions/$CMUX_TEST_LOST_SECOND?" >&2
+  exit 1
+fi
 if [ "${1:-}" = "notarytool" ] && [ "${2:-}" = "wait" ]; then
   printf '{"id":"%s","status":"%s"}\n' "${3:-}" "${CMUX_TEST_WAIT_STATUS:-Accepted}"
   exit 0
 fi
 if [ "${1:-}" = "notarytool" ] && [ "${2:-}" = "submit" ] && [[ "${3:-}" == */stapled-app/* ]]; then
   # The second submission: the DMG rebuilt around the stapled app.
-  if [ "${CMUX_TEST_STAPLED_TIMEOUT:-0}" = 1 ]; then
-    printf '{"message":"Timeout of 25m reached before processing completed.","id":"fixture-stapled-id"}\n' >&2
+  if [ -n "${CMUX_TEST_STAPLED_TIMEOUT_ID:-}" ]; then
+    printf '{"message":"Timeout of 25m reached before processing completed.","id":"%s"}\n' "$CMUX_TEST_STAPLED_TIMEOUT_ID" >&2
     exit 1
   fi
   printf '{"id":"fixture-stapled-id","status":"%s"}\n' "${CMUX_TEST_STAPLED_STATUS:-Accepted}"
@@ -132,6 +156,10 @@ if [ "${1:-}" = "notarytool" ] && [ "${2:-}" = "submit" ]; then
   printf '{"id":"fixture-id","status":"%s"}\n' "${CMUX_TEST_NOTARY_STATUS:-Accepted}"
 fi
 if [ "${1:-}" = "notarytool" ] && [ "${2:-}" = "info" ]; then
+  if [ "${CMUX_TEST_DROP_FIRST_INFO:-}" = true ] && [ "$(grep -c '^xcrun notarytool info ' "$CMUX_TEST_CALL_LOG")" = 1 ]; then
+    echo "NSURLErrorDomain Code=-1005 https://appstoreconnect.apple.com/notary/v2/submissions/$3?" >&2
+    exit 1
+  fi
   if [ "${3:-}" = fixture-first-id ]; then
     # The accepted first DMG of a handed-off stapled-app DMG.
     printf '{"id":"%s","status":"Accepted"}\n' "${3:-}"
@@ -491,6 +519,31 @@ fi
 rm -f "$TMP_DIR/staple-count" "$DMG.notarization.log"
 echo "PASS: accepted first-round submission survives exhausted staple retries"
 
+# Run 48981756705: hdiutil inside create-dmg failed with "Directory not empty" on the
+# stapled-app DMG. Each attempt gets its own new, empty TMPDIR, not the runner's shared one,
+# and a failed attempt is retried once in a fresh output directory.
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state" "$TMP_DIR/create-dmg-count"
+if ! CMUX_TEST_CREATE_DMG_FAILS=1 CMUX_TEST_CREATE_DMG_COUNT="$TMP_DIR/create-dmg-count" CMUX_CREATE_DMG_RETRY_SECONDS=0 \
+  run_stapled >/dev/null 2>"$TMP_DIR/create-dmg-retry.err"; then
+  echo "FAIL: one transient create-dmg failure must not lose the build" >&2
+  cat "$TMP_DIR/create-dmg-retry.err" >&2
+  exit 1
+fi
+tmpdirs="$(grep '^create-dmg-tmpdir ' "$LOG" | cut -d' ' -f2-)"
+if [ "$(printf '%s\n' "$tmpdirs" | grep -c .)" -lt 3 ] \
+  || [ "$(printf '%s\n' "$tmpdirs" | sort -u | grep -c .)" != "$(printf '%s\n' "$tmpdirs" | grep -c .)" ] \
+  || grep -q '^create-dmg-tmpdir-dirty ' "$LOG" \
+  || printf '%s\n' "$tmpdirs" | grep -qv '/create-dmg-tmp\.' \
+  || ! grep -q 'Directory not empty' "$TMP_DIR/create-dmg-retry.err" \
+  || ! grep -q 'attached images:' "$TMP_DIR/create-dmg-retry.err"; then
+  echo "FAIL: every create-dmg run needs its own new, empty TMPDIR, and a failure must print that dir and the attached images" >&2
+  cat "$LOG" "$TMP_DIR/create-dmg-retry.err" >&2
+  exit 1
+fi
+rm -f "$TMP_DIR/create-dmg-count"
+echo "PASS: create-dmg runs on a new, empty TMPDIR each time and one hdiutil failure is retried"
+
 : > "$LOG"
 rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"
 if ! run_stapled >/dev/null 2>"$TMP_DIR/stapled.err"; then
@@ -543,12 +596,80 @@ if [ ! -f "$DMG" ] || [ ! -f "$IMMUTABLE" ] || ! cmp -s "$DMG" "$IMMUTABLE" || [
 fi
 echo "PASS: the shipped DMG carries the stapled app and its own ticket"
 
+# No third upload or new signature. Recovery must still staple the actual second
+# image and validate the enclosed app before copying the immutable bytes.
+lost_id=03950565-9cb1-4246-9188-5475d18f0208
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"
+CMUX_TEST_LOST_SECOND="$lost_id" NOTARY_RECOVER_SLEEP_SECONDS=0 run_stapled
+if [ "$(grep -c '^xcrun notarytool submit ' "$LOG")" -ne 2 ] \
+  || [ "$(grep -c "^xcrun notarytool wait $lost_id " "$LOG")" -ne 3 ] \
+  || [ "$(grep -c "^xcrun notarytool info $lost_id " "$LOG")" -ne 1 ] \
+  || ! grep -q '^xcrun stapler staple .*/stapled-app/cmux-nightly-immutable-stapled-app.dmg$' "$LOG" \
+  || ! grep -Fxq "xcrun stapler validate $TMP_DIR/cmux-nightly-mount/cmux NIGHTLY.app" "$LOG" \
+  || ! cmp -s "$DMG" "$IMMUTABLE" || [ -e "$DMG.notarization.state" ]; then
+  echo "FAIL: confirm the same second submission and keep both staples after a lost wait" >&2
+  exit 1
+fi
+echo "PASS: lost second wait recovers the exact accepted DMG with two submissions"
+
+# Replay nightly-next-one job 150663662385 at the workflow entry point.
+for failures in 1 2; do
+  : > "$LOG"
+  rm -f "$IMMUTABLE" "$DMG.notarization.state" "$DMG.notarization.log"
+  rm -f "$TMP_DIR/create-dmg-count"
+  rc=0
+  CMUX_CHANNEL=next CMUX_DEFER_LAUNCH_SMOKES=true CMUX_CREATE_DMG_RETRY_SECONDS=0 \
+    CMUX_TEST_CREATE_DMG_STAPLED_ONLY=true CMUX_TEST_CREATE_DMG_FAILS="$failures" \
+    CMUX_TEST_CREATE_DMG_COUNT="$TMP_DIR/create-dmg-count" \
+    run_stapled >"$TMP_DIR/create.log" 2>&1 || rc=$?
+  if [ "$(cat "$TMP_DIR/create-dmg-count")" != 2 ] \
+    || [ "$(grep -c '^create-dmg --no-code-sign ' "$LOG")" != 3 ] \
+    || [ "$(grep -cF "xcrun notarytool submit $DMG " "$LOG")" != 1 ] \
+    || [ "$(grep -cFx "xcrun stapler staple $APP" "$LOG")" != 1 ] \
+    || ! grep -Fq "hdiutil: create failed - Directory not empty" "$TMP_DIR/create.log"; then
+    echo "FAIL: retry only the rebuild around the stapled app and retain diagnostics" >&2
+    cat "$LOG" "$TMP_DIR/create.log" >&2
+    exit 1
+  fi
+  if [ "$failures" = 1 ]; then
+    if [ "$rc" != 0 ] || ! cmp -s "$DMG" "$IMMUTABLE" || [ -e "$DMG.notarization.state" ] \
+      || [ "$(grep -c '^xcrun notarytool submit ' "$LOG")" != 2 ] \
+      || [ "$(grep -c '^codesign --force ' "$LOG")" != 2 ] \
+      || ! grep -Fxq "xcrun stapler validate $TMP_DIR/cmux-nightly-mount/cmux NIGHTLY.app" "$LOG"; then
+      echo "FAIL: one retry must still sign, submit and verify the rebuilt image" >&2
+      cat "$LOG" "$TMP_DIR/create.log" >&2
+      exit 1
+    fi
+  elif [ "$rc" != 1 ] || [ -e "$IMMUTABLE" ] || [ ! -s "$DMG.notarization.log" ] \
+    || ! grep -Fxq 'submission_id=fixture-id' "$DMG.notarization.state" \
+    || ! grep -Fxq 'status=Accepted' "$DMG.notarization.state" \
+    || ! grep -Fxq "dmg_sha256=$(shasum -a 256 "$DMG" | awk '{print $1}')" "$DMG.notarization.state" \
+    || grep -q '^keychain create' "$LOG" || [ "$(grep -c '^xcrun notarytool submit ' "$LOG")" != 1 ]; then
+    echo "FAIL: persistent packaging error must preserve the first accepted DMG and stop" >&2
+    cat "$LOG" "$TMP_DIR/create.log" >&2
+    exit 1
+  fi
+done
+# Continue the actual checkpoint left by the persistent failure.
+: > "$LOG"
+if ! CMUX_NOTARY_CONTINUE_STATE="$DMG.notarization.state" CMUX_CHANNEL=next CMUX_DEFER_LAUNCH_SMOKES=true \
+  run_stapled >"$TMP_DIR/resume.log" 2>&1 \
+  || ! grep -Fq "xcrun notarytool info fixture-id " "$LOG" \
+  || [ "$(grep -c '^xcrun notarytool submit ' "$LOG")" != 1 ] \
+  || ! grep -q '^xcrun notarytool submit .*/stapled-app/' "$LOG" || ! cmp -s "$DMG" "$IMMUTABLE"; then
+  echo "FAIL: a saved first ticket must resume with only the rebuilt DMG submitted" >&2
+  cat "$LOG" "$TMP_DIR/resume.log" >&2
+  exit 1
+fi
+echo "PASS: a stapled-app packaging retry preserves the accepted ticket and can resume after exhaustion"
+
 : > "$LOG"
 rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state" "$DMG.notarization.log"
 STAPLED_GITHUB_OUTPUT="$TMP_DIR/stapled.github-output"
 : > "$STAPLED_GITHUB_OUTPUT"
 first_dmg_sha=""
-if ! CMUX_TEST_STAPLED_TIMEOUT=1 TEST_NOTARY_PENDING_ON_TIMEOUT=true GITHUB_OUTPUT="$STAPLED_GITHUB_OUTPUT" \
+if ! CMUX_TEST_STAPLED_TIMEOUT_ID="$lost_id" TEST_NOTARY_PENDING_ON_TIMEOUT=true GITHUB_OUTPUT="$STAPLED_GITHUB_OUTPUT" \
   run_stapled >/dev/null 2>"$TMP_DIR/stapled-timeout.err"; then
   echo "FAIL: a stapled-app DMG still in Apple's queue must hand off, not fail" >&2
   cat "$TMP_DIR/stapled-timeout.err" >&2
@@ -559,7 +680,7 @@ handed_dmg_sha="$(shasum -a 256 "$DMG" | awk '{print $1}')"
 # and the state names it, so a later run continues it without a new one.
 if ! grep -Fxq "submission_pending=true" "$STAPLED_GITHUB_OUTPUT" \
   || ! grep -Fxq "stapled_app_pending=true" "$STAPLED_GITHUB_OUTPUT" \
-  || ! grep -Fxq "submission_id=fixture-stapled-id" "$DMG.notarization.state" \
+  || ! grep -Fxq "submission_id=$lost_id" "$DMG.notarization.state" \
   || ! grep -Fxq "status=In Progress" "$DMG.notarization.state" \
   || ! grep -Fxq "stapled_app=true" "$DMG.notarization.state" \
   || ! grep -Fxq "wait_timed_out=true" "$DMG.notarization.state" \
@@ -570,13 +691,46 @@ if ! grep -Fxq "submission_pending=true" "$STAPLED_GITHUB_OUTPUT" \
   || ! grep -Fxq "first_dmg_sha256=$(shasum -a 256 "${DMG%.dmg}.first.dmg" | awk '{print $1}')" "$DMG.notarization.state" \
   || ! grep -q '^xcrun notarytool submit .*/stapled-app/cmux-nightly-immutable-stapled-app.dmg ' "$LOG" \
   || [ ! -s "$DMG.notarization.log" ] \
-  || ! grep -q 'fixture-stapled-id' "$DMG.notarization.log" \
+  || ! grep -Fq "$lost_id" "$DMG.notarization.log" \
   || grep -q '^xcrun stapler staple .*\.dmg$' "$LOG" \
   || [ -e "$IMMUTABLE" ]; then
   echo "FAIL: a pending stapled-app DMG must hand off its own submission and DMG for a later run" >&2
   cat "$LOG" "$DMG.notarization.state" >&2
   exit 1
 fi
+# Restore that exact timeout checkpoint. The first info reply drops on each
+# invocation. A pending readback cannot staple, and acceptance must still pass
+# both ticket checks, including the app inside the submitted image.
+for verdict in "In Progress" Accepted; do
+  : > "$LOG"
+  : > "$STAPLED_GITHUB_OUTPUT"
+  rc=0
+  CMUX_NOTARY_CONTINUE_STATE="$DMG.notarization.state" CMUX_CHANNEL=next \
+    CMUX_TEST_DROP_FIRST_INFO=true CMUX_TEST_NOTARY_STATUS="$verdict" GITHUB_OUTPUT="$STAPLED_GITHUB_OUTPUT" \
+    run_stapled >"$TMP_DIR/restore.log" 2>&1 || rc=$?
+  if [ "$(grep -c "^xcrun notarytool info $lost_id " "$LOG")" -ne 2 ] \
+    || grep -Eq '^(create-dmg |codesign .*--sign |keychain create|xcrun notarytool (submit|wait) )' "$LOG"; then
+    echo "FAIL: restore must retry only the saved submission's status once" >&2
+    cat "$LOG" "$TMP_DIR/restore.log" >&2
+    exit 1
+  fi
+  if [ "$verdict" = Accepted ]; then
+    if [ "$rc" -ne 0 ] || ! grep -Fxq 'notary_status=Accepted' "$STAPLED_GITHUB_OUTPUT" \
+      || ! grep -Fxq "xcrun stapler validate $APP" "$LOG" \
+      || ! grep -Fxq "xcrun stapler validate $DMG" "$LOG" \
+      || ! grep -Fxq "xcrun stapler validate $TMP_DIR/cmux-nightly-mount/cmux NIGHTLY.app" "$LOG" \
+      || ! cmp -s "$DMG" "$IMMUTABLE"; then
+      echo "FAIL: restored submission must pass all ticket checks before delivery" >&2
+      exit 1
+    fi
+  elif [ "$rc" -eq 0 ] || grep -q '^xcrun stapler staple' "$LOG" || [ -e "$IMMUTABLE" ] \
+    || [ "$(shasum -a 256 "$DMG" | awk '{print $1}')" != "$handed_dmg_sha" ]; then
+    echo "FAIL: an unconfirmed retry must preserve the pending DMG without delivery" >&2
+    exit 1
+  fi
+done
+echo "PASS: a lost continuation lookup recovers the saved second submission without a fresh upload"
+
 : > "$LOG"
 rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"
 if CMUX_TEST_STAPLED_STATUS=Invalid run_stapled >/dev/null 2>"$TMP_DIR/stapled-rejected.err"; then
@@ -1658,3 +1812,113 @@ PATH="$CREATE_BIN:$PATH" CMUX_TEST_CALL_LOG="$LOG" CMUX_SIGNING_KEYCHAIN_STATE_D
   "$ROOT_DIR/scripts/ci/signing-keychain.sh" delete
 CMUX_SIGNING_KEYCHAIN_STATE_DIR="$CREATE_STATE" "$ROOT_DIR/scripts/ci/signing-keychain.sh" assert-deleted
 echo "PASS: signing-keychain.sh create, assert-deleted and delete"
+
+# Parallel mounted-DMG verification checks must still fail closed when any
+# individual check (licenses) fails, without leaving the mounted DMG attached.
+cat > "$FAKE_BIN/licenses" <<'EOF'
+#!/usr/bin/env bash
+printf 'licenses %s\n' "$*" >> "$CMUX_TEST_CALL_LOG"
+if [[ "$1" == */cmux-nightly-mount/* ]]; then
+  echo "simulated mounted license check failure" >&2
+  exit 1
+fi
+EOF
+chmod +x "$FAKE_BIN/licenses"
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"
+if CMUX_DEFER_LAUNCH_SMOKES=true run_helper >/dev/null 2>"$TMP_DIR/fail-lic.err"; then
+  echo "FAIL: parallel mounted-app verification must fail when licenses check fails" >&2
+  exit 1
+fi
+if [ -e "$IMMUTABLE" ] || ! grep -q "simulated mounted license check failure" "$TMP_DIR/fail-lic.err"; then
+  echo "FAIL: parallel mounted-app failure did not report error or still wrote immutable DMG" >&2
+  cat "$TMP_DIR/fail-lic.err" >&2
+  exit 1
+fi
+echo "PASS: parallel mounted-DMG verification checks fail closed and surface errors"
+
+# CMUX_DEFER_DMG_VERIFY=true skips the duplicate hdiutil attach/verify/detach
+# while still stapling & validating the DMG ticket and writing both DMGs.
+cat > "$FAKE_BIN/licenses" <<'EOF'
+#!/usr/bin/env bash
+printf 'licenses %s\n' "$*" >> "$CMUX_TEST_CALL_LOG"
+EOF
+chmod +x "$FAKE_BIN/licenses"
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"
+if ! CMUX_DEFER_LAUNCH_SMOKES=true CMUX_DEFER_DMG_VERIFY=true run_helper >/dev/null 2>"$TMP_DIR/defer-dmg.err"; then
+  echo "FAIL: CMUX_DEFER_DMG_VERIFY=true should succeed" >&2
+  cat "$TMP_DIR/defer-dmg.err" >&2
+  exit 1
+fi
+if [ ! -f "$DMG" ] || [ ! -f "$IMMUTABLE" ]; then
+  echo "FAIL: CMUX_DEFER_DMG_VERIFY=true must still produce both release and immutable DMGs" >&2
+  exit 1
+fi
+if ! grep -q '^xcrun stapler validate .*cmux-nightly-macos\.dmg$' "$LOG" && ! grep -q '^xcrun stapler validate ' "$LOG"; then
+  echo "FAIL: CMUX_DEFER_DMG_VERIFY=true must still validate the stapled DMG ticket" >&2
+  cat "$LOG" >&2
+  exit 1
+fi
+if grep -q '^hdiutil attach ' "$LOG"; then
+  echo "FAIL: CMUX_DEFER_DMG_VERIFY=true must not mount the final DMG redundantly" >&2
+  cat "$LOG" >&2
+  exit 1
+fi
+echo "PASS: CMUX_DEFER_DMG_VERIFY=true staples/validates DMG and skips duplicate mount"
+
+# verify-dmg-artifact.sh rejects owner-only unreadable entries inside the mounted app.
+UNREADABLE_MOUNT="$TMP_DIR/unreadable-mount"
+mkdir -p "$UNREADABLE_MOUNT/cmux NIGHTLY.app/Contents/MacOS"
+printf 'secret\n' > "$UNREADABLE_MOUNT/cmux NIGHTLY.app/Contents/MacOS/owner-only"
+chmod 600 "$UNREADABLE_MOUNT/cmux NIGHTLY.app/Contents/MacOS/owner-only"
+cat > "$FAKE_BIN/hdiutil-unreadable" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+  attach)
+    shift
+    mp=""
+    while [ "\$#" -gt 0 ]; do
+      if [ "\$1" = "-mountpoint" ]; then mp="\$2"; shift 2; else shift; fi
+    done
+    cp -R "$UNREADABLE_MOUNT/cmux NIGHTLY.app" "\$mp/"
+    chmod 600 "\$mp/cmux NIGHTLY.app/Contents/MacOS/owner-only"
+    ;;
+  detach) ;;
+esac
+EOF
+chmod +x "$FAKE_BIN/hdiutil-unreadable"
+if CMUX_TEST_CALL_LOG="$LOG" \
+  CMUX_HDIUTIL_TOOL="$FAKE_BIN/hdiutil-unreadable" \
+  CMUX_SPCTL_TOOL="$FAKE_BIN/spctl" \
+  CMUX_XCRUN_TOOL="$FAKE_BIN/xcrun" \
+  CMUX_VERIFY_METADATA_TOOL="$FAKE_BIN/metadata" \
+  CMUX_VERIFY_LICENSES_TOOL="$FAKE_BIN/licenses" \
+  "$ROOT_DIR/scripts/ci/verify-dmg-artifact.sh" "$DMG" nightly --require-stapled-app >/dev/null 2>"$TMP_DIR/unreadable.err"; then
+  echo "FAIL: verify-dmg-artifact.sh accepted owner-only file in mounted app" >&2
+  exit 1
+fi
+if ! grep -q "entries other users cannot read" "$TMP_DIR/unreadable.err"; then
+  echo "FAIL: verify-dmg-artifact.sh did not report unreadable entry" >&2
+  cat "$TMP_DIR/unreadable.err" >&2
+  exit 1
+fi
+echo "PASS: verify-dmg-artifact.sh checks unreadable entries alongside concurrent checks"
+
+# Two-round mode (CMUX_STAPLE_APP_IN_DMG=true) skips the redundant single-threaded ULMO
+# re-encode on the throwaway Round 1 DMG and converts only the shipped Round 2 stapled-app DMG.
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$DMG" "$IMMUTABLE" "$DMG.notarization.state" "$DMG.notarization.log"
+run_stapled >/dev/null
+r1_converts="$(grep -c '^hdiutil convert .* -format ULMO ' "$LOG" || true)"
+if [ "$r1_converts" != 1 ]; then
+  echo "FAIL: two-round mode should run ULMO conversion only once (Round 2 shipped DMG), got $r1_converts" >&2
+  cat "$LOG" >&2
+  exit 1
+fi
+if ! grep -Eq '^hdiutil convert .* -format ULMO .*stapled-app\.dmg$' "$LOG"; then
+  echo "FAIL: two-round mode must still convert the shipped Round 2 stapled-app DMG to ULMO" >&2
+  cat "$LOG" >&2
+  exit 1
+fi
+echo "PASS: two-round mode skips throwaway Round 1 ULMO conversion and keeps ULMO on Round 2 shipped DMG"

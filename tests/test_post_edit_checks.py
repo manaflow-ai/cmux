@@ -19,7 +19,7 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
-COPIED = ("scripts/ci/check-post-edit.sh", "scripts/ci/post_edit_checks.py",
+COPIED = ("scripts/ci/check-post-edit.sh", "scripts/ci/post_edit_checks.py", "scripts/ci/ci_process_tree.py",
           "scripts/cmux-next/check-no-godfiles.sh", "scripts/cmux-next/godfile-baseline.tsv")
 HAS_YAML = importlib.util.find_spec("yaml") is not None
 PKG = "Packages/macOS/CmuxNext/Sources/CmuxNextThing"

@@ -136,7 +136,12 @@ DEDICATED_EVENTS = frozenset({"push"})
 # Inspect the newest RECENT_RUNS nightly-next runs together: an older-created run can execute later
 # through a full rerun or delayed dependencies, so run creation order is not admission order.
 BUILD_JOB = "build-nightly-app"
+# nightly.yml calls build-nightly-app from nightly-build-app.yml (a reusable workflow), so the jobs API names it
+# "build-nightly-app / build-nightly-app"; runs from before that split name it "build-nightly-app".
+BUILD_JOB_NAMES = (BUILD_JOB, f"{BUILD_JOB} / {BUILD_JOB}")
+ADMISSION_JOBS = (*BUILD_JOB_NAMES, "nightly-next-one", "nightly-next-build")
 SETUP_STEP = "Set up runner"
+CORRUPT_WORKSPACE_STEP = "Refuse a corrupt runner workspace"
 REFUSAL_HOLD = dt.timedelta(minutes=30)
 RECENT_RUNS = 6
 JOB_PAGES = 4
@@ -150,18 +155,32 @@ def _stamp(value: Any) -> dt.datetime | None:
 
 
 def _setup(job: Mapping[str, Any]) -> str:
-    """The conclusion of the job's "Set up runner" step: 'success', 'failure', or '' while undecided."""
+    """The conclusion of the job's "Set up runner" step (or 'failure' when CORRUPT_WORKSPACE_STEP failed):
+    'success', 'failure', or '' while undecided."""
+    setup = ""
     for step in job.get("steps") or []:
-        if isinstance(step, Mapping) and step.get("name") == SETUP_STEP:
-            return str(step.get("conclusion") or "")
-    return ""
+        if not isinstance(step, Mapping):
+            continue
+        name = step.get("name")
+        if name == CORRUPT_WORKSPACE_STEP and step.get("conclusion") == "failure":
+            return "failure"
+        if name == SETUP_STEP:
+            setup = str(step.get("conclusion") or "")
+    return setup
+
+
+def _corrupt_failed(job: Mapping[str, Any]) -> bool:
+    return any(isinstance(step, Mapping) and step.get("name") == CORRUPT_WORKSPACE_STEP
+               and step.get("conclusion") == "failure" for step in job.get("steps") or [])
 
 
 def latest_admission(labels: str | Sequence[str], jobs: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
-    """The newest build-nightly-app job on any of `labels` whose "Set up runner" was decided (admitted or
-    refused). The builder takes jobs by its dedicated label and, routed by the trusted pair, by its runner label."""
+    """The newest build-nightly-app (or corrupt-workspace nightly) job on any of `labels` whose admission
+    was decided (admitted, refused at Set up runner, or refused for a corrupt workspace). The builder takes
+    jobs by its dedicated label and, routed by the trusted pair, by its runner label."""
     wanted = {labels} if isinstance(labels, str) else set(labels)
-    decided = [job for job in jobs if isinstance(job, Mapping) and job.get("name") == BUILD_JOB
+    decided = [job for job in jobs if isinstance(job, Mapping)
+               and (job.get("name") in BUILD_JOB_NAMES or (job.get("name") in ADMISSION_JOBS and _corrupt_failed(job)))
                and wanted.intersection(job.get("labels") or []) and _setup(job) in ("success", "failure")
                and _stamp(job.get("started_at"))]
     return max(decided, key=lambda job: _stamp(job["started_at"]), default=None)
@@ -176,8 +195,10 @@ def refusal(label: str, job: Mapping[str, Any] | None, now: dt.datetime,
     if at is None or now - at > hold:
         return ""
     where = f" on {job['runner_name']}" if job.get("runner_name") else ""
-    return (f"`{label}` refused run {job.get('run_id') or '?'}'s {BUILD_JOB} at \"{SETUP_STEP}\"{where} "
-            f"{max(0, round((now - at).total_seconds() / 60))} min ago (its admission: disk floor or job shape); "
+    step = CORRUPT_WORKSPACE_STEP if _corrupt_failed(job) else SETUP_STEP
+    why = "corrupt runner workspace" if _corrupt_failed(job) else "its admission: disk floor or job shape"
+    return (f"`{label}` refused run {job.get('run_id') or '?'}'s {job.get('name') or BUILD_JOB} at \"{step}\"{where} "
+            f"{max(0, round((now - at).total_seconds() / 60))} min ago ({why}); "
             f"held off for {round(hold.total_seconds() / 60)} min")
 
 
@@ -364,10 +385,15 @@ def blacksmith_route(variable: str, snapshot: Mapping[str, Any] | None, now: dt.
 # a dedicated nightly Mac's nightly-only-3 runner took 452 s to check out (14 s warm) and 282 s for Swift packages (1 s warm).
 NIGHTLY_ONLY_LABEL = "glaeda-nightly-only-m4pro"
 NIGHTLY_ONLY_BUILDER_LABEL = "glaeda-nightly-only-m4pro-builder"
+# RFD 0185 version-free twins (cmux-ci#1663 issues them beside the old labels; Leo, 2026-12-13: "we should deprecate
+# the galeda naming things"): either name of the pool takes the same route.
+NIGHTLY_ONLY_LABELS = (NIGHTLY_ONLY_LABEL, "mac-nightly-only")
+NIGHTLY_ONLY_BUILDER_LABELS = (NIGHTLY_ONLY_BUILDER_LABEL, "mac-nightly-only-builder")
 # The xl Mac Studio's own warm builders (two runners), asked for ahead of the M4 Pro pair's builders while
 # one is idle: the same Release compile measured 7.8 min there against 11.0 min p50 on an M4 Pro. The M4 Pro
 # builders, then the plain label, stay the fallback, so the nightly never waits on this one host.
 NIGHTLY_ONLY_XL_BUILDER_LABEL = "glaeda-nightly-only-xl-builder"
+NIGHTLY_ONLY_XL_BUILDER_LABELS = (NIGHTLY_ONLY_XL_BUILDER_LABEL, "mac-nightly-only-xl-builder")
 
 
 # The builder read is the dedicated path's only network call: an org-wide runner list can page for minutes, and
@@ -400,7 +426,7 @@ def nightly_only_builder_route(builder: str, fallback: str,
     No wait and no queue on a busy builder: GitHub never moves a queued job, so the build asks for the builder
     label only when it can start there now, and takes the plain all-nightly label otherwise (unread, offline, busy
     or unset). The builder label is a variable a mistyped or retired builder would leave with no fallback."""
-    if builder != NIGHTLY_ONLY_BUILDER_LABEL:
+    if builder not in NIGHTLY_ONLY_BUILDER_LABELS:
         return fallback, "no warm builder label" if not builder else f"`{builder}` is not the warm builder's label"
     if runners is None:
         return fallback, f"runners could not be read, so `{fallback}` rather than wait on `{builder}`"
@@ -409,14 +435,31 @@ def nightly_only_builder_route(builder: str, fallback: str,
         return [runner for runner in runners
                 if runner.get("status") == "online" and label in pool.runner_labels(runner)]
 
-    xl = carrying(NIGHTLY_ONLY_XL_BUILDER_LABEL)
-    if any(not runner.get("busy") for runner in xl):
-        return NIGHTLY_ONLY_XL_BUILDER_LABEL, f"`{NIGHTLY_ONLY_XL_BUILDER_LABEL}` has an idle runner now"
+    for xl_label in reversed(NIGHTLY_ONLY_XL_BUILDER_LABELS):
+        xl = carrying(xl_label)
+        if any(not runner.get("busy") for runner in xl):
+            return xl_label, f"`{xl_label}` has an idle runner now"
     m4pro = carrying(builder)
     if any(not runner.get("busy") for runner in m4pro):
         return builder, f"`{builder}` has an idle runner now"
     return fallback, f"`{builder}` is {'busy' if m4pro else 'offline'}, so `{fallback}`"
 
+
+
+def rc_xl_builder_route(runners: Sequence[Mapping[str, Any]] | None) -> tuple[str, str]:
+    """(the xl builder label while one of its runners is online and idle now, else "", why) for an Intel-bearing
+    release candidate's first app build (cmux#80376). Its two runners sit on one Mac Studio, so a queue there could
+    hold the RC for a whole build: an empty answer leaves build-nightly-app on its plain nightly label."""
+    if runners is None:
+        return "", f"runners could not be read, so not `{NIGHTLY_ONLY_XL_BUILDER_LABEL}`"
+    any_online = False
+    for xl_label in reversed(NIGHTLY_ONLY_XL_BUILDER_LABELS):
+        xl = [runner for runner in runners
+              if runner.get("status") == "online" and xl_label in pool.runner_labels(runner)]
+        any_online = any_online or bool(xl)
+        if any(not runner.get("busy") for runner in xl):
+            return xl_label, f"`{xl_label}` has an idle runner now"
+    return "", f"`{NIGHTLY_ONLY_XL_BUILDER_LABEL}` is {'busy' if any_online else 'offline'}"
 
 
 def write_output(env: Mapping[str, str], values: Mapping[str, str], lines: Sequence[str]) -> None:
@@ -441,6 +484,17 @@ def main(env: Mapping[str, str] = os.environ,
     attempt = (env.get("GITHUB_RUN_ATTEMPT") or "").strip()
     labels = (env.get("OWNED_LABELS") or "").split()
     xcode_probe = env.get("VERIFY_XCODE_27_2") == "true"
+    if list(argv[:1]) == ["rc-xl"]:
+        runners = None
+        if env.get("ROUTE_TOKEN"):
+            try:
+                runners = within(BUILDER_READ_SECONDS, lambda: (
+                    read_runners or (lambda token, name: pool.GitHub(token, name).runners()))(env["ROUTE_TOKEN"], repo))
+            except Exception as error:  # noqa: BLE001 - never fail the job; the plain label takes the build
+                print(f"::warning title=nightly build runner::could not list the xl builder ({str(error)[:200]})")
+        xl, why = rc_xl_builder_route(runners)
+        write_output(env, {"xl_builder": xl}, [f"Intel RC app: {xl or 'the plain nightly label'} ({why})"])
+        return 0
     # A separately enrolled all-nightly mini is an explicit reservation, not an
     # idle-capacity guess. Its first-attempt route survives routing-App quota
     # failures and a busy preceding nightly job. Retries keep the existing picker.
@@ -448,7 +502,7 @@ def main(env: Mapping[str, str] = os.environ,
     if (not xcode_probe and not argv and repo == "manaflow-ai/cmux" and attempt == "1"
             and env.get("GITHUB_REF") == "refs/heads/nightly-next"
             and env.get("GITHUB_EVENT_NAME") in {"push", "workflow_dispatch"}
-            and nightly_only == NIGHTLY_ONLY_LABEL):
+            and nightly_only in NIGHTLY_ONLY_LABELS):
         blacksmith, _ = blacksmith_route((env.get("CANDIDATE") or "").strip(), None, now,
                                          (env.get("EXCLUDE") or "").strip())
         # Only build-nightly-app reads `owned`; the helper and every light job keep the plain label.

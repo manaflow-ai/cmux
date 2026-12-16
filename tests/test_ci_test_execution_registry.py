@@ -45,11 +45,8 @@ import validate_test_execution_registry as validator  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 RUNNER = ROOT / "scripts" / "ci" / "run_python_test_lane.py"
-runner_spec = importlib.util.spec_from_file_location("run_python_test_lane", RUNNER)
-assert runner_spec and runner_spec.loader
-runner = importlib.util.module_from_spec(runner_spec)
-sys.modules[runner_spec.name] = runner
-runner_spec.loader.exec_module(runner)
+sys.path.insert(0, os.path.dirname(str(RUNNER)))
+import run_python_test_lane as runner  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
 
 
 GUARD_WORKFLOW = """\
@@ -456,10 +453,12 @@ class RegistryBlastRadiusTests(unittest.TestCase):
         end = block.index("      - name:", start + 1)
         step = block[start:end]
 
-        self.assertIn(
+        # cmux#76071 cuts the dead merge_group trigger (RFD 0217 R27), so the step may or may not still read
+        # github.event.merge_group.base_ref; either way the pull request's base ref comes first.
+        self.assertTrue(any(line in step for line in (
             "CMUX_TEST_REGISTRY_BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || '' }}",
-            step,
-        )
+            "CMUX_TEST_REGISTRY_BASE_REF: ${{ github.event.pull_request.base.ref || '' }}",
+        )), step)
         self.assertNotIn("github.event.pull_request.base.sha", step)
         self.assertIn(
             'git fetch --no-recurse-submodules --no-tags --depth=1 origin "$CMUX_TEST_REGISTRY_BASE_REF"',
@@ -1113,15 +1112,147 @@ class RegistrySplitTests(unittest.TestCase):
             (root / "tests" / f"{name}.py").write_text("", encoding="utf-8")
         other_before = (root / registry.FRAGMENTS / "other.toml").read_text(encoding="utf-8")
 
+        ci_before = (root / registry.FRAGMENTS / "ci.toml").read_text(encoding="utf-8")
         self.assertEqual(validator.register_derivable(root, only={"tests/test_ci_beta.py"}), ["tests/test_ci_beta.py"])
 
-        ci = (root / registry.FRAGMENTS / "ci.toml").read_text(encoding="utf-8")
-        self.assertLess(ci.index("test_ci_alpha"), ci.index("test_ci_beta"))
-        self.assertLess(ci.index("test_ci_beta"), ci.index("test_ci_mid"))
+        # RFD 0212: a new entry gets a file of its own; the area fragments never grow.
+        self.assertEqual((root / registry.FRAGMENTS / "ci.toml").read_text(encoding="utf-8"), ci_before)
+        self.assertEqual((root / registry.FRAGMENTS / "test_ci_beta.toml").read_text(encoding="utf-8"),
+                         '[[test]]\npath = "tests/test_ci_beta.py"\nlane = "linux-guard"\n')
         self.assertEqual((root / registry.FRAGMENTS / "other.toml").read_text(encoding="utf-8"), other_before)
         self.assertEqual(validator.register_derivable(root), ["tests/test_new_area.py"])
-        self.assertIn("tests/test_new_area.py", (root / registry.FRAGMENTS / "other.toml").read_text(encoding="utf-8"))
+        self.assertTrue((root / registry.FRAGMENTS / "test_new_area.toml").is_file())
+        self.assertEqual((root / registry.FRAGMENTS / "other.toml").read_text(encoding="utf-8"), other_before)
         self.assertEqual(registry.layout_findings(root), [])
+        self.assertIn("tests/test_ci_beta.py", [entry["path"] for entry in registry.load_tree(root)])
+
+    def test_an_entry_file_is_named_for_its_test_and_never_for_an_area(self) -> None:
+        self.assertEqual(registry.entry_name("tests/test_ci_foo.py"), "test_ci_foo.toml")
+        self.assertEqual(registry.entry_name("tests/ui-structure/test_x.py"), "ui-structure__test_x.toml")
+        self.assertEqual(registry.entry_name("tests/smoke.py"), "entry__smoke.toml")
+        self.assertFalse(registry.is_area_name(registry.entry_name("tests/smoke.py")))
+
+    def test_a_one_entry_file_in_the_wrong_name_warns_and_fix_renames_it(self) -> None:
+        root = self.make_legacy_root()
+        registry.split_legacy(root, minimum=2)
+        (root / registry.FRAGMENTS / "test_wrong.toml").write_text(
+            '[[test]]\npath = "tests/test_ci_beta.py"\nlane = "linux-guard"\n', encoding="utf-8")
+        self.assertTrue(any("test_ci_beta.py: registered in" in finding for finding in registry.layout_findings(root)))
+        self.assertEqual(registry.main(["--repo-root", str(root), "fix"]), 0)
+        self.assertFalse((root / registry.FRAGMENTS / "test_wrong.toml").exists())
+        self.assertTrue((root / registry.FRAGMENTS / "test_ci_beta.toml").is_file())
+        self.assertEqual(registry.layout_findings(root), [])
+
+
+class GrownFragmentGateTests(unittest.TestCase):
+    """RFD 0212's gate: a pull request may not add an entry to an area fragment (#80582 conflicted on ci.toml)."""
+
+    def setUp(self) -> None:
+        self.repo = Path(tempfile.mkdtemp(prefix="cmux-registry-gate-"))
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        self.git("init", "-q", "-b", "main")
+        (self.repo / "tests").mkdir()
+        (self.repo / registry.LEGACY).write_text(LEGACY_REGISTRY, encoding="utf-8")
+        registry.split_legacy(self.repo, minimum=2)
+        self.base = self.commit("fragments")
+
+    def git(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["git", "-c", "user.email=ci@example.com", "-c", "user.name=ci", *args],
+                              cwd=self.repo, check=True, capture_output=True, text=True)
+
+    def commit(self, message: str) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD").stdout.strip()
+
+    def test_an_appended_area_entry_is_refused_and_fix_base_moves_it_to_its_own_file(self) -> None:
+        ci = self.repo / registry.FRAGMENTS / "ci.toml"
+        ci.write_text(ci.read_text(encoding="utf-8") + '\n[[test]]\npath = "tests/test_ci_beta.py"\nlane = "linux-guard"\n',
+                      encoding="utf-8")
+        self.assertEqual(registry.grown_fragment_entries(self.repo, self.base), {"tests/test_ci_beta.py"})
+
+        self.assertEqual(registry.main(["--repo-root", str(self.repo), "fix", "--base", self.base]), 0)
+
+        self.assertEqual(registry.grown_fragment_entries(self.repo, self.base), set())
+        self.assertNotIn("test_ci_beta", ci.read_text(encoding="utf-8"))
+        self.assertTrue((self.repo / registry.FRAGMENTS / "test_ci_beta.toml").is_file())
+        self.assertEqual(registry.layout_findings(self.repo), [])
+
+    def test_a_moved_or_edited_area_entry_and_a_new_entry_file_pass(self) -> None:
+        ci = self.repo / registry.FRAGMENTS / "ci.toml"
+        ci.write_text(ci.read_text(encoding="utf-8").replace('lane = "legacy"', 'lane = "linux-guard"'),
+                      encoding="utf-8")
+        (self.repo / registry.FRAGMENTS / "test_ci_beta.toml").write_text(
+            '[[test]]\npath = "tests/test_ci_beta.py"\nlane = "linux-guard"\n', encoding="utf-8")
+        self.assertEqual(registry.grown_fragment_entries(self.repo, self.base), set())
+
+    def test_two_branches_adding_tests_to_one_area_merge_without_a_conflict(self) -> None:
+        for branch, name in (("one", "test_ci_beta"), ("two", "test_ci_gamma")):
+            self.git("checkout", "-q", "-b", branch, self.base)
+            (self.repo / "tests" / f"{name}.py").write_text("", encoding="utf-8")
+            fragments = registry.Fragments(self.repo)
+            fragments.put(f"tests/{name}.py", f'[[test]]\npath = "tests/{name}.py"\nlane = "linux-guard"')
+            fragments.write()
+            self.commit(name)
+        self.git("checkout", "-q", "one")
+        # merge-tree runs no merge driver, like GitHub's conflict check.
+        tree = subprocess.run(["git", "merge-tree", "--write-tree", "one", "two"], cwd=self.repo,
+                              capture_output=True, text=True)
+        self.assertEqual(tree.returncode, 0, tree.stdout)
+
+
+class LayoutFindingGateTests(unittest.TestCase):
+    """A misplaced or unsorted registry entry fails the change that makes it, and only that change.
+
+    cmux#78525 put tests/test_cmux_next_safe_storage_keys.py back in ci.toml beside its cmux.toml entry and
+    left ci.toml unsorted. The validator only warned, so the misfile landed, and the registry's own test
+    (test_the_checked_in_fragments_are_placed_and_sorted) went red only on later pull requests that edited
+    that test (cmux#76071, fixed by cmux#82374).
+    """
+
+    def make_root(self) -> Path:
+        root = Path(tempfile.mkdtemp(prefix="cmux-registry-layout-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / "tests").mkdir()
+        (root / ".github" / "workflows").mkdir(parents=True)
+        (root / ".github" / "workflows" / "ci-guards.yml").write_text(GUARD_WORKFLOW, encoding="utf-8")
+        for name in ("test_ci_zeta", "test_web_one", "test_ci_alpha", "test_lonely", "test_ci_mid", "test_ci_beta"):
+            (root / "tests" / f"{name}.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        (root / registry.LEGACY).write_text(LEGACY_REGISTRY, encoding="utf-8")
+        registry.split_legacy(root, minimum=2)
+        return root
+
+    @staticmethod
+    def misfile(root: Path) -> None:
+        """A ci entry appended to other.toml: in the wrong fragment, and other.toml no longer sorted."""
+        with (root / registry.FRAGMENTS / "other.toml").open("a", encoding="utf-8") as other:
+            other.write('\n[[test]]\npath = "tests/test_ci_beta.py"\nlane = "linux-guard"\n')
+
+    @staticmethod
+    def layout(findings: list[str]) -> list[str]:
+        return [finding for finding in findings if "registered in" in finding or "not sorted" in finding]
+
+    def test_a_clean_registry_has_no_layout_error(self) -> None:
+        errors, warnings, _ = validator.validate(self.make_root(), added=set(), base_duplicates=set())
+        self.assertEqual(self.layout(errors + warnings), [])
+
+    def test_a_misplaced_or_unsorted_entry_this_change_makes_fails(self) -> None:
+        root = self.make_root()
+        self.misfile(root)
+        errors, _, _ = validator.validate(root, added=set(), base_duplicates=set())
+        self.assertTrue(any(error.startswith("tests/test_ci_beta.py: registered in") for error in errors), errors)
+        self.assertTrue(any("other.toml: entries are not sorted" in error for error in errors), errors)
+
+    def test_a_layout_finding_the_base_already_has_only_warns(self) -> None:
+        root = self.make_root()
+        self.misfile(root)
+        # The base's tree is this tree: every finding is already so on the base.
+        with mock.patch.object(validator, "base_tree_findings", side_effect=lambda tree, base, judge: set(judge(tree))):
+            errors, warnings, _ = validator.registry_findings(root, "0" * 40)
+        self.assertEqual(self.layout(errors), [])
+        self.assertTrue(any(warning.startswith("tests/test_ci_beta.py: registered in")
+                            and warning.endswith("(already so on the base, so this warns)") for warning in warnings),
+                        warnings)
 
 
 class RegistrySplitGitTests(unittest.TestCase):
@@ -1263,6 +1394,19 @@ class LaneRunnerTests(unittest.TestCase):
         self.assertIn("FAILED: tests/test_par_fail.py (exit 3)", output)
         self.assertIn("FAILED: tests/test_par_other_fail.py (exit 3)", output)
 
+    def test_the_manual_sweep_runs_the_manual_lane_and_nothing_else(self) -> None:
+        # tests/test_ci_fork_runner_routing.py sat in the manual lane while red: no step ran it. The post-merge
+        # batch's manual-lane job runs --manual-sweep; --lane manual still refuses the inventory lane.
+        names = ["test_parked", "test_guarded"]
+        registry = ("version = 1\n" + self.entry("test_parked", "manual", 'reason = "parked"\n')
+                    + self.entry("test_guarded", "linux-guard"))
+        code, log, output = self.run_lane(registry, names, "--manual-sweep", "--jobs", "2", peers=1)
+        self.assertEqual(code, 0, output)
+        self.assertEqual([line.split()[:2] for line in log if line.startswith("start")], [["start", "test_parked"]], log)
+        with self.assertRaises(SystemExit) as refused:
+            self.run_lane(registry, names, "--lane", "manual", peers=1)
+        self.assertIn("inventory", str(refused.exception))
+
     def test_a_process_start_failure_reports_the_test_and_continues(self) -> None:
         original_popen = runner.subprocess.Popen
 
@@ -1318,6 +1462,152 @@ class LaneRunnerTests(unittest.TestCase):
         workflow = ["run: python3 scripts/verify-local.py --jobs 4\n"]
         discovered = validator.recipe_tests(workflow)
         self.assertIn("tests/test_normalize_pbxproj.py", discovered)
+
+
+
+class RegistryValidationCostTests(unittest.TestCase):
+    """Agent preflight gives the validator 30 s, and it took 28-45 s on real pull requests
+    (2026-12-15, runs 49674393630 and 49674408464: "timed out after 30s"): it re-read every
+    workflow file once per unregistered test, and read the base registry one `git show` per
+    fragment, which a blobless clone turns into one fetch per file. The cost is bounded by how
+    the work is shaped, so a slow runner cannot make it flaky, and the verdict is the old one."""
+
+    WORKFLOWS = {
+        "a.yml": "jobs:\n  a:\n    steps:\n      - run: python3 tests/test_one.py && python3 tests/test_one_more.py\n",
+        "b.yml": "jobs:\n  b:\n    steps:\n      - run: python3 tests/test_two.py  # and tests/test_on.py\n",
+        "c.yml": "jobs:\n  c:\n    steps:\n      - run: python3 xtests/test_three.pyc\n",
+        "d.yaml": "jobs:\n  d:\n    steps:\n      - run: echo tests/\n",
+    }
+    STEPS = "[[step]]\nrun = 'python3 tests/test_step.py'\n"
+    STEP_ENTRY = "run = 'python3 tests/nested/tests/test_deep.py'\n"
+    FRAGMENTS = 8
+
+    def setUp(self) -> None:
+        self.repo = Path(tempfile.mkdtemp(prefix="cmux-registry-cost-"))
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        self.git("init", "-q", "-b", "main")
+        for name, text in self.WORKFLOWS.items():
+            self.write(f".github/workflows/{name}", text)
+        self.write("ci/steps.toml", self.STEPS)
+        self.write("ci/steps.d/deep.toml", self.STEP_ENTRY)
+        self.registered = [f"tests/test_reg_{index}.py" for index in range(self.FRAGMENTS)]
+        self.unrun = [f"tests/test_unrun_{index}.py" for index in range(12)]
+        for name in ("one", "one_more", "on", "two", "three", "step", "deep"):
+            self.write(f"tests/test_{name}.py", "")
+        for path in [*self.registered, *self.unrun]:
+            self.write(path, "")
+        for index, path in enumerate(self.registered):
+            # A fragment with CRLF line ends: read from git as `git show` through text=True read it.
+            end = "\r\n" if index == 3 else "\n"
+            self.write(f"tests/test-execution.d/{registry.entry_name(path)}",
+                       end.join(["[[test]]", f'path = "{path}"', 'lane = "manual"', 'reason = "by hand"', ""]))
+        self.base = self.commit("base")
+        self.git("checkout", "-q", "-b", "feature")
+        self.write("tests/test_new.py", "")
+        self.write("tests/test_dead.py", "")
+        self.write(f"tests/test-execution.d/{registry.entry_name('tests/test_dead.py')}",
+                   '[[test]]\npath = "tests/test_dead.py"\nlane = "linux-guard"\n')
+        self.commit("feature: a test no step runs, registered linux-guard")
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", "-c", "user.email=ci@example.com", "-c", "user.name=ci",
+                               "-c", "core.autocrlf=false", *args],
+                              cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def write(self, path: str, text: str) -> None:
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(text.encode("utf-8"))
+
+    def commit(self, message: str) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def test_each_workflow_file_is_read_at_most_once_per_validation(self) -> None:
+        reads: dict[str, int] = {}
+        real = Path.read_text
+
+        def counting(path: Path, *args, **kwargs):
+            reads[str(path)] = reads.get(str(path), 0) + 1
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", counting):
+            errors, _, _ = validator.registry_findings(self.repo, self.base)
+        self.assertTrue(errors, "the fixture must reach the base-tree judgement")
+        workflow_reads = {path: count for path, count in reads.items()
+                          if "/.github/workflows/" in path or "/ci/steps" in path}
+        self.assertTrue(workflow_reads)
+        self.assertEqual({path: count for path, count in workflow_reads.items() if count > 1}, {},
+                         "a workflow or step file was read more than once in one validation")
+
+    def test_the_base_registry_is_read_in_a_bounded_number_of_git_calls(self) -> None:
+        calls: list[list[str]] = []
+        real = subprocess.Popen
+
+        def counting(args, *rest, **kwargs):
+            if list(args)[:1] == ["git"]:
+                calls.append(list(args))
+            return real(args, *rest, **kwargs)
+
+        with mock.patch.object(subprocess, "Popen", side_effect=counting):
+            entries = registry.load_tree_at(self.repo, self.base)
+        self.assertEqual(len(entries), self.FRAGMENTS)
+        self.assertLessEqual(len(calls), 4, f"{self.FRAGMENTS} fragments took {len(calls)} git calls: {calls}")
+
+    def test_the_base_registry_reads_as_git_show_read_it(self) -> None:
+        names = self.git("ls-tree", "--name-only", self.base, "--", "tests/test-execution.d/").splitlines()
+        shown = [(name, subprocess.run(["git", "show", f"{self.base}:{name}"], cwd=self.repo, check=True,
+                                       capture_output=True, text=True).stdout) for name in sorted(names)]
+        self.assertEqual(registry.registry_sources_at(self.repo, self.base), shown)
+
+    def test_a_path_is_found_exactly_where_a_substring_scan_finds_it(self) -> None:
+        text = "\n".join([*self.WORKFLOWS.values(), self.STEPS, self.STEP_ENTRY,
+                          "tests/tests/test_x.py", "atests/test_y.py.bak", "tests/test_z", "tests/ test_w.py"])
+        index = validator.PathIndex(text)
+        candidates = ["tests/test_one.py", "tests/test_on.py", "tests/test_o", "tests/test_one_more.py",
+                      "tests/test_three.py", "tests/test_three.pyc", "tests/test_deep.py", "tests/test_x.py",
+                      "tests/tests/test_x.py", "tests/test_y.py", "tests/test_y.py.bak", "tests/test_z.py",
+                      "tests/test_z", "tests/test_w.py", "tests/ test_w.py", "tests/", "test_one.py",
+                      "tests/test_missing.py", "tests/test_step.py", "tests/test_on.py  ", ""]
+        for path in candidates:
+            self.assertEqual(path in index, path in text, path)
+
+    def test_the_workflow_named_for_each_test_is_the_first_whose_text_runs_it(self) -> None:
+        workflows = self.repo / ".github" / "workflows"
+        steps = [self.repo / "ci" / "steps.toml", *sorted((self.repo / "ci" / "steps.d").glob("*.toml"))]
+
+        def scan(path: str) -> str | None:
+            for workflow in sorted(workflows.glob("*.y*ml")):
+                if path in workflow.read_text(encoding="utf-8"):
+                    return workflow.name
+            return "pr-pipeline.yml" if any(path in step.read_text(encoding="utf-8") for step in steps) else None
+
+        texts = validator.WorkflowTexts(workflows)
+        for test in sorted((self.repo / "tests").glob("test_*.py")):
+            path = test.relative_to(self.repo).as_posix()
+            self.assertEqual(validator.workflow_running(path, workflows, texts), scan(path), path)
+            self.assertEqual(validator.workflow_running(path, workflows), scan(path), path)
+
+    def test_the_verdict_is_unchanged(self) -> None:
+        env = {**os.environ, "GITHUB_ACTIONS": "true"}
+        env.pop("GITHUB_STEP_SUMMARY", None)
+        result = subprocess.run([sys.executable, "-I", str(VALIDATOR), "--repo-root", str(self.repo),
+                                 "--base-sha", self.base], cwd=self.repo, capture_output=True, text=True,
+                                env=env, stdin=subprocess.DEVNULL)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        errors = [line for line in result.stderr.splitlines() if line.startswith("  - ")]
+        self.assertEqual(len(errors), 1, result.stdout + result.stderr)
+        self.assertIn("tests/test_dead.py: linux-guard lane is not run by any workflow", errors[0])
+        out = result.stdout
+        for path, workflow in (("tests/test_one.py", "a.yml"), ("tests/test_on.py", "b.yml"),
+                               ("tests/test_three.py", "c.yml"), ("tests/test_step.py", "pr-pipeline.yml"),
+                               ("tests/test_deep.py", "pr-pipeline.yml")):
+            self.assertIn(f"Lane derived from .github/workflows/{workflow}, which already runs {path}.", out)
+        for path in [*self.unrun, "tests/test_new.py"]:
+            self.assertIn(f"No workflow runs {path} directly", out)
+        self.assertIn("tests/test_new.py: added by this pull request with no execution registry entry", out)
+        self.assertIn("tests/test_unrun_0.py: test exists but has no execution registry entry", out)
 
 
 if __name__ == "__main__":

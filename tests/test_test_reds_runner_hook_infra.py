@@ -1,14 +1,13 @@
 """scripts/ci/test_reds.py runner_hook_infra: a job its container hook could not place (the controller refused the
 lease, no machine took it, the worker went silent mid-step) is the infrastructure's red, re-run, never the change's.
 The two logs are excerpts of 2026-12-10 jobs that were stopped as their own red on exactly these lines."""
-import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("test_reds", ROOT / "scripts/ci/test_reds.py")
-reds = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(reds)
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import test_reds as reds  # by name: one module object (tests/test_script_module_loads.py)
 
 HOOK = "/opt/runner-slots/bin/runner-hook.sh"
 LEASE_503 = f"""2026-12-10T00:16:29.0719593Z ##[group]Run '{HOOK}'

@@ -140,6 +140,23 @@ cap_clippy_jobs() {
   jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
   [[ -z "$jobs" ]] || { export CARGO_BUILD_JOBS="$jobs"; echo "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"; }
 }
+# Match cmux-tui-clippy-seed.yml and cmux-next-fast-gates.yml: Cargo fingerprints registry crates
+# by their absolute $CARGO_HOME path, so clippy-base-seed.sh restore skips the seed whenever
+# CARGO_HOME differs from the seed's cargo-home. Prepare the seed's CARGO_HOME before restoring.
+prepare_clippy_seed_cargo_home() {
+  local have="${CARGO_HOME:-$HOME/.cargo}" want name
+  if ! want="$(bash "$root/scripts/ci/clippy-base-seed.sh" cargo-home-prepare)" || [[ -z "$want" ]]; then
+    echo "clippy seed cargo-home: keeping $have (seed will be skipped)"
+    return 0
+  fi
+  for name in config.toml config credentials.toml; do
+    if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then
+      ln -s "$have/$name" "$want/$name" || true
+    fi
+  done
+  export CARGO_HOME="$want"
+  echo "CARGO_HOME=$want (was $have)"
+}
 # Puts the cargo rustup selects in ROOT first on PATH, for the rest of the step.
 use_root_cargo() { # ROOT
   local cargo_bin
@@ -488,6 +505,9 @@ if [[ "$mode" == clippy-changed ]]; then
   # reach comes from the shared cache, as the registry crates already do; the lint flags, targets and verdict are the
   # same. head-check sets it too: the two share this target, and a different setting would recheck it all.
   export CARGO_INCREMENTAL=0
+  # Match cmux-tui-clippy-seed.yml and compile-rust so acpmux-build-id / cmux-build-identity stay
+  # fresh against the base seed and never invalidate the shared warm target across commits.
+  export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
   step "clippy-changed self-test" python3 .github/scripts/test_cmux_tui_clippy_changed.py
   tools="$(mktemp -d)"
   cp .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py "$tools/"
@@ -504,6 +524,7 @@ if [[ "$mode" == clippy-changed ]]; then
   # A cold step (no free slot) builds it in its own checkout as before, and the worker removes it with the checkout.
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
   echo "cargo target: $CARGO_TARGET_DIR"
+  step "clippy seed cargo-home" prepare_clippy_seed_cargo_home
   # A cold target (a just-created slot or a per-job checkout) starts from the base's build, written only by
   # cmux-tui-clippy-seed.yml on feat-cmux-next; a reused slot is left alone, a miss builds cold as before.
   step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
@@ -559,10 +580,12 @@ if [[ "$mode" == head-check ]]; then
   echo "base: $base"
   # Not incremental, as clippy-changed (whose warm target this shares): sccache serves the unchanged crates.
   export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline CARGO_INCREMENTAL=0
+  export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
   ghostty_next || exit 3
   if ! command -v zig >/dev/null 2>&1; then ./scripts/install-zig-ci.sh || exit 3; fi
   use_pinned_cargo "$root/cmux-tui" || exit 3
   use_pinned_go "$root" || exit 3
+  prepare_clippy_seed_cargo_home
   cargo_mem_cap
   # clippy-changed's warm target: the dependencies are the same check metadata, so a warm slot rechecks only what
   # changed (HQ build-fleet step_warm.go keeps the checkout's .build between steps).
@@ -601,31 +624,56 @@ if [[ "$mode" == land-gates ]]; then
   tree="$lg_dir/merge"
   lg_cleanup() { git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -rf "$lg_dir"; }
   trap lg_cleanup EXIT
-  # The ci-stable overlay the checkout got (ci_infra_overlay.sh on Actions, the worker's overlayStepInfra on the
-  # pool) changed $root's scripts/ci, not the merge worktree's: cmux#79347's land gates (2026-12-10) ran the TIP
-  # tree's own scripts/ci, without command_lines or apt-retry.sh, and 63 test files failed that ci-stable passes
-  # (RFD 0284). Lay every scripts/ci file the checkout has changed or added over $tree's.
-  lg_overlay() {
-    local f n=0
-    while IFS= read -r f; do
-      [[ -n "$f" && -f "$root/$f" ]] || continue
-      mkdir -p "$tree/$(dirname "$f")" && cp -p "$root/$f" "$tree/$f" || exit 3
-      n=$((n + 1))
-    done < <(git -C "$root" ls-files -m -o --exclude-standard -- scripts/ci)
-    (( n == 0 )) || echo "land-gate checkout: $n scripts/ci file(s) of this checkout's ci-stable overlay laid over it"
-  }
+  # When the launcher provides ci-stable (RFD 0284), each fresh worktree lays its scripts and tests directly from
+  # that checkout. Older launchers only overlaid scripts/ci on the initial checkout, so snapshot those files.
+  stable_root="${CMUX_CI_STABLE_ROOT:-}"
+  overlay_dir=""
+  overlay_count=0
+  if [[ -n "$stable_root" ]]; then
+    if [[ "$stable_root" != /* ]]; then
+      echo "land gates: CMUX_CI_STABLE_ROOT must be an absolute path" >&2
+      exit 3
+    fi
+  else
+    overlay_dir="$lg_dir/overlay"
+    git -C "$root" ls-files -z -m -o --exclude-standard -- scripts/ci > "$lg_dir/overlay-paths" || exit 3
+    while IFS= read -r -d '' f; do
+      [[ -f "$root/$f" ]] || continue
+      path="${f#scripts/ci/}"
+      mkdir -p "$(dirname "$overlay_dir/$path")" && cp -p "$root/$f" "$overlay_dir/$path" || exit 3
+      overlay_count=$((overlay_count + 1))
+    done < "$lg_dir/overlay-paths"
+    if (( overlay_count == 0 )); then
+      overlay_dir=""
+    fi
+  fi
   lg_merge() { # TIP: $tree is TIP with HEAD merged in, and $steps its routed land_gate steps; 1 on a conflict
     git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true
     git -C "$root" worktree add --quiet --detach "$tree" "$1" || exit 3
     git -C "$tree" -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||
       return 1
-    lg_overlay
+    if [[ -n "$stable_root" ]]; then
+      # Before the overlay replaces them: a changed tests/ or scripts/ci file ci-stable owns with other bytes (and no
+      # staged copy of those bytes) would run as ci-stable's, never as the pull request's. Fail early, naming the step.
+      lg_rc=0
+      # --base: TIP, the gate's own base (never the pull request's); a staged copy rebased onto it by a clean
+      # 3-way merge that equals the tree's file is kept too, so a base edit after staging needs no restage.
+      python3 -IB "$stable_root/scripts/ci/staged_tests.py" check --root "$stable_root" --tree "$tree" --base "$1" \
+        --changed-file "$lg_dir/changed" || lg_rc=$?
+      [[ "$lg_rc" -ne 1 ]] || exit 1
+      python3 -IB "$stable_root/scripts/ci/staged_tests.py" overlay --root "$stable_root" --tree "$tree" \
+        --base "$1" || exit 3
+    elif [[ -n "$overlay_dir" ]]; then
+      mkdir -p "$tree/scripts/ci" && cp -pR "$overlay_dir/." "$tree/scripts/ci/" || exit 3
+      echo "land-gate checkout: $overlay_count scripts/ci file(s) of this checkout's ci-stable overlay laid over it"
+    fi
     git -C "$tree" show --no-notes --no-show-signature --no-patch \
       --format='land-gate checkout: commit=%H tree=%T parents=%P' HEAD ||
       echo "land-gate checkout: unavailable" >&2
     steps="$(cd "$tree" && python3 -c 'import sys; sys.path.insert(0, "scripts/ci"); import ci_steps as c; print(" ".join(c.controller_land_gates(c.load(c.TABLE), open(sys.argv[1]).read().split())))' "$lg_dir/changed")" || exit 3
     echo "routed land_gate steps: ${steps:-none}"
   }
+  judged_at_tip=0
   # The base branch's tip now, when the recorded TIP is behind it on that branch; empty otherwise.
   lg_newer_tip() {
     local remote now
@@ -640,7 +688,16 @@ if [[ "$mode" == land-gates ]]; then
     [[ "$now" != "$tip" ]] && git -C "$root" merge-base --is-ancestor "$tip" "$now" && echo "$now"
     return 0
   }
-  if ! lg_merge "$tip"; then
+  # Judge ONCE, at the tip the land merges into. The recorded base can be behind that tip by the minutes a queued step
+  # waited, and a pass at the stale base that reads red used to be run again in full at the tip below: on the pool
+  # overflow (Blacksmith 8 vcpu) cmux#81291's two passes ran 24 + 19 min past the controller's 38m18s bound (3x the
+  # class p90 of 766 s) and the run was stopped as a "max run time" fault, 3 attempts running. A tip that does not
+  # merge keeps the recorded base's pass. Detector: tests/test_feat_parity_land_gates_base_tip.py.
+  if now="$(lg_newer_tip)" && [[ -n "$now" ]] && lg_merge "$now"; then
+    echo "land gates: $requiredChecksBranch moved to ${now:0:12} since the recorded base ${tip:0:12}; judged once, at the tip"
+    tip="$now"
+    judged_at_tip=1
+  elif ! lg_merge "$tip"; then
     echo "error: $head does not merge cleanly into $tip; update the branch" >&2
     step_rows+=("merge into ${tip:0:12}"$'\t'"FAIL (conflict)"$'\t'"0")
     first_rc=1
@@ -652,7 +709,8 @@ if [[ "$mode" == land-gates ]]; then
   fi
   lg_run() {
     local rc=0
-    (cd "$tree" && python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps") || rc=$?
+    (cd "$tree" && CMUX_LAND_GATE_CI_OVERLAY="$overlay_dir" CMUX_LAND_GATE_WORKTREE="$(pwd -P)" \
+      python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps") || rc=$?
     # ci/run exits 1 for a blocking step's red; any other code is the runner's own fault, not a verdict.
     [[ "$rc" -eq 0 || "$rc" -eq 1 ]] || rc=3
     return "$rc"
@@ -663,7 +721,7 @@ if [[ "$mode" == land-gates ]]; then
   # (2026-12-09 23:12Z) was merged into its recorded base 355fb131, where tests/test_ci_workflows_registered.py still
   # listed five workflows #76734 deleted; #78666 fixed the list on feat-cmux-next at 22:25Z, and the PR read red for
   # it. Only a red at the tip is the PR's. Detector: tests/test_feat_parity_land_gates_base_tip.py.
-  if [[ "$last_rc" -eq 1 ]] && now="$(lg_newer_tip)" && [[ -n "$now" ]]; then
+  if [[ "$last_rc" -eq 1 && "$judged_at_tip" -ne 1 ]] && now="$(lg_newer_tip)" && [[ -n "$now" ]]; then
     echo "land gates: red merged into the recorded base ${tip:0:12}; $requiredChecksBranch moved to ${now:0:12} since, and the land merges into that: judged there"
     if lg_merge "$now"; then
       unset 'step_rows[${#step_rows[@]}-1]'
@@ -705,6 +763,7 @@ if [[ "$mode" == compile-rust ]]; then
   step "pinned go" use_pinned_go "$root"
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
   echo "cargo target: $CARGO_TARGET_DIR"
+  step "clippy seed cargo-home" prepare_clippy_seed_cargo_home
   step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
   step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi

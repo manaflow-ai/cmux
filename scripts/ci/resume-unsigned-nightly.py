@@ -56,7 +56,8 @@ def validate(run, jobs, artifacts, repo, run_id, attempt):
             "source must have completed; never race a live run")
     producers = {}
     for name in {owner for owner, _ in ARTIFACTS.values()}:
-        candidates = [job for job in jobs if job.get("name") == name]
+        # A job nightly.yml calls from a reusable workflow under the same id (build-nightly-app) is "name / name".
+        candidates = [job for job in jobs if job.get("name") in (name, f"{name} / {name}")]
         require(len(candidates) == 1 and candidates[0].get("conclusion") == "success" and
                 candidates[0].get("run_attempt") == int(attempt), f"producer {name} did not succeed in requested attempt")
         producers[name] = candidates[0]

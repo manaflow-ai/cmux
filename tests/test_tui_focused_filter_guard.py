@@ -7,7 +7,8 @@ from pathlib import Path
 
 import yaml
 
-import workflow_jobs
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 from runs_on_labels import disallowed_labels, linux_runner_values
 
 
@@ -443,8 +444,8 @@ def test_lint_is_one_required_job_and_os_matrix_only_runs_behavior_tests() -> No
     test_commands = "\n".join(str(step.get("run", "")) for step in test["steps"])
     gate_commands = "\n".join(str(step.get("run", "")) for step in gate["steps"])
 
-    # ci-infra-overlay lays cmux-infra scripts/ci before lint reads it (RFD 0284).
-    assert sorted([lint["needs"]] if isinstance(lint["needs"], str) else lint["needs"]) == ["ci-infra-overlay", "validate-inputs"], lint["needs"]
+    needs = lint["needs"]
+    assert sorted([needs] if isinstance(needs, str) else needs) == ["validate-inputs"], needs
     assert lint["name"] == "lint (${{ matrix.os }})"
     assert lint["strategy"]["fail-fast"] is False
     [row] = lint["strategy"]["matrix"]["include"]

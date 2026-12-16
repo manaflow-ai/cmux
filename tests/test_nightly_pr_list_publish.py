@@ -21,13 +21,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
-from nightly_workflow_text import nightly_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
-# Read with its moved step scripts put back inline: "Fetch the published span" runs
-# scripts/ci/nightly-steps/inline-33-fetch-the-published-span.sh.
-JOBS = workflow_jobs.jobs(nightly_text())
+JOBS = workflow_jobs.jobs(WORKFLOW)
 
 
 def step(job: str, name: str) -> dict:
@@ -46,8 +43,12 @@ class SpanFetchAuth(unittest.TestCase):
     def test_published_in_fetches_the_span_with_the_job_token(self):
         fetch = step("published-in", "Fetch the published span")
         self.assertEqual(fetch.get("env", {}).get("GH_TOKEN"), "${{ github.token }}")
-        self.assertIn("http.https://github.com/.extraheader", fetch["run"])
-        self.assertIn("::add-mask::", fetch["run"])
+        # The body moved to scripts/ci/nightly-steps/ (cmux, nightly.yml inline-N-*.sh): read the script it runs.
+        run = str(fetch["run"]).strip()
+        if run.startswith("bash scripts/ci/nightly-steps/") and run.endswith(".sh") and " " not in run[5:]:
+            run = (ROOT / run[5:]).read_text(encoding="utf-8")
+        self.assertIn("http.https://github.com/.extraheader", run)
+        self.assertIn("::add-mask::", run)
 
 
 class CommentArgs(unittest.TestCase):

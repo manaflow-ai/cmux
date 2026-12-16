@@ -85,5 +85,84 @@ class PrivateNamesLocal(unittest.TestCase):
         self.assertNotIn("remote add origin", workflow)
 
 
+SUPERSEDE_CHECKER = '''
+CHECKED = []
+EVENT = %r
+LIVE = %r
+def event_pull_request(number, path=None, attempt=None):
+    return EVENT
+def _get(path, token, raw=False, **kw):
+    if path == "/repos/o/r/pulls/5":
+        return LIVE
+    raise AssertionError("unexpected read: " + path)
+def main(argv):
+    CHECKED.append(argv)
+    # The real checker reads the event's title and body: a private name there is a red.
+    return 1 if "PRIVATE" in ((EVENT or {}).get("body") or "") + ((EVENT or {}).get("title") or "") else 0
+'''
+
+
+class SameHeadSupersede(unittest.TestCase):
+    """2026-12-14: one commit's private-names ran 3-4 times (opened or synchronize, then a CI bot's and a review
+    bot's body edits seconds later, each an `edited` event with changes.body). A run that starts after a newer
+    title, body or base edit at the same head checks text the newer run checks again; it ends at once instead."""
+
+    def run_checker(self, event, live):
+        with tempfile.TemporaryDirectory() as tmp:
+            checker = Path(tmp) / "checker.py"
+            checker.write_text(SUPERSEDE_CHECKER % (event, live))
+            loaded = []
+            real_load = local.load
+
+            def load(path):
+                loaded.append(real_load(path))
+                return loaded[-1]
+            local.load = load
+            try:
+                code = local.main([str(checker), tmp, "a" * 40, "o/r", "5"])
+            finally:
+                local.load = real_load
+            return code, loaded[0].CHECKED
+
+    def pr(self, sha="a" * 40, title="t", body="b", base="feat-cmux-next"):
+        return {"number": 5, "title": title, "body": body, "head": {"sha": sha}, "base": {"ref": base}}
+
+    def test_a_newer_body_edit_at_the_same_head_skips_the_check(self):
+        code, checked = self.run_checker(self.pr(body="b"), self.pr(body="b\n\nSummary by a review bot"))
+        self.assertEqual(code, 0)
+        self.assertEqual(checked, [], "a run superseded at the same head must not run the checker")
+
+    def test_a_newer_title_or_base_edit_at_the_same_head_skips_the_check(self):
+        for live in (self.pr(title="t2"), self.pr(base="main")):
+            code, checked = self.run_checker(self.pr(), live)
+            self.assertEqual((code, checked), (0, []))
+
+    def test_the_newest_event_still_checks(self):
+        code, checked = self.run_checker(self.pr(), self.pr())
+        self.assertEqual((code, len(checked)), (0, 1))
+
+    def test_an_edit_that_adds_a_private_name_is_checked_and_red(self):
+        # The edit is its own newest event (event text == live text): it is checked, never skipped, and fails.
+        edited = self.pr(body="b PRIVATE")
+        code, checked = self.run_checker(edited, edited)
+        self.assertEqual((code, len(checked)), (1, 1))
+        # The run of the event before that edit is superseded; the edit's own run above carries the red.
+        code, checked = self.run_checker(self.pr(body="b"), edited)
+        self.assertEqual((code, checked), (0, []))
+
+    def test_a_moved_head_is_not_a_same_head_supersede(self):
+        code, checked = self.run_checker(self.pr(body="b"), self.pr(sha="c" * 40, body="other"))
+        self.assertEqual(len(checked), 1)
+
+    def test_an_unreadable_live_pull_request_checks(self):
+        for live in (None, [], "x"):
+            code, checked = self.run_checker(self.pr(), live)
+            self.assertEqual(len(checked), 1)
+
+    def test_a_missing_body_reads_as_empty(self):
+        code, checked = self.run_checker(self.pr(body=None), self.pr(body=""))
+        self.assertEqual(len(checked), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import argparse
 import ast
-import io
+import bisect
 import json
 import os
 import re
@@ -73,7 +73,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_execution_registry import (  # noqa: E402
-    FRAGMENTS, LEGACY, Fragments, layout_findings, load_tree, load_tree_at, registry_sources,
+    FRAGMENTS, LEGACY, Fragments, entry_name, grown_fragment_entries, layout_findings, load_tree, load_tree_at,
+    extract_tree_at, registry_sources,
 )
 import workload_entrypoints  # noqa: E402
 
@@ -140,7 +141,63 @@ def workflow_files(workflows: Path = WORKFLOWS) -> list[Path]:
     return sorted(workflows.glob("*.y*ml"))
 
 
-def all_workflow_text(workflows: Path = WORKFLOWS) -> str:
+# A registry path is made of these characters only, so a run of them starting at "tests/" in a text
+# holds every registry path that occurs there as one of its prefixes.
+_PATH_TOKEN_RE = re.compile(r"tests/[A-Za-z0-9_./-]*")
+_PATH_TOKEN_STARTS_RE = re.compile(r"(?=(tests/[A-Za-z0-9_./-]*))")
+
+
+class PathIndex:
+    """`path in text`, answered from one pass over `text` instead of one scan per path.
+
+    The workflows are 10 MB of text over hundreds of files, and the validator asks whether each of
+    thousands of paths occurs in them; a substring scan per question made that most of its run.
+    The answer is the same as `path in text`: a path outside the index's alphabet is scanned for.
+    """
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self._tokens: list[str] | None = None
+
+    def __contains__(self, path: object) -> bool:
+        if not isinstance(path, str) or not _PATH_TOKEN_RE.fullmatch(path):
+            return path in self.text  # type: ignore[operator]
+        if self._tokens is None:
+            self._tokens = sorted({match.group(1) for match in _PATH_TOKEN_STARTS_RE.finditer(self.text)})
+        at = bisect.bisect_left(self._tokens, path)
+        return at < len(self._tokens) and self._tokens[at].startswith(path)
+
+
+class WorkflowTexts:
+    """Every workflow file and step-table file under `workflows`, each read once.
+
+    One validation asks the workflows about every test. Reading them per question re-read 430
+    files (10 MB) once per unregistered test, ~178k reads, and agent preflight's 30 s bound on the
+    validator ran out (cmux runs 49674393630, 49674408464, 2026-12-15).
+    """
+
+    def __init__(self, workflows: Path = WORKFLOWS) -> None:
+        self.workflows = workflows
+        self.files = [(workflow.name, workflow.read_text(encoding="utf-8")) for workflow in workflow_files(workflows)]
+        table = workflows.parents[1] / STEP_TABLE
+        self.steps: list[str] = []
+        if table.is_file():
+            self.steps.append(table.read_text(encoding="utf-8"))
+            entries = table.parent / "steps.d"  # one file per step (scripts/ci/ci_steps.py ENTRIES)
+            self.steps.extend(f.read_text(encoding="utf-8") for f in sorted(entries.glob("*.toml")))
+        self._file_indexes = [(name, PathIndex(text)) for name, text in self.files]
+        self._step_indexes = [PathIndex(text) for text in self.steps]
+
+    def running(self, path: str) -> str | None:
+        for name, index in self._file_indexes:
+            if path in index:
+                return name
+        if any(path in index for index in self._step_indexes):
+            return "pr-pipeline.yml"
+        return None
+
+
+def all_workflow_text(workflows: Path = WORKFLOWS, texts: WorkflowTexts | None = None) -> str:
     """Every workflow's text, for asking whether a path is executed anywhere.
 
     A Linux guard does not have to live in ci-guards.yml to be live. The
@@ -149,14 +206,10 @@ def all_workflow_text(workflows: Path = WORKFLOWS) -> str:
     ci-guards.yml alone rejects a test that demonstrably executes on every
     pull request.
     """
-    texts = [workflow.read_text(encoding="utf-8") for workflow in workflow_files(workflows)]
+    loaded = texts if texts is not None else WorkflowTexts(workflows)
     # The step table's steps run in pr-pipeline.yml through `ci/run` (ci/steps.toml): its text is workflow text.
-    table = workflows.parents[1] / STEP_TABLE
-    if table.is_file():
-        texts.append(table.read_text(encoding="utf-8"))
-        entries = table.parent / "steps.d"  # one file per step (scripts/ci/ci_steps.py ENTRIES)
-        texts.extend(f.read_text(encoding="utf-8") for f in sorted(entries.glob("*.toml")))
-    text = "\n".join(texts)
+    texts_list = [text for _, text in loaded.files] + loaded.steps
+    text = "\n".join(texts_list)
     # A step that runs a workload profile runs that profile's entrypoint and
     # everything the entrypoint names. An unresolvable profile adds nothing,
     # so the tests it would run read as unrun rather than passing unseen.
@@ -164,7 +217,7 @@ def all_workflow_text(workflows: Path = WORKFLOWS) -> str:
         profiles = workload_entrypoints.entrypoints(text, workflows.parents[1])
     except (OSError, UnicodeError, ValueError, KeyError):
         profiles = []
-    return "\n".join([text, *recipe_tests(texts, workflows), *(script for _, script in profiles)])
+    return "\n".join([text, *recipe_tests(texts_list, workflows), *(script for _, script in profiles)])
 
 
 def recipe_tests(workflow_texts: list[str], workflows: Path = WORKFLOWS) -> list[str]:
@@ -241,34 +294,28 @@ def recipe_checks(source: str) -> list[tuple[str, list[str]]]:
     return []
 
 
-def runner_lanes(workflows: Path = WORKFLOWS) -> set[str]:
+def runner_lanes(workflows: Path = WORKFLOWS, texts: WorkflowTexts | None = None) -> set[str]:
     lanes: set[str] = set()
-    for workflow in workflow_files(workflows):
-        lanes.update(runner_lanes_from_workflow_text(workflow.read_text(encoding="utf-8")))
+    for _, text in (texts if texts is not None else WorkflowTexts(workflows)).files:
+        lanes.update(runner_lanes_from_workflow_text(text))
     return lanes
 
 
-def workflow_running(path: str, workflows: Path = WORKFLOWS) -> str | None:
+def workflow_running(path: str, workflows: Path = WORKFLOWS, texts: WorkflowTexts | None = None) -> str | None:
     """The first workflow whose text already runs `path`, if any."""
-    for workflow in workflow_files(workflows):
-        if path in workflow.read_text(encoding="utf-8"):
-            return workflow.name
-    table = workflows.parents[1] / STEP_TABLE
-    if table.is_file() and any(path in f.read_text(encoding="utf-8")
-                               for f in (table, *sorted((table.parent / "steps.d").glob("*.toml")))):
-        return "pr-pipeline.yml"
-    return None
+    return (texts if texts is not None else WorkflowTexts(workflows)).running(path)
 
 
-def registration_hint(path: str, workflows: Path = WORKFLOWS, live_lanes: set[str] | None = None) -> str:
+def registration_hint(path: str, workflows: Path = WORKFLOWS, live_lanes: set[str] | None = None,
+                      texts: WorkflowTexts | None = None) -> str:
     """The exact TOML block to paste, with a lane filled in where we can derive one."""
-    workflow = workflow_running(path, workflows)
+    workflow = workflow_running(path, workflows, texts)
     if workflow is not None:
         lane = DIRECT_RUN_LANE
         rationale = f"Lane derived from .github/workflows/{workflow}, which already runs {path}."
     else:
         lane = "<lane>"
-        lanes = sorted(live_lanes or runner_lanes(workflows))
+        lanes = sorted(live_lanes or runner_lanes(workflows, texts))
         choices = ", ".join(lanes) if lanes else "(no runner lane is wired up)"
         rationale = (
             f"No workflow runs {path} directly, so pick the lane that should own it.\n"
@@ -278,7 +325,7 @@ def registration_hint(path: str, workflows: Path = WORKFLOWS, live_lanes: set[st
         )
     return (
         "\n      Run python3 scripts/ci/validate_test_execution_registry.py --write, or paste into\n"
-        f"      {registry_file_hint(path, workflows.parents[1])} (entries sorted by path):\n\n"
+        f"      {registry_file_hint(path, workflows.parents[1])}:\n\n"
         "          [[test]]\n"
         f'          path = "{path}"\n'
         f'          lane = "{lane}"\n\n'
@@ -287,13 +334,10 @@ def registration_hint(path: str, workflows: Path = WORKFLOWS, live_lanes: set[st
 
 
 def registry_file_hint(path: str, root: Path = ROOT) -> str:
-    """The registry file a test's entry goes in: its area's fragment, or the old single file."""
+    """The registry file a test's entry goes in: a file of its own, or the old single file."""
     if not (root / FRAGMENTS).is_dir():
         return LEGACY
-    from test_execution_registry import fragment_for  # noqa: PLC0415
-
-    areas = {fragment.name.removesuffix(".toml") for fragment in (root / FRAGMENTS).glob("*.toml")}
-    return f"{FRAGMENTS}/{fragment_for(path, areas)}"
+    return f"{FRAGMENTS}/{entry_name(path)}"
 
 
 def merge_base(base_sha: str, root: Path = ROOT) -> str | None:
@@ -331,10 +375,11 @@ def register_derivable(root: Path = ROOT, only: set[str] | None = None) -> list[
     discovered = sorted(
         path.relative_to(root).as_posix() for path in (root / "tests").glob("test_*.py") if path.is_file()
     )
+    texts = WorkflowTexts(workflows)
     added = [path for path in discovered
-             if path not in registered and (only is None or path in only) and workflow_running(path, workflows)]
+             if path not in registered and (only is None or path in only) and workflow_running(path, workflows, texts)]
     if added and (root / FRAGMENTS).is_dir():
-        # Each entry goes in its area's fragment, at its sorted place.
+        # Each new entry goes in a file of its own (RFD 0212), never an area fragment.
         fragments = Fragments(root)
         for path in added:
             fragments.put(path, f'[[test]]\npath = "{path}"\nlane = "{DIRECT_RUN_LANE}"')
@@ -359,11 +404,12 @@ def derived_lanes(entries: list[dict[str, object]], live_text: str) -> dict[str,
     runs it; the hand-kept lane and the workflows disagreed, and nothing caught it until base was red.
     """
     drift: dict[str, str] = {}
+    live = PathIndex(live_text)
     for entry in entries:
         path, lane = entry.get("path"), entry.get("lane")
         if not isinstance(path, str):
             continue
-        runs = path in live_text
+        runs = path in live
         if lane == DIRECT_RUN_LANE and not runs:
             drift[path] = "manual"
         elif lane == "manual" and entry.get("reason") == derived_reason(path) and runs:
@@ -473,9 +519,12 @@ def validate(
     """Return (hard errors, warnings, lane counts) for the registry under `root`."""
     workflows = root / ".github" / "workflows"
 
-    errors: list[str] = []
-    # Where an entry sits never changes what runs, so a misplaced or unsorted one only warns.
-    warnings: list[str] = layout_findings(root)
+    # A misplaced or unsorted entry fails the change that makes it; registry_findings turns one the base
+    # already has into a warning. Where an entry sits never changes what runs, but a warning let cmux#78525
+    # land a second, misplaced copy of a cmux.toml entry in ci.toml, and the registry's own test then went
+    # red only on pull requests that edited that test (cmux#76071).
+    errors: list[str] = layout_findings(root)
+    warnings: list[str] = []
 
     entries = load_tree(root)
 
@@ -519,6 +568,18 @@ def validate(
         paths.append(path)
         by_path[path] = entry
 
+    if base_sha and (root / FRAGMENTS).is_dir():
+        try:
+            grown = grown_fragment_entries(root, comparison_point(base_sha, root))
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            warnings.append(f"could not read the base registry at {base_sha}: {error}")
+            grown = set()
+        for path in sorted(grown):
+            errors.append(
+                f"{path}: added to an area fragment of {FRAGMENTS}/; a new entry goes in its own file, "
+                f"{FRAGMENTS}/{entry_name(path)}, so two pull requests never append to one file (RFD 0212). "
+                f"Fix: python3 scripts/ci/test_execution_registry.py fix --base {base_sha}")
+
     if base_duplicates is None and base_sha:
         try:
             base_duplicates = base_duplicated_paths(base_sha, root)
@@ -541,7 +602,8 @@ def validate(
     for path in sorted(set(paths) - discovered):
         errors.append(f"{path}: registry entry points to a missing test")
 
-    live_runner_lanes = runner_lanes(workflows)
+    texts = WorkflowTexts(workflows)
+    live_runner_lanes = runner_lanes(workflows, texts)
 
     if added is None and base_sha:
         try:
@@ -552,7 +614,7 @@ def validate(
     # A test that does not run warns whoever added it: a missing entry or a
     # dead lane leaves one test unrun, which is not worth a red build.
     for path in sorted(discovered - set(paths)):
-        hint = registration_hint(path, workflows, live_runner_lanes)
+        hint = registration_hint(path, workflows, live_runner_lanes, texts)
         if added is not None and path in added:
             warnings.append(
                 f"{path}: added by this pull request with no execution registry entry. "
@@ -569,7 +631,7 @@ def validate(
     # between two copies of one fact, so it fails (judged against the base: only the change that
     # makes the copies disagree fails). --write fixes it, and it never asks for a test to run: a test
     # no step runs becomes manual with how to run it.
-    guard_text = all_workflow_text(workflows)
+    guard_text = all_workflow_text(workflows, texts)
     for path, lane in sorted(derived_lanes(list(by_path.values()), guard_text).items()):
         errors.append(unrun_linux_guard(path) if lane == "manual" else stale_derived_manual(path))
     for path, entry in sorted(by_path.items()):
@@ -678,21 +740,19 @@ def validate_pr_lanes(root: Path, branch: str) -> list[str]:
 def base_tree_findings(root: Path, base_sha: str, judge) -> set[str]:
     """`judge(tree)` on the base's tree (this checkout's code, the base's workflows and tests)."""
     point = comparison_point(base_sha, root)
+    # One listing of the base's top entries says which paths it has (one `git cat-file -e` each before).
+    listed = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", point, "--", *PR_LANE_BASE_PATHS],
+                            cwd=root, capture_output=True)
+    names = listed.stdout.decode("utf-8", "surrogateescape").split("\0") if listed.returncode == 0 else []
     present = [
         path for path in PR_LANE_BASE_PATHS
-        if subprocess.run(["git", "cat-file", "-e", f"{point}:{path}"], cwd=root, capture_output=True).returncode == 0
+        if any(name == path or name.startswith(path + "/") for name in names)
     ]
     if "tests" not in present:
         return set()
-    archive = subprocess.run(["git", "archive", "--format=tar", point, "--", *present],
-                             cwd=root, capture_output=True, check=True).stdout
     with tempfile.TemporaryDirectory(prefix="registry-base-") as directory:
-        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-            try:
-                tar.extractall(directory, filter="data")
-            except TypeError:  # Python without extraction filters
-                tar.extractall(directory)  # noqa: S202 - our own repository's archive
         base = Path(directory)
+        extract_tree_at(root, point, present, base)
         try:
             registry_sources(base)
         except OSError:
@@ -765,7 +825,7 @@ def attribution_chunks(command: list[str], root: Path, deadline: float):
         # the PID cannot be reused, and include helpers that inherited Git's output pipe.
         try:
             os.killpg(history.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
         history.wait()
         if history.stdout is not None:

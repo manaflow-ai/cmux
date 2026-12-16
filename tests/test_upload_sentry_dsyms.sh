@@ -61,7 +61,7 @@ if ! awk '
   in_step && /^      - name:/ { in_step=0 }
   in_step && /^        continue-on-error: true$/ { saw=1 }
   END { exit !saw }
-' "$ROOT_DIR/.github/workflows/nightly.yml"; then
+' "$NIGHTLY_TEXT"; then
   echo "FAIL: the nightly dSYM upload step must be continue-on-error so a missing or broken uploader never blocks a publish"
   exit 1
 fi

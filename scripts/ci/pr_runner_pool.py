@@ -365,6 +365,8 @@ OWNED_LABEL = re.compile(rf"glaeda-(?:aws-)?(?:root-|side-|gui-|session-|fast-)?
 ROOT_PREFIX = "glaeda-root-"
 SIDE_PREFIX = "glaeda-side-"
 GUI_PREFIX = "glaeda-gui-"
+# Unified office GUI label (RFD 0185, cmux#78845): glaeda-gui-{std,light}-xcode-* and glaeda-session-* fold into it.
+MAC_GUI = "mac-gui"
 SESSION_PREFIX = "glaeda-session-"
 ROLE_NAMES = ("root", "side", "gui", "session")
 # Capability labels glaeda puts on some runners of an owned pool, requested
@@ -734,6 +736,9 @@ def gui_runner(choice: "Choice", owned_slots: Mapping[str, int]) -> str:
     if not choice.root_runner or not persistent(choice.runner):
         return ""
     label = gui_label(choice.runner)
+    if label and not choice.runner.startswith("glaeda-aws-") and owned_slots.get(MAC_GUI, 0) > 0:
+        # RFD 0185: unified office GUI label across all GUI-capable Macs, replacing narrow glaeda-gui-*-xcode-* subsets.
+        return MAC_GUI
     return label if owned_slots.get(label, 0) > 0 else ""
 
 
@@ -1133,7 +1138,7 @@ def routing_slots(raw: str | None, pr_xcode_app: str | None,
         return slots(raw, pr_xcode_app)
     labels = [label for pool_name in owned_pools(pr_xcode_app, order)
               for label in (pool_name, root_label(pool_name), side_label(pool_name), gui_label(pool_name))]
-    online = live_online(runners, labels)
+    online = live_online(runners, [*labels, MAC_GUI])
     # Keep zero-valued side labels so side_runner() can distinguish a live
     # listing with no side capacity from the snapshot fallback.
     return {label: count for label, count in online.items()
@@ -1498,9 +1503,11 @@ def carries_office_pool_label(runner: Mapping[str, Any], label: str) -> bool:
     names = runner_labels(runner)
     if label not in names:
         return False
+    aws_runner = any(name.startswith("glaeda-aws-") for name in names)
+    if label == MAC_GUI:
+        return not aws_runner
     if not persistent(label):
         return True
-    aws_runner = any(name.startswith("glaeda-aws-") for name in names)
     aws_pool = label.startswith("glaeda-aws-")
     return aws_runner == aws_pool
 
@@ -1544,10 +1551,34 @@ def distance_routing(env: Mapping[str, str]) -> bool:
     return (env.get("OWNED_WARM_DISTANCE") or "").strip() != "0"
 
 
-def runner_member(name: str) -> str:
-    """The mini a glaeda runner runs on: its name less `-glaeda` or `-glaeda-<K>`, or "" for another name."""
-    match = GLAEDA_RUNNER_NAME.fullmatch(name or "")
-    return match.group("member") if match else ""
+NON_POOL_RUNNER_RE = re.compile(r"(?:^blacksmith-|^github actions|-tally-|-cv2-|-flv-|-oc-|-el-|-lvr-|\s)", re.IGNORECASE)
+DEDICATED_RUNNER_SUFFIX_RE = re.compile(
+    r"-(?:glaeda-)?(?:nightly-only(?:-xl)?-[0-9]+|nightly-next|ios-internal|hq-fleet-route|hq-app-probe|trusted-signing|signing-probe)$"
+)
+
+
+def runner_member(name: str, *, all_names: Collection[str] = ()) -> str:
+    """The mini a fleet runner runs on: strips `-glaeda[-K]` or clean instance suffix `-K` (resolving against
+    `all_names` when provided so digit-ending host names keep their own number), or "" for non-pool/tallied names."""
+    if not name:
+        return ""
+    match = GLAEDA_RUNNER_NAME.fullmatch(name)
+    if match:
+        return match.group("member")
+    if name == "glaeda" or name.startswith("-") or "-glaeda" in name or NON_POOL_RUNNER_RE.search(name):
+        return ""
+    cleaned = DEDICATED_RUNNER_SUFFIX_RE.sub("", name)
+    if cleaned != name:
+        return cleaned if cleaned and not cleaned.startswith("-") else ""
+    if name == "glaeda" or name.startswith("-") or "-glaeda" in name:
+        return ""
+    if all_names:
+        if any(other.startswith(name + "-") and other[len(name) + 1:].isdigit() for other in all_names):
+            return name
+        m = re.fullmatch(r"(.+)-[0-9]+", name)
+        if m and m.group(1) in all_names:
+            return m.group(1)
+    return re.sub(r"-[0-9]+$", "", name)
 
 
 def spread_admission_runner(runners: Sequence[Mapping[str, Any]], root: str,
@@ -1576,9 +1607,10 @@ def spread_admission_runner(runners: Sequence[Mapping[str, Any]], root: str,
     busy: set[str] = set()
     idle: dict[str, list[str]] = {}
     listed: dict[str, set[str]] = {}
+    all_runner_names = {str(r.get("name") or "") for r in runners if r.get("name")}
     for runner in runners:
         name = str(runner.get("name") or "")
-        member = runner_member(name)
+        member = runner_member(name, all_names=all_runner_names)
         names = runner_labels(runner)
         if not member or not carries_office_pool_label(runner, root):
             continue

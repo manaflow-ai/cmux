@@ -1,4 +1,4 @@
-# test-category: guard why=A land-gates red at the recorded base is judged again at the base's moved tip
+# test-category: guard why=A land-gates red at the recorded base is judged at the base's moved tip, once
 """A land-gates red merged into the recorded base is judged again at the base branch's tip when it moved on.
 
 cmux#78774 at 31106a1c (2026-12-09 23:12Z): the controller's land gates merged it into its recorded base 355fb131,
@@ -72,7 +72,8 @@ class LandGatesReadAtTheTip(unittest.TestCase):
         self.head()
         got = self.gates()
         self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
-        self.assertIn("re-read at tip", got.stdout)
+        self.assertIn("judged once, at the tip", got.stdout)
+        self.assertEqual(got.stdout.count("registered: gone from the tree"), 1, got.stdout)  # one pass, not two
         self.assertIn("feat-parity-check: green", got.stdout)
 
     def test_a_red_at_the_tip_too_is_the_prs(self):
@@ -80,13 +81,14 @@ class LandGatesReadAtTheTip(unittest.TestCase):
         self.head(breaks=True)
         got = self.gates()
         self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
+        self.assertEqual(got.stdout.count("registered: gone from the tree"), 1, got.stdout)
         self.assertIn("feat-parity-check: RED", got.stdout)
 
     def test_no_newer_tip_keeps_the_red(self):
         self.head()
         got = self.gates()
         self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
-        self.assertNotIn("re-read at tip", got.stdout)
+        self.assertNotIn("judged once, at the tip", got.stdout)
 
 
 if __name__ == "__main__":

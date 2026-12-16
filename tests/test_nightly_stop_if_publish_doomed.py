@@ -26,10 +26,13 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
-JOBS = WORKFLOW["jobs"]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+sys.path.insert(0, str(ROOT / "tests"))
 import stop_if_publish_doomed  # noqa: E402
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
+
+WORKFLOW = yaml.safe_load(nightly_source())
+JOBS = WORKFLOW["jobs"]
 
 
 def needs(job: str) -> list[str]:
@@ -114,10 +117,14 @@ class StepsAreWired(unittest.TestCase):
         for check, target in (("Stop when the run can no longer publish (before the compile)", "Build nightly app (Release)"),
                               ("Stop when the run can no longer publish (before the upload)", "Upload unsigned nightly app")):
             i, j = self.index(check), self.index(target)
-            # Only the in-tree acpmux join (#56668) may sit between: the check still stops the run before it waits
-            # on that build and before the compile.
+            # Only the in-tree acpmux join (#56668) and the golden shadow's read token may sit between: a pool
+            # token first, the one-minute mint only when the pool has none, and the step that picks one (cmux#79219).
+            # None builds, so the check still stops the run before it waits on that build and the compile.
             between = [s.get("name") for s in self.steps[i + 1:j]]
-            self.assertLessEqual(set(between), {"Finish building in-tree acpmux for the compilation cache"},
+            self.assertLessEqual(set(between), {"Finish building in-tree acpmux for the compilation cache",
+                                                "Take a CI pool token over the routing App (golden-shadow-token)",
+                                                "Mint the golden shadow's read token",
+                                                "App token (golden-shadow-token)"},
                                  f"{check} runs right before {target}")
             self.assertLess(i, j, f"{check} runs before {target}")
             step = self.steps[i]

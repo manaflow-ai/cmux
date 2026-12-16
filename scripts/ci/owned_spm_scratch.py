@@ -513,7 +513,12 @@ def owned_runner(runner: str) -> bool:
     workspace (JOBS/ws-<k>) so a kept build matches its path. Before, only glaeda counted, and a scheduler job
     built CmuxNext from nothing: the tip Swift suite ran 95 minutes on one and hit its 135-minute timeout on
     another (runs 46228845392, 46233165323, 2026-11-29); 25-40 minutes on a glaeda runner."""
-    return "-glaeda" in runner or re.search(r"-cv2-\d", runner) is not None
+    if "-glaeda" in runner or re.search(r"-cv2-\d", runner) is not None:
+        return True
+    if os.environ.get("RUNNER_ENVIRONMENT", "").strip() == "self-hosted" and runner:
+        low = runner.lower()
+        return not low.startswith(("blacksmith-", "github actions")) and "-cv2-" not in low
+    return False
 
 
 def link(workspace: Path, store: Path, runner: str, fingerprint: str | None = None,

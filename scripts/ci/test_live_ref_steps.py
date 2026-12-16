@@ -119,7 +119,7 @@ jobs:
       - name: Checkout build ref
         uses: actions/checkout@0123456789012345678901234567890123456789 # v6
       # Claim before the CI-infra bootstrap steps can reach any secret-backed action.
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: bash scripts/ci/signing-runner-claim.sh
 %s      - run: echo sign
 """
@@ -149,7 +149,7 @@ class SigningClaim(unittest.TestCase):
     def test_check_passes_the_guarded_claim_between_checkout_and_step(self):
         # cmux#79019's early signing claim: the script when the tree has it, else one echo (no checkout has run yet on an
         # owned Mac). It sat between the checkout and the step and --check went red on every guards run from 04:07Z.
-        guarded = ("      - name: Claim the whole Mac for signing\n        shell: bash\n        run: |\n"
+        guarded = ("      - name: Claim the signing slot\n        shell: bash\n        run: |\n"
                    "          if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh\n"
                    "          else echo \"Signing runner: no checkout yet; the claim gate holds the Mac\"; fi\n")
         with tempfile.TemporaryDirectory() as d:
@@ -178,10 +178,10 @@ class SigningClaim(unittest.TestCase):
     def test_the_guarded_claim_may_sit_there(self):
         # cmux#79019 (nightly-next-one at feat-cmux-next 21f09c5270): the claim runs only when the checkout put it there,
         # else it echoes. It runs nothing of the tree's but the claim, so --check passes it like the bare claim.
-        guarded = ("      - name: Claim the whole Mac for signing\n        shell: bash\n        run: |\n"
+        guarded = ("      - name: Claim the signing slot\n        shell: bash\n        run: |\n"
                    "          if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh\n"
                    "          else echo \"Signing runner: no checkout yet; the claim gate holds the Mac\"; fi\n")
-        bare = "      - name: Claim the whole Mac for signing\n        run: bash scripts/ci/signing-runner-claim.sh\n"
+        bare = "      - name: Claim the signing slot\n        run: bash scripts/ci/signing-runner-claim.sh\n"
         with tempfile.TemporaryDirectory() as d:
             wf = Path(d) / "nightly.yml"
             held = CLAIM_WF.replace(bare, guarded) % "".join(M["step_text"](6, SCRIPT, True))
@@ -199,7 +199,7 @@ class SigningClaim(unittest.TestCase):
                 with self.subTest(run=run, shell=shell):
                     if shell.endswith("bash\n") and "x.sh" not in run:
                         continue
-                    step = "      - name: Claim the whole Mac for signing\n" + shell + "        run: |\n          " + run
+                    step = "      - name: Claim the signing slot\n" + shell + "        run: |\n          " + run
                     wf = CLAIM_WF.replace("      # Claim before", step + "      # Claim before") % ""
                     out, n = M["apply"](wf, SCRIPT)
                     self.assertEqual(n, 1)

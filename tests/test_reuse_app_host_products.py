@@ -996,7 +996,7 @@ class ReuseProducts(TestProductHandoff):
         # invisibly, because a miss looks exactly like a normal build.
         target = self.producer.parent / "probe.zip"
         with mock.patch.object(reuse.parallel, "download_zip") as download_zip, \
-                mock.patch.object(reuse.subprocess, "run") as run:
+                mock.patch.object(reuse, "run_bounded") as run:
             reuse.GitHub("manaflow-ai/cmux").download(42, target, 979844748)
         download_zip.assert_called_once_with("manaflow-ai/cmux", 42, target, 979844748)
         run.assert_not_called()
@@ -1820,7 +1820,7 @@ class ContractParity(unittest.TestCase):
         env_file.write_text("")
         done = subprocess.CompletedProcess([], 0, "", "")
         with mock.patch.dict(os.environ, {"GITHUB_ENV": str(env_file)}), \
-                mock.patch.object(reuse.subprocess, "run", return_value=done), \
+                mock.patch.object(reuse, "run_bounded", return_value=done), \
                 mock.patch.object(Path, "mkdir", side_effect=OSError("read-only")), \
                 mock.patch("sys.stdout", io.StringIO()):
             self.assertEqual(reuse.switch_root(root), root / "derived-data-compile-admission")
@@ -1847,7 +1847,7 @@ class ContractParity(unittest.TestCase):
             return subprocess.CompletedProcess(args, returncode, "", "still in use")
 
         with mock.patch.dict(os.environ, {"GITHUB_ENV": str(env_file)}), \
-                mock.patch.object(reuse.subprocess, "run", side_effect=run):
+                mock.patch.object(reuse, "run_bounded", side_effect=run):
             returncode = 1
             self.assertIsNone(reuse.switch_root(root))
             self.assertEqual(env_file.read_text(), "")

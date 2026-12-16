@@ -53,6 +53,7 @@ RUNS_ON = re.compile(r"^(\s*)runs-on:")
 
 # file -> runs-on values that name cmux-linux without the overflow switch tail. Only shrinks.
 REMAINING: dict[str, int] = {
+    "cmux-tui-spec.yml": 1,  # acpmux-sim-tests asks fromJSON('["cmux-linux","cmux-l"]'), its measured l class (cmux#77468)
     "agent-pane-acpmux-cache.yml": 1,
     "app-ffi-release.yml": 6,
     "app-ffi-repin.yml": 1,
@@ -84,6 +85,7 @@ REMAINING: dict[str, int] = {
     "cloud-vm-image-bake.yml": 2,
     "cloud-vm-image-graduate.yml": 1,
     "cloud-vm-image-promote.yml": 2,
+    "cloud-vm-image-roll.yml": 2,
     "cloud-vm-migrate.yml": 3,
     "cloudflare-relay.yml": 7,
     "cmux-api-prod-logs.yml": 1,
@@ -97,7 +99,6 @@ REMAINING: dict[str, int] = {
     "cmux-next-base-autofix.yml": 5,
     "cmux-next-base-linux.yml": 2,
     "cmux-next-base-tier-kick.yml": 1,
-    "cmux-next-batch.yml": 2,
     "cmux-next-chromium-staleness.yml": 1,
     "cmux-next-compile-preflight.yml": 1,
     "cmux-next-degenerate-lab-seed.yml": 1,
@@ -144,7 +145,6 @@ REMAINING: dict[str, int] = {
     "cmux-tui-release-cut.yml": 1,
     "cmux-tui-release-delivery.yml": 1,
     "cmux-tui-release.yml": 2,
-    "cmux-tui-spec.yml": 1,
     "cmux-tui-team-signed.yml": 3,
     "cmux-tui-testbox-warmup.yml": 1,
     "cmux-tui-tree-request.yml": 2,
@@ -152,6 +152,7 @@ REMAINING: dict[str, int] = {
     "cmux-vm-secrets-seal.yml": 3,
     "cmux-vm.yml": 20,
     "device-hub.yml": 2,
+    "docs-deploy-reusable.yml": 1,
     "executor-journey.yml": 1,
     "feature-flag-review-drift.yml": 1,
     "first-user-journey-ios.yml": 1,
@@ -296,17 +297,39 @@ class LinuxRunsOnReadsTheOverflowSwitch(unittest.TestCase):
                         f"${{{{ {OWNER} || 'cmux-linux' }}}}",
                         "cmux-linux",
                         "${{ " + OWNER + " || fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]') }}",
-                        f"${{{{ {OWNER} || vars.CI_OVERFLOW_LINUX && 'cmux-linux' || 'cmux-linux' }}}}"):
+                        f"${{{{ {OWNER} || vars.CI_OVERFLOW_LINUX && 'cmux-linux' || 'cmux-linux' }}}}",
+                        "${{ " + OWNER + " || fromJSON('[\"cmux-linux\",\"cmux-l\"]') }}"):
             with self.subTest(runs_on=runs_on):
                 self.assertEqual(unswitched(job(runs_on)), 1)
         for runs_on in (f"${{{{ {OWNER} || {FORK} || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}",
                         f"${{{{ {OWNER} || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}",
                         f"${{{{ {OWNER} || 'cmux-linux' }}}} # frozen-label: credentialed job",
                         f"${{{{ {OWNER} || 'cmux-fleet-linux-x64' }}}}",
+                        # A size-word set reads its class's overflow pool while the switch is on (RFD 0185 5.12).
+                        "${{ " + OWNER + " || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l"
+                        " || fromJSON('[\"cmux-linux\",\"cmux-l\"]') }}",
                         "macos-26",
                         "cmux-linux-arm"):
             with self.subTest(runs_on=runs_on):
                 self.assertEqual(unswitched(job(runs_on)), 0)
+
+    def test_tui_spec_acpmux_sim_reads_the_switch(self) -> None:
+        """2026-12-09: acpmux-sim waited on cmux-linux,cmux-l with the owned pool held under pressure and no
+        overflow read; it takes the L overflow pool while the switch is on and keeps its size class owned.
+
+        Its owned label is the class-l pool label cmux-need-l (RFD 0106; cmux#81452 moved its sibling acpmux jobs
+        to the same tail), no longer the cmux-linux,cmux-l pair, so it is not a `cmux-linux` tail OVERFLOW_SWITCH
+        reads: the whole tail is pinned here instead, the switch first, then the L overflow pool, then class l."""
+        text = (WORKFLOWS / "cmux-tui-spec.yml").read_text(encoding="utf-8")
+        body = re.search(r"^  acpmux-sim:\n(.*?)(?=^  [\w-]+:\n|\Z)", text, re.S | re.M)
+        self.assertIsNotNone(body)
+        runs_on = re.search(r"^    runs-on: (.*)$", body.group(1), re.M)
+        self.assertIsNotNone(runs_on)
+        # The L overflow pool, read from RUNNER_POOLS (it was vars.CI_OVERFLOW_LINUX_L), behind the switch, and the
+        # owned class-l pool when the switch is off.
+        self.assertRegex(runs_on.group(1),
+                         r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*&&\s*fromJSON\(vars\.RUNNER_POOLS\s*\|\|\s*'\{\}'\)\.overflow_linux_l"
+                         r"\s*\|\|\s*'cmux-need-l'\s*}}\s*$")
 
     def test_backend_gates_that_block_a_push_read_the_switch(self) -> None:
         text = (WORKFLOWS / "backend.yml").read_text(encoding="utf-8")

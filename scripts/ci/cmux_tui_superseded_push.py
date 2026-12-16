@@ -93,6 +93,8 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 PROTECTED = ("refs/heads/main", "refs/heads/feat-cmux-next")
 PIN_PREFIX = "refs/heads/cmux-tui-pin-"
@@ -156,7 +158,7 @@ def ls_remote(remote: str, *patterns: str) -> str:
         command += ["-c", f"http.extraHeader=Authorization: Basic {basic}"]
     command += ["ls-remote", remote, *patterns]
     try:
-        return subprocess.run(command, capture_output=True, text=True, timeout=30, check=True).stdout
+        return run_bounded(command, capture_output=True, text=True, timeout=30, check=True).stdout
     except (OSError, subprocess.SubprocessError) as error:
         raise ApiError(f"git ls-remote {' '.join(patterns)}: {type(error).__name__}") from error
 
@@ -207,7 +209,7 @@ def lane_verdict(ref: str, sha: str) -> tuple[bool, str]:
 def asks_for_daemon_tests(sha: str) -> bool:
     """Whether the checked-out head commit carries the trailer Cmux-Daemon-Tests: run (daemon-policy's opt-in)."""
     try:
-        value = subprocess.run(
+        value = run_bounded(
             ["git", "log", "-1", "--format=%(trailers:key=Cmux-Daemon-Tests,valueonly)", sha],
             capture_output=True, text=True, timeout=20, check=True).stdout
     except (OSError, subprocess.SubprocessError):

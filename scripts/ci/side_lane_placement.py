@@ -278,6 +278,23 @@ def route_label(label: str, runners: Sequence[Mapping[str, Any]] | None, want: i
     return side_route(label, runners, want) or pool.pool_label(label)
 
 
+# The plain GUI label (cmuxterm-hq RFD 0185; main's pr_runner_pool.MAC_GUI, cmux#78845). Every office console gui and
+# session runner carries it, so a GUI or session job asks for it before the class- and Xcode-named role label while an
+# office runner carries it. Leo, 2026-12-10 ~05:20Z, on glaeda-gui-std-xcode-27.2 at 0 of 5 online while GUI jobs
+# waited 70+ min and 9 runners carried mac-gui: "dont give them too many fancy labels, that makes it weird".
+MAC_GUI = "mac-gui"
+
+
+def _office_mac_gui(runners: Sequence[Mapping[str, Any]], idle: bool) -> bool:
+    """Whether an online (with `idle`, also not busy) office runner carries MAC_GUI. AWS runners add none."""
+    for runner in runners:
+        names = pool.runner_labels(runner)
+        if (MAC_GUI in names and runner.get("status") == "online" and not (idle and runner.get("busy"))
+                and not any(name.startswith("glaeda-aws-") for name in names)):
+            return True
+    return False
+
+
 def _live_role_label(label: str, runners: Sequence[Mapping[str, Any]] | None, role) -> str:
     """The first online `role` label (pr_runner_pool.gui_label or session_label) for an owned side label.
 
@@ -296,6 +313,8 @@ def _live_role_label(label: str, runners: Sequence[Mapping[str, Any]] | None, ro
         return ""
     if runners is None:
         return ""
+    if _office_mac_gui(runners, idle=False):
+        return MAC_GUI
     for candidate in (role(name) for name in compatible_labels(owned)):
         if candidate and any(runner.get("status") == "online" and candidate in pool.runner_labels(runner)
                              for runner in runners):
@@ -619,6 +638,8 @@ def _free_role_label(label: str, runners: Sequence[Mapping[str, Any]] | None, ro
     owned = pool.pool_label(label)
     if owned.startswith("glaeda-aws-"):
         return ""
+    if _office_mac_gui(runners, idle=True):
+        return MAC_GUI
     for candidate in (role(name) for name in compatible_labels(owned)):
         if candidate and any(runner.get("status") == "online" and not runner.get("busy")
                              and candidate in pool.runner_labels(runner) for runner in runners):

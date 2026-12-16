@@ -13,7 +13,7 @@
 #                        NIGHTLY_NEXT_DELTAS_AFTER_FEED=true it gives an unfinished prebuild a bounded grace
 #                        (NIGHTLY_NEXT_PREBUILD_GRACE_SECONDS, 150) so the feed's first item carries its deltas,
 #                        then stops it; the post-feed delta step then does its work itself
-#   one-job.sh size-budget-join   after the feed: waits for the size budget started beside the smoke; red fails it
+#   one-job.sh size-budget-join   after the feed: reports the size budget started beside the smoke; red fails it
 #   one-job.sh final-dmg the final DMG where verify-final-dmg.sh, the launch smoke and the size budget read it
 #   one-job.sh final-dmg-verify-start   the final DMG, attached once (final-dmg-mount.sh) for every check
 #                        after it, and verify-final-dmg.sh in the background beside the matrix hand-off upload
@@ -64,20 +64,45 @@ case "${1:-}" in
         bash "$PUBLISH_TOOLING/ci/nightly-steps/publish-prepare-release-notes.sh" prefetch
     fi
     ;;
-  deltas-start)
+  deltas-start-early)
+    # Fired from notarize-nightly-dmg.sh right after Round 1 staples $APP_PATH and Round 2 deletes its
+    # signing keychain, so BinaryDelta runs during the ~5 min Round 2 Apple notarization wait instead of
+    # stalling deltas-join for 150 s before the Sparkle feed write.
     state="$RUNNER_TEMP/nightly-helper-builds"
-    # The bases fetch started beside the notary wait: take its bases (a failed or slow one is stopped and the
-    # prebuild fetches its own).
+    [ -z "${SPARKLE_PRIVATE_KEY:-}${NEXT_SPARKLE_PRIVATE_KEY:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}${ASC_API_KEY_P8_BASE64:-}${APPLE_CERTIFICATE_BASE64:-}" ] \
+      || { echo "error: early delta prebuild must run without secrets or tokens" >&2; exit 1; }
+    if [ -f "$state/nearest-deltas.pid" ]; then
+      exit 0
+    fi
     if [ -f "$state/nearest-bases.pid" ]; then
       python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" nearest-bases --timeout 90 \
         || python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" nearest-bases || true
     fi
+    if [ "$TRACK" = nightly-next ] && [ -n "${CMUX_STAPLED_APP_PATH:-}" ] && [ -f "$CMUX_STAPLED_APP_PATH/Contents/CodeResources" ] \
+        && grep -q '"${1:-}" = prebuild' scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh 2>/dev/null; then
+      python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" nearest-deltas -- \
+        env SPARKLE_NEW_APP_DIR="$CMUX_STAPLED_APP_PATH" \
+        bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh prebuild
+    fi
+    ;;
+  deltas-start)
+    state="$RUNNER_TEMP/nightly-helper-builds"
     [ -z "${SPARKLE_PRIVATE_KEY:-}${NEXT_SPARKLE_PRIVATE_KEY:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] \
       || { echo "error: the background work beside the bundle's checks gets no key and no token" >&2; exit 1; }
-    # A build tree from before the keyless prebuild builds its deltas in the keyed step, as before.
-    if [ "$TRACK" = nightly-next ] && grep -q '"${1:-}" = prebuild' scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh 2>/dev/null; then
-      python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" nearest-deltas -- \
-        bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh prebuild
+    if [ -f "$state/nearest-deltas.pid" ]; then
+      echo "nearest-deltas already started during stapled-app notarization"
+    else
+      # The bases fetch started beside the notary wait: take its bases (a failed or slow one is stopped and the
+      # prebuild fetches its own).
+      if [ -f "$state/nearest-bases.pid" ]; then
+        python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" nearest-bases --timeout 90 \
+          || python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" nearest-bases || true
+      fi
+      # A build tree from before the keyless prebuild builds its deltas in the keyed step, as before.
+      if [ "$TRACK" = nightly-next ] && grep -q '"${1:-}" = prebuild' scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh 2>/dev/null; then
+        python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" nearest-deltas -- \
+          bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh prebuild
+      fi
     fi
     if [ "$SHOULD_PUBLISH" = true ] && [[ "$NOTES_HEAD" =~ ^[0-9a-f]{40}$ ]] && [ -f scripts/cmux-next/fetch-release-notes-span.sh ] \
         && [ ! -f "$state/notes-span.pid" ]; then
@@ -87,17 +112,17 @@ case "${1:-}" in
     ;;
   deltas-join)
     state="$RUNNER_TEMP/nightly-helper-builds"
-    # The size budget is joined here too, before "Refuse stray processes before the Sparkle key": left running, it
-    # failed that fence and with it the whole NIGHTLY (10 of 14 failed nightly-next pushes 2026-12-12 11:55-20:19Z,
-    # e.g. job 150789728072: verify-final-dmg-bundle-size-budget.sh outlived its step). A red or late budget never
-    # fails the feed here: a late one is stopped, and `size-budget-join` after the feed reads its status and fails.
-    if [ -f "$state/size-budget.pid" ] && ! python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" \
-        size-budget --timeout "${SIZE_BUDGET_JOIN_SECONDS:-240}" 2>&1 | sed 's/^::error::/::warning::/'; then
-      python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" size-budget || true
-    fi
+    detach_pid=
     for name in nearest-bases nearest-deltas notes-span; do
       [ -f "$state/$name.pid" ] || continue
       if [ "$name" = nearest-deltas ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ] && [ ! -f "$state/$name.status" ]; then
+        # Verify and smoke have finished. Only a running size report can still need the shared mount.
+        # BinaryDelta uses separate copies, so overlap detach retries with the grace (job 151884094876).
+        if [ -n "${CMUX_FINAL_DMG_MOUNT:-}" ] && { [ ! -f "$state/size-budget.pid" ] || [ -f "$state/size-budget.status" ]; }; then
+          bash "$(dirname "$0")/final-dmg-mount.sh" detach &
+          detach_pid=$!
+          trap 'wait "$detach_pid" || true' EXIT
+        fi
         # A bounded grace, so the pushed build carries its nearest deltas (ask-1f1e9b8ec5): stopped at once, the
         # prebuild never made the feed (job 140827486829: stopped 98 s in, about 1 min short).
         if python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" "$name" \
@@ -115,9 +140,19 @@ case "${1:-}" in
         echo "::warning title=nightly-next $name::the background $name did not finish; the step that did it before does it"
       fi
     done
+    # The advisory size report must not outlive the unkeyed checks (run 48971206908). Keep any completed
+    # receipt for the post-feed step, but stop this job's unfinished report before the Sparkle process fence.
+    if [ -f "$state/size-budget.pid" ] && [ ! -f "$state/size-budget.status" ]; then
+      python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" size-budget
+      echo "::notice title=nightly bundle size::Stopped the unfinished advisory report before the Sparkle key"
+    fi
     # The keyed appcast step attaches the final DMG itself, so the one mount (final-dmg-verify-start) goes before it.
-    # The size budget, still running, reads its own clone at its own mountpoint.
-    bash "$(dirname "$0")/final-dmg-mount.sh" detach
+    if [ -n "$detach_pid" ]; then
+      trap - EXIT
+      wait "$detach_pid"
+    else
+      bash "$(dirname "$0")/final-dmg-mount.sh" detach
+    fi
     ;;
   size-budget-join)
     # After the feed ("Bundle size budget"): the size budget started beside the smoke. A red or late one fails this
@@ -137,7 +172,9 @@ case "${1:-}" in
     ;;
   final-dmg)
     mkdir -p final-dmg
-    cp "$CHANNEL_DMG_PREFIX"-*.dmg final-dmg/
+    # These are large verified images on the same workspace volume. APFS clones
+    # avoid rewriting their bytes while keeping independent paths for the consumers.
+    cp -c "$CHANNEL_DMG_PREFIX"-*.dmg final-dmg/ 2>/dev/null || cp "$CHANNEL_DMG_PREFIX"-*.dmg final-dmg/
     ;;
   final-dmg-verify-start)
     # One attach of the final DMG (and one hdiutil checksum pass) for the verify, the launch smoke, the acpmux soak
@@ -154,6 +191,11 @@ case "${1:-}" in
       -- bash "$(dirname "$0")/verify-final-dmg.sh"
     ;;
   final-dmg-verify-join)
+    # A resume (nom_runner --resume) past final-dmg-verify-start begins with no verify running and no mount: start
+    # both again here, then join, so a resumed nightly verifies the DMG instead of failing the join.
+    if [ -f "$RUNNER_TEMP/nightly-helper-builds/verify-final-dmg.pid" ]; then :
+    else bash "$0" final-dmg-verify-start
+    fi
     python3 "$(dirname "$0")/../background_build.py" join --state "$RUNNER_TEMP/nightly-helper-builds" verify-final-dmg \
       --timeout "${VERIFY_JOIN_SECONDS:-900}"
     ;;
@@ -166,9 +208,18 @@ case "${1:-}" in
     ;;
   source)
     [[ "$NIGHTLY_BUILD" =~ ^[0-9]+$ && "$BUILD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid build $NIGHTLY_BUILD at $BUILD_SHA" >&2; exit 1; }
+    # BUILD_SHA is local to this step. Give wipe the exact SHA selected for publication.
+    echo "CMUX_NIGHTLY_PRODUCT_SHA=$BUILD_SHA" >> "$GITHUB_ENV"
     # nightly-out (and cef-runtime, language-packs): what publish-nightly downloads, from this workspace.
-    mkdir -p nightly-out
-    cp final-dmg/* remote-daemon-assets/cmuxd-remote-* nightly-out/
+    mkdir -p nightly-out publish-handoff
+    # RFD 0217 (Leo, 2026-12-11: "signer only signs, compile anywhere"): nightly-next-one-publish publishes on a pool
+    # runner from the hand-off artifact. It gets these outputs and the build's NIGHTLY_*/CHANNEL_* job environment
+    # (one line each, no key, token or secret names) from here.
+    env | LC_ALL=C sort | grep -E '^(NIGHTLY|CHANNEL)_[A-Z0-9_]*=' \
+      | grep -vE '^[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|P12)[A-Z0-9_]*=' \
+      | grep -vE '^(NIGHTLY_NEXT_PREBUILT|CHANNEL_APP_PATH)=' > publish-handoff/publish.env || true
+    cp -c final-dmg/* remote-daemon-assets/cmuxd-remote-* nightly-out/ 2>/dev/null || \
+      cp final-dmg/* remote-daemon-assets/cmuxd-remote-* nightly-out/
     if [ "$CEF" = true ]; then cp -R "$RUNNER_TEMP/cef-runtime" cef-runtime; fi
     # The packs and their pin only (not the split's stage/), as the language-packs artifact carries.
     if [ "${LANGUAGE_PACKS:-false}" = true ]; then
@@ -183,7 +234,7 @@ case "${1:-}" in
     printf '%s\n' source=own "build=$NIGHTLY_BUILD" "build_sha=$BUILD_SHA" "build_short_sha=${BUILD_SHA:0:7}" \
       "tip_sha=$TIP_SHA" "behind=$BEHIND" "behind_hours=$BEHIND_HOURS" "variant_pattern=cmux-nightly-variant-*" \
       "tested_pattern=cmux-nightly-tested-*" run_id= "cef=$CEF" "language_packs=${LANGUAGE_PACKS:-false}" \
-      language_packs_run= "source_archive=$SOURCE_ARCHIVE" >> "$GITHUB_OUTPUT"
+      language_packs_run= "source_archive=$SOURCE_ARCHIVE" | tee -a "$GITHUB_OUTPUT" > publish-handoff/source-outputs
     ;;
   wipe)
     tmp="${RUNNER_TEMP:-}"
@@ -199,28 +250,19 @@ case "${1:-}" in
     # holds the keychain and the key files). Leo, 2026-12-11: "throwing away asap is not good. it needs grace
     # periods/etc. i mean, if it built successfully, we often ought to just keep that." The signed app, the final
     # DMG, nightly-out and the tested digests move (same volume: no copy) to CMUX_NIGHTLY_KEEP_DIR/RUN-ATTEMPT-JOB;
-    # the newest CMUX_NIGHTLY_KEEP_RUNS (3) and any younger than 24 h stay, under CMUX_NIGHTLY_KEEP_MAX_GB (8) in all
-    # (nightly-keep-prune.sh); nothing is kept when the volume has under CMUX_NIGHTLY_KEEP_MIN_FREE_GB (30) free.
-    # CMUX_NIGHTLY_KEEP=off: wiped as before.
-    keep_root="${CMUX_NIGHTLY_KEEP_DIR:-${HOME:-/nonexistent}/.cmux-nightly-kept}"
+    # a confirmed full disk discards the fresh output only after expired products are reclaimed oldest-first.
+    preserve_products=false
     if [ "${CMUX_NIGHTLY_KEEP:-on}" != off ] && [ -n "${GITHUB_RUN_ID:-}" ] &&
-       { [ -d signed ] || [ -d final-dmg ] || [ -d nightly-out ]; }; then
-      keep="$keep_root/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-job}"
-      free_kb="$(df -Pk . 2>/dev/null | awk 'NR == 2 {print $4}')"
-      [[ "$free_kb" =~ ^[0-9]+$ ]] || free_kb=0
-      if [ "$(( free_kb / 1048576 ))" -ge "${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}" ] && mkdir -p "$keep"; then
-        for d in signed final-dmg nightly-out tested; do
-          if [ -e "$d" ]; then mv "$d" "$keep/" || true; fi
-        done
-        printf 'run=%s attempt=%s job=%s build_sha=%s build=%s kept=%s\n' "$GITHUB_RUN_ID" "${GITHUB_RUN_ATTEMPT:-1}" \
-          "${GITHUB_JOB:-}" "${BUILD_SHA:-}" "${NIGHTLY_BUILD:-}" "$(date -u +%FT%TZ)" > "$keep/kept.txt"
-        echo "kept this job's products in $keep"
-      else
-        echo "not keeping this job's products: $(( free_kb / 1048576 )) GB free, under CMUX_NIGHTLY_KEEP_MIN_FREE_GB ${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}"
-      fi
-      bash "$(dirname "$0")/nightly-keep-prune.sh" "$keep_root" || true
+       { [ -d signed ] || [ -d final-dmg ] || [ -d nightly-out ] || [ -d tested ]; }; then
+      status=0
+      python3 "$(dirname "$0")/../builder_products.py" nightly || status=$?
+      # Only FULL authorizes deletion. A failed move or missing receipt must leave the originals alone.
+      if [ "$status" -ne 3 ]; then preserve_products=true; fi
     fi
-    rm -rf signed signed-app-handoff final-dmg nightly-out nightly-deltas tested cef-runtime language-packs
+    if [ "$preserve_products" = false ]; then
+      rm -rf signed final-dmg nightly-out tested
+    fi
+    rm -rf signed-app-handoff nightly-deltas cef-runtime language-packs publish-handoff
     rm -f "${CHANNEL_DMG_PREFIX:-cmux-nightly-next-macos}"-*.delta
     python3 "$(dirname "$0")/../nightly_build_state.py" release || true
     ;;

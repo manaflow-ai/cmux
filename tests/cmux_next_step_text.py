@@ -6,6 +6,7 @@ workflow. Tests that check a step's commands read them through step_run.
 """
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 import re
 
@@ -42,11 +43,37 @@ def step_run(step: dict) -> str:
 STEP_CALL_LINE = re.compile(r"^( *)run: bash -e (?:\.\./)*(scripts/ci/cmux-next-steps/[A-Za-z0-9_.-]+\.sh)$", re.MULTILINE)
 
 
+@functools.lru_cache(maxsize=4)
+def _inline_plan(text: str) -> tuple[tuple[int, int, str, str], ...]:
+    """Exact workflow text's moved-step spans, with the original indent and path."""
+    return tuple((match.start(), match.end(), match.group(1), match.group(2))
+                 for match in STEP_CALL_LINE.finditer(text))
+
+
+@functools.lru_cache(maxsize=4)
+def _expanded_text(text: str, bodies: tuple[tuple[str, str], ...]) -> str:
+    by_path = dict(bodies)
+    parts, end = [], 0
+    for start, stop, indent, path in _inline_plan(text):
+        parts.append(text[end:start])
+        body = "".join(indent + "  " + line if line.strip() else line
+                       for line in by_path[path].splitlines(keepends=True))
+        parts.append(f"{indent}run: |\n{body.rstrip(chr(10))}")
+        end = stop
+    parts.append(text[end:])
+    return "".join(parts)
+
+
 def inline_steps(text: str) -> str:
-    """Workflow TEXT with each moved step's script put back as the `run: |` block it was."""
-    def inline(match: re.Match) -> str:
-        indent = match.group(1) + "  "
-        body = "".join(indent + line if line.strip() else line
-                       for line in step_body(match.group(2)).splitlines(keepends=True))
-        return f"{match.group(1)}run: |\n{body.rstrip(chr(10))}"
-    return STEP_CALL_LINE.sub(inline, text)
+    """Workflow TEXT with each moved step's script put back as the `run: |` block it was.
+
+    Re-read the current script bodies (including the slow-check manifest)
+    before lookup. Only identical workflow and dependency contents reuse
+    the immutable expanded text; paths and timestamps alone are insufficient.
+    """
+    plan = _inline_plan(text)
+    if not plan:
+        return text
+    paths = dict.fromkeys(path for _, _, _, path in plan)
+    bodies = tuple((path, step_body(path)) for path in paths)
+    return _expanded_text(text, bodies)

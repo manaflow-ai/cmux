@@ -21,6 +21,9 @@ import time
 from functools import partial
 from typing import Callable
 from urllib.parse import urlencode
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ADMISSION_JOB = "macOS compile admission"
 
@@ -74,9 +77,9 @@ def gh_api(path: str, *, deadline: float) -> dict:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("admission lookup deadline reached")
-    result = json.loads(subprocess.check_output(
+    result = json.loads(run_bounded(
         ["gh", "api", path], text=True, timeout=min(REQUEST_TIMEOUT_SECONDS, remaining)
-    ))
+    , stdout=subprocess.PIPE, check=True).stdout)
     if time.monotonic() >= deadline:
         raise TimeoutError("admission lookup deadline reached")
     return result

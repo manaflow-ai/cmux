@@ -564,14 +564,14 @@ class GeneratorIsSound(unittest.TestCase):
                 self.assertEqual(violations(case, said[0]), [])
 
 
-ROLLUP = "ci-status"
+ROLLUP = "ios-e2e-status"  # ci.yml's ci-status rollup left base_red_rollups.json with cmux#75720 (RFD 0284)
 ROLLUP_RUN = 10
 OWN_STEP = "Upload a summary"  # a step of the rollup's own that reads no needs
 STEP_CONCLUSIONS = ("failure",) * 4 + ("cancelled", "timed_out", "success", "skipped")
 
 
 def rollup_case(rng: random.Random) -> tuple[dict, list[str], list[dict], bool]:
-    """A red ci-status job, the failed jobs judged beside it (some under its needs, some not, some in another run),
+    """A red rollup job (ROLLUP), the failed jobs judged beside it (some under its needs, some not, some in another run),
     judge()'s audit so far, and whether run_rollup_line may name it: every failed job under its needs excused (at least
     one), and every failed step of its own one that reports its needs, failed (never cancelled or timed out)."""
     contract = excuse.rollups()["run"][ROLLUP]

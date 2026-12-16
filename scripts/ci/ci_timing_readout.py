@@ -101,7 +101,10 @@ def where(job: dict) -> str:
     labels = " ".join(job.get("labels") or [])
     text = f"{runner} {labels}".lower()
     if "glaeda" in text or "mac-mini" in text or "self-hosted" in text:
-        return f"mini {re.sub(r'-glaeda(-[0-9]+)?$', '', runner)}".strip()
+        host = re.sub(r"-glaeda(?:-[0-9]+)?$", "", runner)
+        if host == runner:
+            host = re.sub(r"-(?:nightly-only(?:-xl)?-[0-9]+|nightly-next|[0-9]+)$", "", runner)
+        return f"mini {host}".strip()
     if "blacksmith" in text:
         label = next((label for label in job.get("labels") or [] if label.startswith("blacksmith")), "")
         return f"Blacksmith {label.removeprefix('blacksmith-')}".strip()

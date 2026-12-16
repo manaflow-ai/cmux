@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from own_clock import own_sleep
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -156,7 +158,7 @@ class MeasurementTests(unittest.TestCase):
                 (work / 'headers').write_text('X-Cmux-Artifact-Cache: ' + (cache or ('fill' if phase == 'cold' else 'hit')))
                 return subprocess.CompletedProcess(args, exit_code, stdout='200 0.1 0.2 23', stderr='')
             with patch.object(verify, 'SIZE', len(body)), patch.object(verify, 'DIGEST', '0' * 64 if bad_digest else hashlib.sha256(body).hexdigest()), \
-                 patch.object(verify.subprocess, 'run', curl), patch.dict(os.environ, {'RUNNER_TEMP': directory}):
+                 patch.object(verify, 'run_bounded', curl), patch.dict(os.environ, {'RUNNER_TEMP': directory}):
                 try:
                     verify.verify('https://cmux-ci-artifacts-canary.test.workers.dev', phase, receipt, work)
                 finally:
@@ -193,8 +195,8 @@ class ReadinessTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, code, stdout=f'{status:03d} 0.1 0.2 {len(body) if status == 200 else 0}', stderr='a' * 64)
             with patch.object(verify, 'metadata', lambda: {'id': verify.ARTIFACT}), \
                  patch.object(verify, 'SIZE', len(body)), patch.object(verify, 'DIGEST', hashlib.sha256(body).hexdigest()), \
-                 patch.object(verify.subprocess, 'run', curl), patch.object(verify.time, 'monotonic', lambda: clock[0]), \
-                 patch.object(verify.time, 'sleep', advance_fake_clock), patch.dict(os.environ, {'RUNNER_TEMP': directory}), \
+                 patch.object(verify, 'run_bounded', curl), patch.object(verify.time, 'monotonic', lambda: clock[0]), \
+                 own_sleep(verify, advance_fake_clock), patch.dict(os.environ, {'RUNNER_TEMP': directory}), \
                  patch('sys.argv', ['verify', '--origin', 'https://cmux-ci-artifacts-canary-123-1.test.workers.dev', '--receipt', str(output)]):
                 with self.assertRaises(SystemExit) as exited:
                     verify.main()

@@ -19,16 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 
 
-def load(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-cache = load("node_product_cache", ROOT / "scripts/ci/node_product_cache.py")
-peer = load("peer_product_source", ROOT / "scripts/ci/peer_product_source.py")
+import node_product_cache as cache  # by name: one module object per file (tests/test_script_module_loads.py)
+import peer_product_source as peer  # noqa: E402
 
 # Stands in for glaeda-lan-fetch: `product SHA256 DEST`. FAKE_MODE picks the behaviour; FAKE_LOG records
 # the arguments and the environment it saw.
@@ -46,6 +38,8 @@ if mode == "hardlinked":  # keeps a second name for the file it hands over
     open(dest, "wb").write(payload); os.link(dest, dest + ".kept"); sys.exit(0)
 if mode == "claims-hit-without-file":
     sys.exit(0)
+if mode.startswith("{"):
+    print(json.dumps({"verb": "product", "sha256": sha, **json.loads(mode)}))
 if mode == "slow":
     time.sleep(30)
 sys.exit(3)
@@ -200,6 +194,26 @@ class LanProductSourceTests(unittest.TestCase):
                 self.assertFalse(result["hit"], result)
                 self.assertFalse(self.destination.exists())
                 self.assertEqual(list(self.destination.parent.iterdir()) if self.destination.parent.exists() else [], [])
+
+    def test_miss_keeps_only_known_reasons_for_the_requested_object(self):
+        for record, detail in (
+            ({"reason": "no mesh config"}, "no mesh config"),
+            ({"reason": "no peer has it", "peers": 2}, "no offer from configured peers (count=2)"),
+            ({"reason": "no peer has it", "peers": 28}, "no offer from configured peers (count=28)"),
+            ({"reason": "no peer has it", "peers": 64}, "no offer from configured peers (count=64)"),
+            ({"reason": "no peer has it", "peers": 65}, None),
+            ({"reason": "no peer has it", "peers": True}, None),
+            ({"reason": "no mesh config", "sha256": "0" * 64}, None),
+            ({"reason": "unexpected%0A::warning::injected"}, None),
+            ({"reason": "no peer has it", "peers": "untrusted"}, None),
+        ):
+            with self.subTest(record=record):
+                self.mode(json.dumps(record))
+                result = self.fetch()
+                self.assertFalse(result["hit"])
+                self.assertEqual(result["lan_status"], "miss")
+                self.assertEqual(result.get("miss_detail"), detail)
+                self.assertFalse(self.destination.exists())
 
     def test_a_slow_helper_is_cut_off(self):
         self.mode("slow")

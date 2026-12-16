@@ -86,11 +86,18 @@ UNGUARDED_JOBS: dict[tuple[str, str], str] = {
 REACTS: dict[str, str] = {
     "language-boundaries.yml": "one cheap Linux step; a skipped run newer than a failing one would read as "
     "passing, and only the leo-approved-port label it judges may let a port through",
-    "cmux-next-batch.yml": "debounce only; hold and landing labels change batch eligibility",
     "cmux-next-media.yml": "labeled-only; its jobs already run only for media-tour / no-media-tour",
     "cmux-next-motion-golden.yml": "its job already runs only when motion-golden is the label added",
     "ios-launch-tti-hosted.yml": "labeled only; its measure job runs on a label event only when launch-tti is the "
     "label added, and any other label's run takes a concurrency group of its own",
+    "pr-format-autofix.yml": "labeled only; its format job runs on a label event only when autofix is the "
+    "label added, and any other label's run takes a concurrency group of its own",
+}
+
+# Label-triggered workflows being added by an open cmux PR: allow absent before merge and
+# accepted once present so neither feat-cmux-next nor the introducing PR goes red across the landing.
+INCOMING: dict[str, str] = {
+    "pr-format-autofix.yml": "cmux#84423 adds it",
 }
 
 
@@ -194,9 +201,8 @@ def top_level_and_terms(condition: str) -> list[str]:
 
 
 PUSH_OR_DISPATCH_ONLY = re.compile(r"github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'")
-# A top-level `github.event_name == 'push'` (or 'workflow_dispatch', 'schedule', 'check_run', 'check_suite',
-# 'workflow_run') term: never true on a pull request.
-NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule|check_run|check_suite|workflow_run)'")
+# A top-level `github.event_name == 'push'` (or 'workflow_dispatch', 'schedule') term: never true on a pull request.
+NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule)'")
 # `needs.X.result == 'failure'` or `needs.X.outputs.Y == 'value'`: false while X skipped.
 NEEDS_RESULT = re.compile(r"^needs\.([A-Za-z0-9_-]+)\.(result == '(failure|success)'|outputs\.[A-Za-z0-9_-]+ == '[^']+')$")
 
@@ -260,7 +266,7 @@ def main() -> int:
     for name in sorted(found - set(GUARDED) - set(REACTS)):
         failures.append(f"{name} re-runs on every label: add its labels to GUARDED (and guard its jobs) "
                         "or say why in REACTS")
-    for name in sorted((set(GUARDED) | set(REACTS)) - found):
+    for name in sorted((set(GUARDED) | set(REACTS)) - found - set(INCOMING)):
         failures.append(f"{name} is listed here but no longer triggers on labels: drop the entry")
     for name in sorted(set(GUARDED) & set(REACTS)):
         failures.append(f"{name} is in both GUARDED and REACTS")

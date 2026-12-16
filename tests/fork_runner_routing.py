@@ -128,7 +128,6 @@ RELEASE_PUBLICATION_JOBS = {
 # test_every_release_environment_job_is_classified fails on a new one.
 RELEASE_JOBS_FORK_GATED = {
     "nightly-next-deltas": "builds and publishes post-feed deltas on the nightly build route; starts with the owner fork branch",
-    "retry-nightly-next": "re-dispatches nightly-next under release-next (cmux#81571); its runs-on starts with the owner fork branch",
     "build-sign-notarize-nightly": "signs and notarizes on the nightly mini; its runs-on starts with the owner fork branch",
     "recover-nightly-next-notarization": "finishes a pending notarization on the nightly mini; starts with the owner fork branch",
     "keep-published-dsyms": "uploads dSYMs after publication; starts with the owner fork branch",
@@ -137,6 +136,10 @@ RELEASE_JOBS_FORK_GATED = {
     "publish-release-notes": "publishes release notes; runs on GitHub-hosted ubuntu-24.04 behind the owner fork branch",
     "nightly-next-one": "builds, signs, notarizes and publishes nightly-next on the signing Mac; starts with the owner fork branch",
     "sign-live-code-variant": "signs, notarizes and publishes the live code variant on the signing Mac; starts with the owner fork branch",
+    "upload-live-code-modules": "uploads the live code module outputs to R2 with the feed keys (#82119); runs on "
+    "cmux-need-secret-nightly behind the owner fork branch (ubuntu-24.04 off manaflow-ai)",
+    "publish-live-code-variant": "publishes the notarized live code variant to R2 with the feed keys (#82119); runs on "
+    "cmux-need-secret-nightly behind the owner fork branch (ubuntu-24.04 off manaflow-ai)",
     "restore-historical-notes": "restores nightly-next release notes under the publish lease; runs only on manaflow-ai/cmux (an owner-only job), on the nightly JIT runner",
     "nightly-next-pkg": "builds, signs, notarizes and uploads the pre-warming .pkg on the signing Mac; starts with the owner fork branch",
     "nightly-next-variant-from-r2": "reads the tested DMG back from R2 and uploads the variant artifact; ubuntu-24.04 behind the owner fork branch",
@@ -146,11 +149,6 @@ RELEASE_JOBS_FORK_GATED = {
     "on manaflow-ai/cmux's nightly-next ref (an owner-only job), on the nightly JIT runner",
     "release-unadopted-nightly-next-source": "releases the R2 source reservation a signer did not adopt; needs "
     "admit-nightly-next-source's attempt, so it runs only where that owner-only job ran, on the nightly JIT runner",
-    "admit-manual-nightly-next-source": "reserves a manual publish's build source in R2 under release-next (#77825); "
-    "runs only when decide's manual_source_admission is true, which needs manaflow-ai/cmux's nightly-next ref (an "
-    "owner-only job), on the nightly JIT runner behind the owner fork branch",
-    "release-manual-nightly-next-source": "releases that manual R2 reservation after split publication; needs "
-    "admit-manual-nightly-next-source's attempt, so it runs only where that job ran, on the nightly JIT runner",
 }
 
 

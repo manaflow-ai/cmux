@@ -63,7 +63,7 @@ class DevDailySignIsEphemeral(unittest.TestCase):
         rng = random.Random(20261105)
         for _ in range(500):
             context = {"github.repository_owner": "manaflow-ai", "github.run_attempt": rng.choice((1, 2, 3))}
-            for ref in sorted(set(REF.findall(route))):  # sorted: seeded draws, stable across hash salts
+            for ref in set(REF.findall(route)):
                 leaf = ref.rsplit(".", 1)[-1]
                 context.setdefault(ref, rng.choice(OWNED if leaf == "owned" else
                                                    BLACKSMITH if ref.startswith("needs.") else SHARED))

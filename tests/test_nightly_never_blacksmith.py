@@ -30,9 +30,10 @@ from test_nightly_trusted_routing import evaluate  # noqa: E402
 import workflow_jobs  # noqa: E402
 
 import yaml  # noqa: E402
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 
 ROOT = Path(__file__).resolve().parents[1]
-JOBS = yaml.safe_load(nightly_expand((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")))["jobs"]
+JOBS = yaml.safe_load(nightly_expand(nightly_source()))["jobs"]
 
 BLACKSMITH = "blacksmith-4vcpu-ubuntu-2404"
 # What a Blacksmith-reachable runs-on names: a literal label, a RUNNER_POOLS member, or the variables
@@ -114,8 +115,7 @@ def sample(source: str, rng: random.Random) -> dict:
         "github.event_name": rng.choice(("push", "schedule", "workflow_dispatch")),
     }
     context["github.ref_name"] = context["github.ref"].removeprefix("refs/heads/")
-    # sorted: a set's order follows the process's hash salt, so the seeded rng would draw a different context per run.
-    for ref in sorted(set(REF.findall(source))):
+    for ref in set(REF.findall(source)):
         leaf = ref.rsplit(".", 1)[-1]
         if ref in VARS:
             context[ref] = rng.choice(VARS[ref])

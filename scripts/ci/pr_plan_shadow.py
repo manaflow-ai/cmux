@@ -42,6 +42,7 @@ sys.path.insert(0, str(HERE))
 
 import docs_only_paths  # noqa: E402,F401  (pr_router's import; named so a sparse checkout that lacks it fails here)
 import workflow_paths_cover_inputs as filters  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 MANIFEST = HERE / "pr_router.json"
@@ -183,7 +184,7 @@ def agreement(planned: set[str], ran: set[str]) -> dict:
 
 
 def gh_json(path: str) -> object:
-    done = subprocess.run(["gh", "api", path], capture_output=True, text=True, check=False, timeout=60)
+    done = run_bounded(["gh", "api", path], capture_output=True, text=True, check=False, timeout=60)
     if done.returncode:
         raise OSError(done.stderr.strip()[:200])
     return json.loads(done.stdout)

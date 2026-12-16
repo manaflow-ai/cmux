@@ -30,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 USER_AGENT = "cmux-pq-library-check (https://github.com/manaflow-ai/cmux)"
@@ -96,7 +97,7 @@ def latest(ecosystem: str, name: str, pin: str = "0") -> tuple[str, dt.date] | N
             return newest, (min(d for _, d in newer) if newer else dt.date.today())
         elif ecosystem.startswith("github:"):
             repo = ecosystem.split(":", 1)[1]
-            out = subprocess.run(["gh", "api", f"repos/{repo}/releases/latest", "--jq", "[.tag_name,.published_at]"],
+            out = run_bounded(["gh", "api", f"repos/{repo}/releases/latest", "--jq", "[.tag_name,.published_at]"],
                                  capture_output=True, text=True, timeout=60)
             if out.returncode == 0:
                 tag, published = json.loads(out.stdout)

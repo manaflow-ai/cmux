@@ -35,14 +35,14 @@ class JobsShareThePreludesInstall(unittest.TestCase):
         bin_dir.mkdir()
         (bin_dir / "bun").write_text("#!/bin/sh\nexit 0\n")
         (bin_dir / "bun").chmod(0o755)
-        names = subprocess.run(["bash", str(MATRIX), "--list"], capture_output=True, text=True, check=True).stdout
+        names = subprocess.run(["bash", str(MATRIX), "--list"], capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL).stdout
         jobs = [line.split("\t")[0] for line in names.splitlines() if line.strip()]
         self.assertIn("inspector", jobs)
         skips = [arg for job in jobs if job != "inspector" for arg in ("--skip", job)]
         env = {k: v for k, v in os.environ.items() if k != "CMUX_WEB_BUNDLES_PREPARED"}
         env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
         done = subprocess.run(["bash", str(tmp / "scripts/ci/web-bundle-matrix.sh"), "--no-install", "--out",
-                               str(tmp / "out"), *skips], capture_output=True, text=True, env=env)
+                               str(tmp / "out"), *skips], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(seen.read_text(encoding="utf-8").strip(), "1",
                          "a matrix job ran without CMUX_WEB_BUNDLES_PREPARED=1, so its script reinstalls (--force) "

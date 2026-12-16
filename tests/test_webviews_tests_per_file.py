@@ -723,6 +723,48 @@ class PerFileRunner(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertTrue(out.exists())
 
+    def test_netmon_does_not_leak_fds_or_pollute_list_outputs(self):
+        """ip monitor starts only for real test runs, closes caller pipes, and stops cleanly on exit (#7863 regression)."""
+        temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        fake_bin = temp / "ip-bin"
+        fake_bin.mkdir()
+        ip_log = temp / "ip-started"
+        (fake_bin / "ip").write_text(
+            "#!/usr/bin/env bash\n"
+            f"echo $$ >> {str(ip_log)!r}\n"
+            "sleep 60\n",
+            encoding="utf-8",
+        )
+        (fake_bin / "ip").chmod(0o755)
+        env = {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
+
+        # LIST_ONLY and LIST_ALL_SHARDS must neither start ip monitor nor pollute stdout.
+        listed, elapsed, _ = self.run_runner(
+            ["test/a.test.ts"],
+            extra_env={**env, "CMUX_WEB_TEST_LIST_ONLY": "1"},
+        )
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        self.assertEqual(listed.stdout.splitlines(), ["test/a.test.ts"])
+        self.assertLess(elapsed, 15)
+        self.assertFalse(ip_log.exists())
+
+        all_shards, elapsed, _ = self.run_runner(
+            ["test/a.test.ts"],
+            extra_env={**env, "CMUX_WEB_TEST_LIST_ALL_SHARDS": "1", "CMUX_WEB_TEST_SHARD_COUNT": "2"},
+        )
+        self.assertEqual(all_shards.returncode, 0, all_shards.stdout + all_shards.stderr)
+        self.assertEqual(all_shards.stdout.splitlines(), ["1\ttest/a.test.ts"])
+        self.assertLess(elapsed, 15)
+        self.assertFalse(ip_log.exists())
+
+        # A real test run starts ip monitor once (not per --one worker), finishes promptly without hanging on
+        # capture_output=True, and terminates the child ip process on exit.
+        result, elapsed, calls = self.run_runner(["test/a.test.ts", "test/b.test.ts"], extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ["./test/a.test.ts", "./test/b.test.ts"])
+        self.assertLess(elapsed, 15)
+        self.assertEqual(len(ip_log.read_text(encoding="utf-8").splitlines()), 1)
+
     def test_held_base_reds_are_left_to_the_batch_runs(self):
         """A pull request's shard drops the files red on the base for a day (CMUX_WEB_TEST_HELD_REDS) and runs the rest."""
         temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -1391,6 +1433,45 @@ class ShardHelper(unittest.TestCase):
         without = next(shard for shard in split if b"test/plain.test.ts" not in shard)
         # Counted on 32 plain lanes, all 32 went beside nothing: (0, 32).
         self.assertEqual((len(with_plain) - 1, len(without)), (15, 17), split)
+
+    def test_small_files_balance_total_work_under_a_tall_makespan(self):
+        """A single 300 s file on shard 1 must not cause 100 small files to pile onto shard 2."""
+        spec = importlib.util.spec_from_file_location("webviews_test_shards", SHARDS)
+        shards = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(shards)
+        files = ["tall-a", "tall-b", *[f"small-{i:03d}" for i in range(120)]]
+        durations = {"tall-a": 300.0, "tall-b": 150.0, **{f"small-{i:03d}": 5.0 for i in range(120)}}
+        split = shards.assign(files, set(), durations, 4, widths=(6, 2, 2))
+        totals = [0.0] * 4
+        for name, idx in zip(files, split):
+            totals[idx] += durations[name]
+        # Before this fix, shard 2 (150 s) absorbed nearly every 5 s file while shard 1 (300 s) stayed nearly empty.
+        self.assertLessEqual(max(totals) - min(totals), 60.0, f"unbalanced shard totals: {totals}")
+
+    def test_held_reds_are_dropped_before_sharding_so_they_do_not_starve_a_shard(self):
+        """A 600 s held-red skipped on PR runs must not reserve a shard's budget before assign."""
+        temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        dur = temp / "durations.json"
+        held = temp / "held"
+        names = ["test/held-giant.test.ts", *[f"test/real-{i}.test.ts" for i in range(6)]]
+        dur.write_text(json.dumps({"test/held-giant.test.ts": 600.0, **{n: 20.0 for n in names[1:]}}), encoding="utf-8")
+        held.write_text("test/held-giant.test.ts\n", encoding="utf-8")
+        result, _, _ = self.run_runner(
+            names,
+            extra_env={
+                "CMUX_WEB_TEST_DURATIONS": str(dur),
+                "CMUX_WEB_TEST_HELD_REDS": str(held),
+                "CMUX_WEB_TEST_SHARD_COUNT": "2",
+                "CMUX_WEB_TEST_LIST_ALL_SHARDS": "1",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        counts = {"1": 0, "2": 0}
+        for line in result.stdout.splitlines():
+            s, path = line.split("\t", 1)
+            self.assertNotEqual(path, "test/held-giant.test.ts")
+            counts[s] += 1
+        self.assertEqual(counts, {"1": 3, "2": 3}, result.stdout)
 
     def test_the_plan_runs_browser_files_beside_plain_files(self):
         spec = importlib.util.spec_from_file_location("webviews_test_shards", SHARDS)

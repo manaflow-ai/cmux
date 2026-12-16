@@ -359,6 +359,17 @@ class NightlyOnlyBuilderRoute(unittest.TestCase):
             with self.subTest(label=label, runners=runners):
                 self.assertEqual(picker.nightly_only_builder_route(label, plain, runners)[0], plain)
 
+    def test_the_version_free_twins_take_the_same_route(self) -> None:
+        # RFD 0185 (Leo, 2026-12-13: "we should deprecate the galeda naming things"): cmux-ci#1663 issues
+        # mac-nightly-only(-builder) beside the glaeda- names, so nightly.yml may name either.
+        builder, plain = "mac-nightly-only-builder", "mac-nightly-only"
+        self.assertIn(plain, picker.NIGHTLY_ONLY_LABELS)
+        idle = [{"status": "online", "busy": False, "labels": [{"name": plain}, {"name": builder}]}]
+        self.assertEqual(picker.nightly_only_builder_route(builder, plain, idle)[0], builder)
+        xl_idle = [{"status": "online", "busy": False, "labels": [{"name": "mac-nightly-only-xl-builder"}]}]
+        self.assertEqual(picker.nightly_only_builder_route(builder, plain, xl_idle)[0], "mac-nightly-only-xl-builder")
+        self.assertEqual(picker.rc_xl_builder_route(xl_idle)[0], "mac-nightly-only-xl-builder")
+
 
     def test_the_idle_xl_builder_comes_first_and_never_waits(self) -> None:
         builder, plain, xl = (picker.NIGHTLY_ONLY_BUILDER_LABEL, picker.NIGHTLY_ONLY_LABEL,
@@ -379,6 +390,31 @@ class NightlyOnlyBuilderRoute(unittest.TestCase):
         for label in ("", "glaeda-unregistered"):
             self.assertEqual(picker.nightly_only_builder_route(label, plain, [runner(xl)])[0], plain)
         self.assertEqual(picker.nightly_only_builder_route(builder, plain, None)[0], plain)
+
+
+class RcXlBuilderRoute(unittest.TestCase):
+    """An Intel RC's first app build (cmux#80376) asks for the xl builder only while one of its runners is idle."""
+
+    def test_the_xl_builder_only_while_one_is_idle(self) -> None:
+        xl = picker.NIGHTLY_ONLY_XL_BUILDER_LABEL
+
+        def runner(status: str = "online", busy: bool = False, label: str = xl) -> dict:
+            return {"status": status, "busy": busy, "labels": [{"name": label}]}
+        self.assertEqual(picker.rc_xl_builder_route([runner(busy=True), runner()])[0], xl)
+        for runners in ([runner(busy=True)], [runner("offline")], [runner(label=picker.NIGHTLY_ONLY_LABEL)], [], None):
+            with self.subTest(runners=runners):
+                self.assertEqual(picker.rc_xl_builder_route(runners)[0], "")
+
+    def test_the_mode_writes_only_its_answer_and_never_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            env = {"GITHUB_OUTPUT": str(out), "GITHUB_REPOSITORY": "manaflow-ai/cmux", "ROUTE_TOKEN": "t"}
+
+            def fail(_token: str, _repo: str) -> list:
+                raise RuntimeError("down")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(picker.main(env, read_runners=fail, argv=["rc-xl"]), 0)
+            self.assertEqual(out.read_text(), "xl_builder=\n")
 
 
 class BlacksmithRoute(unittest.TestCase):
@@ -804,7 +840,7 @@ class Workflow(unittest.TestCase):
                     if picked_for == str(attempt) and owned:
                         self.assertEqual(label, owned)
                     else:
-                        self.assertEqual(label, "glaeda-nightly-only-m4pro")
+                        self.assertIn(label, picker.NIGHTLY_ONLY_LABELS)
 
     def test_the_ghostty_helper_takes_the_owned_pick_or_our_nightly_pool_never_the_dedicated_builder(self) -> None:
         # Starved on Blacksmith macos-26 behind the bare label (run 40500413442). The dedicated
@@ -917,7 +953,7 @@ class Workflow(unittest.TestCase):
                     # A re-run of failed jobs that kept the previous attempt's pick takes our nightly-only
                     # pool (never the warm builder label), so a refused owned label is never taken again, and never Blacksmith.
                     stale = {**context, "github.run_attempt": attempt + 1}
-                    self.assertEqual(evaluate(parse_nightly_expression(source), stale), "glaeda-nightly-only-m4pro")
+                    self.assertIn(evaluate(parse_nightly_expression(source), stale), picker.NIGHTLY_ONLY_LABELS)
 
     def test_an_owned_pick_outside_the_workflow_run_watch_leaves_a_marker(self) -> None:
         for pick in GUARDED.values():
@@ -967,6 +1003,28 @@ class BuilderReadDeadline(unittest.TestCase):
                 # `slow` would return the idle builder after 5 s; the plain label proves the deadline cut it off.
                 self.assertEqual(picker.main(env, read_runners=slow), 0)
             self.assertIn(f"owned={picker.NIGHTLY_ONLY_LABEL}\n", out.read_text())
+
+    def test_corrupt_workspace_failure_holds_off_dedicated_builder(self):
+        now = dt.datetime(2026, 12, 11, 10, 0, tzinfo=dt.timezone.utc)
+        started = (now - dt.timedelta(minutes=6)).isoformat().replace("+00:00", "Z")
+        completed = (now - dt.timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
+        corrupt_job = {
+            "name": "nightly-next-one",
+            "run_id": 48753625252,
+            "labels": ["glaeda-runner-signer-a-glaeda-1"],
+            "runner_name": "signer-a-glaeda-1",
+            "started_at": started,
+            "completed_at": completed,
+            "steps": [
+                {"name": "Set up runner", "conclusion": "success"},
+                {"name": picker.CORRUPT_WORKSPACE_STEP, "conclusion": "failure"},
+            ],
+        }
+        latest = picker.latest_admission(["glaeda-runner-signer-a-glaeda-1"], [corrupt_job])
+        self.assertIsNotNone(latest)
+        why = picker.refusal("glaeda-runner-signer-a-glaeda-1", latest, now)
+        self.assertIn("corrupt runner workspace", why)
+        self.assertIn("signer-a-glaeda-1", why)
 
 
 if __name__ == "__main__":

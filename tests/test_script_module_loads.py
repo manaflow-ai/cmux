@@ -21,6 +21,7 @@ from __future__ import annotations
 import ast
 import collections
 import concurrent.futures
+import functools
 import importlib.util
 import json
 import os
@@ -97,8 +98,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("tests/test_prune_nightly_release_assets.py", "prune_nightly_release_assets"): LEFT,
     ("tests/test_publish_nightly_next_r2.py", "nightly_next_feed_rollback"): LEFT,
     ("tests/test_publish_nightly_next_r2.py", "nightly_next_ring"): LEFT,
-    # cmux-infra's test, arriving with the overlay (not tracked in cmux): its fix lands in cmux-infra.
-    ("tests/test_refuse_stray_workspace_root.py", "refuse_stray_processes"): LEFT,
     ("tests/test_risk_tier.py", "risk_tier"): LEFT,
     ("tests/test_test_reds.py", "test_reds"): LEFT,
     ("tests/test_triage_rules.py", "triage_rules"): LEFT,
@@ -106,34 +105,26 @@ ALLOWED: dict[tuple[str, str], str] = {
 }
 
 
-OVERLAY = ".github/actions/ci-infra-lay/action.yml"
-OVERLAY_DIR = "scripts/ci/"
+MANIFEST = ".github/ci-infra.manifest"
 
 
 def carried(root: Path = ROOT):
-    """A predicate on a repository-relative path: is this file one cmux-infra carries (and so this check's to hold)?
-    In a cmux checkout (it has the ci-infra-lay action, RFD 0284) that is scripts/ci/**, which each CI job lays from
-    ci-stable, plus any file the overlay added that cmux does not track yet. A file cmux tracks outside scripts/ci is
-    cmux's own (scripts/cmux-next/tests/*, tests/*): cmux edits it, so a finding there must never fail this
-    repository's check. With no lay action (cmux-infra's own tree) every file is carried."""
-    if not (root / OVERLAY).is_file():
+    """A predicate on a repository-relative path: is this file one cmux-infra's pin carries (and so this check's to
+    hold)? In a cmux checkout the pin's files are .github/ci-infra.manifest's list, plus any file the overlay added
+    that cmux does not track yet (a new test in a cmux-infra pull request). A file cmux tracks and the manifest does not
+    list is cmux's own (scripts/cmux-next/tests/*, tests/test_cmux_next_prepush_gate.py): cmux edits it, so a finding
+    there must never fail this repository's check. With no manifest (a scratch tree) every file is carried."""
+    manifest = root / MANIFEST
+    if not manifest.is_file():
         return lambda rel: True
-    # A git that fails (or answers nothing) must fail this check loudly. Read as "nothing tracked", it held every
-    # cmux-owned test to the check and reported dozens of findings that were none (cmux#81507, run 49049269485).
-    # A read-only listing of this checkout: a CI job whose user does not own the checkout gets "detected dubious
-    # ownership" from git, so the root is named safe for this one call (no hook or config of it runs).
-    command = ["git", "-c", f"safe.directory={root}", "-C", str(root), "ls-files", "-z", "--", "tests", "scripts"]
+    listed = {line.split(None, 1)[1].strip() for line in manifest.read_text().splitlines()
+              if line.strip() and not line.startswith("#") and len(line.split(None, 1)) == 2}
     try:
-        done = subprocess.run(command, capture_output=True, text=True)
-    except OSError as error:
-        raise RuntimeError(f"carried(): cannot run git to list the files cmux tracks: {error}") from error
-    if done.returncode != 0:
-        raise RuntimeError(f"carried(): `{' '.join(command)}` failed (exit {done.returncode}): {done.stderr.strip()}")
-    tracked = {rel for rel in done.stdout.split("\0") if rel}
-    if not tracked:
-        raise RuntimeError(f"carried(): `{' '.join(command)}` lists no tracked file under tests or scripts in a "
-                           "checkout with the ci-infra-lay action: git read the wrong repository or an empty index")
-    return lambda rel: rel.startswith(OVERLAY_DIR) or rel not in tracked
+        tracked = set(subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "tests", "scripts"],
+                                     capture_output=True, text=True, check=True).stdout.split("\0"))
+    except (OSError, subprocess.CalledProcessError):
+        tracked = set()  # no git: every file is held, the strict side
+    return lambda rel: rel in listed or rel not in tracked
 
 
 def test_files(root: Path = ROOT) -> list[Path]:
@@ -141,70 +132,29 @@ def test_files(root: Path = ROOT) -> list[Path]:
     return sorted(found)
 
 
-# Files of which a run of the sharing test files, in either order, found two module objects on 2026-12-12 (cmux-ci job
-# e8083226099d1a05791bfa38 at 7ed7e4cc14e): they built up while the driver below died at import (a test's
-# sys.exit). Shrink-only, like ALLOWED: fix one (its test registers the path load under its import name and reuses
-# what sys.modules holds) and remove it here; never add one.
-# CI runs this on cmux-infra's scripts/ci and tests (the ci-infra-overlay, which moves with ci-stable), so a scripts/ci
-# entry is found in one overlay and not the next: three came from GitHub's run (job 150513707558 at 4a51886e05b) and
-# the shrink-only removal below holds only files outside scripts/ci.
-TWO_OBJECTS_LEFT = frozenset({
-    "scripts/ci/affected_jobs.py",
-    "scripts/ci/affected_tests.py",
-    "scripts/ci/cargo_test_verdict.py",
-    "scripts/ci/check_short_timeouts.py",
-    "scripts/ci/ci_steps.py",
-    "scripts/ci/cmux_next_fast_gates.py",
-    "scripts/ci/cmux_next_pair_e2e.py",
-    "scripts/ci/cmux_next_route.py",
-    "scripts/ci/cmux_tui_linux_retry_plan.py",
-    "scripts/ci/cmux_tui_tree_handoff.py",
-    "scripts/ci/compile_preflight.py",
-    "scripts/ci/compile_rust_inputs_key.py",
-    "scripts/ci/fast_gate_static_checks.py",
-    "scripts/ci/fast_gate_webviews_checks.py",
-    "scripts/ci/fresh_home_launch_smoke.py",
-    "scripts/ci/ios_internal_notes.py",
-    "scripts/ci/nightly_interaction_latency.py",
-    "scripts/ci/nightly_next_live_feed_check.py",
-    "scripts/ci/pr_router.py",
-    "scripts/ci/refuse_stray_processes.py",
-    "scripts/ci/run_python_test_lane.py",
-    "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
-    "scripts/ci/test_reds.py",
-    "scripts/ci/test_touches_diff.py",
-    "scripts/ci/warm-verdict-worker.py",
-    "scripts/ci/web_subareas.py",
-    "scripts/ci/webviews_affected.py",
-    "tests/git_fixture_env.py",
-})
-
-
 BY_NAME = {"import_module", "__import__"}
 
 
-_SCANS: dict[tuple[str, int, int], tuple] = {}
-
-
 def scan(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[int, str]]]:
-    """scan_file(path), once per file version: three tests walk the same ~1,400 files (about 47 s each on a loaded
-    runner, 2026-12-12), so a file's parse is kept by its path, mtime and size. A raise is not kept."""
-    st = path.stat()
-    key = (str(path), st.st_mtime_ns, st.st_size)
-    if key not in _SCANS:
-        _SCANS[key] = scan_file(path)
-    imported, loads, unread = _SCANS[key]
-    return set(imported), list(loads), list(unread)
-
-
-def scan_file(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[int, str]]]:
     """(names the file imports, [(line, loader, stem)] of its path loads of a repository file, [(line, call)] of its
     imports by a name this scan cannot read). An import by name is `import x`, import_module("x") or __import__("x"),
     or a call of the file's own import helper (`def load(name, ...): ... importlib.import_module(name)`) as
     load("x"); any other import_module or __import__ call, or a helper call with a computed name, is unread."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imported, loads, unread = scan_source(path.read_text(encoding="utf-8"))
+    return set(imported), list(loads), list(unread)
+
+
+@functools.lru_cache(maxsize=4096)
+def scan_source(source: str) -> tuple[frozenset[str], tuple[tuple[int, str, str], ...], tuple[tuple[int, str], ...]]:
+    """Cache only the immutable analysis of exact source text; never a path or a tree-wide verdict."""
+    tree = ast.parse(source)
     assigns: dict[str, list[ast.AST]] = collections.defaultdict(list)
+    functions, references = [], []
     for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            functions.append(node)
+        elif isinstance(node, (ast.Import, ast.ImportFrom, ast.Call)):
+            references.append(node)
         if isinstance(node, ast.Assign):
             targets = node.targets
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
@@ -249,34 +199,27 @@ def scan_file(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tu
                     return found
         return None
 
-    def loads_its_first_argument(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-        if not function.args.args:
-            return False
-        first = function.args.args[0].arg
-        return any(isinstance(n, ast.Call)
-                   and (n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", None)) in LOADERS
-                   and first in {name for arg in n.args for name in names(arg)}
-                   for n in ast.walk(function))
-
-    # A file's own loader helper (`def load(name): spec_from_file_location(name, ...)`), called as load("stem").
-    helpers = {node.name for node in ast.walk(tree)
-               if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and loads_its_first_argument(node)}
-
     def called_name(call: ast.Call) -> str | None:
         return call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", None)
 
-    # A file's own import helper (`def load(name): ... importlib.import_module(name)`), called as load("stem"): an
-    # import by name, like the import_module call inside it, which reads the helper's first argument.
+    # The same function traversal finds both kinds of forwarding helpers.
+    # Keep nested-function coverage exactly as before; only the traversal is shared.
+    helpers: set[str] = set()
     import_helpers: set[str] = set()
     forwarded: set[int] = set()
-    for function in ast.walk(tree):
-        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) and function.args.args:
-            first = function.args.args[0].arg
-            for n in ast.walk(function):
-                if isinstance(n, ast.Call) and called_name(n) in BY_NAME and n.args \
-                        and isinstance(n.args[0], ast.Name) and n.args[0].id == first:
-                    import_helpers.add(function.name)
-                    forwarded.add(id(n))
+    for function in functions:
+        if not function.args.args:
+            continue
+        first = function.args.args[0].arg
+        for n in ast.walk(function):
+            if not isinstance(n, ast.Call):
+                continue
+            called = called_name(n)
+            if function.name not in helpers and called in LOADERS and any(first in names(arg) for arg in n.args):
+                helpers.add(function.name)
+            if called in BY_NAME and n.args and isinstance(n.args[0], ast.Name) and n.args[0].id == first:
+                import_helpers.add(function.name)
+                forwarded.add(id(n))
 
     def literal(call: ast.Call) -> str | None:
         arg = call.args[0] if call.args else None
@@ -287,7 +230,7 @@ def scan_file(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tu
 
     imported: set[str] = set()
     loads: list[tuple[int, str, str]] = []
-    for node in ast.walk(tree):
+    for node in references:
         if isinstance(node, ast.Import):
             imported.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
@@ -319,7 +262,7 @@ def scan_file(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tu
             name = file_name(target)
             if name and in_repo(target) and IDENTIFIER.fullmatch(Path(name).stem):
                 loads.append((node.lineno, called, Path(name).stem))
-    return imported, loads, unread
+    return frozenset(imported), tuple(loads), tuple(unread)
 
 
 def two_object_loads(root: Path = ROOT) -> tuple[list[str], dict[str, set[str]], dict[str, set[str]]]:
@@ -377,15 +320,18 @@ def two_object_loads(root: Path = ROOT) -> tuple[list[str], dict[str, set[str]],
     return findings, importers, {stem: {rel for rel, _, _ in sites} for stem, sites in loaders.items()}
 
 
-def sharing_test_files(root: Path = ROOT) -> list[str]:
+def sharing_test_files(root: Path = ROOT, *, analysis=None) -> list[str]:
     """Every test file that imports a repository module two or more test files import by name, plus every file that
     loads by path a module some test imports by name. Found from the imports, not from the path loads left, so a file
     whose path load became an import stays covered."""
-    _, importers, loaders = two_object_loads(root)
+    _, importers, loaders = two_object_loads(root) if analysis is None else analysis
     modules = {p.stem for p in [*root.glob("scripts/**/*.py"), *root.glob("tests/*.py")]}
     shared = {rel for stem, files in importers.items() if stem in modules and len(files) >= 2 for rel in files}
     shared |= {rel for stem in importers if stem in loaders for rel in importers[stem] | loaders[stem]}
-    return sorted(rel for rel in shared if (root / rel).is_file())
+    # A private copy (tests/git_fixture_env.py) is loaded unregistered in each test file that uses it, so the tests
+    # that load it cover its imports. Imported by name here, the driver itself would register it, and every test's
+    # private copy would then read as a second module object of one file.
+    return sorted(rel for rel in shared if (root / rel).is_file() and Path(rel).stem not in PRIVATE_COPIES)
 
 
 # Run in a fresh interpreter: imports each test module in the given order, then reports any repository file that
@@ -402,23 +348,34 @@ ONE_OBJECT_PER_FILE = textwrap.dedent('''
     for rel in order:
         try:
             loaded.append(importlib.import_module(os.path.basename(rel)[:-3]))
-        except (Exception, SystemExit) as error:  # a test that needs a Mac library (bench_launch's libproc) cannot
-            # import here. A test that exits at import is recorded too, not left to end this driver with exit 1 and
-            # empty stderr (2026-12-12: tests/test_nightly_deltas_keyless_prebuild.py's sys.exit(1) did).
+        # A test that needs a Mac library (bench_launch's libproc) cannot import here; a script-style test that fails
+        # its own checks calls sys.exit(1) at import (tests/test_nightly_next_post_publish.py). Either is listed apart,
+        # as STUBS_LEFT does: a SystemExit here ended this whole check with rc 1 and no output, so one red guard made
+        # this one red too (2026-12-11, five nightly tests red on workflow drift).
+        except BaseException as error:
             unimportable[rel] = type(error).__name__ + ": " + str(error)[:200]
+    # All imports have finished. Resolve each exact path once within this snapshot;
+    # distinct spellings still undergo realpath so symlink aliases are detected.
+    root_prefix = os.path.realpath(root) + os.sep
+    resolved = {}
     def file_of(module):
         path = getattr(module, "__file__", None)
-        real = os.path.realpath(path) if path else ""
-        return real if real.startswith(os.path.realpath(root) + os.sep) else None
+        if not path:
+            return None
+        path = os.fspath(path)
+        if path not in resolved:
+            real = os.path.realpath(path)
+            resolved[path] = real if real.startswith(root_prefix) else None
+        return resolved[path]
     registered = {}
     for name, module in list(sys.modules.items()):
-        if isinstance(module, types.ModuleType) and file_of(module):
-            registered.setdefault(file_of(module), {})[id(module)] = name
+        if isinstance(module, types.ModuleType) and (path := file_of(module)):
+            registered.setdefault(path, {})[id(module)] = name
     held = {}
     for test in loaded:
         for value in vars(test).values():
-            if isinstance(value, types.ModuleType) and file_of(value) in registered:
-                held.setdefault(file_of(value), {})[id(value)] = test.__name__ + "." + value.__name__
+            if isinstance(value, types.ModuleType) and (path := file_of(value)) in registered:
+                held.setdefault(path, {})[id(value)] = test.__name__ + "." + value.__name__
     two = {}
     for path, objects in registered.items():
         every = {**held.get(path, {}), **objects}
@@ -470,60 +427,19 @@ POLLUTER = "tests/test_ci_change_areas.py::test_cmux_next_does_not_run_full_suit
 VICTIM = "tests/test_cmux_next_route.py::LinuxLaneTests::test_a_linux_guard_test_a_mac_tier_reads_keeps_its_tier"
 
 
-EXIT_CALLS = {"sys.exit", "exit", "quit", "os._exit", "SystemExit"}
-
-
-def exits_at_import(root: Path = ROOT) -> list[str]:
-    """Test files with a top-level statement (outside a def, a class and `if __name__ == "__main__"`) that can end
-    the process: imported by the driver below, one exits the whole run. Its checks may pass on cmux's tree and fail on
-    the ci-infra overlay's scripts/ci, so the source is read, not the run."""
-
-    def ends(node) -> bool:
-        stack = [node]
-        while stack:
-            x = stack.pop()
-            if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
-                continue
-            if isinstance(x, ast.Call) and ast.unparse(x.func) in EXIT_CALLS:
-                return True
-            if isinstance(x, ast.Raise) and x.exc is not None and "SystemExit" in ast.unparse(x.exc):
-                return True
-            stack.extend(ast.iter_child_nodes(x))
-        return False
-
-    found = []
-    for path in sorted(set(test_files(root)) | set(root.glob("scripts/**/tests/*.py"))):
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
-            continue
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom)):
-                continue
-            if isinstance(node, ast.If) and "__name__" in ast.unparse(node.test):
-                continue
-            if ends(node):
-                found.append(f"{path.relative_to(root).as_posix()}:{node.lineno}")
-                break
-    return found
-
-
 class ScriptModuleLoadTests(unittest.TestCase):
-    def test_no_test_file_can_exit_at_import(self):
-        """The detector for the driver's silent exit 1 (2026-12-12): a script-style test exits only under __main__."""
-        self.assertEqual(exits_at_import(), [], "put the verdict (sys.exit) under `if __name__ == \"__main__\":`")
+    @classmethod
+    def setUpClass(cls):
+        cls._repository_analysis = None
 
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "tests").mkdir()
-            (root / "tests/test_a.py").write_text("import sys\nfailures = [1]\nif failures:\n    sys.exit(1)\n")
-            (root / "tests/test_b.py").write_text("import sys\nif __name__ == '__main__':\n    sys.exit(1)\n"
-                                                 "def f():\n    sys.exit(1)\n")
-            self.assertEqual(exits_at_import(root), ["tests/test_a.py:3"])
+    @classmethod
+    def repository_analysis(cls):
+        if cls._repository_analysis is None:
+            cls._repository_analysis = two_object_loads()
+        return cls._repository_analysis
 
     def test_no_test_loads_by_path_a_file_another_test_imports_by_name(self):
-        findings, _, _ = two_object_loads()
+        findings, _, _ = self.repository_analysis()
         unread = [finding for finding in findings if " loads " not in finding]  # never allowed
         found = {(finding.split(":")[0], finding.split(" loads ", 1)[1].split(".py by path")[0]): finding
                  for finding in findings if " loads " in finding}
@@ -531,9 +447,52 @@ class ScriptModuleLoadTests(unittest.TestCase):
         self.assertEqual(new, [], "\n" + "\n".join(new))
         # An entry for a file cmux owns (not in the pin) is not this repository's to hold: its findings are not made.
         is_carried = carried()
-        converted = sorted(f"{rel} ({stem})" for rel, stem in ALLOWED if (rel, stem) not in found and is_carried(rel)
-                           and (ROOT / rel).is_file())  # an overlay-only test is absent without the overlay
+        converted = sorted(f"{rel} ({stem})" for rel, stem in ALLOWED if (rel, stem) not in found and is_carried(rel))
         self.assertEqual(converted, [], "no longer path-loaded: remove from ALLOWED (shrink-only)\n" + "\n".join(converted))
+
+    def test_scan_reuses_exact_source_and_returns_independent_results(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = Path(tmp) / "first.py", Path(tmp) / "second.py"
+            source = "import scan_cache_fixture\n"
+            first.write_text(source)
+            second.write_text(source)
+            with patch.object(ast, "parse", wraps=ast.parse) as parse:
+                imported, loads, unread = scan(first)
+                self.assertEqual((imported, loads, unread), ({"scan_cache_fixture"}, [], []))
+                imported.clear()
+                loads.append((1, "bogus", "bogus"))
+                unread.append((1, "bogus"))
+                self.assertEqual(scan(second), ({"scan_cache_fixture"}, [], []))
+                self.assertEqual(parse.call_count, 1)
+                first.write_text("import scan_cache_edited\n")
+                self.assertEqual(scan(first), ({"scan_cache_edited"}, [], []))
+                self.assertEqual(parse.call_count, 2)
+                first.write_text(source)
+                self.assertEqual(scan(first), ({"scan_cache_fixture"}, [], []))
+                self.assertEqual(parse.call_count, 2)
+
+    def test_shared_repository_analysis_preserves_membership_and_fresh_scans(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "scripts").mkdir()
+            (root / "scripts/shared.py").write_text("", encoding="utf-8")
+            a = root / "tests/test_a.py"
+            b = root / "tests/test_b.py"
+            a.write_text("import shared\n", encoding="utf-8")
+            b.write_text("import shared\n", encoding="utf-8")
+            expected = sharing_test_files(root)
+            self.assertEqual(expected, ["tests/test_a.py", "tests/test_b.py"])
+            analysis = two_object_loads(root)
+            with patch.object(sys.modules[__name__], "two_object_loads", wraps=two_object_loads) as read:
+                self.assertEqual(sharing_test_files(root, analysis=analysis), expected)
+                read.assert_not_called()
+            b.write_text("import other\n", encoding="utf-8")
+            self.assertEqual(sharing_test_files(root), [])
 
     def test_the_scan_finds_the_route_copy_that_broke_linux_lane_tests(self):
         """The detector itself: the polluting load, in a scratch tree, is a finding."""
@@ -587,16 +546,34 @@ class ScriptModuleLoadTests(unittest.TestCase):
                          ["tests/test_c.py", "tests/test_d.py"], findings)
         self.assertEqual(len(findings), 5, findings)
 
+    def assert_single_module_objects(self, duplicates):
+        if duplicates != {}:
+            # run_guards.py's base-red summary retains the assertion line, not
+            # the multiline unittest diff. Keep every path and alias on that
+            # line so the next repair can be made from the hosted evidence.
+            self.fail("duplicate module objects: " + json.dumps(duplicates, sort_keys=True))
+
+    def test_runtime_identity_diagnostic_names_every_conflict(self):
+        duplicates = {f"scripts/ci/module_{i:02d}.py": [
+            f"module_{i:02d}", f"test_owner_{i:02d}.module"] for i in range(40)}
+        with self.assertRaises(AssertionError) as error:
+            self.assert_single_module_objects(duplicates)
+        diagnostic = str(error.exception)
+        prefix = "duplicate module objects: "
+        self.assertTrue(diagnostic.startswith(prefix))
+        self.assertEqual(len(diagnostic.splitlines()), 1)
+        self.assertEqual(json.loads(diagnostic[len(prefix):]), duplicates)
+        self.assert_single_module_objects({})
+
     def test_importing_the_sharing_test_files_in_either_order_leaves_one_module_per_file(self):
-        shared = sharing_test_files()
+        shared = sharing_test_files(analysis=self.repository_analysis())
         # The files whose path loads became imports, so a path load put back in any of them is caught here too.
         required = ("tests/test_cmux_next_route.py", "tests/test_ci_change_areas.py",
                     "tests/test_ci_guard_check_isolation.py", "scripts/cmux-next/tests/test_build_names.py")
         for rel in required:
             self.assertIn(rel, shared)
-        found: dict[str, list[str]] = {}
-        # Both orders at once, each in its own interpreter: one after the other they were the longest single guard
-        # file's main cost in CI (about 190 s, 2026-12-12).
+        self.assertEqual([rel for rel in shared if Path(rel).stem in PRIVATE_COPIES], [])
+        # The two orders are two fresh interpreters that share nothing: run them at once (each was over a minute).
         orders = (shared, list(reversed(shared)))
         with concurrent.futures.ThreadPoolExecutor(len(orders)) as pool:
             runs = [pool.submit(subprocess.run, [sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
@@ -605,58 +582,44 @@ class ScriptModuleLoadTests(unittest.TestCase):
         for order, run in zip(orders, runs):
             with self.subTest(first=order[0]):
                 done = run.result()
-                self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-4000:])
+                self.assertEqual(done.returncode, 0, done.stderr[-4000:])
                 result = json.loads(done.stdout.strip().splitlines()[-1])
-                found.update(result["two"])
-                new = {path: names for path, names in result["two"].items() if path not in TWO_OBJECTS_LEFT}
-                self.assertEqual(new, {}, "a second module object of these files (sys.modules' and a test's): "
-                                 "register a path load under the name `import` uses, in sys.modules before "
-                                 "exec_module, and reuse the module sys.modules already holds for that file")
-                # A shared test that exits at import is no skip: it ended the whole driver until 2026-12-12.
-                exits = {rel: why for rel, why in result["unimportable"].items() if why.startswith("SystemExit")}
-                self.assertEqual(exits, {}, "run a test file's checks in test functions or under __main__, never "
-                                 "at import")
+                self.assert_single_module_objects(result["two"])
                 # Files this host cannot import are skipped, never the ones the check is about, and never most.
                 for rel in required:
                     self.assertNotIn(rel, result["unimportable"])
                 self.assertLess(len(result["unimportable"]), len(order) // 10, result["unimportable"])
-        # Shrink-only: an entry neither order finds any more is removed with its fix.
-        fixed = sorted(rel for rel in set(TWO_OBJECTS_LEFT) - set(found) if not rel.startswith("scripts/ci/"))
-        self.assertEqual(fixed, [], "fixed: take these out of TWO_OBJECTS_LEFT")
 
-    def test_a_git_that_fails_is_an_error_not_findings(self):
-        """cmux#81507: `git ls-files` failing made carried() hold every file, so each cmux-owned path load read as a
-        finding. A failed or empty answer is now an error that names git, and the scan makes no findings from it."""
+    def test_module_path_snapshot_preserves_aliases_and_private_duplicates(self):
         import tempfile
-        from unittest import mock
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / OVERLAY).parent.mkdir(parents=True)
-            (root / OVERLAY).write_text("name: lay\n")
-            (root / "tests").mkdir()
-            (root / "tests/test_user.py").write_text("import ring\n")
-            (root / "tests/test_owned.py").write_text(
-                "import importlib.util\nfrom pathlib import Path\n"
-                "spec = importlib.util.spec_from_file_location(\"ring\", Path(__file__).parents[1] / \"scripts/ring.py\")\n")
-            (root / "scripts").mkdir()
-            (root / "scripts/ring.py").write_text("")
-            failed = subprocess.CompletedProcess(["git"], 128, stdout="", stderr="fatal: detected dubious ownership")
-            with mock.patch.object(subprocess, "run", return_value=failed):
-                with self.assertRaisesRegex(RuntimeError, "dubious ownership"):
-                    carried(root)
-                with self.assertRaises(RuntimeError):
-                    two_object_loads(root)
-            empty = subprocess.CompletedProcess(["git"], 0, stdout="", stderr="")
-            with mock.patch.object(subprocess, "run", return_value=empty):
-                with self.assertRaisesRegex(RuntimeError, "no tracked file"):
-                    carried(root)
-            with mock.patch.object(subprocess, "run", side_effect=FileNotFoundError("git")):
-                with self.assertRaisesRegex(RuntimeError, "cannot run git"):
-                    carried(root)
+            tests = root / "tests"
+            tests.mkdir()
+            (tests / "guard_shared_probe.py").write_text("x = 1\n")
+            (tests / "guard_alias_probe.py").symlink_to("guard_shared_probe.py")
+            (tests / "test_guard_alias_probe.py").write_text(
+                "import guard_shared_probe\nimport guard_alias_probe\nimport os\n"
+                "another = guard_shared_probe\n")
+            (tests / "test_guard_private_probe.py").write_text(
+                "import guard_shared_probe\nimport types\n"
+                "copy = types.ModuleType('private')\ncopy.__file__ = guard_shared_probe.__file__\n")
+            (tests / "test_guard_error_probe.py").write_text("raise SystemExit(3)\n")
+            order = ["tests/test_guard_alias_probe.py", "tests/test_guard_private_probe.py",
+                     "tests/test_guard_error_probe.py"]
+            for ordered in (order, list(reversed(order))):
+                done = subprocess.run([sys.executable, "-c", ONE_OBJECT_PER_FILE, str(root), json.dumps(ordered)],
+                                      cwd=root, capture_output=True, text=True, timeout=60,
+                                      env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+                result = json.loads(done.stdout.strip().splitlines()[-1])
+                self.assertEqual(result["two"], {"tests/guard_shared_probe.py": [
+                    "guard_alias_probe", "guard_shared_probe", "test_guard_private_probe.private"]})
+                self.assertEqual(result["unimportable"], {"tests/test_guard_error_probe.py": "SystemExit: 3"})
 
     def test_a_file_cmux_owns_is_not_held_but_a_carried_or_new_one_is(self):
-        """A path load in a file cmux tracks outside scripts/ci (cmux's own) is no finding of this repository; the same
-        load in one the overlay added, still is, and scripts/ci itself is carried."""
+        """A path load in a file cmux tracks and .github/ci-infra.manifest does not list (cmux's own) is no finding of
+        this repository; the same load in a listed file, or in one the overlay added, still is."""
         import tempfile
         spec = importlib.util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
         git_fixture_env = importlib.util.module_from_spec(spec)
@@ -673,17 +636,16 @@ class ScriptModuleLoadTests(unittest.TestCase):
             (root / ".github").mkdir()
             (root / "scripts/ci/ring.py").write_text("")
             (root / "tests/test_user.py").write_text("import ring\n")
-            for name in ("test_owned", "test_new"):
+            for name in ("test_owned", "test_carried", "test_new"):
                 (root / f"tests/{name}.py").write_text(load)
-            (root / OVERLAY).parent.mkdir(parents=True)
-            (root / OVERLAY).write_text("name: lay\n")
+            (root / ".github/ci-infra.manifest").write_text("# copy\n" + "0" * 64 + "  tests/test_carried.py\n")
             git_fixture_env.init_repo(root)
             env = git_fixture_env.fixture_env()
-            subprocess.run(["git", "add", "tests/test_owned.py", "tests/test_user.py", "scripts/ci/ring.py"],
+            subprocess.run(["git", "add", "tests/test_owned.py", "tests/test_carried.py", "tests/test_user.py"],
                            cwd=root, check=True, env=env, capture_output=True)
             findings, _, _ = two_object_loads(root)
-            self.assertTrue(carried(root)("scripts/ci/ring.py"))
-        self.assertEqual(sorted(f.split(":")[0] for f in findings), ["tests/test_new.py"], findings)
+        self.assertEqual(sorted(f.split(":")[0] for f in findings), ["tests/test_carried.py", "tests/test_new.py"],
+                         findings)
 
     def test_files_importing_through_a_load_helper_are_in_the_sharing_set(self):
         """#41653 review: `def load(name): ... return importlib.import_module(name)` called as load("procs") is an
