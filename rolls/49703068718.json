@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49703068718",
+  "recorded_at": "2026-12-16T02:47:50Z",
+  "reason": "cmux-tui 003a71493eac changes the image's cmux-tui (pinned 5d01b5ed6401)",
+  "dry_run": false,
+  "cmux_tui": "003a71493eac45bae87f6b9a2949b094ca690c2c",
+  "fixes": [
+    {
+      "sha": "003a71493eac45bae87f6b9a2949b094ca690c2c",
+      "mergedAt": "2026-12-16T02:15:17Z",
+      "subject": "acpmux ci wait: the gh-read test expects the --hostname its own PR added (#85046)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T02:47:50Z",
+    "snapshot_id": "sh-15f5c0ce51cc4949800c8cf720a98905",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49703068718): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a14dd4bf93783046e72129e4d01352f9066708d0",
+    "image": "cloud-native-auto-003a7149-49703068718-1",
+    "revision": "ci-49703068718-1",
+    "at": "2026-12-16T02:47:50Z"
+  },
+  "rolled_back": false
+}
