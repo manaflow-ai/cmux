@@ -30,6 +30,8 @@ assert.equal(env.GITHUB_REPOSITORY, 'manaflow-ai/cmux');
 assert.equal(env.GITHUB_EVENT_NAME, 'push');
 assert.equal(env.GITHUB_REF, 'refs/heads/nightly-next');
 assert.equal(env.GITHUB_JOB, 'nightly-next-one');
+assert.equal(env.GITHUB_WORKFLOW_REF, 'manaflow-ai/cmux/.github/workflows/nightly.yml@refs/heads/nightly-next');
+assert.equal(env.GITHUB_WORKFLOW_SHA, env.GITHUB_SHA);
 assert.match(env.GITHUB_RUN_ID, /^[1-9][0-9]*$/);
 assert.equal(build, env.GITHUB_RUN_ID + '01');
 assert.equal(env.NIGHTLY_VARIANT, 'arm64');

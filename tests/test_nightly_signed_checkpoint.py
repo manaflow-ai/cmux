@@ -36,7 +36,8 @@ class SignedCheckpoint(unittest.TestCase):
         self.immutable = DMG + "-" + BUILD + ".dmg"
         self.env = dict(os.environ, GITHUB_RUN_ID=RUN, GITHUB_EVENT_NAME="push", GITHUB_JOB="nightly-next-one",
                         GITHUB_REPOSITORY="manaflow-ai/cmux", GITHUB_REF="refs/heads/nightly-next",
-                        GITHUB_SHA=SOURCE, BUILD_SHA=SOURCE, PREBUILD_SHA256="a" * 64, NIGHTLY_BUILD=BUILD,
+                        GITHUB_WORKFLOW_REF="manaflow-ai/cmux/.github/workflows/nightly.yml@refs/heads/nightly-next",
+                        GITHUB_SHA=SOURCE, GITHUB_WORKFLOW_SHA=SOURCE, BUILD_SHA=SOURCE, PREBUILD_SHA256="a" * 64, NIGHTLY_BUILD=BUILD,
                         NIGHTLY_VARIANT="arm64", TRACK="nightly-next", CHANNEL_BUNDLE_ID="com.cmuxterm.app.nightly",
                         CHANNEL_APP_NAME="cmux NIGHTLY", NIGHTLY_DMG_RELEASE=self.release,
                         NIGHTLY_DMG_IMMUTABLE=self.immutable, NIGHTLY_MARKETING_VERSION="2.0.0-nightly." + BUILD,
@@ -136,7 +137,7 @@ require('node:child_process').execFileSync = (exe, args, options) => {
     def test_reject_other_identity_before_mount(self):
         self.interrupt()
         for key, value in [("GITHUB_RUN_ID", "999"), ("NIGHTLY_BUILD", "99901"), ("BUILD_SHA", "b"*40),
-                           ("GITHUB_SHA", "c"*40), ("PREBUILD_SHA256", "d"*64), ("NIGHTLY_VARIANT", "x86_64"),
+                           ("GITHUB_WORKFLOW_REF", "wrong"), ("GITHUB_SHA", "c"*40), ("PREBUILD_SHA256", "d"*64), ("NIGHTLY_VARIANT", "x86_64"),
                            ("GITHUB_REF", "refs/heads/main"), ("GITHUB_RUN_ATTEMPT", "1"),
                            ("CHECKPOINT_KEY", "e"*64), ("CHANNEL_BUNDLE_ID", "wrong")]:
             with self.subTest(key=key):
