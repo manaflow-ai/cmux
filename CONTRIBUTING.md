@@ -38,6 +38,8 @@ Only needed for the native app. Docs, translations, Python tooling, `cmux-tui` a
 ```bash
 git clone --recursive https://github.com/manaflow-ai/cmux.git
 cd cmux
+git switch feat-cmux-next
+git switch -c my-feature
 ./scripts/setup.sh
 CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag my-feature
 ```
@@ -48,13 +50,13 @@ CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag my-feature
 - With cmux NIGHTLY installed, a change to the web UI or the daemon needs no build:
   `cmux app try .` copies your nightly and swaps your code into the copy, beside your
   cmux (`--stop` deletes it; [the loop](docs/cmux-next/hot-reload.md#the-loop)).
-  The tagged build below stays the way for Swift.
+  Use the tagged build for Swift changes that need a native build.
 - `reload.sh --tag <tag>` builds a tagged Debug app and prints its path. Add
   `--launch` to open it, or `--build-only` to only compile.
-  `CMUX_DEV_BACKEND_MODE=local` points it at the local dev origin; without it a
-  tagged build expects the maintainers' shared backend and stops. See
-  [tagged builds](skills/cmux-dev-workflow/references/tagged-builds.md) for cache
-  reuse and Release variants.
+  NEXT defaults to local backend mode when no backend is explicitly configured.
+  The example sets `CMUX_DEV_BACKEND_MODE=local` explicitly to make that choice
+  clear. See [tagged builds](skills/cmux-dev-workflow/references/tagged-builds.md)
+  for cache reuse and Release variants.
 - `reload.sh` skips emitting the app's Swift module to make rebuilds a little
   faster, except on Xcode 26.2 and 26.3, where that build stops at the module merge
   with `error: type mismatch of function ... but used in a swift module as ...`.
@@ -80,38 +82,31 @@ build: see [team dev setup](docs/team-dev-setup.md).
 
 Run `python3 scripts/verify-local.py` on your reviewed checkout. It selects
 affected static checks and parses changed Swift, including committed branch edits.
-The base comes from local `upstream/HEAD`, then `origin/HEAD`; nothing is fetched.
-Use `--list` to preview, `--all` for the full CI static recipe, or `--affected BASE`
-to choose a different static comparison base.
+The base is the closest usable local default-branch or `feat-cmux-next` reference;
+nothing is fetched. Unknown inputs or a missing base select the full static recipe.
 
-Checks cover localization, project wiring, package grouping, generated policy
-and feature flags. Unknown inputs or a missing base select the full static recipe.
-CI also keeps the full static recipe. Failures print a focused rerun command:
+Use `--list` to preview, `--all` for the full CI static recipe, or
+`--affected BASE --swift-changed BASE` to select static checks and Swift parsing
+against an explicit local base. Failures print a focused rerun command:
 
 ```sh
 python3 scripts/verify-local.py --only project
 ```
 
-It picks the static checks your diff touches (localization, project and test
-wiring, package grouping, generated policy, feature flags) and parses changed
-Swift. It compares against your local `upstream/HEAD`, then `origin/HEAD`, and
-fetches nothing. When a check fails it prints the rerun command, for example:
+`--receipt -` prints JSON ([details](docs/verification-receipts.md)). Parsing is
+an early source check; typechecking and test execution are separate steps.
+The script executes repository code, so use a
+[trusted checkout](docs/contributor-verification.md#trust-boundary).
+Run it explicitly: the Git hooks run their own checks, not this command.
+Follow the [pre-push instructions](skills/cmux-dev-workflow/references/pushing.md)
+before pushing.
 
-```bash
-python3 scripts/verify-local.py --only project --only test-wiring
-```
-
-`--list` previews, `--all` runs the full static recipe CI uses, and `--receipt -`
-prints JSON ([details](docs/verification-receipts.md)). Parsing is not typechecking
-or testing. The script runs repository code, so use a
-[trusted checkout](docs/contributor-verification.md#trust-boundary). Git push does
-not run it for you.
-
-For `web/` and other JS/TS sources, run `bun run biome:check` from the repository
-root. The root `biome.json` deliberately scopes that to maintained web and JS/TS
-sources, excluding generated bundles, build outputs, vendored trees and review-tool
-metadata. Formatting and import sorting are off for now, so do not wire this into
-required CI until the remaining source lint diagnostics are paid down.
+For changes under `webviews/` or `web/`, run `scripts/web-lint.sh` from the
+repository root. This checks the changed web files using the same checks as CI.
+For other maintained JS/TS sources, run `bun run biome:check` from the root.
+The root `biome.json` excludes generated bundles, build outputs, vendored trees
+and review-tool metadata. Formatting and import sorting are disabled; keep this
+recipe out of required CI until the remaining source lint diagnostics are paid down.
 
 ## Tests and CI
 

@@ -192,6 +192,16 @@ class RigKeychainTest(unittest.TestCase):
         self.assertFalse(os.path.exists(kc.dir))
         self.assertEqual(files, [(str(self.app), kc.bundle, "livepair-test-1", {})])
 
+    def test_tag_app_is_unregistered_by_exact_path_and_failure_is_nonfatal(self):
+        if not hasattr(e2e, "_forget_tag_launchservices"):
+            self.skipTest("waiting for ci-infra/stable to publish LaunchServices cleanup")
+        with mock.patch.object(e2e.os.path, "exists", return_value=True), \
+                mock.patch.object(e2e.subprocess, "run", side_effect=OSError("lsregister unavailable")) as run:
+            e2e._forget_tag_launchservices(str(self.app))
+        run.assert_called_once_with([e2e.LSREGISTER, "-u", str(self.app)],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    stdin=subprocess.DEVNULL, timeout=60)
+
     def test_the_rig_passes_its_own_keychain_and_tag_to_forget_tag(self):
         text = (ROOT / "scripts" / "ci" / "cmux_next_pair_e2e.py").read_text()
         self.assertIn("keychain = RigKeychain(a.mac_app, mac_bundle, tag)", text)

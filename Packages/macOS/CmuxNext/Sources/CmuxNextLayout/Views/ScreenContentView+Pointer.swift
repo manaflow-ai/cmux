@@ -18,8 +18,8 @@ final class ScreenDividerPointer: NSResponder {
     private(set) var shownCursor: NSCursor?
     /// The pane content under the pointer (the last hit test's), which heard it come in; nil over none.
     private(set) weak var contentTarget: (any PanePointerFollowing)?
-    /// Whether the cursor shown now is pane content's: leaving it for content that sets none gives the cursor back.
-    private var showsContentCursor = false
+    /// The cursor last set for pane content: deduplicates identical `NSCursor.set()` calls across 120Hz+ `mouseMoved` events.
+    private var shownContentCursor: NSCursor?
 
     private struct Region {
         weak var region: (any PanePointerRegion)?
@@ -56,8 +56,9 @@ final class ScreenDividerPointer: NSResponder {
         fatalError("init(coder:) is not supported")
     }
 
-    /// The screen's tracking areas are being rebuilt (`updateTrackingAreas`): one area over its visible rect.
+    /// The screen's tracking areas are being rebuilt (`updateTrackingAreas`): one area over its visible rect, kept once made.
     func installTrackingArea(in view: NSView) {
+        if let trackingArea, view.trackingAreas.contains(where: { $0 === trackingArea }) { return }
         if let trackingArea { view.removeTrackingArea(trackingArea) }
         // Always active: pane content follows the pointer in a window that is not key (a terminal's mouse reports, its
         // link hover), as its own area did; the dividers' hover still asks for the key window (`hoverPointer`).
@@ -101,10 +102,12 @@ final class ScreenDividerPointer: NSResponder {
         followRegions(event.locationInWindow, left: left)
         guard shownCursor == nil else { return }
         if let target, let cursor = target.panePointerCursor(at: target.convert(event.locationInWindow, from: nil)) {
-            cursor.set()
-            showsContentCursor = true
-        } else if showsContentCursor {
-            showsContentCursor = false
+            if shownContentCursor !== cursor {
+                cursor.set()
+                shownContentCursor = cursor
+            }
+        } else if shownContentCursor != nil {
+            shownContentCursor = nil
             giveCursorBack(in: screen, pointer: event.locationInWindow, event: event)
         }
     }
@@ -149,6 +152,7 @@ final class ScreenDividerPointer: NSResponder {
     func show(_ handle: DividerHandleView?, in screen: NSView, pointer: NSPoint?, event: NSEvent?) {
         if let handle {
             let cursor = handle.resizeCursor
+            shownContentCursor = nil
             guard event != nil || shownCursor != cursor else { return }
             cursor.set()
             shownCursor = cursor
@@ -172,7 +176,7 @@ final class ScreenDividerPointer: NSResponder {
         if let content = contentTarget, hit === content || hit.isDescendant(of: content),
            let cursor = content.panePointerCursor(at: content.convert(point, from: nil)) {
             cursor.set()
-            showsContentCursor = true
+            shownContentCursor = cursor
             return
         }
         window.invalidateCursorRects(for: hit)

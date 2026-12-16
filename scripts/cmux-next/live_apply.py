@@ -41,8 +41,9 @@ import tempfile
 # reads (one table, two consumers); the block below is generated from it and a test fails when they differ.
 # ---- generated from docs/benches/relevance-map.toml [[live_rule]] by `cmux-bench for-paths --write` ----
 # Packages/Shared/CmuxMobileFFI is the iPhone app's pinned FFI package (ios/CmuxiOS/Package.swift is its only user; no Mac
-# app target, Packages/macOS or project file names it), so its re-pin (mobile-ffi-pin.json, Package.swift) needs no Mac rebuild.
-IOS = re.compile(r"^(ios|cmux-next-ios|Packages/iOS|Packages/Shared/CmuxMobileFFI)/")
+# app target, Packages/macOS or project file names it), so its re-pin (mobile-ffi-pin.json, Package.swift) needs no Mac rebuild. Packages/Shared/CMUXMobileCore
+# is likewise iOS-only (no Mac app target, Packages/macOS/CmuxNext/Package.swift or project file names it).
+IOS = re.compile(r"^(ios|cmux-next-ios|Packages/iOS|Packages/Shared/CmuxMobileFFI|Packages/Shared/CMUXMobileCore)/")
 # Folders and files that never ship in the app, checked before everything but IOS. images/ is the Cloud
 # machine image (its bot's image rolls); ci-target-graph.json is CI's test-target map. Root examples/ holds
 # sample extensions only a lint reads; cmux-tui/bindings/examples/ is built into the app, so the rule is anchored.
@@ -64,7 +65,8 @@ IOS = re.compile(r"^(ios|cmux-next-ios|Packages/iOS|Packages/Shared/CmuxMobileFF
 # (test targets in the Xcode project, linked into no app target), so a landing that changes only them needs no new app.
 # The root matrix.json is the iOS/network reliability case list (id, axis, suite, test, asserts, gate, status): the tests and CI read
 # it; no Xcode phase, Package.swift resource, build script or include_str! does, so a change to it ships in no app.
-NOAPP_PATH = re.compile(r"^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch|cloud-ts)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|^matrix\.json$|\.gallery\.(ts|tsx|css)$|/gallery/")
+# agent-chat/ is a standalone TypeScript workspace (excluded from Mac builds in scripts/ci/cmux_next_route.py) and .claude/ holds local agent settings; neither ships in the Mac app.
+NOAPP_PATH = re.compile(r"^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|\.claude|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch|cloud-ts|agent-chat)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|^matrix\.json$|\.gallery\.(ts|tsx|css)$|/gallery/")
 # clients/ts and config/vite-plus hold TypeScript that only the web bundles import (the Cloud page's wire types,
 # clients/ts/cloud/src/generated.ts) or lint with: nothing native reads them (cmux_next_route.py BUNDLE_INPUTS).
 WEB = re.compile(r"^(webviews|cmux-tui/frontends/web|clients/ts|config/vite-plus)/")
@@ -421,6 +423,10 @@ def classify_paths(files):
     return result
 
 
+# The caller grep's bound: hot-verify's plan step has 120 s, and a full clone's grep takes a few seconds.
+GREP_SECONDS = 90
+
+
 def _file_input(text):
     """`text` as a child's stdin from an unlinked temp file, not a pipe. With `input=`, Python feeds a pipe while it
     drains the child's stdout; under load on macOS (2026-12-08: load 35, review.sh's build_select.py) its stdin write
@@ -536,12 +542,19 @@ def classify_range(repo, base, head):
     grep_complete = True
     if users:
         prefetch_swift_blobs(repo, head)
+        # Bounded, and never a lazy fetch per blob: when the prefetch above gave up (a congested line), the grep fetched
+        # every Swift blob it lacked one round trip at a time, 50 minutes at a core on an agent host (2026-12-14). A
+        # blob it cannot read, or a search past GREP_SECONDS, is an incomplete search: no confinement, a rebuild.
         with _file_input("\n".join(users)) as patterns:
-            result = subprocess.run(["git", "-C", repo, "grep", "-z", "-o", "-w", "-F", "-f", "-", head, "--", "*.swift"],
-                                    stdin=patterns, capture_output=True, text=True, errors="replace")
+            try:
+                result = subprocess.run(["git", "-C", repo, "grep", "-z", "-o", "-w", "-F", "-f", "-", head, "--",
+                                         "*.swift"], stdin=patterns, capture_output=True, text=True, errors="replace",
+                                        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, timeout=GREP_SECONDS)
+            except subprocess.TimeoutExpired:
+                result = None
         # Git exits 1 for a complete search with no matches. A failed search
         # (e.g. an unavailable blob in a partial clone) proves no confinement.
-        grep_complete = result.returncode in (0, 1)
+        grep_complete = result is not None and result.returncode in (0, 1)
         if grep_complete:
             for hit in result.stdout.splitlines():
                 where, _, word = hit.partition("\0")

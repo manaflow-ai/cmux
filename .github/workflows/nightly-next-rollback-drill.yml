@@ -54,8 +54,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # The same values as nightly-next-rollback.yml; nightly-next-guard.py checks every write against them.
   NIGHTLY_NEXT_FEED_BASE: https://files-next.cmux.com/nightly-next
   NIGHTLY_NEXT_R2_BUCKET: cmux-nightly-next
@@ -64,18 +64,44 @@ env:
   DRILL_DIR: drill/
 
 jobs:
+  # No secrets: it only dispatches this workflow on nightly-next.
   start:
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'schedule'
     permissions:
       actions: write # dispatch nightly-next-rollback-drill.yml
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 5
+    # The dispatch is one core call on the job token. When the token's hour is spent (or under the
+    # api_call_log reserve floor) the call fails, and the drill's pull then never runs: 2026-12-14
+    # run 49264031845 met "0 core calls left ... until" a reset 80 s away and the probe waited
+    # 5100 s for nothing. So a failed dispatch waits for the hour's reset (GET /rate_limit costs
+    # no quota) and tries again, at most 3 tries inside the job's 70 minutes.
+    timeout-minutes: 70
     env:
       GH_TOKEN: ${{ github.token }}
       STEP: ${{ github.event.schedule == '15 9 * * 1' && 'publish' || 'pull' }}
     steps:
       - name: Dispatch the step on nightly-next
-        run: gh workflow run nightly-next-rollback-drill.yml -R "$GITHUB_REPOSITORY" --ref nightly-next -f step="$STEP"
+        run: |
+          for try in 1 2 3; do
+            if gh workflow run nightly-next-rollback-drill.yml -R "$GITHUB_REPOSITORY" --ref nightly-next -f step="$STEP"; then
+              exit 0
+            fi
+            [ "$try" = 3 ] && break
+            reset=$(API_CALL_LOG_GH_PROBE=1 gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || true)
+            now=$(date +%s)
+            # Keep a rate-limit wait inside this job's own deadline. The runner does not
+            # export JOB_END_EPOCH, so derive the same bound from timeout-minutes here.
+            JOB_END_EPOCH=${JOB_END_EPOCH:-$((now + 70 * 60))}
+            case $reset in "" | *[!0-9]*) wait=60 ;; *) wait=$((reset - now + 10)) ;; esac
+            [ "$wait" -lt 10 ] && wait=10
+            remaining=$((JOB_END_EPOCH - now - 5))
+            [ "$remaining" -le 0 ] && break
+            [ "$wait" -gt "$remaining" ] && wait="$remaining"
+            echo "::warning::dispatch of step $STEP failed (try $try); waiting ${wait}s for the token's hour to reset"
+            sleep "$wait"
+          done
+          echo "::error::could not dispatch step $STEP on nightly-next after 3 tries"
+          exit 1
 
   publish:
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && inputs.step == 'publish'

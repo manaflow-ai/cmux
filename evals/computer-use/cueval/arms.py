@@ -168,10 +168,14 @@ def _save_macos_denied(pol: dict) -> None:
 
 def restore_policy() -> None:
     while _MACOS_RESTORE:
-        cmd = _MACOS_RESTORE.pop()
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        cmd = _MACOS_RESTORE[-1]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True)
+        except OSError as error:
+            raise RuntimeError(f"policy restoration command failed ({type(error).__name__}); recovery remains pending") from None
         if r.returncode != 0:
-            print(f"warning: restoring the deny list failed: {' '.join(cmd)}: {r.stderr.strip()}", file=sys.stderr)
+            raise RuntimeError(f"policy restoration command exited {r.returncode}; recovery remains pending")
+        _MACOS_RESTORE.pop()
 
 
 # ---------------------------------------------------------------- tool-tier adapters

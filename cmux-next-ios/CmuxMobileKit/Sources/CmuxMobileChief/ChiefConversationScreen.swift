@@ -445,6 +445,9 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         // picker, voice, polls, Send Now); Not Now keeps the draft and sends nothing.
         // The question names the services of the engine Chief runs on (the Mac's engine
         // report); an agreement covers those, so a move to another company asks again.
+        // This Chief's outbox has no room for one more (``ChiefSendOutbox/refusal(messages:mediaBytes:)``):
+        // the message stays in the field and the screen says why.
+        conversation.onSendRefused = { [weak self] refusal in self?.holdRefusedMessage(refusal) }
         conversation.sendGate = { [weak self] retry in
             // The App Review demo Mac's Chief answers in the phone and shares nothing with any AI: no ask.
             guard let self, self.asksAIConsent, !(self.session.backend is ReviewDemoChiefBackend),
@@ -503,6 +506,31 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         }
         alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
         present(alert, animated: true)
+    }
+
+    /// A message the outbox has no room for: it is still in the field; this says why.
+    private func holdRefusedMessage(_ refusal: ConversationSendRefusal) {
+        guard presentedViewController == nil else { return }
+        let alert = UIAlertController(
+            title: String(localized: "mobile.chief.notSent", defaultValue: "Not sent", bundle: .module),
+            message: Self.refusalText(refusal), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
+        present(alert, animated: true)
+    }
+
+    /// Why a message was not taken, in the person's words.
+    static func refusalText(_ refusal: ConversationSendRefusal) -> String {
+        switch refusal {
+        case .tooManyWaiting:
+            String(localized: "mobile.chief.unsent.tooManyWaiting",
+                   defaultValue: "Too many messages are waiting. Send this after some go out.", bundle: .module)
+        case .mediaRoomUsed:
+            String(localized: "mobile.chief.unsent.mediaRoomUsed",
+                   defaultValue: "Photos and files waiting to send have used the space kept for them. This one stays here until some go out, or delete some.", bundle: .module)
+        case .attachmentsTooLarge:
+            String(localized: "mobile.chief.unsent.attachmentsTooLarge",
+                   defaultValue: "These attachments are too large to send together. Send fewer at once.", bundle: .module)
+        }
     }
 
     /// Follows the session for the gate and the spinner.
@@ -612,6 +640,12 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         let host = UIHostingController(rootView: bar)
         host.view.backgroundColor = .clear
         host.sizingOptions = .intrinsicContentSize
+        // The bar is placed under the header, never under a bar, and its height is its content's
+        // alone. A host that counts safe area measured the status bar and the navigation bar over
+        // it (116 pt on an iPhone 17 Pro) while it showed nothing, the first time the screen laid
+        // out with the host still at the top: an empty strip that tall under the header took
+        // every touch that began in it, and the transcript kept its room (2026-12-12).
+        host.safeAreaRegions = []
         return host
     }()
 
@@ -1275,13 +1309,6 @@ public final class ChiefDemoHook {
 
     /// The header controls Chief took over (avatar, name, trailing).
     public var headerTakenOver: Bool { container?.headerTakenOver ?? false }
-
-    /// Tapbacks the newest incoming message, as picking one in the bar does.
-    public func react(_ name: String) {
-        guard let reaction = ConversationReaction(rawValue: name), let store = controller?.store,
-              let message = store.messages.last(where: { $0.senderID != store.meID && $0.seq != nil }) else { return }
-        store.react(messageID: message.id, reaction: reaction)
-    }
 
     /// Scrolls the transcript to the top (true) or the bottom (false).
     public func scroll(toTop: Bool) {

@@ -13,6 +13,16 @@ enum ModelDeviceProvider: String {
         }
     }
 
+    /// Whether a challenge at `url` comes with no code to type: OpenRouter's page, and the
+    /// unified Grok CLI's Cursor page (its CLI polls by itself; xAI's page still shows a code).
+    func signsInWithoutCode(_ url: URL) -> Bool {
+        switch self {
+        case .openrouter: true
+        case .grok: url.host == "cursor.com"
+        default: false
+        }
+    }
+
     func matches(_ connection: JSONValue) -> Bool {
         guard connection["kind"]?.stringValue == connectionKind else { return false }
         return self != .openrouter || connection["provider"]?.stringValue == "openrouter"
@@ -25,7 +35,9 @@ enum ModelDeviceProvider: String {
         guard url.scheme == "https", url.port == nil, url.user == nil, url.password == nil else { return false }
         switch self {
         case .chatgpt: return url.absoluteString == "https://auth.openai.com/codex/device"
-        case .grok: return ["accounts.x.ai", "auth.x.ai"].contains(url.host ?? "")
+        // xAI's device page, or Cursor's page the unified Grok CLI (2.x) signs in on
+        // (acpmux `agent_login::parse::GROK_HOSTS`).
+        case .grok: return ["accounts.x.ai", "auth.x.ai", "cursor.com"].contains(url.host ?? "")
         case .copilot: return url.host == "github.com" && url.path == "/login/device"
         case .kimi: return ["kimi.com", "www.kimi.com", "auth.kimi.com", "kimi.ai", "www.kimi.ai", "auth.kimi.ai"].contains(url.host ?? "")
         case .openrouter: return url.host == "openrouter.ai" && url.path == "/auth"
@@ -157,9 +169,9 @@ extension SettingsModels {
                 return
             }
             let code = reply["user_code"]?.stringValue ?? ""
-            guard provider == .openrouter || !code.isEmpty,
-                  let expiresAt = reply["expires_at"]?.intValue,
+            guard let expiresAt = reply["expires_at"]?.intValue,
                   let url = reply["verification_url"]?.stringValue.flatMap(URL.init(string:)),
+                  !code.isEmpty || provider.signsInWithoutCode(url),
                   (provider != .grok || expiresAt > 0), provider.admits(url) else {
                 throw PageError.invalidParams("invalid device challenge")
             }
@@ -220,7 +232,8 @@ extension SettingsModels {
         defer { line.close() }
         guard line.isPerson else { throw PageError.unavailable("Sign-in is unavailable") }
         guard let reply = await line.call(method.rawValue, params) else {
-            throw PageError(code: "cmux.models.\(line.lastErrorReason ?? "chatgpt.network")", message: "Sign-in did not complete")
+            let reason = Self.personLineFailure(answered: line.lastError != nil, reason: line.lastErrorReason)
+            throw PageError(code: "cmux.models.\(reason)", message: "Sign-in did not complete")
         }
         guard let value = JSONValue(foundation: reply) else { throw PageError.invalidParams("invalid sign-in reply") }
         return value
@@ -255,7 +268,15 @@ extension SettingsModels {
         }
     }
 
-    private nonisolated static func chatGPTDeviceError(_ error: any Error) -> String {
+    /// The refusal a person line's failed call stands for. Only a call the daemon never answered
+    /// is a network failure; an answered refusal without a reason is "failed", as `daemon(_:_:_:)`
+    /// reads it. (A refused GitHub Copilot device code read as "Couldn't reach GitHub Copilot".)
+    nonisolated static func personLineFailure(answered: Bool, reason: String?) -> String {
+        if let reason, !reason.isEmpty { return reason }
+        return answered ? "failed" : "chatgpt.network"
+    }
+
+    nonisolated static func chatGPTDeviceError(_ error: any Error) -> String {
         let code = daemonRefusal(error)?.split(separator: ".").last.map(String.init)
         if (error as? PageError)?.code == "cmux.page.unavailable" { return "network" }
         return chatGPTDeviceErrorCode(code)
@@ -263,7 +284,7 @@ extension SettingsModels {
 
     private nonisolated static func chatGPTDeviceErrorCode(_ code: String?) -> String {
         switch code {
-        case "expired_token", "access_denied", "network", "already_signed_in", "no_chatgpt_account", "no_copilot_access", "keychain_locked", "keychain_other_build", "different_account", "storage", "port_busy", "enterprise_server":
+        case "expired_token", "access_denied", "network", "already_signed_in", "no_chatgpt_account", "no_copilot_access", "keychain_locked", "keychain_other_build", "different_account", "storage", "port_busy", "enterprise_server", "unsupported", "no_url":
             code ?? "failed"
         case "expired": "expired_token"
         case "cli_missing", "not_installed": "not_installed"
