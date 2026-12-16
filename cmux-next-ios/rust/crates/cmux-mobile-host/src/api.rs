@@ -96,6 +96,30 @@ fn envelope(mut value: Value) -> Value {
     value
 }
 
+fn modern_list(capabilities: &[&str]) -> Value {
+    let contract = cmux_mobile_api::contract();
+    let mut reply = contract.list(|method| served(method, capabilities));
+    let rows = reply.get("methods").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut methods = Vec::new();
+    let mut events = Vec::new();
+    for row in rows {
+        if matches!(row.get("kind").and_then(Value::as_str), Some("notification" | "client_notification")) {
+            events.push(row);
+        } else {
+            methods.push(row);
+        }
+    }
+    if let Some(object) = reply.as_object_mut() {
+        object.insert("methods".into(), Value::Array(methods));
+        object.insert("events".into(), Value::Array(events));
+        object.insert(
+            "capabilities".into(),
+            Value::Array(capabilities.iter().map(|capability| json!(capability)).collect()),
+        );
+    }
+    envelope(reply)
+}
+
 /// Answer one hostd API request. Legacy operation names retain their old
 /// direct response shape. The `api.*` aliases add the common envelope marker.
 pub fn answer(args: &Value, capabilities: &[&str]) -> Result<Value, (&'static str, String)> {
@@ -109,6 +133,7 @@ pub fn answer(args: &Value, capabilities: &[&str]) -> Result<Value, (&'static st
     };
     let contract = cmux_mobile_api::contract();
     let reply = match operation {
+        "list" if modern => modern_list(capabilities),
         "list" => contract.list(|method| served(method, capabilities)),
         "describe" => {
             let Some(name) = args.get("method").and_then(Value::as_str) else {
@@ -127,7 +152,7 @@ pub fn answer(args: &Value, capabilities: &[&str]) -> Result<Value, (&'static st
         }),
         _ => unreachable!(),
     };
-    Ok(if modern { envelope(reply) } else { reply })
+    Ok(if modern && operation != "list" { envelope(reply) } else { reply })
 }
 
 #[cfg(test)]
@@ -139,6 +164,8 @@ mod tests {
         let modern = answer(&json!({"op": "api.list"}), &[CAPABILITY]).unwrap();
         assert_eq!(modern["envelope"], ENVELOPE);
         assert!(modern["methods"].is_array());
+        assert!(modern["events"].is_array());
+        assert_eq!(modern["capabilities"], json!([CAPABILITY]));
         let legacy = answer(&json!({"op": "list"}), &[CAPABILITY]).unwrap();
         assert!(legacy.get("envelope").is_none());
         assert_eq!(legacy["digest"], modern["digest"]);
