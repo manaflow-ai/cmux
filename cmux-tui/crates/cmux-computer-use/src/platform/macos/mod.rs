@@ -3,9 +3,8 @@
 //! window server's list for windows, NSWorkspace for apps, and pixels from
 //! the hosting worker (ScreenCaptureKit) with a CoreGraphics fallback.
 //!
-//! Background-first (see [`crate::desktop`]): no app is activated and the
-//! person's pointer never moves unless the call asked for
-//! [`Delivery::Foreground`].
+//! Background-first (see [`crate::desktop`]): no app is activated and the person's pointer
+//! never moves unless the call asked for [`Delivery::Foreground`].
 
 mod actions;
 mod activation;
@@ -810,11 +809,7 @@ impl Desktop for MacDesktop {
         text: &str,
         delivery: Delivery,
     ) -> DResult<ActionOutcome> {
-        // A password field takes its text once (secure_field.rs).
-        if let Some(out) = secure_field::type_once(self, window_id, element_id, text, delivery)? {
-            return Ok(out);
-        }
-        actions::type_text(self, window_id, element_id, text, delivery)
+        secure_field::type_text(self, window_id, element_id, text, delivery)
     }
 
     fn press_keys(

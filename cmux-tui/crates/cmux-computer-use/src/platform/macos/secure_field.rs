@@ -24,9 +24,22 @@ pub(super) fn shown(count: Option<f64>) -> String {
     }
 }
 
-/// type_text into a named secure field: its value set once. None: not one
-/// (or set_value refused it before writing), so it is typed as before.
-pub(super) fn type_once(
+/// type_text: into a named secure field its value is set once; anything
+/// else (or a field set_value refused before writing) is typed as before.
+pub(super) fn type_text(
+    d: &MacDesktop,
+    window_id: &str,
+    element_id: Option<&str>,
+    text: &str,
+    delivery: Delivery,
+) -> DResult<ActionOutcome> {
+    match type_once(d, window_id, element_id, text, delivery)? {
+        Some(out) => Ok(out),
+        None => actions::type_text(d, window_id, element_id, text, delivery),
+    }
+}
+
+fn type_once(
     d: &MacDesktop,
     window_id: &str,
     element_id: Option<&str>,
