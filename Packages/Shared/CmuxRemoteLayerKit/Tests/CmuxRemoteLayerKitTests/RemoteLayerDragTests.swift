@@ -104,6 +104,8 @@ struct RemoteLayerDragTests {
 
     @Test("a SwiftUI drop destination gets the drop")
     func swiftUI() async throws {
+        // The SDK's application before any SwiftUI view: SwiftUI observes the app it finds, which then cannot change class.
+        RemoteLayerApplication.adopt(.shared)
         let dropped = Dropped()
         let view = NSHostingView(rootView: Color.clear.frame(width: 200, height: 200)
             .dropDestination(for: URL.self) { urls, _ in dropped.urls = urls; return true })

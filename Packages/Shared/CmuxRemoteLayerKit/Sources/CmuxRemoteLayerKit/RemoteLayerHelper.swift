@@ -90,7 +90,9 @@ public final class RemoteLayerHelper {
     private var accessibilitySent: DispatchTime?
 
     public init(name: String, view: NSView) {
-        _ = RemoteLayerApplication.shared
+        if !RemoteLayerApplication.adopt(RemoteLayerApplication.shared) {
+            FileHandle.standardError.write(Data("\(name): the app's own NSApplication subclass is kept; it draws as an inactive app in cmux\n".utf8))
+        }
         // Before the view's scroll views pick how they scroll.
         RemoteLayerScrolling.useMainThreadScrolling()
         self.name = name

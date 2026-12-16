@@ -475,9 +475,12 @@ Hooks and calls:
 | `start(listen:admitting:)` | `run()` without the event loop, for an app that runs its own: it connects as `run()` does, or listens at the path given. False when there is nothing to reach. `admitting` (optional): who may connect when it listens, asked off the main thread with the peer's audit token; a connection it refuses is closed (see [Connecting](#connecting)). |
 
 `RemoteLayerApplication` is the SDK's `NSApplication` subclass; creating a `RemoteLayerHelper` makes it the shared
-application. The helper runs as an accessory app and is never really active, so `RemoteLayerApplication` reports
-cmux's activation instead: AppKit then draws selections and controls active, blinks carets, and delivers a first
-click without `acceptsFirstMouse`, as in one of cmux's own windows. Don't create another `NSApplication` first.
+application, also when a view made first (an `NSHostingView`, a web view) already made a plain `NSApplication`. The
+helper runs as an accessory app and is never really active, so `RemoteLayerApplication` reports cmux's activation
+instead: AppKit then draws selections and controls active, blinks carets, and delivers a first click without
+`acceptsFirstMouse`, as in one of cmux's own windows. It reports the pane window with cmux's keyboard as its key and
+main window too, so an action sent to no target (a text view's Copy menu item, a button with no target) reaches your
+views. Don't create an `NSApplication` subclass of your own.
 
 An app that already has its own `NSApplication` keeps it (its views then draw as in an inactive app) and calls
 `start(listen:)` instead of `run()`. cmux itself is one: started with `--remote-layer-listen PATH`, a cmux moves its

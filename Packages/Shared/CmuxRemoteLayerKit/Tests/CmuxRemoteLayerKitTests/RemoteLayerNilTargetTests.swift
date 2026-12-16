@@ -25,7 +25,8 @@ struct RemoteLayerNilTargetTests {
     }
 
     static func window(with view: NSView, focused: Bool = true) -> RemoteLayerWindow {
-        _ = RemoteLayerApplication.shared
+        // Another suite's window may have made a plain NSApplication first: the helper's init adopts it, so do the same.
+        RemoteLayerApplication.adopt(.shared)
         let window = RemoteLayerWindow(size: NSSize(width: 300, height: 200))
         view.frame = NSRect(x: 0, y: 0, width: 300, height: 200)
         window.contentView = view
