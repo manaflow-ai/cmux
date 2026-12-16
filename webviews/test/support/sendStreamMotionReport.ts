@@ -134,10 +134,26 @@ export function analyze(samples: Sample[], frameMs: number[], dropped: number, t
     turnEnd.offsetPx = r2(Math.max(turnEnd.offsetPx, net.offsetPx));
     turnEnd.netPx = r2(Math.max(turnEnd.netPx, net.netPx));
   });
+  // How far the live line's gap under the reply jumped from one drawn frame to the next, outside the
+  // send's own rows (they land at once): Thinking never lags or leaps from what it follows.
+  let liveGapJumpPx = 0;
+  let liveGapMaxPx = 0;
+  samples.forEach((sample, index) => {
+    const before = samples[index - 1];
+    const gap = sample.liveGap ?? Number.NaN;
+    const gapBefore = before?.liveGap ?? Number.NaN;
+    if (sample.phase !== "send" && sample.phase !== "steer" && sample.phase !== "prompt" && Number.isFinite(gap))
+      liveGapMaxPx = Math.max(liveGapMaxPx, gap);
+    if (!before || sample.phase === "send" || sample.phase === "steer" || sample.phase === "prompt") return;
+    if (!Number.isFinite(gap) || !Number.isFinite(gapBefore)) return;
+    liveGapJumpPx = Math.max(liveGapJumpPx, Math.abs(gap - gapBefore));
+  });
   const streaming = samples.filter((sample) => sample.phase === "stream" || sample.phase === "segment");
   const lags = streaming.map((sample) => sample.lag);
   return {
     frames: samples.length,
+    liveGapJumpPx: r2(liveGapJumpPx),
+    liveGapMaxPx: r2(liveGapMaxPx),
     dropped,
     frameMs: { p50: r2(pct(frameMs, 0.5)), p95: r2(pct(frameMs, 0.95)), max: r2(Math.max(0, ...frameMs)) },
     overBudget: frameMs.filter((ms) => ms > FRAME_MS).length,

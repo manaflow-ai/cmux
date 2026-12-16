@@ -127,6 +127,9 @@ export type Sample = {
   /// The follow motion's translate on the thread, px (how far drawn rows trail layout).
   lag: number;
   scrollTop: number;
+  /// The live line's gap under the nearest drawn row above it, px (NaN: no live line drawn).
+  liveGap?: number;
+  liveRows?: string;
   /// Scroll offset's distance from the scroller's end, px.
   fromEnd: number;
   /// How far the reply's newest line ends over the composer card's top, px (negative: under).
@@ -314,7 +317,31 @@ const sampleFrame = () => {
   }
   const dock = document.querySelector<HTMLElement>(".acpmux-composer-box")?.getBoundingClientRect().top ?? 0;
   const readerRow = newest?.closest<HTMLElement>(".acpmux-row");
+  let liveGap = Number.NaN;
+  const liveRow = document.querySelector<HTMLElement>('.acpmux-row[data-row-id="thinking-live"]');
+  const liveBox = liveRow?.getBoundingClientRect();
+  if (liveRow && liveBox && liveBox.height > 0) {
+    let aboveBottom = -Infinity;
+    for (const candidate of document.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")) {
+      if (candidate === liveRow) continue;
+      const rect = candidate.getBoundingClientRect();
+      if (rect.height <= 0 || rect.bottom > liveBox.top + 0.5) continue;
+      if (rect.bottom > aboveBottom) aboveBottom = rect.bottom;
+    }
+    if (Number.isFinite(aboveBottom)) liveGap = Math.round((liveBox.top - aboveBottom) * 10) / 10;
+  }
+  let liveRows: string | undefined;
+  if (Number.isFinite(liveGap) && liveGap > 24.5 && liveBox) {
+    liveRows = [...document.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")]
+      .map((row) => {
+        const rect = row.getBoundingClientRect();
+        return `${row.dataset.rowId}:${Math.round(rect.top)}-${Math.round(rect.bottom)}`;
+      })
+      .slice(-8)
+      .join(" ");
+  }
   samples.push({
+    ...(liveRows ? { liveRows } : {}),
     ...(newest &&
       readerRow?.dataset.rowId && { reader: { id: readerRow.dataset.rowId, top: newest.getBoundingClientRect().top } }),
     tail: dock - bottom,
@@ -323,6 +350,7 @@ const sampleFrame = () => {
     top: thread.getBoundingClientRect().top,
     lag,
     scrollTop: scroller.scrollTop,
+    liveGap,
     fromEnd: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
     length,
     eventAt,
