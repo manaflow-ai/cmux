@@ -15,7 +15,7 @@ async fn a_chat_configured_before_a_restart_moved_the_gateway_is_served_at_its_o
     keep_record(home.path(), now, &[stranded]);
     let g = gateway_waiting(home.path(), Duration::ZERO).await;
     assert_eq!(g.port(), now, "new chats get the port the record advertises");
-    assert_eq!(g.recovered_ports(), vec![stranded], "the stranded port is free, so it is served");
+    served_again(&g, stranded).await;
     g.keep("chat-h", launch(home.path())).unwrap();
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "harness"}}});
     let answer = rpc_at(&g, stranded, "chat-h", init).await;
@@ -44,11 +44,8 @@ async fn a_chat_configured_at_a_port_the_record_forgot_is_served_again() {
     write_chat_config(home.path(), "chat-j", forgotten);
     let g = gateway_waiting(home.path(), Duration::ZERO).await;
     assert_eq!(g.port(), now, "new chats still get the port the record advertises");
-    assert_eq!(
-        g.recovered_ports(),
-        vec![forgotten],
-        "the port the chat's own config names is served, though no record named it"
-    );
+    // The port the chat's own config names is served, though no record named it.
+    served_again(&g, forgotten).await;
     g.keep("chat-j", launch(home.path())).unwrap();
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "harness"}}});
     let answer = rpc_at(&g, forgotten, "chat-j", init).await;
@@ -94,16 +91,22 @@ async fn an_earlier_port_the_predecessor_still_holds_is_served_once_it_lets_go()
     drop(predecessor);
     g.keep("chat-h", launch(home.path())).unwrap();
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "harness"}}});
-    // Waits on the gateway's own record of the port, not a probe connection of the test's own.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while g.recovered_ports() != vec![stranded] {
-        assert!(Instant::now() < deadline, "the old port was never bound again: ECONNREFUSED");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    served_again(&g, stranded).await;
     let answer = rpc_at(&g, stranded, "chat-h", init).await;
     assert_eq!(
         answer.pointer("/result/serverInfo/name"),
         Some(&json!("fake")),
         "the old port answers once it is let go, instead of ECONNREFUSED"
     );
+}
+
+/// Waits until the gateway serves `port` again, on its own record of the port rather than a probe
+/// connection of the test's own. Also when the port was free at start: a parallel test's momentary
+/// bind may take it between `free_port` and the gateway's start, and the rebind then picks it up.
+async fn served_again(g: &Gateway, port: u16) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while g.recovered_ports() != vec![port] {
+        assert!(Instant::now() < deadline, "the old port was never bound again: ECONNREFUSED");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }

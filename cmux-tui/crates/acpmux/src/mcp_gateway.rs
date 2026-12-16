@@ -660,7 +660,9 @@ pub async fn bind_at(
     }
     gateway.scope.spawn_named("mcp gateway idle stop", reap(gateway.clone(), reap_every));
     for port in pending {
-        gateway.scope.spawn_named("mcp gateway rebind", rebind_later(gateway.clone(), port));
+        gateway
+            .scope
+            .spawn_until_cancelled("mcp gateway rebind", rebind_later(gateway.clone(), port));
     }
     Ok(gateway)
 }
