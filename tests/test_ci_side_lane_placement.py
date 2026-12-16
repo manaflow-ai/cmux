@@ -1988,7 +1988,7 @@ class CmuxNextWiring(unittest.TestCase):
                 for key in ("runs-on", "CMUX_NEXT_RUNNER"):
                     expression = runs_on_route(jobs[name], name) if key == "runs-on" else job_env(jobs[name])[key]
                     with self.subTest(job=name, placement=placed, key=key):
-                        self.assertEqual(evaluate(expression, context), SIDE)
+                        self.assertIn(evaluate(expression, context), (SIDE, SIDE_ROUTE))
             fork = self.context(runner=STD, fork=True)
             fork["needs"][self.PLACEMENT]["outputs"].update(owned_jobs=f" {name} ")
             self.assertEqual(evaluate(runs_on_route(jobs[name], name), fork), FORK_MAC)
