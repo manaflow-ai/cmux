@@ -471,17 +471,20 @@ if [[ "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite"
     guest 'sudo -n mkdir -p "/Library/Application Support/ClaudeCode" && sudo -n tee "/Library/Application Support/ClaudeCode/managed-settings.json" >/dev/null' ||
     { finish "could not write the guest's managed Claude Code settings"; exit 4; }
   # One call as the bench makes them (its claude_env(): an allowlist environment, project settings
-  # only), bounded at 150 s. A 529 or an overloaded answer is the route's load, not the guest's.
+  # only), bounded at 150 s. A 529 or an overloaded answer is the route's load, not the guest's. So is
+  # "Your account can't receive replies": the route picks one of its pooled accounts per call, and one
+  # flagged account stopped a cueval run at this probe on 2026-12-16 while four probes a minute apart
+  # all answered OK. Both are retried; only an answer the retries never get stops the run.
   retries=0 answered=0 started=$(date +%s)
   for wait_s in 15 30 60 0; do
     guest_n 'cd /tmp && env -i HOME="$HOME" USER="$USER" LANG=en_US.UTF-8 PATH=/opt/homebrew/bin:/usr/bin:/bin \
       perl -e "\$t=shift; defined(\$p=fork) or die qq(fork \$!); if(!\$p){setpgrp; exec @ARGV or die qq(exec \$ARGV[0]: \$!)} \$SIG{\$_}=sub{kill KILL=>-\$p,\$p; exit 142} for qw(ALRM INT TERM HUP); alarm \$t; waitpid \$p,0; exit(\$?&127 ? 128+(\$?&127) : \$?>>8)" 150 /opt/homebrew/bin/claude -p --model claude-haiku-4-5 --setting-sources project \
       --strict-mcp-config --tools "" --no-session-persistence --max-turns 1 "Reply with the word OK."' >"$out/route-probe.txt" 2>&1
     if grep -qiw ok "$out/route-probe.txt" && ! grep -qiE 'error|529|overloaded' "$out/route-probe.txt"; then answered=1; break; fi
-    grep -qiE '529|overloaded' "$out/route-probe.txt" || break
+    grep -qiE "529|overloaded|account can.t receive replies" "$out/route-probe.txt" || break
     (( wait_s > 0 )) || break
     retries=$(( retries + 1 ))
-    note "the route is overloaded; retry $retries in $wait_s s"
+    note "the route is overloaded or gave a refused account ($(grep -oiE "529|overloaded|account can.t receive replies" "$out/route-probe.txt" | head -1)); retry $retries in $wait_s s"
     sleep "$wait_s"
   done
   setfact route retries "$retries"
