@@ -6350,9 +6350,6 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         shell: bash
         run: bash scripts/ci/nightly-steps/start-bash32-parse.sh
-      - name: Fetch the published Chromium framework
-        if: ${{ !env.LEFT_SLOT }}
-        run: bash scripts/ci/nightly-steps/sign-fetch-published-chromium.sh start "$RUNNER_TEMP/cef-reuse"
       - *x10
       - *select-xcode-sdk-unless-resumed
       - *x11
@@ -6581,12 +6578,12 @@ jobs:
         uses: ./.github/actions/nightly-sign-shadow
         with:
           mode: join
-      - name: Finish fetching the published Chromium framework before secrets
-        if: ${{ !env.LEFT_SLOT }}
-        run: bash scripts/ci/nightly-steps/sign-fetch-published-chromium.sh join "$RUNNER_TEMP/cef-reuse"
       - name: Refuse stray processes before secrets
         if: ${{ !env.LEFT_SLOT }}
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+      - name: Fetch the published Chromium framework
+        if: ${{ !env.LEFT_SLOT }}
+        run: bash scripts/ci/nightly-steps/sign-fetch-published-chromium.sh start "$RUNNER_TEMP/cef-reuse"
       - *x57
       - *x58
       - *x59
