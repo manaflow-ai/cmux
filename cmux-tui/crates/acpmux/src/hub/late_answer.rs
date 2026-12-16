@@ -4,7 +4,7 @@
 //! this turn's prompt") while its agent runs it on; the agent's own answer comes seconds later
 //! (Leo, 2026-12-16: "? what the heck happened here!/", "Failed after 2m 15s" above a turn that
 //! worked). That answer ends the turn as it says.
-use super::*;
+use crate::hub::*;
 
 impl Hub {
     /// Ends the turn `failed` (`outcome_unknown`), as nothing has answered it; the agent's prompt
