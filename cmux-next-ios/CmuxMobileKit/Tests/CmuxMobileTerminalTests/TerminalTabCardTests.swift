@@ -20,15 +20,40 @@ import UIKit
     }
 }
 
-/// Verifier D5 (round 3, T-TABS-02): a tab not opened in this launch showed a
-/// black card with only a cursor for minutes with the link up: its saved
-/// frame from an earlier launch was a blank screen. Its card shows the Mac's
-/// screen as text (`read-screen`) once fetched; a live page's own snapshot
-/// still wins once the tab was opened.
+/// A card is the tab as it would open (2026-12-15): a frame of the page, drawn by this
+/// phone in the terminal's font and colours, wins over the Mac's screen as text (one colour, the
+/// Mac's width), which showed a kept frame dimmed and then replaced it. The text only fills a
+/// card with no frame at all (verifier D5: such a card was a placeholder for minutes). A blank
+/// frame is never kept (`TerminalFrameKeep`), so a kept frame is a page with rows.
 @Suite struct TerminalCardContentTests {
-    @Test func aNeverOpenedTabShowsTheMacsScreenOverASavedFrame() {
+    @Test func aNeverOpenedTabShowsItsKeptFrameOverTheMacsScreenText() {
         #expect(TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: true,
+                                           screenText: "$ ls\nREADME.md") == .savedFrame)
+        #expect(TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: true,
+                                           screenText: nil) == .savedFrame)
+    }
+
+    @Test func theMacsScreenTextFillsOnlyACardWithNoFrame() {
+        #expect(TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: false,
                                            screenText: "$ ls\nREADME.md") == .screenText)
+        #expect(TerminalCardContent.choose(sessionStarted: true, connecting: false, hasSnapshot: false,
+                                           screenText: "$ ls", screenTextIsNewer: true) == .screenText)
+        #expect(TerminalCardContent.choose(sessionStarted: true, connecting: false, hasSnapshot: false,
+                                           screenText: "$ ls", screenTextIsNewer: false) == .placeholder)
+    }
+
+    /// A frame kept at another page width (the phone turned since) gives way to the text once
+    /// it is here, and shows until then: never a placeholder over a frame.
+    @Test func aFrameDrawnAtAnotherWidthShowsOnlyUntilTheTextArrives() {
+        #expect(TerminalCardFrameFit.fits(frameWidth: 402, started: false, pageWidth: 402))
+        #expect(!TerminalCardFrameFit.fits(frameWidth: 874, started: false, pageWidth: 402))
+        #expect(TerminalCardFrameFit.fits(frameWidth: 874, started: true, pageWidth: 402))
+        #expect(!TerminalCardFrameFit.fits(frameWidth: nil, started: true, pageWidth: 402))
+        #expect(TerminalCardFrameFit.shows(frameWidth: 874, started: false, pageWidth: 402, screenText: nil))
+        #expect(TerminalCardFrameFit.shows(frameWidth: 874, started: false, pageWidth: 402, screenText: " \n"))
+        #expect(!TerminalCardFrameFit.shows(frameWidth: 874, started: false, pageWidth: 402, screenText: "$ ls"))
+        #expect(TerminalCardFrameFit.shows(frameWidth: 402, started: false, pageWidth: 402, screenText: "$ ls"))
+        #expect(!TerminalCardFrameFit.shows(frameWidth: nil, started: false, pageWidth: 402, screenText: nil))
     }
 
     @Test func anOpenedTabShowsItsLiveSnapshot() {
@@ -46,14 +71,11 @@ import UIKit
     }
 }
 
-/// VERIFY-round8 Claim 8 / T-TABS-01: at the first grid open after a launch an
-/// inactive card showed a saved frame from an earlier session (old Codex
-/// output) as current while the Mac had moved on. A saved frame of a tab not
-/// opened in this launch is only a stand-in until the Mac's screen arrives,
-/// and the grid's opening asks the Mac again.
+/// A kept frame of a tab not opened in this launch may be out of date (VERIFY-round8 Claim 8:
+/// old output while the Mac had moved on). It is still what the card shows, as it is: the tab's
+/// page draws the Mac's screen of now when it opens. `isCurrent` says which it is.
 @Suite struct TerminalCardStaleFrameTests {
-    @Test func aSavedFrameIsNotShownAsCurrent() {
-        // The Mac has not answered yet: the saved frame is marked as not current.
+    @Test func aSavedFrameIsNotCalledCurrent() {
         #expect(TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: true,
                                            screenText: nil) == .savedFrame)
         #expect(TerminalCardContent.savedFrame.isCurrent == false)

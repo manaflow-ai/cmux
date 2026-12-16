@@ -1589,7 +1589,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
         setCardsFollow(shown: true)
         stopCardsAhead()
         holdActiveTranscript(true)
-        let inactive = (workspace?.tabs ?? []).filter { $0.kind == .terminal && $0.id != activeTabID }
+        // Nearest the open tab first (the grid opens scrolled to it): the order their cards
+        // ask the Mac for a screen with no frame, one at a time.
+        let all = workspace?.tabs ?? []
+        let open = all.firstIndex { $0.id == activeTabID } ?? 0
+        let inactive = all.indices.filter { all[$0].kind == .terminal && all[$0].id != activeTabID }
+            .sorted { (abs($0 - open), $0) < (abs($1 - open), $1) }.map { all[$0] }
         if !inactive.isEmpty { terminal.overviewWillAppear(inactive: inactive) }
         guard let id = activeTabID else { freezeStreams(true); return }
         let active = workspaceTab(id)

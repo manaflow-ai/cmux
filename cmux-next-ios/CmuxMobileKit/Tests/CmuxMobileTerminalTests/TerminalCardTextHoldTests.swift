@@ -23,7 +23,7 @@ import CmuxMobileDesign
         events.map { hold.take($0) }
     }
 
-    @Test func onlyATextCardOpenedFromTheGridIsHeld() {
+    @Test func onlyATextOrFrameCardOpenedFromTheGridIsHeld() {
         var hold = TerminalCardTextHold()
         #expect(!hold.holds)
         let opened = hold.begin(openedFromGrid: true, card: .screenText)
@@ -33,8 +33,14 @@ import CmuxMobileDesign
         let swiped = hold.begin(openedFromGrid: false, card: .screenText)
         #expect(!swiped)
         #expect(!hold.holds)
-        // A card that showed a frame, the connecting state or the placeholder has no text to keep.
-        for card in [TerminalCardContent.snapshot, .savedFrame, .connecting, .placeholder] {
+        // A card that showed a frame kept of the page is held too: the page keeps that frame.
+        let framed = hold.begin(openedFromGrid: true, card: .savedFrame)
+        #expect(framed)
+        #expect(hold.holds)
+        let framedSwiped = hold.begin(openedFromGrid: false, card: .savedFrame)
+        #expect(!framedSwiped)
+        // A page already opened in this launch, the connecting state or the placeholder: nothing to keep.
+        for card in [TerminalCardContent.snapshot, .connecting, .placeholder] {
             let other = hold.begin(openedFromGrid: true, card: card)
             #expect(!other, "\(card)")
             #expect(!hold.holds)

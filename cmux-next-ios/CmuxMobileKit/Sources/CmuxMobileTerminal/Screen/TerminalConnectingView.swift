@@ -167,9 +167,27 @@ struct TerminalPageCover: View {
                 // It dissolves into the rows, as the grown card dissolves into the page.
                 .transition(.opacity)
             }
+            // A card that showed a frame kept of the page: the same frame, from the page's top as
+            // the card that stood in for the page drew it, until a frame with the Mac's rows is on
+            // screen. The page's own kept frame (`waiting`) goes when the rows are parsed, which
+            // is a frame or two before they are drawn: an empty page with a cursor in between.
+            if let frame = model.heldCardFrame {
+                GeometryReader { proxy in
+                    Image(uiImage: frame)
+                        .resizable()
+                        .interpolation(.medium)
+                        .frame(width: proxy.size.width, height: proxy.size.width * frame.size.height / max(1, frame.size.width))
+                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                        .clipped()
+                }
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+                .transition(.opacity)
+            }
         }
         // The dissolve only: a cut with Reduce Motion (`unlessReduceMotion`).
-        .animation(Animation.easeOut(duration: TerminalCardTextHold.dissolve).unlessReduceMotion, value: model.heldCardText == nil)
+        .animation(Animation.easeOut(duration: TerminalCardTextHold.dissolve).unlessReduceMotion,
+                   value: model.heldCardText == nil && model.heldCardFrame == nil)
     }
 
     @ViewBuilder private var waiting: some View {

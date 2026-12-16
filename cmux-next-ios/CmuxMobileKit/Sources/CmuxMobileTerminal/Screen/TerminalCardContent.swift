@@ -7,30 +7,28 @@ public enum TerminalCardContent: Equatable, Sendable {
     case connecting
     /// The page's snapshot (the session started in this launch).
     case snapshot
-    /// The Mac's screen as text, fetched for a tab not opened in this launch.
+    /// The Mac's screen as text, for a tab that has no frame of its page at all.
     case screenText
-    /// A frame saved in an earlier launch, for a tab not opened in this
-    /// launch, until the Mac's screen arrives: drawn dimmed, never as the
-    /// current screen (VERIFY-round8 Claim 8: old Codex output shown while
-    /// the Mac had moved on).
+    /// A frame of the page kept for a tab not opened in this launch (saved in an earlier
+    /// launch): the terminal as this phone draws it, shown as it is. It may be out of date; the
+    /// Mac's screen as text never replaces it (one colour, the Mac's width; 2026-12-15: a
+    /// card is the tab as it would open).
     case savedFrame
     /// The static labeled placeholder.
     case placeholder
 
-    /// `screenTextIsNewer`: the Mac's screen text arrived after the page's
-    /// last snapshot (a started tab whose page is off screen while the grid
-    /// shows, D6): the text is the current screen then.
+    /// A frame of the page wins wherever there is one: `screenText` (and `screenTextIsNewer`,
+    /// a started tab's text that arrived after its last snapshot) only fills a card with none.
     public static func choose(sessionStarted: Bool, connecting: Bool, hasSnapshot: Bool, screenText: String?,
                               screenTextIsNewer: Bool = false) -> Self {
+        let hasText = screenText?.contains(where: { !$0.isWhitespace }) ?? false
         if sessionStarted {
             if connecting { return .connecting }
-            if screenTextIsNewer, let screenText, screenText.contains(where: { !$0.isWhitespace }) { return .screenText }
-            return hasSnapshot ? .snapshot : .placeholder
+            if hasSnapshot { return .snapshot }
+            return screenTextIsNewer && hasText ? .screenText : .placeholder
         }
-        // Not opened in this launch: a saved frame may be from long ago (or a
-        // blank first frame); the Mac's screen now is the truth.
-        if let screenText, screenText.contains(where: { !$0.isWhitespace }) { return .screenText }
-        return hasSnapshot ? .savedFrame : .placeholder
+        if hasSnapshot { return .savedFrame }
+        return hasText ? .screenText : .placeholder
     }
 
     /// A frozen preview's choice (the quick slide's dock): the page's own frame wherever there is

@@ -318,8 +318,10 @@ public struct TerminalTabCard: View {
     /// updates: it makes nothing.
     @MainActor
     public static func anchorOffset(model: TerminalModel, insets: EdgeInsets, pageWidth: CGFloat, visibleHeight: CGFloat) -> CGFloat {
-        guard pageWidth > 0, visibleHeight > 0, let image = model.snapshot else { return 0 }
-        switch chosen(model) {
+        guard pageWidth > 0, visibleHeight > 0, let image = model.heldCardFrame ?? model.snapshot else { return 0 }
+        // The page made as this card opens asks what its card showed at this width (`pageMade`).
+        model.cardPageWidth = pageWidth
+        switch chosen(model, pageWidth: pageWidth) {
         case .snapshot, .savedFrame:
             return crop(model: model, image: image, insets: insets, width: pageWidth, aspect: visibleHeight / pageWidth).anchorOffset
         default:
@@ -327,18 +329,21 @@ public struct TerminalTabCard: View {
         }
     }
 
-    /// What the card shows of `model` now. While the page holds the card's text over its rows
-    /// (`TerminalCardTextHold`) the card is that text too: the card that stood in for the page
-    /// dissolves into it as the zoom lands, and a card that turned to "connecting" in those
-    /// frames (its page's session had just started) showed the skeleton or an old frame instead.
+    /// What the card shows of `model` now, on a page `pageWidth` wide. While the page holds what
+    /// its card showed over its rows (`TerminalCardTextHold`: the Mac's screen as text, or a kept
+    /// frame) the card is that too: the card that stood in for the page dissolves into it as the
+    /// zoom lands, and a card that turned to "connecting" in those frames (its page's session had
+    /// just started) showed the skeleton or the frame from the page's top instead.
     @MainActor
-    private static func chosen(_ model: TerminalModel) -> TerminalCardContent {
+    private static func chosen(_ model: TerminalModel, pageWidth: CGFloat) -> TerminalCardContent {
         if model.heldCardText != nil { return .screenText }
+        if model.heldCardFrame != nil { return .savedFrame }
         let started = model.controller?.started == true
         return TerminalCardContent.choose(sessionStarted: started,
                                           connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),
-                                          hasSnapshot: model.snapshot != nil, screenText: model.cardScreenText,
-                                          screenTextIsNewer: model.cardScreenTextIsNewer)
+                                          hasSnapshot: TerminalCardFrameFit.shows(frameWidth: model.cardFramePageWidth, started: started,
+                                                                                  pageWidth: pageWidth, screenText: model.cardScreenText),
+                                          screenText: model.cardScreenText, screenTextIsNewer: model.cardScreenTextIsNewer)
     }
 
     private var cardContent: some View {
@@ -348,7 +353,7 @@ public struct TerminalTabCard: View {
                 Color(uiColor: model.pageBackground)
                 let started = model.controller?.started == true
                 let held = model.heldCardText
-                let chosen = Self.chosen(model)
+                let chosen = Self.chosen(model, pageWidth: geo.size.width)
                 let content = prefersFrame ? chosen.preferringFrame(hasSnapshot: model.snapshot != nil, started: started) : chosen
                 switch content {
                 case .connecting:
@@ -359,7 +364,7 @@ public struct TerminalTabCard: View {
                                            pageFont: prefersFrame, pageHeight: prefersFrame ? geo.size.height - insets.bottom : nil,
                                            cardAspect: cardAspect, leading: insets.leading, trailing: insets.trailing)
                 case .snapshot, .savedFrame:
-                    if let image = model.snapshot {
+                    if let image = model.heldCardFrame ?? model.snapshot {
                     let crop = Self.crop(model: model, image: image, insets: insets, width: geo.size.width, aspect: cardAspect)
                     // The newest rows and the prompt at the card's bottom edge (V5-6). A frozen
                     // preview is the page as the page shows it: the frame's top on the card's top. Cut
@@ -372,10 +377,8 @@ public struct TerminalTabCard: View {
                         .offset(y: TerminalCardCrop.top(crop, asPage: prefersFrame || kitAnchored))
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                         .clipped()
-                        // A frame from an earlier launch stands in, dimmed like a page
-                        // that is not live, until the Mac's screen arrives (T-TABS-01).
-                        // A frozen preview is the page as it was left, drawn as the page is.
-                        .opacity(content.isCurrent || prefersFrame ? 1 : 0.55)
+                        // Never dimmed: a frame kept from an earlier launch is the page as this
+                        // phone drew it, and the card shows it as the page would open.
                     }
                 case .placeholder:
                     VStack(alignment: .leading, spacing: 4) {

@@ -507,6 +507,7 @@ public struct DaemonTree: Sendable {
             var terminal = WorkspaceTab(id: id, kind: .terminal, title: title.isEmpty ? "Terminal" : title, subtitle: subtitle,
                                         harness: agent?.agent, agentStatus: status)
             if shellEnded(tab) { terminal.shellEnded = true }
+            if startsOnShow(tab) { terminal.startsOnShow = true }
             // What the tab's session attaches by (`LiveCoordinator.terminalSession`): the same terminal
             // under another surface number is the same tab to the person.
             let resource = (tab["terminal_resource_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
@@ -547,6 +548,13 @@ public struct DaemonTree: Sendable {
     static func shellEnded(_ tab: [String: Any]) -> Bool {
         guard tab["kind"] as? String == "pty", tab["dead"] as? Bool == true else { return false }
         return (tab["relaunch"] as? [String: Any])?["on_show"] as? Bool != true
+    }
+
+    /// Whether the Mac parked `tab` (lazy start): listed `dead` with `relaunch.on_show`, no shell
+    /// yet. Reading its screen would start the shell (`WorkspaceTab.startsOnShow`).
+    static func startsOnShow(_ tab: [String: Any]) -> Bool {
+        guard tab["kind"] as? String == "pty", tab["dead"] as? Bool == true else { return false }
+        return (tab["relaunch"] as? [String: Any])?["on_show"] as? Bool == true
     }
 
     /// The title of the chat `tab` shows (its first line, at most 80 characters), when it is an

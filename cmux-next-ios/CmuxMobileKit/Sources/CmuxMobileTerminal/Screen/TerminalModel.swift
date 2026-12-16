@@ -219,6 +219,15 @@ public final class TerminalModel {
         if snapshot == nil { snapshot = image }
     }
 
+    /// A tab not opened in this launch lets go of the frame it was given: it was drawn at a
+    /// font size or in a theme that is no longer the page's (`TerminalFrameStamp`).
+    public func dropKeptFrame() {
+        guard !pageStarted, let kept = restoredFrame else { return }
+        if snapshot === kept { snapshot = nil }
+        coldFrame = nil
+        restoredFrame = nil
+    }
+
     /// The cached frame this host was given (`restoreLastFrame`), kept after
     /// live output replaces `coldFrame`: what the tab keeps when its host
     /// goes before its page drew anything worth keeping.
@@ -250,16 +259,28 @@ public final class TerminalModel {
     /// card left it (`TerminalPageCover`) and the card goes on drawing it, whatever the link says.
     /// Nil once a frame with the Mac's rows is on screen, or after ``TerminalCardTextHold/cap``.
     public private(set) var heldCardText: String?
+    /// The frame kept of the page, as this terminal's grid card showed it, held the same way: a
+    /// card that showed a frame lands on a page that shows that frame until the Mac's rows are
+    /// on screen, then dissolves into them.
+    public private(set) var heldCardFrame: UIImage?
+    /// The page width this terminal's card was last placed at (`TerminalTabCard.anchorOffset`).
+    @ObservationIgnored var cardPageWidth: CGFloat?
     @ObservationIgnored private var cardTextHold = TerminalCardTextHold()
     @ObservationIgnored private var cardTextCap: Task<Void, Never>?
     @ObservationIgnored private var cardTextSettle: Task<Void, Never>?
 
     /// The page's controller is made. `openedFromGrid`: as its card opens from the tab grid.
     func pageMade(openedFromGrid: Bool) {
-        let card = TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: snapshot != nil,
+        let fits = TerminalCardFrameFit.shows(frameWidth: cardFramePageWidth, started: false,
+                                              pageWidth: cardPageWidth ?? cardFramePageWidth ?? 0, screenText: cardScreenText)
+        let card = TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: fits,
                                               screenText: cardScreenText, screenTextIsNewer: cardScreenTextIsNewer)
-        guard cardTextHold.begin(openedFromGrid: openedFromGrid, card: card), let text = cardScreenText else { return }
-        heldCardText = text
+        guard cardTextHold.begin(openedFromGrid: openedFromGrid, card: card) else { return }
+        if card == .savedFrame { heldCardFrame = snapshot } else { heldCardText = cardScreenText }
+        guard heldCardFrame != nil || heldCardText != nil else {
+            _ = cardTextHold.take(.capPassed)
+            return
+        }
         cardTextSettle?.cancel()
         cardTextSettle = nil
         cardTextCap?.cancel()
@@ -272,7 +293,7 @@ public final class TerminalModel {
 
     /// The terminal put a frame on screen (every frame: nothing unless the text is held).
     func framePresented() {
-        guard heldCardText != nil else { return }
+        guard heldCardText != nil || heldCardFrame != nil else { return }
         cardTextHoldTakes(.framePresented)
         // The first frame after the rows: the next one ends the hold, or a short bounded wait
         // on the clock when the screen draws no other (`TerminalCardTextHold.settle`).
@@ -290,6 +311,7 @@ public final class TerminalModel {
         cardTextSettle?.cancel()
         cardTextSettle = nil
         heldCardText = nil
+        heldCardFrame = nil
     }
 
     public init(session: any TerminalSession, artifactSource: any ArtifactSource, title: String = "zsh",

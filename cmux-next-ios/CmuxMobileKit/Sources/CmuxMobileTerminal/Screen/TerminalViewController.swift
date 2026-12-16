@@ -1388,7 +1388,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         return capture
     }
 
-    private static let snapshotScale: CGFloat = 2
+    static let snapshotScale: CGFloat = 2
 
     // MARK: Files and links (embedded)
 

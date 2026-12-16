@@ -1373,18 +1373,28 @@ extension LiveCoordinator {
         return terminalPlace(tabID: tabID, owner: owner) != nil
     }
 
-    /// The Mac's screen of a terminal tab as plain text (`read-screen`, one
-    /// short-lived `daemon` channel), for the grid card of a tab not opened
-    /// in this launch (D5). Nil without a link or on any failure.
+    /// The Mac's screen of a terminal tab as plain text (`read-screen`), for the grid card of a
+    /// tab that has no frame of its page (D5). On the Mac's workspace list channel when it is
+    /// up (a `daemon` channel that stays open: the callers send one read at a time,
+    /// `TerminalCardScreenQueue`); before that list is up, on one short-lived channel as before
+    /// (every read opened its own). Nil without a link or on any failure. Never for a tab the
+    /// Mac parked: the read would start its shell (`WorkspaceTab.isParked`).
     public func terminalScreenText(tabID: String, macID: String? = nil) async -> String? {
-        guard let owner = session(tabID: tabID, macID: macID), let surface = owner.tree?.surfaces[tabID],
-              let link = owner.servedLink,
+        guard let owner = session(tabID: tabID, macID: macID), let surface = owner.tree?.surfaces[tabID] else { return nil }
+        if let shared = owner.workspaces.daemon {
+            return Self.screenText(try? await shared.request("read-screen", params: ["surface": surface]))
+        }
+        guard let link = owner.servedLink,
               let channel = try? await link.openChannel(service: "daemon", args: [:]) else { return nil }
         let client = DaemonClient(channel: channel)
         await client.start()
         defer { Task { await client.close() } }
-        guard let reply = try? await client.request("read-screen", params: ["surface": surface]),
-              let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+        return Self.screenText(try? await client.request("read-screen", params: ["surface": surface]))
+    }
+
+    /// The text of a `read-screen` reply; nil for a refusal or anything else.
+    nonisolated static func screenText(_ reply: Data?) -> String? {
+        guard let reply, let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
               object["ok"] as? Bool != false,
               let data = object["data"] as? [String: Any] else { return nil }
         return data["text"] as? String

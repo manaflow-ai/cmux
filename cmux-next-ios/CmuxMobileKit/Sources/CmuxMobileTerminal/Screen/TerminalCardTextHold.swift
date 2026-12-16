@@ -41,10 +41,13 @@ public struct TerminalCardTextHold: Equatable, Sendable {
 
     public init() {}
 
-    /// The page is made. It holds its card's text only for a card opened from the tab grid that
-    /// showed the Mac's screen as text; true when it does.
+    /// The page is made. It holds what its card showed only for a card opened from the tab grid
+    /// that showed the Mac's screen as text or a frame kept of the page (the card of a terminal
+    /// not opened in this launch, `TerminalCardContent.savedFrame`); true when it does. A kept
+    /// frame was the page's waiting state already, but it went when the rows were parsed, a
+    /// frame or two before they were drawn: an empty page with a cursor between the two.
     public mutating func begin(openedFromGrid: Bool, card: TerminalCardContent) -> Bool {
-        holds = openedFromGrid && card == .screenText
+        holds = openedFromGrid && (card == .screenText || card == .savedFrame)
         rowsPlaced = false
         frames = 0
         return holds
