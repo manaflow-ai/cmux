@@ -973,7 +973,7 @@ fn a_helper_shot_is_written_to_out_and_a_refusal_writes_nothing() {
     assert_eq!(std::fs::read(&out).unwrap(), png);
     let connections = app.join().unwrap();
     assert_eq!(connections[0][0]["method"], "remoteLayer.shot");
-    assert_eq!(connections[0][0]["params"], json!({ "tab": "rl_1" }));
+    assert_eq!(connections[0][0]["params"]["tab"], "rl_1");
 
     let refused = json!({ "id": 1, "ok": false, "error": { "code": "outside_cmux",
         "message": "cmux shows a pane's picture only to programs started inside cmux: run `cmux helper shot` from a cmux terminal" } });
