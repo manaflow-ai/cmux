@@ -48,8 +48,7 @@ final class OnDeviceLinuxUITests: XCTestCase {
             let app = launch(look)
             defer { app.terminate() }
             XCTAssertTrue(app.descendants(matching: .any)["ondevice-linux.screen"].waitForExistence(timeout: 30))
-            let agentTab = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Linux on this'")).firstMatch
-            if agentTab.waitForExistence(timeout: 10) { agentTab.tap() } else { app.swipeLeft() }
+            openTab(app, "ondevice-linux-agent")
             XCTAssertTrue(app.staticTexts["What should Agent do?"].waitForExistence(timeout: 20),
                           "\(look): the agent tab opens as a new chat\n\(app.debugDescription)")
             capture("agent-empty", look)
@@ -71,8 +70,7 @@ final class OnDeviceLinuxUITests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any)["ondevice-linux.screen"].waitForExistence(timeout: 30))
             XCTAssertTrue(waitForScreen(app, containing: "Linux on this iPhone", timeout: 180),
                           "\(look): the shell's welcome (screen: \(screen(app)))")
-            let agentTab = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Linux on this'")).firstMatch
-            if agentTab.waitForExistence(timeout: 10) { agentTab.tap() } else { app.swipeLeft() }
+            openTab(app, "ondevice-linux-agent")
             XCTAssertTrue(app.staticTexts["What should Agent do?"].waitForExistence(timeout: 20))
             sendToAgent(app, "Look around, then write and run a Fibonacci script in Lua.")
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'uname -sr'")).firstMatch
@@ -82,8 +80,7 @@ final class OnDeviceLinuxUITests: XCTestCase {
                 .waitForExistence(timeout: 120), "\(look): the turn ends\n\(app.debugDescription)")
             capture("agent-done", look)
             // The person's shell sees the agent's file: the same machine.
-            let shTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'sh'")).firstMatch
-            if shTab.waitForExistence(timeout: 10) { shTab.tap() } else { app.swipeRight() }
+            openTab(app, "ondevice-linux-sh")
             let composer = app.textViews["terminal.composer.field"].firstMatch
             XCTAssertTrue(composer.waitForExistence(timeout: 30))
             composer.tap()
@@ -93,6 +90,14 @@ final class OnDeviceLinuxUITests: XCTestCase {
                           "\(look): the agent's file runs in the person's shell (screen: \(screen(app)))")
             capture("agent-file-in-shell", look)
         }
+    }
+
+    /// Taps a tab's chip near its leading edge (the strip's New Tab button overlaps a chip's trailing part).
+    @MainActor
+    private func openTab(_ app: XCUIApplication, _ id: String) {
+        let chip = app.buttons["tabs.strip.chip.\(id)"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "the \(id) tab's chip\n\(app.debugDescription)")
+        chip.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
     }
 
     /// Types into the agent chat's composer (its field, or the collapsed capsule that opens it) and sends.
