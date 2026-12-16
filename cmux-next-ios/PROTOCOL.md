@@ -2036,7 +2036,9 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
 - `folders` (2026-12-04, `folders-v1`; SECURITY.md `folders`): the folders this
   Mac's cmux app can read, for a paired phone. Since T45 (2026-12-06) no
   per-phone grant gates it: the phone's first-use alert on each Mac only
-  informs the person, and `list` needs no `grant` first.
+  informs the person, and `list` needs no `grant` first. Since T99
+  (2026-12-15) a phone shows no alert by default: its Allow All Macs is on
+  until the person turns it off, and it sends `allowed_up_front`.
   `{"op", ...}`, one data frame, then `eof`:
   - `{"op":"status"}` → `{"v":1, "granted", "home", "full_disk"}`: whether this
     Mac recorded this phone's grant (since T45 it gates nothing), the Mac's

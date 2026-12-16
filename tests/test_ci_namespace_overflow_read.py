@@ -57,11 +57,13 @@ NS_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*(?:fromJSON\(vars\.
 
 # workflow -> jobs that read the Namespace switch.
 NS_JOBS: dict[str, tuple[str, ...]] = {
-    "ci-guards.yml": ("workflow-guard-submodule-forward-only", "workflow-guard-history", "workflow-guard-source-lints"),
+    "base-coalesce.yml": ("coalesce", "mark"),
+    "ci-guards.yml": ("guard-status", "workflow-guard-submodule-forward-only", "workflow-guard-history", "workflow-guard-source-lints"),
     "ci-web.yml": ("web-subarea-scope", "react-apps-check", "webviews-test-durations", "web-status"),
     "cmux-next-fast-gates.yml": ("compile-route", "static-checks", "settings-schema"),
     "cmux-next-guards.yml": ("fast-check-route",),
     "cmux-next-hot-verify.yml": ("rust", "request"),
+    "cmux-next.yml": ("push-head-preflight",),
     "docs-only-fallback.yml": ("gate",),
     "ios-link-ffi-cache-seed.yml": ("key",),
     "rust-workspaces.yml": ("plan",),
@@ -87,10 +89,8 @@ OWNED_GATE_JOBS: dict[str, tuple[str, ...]] = {
 
 # Credential-free lane-host jobs re-run on the vendor gate. The attempt-1 label remains the owned lane-host pool.
 NS_RERUN_SWITCH = re.compile(r"\|\|\s*github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*"
-                             r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+\)\s*\|\|\s*'cmux-lane-host-linux'\s*}}\s*$")
-NS_RERUN_JOBS: dict[str, tuple[str, ...]] = {
-    "ci-guards.yml": ("guard-status",),
-}
+                             r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+\)\s*\|\|\s*'cmux-agent-host-linux'\s*}}\s*$")
+NS_RERUN_JOBS: dict[str, tuple[str, ...]] = {}
 
 # The overlay's public scripts fetch (every PR check waits on it, about 35 a minute) takes the gate/overflow route.
 # Never the owned lane hosts: they serve about 6 jobs a minute, and cmux#79859 sending every first attempt there

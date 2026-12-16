@@ -733,4 +733,20 @@ import Testing
         #expect(coordinator.isAuthenticated == false)
         #expect(coordinator.isLoading == false)
     }
+
+    @Test func namedDefaultAsyncHooksPreserveDefaultBehavior() async {
+        #expect(await AuthCoordinator.defaultIsOnline() == true)
+        #expect(await AuthCoordinator.defaultIsTokenStorageAvailable() == true)
+        await AuthCoordinator.defaultOnSignedIn()
+        await AuthCoordinator.defaultOnSignedOut(nil, nil)
+
+        let request = UnsolicitedAuthCallbackApprovalRequest(
+            accountEmail: "a@example.com",
+            currentAccountEmail: nil,
+            replacesSignedInSession: false
+        )
+        #expect(await HostBrowserSignInFlow.defaultApproveUnsolicitedCallback(request) == false)
+        await HostBrowserSignInFlow.defaultLocalSignOut()
+        await HostBrowserSignInFlow.defaultOnSignedOut(nil, nil)
+    }
 }

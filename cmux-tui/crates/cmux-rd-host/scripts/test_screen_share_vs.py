@@ -1322,6 +1322,39 @@ class AppViewerRun(unittest.TestCase):
         self.assertEqual(opened, [])
         self.assertIn("does not list the host device H", o.presented_source["null"])
 
+    def test_a_viewer_missing_the_host_is_asked_to_read_its_list_again(self):
+        # Run 49225727267: a running viewer kept a list without the host. A DEV viewer is asked to
+        # read it again while waiting; the failure names the list's own state (devices_list_error).
+        o = vs.Orchestrator.__new__(vs.Orchestrator)
+        o.a = argparse.Namespace(app_host_app=None, app_viewer=APP)
+        o.viewer, o.host, o.app_release = "viewer", "host", False
+        o.HUB_WAIT, o.HUB_REFRESH_S = 0.3, 0
+        calls = []
+        rows = [{"devices": [], "devices_listed": True, "devices_list_error": "timeout", "push_count": 3}]
+
+        def app_rpc(mac, app, method, params):
+            calls.append(params.get("action"))
+            if params.get("action") == "refresh":
+                rows[0] = {"devices": [{"id": "H", "online": True, "shared": True}]}
+                return {}
+            return {"hub": rows[0]} if o.app_release else rows[0]
+
+        o.app_rpc = app_rpc
+        o.until = lambda seconds, fn, step: fn() or fn()
+        rec = {}
+        o.wait_viewable("H", rec)
+        self.assertIn("refresh", calls)
+        self.assertEqual(rec["viewer_refreshes"], 1)
+
+        rows[0] = {"devices": [], "devices_listed": True, "devices_list_error": "timeout", "push_count": 3}
+        o.app_release = True  # a Release viewer has no debug.device_hub: nothing asked, the state is named
+        calls.clear()
+        with self.assertRaises(RuntimeError) as err:
+            o.wait_viewable("H", {})
+        self.assertNotIn("refresh", calls)
+        self.assertIn('devices_list_error="timeout"', str(err.exception))
+        self.assertIn("push_count=3", str(err.exception))
+
     def test_a_pane_without_a_frame_logs_where_its_connect_stopped(self):
         o, opened, out = self.release_pair_leg(
             {"this_device": "H", "sharing": True},
@@ -1344,6 +1377,30 @@ class AppViewerRun(unittest.TestCase):
         self.assertIn("offline", vs.share_blocker({}, {"devices": [{"id": "H", "shared": True}]}, "H"))
         self.assertIn("not shared", vs.share_blocker({}, {"devices": [{"id": "H", "online": True}]}, "H"))
         self.assertIn("does not list", vs.share_blocker({}, {}, "H"))
+
+    def test_share_blocker_bounds_the_ids_it_names(self):
+        devices = [{"id": f"off-{i:04d}", "online": False} for i in range(2000)]
+        devices += [{"id": f"on-{i:02d}", "online": True, "shared": True} for i in range(20)]
+        why = vs.share_blocker({}, {"devices": devices}, "H")
+        self.assertIn("does not list the host device H", why)
+        self.assertIn("2020 devices, 20 online", why)
+        self.assertIn("and 8 more", why)
+        self.assertNotIn("off-", why)
+        self.assertLess(len(why), 600)
+
+    def test_ends_keeps_the_head_and_the_tail(self):
+        self.assertEqual(vs.ends("short", 400), "short")
+        text = "RuntimeError('the host is not viewable" + "x" * 2000 + "the viewer's list: status=ready')"
+        cut = vs.ends(text, 400)
+        self.assertTrue(cut.startswith("RuntimeError('the host is not viewable"))
+        self.assertTrue(cut.endswith("status=ready')"))
+        self.assertLess(len(cut), 460)
+
+    def test_viewer_list_state_names_the_hub_rows_own_state(self):
+        st = vs.viewer_list_state({"status": "ready", "connection": "reconnecting", "last_error": "x", "devices": []})
+        self.assertIn('status="ready"', st)
+        self.assertIn('connection="reconnecting"', st)
+        self.assertNotIn("devices", st)
 
     def test_an_incomplete_observe_leaves_total_at_decode(self):
         with tempfile.TemporaryDirectory() as tools:

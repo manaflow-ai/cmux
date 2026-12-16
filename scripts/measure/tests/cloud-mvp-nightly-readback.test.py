@@ -70,12 +70,16 @@ class CloudFirstSendTest(unittest.TestCase):
                     patch.dict(rb.os.environ, {"HOME": shell_home, "CMUX_NEXT_STATE_ROOT": str(folder / "other")}), \
                     patch.object(rb, "rig_keychain") as keychain:
                 self.assertEqual(rb.prepare(app, config, folder), 0)
+                self.assertEqual(rb.prepare(app, config, folder, proof="managed-first-send"), 0)
+            settings = json.loads((config / "cmux-next.json").read_text())
+            self.assertEqual(settings["agentPane"]["newChatsIn"], "cloud")
             args = e2e.mac_token_store.call_args.args
             self.assertEqual(args[3]["CMUX_NEXT_STATE_ROOT"], state)
             self.assertEqual(args[3]["HOME"], shell_home)
             self.assertEqual(args[5], state)
-            keychain.return_value.start.assert_called_once()
-            e2e.write_mac_session.assert_called_once_with(store, "fixture")
+            self.assertEqual(keychain.return_value.start.call_count, 2)
+            self.assertEqual(e2e.write_mac_session.call_count, 2)
+            e2e.write_mac_session.assert_called_with(store, "fixture")
             self.assertEqual((folder / "token-store-path").read_text().strip(), store)
 
     def test_the_published_build_and_its_source_both_have_to_match(self):
@@ -95,6 +99,10 @@ class CloudFirstSendTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.check_first_send(Path(tmp).resolve(), "cloud-start-timing")
 
+    def test_managed_first_uses_cloud_default_without_opening_a_picker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.check_first_send(Path(tmp).resolve(), "managed-first-send")
+
     def test_folder_selection_requires_a_complete_cloud_composer_before_send(self):
         for case, status, reason in [
             ("wrong parent", 1, "folder=False"),
@@ -109,6 +117,7 @@ class CloudFirstSendTest(unittest.TestCase):
 
     def check_first_send(self, folder, mode, case=None, status=0, reason=None):
         reconnect = mode == "first-send-reconnect"
+        managed_first = mode == "managed-first-send"
         app = folder / "copy.app"
         daemon = app / "Contents/Resources/bin/acpmux"
         home = str(folder / "side-home")
@@ -123,11 +132,12 @@ class CloudFirstSendTest(unittest.TestCase):
         (folder / "token-store-path").write_text(str(store))
         # The fake driver advances only when it receives the exact UI action for that state.
         actions = []
-        state = {"page": "initial", "cloud": False, "folder": None, "prompt": None, "stopped": False}
+        state = {"page": "initial", "cloud": managed_first, "folder": None, "prompt": None, "stopped": False}
         folder_nonce = "b" * 16
         canary = "c" * 32
         dirname = f"cloud-folder-{folder_nonce}"
-        expected = f"CMUX-FOLDER-{folder_nonce}:" + (canary if reconnect else "NAECO")
+        prefix = "CMUX-MANAGED-FIRST-" if managed_first else "CMUX-FOLDER-"
+        expected = f"{prefix}{folder_nonce}:" + (canary if reconnect else "NAECO")
 
         def element(index, role, label):
             if label == "Folder":
@@ -137,6 +147,7 @@ class CloudFirstSendTest(unittest.TestCase):
         def nodes(_pid, window_id):
             self.assertEqual(window_id, 7)
             if state["page"] == "run-picker":
+                self.assertFalse(managed_first)
                 return [element(3, "AXRadioButton", "Cloud")]
             if state["page"] == "folder-picker":
                 return [element(4, "AXComboBox", "Search folders or type a path"),
@@ -170,16 +181,22 @@ class CloudFirstSendTest(unittest.TestCase):
             if tool == "hotkey":
                 self.assertEqual(args["keys"], ["cmd", "n"])
                 actions.append("New Tab")
+                if managed_first:
+                    state.update(page="composer", cloud=True)
             elif tool == "click":
                 index = args["element_index"]
                 if index == 1:
+                    self.assertFalse(managed_first)
                     state["page"] = "run-picker"
                 elif index == 3:
+                    self.assertFalse(managed_first)
                     state.update(page="composer", cloud=True)
                 elif index == 2:
+                    self.assertFalse(managed_first)
                     self.assertTrue(state["cloud"])
                     state["page"] = "folder-picker"
                 elif index == 5:
+                    self.assertFalse(managed_first)
                     self.assertEqual(state["folder"], folder / dirname)
                     state["page"] = "composer"
                     actions.append("pick folder")
@@ -294,7 +311,8 @@ class CloudFirstSendTest(unittest.TestCase):
             self.assertNotIn(str(folder), json.dumps(receipt))
             self.assertNotIn("private account", json.dumps(receipt))
             return
-        expected_actions = ["New Tab", "pick folder", "Send", "delete proof chat", "close driver"]
+        expected_actions = (["New Tab", "Send", "delete proof chat", "close driver"] if managed_first else
+                            ["New Tab", "pick folder", "Send", "delete proof chat", "close driver"])
         if reconnect:
             expected_actions.insert(2, "daemon exit")
         self.assertEqual(actions, expected_actions)
@@ -307,6 +325,16 @@ class CloudFirstSendTest(unittest.TestCase):
             self.assertEqual(proof["reconnected_daemon_pid"], 82)
             self.assertTrue(proof["folder_before_disconnect"])
             self.assertTrue(proof["folder_readback"])
+        elif managed_first:
+            self.assertTrue(proof["managed_default"])
+            self.assertTrue(proof["cloud_default"])
+            self.assertFalse(proof["run_picker_opened"])
+            self.assertFalse(proof["folder_picker_opened"])
+            self.assertIsNone(proof["preselected_machine"])
+            self.assertIsNone(proof["preselected_folder"])
+            self.assertIsNone(proof["preselected_environment"])
+            for field in ("setup_s", "new_tab_s", "reply_s", "new_tab_to_reply_s", "managed_default_to_send_s"):
+                self.assertGreaterEqual(proof[field], 0)
         else:
             self.assertEqual(proof["initial_run_picker"], "Computer: This Mac")
             self.assertNotIn("private account", str(receipt))
@@ -317,7 +345,9 @@ class CloudFirstSendTest(unittest.TestCase):
         self.assertEqual(proof["ui_send_count"], 1)
         self.assertEqual(proof["cloud_prompt_count"], 1)
         self.assertTrue(proof["cloud_reply_matches"])
-        self.assertTrue(proof["folder_after_reply"])
+        self.assertTrue(proof["server_placement_verified"])
+        if not managed_first:
+            self.assertTrue(proof["folder_after_reply"])
         self.assertNotIn(canary, str(receipt))
 
 

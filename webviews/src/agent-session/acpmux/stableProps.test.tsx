@@ -91,3 +91,26 @@ test("a keyed row that leaves its list takes what it held with it", () => {
   const kept = read([ask(1)]) as { props: { items: { onOpen: () => number }[] } };
   expect(kept.props.items[0]!.onOpen).toBe(first.props.items[0]!.onOpen);
 });
+
+test("a prop replaced by a primitive releases its cached subtree and old callers", () => {
+  const stabilizer = new Stabilizer();
+  const read = (panel: unknown) =>
+    stabilizer.run({ props: { panel } }) as {
+      props: { panel: { rows: { id: string; onOpen: () => number }[] } };
+    };
+  read(undefined);
+  const empty = stabilizer.size;
+  const panel = (id: number) => ({
+    rows: Array.from({ length: 1000 }, (_, index) => ({ id: `row-${index}`, onOpen: () => id })),
+  });
+  const first = read(panel(1)).props.panel.rows[0]!.onOpen;
+  expect(stabilizer.size).toBeGreaterThan(empty);
+  read(undefined);
+  expect(stabilizer.size).toBe(empty);
+  const second = read(panel(2)).props.panel.rows[0]!.onOpen;
+  expect(first).not.toBe(second);
+  expect(first()).toBe(1);
+  expect(second()).toBe(2);
+  read(null);
+  expect(stabilizer.size).toBe(empty);
+});
