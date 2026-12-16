@@ -410,3 +410,125 @@ fn every_command_a_cloud_card_names_runs_on_a_cloud_machine() {
         assert!(named >= 5, "{text}");
     }
 }
+
+#[test]
+fn unattached_terminal_capabilities_frames_defaults_and_hides_chat_features() {
+    let env = BTreeMap::new();
+    let default_servers = servers(&[
+        agent_tools::CMUX_SERVER,
+        crate::acpmux_mcp_names::SERVER_NAME,
+        crate::offer_mcp::SERVER_NAME,
+        crate::subsession_mcp::SERVER_NAME,
+        crate::secret_mcp::SERVER_NAME,
+    ]);
+    let text =
+        render_capabilities(&facts(Place::Local), &env, &default_servers, &no_forks(), false);
+    assert!(text.contains(UNATTACHED_LOCAL_DEFAULTS_NOTE), "{text}");
+    assert!(text.contains("<where-you-are>") && text.contains("Details:"), "{text}");
+    for forbidden in [
+        "What cmux lets you do in this chat",
+        "answer buttons",
+        "wrap_up",
+        "This chat renders charts",
+        "bg_start",
+        "offer_session",
+        "start_session",
+        "request_secret",
+        "This chat can move itself",
+    ] {
+        assert!(!text.contains(forbidden), "unattached text leaked {forbidden}: {text}");
+    }
+
+    let raw_json =
+        render_capabilities(&facts(Place::Local), &env, &default_servers, &no_forks(), true);
+    let parsed: serde_json::Value = serde_json::from_str(&raw_json).unwrap();
+    assert_eq!(parsed["attached_session"], false);
+    assert_eq!(parsed["source"], "defaults");
+    assert_eq!(parsed["note"], UNATTACHED_LOCAL_DEFAULTS_NOTE);
+    assert_eq!(parsed["capabilities"].as_array().unwrap().len(), 0);
+    let default_ids: Vec<&str> = parsed["default_chat_capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["id"].as_str())
+        .collect();
+    assert!(
+        default_ids.contains(&"ask") && default_ids.contains(&"rich-output"),
+        "{default_ids:?}"
+    );
+    assert!(default_ids.contains(&"background"), "{default_ids:?}");
+
+    let via_cli = cli_with_env("capabilities", false, Path::new("/"), &env);
+    assert!(via_cli.contains(UNATTACHED_LOCAL_DEFAULTS_NOTE), "{via_cli}");
+    assert!(!via_cli.contains("What cmux lets you do in this chat"), "{via_cli}");
+}
+
+#[test]
+fn attached_local_acpmux_chat_capabilities_advertises_verified_tools() {
+    let mut env = BTreeMap::new();
+    env.insert("CMUX_AGENT_SESSION".into(), "sess_local_1".into());
+    let chat_servers = servers(&[
+        agent_tools::CMUX_SERVER,
+        crate::acpmux_mcp_names::SERVER_NAME,
+        crate::offer_mcp::SERVER_NAME,
+    ]);
+    let text = render_capabilities(&facts(Place::Local), &env, &chat_servers, &no_forks(), false);
+    assert!(text.contains("What cmux lets you do in this chat"), "{text}");
+    assert!(text.contains("answer buttons"), "{text}");
+    assert!(text.contains("This chat renders charts"), "{text}");
+    assert!(text.contains("bg_start"), "{text}");
+    assert!(text.contains("offer_session"), "{text}");
+    assert!(!text.contains(UNATTACHED_LOCAL_DEFAULTS_NOTE), "{text}");
+
+    let raw_json =
+        render_capabilities(&facts(Place::Local), &env, &chat_servers, &no_forks(), true);
+    let parsed: serde_json::Value = serde_json::from_str(&raw_json).unwrap();
+    assert_eq!(parsed["attached_session"], true);
+    assert_eq!(parsed["source"], "attached_session");
+    assert!(parsed.get("default_chat_capabilities").is_none());
+    let ids: Vec<&str> = parsed["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["id"].as_str())
+        .collect();
+    for expected in ["browser", "rich-output", "ask", "background", "helpers", "offers", "move"] {
+        assert!(ids.contains(&expected), "missing {expected} in {ids:?}");
+    }
+}
+
+#[test]
+fn profile_with_chat_tools_disabled_omits_tool_backed_chat_capabilities() {
+    let mut env = BTreeMap::new();
+    env.insert("CMUX_AGENT_SESSION".into(), "sess_tools_off".into());
+    env.insert(agent_tools::SWITCH_ENV.into(), "0".into());
+    assert!(servers_for(false, &env).is_empty(), "ACPMUX_AGENT_TOOLS=0 leaves out all servers");
+
+    let text = cli_with_env("capabilities", false, Path::new("/"), &env);
+    assert!(!text.contains(UNATTACHED_LOCAL_DEFAULTS_NOTE), "{text}");
+    for disabled in [
+        "answer buttons",
+        "wrap_up",
+        "This chat renders charts",
+        "bg_start",
+        "offer_session",
+        "start_session",
+        "request_secret",
+        "browser pane",
+    ] {
+        assert!(!text.contains(disabled), "tools-disabled profile leaked {disabled}: {text}");
+    }
+
+    let raw_json = cli_with_env("capabilities", true, Path::new("/"), &env);
+    let parsed: serde_json::Value = serde_json::from_str(&raw_json).unwrap();
+    assert_eq!(parsed["attached_session"], true);
+    assert_eq!(parsed["source"], "attached_session");
+    let ids: Vec<&str> = parsed["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["id"].as_str())
+        .collect();
+    assert!(!ids.contains(&"ask") && !ids.contains(&"rich-output"), "{ids:?}");
+    assert!(!ids.contains(&"background") && !ids.contains(&"browser"), "{ids:?}");
+}

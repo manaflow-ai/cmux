@@ -561,36 +561,147 @@ pub fn refresh(
     true
 }
 
-/// `cmux capabilities [--json]` and `cmux machine info [--json]` on this machine, for a chat
-/// in `cwd` with the daemon's own env.
-pub fn cli(what: &str, json: bool, cwd: &Path) -> String {
-    let auto = std::env::var("CMUX_AUTOCLOUD").is_ok_and(|v| v == "1");
+/// Explicit framing shown when `cmux capabilities` is invoked without an attached ACPmux chat
+/// session on a local machine (for example, from a terminal pane where `caller.agent_session`
+/// is null).
+pub const UNATTACHED_LOCAL_DEFAULTS_NOTE: &str = "These are defaults for a new local cmux chat; check your connected tools before relying on them.";
+
+/// Explicit framing shown when `cmux capabilities` is invoked without an attached ACPmux chat
+/// session on a cmux Cloud machine.
+pub const UNATTACHED_CLOUD_DEFAULTS_NOTE: &str = "These are defaults for a new cmux Cloud chat; check your connected tools before relying on them.";
+
+/// Whether `cmux capabilities` reflects a live attached ACPmux chat session or unverified
+/// defaults for a new chat (when invoked from an unattached terminal).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilitiesSource {
+    /// Verified from an attached ACPmux chat session's environment and tool servers.
+    AttachedSession,
+    /// Unattached caller (`CMUX_AGENT_SESSION` and `ACPMUX_SESSION_ID` are unset): chat-specific
+    /// UI features and chat-attached tools are not advertised as active capabilities.
+    Defaults,
+}
+
+/// The attached ACPmux chat session id from `env`, or `None` when invoked outside an ACPmux
+/// chat (for example, a terminal-only invocation where `caller.agent_session` is null).
+pub fn attached_session(env: &BTreeMap<String, String>) -> Option<&str> {
+    ["CMUX_AGENT_SESSION", "ACPMUX_SESSION_ID"]
+        .into_iter()
+        .find_map(|key| env.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()))
+}
+
+fn unattached_defaults_note(place: Place) -> &'static str {
+    match place {
+        Place::Local => UNATTACHED_LOCAL_DEFAULTS_NOTE,
+        Place::Cloud | Place::AutoCloud => UNATTACHED_CLOUD_DEFAULTS_NOTE,
+    }
+}
+
+fn render_unattached(facts: &MachineFacts, can_get: &can_get::CanGet) -> String {
+    let mut text = String::from("<where-you-are>\n");
+    text.push_str(intro(facts.place));
+    if facts.run_vms {
+        text.push(' ');
+        text.push_str(RUN_VMS_LINE);
+    }
+    text.push_str("\nNo attached cmux chat session was detected (terminal-only invocation). ");
+    text.push_str(unattached_defaults_note(facts.place));
+    text.push('\n');
+    text.push_str(&can_get.lines());
+    text.push_str(&facts.card_line());
+    text.push_str(" (`cmux machine info` reads them again, with disk free.)\n</where-you-are>");
+    text
+}
+
+/// Render `cmux capabilities [--json]` from explicit machine facts, caller `env`, tool
+/// `servers`, and `more` (`CanGet`).
+///
+/// Only advertises chat-specific capabilities when `attached_session(env)` is present and the
+/// session's `servers` provide them. For unattached invocations (`caller.agent_session == null`),
+/// GUI chat features are omitted from active capabilities and framed as unverified defaults.
+pub fn render_capabilities(
+    facts: &MachineFacts,
+    env: &BTreeMap<String, String>,
+    servers: &[String],
+    more: &can_get::CanGet,
+    json: bool,
+) -> String {
+    let attached = attached_session(env).is_some();
+    let source =
+        if attached { CapabilitiesSource::AttachedSession } else { CapabilitiesSource::Defaults };
+    let resolved = enabled(facts.place, servers);
+    if json {
+        return if attached {
+            serde_json::to_string_pretty(&serde_json::json!({
+                "place": facts.place,
+                "attached_session": true,
+                "source": source,
+                "machine": facts,
+                "capabilities": resolved,
+                "can_get": more,
+            }))
+            .unwrap_or_default()
+        } else {
+            serde_json::to_string_pretty(&serde_json::json!({
+                "place": facts.place,
+                "attached_session": false,
+                "source": source,
+                "note": unattached_defaults_note(facts.place),
+                "machine": facts,
+                "capabilities": Vec::<Enabled>::new(),
+                "default_chat_capabilities": resolved,
+                "can_get": more,
+            }))
+            .unwrap_or_default()
+        };
+    }
+    if !attached {
+        let mut out = render_unattached(facts, more);
+        out.push_str("\n\nDetails:\n");
+        out.push_str(
+            "- Session status: unattached (no CMUX_AGENT_SESSION or ACPMUX_SESSION_ID); GUI chat \
+             features and chat-attached tools are only active inside an attached cmux chat \
+             session.\n",
+        );
+        out.push_str(
+            "- Discovery: run `cmux --help` for CLI commands available here, and check your \
+             connected tools before relying on chat defaults.\n",
+        );
+        out.push('\n');
+        out.push_str(&more.table());
+        return out;
+    }
+    let mut out = render(facts, &resolved, more);
+    out.push_str("\n\nDetails:\n");
+    for c in &resolved {
+        out.push_str(&format!("- {}: {}\n", c.id, c.detail));
+    }
+    out.push('\n');
+    out.push_str(&more.table());
+    out
+}
+
+/// `cmux capabilities [--json]` and `cmux machine info [--json]` on this machine using explicit
+/// environment `env`.
+pub fn cli_with_env(what: &str, json: bool, cwd: &Path, env: &BTreeMap<String, String>) -> String {
+    let auto = env.get("CMUX_AUTOCLOUD").is_some_and(|v| v == "1");
     let place = Place::here(auto);
     let facts = MachineFacts::read(place, cwd);
-    let env = BTreeMap::new();
-    let caps = enabled(place, &servers_for(false, &env));
+    let servers = servers_for(false, env);
     let more = can_get::CanGet::read();
     match (what, json) {
         ("machine", true) => serde_json::to_string_pretty(&facts).unwrap_or_default(),
         ("machine", false) => facts.line(),
-        (_, true) => serde_json::to_string_pretty(&serde_json::json!({
-            "place": place,
-            "machine": facts,
-            "capabilities": caps,
-            "can_get": more,
-        }))
-        .unwrap_or_default(),
-        _ => {
-            let mut out = render(&facts, &caps, &more);
-            out.push_str("\n\nDetails:\n");
-            for c in &caps {
-                out.push_str(&format!("- {}: {}\n", c.id, c.detail));
-            }
-            out.push('\n');
-            out.push_str(&more.table());
-            out
-        }
+        _ => render_capabilities(&facts, env, &servers, &more, json),
     }
+}
+
+/// `cmux capabilities [--json]` and `cmux machine info [--json]` on this machine, reading the
+/// current process environment to distinguish an attached ACPmux chat from an unattached
+/// terminal invocation.
+pub fn cli(what: &str, json: bool, cwd: &Path) -> String {
+    let env: BTreeMap<String, String> = std::env::vars().collect();
+    cli_with_env(what, json, cwd, &env)
 }
 
 #[path = "agent_card_can_get.rs"]
