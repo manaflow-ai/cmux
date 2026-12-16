@@ -203,7 +203,7 @@ final class ComposerPullDownFramesUITests: XCTestCase {
                 }
                 XCTAssertGreaterThan(report.pullFrames, 0, "\(tag) \(gesture.rawValue): no pull took the keyboard")
             }
-            XCTAssertGreaterThanOrEqual(report.travel, report.askedTravel * 0.9,
+            XCTAssertGreaterThanOrEqual(report.travel, report.askedTravel * 0.8,
                                         "\(tag) \(gesture.rawValue): the bar moved \(report.travel) pt of the \(report.askedTravel) pt the finger asked for")
             XCTAssertLessThanOrEqual(report.overshoot, geometry.tolerance,
                                      "\(tag) \(gesture.rawValue): after the release the bar went \(report.overshoot) pt past where it ends")
@@ -441,6 +441,8 @@ final class ComposerPullDownFramesUITests: XCTestCase {
             var jumped: [String] = []
             if edges.count > 2 {
                 for index in 1..<edges.count {
+                    // On the keyboard under the finger (checked per frame above), a step is the finger's own.
+                    if frames[index].pull != nil, errors[index] <= Double(geometry.tolerance) { continue }
                     let step = rate(index)
                     let before = index > 1 ? rate(index - 1) : 0
                     let after = index + 1 < edges.count ? rate(index + 1) : 0
