@@ -53,10 +53,14 @@ public final class NativeBrowserTabs {
     @ObservationIgnored var writes = 0
     /// Forwards a tab's `localhost:<port>` page to its Mac's loopback (nil: those
     /// pages stay on the Mac).
-    @ObservationIgnored public var forwarder: LocalhostForwarder?
+    @ObservationIgnored public var forwarder: LocalhostForwarder? {
+        didSet { restoreLoopbackPorts() }
+    }
     /// Whether a Mac serves `localhost` (its `version` says `localhost-forward-v1`); nil
     /// while it is not known yet (the Mac's link has not answered since launch).
-    @ObservationIgnored public var macForwardsLocalhost: @MainActor (_ macID: String?) -> Bool? = { _ in false }
+    @ObservationIgnored public var macForwardsLocalhost: @MainActor (_ macID: String?) -> Bool? = { _ in false } {
+        didSet { restoreLoopbackPorts() }
+    }
     /// Whether a tab of the Mac `macID` can show its Mac's page now (linked, so it mirrors).
     @ObservationIgnored public var mirrorAvailable: @MainActor (_ macID: String?) -> Bool = { _ in false }
     public static let forwardCapability = "localhost-forward-v1"
@@ -307,6 +311,28 @@ public final class NativeBrowserTabs {
         tabPorts = tabPorts.filter { nativeKeys.contains($0.key) }
         let shown = nativeKeys.compactMap { entries[$0]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) }
         forwarder.retain(ports: Set(shown).union(tabPorts.values.joined()))
+    }
+
+    /// Reclaims persisted localhost listeners before a restored tab's lazy web view is made.
+    /// This keeps a second Mac from winning the port during the relaunch gap.
+    private func restoreLoopbackPorts() {
+        guard let forwarder else { return }
+        for key in nativeKeys {
+            guard let port = entries[key]?.url.flatMap(URL.init(string)).flatMap(PhoneReach.port),
+                  macForwardsLocalhost(Self.macID(ofKey: key)) == true else { continue }
+            let macID = Self.macID(ofKey: key)
+            Task { @MainActor [weak self, weak forwarder] in
+                guard let self, let forwarder else { return }
+                do {
+                    try await forwarder.forward(port: port, macID: macID)
+                    guard self.nativeKeys.contains(key) else { return }
+                    self.tabPorts[key, default: []].insert(port)
+                } catch {
+                    // A live owner or a local app may already own it. The tab's model will
+                    // show the regular refusal card when it is first displayed.
+                }
+            }
+        }
     }
 
     public func isNative(tab: String, macID: String?) -> Bool {

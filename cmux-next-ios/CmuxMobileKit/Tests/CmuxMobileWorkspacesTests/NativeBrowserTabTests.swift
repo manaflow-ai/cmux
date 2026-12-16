@@ -342,6 +342,9 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         let relaunched = NativeBrowserTabs(disk: .database(saved, pace: nil))
         relaunched.forwarder = LocalhostForwarder { _, _ in DevServerChannel(page: "x") }
         relaunched.macForwardsLocalhost = { _ in true }
+        for _ in 0..<200 where relaunched.forwarder?.ports.contains(port) != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
         let other = relaunched.open(tab: "s2", macID: "mac-b", at: address)
 
         guard case .macOnly(let detail) = other.loopbackPolicy?(address) else {
