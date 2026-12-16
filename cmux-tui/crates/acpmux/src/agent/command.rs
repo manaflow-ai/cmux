@@ -12,6 +12,12 @@ mod command_helpers;
 mod grok_key;
 #[path = "local_sandbox_command.rs"]
 mod local_sandbox_command;
+mod host_env;
+
+use host_env::apply_remote_base;
+#[cfg(test)]
+use host_env::host_env_allowed;
+pub(crate) use host_env::host_environment;
 
 /// A spawn-only profile marker: remote-origin harnesses start from the
 /// explicit base below, never the daemon's ambient environment. Removed
@@ -755,6 +761,13 @@ fn build_harness_command(
             cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
         }
     }
+    crate::unattended_credentials::apply_headless_browser_guard(
+        &mut cmd,
+        profile.kind,
+        &family_name,
+        &crate::config::base_agent(name, profile),
+        session.is_none(),
+    );
     // Claude Code's question previews in the format the hub labels them with
     // (`preview_format`, which the hub records at this launch): set last, so a
     // login or daemon value can never make the agent write HTML the hub would
@@ -972,61 +985,6 @@ pub(super) fn command_env_with(cmd: &Command, inherit_ambient: bool) -> Vec<(Str
         }
     }
     env.into_iter().collect()
-}
-
-/// Start a remote-origin harness with operating-system identity and locale,
-/// then layer the common login allowlist and its explicit profile/session
-/// values. Unrelated tokens, SSH_AUTH_SOCK, and ambient CMUX_* never enter.
-fn apply_remote_base(cmd: &mut Command) {
-    cmd.env_clear().envs(host_environment());
-}
-
-/// Fixed non-secret process base for a remote harness and for the durable
-/// host that contains it. The host receives no profile/session authority;
-/// the harness gets those values separately through `SpawnSpec`.
-pub(crate) fn host_environment() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    std::env::vars_os().filter(|(key, _)| host_env_allowed(&key.to_string_lossy())).collect()
-}
-
-/// [`host_environment`]'s names.
-fn host_env_allowed(key: &str) -> bool {
-    {
-        [
-            "HOME",
-            "USER",
-            "LOGNAME",
-            "SHELL",
-            "TMPDIR",
-            "LANG",
-            "LANGUAGE",
-            "LC_ALL",
-            "LC_COLLATE",
-            "LC_CTYPE",
-            "LC_MESSAGES",
-            "LC_MONETARY",
-            "LC_NUMERIC",
-            "LC_TIME",
-            "TERM",
-            "COLORTERM",
-            "TZ",
-            // The QoS opt-out (`qos.rs`), so a daemon started with it starts
-            // its hosts unclamped too.
-            "ACPMUX_QOS",
-            // This daemon's cloud build space (cmux-build-space): the `cmux` a harness runs
-            // calls cmux Cloud in this build's space, never nightly's. A build tag, no secret.
-            "CMUX_BUILD_SPACE",
-            // Windows process startup and temporary-directory basics.
-            "SYSTEMROOT",
-            "WINDIR",
-            "COMSPEC",
-            "PATHEXT",
-            "TEMP",
-            "TMP",
-            "USERPROFILE",
-        ]
-        .iter()
-        .any(|allowed| key.eq_ignore_ascii_case(allowed))
-    }
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
