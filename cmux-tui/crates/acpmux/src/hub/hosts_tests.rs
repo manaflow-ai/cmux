@@ -1650,3 +1650,28 @@ async fn adoption_keeps_the_prompt_of_a_heard_turn_that_retried_and_ran_subagent
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The log of the first false failure (a heard turn that retried a 409 and launched a background
+/// subagent, then a host adoption), as the daemon wrote it, its long strings cut short.
+#[tokio::test]
+async fn adoption_of_the_real_heard_turn_log_keeps_its_prompt() {
+    let mut log = Log { records: Vec::new(), host_seq: 0 };
+    log.push(
+        "mux",
+        "host_started",
+        json!({"incarnation": "a55c5b7560db45ed9eaa7406a1dfe044"}),
+        false,
+    );
+    for line in include_str!("hosts_tests_fixtures/heard_turn_log.jsonl").lines() {
+        let r: Value = serde_json::from_str(line).unwrap();
+        let dir = r["dir"].as_str().unwrap().to_owned();
+        log.push(&dir, r["kind"].as_str().unwrap(), r["msg"].clone(), dir != "mux");
+    }
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let work = hub.recovery_work(&session, "a55c5b7560db45ed9eaa7406a1dfe044", 0);
+    assert!(work.turn.is_some(), "the open turn");
+    assert_eq!(work.prompt_request, Some(json!(782)), "the heard turn's prompt went out");
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
