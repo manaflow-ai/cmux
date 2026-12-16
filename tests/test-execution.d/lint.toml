@@ -2,6 +2,10 @@
 # scripts/ci/test_execution_registry.py says how the registry is split and read.
 
 [[test]]
+path = "tests/test_lint_base_cancel.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_lint_connection_lifetimes.py"
 lane = "linux-guard"
 
@@ -19,6 +23,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_lint_ios_conventions_scope.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_lint_no_select_select.py"
 lane = "linux-guard"
 
 [[test]]

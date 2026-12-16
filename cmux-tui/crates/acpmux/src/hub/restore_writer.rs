@@ -23,7 +23,7 @@
 //! until it is stored (`stored_only`, an agent host's entry) is not kept: it comes again. Every
 //! other one
 //! is kept; when the store refuses it at the restore's end, it and every later record of the
-//! chat wait, in order, and go in first at the next append ([`Hub::behind_unparked`]).
+//! chat wait, in order, and go in first at the next append ([`Hub::hold_restore_write`]).
 //!
 //! What is kept is durable before its caller hears of it (review of #37284 at b7496c3f, F1:
 //! b7496c3f kept it in memory only, so a crash during the hold lost an answered queue edit, and
@@ -524,12 +524,12 @@ impl Hub {
         }
     }
 
-    /// Holds back a record `append_record_locked` was given while records a restore's end could
-    /// not store wait ([`Session::unparked`]): they go first; when one still does not, this one
-    /// waits behind them (or, `stored_only`, goes back to its caller), not stored. None when
-    /// nothing waits: it is written now. The caller holds `append_lock`.
+    /// Holds a write while a restore owns the chat or earlier kept records still cannot be
+    /// stored. A record's caller retries it when required; otherwise keep it in order, durably.
+    /// Returns the untouched message and its stored form when the write can proceed.
+    /// The caller holds `append_lock`.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn behind_unparked(
+    pub(super) fn hold_restore_write(
         &self,
         session: &Session,
         dir: &str,
@@ -541,71 +541,27 @@ impl Hub {
         kept: log_deferral::Kept,
         notify: bool,
     ) -> Result<(EventRecord, bool), (Value, log_deferral::Kept)> {
-        let waits = !session.unparked.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
-        if !waits {
-            // Stored, their flush failed: the next append flushes again, and once it succeeds
-            // the copy on disk lets them go.
-            if !session.unflushed.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        let parked = session.parked.lock().unwrap_or_else(|e| e.into_inner());
+        let restore_holds = parked.is_some() && !holds_token(session);
+        let mut parked = if restore_holds {
+            Some(parked)
+        } else {
+            drop(parked);
+            let waits = !session.unparked.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+            if !waits {
+                // Stored, their flush failed: the next append tries to flush them again.
+                if !session.unflushed.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+                    self.keep_durably_after_drain(session);
+                }
+                return Err((msg, kept));
+            }
+            if self.store_unparked(session) {
                 self.keep_durably_after_drain(session);
+                return Err((msg, kept));
             }
-            return Err((msg, kept));
-        }
-        if self.store_unparked(session) {
-            // None is kept now: neither is it on disk.
-            self.keep_durably_after_drain(session);
-            return Err((msg, kept));
-        }
-        let at = at.unwrap_or_else(now_ms);
-        let record = EventRecord {
-            seq: 0,
-            at,
-            dir: dir.into(),
-            kind: kind.into(),
-            msg: msg.clone(),
-            host_seq,
+            None
         };
-        if !again_unstored(stored_only, host_seq) {
-            let after = session.seq.load(Ordering::SeqCst);
-            session.unparked.lock().unwrap_or_else(|e| e.into_inner()).push(Parked {
-                dir: dir.into(),
-                kind: kind.into(),
-                msg,
-                host_seq,
-                at,
-                stored_only,
-                kept,
-                notify,
-                after,
-            });
-            if !self.keep_durably(session) && answered(kind) {
-                // Not kept: its caller undoes its change and answers so.
-                session.unparked.lock().unwrap_or_else(|e| e.into_inner()).pop();
-                UNKEPT.with(|u| u.set(true));
-            }
-        }
-        Ok((record, false))
-    }
 
-    /// Parks a record `append_record_locked` was given while a restore owns `session` and this
-    /// thread holds no token of it; None when it writes now. Not stored yet: its caller hears so
-    /// (c4a6f4e7 said stored). The caller holds `append_lock`.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn parked_write(
-        &self,
-        session: &Session,
-        dir: &str,
-        kind: &str,
-        msg: Value,
-        host_seq: Option<u64>,
-        at: Option<u64>,
-        stored_only: bool,
-        kept: log_deferral::Kept,
-        notify: bool,
-    ) -> Result<(EventRecord, bool), (Value, log_deferral::Kept)> {
-        let mut guard = session.parked.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(parked) = guard.as_mut().filter(|_| !holds_token(session)) else {
-            return Err((msg, kept));
-        };
         let at = at.unwrap_or_else(now_ms);
         let record = EventRecord {
             seq: 0,
@@ -615,12 +571,12 @@ impl Hub {
             msg: msg.clone(),
             host_seq,
         };
-        let old = self.at_c4a6();
-        // One its source sends again until it is stored goes back to it.
+        let old = restore_holds && self.at_c4a6();
+        // A sender that repeats its record until stored keeps its own copy.
         if again_unstored(stored_only, host_seq) && !old {
             return Ok((record, false));
         }
-        parked.push(Parked {
+        let next = Parked {
             dir: dir.into(),
             kind: kind.into(),
             msg,
@@ -630,14 +586,22 @@ impl Hub {
             kept,
             notify,
             after: session.seq.load(Ordering::SeqCst),
-        });
-        drop(guard);
-        // On disk before its caller hears of it (review of #37284 at b7496c3f, F1).
+        };
+        if let Some(queue) = parked.as_deref_mut().and_then(Option::as_mut) {
+            queue.push(next);
+        } else {
+            session.unparked.lock().unwrap_or_else(|e| e.into_inner()).push(next);
+        }
+        drop(parked);
         if !self.keep_durably(session) && answered(kind) {
-            // Not kept: its caller undoes its change and answers so.
-            let mut parked = session.parked.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(parked) = parked.as_mut() {
-                parked.pop();
+            // Not kept: the caller undoes its change and answers so.
+            if restore_holds {
+                let mut parked = session.parked.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(queue) = parked.as_mut() {
+                    queue.pop();
+                }
+            } else {
+                session.unparked.lock().unwrap_or_else(|e| e.into_inner()).pop();
             }
             UNKEPT.with(|u| u.set(true));
         }

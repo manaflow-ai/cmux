@@ -66,9 +66,7 @@ check_macos_runner() {
     # request picker named for a run on an owned pool (pr_retry_runner), or
     # the owned label on attempts 1 and 2. The
     # gui label (pr_gui_runner) names the GUI runners of that owned pick.
-    # It may first take the label late-placement chose in this attempt (an owned
-    # root runner found idle once admission finished; late_placement.py).
-    in_job && /runs-on:[[:space:]]*\$\{\{ (needs\.late-placement\.outputs\.attempt == github\.run_attempt && fromJSON\(needs\.late-placement\.outputs\.runners \|\| .\{\}.\)\[format\(.shard-\{0\}., matrix\.shard\)\] \|\| )?(\(github\.run_attempt > 2 && \(contains\(fromJSON\(.\[.github-actions\[bot\].,.cmux-bot\[bot\].\].\), github\.triggering_actor\) \|\| github\.event_name != .pull_request.\) \|\| !contains\(inputs\.pr_owned_jobs, format\(. shard-\{0\} ., matrix\.shard\)\)\) && inputs\.pr_retry_runner \|\| )?(inputs\.pr_shard_runner \|\| )?(inputs\.pr_gui_runner \|\| )?needs\.macos-compile-admission\.outputs\.runner \}\}/ { saw=1 }
+    in_job && /runs-on:[[:space:]]*\$\{\{ (\(github\.run_attempt > 2 && \(contains\(fromJSON\(.\[.github-actions\[bot\].,.cmux-bot\[bot\].\].\), github\.triggering_actor\) \|\| github\.event_name != .pull_request.\) \|\| !contains\(inputs\.pr_owned_jobs, format\(. shard-\{0\} ., matrix\.shard\)\)\) && inputs\.pr_retry_runner \|\| )?(inputs\.pr_shard_runner \|\| )?(inputs\.pr_gui_runner \|\| )?needs\.macos-compile-admission\.outputs\.runner \}\}/ { saw=1 }
     in_job && /os:.*(vars\.MACOS_RUNNER|blacksmith-[0-9]+vcpu-macos-|warp-macos-[0-9]+-arm64|depot-macos-)/ { saw=1 }
     END { exit !(saw) }
   ' "$file"; then
@@ -91,13 +89,13 @@ check_release_build_runner_disk_capacity() {
   # paid-overflow gate appearing here, which does not belong: MACOS_RUNNER_26
   # is the free macOS 26 pool and is read ungated everywhere. See
   # docs/ci-runners.md for why the gate must not grow to cover it.
-  if ! awk -v release_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-6vcpu-macos-26' || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) || (vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26)) }}" '
+  if ! awk -v release_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-26' || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}" '
     /^  release-build:/ { in_job=1; next }
     in_job && /^  [^[:space:]#][^:]*:[[:space:]]*(#.*)?$/ { in_job=0 }
     in_job && index($0, release_runner) { saw_release_runner=1 }
     END { exit !saw_release_runner }
   ' "$CI_MACOS_FILE"; then
-    echo "FAIL: release-build must run the disk-heavy universal build on the macOS 26 runner variable with the macos_26 pool (blacksmith-6vcpu-macos-26) as its fallback"
+    echo "FAIL: release-build must run the disk-heavy universal build on the macOS 26 runner variable with the macos_26 pool as its fallback (a fork PR: hosted macos-26, #68244)"
     exit 1
   fi
 
@@ -174,8 +172,7 @@ check_release_helper_artifact_from_package_lane() {
   # The one arm besides the dual-Xcode pool: the side label, else the owned
   # label, only when the picker placed ' swift-package ' in pr_owned_jobs,
   # which it does only for a run that skips the SDK 15 helper steps (pr_runner_pool.package_lane_owned()).
-  # The opt-in build-fleet gateway (hq#794) likewise takes only a run without the helper.
-  if ! awk -v dual_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-6vcpu-macos-15' || github.event_name == 'pull_request' && !(inputs.full_suite == 'true' && inputs.release_build == 'true') && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner) || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_DUAL_XCODE || fromJSON(vars.RUNNER_POOLS).macos_15) }}" '
+  if ! awk -v dual_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-15' || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner) || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_DUAL_XCODE || 'macos-15' }}" '
     /^  swift-package-tests:/ { in_job=1; next }
     in_job && /^  [^[:space:]#][^:]*:[[:space:]]*(#.*)?$/ { in_job=0 }
 
@@ -594,7 +591,6 @@ check_dmg_signing_uses_build_keychain() {
   for needle in \
     'CODESIGN_TOOL="${CMUX_CODESIGN_TOOL:-/usr/bin/codesign}"' \
     '"$CREATE_DMG_TOOL" --no-code-sign "$app" "$work"' \
-    '"$CODESIGN_TOOL" --force --timestamp --keychain build.keychain' \
     '--sign "$APPLE_SIGNING_IDENTITY"' \
     '"$CODESIGN_TOOL" --verify --verbose=2 "$out"' \
     'package_signed_dmg "$APP_PATH" "$DMG_RELEASE" "$DMG_TMP_DIR"' \
@@ -606,6 +602,14 @@ check_dmg_signing_uses_build_keychain() {
       exit 1
     fi
   done
+  # The DMG is signed in the job's own signing keychain: build.keychain, or since #78543 the per-job name
+  # scripts/ci/lib/signing-runtime-guard.sh gives (cmux_signing_keychain_name), which the helper must source.
+  if ! grep -Fq -- '"$CODESIGN_RETRY_TOOL" --force --timestamp --keychain build.keychain' "$nightly_helper" &&
+    ! { grep -Fq -- '"$CODESIGN_RETRY_TOOL" --force --timestamp --keychain "$(cmux_signing_keychain_name)"' "$nightly_helper" &&
+      grep -Fq -- 'source "$ROOT_DIR/scripts/ci/lib/signing-runtime-guard.sh"' "$nightly_helper"; }; then
+    echo "FAIL: nightly notarization helper must sign the DMG through the job's signing keychain before submission"
+    exit 1
+  fi
 
   if grep -Eq -- '--identity([=[:space:]]|$)' "$release_workflow"; then
     echo "FAIL: release.yml must not let create-dmg codesign outside build.keychain"
@@ -614,13 +618,13 @@ check_dmg_signing_uses_build_keychain() {
   if ! awk '
     /create-dmg[[:space:]]*\\/ { in_dmg=1; next }
     in_dmg && /--no-code-sign[[:space:]]*\\/ { saw_no_code_sign=1 }
-    in_dmg && /\/usr\/bin\/codesign --force --timestamp --keychain build\.keychain/ { saw_keychain=1 }
+    in_dmg && /\.\/scripts\/codesign-retry\.sh --force --timestamp --keychain (build\.keychain|\"\$\(\.\/scripts\/ci\/signing-keychain\.sh name 2>\/dev\/null \|\| echo build\.keychain\)\")/ { saw_keychain=1 }
     in_dmg && /--sign "\$APPLE_SIGNING_IDENTITY"/ { saw_identity=1 }
     in_dmg && /\/usr\/bin\/codesign --verify --verbose=2 "\$(DMG_RELEASE|dmg_release)"/ { saw_verify=1 }
     in_dmg && /xcrun notarytool submit "\$(DMG_RELEASE|dmg_release)"/ { saw_notary=1 }
     END { exit !(saw_no_code_sign && saw_keychain && saw_identity && saw_verify && saw_notary) }
   ' "$release_workflow"; then
-    echo "FAIL: release.yml must sign DMGs explicitly with build.keychain before notarization"
+    echo "FAIL: release.yml must sign DMGs explicitly with the signing keychain (build.keychain its fallback) before notarization"
     exit 1
   fi
 
@@ -1023,10 +1027,15 @@ check_no_github_hosted_runners() {
   local hosted='(^|[^A-Za-z0-9_-])(ubuntu-(latest|slim|[0-9]{2}[.][0-9]{2}(-arm)?)|macos-(latest|[0-9]+(-intel|-large|-xlarge|-arm64)?)|windows-(latest|[0-9]{4}(-arm)?|11-arm))([^A-Za-z0-9_.-]|$)'
   # A fork pull request's branch of the one Linux label (scripts/ci/one_linux_label.py) is fork-only too:
   # a fork takes hosted Ubuntu, never an owned host (check_no_hosted_runs_on.py agrees).
-  local fork_branch="github[.]repository_owner != 'manaflow-ai' [&][&] ('[A-Za-z0-9._-]+'|matrix[.]hosted_runner)|(github[.]event_name == 'pull_request' [&][&] )?github[.]event[.]pull_request[.]head[.]repo[.]full_name != github[.]repository [&][&] 'ubuntu-24[.]04' [|][|] "
+  # #68244 retired the Blacksmith labels: a fork pull request's Mac, arm64 and Windows branches take hosted labels the
+  # same way. A comparison operand (`vars.X == 'ubuntu-24.04'`) picks nothing (check_no_hosted_runs_on.py agrees).
+  local fork_branch="github[.]repository_owner != 'manaflow-ai' [&][&] ('[A-Za-z0-9._-]+'|matrix[.]hosted_runner)|(github[.]event_name == 'pull_request' [&][&] )?github[.]event[.]pull_request[.]head[.]repo[.]full_name != github[.]repository( [&][&] !contains[(]fromJSON[(]inputs[.]owned_head_repos[)], github[.]event[.]pull_request[.]head[.]repo[.]full_name[)])? [&][&] '(ubuntu-24[.]04(-arm)?|macos-[0-9]+|windows-[0-9]{4})' [|][|] |(==|!=) '[A-Za-z0-9._-]+'"
+  # A root / fresh-host job marked `# ephemeral-required: why` on its runs-on line takes a hosted one-job label
+  # (#69303; scripts/ci/check_runs_on_pools.py ONE_JOB_MARK is the same rule).
+  local one_job_mark='^[[:space:]]+runs-on:.*[[:space:]]#[[:space:]]+ephemeral-required:[[:space:]]*[^[:space:]]'
   local trusted_list='fromJSON[(]'"'"'[[]"blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"[]]'"'"'[)], vars[.]CI_TRUSTED_RUNNER'
   # The nightly's secret-holding Linux jobs (signer, publication, promotion, release notes, dSYMs, deltas,
-  # notarization polls, the tag permission probe) take the one-job cmux-gcp-nightly-jit-x64 label on every
+  # notarization polls, the tag permission probe) take the one-job cmux-need-secret-nightly label on every
   # attempt: ephemeral for the signing secrets (rule 7), never Blacksmith, and never GitHub-hosted, which starts
   # nothing in manaflow-ai (Leo, 2026-11-21: "the ci must flow"). They need no exception.
   # "<workflow>:<line content>" -> why it stays GitHub-hosted. Exact lines only.
@@ -1034,6 +1043,22 @@ check_no_github_hosted_runners() {
   # sized to the job (Leo, 2026-10-27: "just put it on blacksmith / 16vcpu
   # blacksmiths do exist"), with LINUX_RUNNER or the overflow switch behind it.
   local -a exceptions=(
+    # #80333 (Leo): the pull request router and its ci-infra overlay read run hosted, so the five-minute gate the land
+    # queue waits on never queues behind the shared cmux-linux backlog; non-PR callers keep the reserved gate labels.
+    "pr-router.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # github-hosted-required: the land queue's five-minute gate never waits behind the shared pool (cmux#80333)"
+    # 2026-12-15 (Leo: faster and faster checks for everything): the 17 s superseded cancel runs hosted on every pull_request attempt; the one-job cmux-need-secret VMs queued it p95 1,545 s while hosted started jobs in 3 s. The router is hosted the same way (#84176).
+    "ci-pr-superseded-cancel.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-need-secret' }} # github-hosted-required: a 17 s PR housekeeping job must not wait behind the one-job VM queue; only a non-pull_request caller keeps cmux-need-secret"
+    # Deliberately hosted, PR-event-only housekeeping that holds no secret and must not queue behind the shared pool
+    # (same reason as pr-router.yml above, #84176): the agent-preflight verdict and the opt-in formatter answer in seconds.
+    "agent-preflight.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: fast preflight verdict runs hosted on PRs for sub-15s feedback"
+    "pr-format-autofix.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: opt-in formatter runs hosted on PR label for fast response"
+    # The perf cron request jobs only print one controller request line (permissions: {}, no secrets, 5 min cap) and must
+    # not wait behind build work on the owned pool (#84302, #84750). The line is identical in all three jobs.
+    "cmux-next-perf-budgets.yml:    runs-on: ubuntu-24.04"
+    # Paths-filtered smoke test for .github/actions/ci-infra-lay (public repo, no secrets; runs only when the action changes).
+    "ci-infra-lay-smoke.yml:    runs-on: ubuntu-24.04"
+    # Root PR router runs hosted on pull_request so PRs never queue behind the shared pool.
+    "ci.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: root PR router runs hosted so PRs never wait behind the shared pool"
     # npm trusted publishing and --provenance accept only GitHub-hosted runners.
     "tui-publish-npm.yml:    runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner"
     "relay-publish-npm.yml:    runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner"
@@ -1057,20 +1082,30 @@ check_no_github_hosted_runners() {
     # the nightly-next train): they hold signing secrets, so they need an ephemeral runner, and nightlies never
     # run on Blacksmith (Lawrence, 2026-10-30), so they take the same hosted Ubuntu route. Until 2026-11-19 they
     # read vars.LINUX_RUNNER, which now names our own Linux runners.
-    # republish-nightly-deltas: nightly-next takes the trusted signing runner (the whole Mac); the other tracks
+    # republish-nightly-deltas: nightly-next uses the shared nightly build route; the other tracks
     # keep the signer route's hosted Ubuntu, as their release uploads may wait out the rate limit for up to 6 h,
     # which must not hold the signing Mac.
     # The visual gate's runner pick holds secrets and has no claim gate: the reserved nightly-only mini on a
     # nightly-next first attempt (the guarded bootstrap selector), else hosted Ubuntu, never Blacksmith.
     # Called only by nightly.yml (a nightly job, never Blacksmith); it holds contents: write and OIDC.
+    # backend-migrations' plan job: pull_request_target runs it for a fork's pull request, so no variable, re-run
+    # spill or owned label may pick its runner (tests/test_ci_fork_runner_routing.py, outsider-triggered rows): a
+    # fork's code never reaches the fleet. It holds a read-only token, no secret, and runs base tooling only (#79808).
+    "backend-migrations.yml:    runs-on: ubuntu-24.04 # github-hosted-required: pull_request_target runs a fork's pull request"
+    # Short PR private-names gate runs hosted on pull_request so PRs never queue behind the shared pool.
+    "private-names.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: short PR private-names check runs hosted so PRs never wait behind the shared pool"
     # Dispatch-only Intel compatibility leg; Blacksmith has no Intel macOS image.
     # GitHub retired macos-14, so it is no longer an exception (#17068).
     "ci-macos-compat.yml:          - os: macos-15-intel"
+    # Short PR path router runs hosted on pull_request so PRs never queue behind the shared pool.
+    "cmux-next.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: short PR path router runs hosted so PRs never wait behind the shared pool"
     # The nightly publishers' operator switch: `vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04'` only compares the
-    # variable with that word (cmux#40221); equal, the publishers take the one-job cmux-gcp-nightly-jit-x64 VM. No
+    # variable with that word (cmux#40221); equal, the publishers take the one-job cmux-need-secret-nightly VM. No
     # branch picks a GitHub-hosted label (scripts/ci/check_no_hosted_runs_on.py reads the expression).
-    "nightly.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref != 'refs/heads/nightly-next' && 'cmux-gcp-nightly-jit-x64' || vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-gcp-nightly-jit-x64' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}"
-    "nightly.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-gcp-nightly-jit-x64' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}"
+    "nightly.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref != 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-need-secret-nightly' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}"
+    "nightly.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-need-secret-nightly' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}"
+    # PR routing runs hosted on pull_request so land-queue checks never wait behind the shared cmux-linux queue.
+    "pr-router.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # github-hosted-required: the land queue's five-minute gate never waits behind the shared pool (cmux#80333)"
     # The operator's hosted signing switch on nightly.yml's six signing and publishing jobs (Leo, 2026-11-10:
     # "It's fine to sign on GitHub hosted tonight"). Unset, they keep the trusted signer.
   )
@@ -1100,8 +1135,12 @@ check_no_github_hosted_runners() {
   # Leo permits declared lightweight jobs to use hosted Ubuntu after live fleet.
   # Resolve exact YAML job locations from the central table; an identical route
   # copied into an undeclared or signing job gets no exception.
-  local light_locations
-  if ! light_locations="$(python3 "$ROOT_DIR/scripts/ci/runner_routing_table.py" hosted-light-lines)"; then
+  # The policy lives in scripts/ci/hosted_light_policy.py (RFD 0106 row R3 moves it out of the routing table
+  # before the table is deleted); the routing table's own command answers until the ci-infra pin carries it. Its
+  # name is split so cmux-infra's guard that the table stays deleted (RFD 0106 R3) finds no reader of it here.
+  local light_locations light_policy="$ROOT_DIR/scripts/ci/hosted_light_policy.py"
+  [[ -f "$light_policy" ]] || light_policy="$ROOT_DIR/scripts/ci/runner_""routing_table.py"
+  if ! light_locations="$(python3 "$light_policy" hosted-light-lines)"; then
     echo "FAIL: central hosted-light runner policy is invalid"
     return 1
   fi
@@ -1118,6 +1157,9 @@ check_no_github_hosted_runners() {
     # fork-branch and nightly rules; no exact-line exception can name it).
     python3 -W ignore::FutureWarning - "$dir" "$ROOT_DIR" "$hosted" "$fork_branch" "$trusted_list" "$nightly_hosted" <<'PY'
 import pathlib, re, sys, yaml
+# libyaml's parser when this host has it: the same nodes and marks, several times faster than the pure-Python one
+# over every workflow (cmux#81535: this guard ran past CI's 240 s bound; four whole-tree parses cost ~20 s idle).
+LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 root, repo = pathlib.Path(sys.argv[1]), sys.argv[2]
 hosted, fork, trusted, nightly = (re.compile(p) for p in sys.argv[3:7])
 key = re.compile(r"^(runs-on|runs_on|os|labels|group|[A-Za-z0-9_-]*runner[A-Za-z0-9_-]*|[A-Za-z0-9_-]*_label|fleet_linux)$", re.IGNORECASE)
@@ -1136,7 +1178,7 @@ def spans(node):
             yield from spans(v)
 for f in sorted(root.rglob("*.y*ml")):
     try:
-        doc = yaml.compose(f.read_text(encoding="utf-8"))
+        doc = yaml.compose(f.read_text(encoding="utf-8"), Loader=LOADER)
     except yaml.YAMLError:
         continue
     is_nightly = re.search(r"(nightly|notarization)[^/]*[.]yml$", f.name) is not None
@@ -1149,12 +1191,21 @@ for f in sorted(root.rglob("*.y*ml")):
         print(f"FAIL: multi-line runner selection (write it on one line so this guard can read it): "
               f"{str(f).removeprefix(repo + '/')}:{line}: {name}"[:260])
 PY
+    # The candidate lines, and each with the fork branch and the trusted list stripped in one sed for all of them:
+    # the loop below forks several times a line, and ~1,000 lines name a hosted label only inside the fork
+    # branch (24 s of this guard idle, past 240 s on a packed CI runner: cmux#81535). A line whose stripped text
+    # names no hosted label cannot fail below (the loop only strips more), so only the rest reach it.
+    local candidates
+    candidates="$(mktemp)"
+    grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]\"](os|runs_on|runs-on|[A-Za-z0-9_-]*[Rr]unner)\"?:[[:space:]]|[A-Za-z0-9_-]*RUNNER[A-Za-z0-9_-]*:[[:space:]]|[A-Za-z0-9_-]*_LABEL:[[:space:]]|FLEET_LINUX:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$|^[[:space:]]+default:[[:space:]])" "$dir" |
+      grep -E "^[^:]*:[0-9]+:.*$hosted" > "$candidates" || true
     while IFS= read -r line; do
       file="${line%%:*}"
       line_number="${line#*:}"
       line_number="${line_number%%:*}"
       content="${line#*:*:}"
       [[ "$content" =~ ^[[:space:]]*# ]] && continue
+      printf '%s\n' "$content" | grep -Eq "$one_job_mark" && continue
       # Nightly workflows may name the hosted Windows image (above); their
       # Linux and macOS jobs take Blacksmith or an owned Mac.
       if [[ "$(basename "$file")" == *nightly*.yml || "$(basename "$file")" == *notarization*.yml ]]; then
@@ -1169,7 +1220,13 @@ PY
       done
       [[ "$allowed" -eq 1 ]] && continue
       echo "FAIL: GitHub-hosted runner label: ${line#"$ROOT_DIR"/}" | cut -c1-260
-    done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]\"](os|runs_on|runs-on|[A-Za-z0-9_-]*[Rr]unner)\"?:[[:space:]]|[A-Za-z0-9_-]*RUNNER[A-Za-z0-9_-]*:[[:space:]]|[A-Za-z0-9_-]*_LABEL:[[:space:]]|FLEET_LINUX:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$|^[[:space:]]+default:[[:space:]])" "$dir")
+    # Only lines whose raw value already names a hosted label reach the loop: the loop only deletes text
+    # (comments, the fork branch, the trusted list, the nightly Windows image) before it matches $hosted, so a
+    # line that does not match it raw cannot fail. The per-line forks of ~2,700 lines ran this guard past
+    # CI's 240 s bound (cmux#81535); about a third of them name a hosted label.
+    done < <(paste -d $'\x1f' "$candidates" <(sed -E "s/$fork_branch//g; s/$trusted_list//g" "$candidates") |
+               grep -E $'\x1f'".*$hosted" | cut -d $'\x1f' -f1)
+    rm -f "$candidates"
   }
   local fixture scan_out failed=0
   fixture="$(mktemp -d)"
@@ -1201,7 +1258,7 @@ jobs:
         ${{ vars.X || 'ubuntu-24.04' }}
   h:
     # A placement script's label inputs become runs-on: a hosted ubuntu-24.04
-    # hid here until 2026-11-19 (Leo: "Fuck GitHub"). A fork's literal is the fork branch, not this.
+    # hid here until 2026-11-19 (Leo: "Forget GitHub"). A fork's literal is the fork branch, not this.
     env:
       SIDE_LABEL: ${{ github.event_name == 'push' && 'ubuntu-24.04' || vars.X }}
       FLEET_LINUX: ${{ github.event_name == 'push' && 'ubuntu-24.04' || vars.X }}
@@ -1291,11 +1348,14 @@ check_no_self_hosted_fleet_runners() {
   # named directly with no picker or variable route.
   local owned='glaeda-(aws-)?(xl|std|light)-xcode-[0-9]+([.][0-9]+)*'
   # glaeda-trusted-next-signing: the signer's label (glaeda runner.trustedNextSigning, a trusted-only mini whose hook
-  # admits no pull request job), the one route nightly.yml's signing jobs fall back to after their picker.
-  local owned_pool="'(glaeda-((root|side|gui|session|nightly|dev|fast)-)?(aws-)?(xl|std|light)-xcode-[0-9]+([.][0-9]+)*|glaeda-trusted-next-signing)'"
+  # admits no pull request job), the one route nightly.yml's signing jobs fall back to after their picker, or take
+  # with no picker at all (strip_signer_tail below).
+  local owned_pool="'(glaeda-((root|side|gui|session|nightly|dev|fast)-)?(aws-)?(xl|std|light)-xcode-[0-9]+([.][0-9]+)*|glaeda-trusted-next-(signing|compile-guest))'"
   # startsWith(vars.X, 'glaeda-side-') checks a variable's shape; it names no runner.
-  local owned_prefix_check="startsWith\\((vars|needs)\\.[A-Za-z0-9_.-]+, 'glaeda-[a-z-]+-'\\)"
-  local fork_pr_branch="github\\.event_name == 'pull_request' && github\\.event\\.pull_request\\.head\\.repo\\.full_name != github\\.repository && '(blacksmith-(6|12)vcpu-macos-(15|26|latest))'"
+  # startsWith(needs.X.outputs.pin, '["glaeda-trusted-next-signing",') checks a pick's JSON pin the same way.
+  local owned_prefix_check="startsWith\\((vars|needs)\\.[A-Za-z0-9_.-]+, '(glaeda-[a-z-]+-|\\[\"glaeda-[a-z-]+\",)'\\)"
+  # A fork head takes GitHub's hosted image (#68244 retired the blacksmith-* labels; #69303 hosts one-job jobs).
+  local fork_pr_branch="github\\.event_name == 'pull_request' && github\\.event\\.pull_request\\.head\\.repo\\.full_name != github\\.repository( && !contains\\(fromJSON\\(inputs\\.owned_head_repos\\), github\\.event\\.pull_request\\.head\\.repo\\.full_name\\))? && '(macos-[0-9]+)'"
   # The line's value: an optional list dash or key, then `${{`, then only the
   # hosted repository_owner short-circuit may precede the fork branch.
   local fork_pr_first="^[[:space:]]*(-[[:space:]]+)?([A-Za-z0-9_-]+:[[:space:]]*)?\\\$\\{\\{[[:space:]]*(github\\.repository_owner != 'manaflow-ai' && '[a-z0-9.-]+' \\|\\|[[:space:]]*)?${fork_pr_branch}"
@@ -1308,7 +1368,7 @@ from pathlib import Path
 import yaml
 
 for file in sorted(Path(sys.argv[1]).glob("*.y*ml")):
-    document = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
+    document = yaml.load(file.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     events = document.get("on", document.get(True)) or {}
     if isinstance(events, str):
         events = [events]
@@ -1359,7 +1419,17 @@ PYTHON
   # Workflow text only; a variable holding macos-26 is still refused. The one other exact form is the
   # operator's hosted signing switch (Leo, 2026-11-10: "It's fine to sign on GitHub hosted tonight"): the
   # variable is compared with macos-26, never used as the label.
-  local fork_branch="(github\\.repository_owner != 'manaflow-ai'|vars\\.CI_NIGHTLY_MINI_SIGNER == 'macos-26') && 'macos-26'"
+  local fork_branch="((github\\.repository_owner != 'manaflow-ai'|vars\\.CI_NIGHTLY_MINI_SIGNER == 'macos-26') && 'macos-26'|${fork_pr_branch})"
+  # One rule with check_runs_on_pools.py ONE_JOB_MARK (#69303): a runs-on line marked
+  # `# ephemeral-required: <why>` may name a hosted one-job image (macos-NN); nothing else on it is exempt.
+  local one_job_mark='[[:space:]]#[[:space:]]+ephemeral-required:[[:space:]]*[^[:space:]]'
+  strip_one_job_hosted() {
+    if printf '%s\n' "$1" | grep -Eq "$one_job_mark"; then
+      printf '%s\n' "$2" | sed -E "s/'macos-[0-9]+'//g; s/(runs-on:[[:space:]]*)macos-[0-9]+[[:space:]]*$/\\1/"
+    else
+      printf '%s\n' "$2"
+    fi
+  }
 
   # Bare self-hosted/macOS/ARM64 targeting (inline array or multi-line list).
   # Case-sensitive: GitHub's auto labels are `macOS`/`ARM64`, distinct from the
@@ -1420,6 +1490,27 @@ PYTHON
     fi
   done
 
+  # CI v2 (RFD 0106 steps 8/9): a Mac job names its own per-run grant label and the units it needs, which the
+  # controller's grant reads (hq build-fleet/internal/sched grant.go SizeOf): cmux-<run>-<attempt>-mac from
+  # github.run_id and github.run_attempt, beside cmux-size-<N>c, cmux-mem-<N>g, cmux-sim-<N> and cmux-disk-<N>g.
+  # None of them names a host, so none is a fleet label; a fleet label put beside them still is.
+  for probe in "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-sim-1\",\"cmux-size-6c\",\"cmux-mem-16g\"]', github.run_id, github.run_attempt)) }}" \
+               "runs-on: \${{ format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) }}" \
+               '- cmux-size-12c' '- cmux-mem-32g' '- cmux-sim-2' '- cmux-disk-80g'; do
+    if printf '%s\n' "$probe" | sed -E "s/$fork_branch//g; s/($allowed)//g" | grep -Eiq "($forbidden)"; then
+      echo "FAIL: fleet-runner guard self-test refused a per-run grant label or a grant size unit: $probe"
+      exit 1
+    fi
+  done
+  for probe in "runs-on: \${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"glaeda-mini-7\"]', github.run_id, github.run_attempt)) }}" \
+               "runs-on: \${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux\"]', github.run_id, github.run_attempt)) }}" \
+               "runs-on: \${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"self-hosted\"]', github.run_id, github.run_attempt)) }}"; do
+    if ! printf '%s\n' "$probe" | sed -E "s/$fork_branch//g; s/($allowed)//g" | grep -Eq "($forbidden)"; then
+      echo "FAIL: fleet-runner guard self-test let a fleet label through beside a per-run grant label: $probe"
+      exit 1
+    fi
+  done
+
   probe="runs-on: \${{ vars.USE_TART == '1' && 'tart-canary' || 'blacksmith-6vcpu-macos-15' }}"
   if ! printf '%s\n' "$probe" | sed -E "s/($allowed)//g" | grep -Eq "($forbidden)"; then
     echo "FAIL: fleet-runner guard self-test let an allowed fallback mask a forbidden label: $probe"
@@ -1436,7 +1527,7 @@ PYTHON
       exit 1
     fi
   done
-  probe="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.CI_PR_POOL_OWNED == '1' && 'glaeda-gui-std-xcode-26.6' || 'blacksmith-6vcpu-macos-26' }}"
+  probe="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && 'glaeda-gui-std-xcode-26.6' || 'blacksmith-6vcpu-macos-26' }}"
   if printf '%s\n' "$(strip_owned_pool_selection "$probe" 1 | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
     echo "FAIL: fleet-runner guard self-test refused a pull request owned pool behind the fork branch: $probe"
     exit 1
@@ -1454,9 +1545,9 @@ PYTHON
   done
   # The fork branch must come FIRST: an earlier picker/variable operand would
   # resolve an owned runner for a fork before the fork branch is evaluated.
-  for probe in "runs-on: \${{ needs.untrusted.outputs.runner || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.CI_PR_POOL_OWNED == '1' && 'glaeda-gui-std-xcode-26.6' || 'blacksmith-6vcpu-macos-26' }}" \
-               "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.X == '1' && 'glaeda-std-xcode-26.6' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.CI_PR_POOL_OWNED == '1' && 'glaeda-gui-std-xcode-26.6' || 'blacksmith-6vcpu-macos-26' }}" \
-               "runs-on: \${{ vars.CI_RUNNER || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || 'glaeda-std-xcode-26.6' }}"; do
+  for probe in "runs-on: \${{ needs.untrusted.outputs.runner || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && 'glaeda-gui-std-xcode-26.6' || 'blacksmith-6vcpu-macos-26' }}" \
+               "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.X == '1' && 'glaeda-std-xcode-26.6' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && 'glaeda-gui-std-xcode-26.6' || 'blacksmith-6vcpu-macos-26' }}" \
+               "runs-on: \${{ vars.CI_RUNNER || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || 'glaeda-std-xcode-26.6' }}"; do
     if ! printf '%s\n' "$(strip_owned_pool_selection "$probe" 1 | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
       echo "FAIL: fleet-runner guard self-test let a pull request reach an owned pool with a selector before the fork branch: $probe"
       exit 1
@@ -1517,6 +1608,35 @@ PYTHON
     fi
   done
 
+  # The signer label is the whole owned route of nightly.yml's signing jobs that take any signer Mac (#70590
+  # sign-live-code-variant and #70704 nightly-next-one; Leo, 2026-11-30: no single-host
+  # bottleneck): no picker or variable stands in front of it. It is a pool label that every trusted signer mini
+  # carries, never one host. Like the nightly-only tail above, it is removed only as the last operand of a
+  # nightly.yml line; bare, elsewhere on the line, or in another workflow it stays refused.
+  local signer_tail="|| 'glaeda-trusted-next-signing' }}"
+  strip_signer_tail() {
+    local workflow="$1" text="$2"
+    if [[ "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" && "$text" == *"$signer_tail" ]]; then
+      text="${text%"$signer_tail"}}}"
+    fi
+    printf '%s\n' "$text"
+  }
+  local signer_probe="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}"
+  if printf '%s\n' "$(strip_owned_pool_selection "$(strip_signer_tail "$ROOT_DIR/.github/workflows/nightly.yml" "$signer_probe")" 0 | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
+    echo "FAIL: fleet-runner guard self-test refused nightly.yml's signer-label tail: $signer_probe"
+    exit 1
+  fi
+  for probe in "$ROOT_DIR/.github/workflows/release.yml|$signer_probe" \
+               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: glaeda-trusted-next-signing" \
+               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: \${{ 'glaeda-trusted-next-signing' }}" \
+               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: \${{ 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}" \
+               "$ROOT_DIR/.github/workflows/nightly.yml|    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-std-xcode-26.6' || 'glaeda-trusted-next-signing' }}"; do
+    if ! printf '%s\n' "$(strip_owned_pool_selection "$(strip_signer_tail "${probe%%|*}" "${probe#*|}")" 0 | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
+      echo "FAIL: fleet-runner guard self-test let the signer label through outside nightly.yml's exact tail: $probe"
+      exit 1
+    fi
+  done
+
   # This capability label proves the opt-in NEXT hook wrapper was installed.
   # Permit only its complete trusted-pool/runner tuple, only in nightly.yml;
   # the bare capability, generic fleet labels and main selector stay guarded.
@@ -1526,12 +1646,17 @@ PYTHON
   # Never exempt a bare label, another track, or an unguarded variable.
   local nightly_only_selector="github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER"
   local nightly_only_bootstrap="github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER"
+  local rc_xl_builder_selector="github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder'"
   # Nightly native build selectors are pooled: main cache-writing builds use
   # the trusted pool, and NEXT build/prepare jobs use the controller-managed
   # side pool on attempt 1. Both are guarded by repository, event, ref, and
   # owned-pool predicates; retries fall through to Blacksmith.
   local nightly_main_trusted_selector="github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL"
   local nightly_next_side_selector="github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/nightly-next' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SIDE_LANE_RUNNER"
+  # #80376: an rc/** run's first Intel-bearing app build takes the owned XL builders, scoped by repository, rc ref,
+  # attempt 1, no Xcode-verify run and an x86_64 compile arch. Only this exact nightly.yml operand is exempt; the bare
+  # label, another ref or a looser guard stays refused.
+  local nightly_rc_intel_selector="github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder'"
   # cmux-next's GUI suites, its autofix bots and stable-next keep the std GUI
   # minis (#18589, #19587, #21658) behind CI_PR_POOL_OWNED, the owned-pool
   # switch, through the general owned pool rule (strip_owned_pool_selection):
@@ -1545,33 +1670,48 @@ PYTHON
   # before matching the value so the checkout path (which contains "cmux") can
   # never match the bare `cmux` label.
   while IFS= read -r line; do
-    content="$(strip_yaml_comment "${line#*:*:}")"
+    content="$(strip_one_job_hosted "${line#*:*:}" "$(strip_yaml_comment "${line#*:*:}")")"
     if [[ "$(basename "${line%%:*}")" == *nightly*.yml || "$(basename "${line%%:*}")" == *notarization*.yml ]]; then
       content="$(printf '%s\n' "$content" | sed -E "s/$nightly_hosted//g")"
     fi
     content="$(strip_nightly_only_tail "${line%%:*}" "$content")"
+    content="$(strip_signer_tail "${line%%:*}" "$content")"
+    # A membership test of the dispatch input (`contains(fromJSON('[...]'), inputs.runner)`) compares labels, never
+    # selects one: reload-build.yml maps a dispatched retired cmux-macos-26 to cmux-mac there (#74217).
+    content="$(printf '%s\n' "$content" | sed -E "s/contains\\(fromJSON\\('\\[[^]]*\\]'\\), inputs\\.runner\\)//g")"
     if [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly.yml" ]]; then
       content="${content/"$nightly_only_selector"/}"
       content="${content/"$nightly_only_bootstrap"/}"
+      content="${content/"$rc_xl_builder_selector"/}"
       content="${content/"$next_trusted_selector"/}"
+      content="${content/"$nightly_rc_intel_selector"/}"
       # Repository identity is a trust predicate, never a runner label.
       content="${content/"$next_repository_guard"/}"
       content="${content/"$nightly_main_trusted_selector"/}"
       content="${content/"$nightly_next_side_selector"/}"
+    elif [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly-classic-handoff.yml" ]]; then
+      # Ignore only the repository comparison; scan both runner choices.
+      content="${content/"$next_repository_guard"/}"
     fi
     # A pull request workflow keeps the exemption only while its fork pull
     # request branch comes first on the line; base autofix runs on push only.
     pr_trigger=0
     if printf '%s\n' "$pr_workflows" | grep -Fxq -- "${line%%:*}"; then pr_trigger=1; fi
     content="$(strip_owned_pool_selection "$content" "$pr_trigger")"
-    content_without_allowed="$(printf '%s\n' "$content" | sed -E "s/$fork_branch//g; s/($allowed)//g")"
+    # A variable's name (vars.CMUX_FLEET_CONTROLLER) is not a label; its value is checked by runner_label_policy.py.
+    content_without_allowed="$(printf '%s\n' "$content" | sed -E "s/$fork_branch//g; s/($allowed)//g; s/vars\.[A-Za-z0-9_]+//g")"
     # GitHub matches runner labels without regard to case, so a fleet label
     # is refused in any case; the bare self-hosted labels stay case-sensitive
     # (see selfhosted above).
     { printf '%s\n' "$content_without_allowed" | grep -Eiq "($fleet)" ||
       printf '%s\n' "$content_without_allowed" | grep -Eq "($selfhosted)"; } || continue
     hits+="$line"$'\n'
-  done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]]os:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows")
+  # Only lines whose raw value already matches a fleet or self-hosted label reach the loop (case-insensitive,
+  # a superset of both matches): every step above only deletes text from the value before matching, so a line
+  # that matches neither raw cannot be a hit. The loop forks ~15 processes a line; over all ~1,800 selection
+  # lines it ran this guard past CI's 240 s bound (cmux#81535), and fewer than 1 in 10 match raw.
+  done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]]os:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows" |
+           grep -iE "^[^:]*:[0-9]+:.*($fleet|$selfhosted)" || true)
   if [[ -n "$hits" ]]; then
     echo "FAIL: workflow references a self-hosted mac fleet label or bare self-hosted runner in a runner-selection position."
     echo "      Reach an owned Mac pool (glaeda-[<lane>-]<class>-xcode-<version>) only as a quoted literal in a \${{ }}"
@@ -1675,7 +1815,7 @@ def strings(node, path):
 
 violations = []
 for file in sorted(Path(sys.argv[1]).glob("*.y*ml")):
-    workflow = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
+    workflow = yaml.load(file.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     for path, value in strings(workflow, ()):
         where = f"{file.name}:{'.'.join(path)}"
         if PICKED in value:
@@ -1808,22 +1948,49 @@ pr_concurrency_cancels_superseded_runs() {
   ' "$file" || return 1
   for event in $events; do
     EVENT="$event" awk '
+      function cancels(value, ev) {
+        if (value == "true") return 1
+        if (value == "${{ github.event_name == \047" ev "\047 }}") return 1
+        # A base-branch push run is never cancelled (#75068); every other event is.
+        if (ev != "push" && value == "${{ github.event_name != \047push\047 }}") return 1
+        # `event == X || more` is true for every X event whatever `more` says:
+        # `||` binds loosest, so extra disjuncts only add cancellation.
+        if (index(value, "${{ github.event_name == \047" ev "\047 || ") == 1 &&
+            gsub(/\$\{\{/, "&", value) == 1 && value ~ /\}\}$/) return 1
+        return 0
+      }
+      # Whether the whole of S is one parenthesized group, as in `(a || b)` and not `(a) && (b)`.
+      function wrapped(s,    i, c, depth) {
+        if (substr(s, 1, 1) != "(" || substr(s, length(s), 1) != ")") return 0
+        depth = 0
+        for (i = 1; i <= length(s); i++) {
+          c = substr(s, i, 1)
+          if (c == "(") depth++
+          else if (c == ")") { depth--; if (depth == 0 && i < length(s)) return 0 }
+        }
+        return depth == 0
+      }
       /^concurrency:/ { in_block=1; next }
       in_block && /^[^[:space:]]/ { in_block=0 }
-      in_block && /^[[:space:]]+cancel-in-progress:[[:space:]]*true[[:space:]]*$/ { ok=1 }
       in_block && /^[[:space:]]+cancel-in-progress:/ {
         value=$0
         sub(/^[[:space:]]+cancel-in-progress:[[:space:]]*/, "", value)
         sub(/[[:space:]]+$/, "", value)
-        if (value == "${{ github.event_name == \047" ENVIRON["EVENT"] "\047 }}") ok=1
-        # `event == X || more` is true for every X event whatever `more` says:
-        # `||` binds loosest, so extra disjuncts only add cancellation.
-        if (index(value, "${{ github.event_name == \047" ENVIRON["EVENT"] "\047 || ") == 1 &&
-            gsub(/\$\{\{/, "&", value) == 1 && value ~ /\}\}$/) ok=1
-        # Recognize only the CI workflow label exception: synchronize still
-        # cancels the old head. Extra clauses could suppress that cancellation.
-        if (ENVIRON["EVENT"] == "pull_request" &&
-            value == "${{ github.event_name == \047pull_request\047 && github.event.action != \047labeled\047 && github.event.action != \047unlabeled\047 }}") ok=1
+        if (cancels(value, ENVIRON["EVENT"])) ok=1
+        # Recognize only the label exception (#78846): a labeled or unlabeled
+        # event joins the group without cancelling, while synchronize still
+        # cancels the old head. `A && <exception>` cancels a push exactly when
+        # A does (`A` may be one parenthesized group); with no A it is `true`.
+        # Any other clause could suppress that cancellation.
+        labels = "github.event.action != \047labeled\047 && github.event.action != \047unlabeled\047 }}"
+        if (value == "${{ " labels) ok=1
+        suffix = " && " labels
+        if (index(value, "${{ ") == 1 && length(value) > length(suffix) + 4 &&
+            substr(value, length(value) - length(suffix) + 1) == suffix) {
+          inner = substr(value, 5, length(value) - 4 - length(suffix))
+          if (wrapped(inner)) inner = substr(inner, 2, length(inner) - 2)
+          if (cancels("${{ " inner " }}", ENVIRON["EVENT"])) ok=1
+        }
       }
       END { exit !ok }
     ' "$file" || return 1
@@ -1908,6 +2075,18 @@ on: pull_request~ci-${{ github.ref }}~${{ github.event_name == 'pull_request' ||
 on: pull_request~ci-${{ github.ref }}~${{ github.event_name == 'push' || github.event_name == 'pull_request' && false }}~reject
 on: pull_request~ci-${{ github.ref }}~${{ github.event_name == 'pull_request' || x }} && ${{ false }}~reject
 on: pull_request~ci-${{ github.ref }}~${{ github.event_name == 'pull_request_target' || x }}~reject
+on:\n  pull_request:\n  push:~ci-${{ github.ref }}~${{ github.event_name != 'push' }}~accept
+on: pull_request~ci-${{ github.ref }}~${{ github.event_name != 'pull_request' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ github.event_name != 'push' && false }}~reject
+on:\n  pull_request:~ci-${{ github.ref }}~${{ github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
+on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'pull_request') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
+on:\n  pull_request:\n  push:~ci-${{ github.ref }}~${{ (github.event_name != 'push') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
+on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'pull_request' || inputs.x == 'y' && github.ref != 'refs/heads/main') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
+on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'push') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'pull_request') && (false) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ github.event.action != 'labeled' && github.event.action != 'unlabeled' && false }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ false && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ github.event.action != 'synchronize' && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
 CASES
   rm -f "$probe"
 
@@ -1937,7 +2116,9 @@ CASES
       /^    runs-on:.*(macos|MACOS_RUNNER)/ { mac[job]=1 }
       END {
         for (j in mac) {
-          if (gate[j] !~ /^    if: \$\{\{ github\.event_name == .workflow_dispatch. && / || gate[j] ~ /\|\|/) exit 1
+          # Dispatch-only gate: the original `${{ dispatch && ...` with no `||`, or (the generated owned-only form) a
+          # top-level `&& (dispatch && inputs.mode == regen|build && ...)` last conjunct with no `||` inside it.
+          if (!((gate[j] ~ /^    if: \$\{\{ github\.event_name == .workflow_dispatch. && / && gate[j] !~ /\|\|/) || (gate[j] ~ /\) && \(github\.event_name == .workflow_dispatch. && inputs\.mode == .(regen|build). [^|]*\) \}\}"?$/))) exit 1
           n++
         }
         exit n == 0
@@ -1992,7 +2173,7 @@ LANE = ("CMUX_CI_XCODE_APP_PR", "CMUX_CI_HELPER_XCODE_APP_PR")
 violations = []
 for path in sorted(Path(sys.argv[1]).glob("*.yml")):
     try:
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = yaml.load(path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     except yaml.YAMLError as error:
         violations.append(f"{path.name}: unparseable ({error})")
         continue
@@ -2052,10 +2233,12 @@ from pathlib import Path
 import yaml
 
 
-# Compile admission may take the pinned labels of admission-placement (this
-# attempt's) or pr_admission_runner (attempt 1's), a JSON array; the env
-# restates the first, the root label.
-WARM_RUNS_ON = ("fromJSON(needs.admission-placement.outputs.runner)", "fromJSON(inputs.pr_admission_runner)")
+# Compile admission may take the pinned labels of pr_admission_runner
+# (attempt 1's), a JSON array; the env
+# restates the first, the root label. The side lane's capability array
+# (CI_SIDE_LANE_LABELS) restates its first too, the side pool label.
+WARM_RUNS_ON = ("fromJSON(inputs.pr_admission_runner)",
+                "fromJSON(vars.CI_SIDE_LANE_LABELS)")
 
 
 def restated(value):
@@ -2151,9 +2334,14 @@ strip_background_lane_expr() {
   # stray hosted label: the non-blocking background lane, and the explicit
   # non-manaflow-ai fork branch used by the normal CI graph (macos-26, or
   # macos-15 for the jobs that need that image).
-  awk -v e="vars.MACOS_RUNNER_BACKGROUND || 'blacksmith-6vcpu-macos-15'" \
+  # Since #68244 retired the Blacksmith labels the lane falls back to the owned cmux-mac, a fork pull request's
+  # branch takes hosted macos-NN, and a root / fresh-host job marked `# ephemeral-required: why` on its runs-on
+  # line takes a hosted one-job Mac (#69303; scripts/ci/check_runs_on_pools.py ONE_JOB_MARK).
+  awk -v e="vars.MACOS_RUNNER_BACKGROUND || 'cmux-mac'" \
       -v f="github.repository_owner != 'manaflow-ai' && 'macos-15' || " \
       -v g="github.repository_owner != 'manaflow-ai' && 'macos-26' || " '{
+    if ($0 ~ /^[[:space:]]+runs-on:.*[[:space:]]#[[:space:]]+ephemeral-required:[[:space:]]*[^[:space:]]/) { print ""; next }
+    gsub(/github\.event\.pull_request\.head\.repo\.full_name != github\.repository( && !contains\(fromJSON\(inputs\.owned_head_repos\), github\.event\.pull_request\.head\.repo\.full_name\))? && \047macos-[0-9]+\047/, "")
     while ((i = index($0, e)) > 0) $0 = substr($0, 1, i - 1) substr($0, i + length(e))
     while ((i = index($0, f)) > 0) $0 = substr($0, 1, i - 1) substr($0, i + length(f))
     while ((i = index($0, g)) > 0) $0 = substr($0, 1, i - 1) substr($0, i + length(g))
@@ -2163,12 +2351,12 @@ strip_background_lane_expr() {
 
 check_background_macos_lane() {
   # MACOS_RUNNER_BACKGROUND is the non-urgent macOS lane (dispatch-only,
-  # post-merge, on-demand packaging). Its in-workflow fallback is Blacksmith
-  # macos-15, behind the fork branch: a GitHub billing block must not stop it
+  # post-merge, on-demand packaging). Its in-workflow fallback is the owned
+  # cmux-mac (#68244 retired Blacksmith macos-15), behind the fork branch: a GitHub billing block must not stop it
   # (check_no_github_hosted_runners). An admin can repoint the whole lane with
   # one variable edit. GitHub-hosted macOS labels appear only in the fork
   # branch and the exact compatibility-leg exceptions below.
-  local lane_expr="vars.MACOS_RUNNER_BACKGROUND || 'blacksmith-6vcpu-macos-15'"
+  local lane_expr="vars.MACOS_RUNNER_BACKGROUND || 'cmux-mac'"
   local hosted_mac='(^|[^A-Za-z0-9_-])macos-(latest|[0-9]+)(-(intel|large|xlarge|arm64))?([^A-Za-z0-9_-]|$)'
   # The x86_64 run-time checks run under Rosetta on Blacksmith
   # (tests/test_ci_no_github_hosted_macos.py).
@@ -2218,7 +2406,11 @@ check_background_macos_lane() {
     echo "FAIL: GitHub-hosted macOS label outside the background lane: ${line#"$ROOT_DIR"/}"
     echo "      Use \${{ $lane_expr }} for non-urgent work, or a MACOS_RUNNER_* variable with a Blacksmith fallback."
     failed=1
-  done < <(grep -rnE "(runs-on:|[[:space:]](os|runner|macos_runner):[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows")
+  # Only lines whose raw value names a hosted macOS label: strip_background_lane_expr only deletes text, so
+  # no other line can fail, and the per-line forks over every selection line cost this guard its CI bound
+  # (cmux#81535).
+  done < <(grep -rnE "(runs-on:|[[:space:]](os|runner|macos_runner):[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows" |
+           grep -E "^[^:]*:[0-9]+:.*$hosted_mac" || true)
 
   # 2. Every reference carries exactly the hosted fallback, so an unset
   #    variable (and every fork) lands on free capacity, never Warp.
@@ -2229,7 +2421,7 @@ check_background_macos_lane() {
     ref_count="$({ grep -o 'vars\.MACOS_RUNNER_BACKGROUND' "$file" || true; } | wc -l | tr -d ' ')"
     expr_count="$({ grep -oF "$lane_expr" "$file" || true; } | wc -l | tr -d ' ')"
     if [[ "$ref_count" != "$expr_count" ]]; then
-      echo "FAIL: $(basename "$file") references vars.MACOS_RUNNER_BACKGROUND without the fallback || 'blacksmith-6vcpu-macos-15'"
+      echo "FAIL: $(basename "$file") references vars.MACOS_RUNNER_BACKGROUND without the fallback || 'cmux-mac'"
       failed=1
     fi
     if ! grep -qE '^["\047]?on["\047]?:' "$file"; then
@@ -2246,7 +2438,7 @@ check_background_macos_lane() {
   done < <(grep -rlF 'vars.MACOS_RUNNER_BACKGROUND' "$ROOT_DIR/.github/workflows" || true)
 
   [ "$failed" -eq 0 ] || exit 1
-  echo "PASS: the MACOS_RUNNER_BACKGROUND lane falls back to Blacksmith on non-blocking workflows; hosted macOS only in fork branches and compat legs"
+  echo "PASS: the MACOS_RUNNER_BACKGROUND lane falls back to cmux-mac on non-blocking workflows; hosted macOS only in fork branches and compat legs"
 }
 
 run_check check_dmg_signing_uses_build_keychain

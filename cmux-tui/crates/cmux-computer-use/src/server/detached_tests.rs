@@ -94,3 +94,70 @@ fn forgetting_a_session_invalidates_its_queued_expiry() {
     d.forget("cli");
     assert!(!d.take_expiry(&expired.0, expired.1));
 }
+
+#[test]
+fn an_idle_session_ends_on_the_servers_clock_with_no_call_coming() {
+    let mut d = Detached::default();
+    let t0 = Instant::now();
+    d.touch("cli", t0, never);
+    d.touch("remote:mini:a", t0 + Duration::from_secs(60), never);
+    // Not idle long enough yet: nothing ends.
+    assert!(d.expire(t0 + DETACHED_IDLE - Duration::from_secs(1), never).is_empty());
+    // Its app quit and no one calls again: the sweep still ends it, and only it.
+    let ended = d.expire(t0 + DETACHED_IDLE, never);
+    assert_eq!(ended.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(), ["cli"]);
+    assert!(!d.contains("cli"));
+    assert!(d.contains("remote:mini:a"));
+    // Its expiry is claimable once, as a call's would be.
+    assert!(d.take_expiry("cli", ended[0].1));
+    assert!(!d.take_expiry("cli", ended[0].1));
+}
+
+#[test]
+fn the_sweep_never_ends_an_attached_session() {
+    let mut d = Detached::default();
+    let t0 = Instant::now();
+    d.touch("chat", t0, never);
+    assert!(d.expire(t0 + DETACHED_IDLE * 2, |s| s == "chat").is_empty());
+    assert!(!d.contains("chat"), "an attached session is its attach's to end, not tracked here");
+}
+
+#[test]
+fn attached_only_calls_never_allocate_detached_entries() {
+    let mut d = Detached::default();
+    let now = Instant::now();
+    for count in [1usize, 2, 4, 8, 16, 32] {
+        for session in 0..count {
+            assert!(d.touch(&format!("attached-{session}"), now, |_| true).is_empty());
+        }
+        assert!(d.last.is_empty());
+        assert_eq!(
+            d.last.capacity(),
+            0,
+            "attached calls should leave the detached map unallocated"
+        );
+        assert!(d.pending.is_empty());
+    }
+}
+
+#[test]
+fn attached_calls_expire_idle_detached_sessions_and_invalidate_their_own_tickets() {
+    let mut d = Detached::default();
+    let now = Instant::now();
+    d.touch("old", now, never);
+    d.touch("attaching", now, never);
+    let first = d.expire(now + DETACHED_IDLE, never);
+    let (_, old_ticket) = first.iter().find(|(s, _)| s == "attaching").expect("expiry");
+    d.touch("fresh", now + DETACHED_IDLE, never);
+    d.touch("idle", now + DETACHED_IDLE, never);
+    let later = now + DETACHED_IDLE * 2;
+    d.touch("fresh", later - Duration::from_secs(1), never);
+    // A newly attached caller cancels its old expiry even while another
+    // detached session needs cleanup.
+    let ended = d.touch("attaching", later, |s| s == "attaching");
+    assert!(!d.take_expiry("attaching", *old_ticket));
+    assert!(!d.contains("attaching"));
+    assert!(d.contains("fresh"));
+    assert!(!d.contains("idle"));
+    assert_eq!(ended.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(), ["idle"]);
+}

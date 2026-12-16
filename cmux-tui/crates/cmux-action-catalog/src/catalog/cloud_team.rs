@@ -77,7 +77,9 @@ pub static ACTIONS: &[Action] = &[
         description: Some("Copies the link to a team Cloud session (--session, else the targeted or focused Cloud workspace or chat tab): cmux://cloud/workspace/TEAM/VM/WORKSPACE for a workspace, cmux://cloud/session/TEAM/VM/SESSION for a chat. Any member of the team opens it with `cmux link open`; anyone else is refused. Returns link, key (cloud:TEAM/VM/ID), kind and copied (false for a script's run, which prints it instead). Errors: cloud_session.not_cloud, cloud.signed_out."),
         keywords: &["link", "url", "copy", "share", "cloud", "team", "teammate"],
         category: "cloud",
-        symbol: "link",
+        // Its own icon: it sits in the Copy folder beside Copy Link (`link`), and no two rows of one
+        // menu share an icon (ContextMenuStandardTests).
+        symbol: "link.icloud",
         surfaces: PALETTE | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceRow", "inspect", 406).folder("copy"), Placement::at("tab", "inspect", 502).folder("copy")], ..SurfacePlan::DEFAULT },
         arguments: &[SESSION],

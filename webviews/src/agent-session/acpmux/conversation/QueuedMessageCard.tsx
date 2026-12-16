@@ -1,7 +1,7 @@
 // Another agent's message waiting in the queue (a `QUEUED_MESSAGE` row, queuedMessages.ts): its
 // received line, as it reads once delivered, in the one group of messages that wait
-// (PendingMessagesCard.tsx), with no "Read after this turn" (Leo, 2026-10-29: "why the fuck do you
-// guys keep doing this fucking bullshit with the red after this turn?"). Its actions are a message's,
+// (PendingMessagesCard.tsx), with no "Read after this turn" (Leo, 2026-10-29: "why do you
+// guys keep doing this nonsense with the red after this turn?"). Its actions are a message's,
 // never the person's queue row's (Leo, 2026-10-29: "WHY AM I SEEING TURN OFF QUEUING ON AGENT
 // MESSAGES????"): ⋯ with Send now (into the running turn, `send_now`,
 // once) and Dismiss (the agent never gets it), in one group as on a delivered message's line. No
@@ -147,6 +147,32 @@ export function QueuedMessageCard({
   );
 }
 
+function HeldAnswerButton({
+  approve,
+  disabled,
+  word,
+  onAnswer,
+}: {
+  approve: boolean;
+  disabled: boolean;
+  word: string;
+  onAnswer: (approve: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={approve ? "cv-held__approve" : "cv-held__decline"}
+      disabled={disabled}
+      title={word}
+      aria-label={word}
+      onClick={() => onAnswer(approve)}
+    >
+      {approve ? <Check size={14} /> : <Close size={14} />}
+      <span className="cv-fit-label">{word}</span>
+    </button>
+  );
+}
+
 /// A person's (a guest's) waiting prompt: held with Approve and Decline, or approved and waiting
 /// with no note.
 /// The owner changes nothing else of it (acpmux `queue.not_author`).
@@ -177,23 +203,9 @@ function PersonMessageCard({ row, act }: { row: AcpmuxRow; act?: QueuedMessageAc
     const files = heldFiles(row.inlineParts).filter((file) => !sentVideoFor(file, videos));
     return { videos, files, images: withoutVideoFrames(row).images };
   }, [row]);
-  // Words shrink to icons in a narrow card (cardFit.css); the name stays on the button.
-  const button = (approve: boolean) => {
-    const word = t(approve ? "queue.held.approve" : "queue.held.decline");
-    return (
-      <button
-        type="button"
-        className={approve ? "cv-held__approve" : "cv-held__decline"}
-        disabled={answering || updating}
-        title={word}
-        aria-label={word}
-        onClick={() => answer(approve)}
-      >
-        {approve ? <Check size={14} /> : <Close size={14} />}
-        <span className="cv-fit-label">{word}</span>
-      </button>
-    );
-  };
+  const approveWord = t("queue.held.approve");
+  const declineWord = t("queue.held.decline");
+  const buttonsDisabled = Boolean(answering || updating);
   const menu = (
     <span className="cv-received-actions cv-received__queued-actions">
       <Menu>
@@ -256,8 +268,8 @@ function PersonMessageCard({ row, act }: { row: AcpmuxRow; act?: QueuedMessageAc
           <>
             {answers && look === "inline" && (
               <span className="cv-held__actions cv-fit-actions">
-                {button(true)}
-                {button(false)}
+                <HeldAnswerButton approve disabled={buttonsDisabled} word={approveWord} onAnswer={answer} />
+                <HeldAnswerButton approve={false} disabled={buttonsDisabled} word={declineWord} onAnswer={answer} />
               </span>
             )}
             {answers && look === "menu" && menu}
@@ -280,8 +292,8 @@ function PersonMessageCard({ row, act }: { row: AcpmuxRow; act?: QueuedMessageAc
       />
       {answers && look === "bar" && (
         <div className="cv-held__actions cv-held__bar cv-fit-actions">
-          {button(true)}
-          {button(false)}
+          <HeldAnswerButton approve disabled={buttonsDisabled} word={approveWord} onAnswer={answer} />
+          <HeldAnswerButton approve={false} disabled={buttonsDisabled} word={declineWord} onAnswer={answer} />
         </div>
       )}
     </div>

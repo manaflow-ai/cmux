@@ -19,7 +19,7 @@ import { type TakeBack } from "./turnActions";
 /// the copy/whatever buttons on these steers").
 /// A refusal keeps the controls available. Accepted delivery removes them in the same render.
 /// An X acpmux refuses never does nothing: the row says "Read after this step", so it says why the
-/// message stays (Leo, 2026-10-29: "this fucking edit message thing. It doesn't even fucking work").
+/// message stays (Leo, 2026-10-29: "this edit message thing. It doesn't even work").
 /// The X stays beside it, as does one that failed on the way (an RPC error, attachments not read):
 /// acpmux also refuses for a moment right after the steer is sent, before it has registered it
 /// (it prepares the steer's large images first), and a later click takes the steer back then.
@@ -44,12 +44,26 @@ export const SteerChatContext = createContext("");
 /// A covered steer drops its X even when the agent cannot stop its current step: acpmux would still
 /// take it back until the step ends, but it goes in with the Send now the person chose, and an X
 /// left under it looked like a message held back.
-export let sentNowState = { ids: new Set<string>(), coveredAt: new Map<string, number>() };
+export let sentNowState = { ids: new Set<string>(), sending: new Set<string>(), coveredAt: new Map<string, number>() };
 export const sentNowListeners = new Set<() => void>();
 export function publishSentNow(next: typeof sentNowState): void {
   sentNowState = next;
   for (const listener of sentNowListeners) listener();
 }
+/// The queue can hand the prompt to the transcript (or remount) before queue_edit answers.
+/// Claim the prompt synchronously, then keep the same pending state through any compatibility retry.
+export async function sendPromptNow(promptId: string, send: () => Promise<boolean>): Promise<void> {
+  if (sentNowState.ids.has(promptId) || sentNowState.sending.has(promptId)) return;
+  publishSentNow({ ...sentNowState, sending: new Set(sentNowState.sending).add(promptId) });
+  try {
+    if (await send()) markSentNow(promptId);
+  } finally {
+    const sending = new Set(sentNowState.sending);
+    sending.delete(promptId);
+    publishSentNow({ ...sentNowState, sending });
+  }
+}
+
 /// A `send_now` acpmux accepted for `promptId`, from any control (App.tsx `editQueued`).
 export function markSentNow(promptId: string): void {
   if (!sentNowState.ids.has(promptId))

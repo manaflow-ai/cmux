@@ -737,8 +737,8 @@ public abstract class GeneratedCmuxClient {
         return Wire.immutableJson(result);
     }
 
-    public final Object listPersonal() throws CmuxException {
-        Object result = execute(Commands.LIST_PERSONAL, Map.of());
+    public final Object listPersonal(ListPersonalRequest request) throws CmuxException {
+        Object result = execute(Commands.LIST_PERSONAL, request.toWire());
         return Wire.immutableJson(result);
     }
 
@@ -1019,6 +1019,11 @@ public abstract class GeneratedCmuxClient {
     public final ProcessInfoResult processInfo(ProcessInfoRequest request) throws CmuxException {
         Object result = execute(Commands.PROCESS_INFO, request.toWire());
         return ProcessInfoResult.fromWire(result);
+    }
+
+    public final ProgramResumeRecordsResult programResumeRecords(ProgramResumeRecordsRequest request) throws CmuxException {
+        Object result = execute(Commands.PROGRAM_RESUME_RECORDS, request.toWire());
+        return ProgramResumeRecordsResult.fromWire(result);
     }
 
     public final Object putBlob(PutBlobRequest request) throws CmuxException {

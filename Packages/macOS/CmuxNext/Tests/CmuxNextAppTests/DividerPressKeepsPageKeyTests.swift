@@ -18,7 +18,7 @@ import Testing
 /// the window key (`FirstClickPolicy`). Test windows are never key, so the app's key state comes in through the
 /// window's press router (`WindowPressRouter.appKeyState`) and its key requests are counted (`makeKey`).
 @MainActor
-@Suite(.serialized, .closesItsWindows)
+@Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 struct DividerPressKeepsPageKeyTests {
     typealias Counts = KeyResizeLayoutsPerFrameTests
     /// Views a divider press may lay out in its own turn (its band's look; no window pass).

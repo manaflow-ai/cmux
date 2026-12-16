@@ -38,8 +38,6 @@ public final class ChiefComputerControlStore {
         case noMachine
         /// An action other than the four.
         case badAction
-        /// A change from another client (a phone, another Mac): only this Mac changes the lease.
-        case notHere
         /// Only the person's own gesture does this: a take-over, or giving back a computer the person
         /// took over (a Chief's `hand_back` ends only its own `request_human`). The message starts
         /// with the code `computer.user_origin_required`, which the Chief's tool reads.
@@ -53,7 +51,6 @@ public final class ChiefComputerControlStore {
             switch self {
             case .noMachine: String(localized: "cloud.computerControl.noMachine", defaultValue: "Name the Cloud machine whose computer it is (machine).", table: "HostedChief", bundle: .localizedModule)
             case .badAction: String(localized: "cloud.computerControl.badAction", defaultValue: "Unknown action. Try status.", table: "HostedChief", bundle: .localizedModule)
-            case .notHere: String(localized: "cloud.computerControl.notHere", defaultValue: "Who drives a Chief's computer changes only on this Mac.", table: "HostedChief", bundle: .localizedModule)
             case .userOriginRequired: "computer.user_origin_required: " + String(localized: "cloud.computerControl.userOriginRequired", defaultValue: "Only the person can take over this computer or give it back once they took it.", table: "HostedChief", bundle: .localizedModule)
             case .humanHasControl: "computer.human_has_control: " + String(localized: "cloud.computerControl.humanHasControl", defaultValue: "The person is using this machine's computer. Wait until they give it back.", table: "HostedChief", bundle: .localizedModule)
             }
@@ -217,13 +214,12 @@ public final class ChiefComputerControlStore {
     }
 
     /// One `cloud computer-control` run from its raw arguments: the machine's key and its lease after.
-    /// `fromAnotherClient`: a phone or another Mac asked (only `status` answers it, default deny).
     /// `knows`: whether this app lists the machine; an ask about one it does not posts nothing.
-    public func run(machine raw: String?, action rawAction: String?, reason: String?, fromAnotherClient: Bool,
+    public func run(machine raw: String?, action rawAction: String?, reason: String?,
                     byPerson: Bool, knows: (String) -> Bool) throws(Refusal) -> (machine: String, state: HomeChiefComputerControlState) {
         let known = raw.flatMap(Self.machineKey).map(knows) ?? false
         let reply: RunReply? = try? ChiefHomeRules.rule("chief_settings.computerLeaseRun",
-                                                   RunRequest(machine: raw, action: rawAction, fromAnotherClient: fromAnotherClient, knows: known))
+                                                   RunRequest(machine: raw, action: rawAction, knows: known))
         if let refusal = reply?.refusal.flatMap(Refusal.init(rawValue:)) { throw refusal }
         guard let machine = reply?.machine else { throw .noMachine }
         guard let action = reply?.action.flatMap(Action.init(rawValue:)) else { throw .badAction }
@@ -348,7 +344,6 @@ extension ChiefComputerControlStore {
     nonisolated struct RunRequest: Encodable {
         var machine: String?
         var action: String?
-        var fromAnotherClient: Bool
         var knows: Bool
     }
     nonisolated struct RunReply: Decodable {

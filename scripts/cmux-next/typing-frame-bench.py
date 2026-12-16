@@ -64,6 +64,7 @@ Fleet (an owned mini with a console; the step builds the app):
 import argparse, csv, glob, json, math, os, re, shlex, socket, statistics, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import load_modes  # noqa: E402
+import in_tree_mode  # noqa: E402
 from bench_launch import BenchApp, LaunchError, tag_of as bench_tag_of, tag_state_root  # noqa: E402
 from state_wait import wait_until, wait_stable  # noqa: E402
 from windowserver_metrics import parse_process_time
@@ -174,7 +175,7 @@ SOCKET = f"/tmp/cmux-debug-{TAG}.sock"
 SCRATCH = tempfile.mkdtemp(prefix=f"typing-{TAG}-")
 WORK = os.path.realpath(tempfile.mkdtemp(prefix=f"typing-work-{TAG}-"))
 CONFIG = os.path.join(SCRATCH, "cmux.json")
-PROBE = os.path.join(OUT, "typing.csv")
+PROBE = None  # assigned per app launch in run_session
 CLI = os.path.join(APP, "Contents/Resources/bin/cmux")
 WINDOW = (40, 40, 1400, 900)
 BUSY = "while :; do printf '%s busy line %s %s\\n' $RANDOM $RANDOM $RANDOM; done"
@@ -1174,6 +1175,7 @@ def measure(surface, phase, params, column, pid, streams=()):
         "round": ROUND, "focus": LOAD.get("focus"),
         "view_churn": churn, "control_publishes": {"count": len(publishes), "ms": pct(publishes),
                                                    "total_ms": round(sum(publishes), 1)},
+        "probe_csv": os.path.relpath(PROBE, OUT),
         "probe_rows": {"all": len(every), "complete": sum(r.get("complete") == "1" for r in every),
                        "marks": {m: sum(bool(r.get(m)) for r in every) for m in marks}},
         "stream_replies": LOAD.get("stream_replies", [])[:4],
@@ -1451,16 +1453,26 @@ SURFACES = {"terminal": surface_terminal, "home": surface_home, "dock": surface_
 def run_session(session, phases=None, backdrop="default"):
     """One launch of the app (scripts/cmux-next/bench_launch.py): the light session, or STRESS (built first); every
     surface and phase in it (`phases`, default --phases), --rounds times, with the window's `backdrop` (BACKDROPS)."""
-    global app, SESSION, SOCKET, CONFIG, LAUNCH_SWITCH
+    global app, SESSION, SOCKET, CONFIG, LAUNCH_SWITCH, PROBE
     SESSION = session if backdrop == "default" else f"{session}/{backdrop}"
     LAUNCH_SWITCH = None  # one switch proof per launch, read by the first row of this one
     LOAD.clear()
     LOAD.update({"made": False, "workspaces": [], "chat_panes": []})
+    # The native probe truncates its file on first use. Never count a previous launch's
+    # rows as the starting offset for this one, even when repeating the same session.
+    PROBE = os.path.join(OUT, "typing.csv")
+    if os.path.exists(PROBE):
+        PROBE = os.path.join(tempfile.mkdtemp(prefix="launch-", dir=OUT), "typing.csv")
     env = {"CMUX_NEXT_TYPING_PROBE": PROBE, "CMUX_NEXT_HANG_THRESHOLD_MS": "8"}
     if opts.cef_switches:
         env["CMUX_NEXT_CEF_EXTRA_SWITCHES"] = opts.cef_switches
     if opts.chat_agent == "real":
         env.update(CMUX_NEXT_AGENT_PANE_MOCK=None, ACPMUX_AGENT_LAUNCH=None)
+    # agentpane types into a Chromium chat's own page window (debug.key target page), which exists only with in-tree
+    # pages off, and they are on by default: a launch that types there runs off, and refuses another mode below.
+    page_keys = "agentpane" in opts.surfaces.split(",")
+    if page_keys:
+        in_tree_mode.apply("off", env)
     config = {"browser": {"defaultEngine": "chromium"}}
     if BACKDROPS[backdrop]:
         config["appearance"] = BACKDROPS[backdrop]
@@ -1483,6 +1495,15 @@ def run_session(session, phases=None, backdrop="default"):
             results.setdefault("launch_failures", []).append({"session": session, "reason": "screen_locked",
                                                                "detail": initial_focus})
             return
+        if page_keys:
+            in_tree = in_tree_mode.read(rpc)
+            results.setdefault("in_tree", {})[SESSION] = in_tree_mode.record("off", in_tree)
+            in_tree_problem = in_tree_mode.mismatch("off", in_tree)
+            if in_tree_problem:
+                note(f"{session}: {in_tree_problem}; not measured")
+                results.setdefault("launch_failures", []).append({"session": session, "reason": "in_tree",
+                                                                   "detail": in_tree_problem})
+                return
         if opts.chat_agent == "real":
             added = action("agent.harness.add", {"id": "fake", "name": "Fake", "command": sys.executable,
                                                  "args": f"{shlex.quote(os.path.abspath(__file__))} --agent",

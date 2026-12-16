@@ -11,6 +11,10 @@ import { t } from "../strings";
 
 type Status = "idle" | "searching" | "done" | "failed";
 
+function applyMuseumArt(store: ReturnType<typeof useStore>, key: string): Promise<boolean> {
+  return store.useMuseumArt(key);
+}
+
 export function ArtBrowser({ onClose }: { onClose: () => void }) {
   const store = useStore();
   const [query, setQuery] = useState("");
@@ -27,14 +31,14 @@ export function ArtBrowser({ onClose }: { onClose: () => void }) {
     setResults(found ?? []);
     setStatus(found ? "done" : "failed");
   };
-  const use = async (key: string) => {
+  const applyArt = async (key: string) => {
     setUsing(key);
     setFailedKey(null);
-    const ok = await store.useMuseumArt(key);
+    const ok = await applyMuseumArt(store, key);
     setUsing(null);
     if (!ok) setFailedKey(key);
   };
-  const { onUse } = useStableHandlers({ onUse: (key: string) => void use(key) });
+  const { onUse } = useStableHandlers({ onUse: (key: string) => void applyArt(key) });
 
   return (
     <div className="art-browser" data-card="art-browser">

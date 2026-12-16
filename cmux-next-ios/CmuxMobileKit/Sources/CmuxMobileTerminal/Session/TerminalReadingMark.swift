@@ -56,27 +56,9 @@ struct TerminalReadingMark: Equatable {
         guard anchor.row >= 0, anchor.row < totalRows else { return nil }
         let first = max(0, anchor.row - Self.rowsBefore)
         var rows: [String] = []
-        var end = min(totalRows, anchor.row + Self.rowsAfter)
-        for row in first..<end {
+        for row in first..<min(totalRows, anchor.row + Self.rowsAfter) {
             guard let text = rowText(row) else { return nil }
             rows.append(Self.normalized(text))
-        }
-        // Blank rows at the anchor (a window's top, where a mirror taller
-        // than the Mac's screen holds blank rows above the first history
-        // row): read on to the rows with text below them, which then vote for
-        // where the window starts (#43189, step 3cc159766081374998251de5: the
-        // reset marked nothing and the page fell to the Mac's screen).
-        // A read with text is kept as it was.
-        if !rows.contains(where: { !$0.isEmpty }) {
-            var firstWithText: Int?
-            while end < min(totalRows, anchor.row + Self.searchRows), let text = rowText(end) {
-                let row = Self.normalized(text)
-                rows.append(row)
-                if firstWithText == nil, !row.isEmpty { firstWithText = end }
-                end += 1
-                // A screen's worth of rows from the first with text.
-                if let firstWithText, end - firstWithText >= Self.rowsAfter { break }
-            }
         }
         guard rows.contains(where: { !$0.isEmpty }) else { return nil }
         self.rows = rows
@@ -100,33 +82,14 @@ struct TerminalReadingMark: Equatable {
         return copy
     }
 
-    /// The anchor where its own rows (those with text) appear exactly once
-    /// within ``searchRows`` of its row in a scrollback of `totalRows` rows;
-    /// nil when they are not there, or appear more than once (a program
-    /// printing the same block over and over gives no single place).
-    func uniqueMatch(totalRows: Int, rowText: (Int) -> String?) -> TerminalScrollModel.Anchor? {
-        let head = Array(rows[anchorIndex..<min(rows.count, anchorIndex + Self.length)])
-        guard totalRows > 0, head.contains(where: { !$0.isEmpty }) else { return nil }
-        let center = min(max(0, row), totalRows - 1)
-        let low = max(0, center - Self.searchRows)
-        let high = min(totalRows - head.count, center + Self.searchRows)
-        guard low <= high else { return nil }
-        var found: Int?
-        for start in low...high {
-            var matches = true
-            for (index, expected) in head.enumerated() where rowText(start + index).map(Self.normalized) != expected {
-                matches = false
-                break
-            }
-            guard matches else { continue }
-            if found != nil { return nil }
-            found = start
-        }
-        return found.map { .init(row: $0, delta: delta) }
-    }
-
     /// The anchor in a rebuilt scrollback of `totalRows` rows.
     func locate(totalRows: Int, rowText: (Int) -> String?) -> TerminalScrollModel.Anchor? {
+        find(totalRows: totalRows, rowText: rowText)?.anchor
+    }
+
+    /// The anchor, and whether the rows' text placed it (`byText` false: nothing of the rows
+    /// or of the old end was found, and the anchor is the same row number).
+    func find(totalRows: Int, rowText: (Int) -> String?) -> (anchor: TerminalScrollModel.Anchor, byText: Bool)? {
         guard totalRows > 0 else { return nil }
         let center = min(max(0, row), totalRows - 1)
         var cache: [Int: String] = [:]
@@ -144,10 +107,10 @@ struct TerminalReadingMark: Equatable {
                 for (index, expected) in head.enumerated() where text(start + index) != expected { return false }
                 return true
             }
-            if matches(row) { return .init(row: row, delta: delta) }
+            if matches(row) { return (.init(row: row, delta: delta), true) }
             for distance in 0...Self.searchRows {
                 for candidate in distance == 0 ? [center] : [center - distance, center + distance] where matches(candidate) {
-                    return .init(row: candidate, delta: delta)
+                    return (.init(row: candidate, delta: delta), true)
                 }
             }
         }
@@ -173,17 +136,17 @@ struct TerminalReadingMark: Equatable {
             }
             if let best {
                 let anchor = min(max(0, best.key + anchorIndex), totalRows - 1)
-                return .init(row: anchor, delta: delta)
+                return (.init(row: anchor, delta: delta), true)
             }
         }
         // 3. The rows that were at the end: where they are now gives the shift
         // of every row above them (output during the drop moved the end).
         if let shift = tailShift(totalRows: totalRows, text: text) {
             let anchor = min(max(0, row + shift), totalRows - 1)
-            return .init(row: anchor, delta: delta)
+            return (.init(row: anchor, delta: delta), true)
         }
         // 4. The same row.
-        return .init(row: center, delta: delta)
+        return (.init(row: center, delta: delta), false)
     }
 
     /// The shift (new row - old row) most of the distinctive tail rows agree

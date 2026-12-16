@@ -183,19 +183,11 @@ type KeyLike = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "s
   defaultPrevented?: boolean;
 };
 
-/// The answers' letters, as a terminal agent's prompt takes them: y allows once, a always allows,
-/// n denies (permissionKeys.ts names an ask's options by the same letters).
-export const PERMISSION_LETTERS: Readonly<Record<string, Exclude<PermissionKeyAction, "closeFeedback">>> = {
-  y: "allow_once",
-  a: "allow_always",
-  n: "deny",
-};
-
-/// The card's keys, while it is the prompt waiting on the person: y, 1, Return and ⌘↩ allow once,
-/// a and 2 always allow, n, 3 and Esc deny (Esc closes the feedback field while it is open). They
-/// act with nothing focused, with focus in the card itself, or with focus in an empty composer,
-/// where the keyboard sits after every answer (there the letters, Return, ⌘↩ and Esc; a digit
-/// still types). Never while the composer holds a draft (focused or not: with nothing focused, no
+/// The card's keys, while it is the prompt waiting on the person: 1, Return and ⌘↩ allow once, 2
+/// always allows, 3 and Esc deny (Esc closes the feedback field while it is open). No letter answers
+/// (Unified C2, Lucas 2026-11-29): a letter always types. They act with nothing focused, with focus in
+/// the card itself, or with focus in an empty composer, where the keyboard sits after every answer
+/// (there Return, ⌘↩ and Esc; a digit still types). Never while the composer holds a draft (focused or not: with nothing focused, no
 /// key answers while a draft waits), nor while another field, a menu or a dialog has the keyboard, and a focused
 /// button keeps its own Return (never ⌘↩, which no button takes). `card` is the card's element.
 export function permissionKeyAction(
@@ -213,7 +205,6 @@ export function permissionKeyAction(
   const doc = element?.ownerDocument;
   const inCard = Boolean(element && card?.contains(element));
   const nowhere = !element || element === doc?.body || element === doc?.documentElement;
-  const letter = event.key.length === 1 ? PERMISSION_LETTERS[event.key.toLowerCase()] : undefined;
   // The composer with nothing typed is the ask's: its Return would send nothing and its Esc would
   // only arm Stop. One typed character or attached file and the composer keeps every key.
   const prompt = inCard ? null : composerPromptOf(element);
@@ -221,7 +212,7 @@ export function permissionKeyAction(
     if (feedbackOpen || promptHoldsDraft(prompt)) return undefined;
     if (event.key === "Enter") return "allow_once";
     if (event.key === "Escape") return "deny";
-    return letter;
+    return undefined;
   }
   if (!inCard && !nowhere) return undefined;
   // With nothing focused, a draft in the composer keeps every key: a printed one goes on into it
@@ -238,5 +229,5 @@ export function permissionKeyAction(
   if (event.key === "2") return "allow_always";
   if (event.key === "3") return "deny";
   if (event.key === "Enter") return element?.closest(PRESSABLE) ? undefined : "allow_once";
-  return letter;
+  return undefined;
 }

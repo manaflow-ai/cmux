@@ -78,6 +78,9 @@ import Testing
         #expect(detail.facts.first?.value == "Member")
         #expect(detail.members.map(\.role) == ["Member", "Admin"])
         #expect(detail.members.map(\.you) == ["You", nil])
+        // The team page draws each member's picture, else their initials.
+        #expect(detail.members.map(\.initials) == ["DU", "AL"])
+        #expect(detail.members.map(\.avatar) == [nil, nil])
         #expect(detail.invitations == nil)
         #expect(detail.buttons.isEmpty)
         #expect(detail.readOnly == "Only team admins can rename or delete this team.")
@@ -238,6 +241,45 @@ import Testing
         #expect(list.rows.map(\.name) == ["Personal", "Acme", "Research"])
         #expect(list.notice?.text == "You joined “Research”.")
         #expect(services.activeTeam?.team?.id == "team-personal")
+    }
+
+    /// Lifecycle step 7: an invitation sent (or a team joined) while the person is in the browser
+    /// shows when they come back to the app, with Settings already open: no reopen, no Refresh.
+    @Test func comingBackToTheAppReadsInvitationsSentMeanwhile() async throws {
+        let services = MockAccountsServices()
+        let model = await loaded(services)
+        #expect(model.pageState.teamList?.received == nil)
+        services.receivedInvitations = [Self.research]
+
+        model.readTeamsOnActivation()
+        await model.activationTeamRead?.value
+
+        #expect(model.pageState.teamList?.received?.rows.map(\.team) == ["Research"])
+    }
+
+    /// Cmd-Tab back and forth reads the teams once per ``AccountsModel/activationTeamReadAge``, not
+    /// on every activation; signed out reads nothing.
+    @Test func activationReadsTeamsAtMostOncePerAge() async throws {
+        let services = MockAccountsServices()
+        let model = await loaded(services)
+        let start = ContinuousClock.now
+        model.readTeamsOnActivation(now: start)
+        await model.activationTeamRead?.value
+        services.receivedInvitations = [Self.research]
+
+        model.readTeamsOnActivation(now: start + .seconds(5))
+        await model.activationTeamRead?.value
+        #expect(model.pageState.teamList?.received == nil)
+
+        model.readTeamsOnActivation(now: start + AccountsModel.activationTeamReadAge + .seconds(1))
+        await model.activationTeamRead?.value
+        #expect(model.pageState.teamList?.received?.rows.map(\.team) == ["Research"])
+
+        let signedOut = MockAccountsServices()
+        signedOut.isSignedInToCmux = false
+        let other = AccountsModel(services: signedOut)
+        other.readTeamsOnActivation()
+        #expect(other.activationTeamRead == nil)
     }
 
     @Test func decliningRemovesTheInvitationAndJoinsNothing() async throws {

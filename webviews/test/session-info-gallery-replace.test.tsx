@@ -115,7 +115,7 @@ const galleryImages = (container: HTMLElement) =>
     image.getAttribute("src"),
   );
 const galleryTitles = (container: HTMLElement) =>
-  [...container.ownerDocument.querySelectorAll(".acpmux-chat-gallery-tile.is-render .acpmux-chat-gallery-title")].map(
+  [...container.ownerDocument.querySelectorAll(".acpmux-chat-gallery-tile.is-render .acpmux-render-card-title")].map(
     (title) => title.textContent,
   );
 
@@ -169,6 +169,9 @@ test("a render replaced in place, the gallery still one render, shows the new re
   expect(galleryTitles(container)).toEqual(["First page"]);
   await act(async () => root!.render(<Pane snapshot={withRows(renderRows("Second page", "<p>two</p>"))} />));
   expect(galleryTitles(container)).toEqual(["Second page"]);
+  expect(container.ownerDocument.querySelector(".acpmux-chat-gallery-tile.is-render pre")?.textContent).toBe(
+    "<p>two</p>",
+  );
 });
 
 test("a streamed reply that changes nothing in the gallery renders no Session Info section", async () => {

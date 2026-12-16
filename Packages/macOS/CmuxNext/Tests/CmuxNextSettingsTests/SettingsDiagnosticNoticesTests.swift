@@ -7,7 +7,7 @@ import Testing
 /// reload, and again only after it was fixed and broken anew.
 struct SettingsDiagnosticNoticesTests {
     /// The ignored-value toast is off by default (Leo 2026-11-25: "make it stop showing the
-    /// customization not applied/reviewd and shit popup tosts"): the refusal shows at its Settings
+    /// customization not applied/reviewd and stuff popup tosts"): the refusal shows at its Settings
     /// row, and Debug Settings `settings.diagnosticToast` turns the toast back on.
     @Test @MainActor func theIgnoredValueToastIsOffByDefault() {
         #expect(SettingsDiagnosticToastStyle.tunable.defaultValue == .off)

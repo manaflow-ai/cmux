@@ -25,7 +25,7 @@ import { rowIconSize } from "../icons/iconSize";
 import { openCommand } from "../processTerminal";
 import { useNow } from "../subagents/subagentGroupModel";
 import type { SummaryWakeup } from "../summary/sessionSummary";
-import { arrivalKey, sendLabel, splitCommands, type BackgroundCommand } from "./processes";
+import { arrivalKey, sendLabel, splitCommands, stopId, type BackgroundCommand } from "./processes";
 import { scheduledTrailing, splitScheduled, useScheduledClock, type ScheduledEntry } from "./scheduled";
 import { SessionInfoFold } from "./SessionInfoSection";
 import { TASK_ICONS } from "./taskIcons";
@@ -65,6 +65,7 @@ export function TasksSection({
   const [showFinished, setShowFinished] = useState(false);
   // The finished row opens its list as one motion with the sections under it (foldMotion.ts).
   const finishedFold = useFoldMotion<HTMLDivElement>(showFinished, () => 0);
+  const { ref: finishedFoldRef } = finishedFold;
   const { running, finished } = splitCommands(commands);
   const now = useNow(running.length > 0);
   // Moves once, when the earliest wakeup or cron job still ahead ends (no per-second poll).
@@ -117,8 +118,8 @@ export function TasksSection({
           )}
           {state !== undefined && <span className="acpmux-session-info-task__state">{state}</span>}
         </button>
-        {command.state === "running" && command.processId && onStop && (
-          <StopButton id={command.processId} name={command.command} stop={onStop} solid />
+        {command.state === "running" && stopId(command) && onStop && (
+          <StopButton id={stopId(command)!} name={command.command} stop={onStop} solid />
         )}
       </li>
     );
@@ -198,7 +199,7 @@ export function TasksSection({
             {t("rail.finished", { count: finishedRows.length })}
           </SessionInfoFold>
           {finishedFold.drawn && (
-            <div ref={finishedFold.ref} className="acpmux-session-info-fold-box">
+            <div ref={finishedFoldRef} className="acpmux-session-info-fold-box">
               <ul className="acpmux-session-info-list" data-finished="">
                 {/* However many ended, the open draws the rows that can show (WindowedRows). */}
                 <WindowedRows

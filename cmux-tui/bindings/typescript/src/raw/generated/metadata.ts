@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a" as const;
+export const SDK_IR_SHA256 = "22f02f1396b3ecd0ad46133ff003e3b72d6371819085b0d140b4a70b374b6890" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -446,6 +446,10 @@ export const COMMAND_METADATA = {
     "since": 5,
     "capability": null,
     "fields": {
+      "close_sizing": {
+        "since": null,
+        "capability": "close-sizing-policy-v1"
+      },
       "end_terminals": {
         "since": 12,
         "capability": "batch-close-v1"
@@ -491,7 +495,12 @@ export const COMMAND_METADATA = {
     "authority": "control",
     "since": 5,
     "capability": null,
-    "fields": {},
+    "fields": {
+      "close_sizing": {
+        "since": null,
+        "capability": "close-sizing-policy-v1"
+      }
+    },
     "stream": null,
     "constraints": []
   },
@@ -500,6 +509,10 @@ export const COMMAND_METADATA = {
     "since": 12,
     "capability": "tab-groups-v1",
     "fields": {
+      "close_sizing": {
+        "since": null,
+        "capability": "close-sizing-policy-v1"
+      },
       "end_terminals": {
         "since": 12,
         "capability": "batch-close-v1"
@@ -515,6 +528,10 @@ export const COMMAND_METADATA = {
     "since": 12,
     "capability": "batch-close-v1",
     "fields": {
+      "close_sizing": {
+        "since": null,
+        "capability": "close-sizing-policy-v1"
+      },
       "reason": {
         "since": null,
         "capability": "close-reason-v1"
@@ -1746,7 +1763,12 @@ export const COMMAND_METADATA = {
     "authority": "control",
     "since": 12,
     "capability": "profiles-v1",
-    "fields": {},
+    "fields": {
+      "known": {
+        "since": 12,
+        "capability": "list-personal-known-v1"
+      }
+    },
     "stream": null,
     "constraints": [
       "See spec/commands.md for the result object."
@@ -1831,6 +1853,10 @@ export const COMMAND_METADATA = {
       "since": {
         "since": null,
         "capability": "workspace-list-delta-v1"
+      },
+      "snapshot": {
+        "since": null,
+        "capability": "list-workspaces-snapshot-v1"
       }
     },
     "stream": null,
@@ -2015,7 +2041,12 @@ export const COMMAND_METADATA = {
     "authority": "control",
     "since": 12,
     "capability": "tab-groups-v1",
-    "fields": {},
+    "fields": {
+      "sizing": {
+        "since": null,
+        "capability": "split-sizing-policy-v1"
+      }
+    },
     "stream": null,
     "constraints": [
       "See spec/commands.md for the result object."
@@ -2072,9 +2103,17 @@ export const COMMAND_METADATA = {
         "since": 12,
         "capability": "tab-split-keep-focus-v1"
       },
+      "pane_id": {
+        "since": 12,
+        "capability": "tab-split-client-pane-v1"
+      },
       "respawn": {
         "since": 12,
         "capability": "tab-split-respawn-v1"
+      },
+      "sizing": {
+        "since": null,
+        "capability": "split-sizing-policy-v1"
       }
     },
     "stream": null,
@@ -2544,6 +2583,17 @@ export const COMMAND_METADATA = {
     "stream": null,
     "constraints": [
       "PTY surfaces only."
+    ]
+  },
+  "program-resume-records": {
+    "authority": "control",
+    "since": 12,
+    "capability": null,
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Never carries a terminal's OSC 7577 token.",
+      "Records of a closed terminal are not listed."
     ]
   },
   "put-blob": {
@@ -3234,7 +3284,12 @@ export const COMMAND_METADATA = {
     "authority": "control",
     "since": 12,
     "capability": "layout-sizes-batch-v1",
-    "fields": {},
+    "fields": {
+      "expected_layout_revision": {
+        "since": null,
+        "capability": "layout-revision-fence-v1"
+      }
+    },
     "stream": null,
     "constraints": [
       "All values are on one screen; a refused value refuses them all, and nothing changes."
@@ -3287,7 +3342,12 @@ export const COMMAND_METADATA = {
     "authority": "control",
     "since": 12,
     "capability": "rows-v1",
-    "fields": {},
+    "fields": {
+      "expected_layout_revision": {
+        "since": null,
+        "capability": "layout-revision-fence-v1"
+      }
+    },
     "stream": null,
     "constraints": [
       "heights names every row of column exactly once; a stale row set, a height outside 100..1000, or fit with a sum other than 1000 is refused and changes nothing.",
@@ -3350,6 +3410,10 @@ export const COMMAND_METADATA = {
     "since": 8,
     "capability": null,
     "fields": {
+      "expected_layout_revision": {
+        "since": null,
+        "capability": "layout-revision-fence-v1"
+      },
       "transaction": {
         "since": 9,
         "capability": "layout-undo-v1"
@@ -3418,6 +3482,10 @@ export const COMMAND_METADATA = {
     "since": 9,
     "capability": "viewport-column-resize-v1",
     "fields": {
+      "expected_layout_revision": {
+        "since": null,
+        "capability": "layout-revision-fence-v1"
+      },
       "transaction": {
         "since": 9,
         "capability": "layout-undo-v1"
@@ -3508,6 +3576,10 @@ export const COMMAND_METADATA = {
         "since": 10,
         "capability": "daemon-handoff-force-v1"
       },
+      "hand_listener_to": {
+        "since": 12,
+        "capability": "daemon-takeover-v1"
+      },
       "if_idle": {
         "since": 12,
         "capability": "daemon-stop-if-idle-v1"
@@ -3590,6 +3662,10 @@ export const COMMAND_METADATA = {
       "shell_args": {
         "since": 12,
         "capability": "terminal-shell-args-v1"
+      },
+      "sizing": {
+        "since": null,
+        "capability": "split-sizing-policy-v1"
       },
       "split_id": {
         "since": 12,
@@ -4733,6 +4809,14 @@ export const EVENT_METADATA = {
   "settings-changed": {
     "since": 12,
     "capability": "settings-v1",
+    "streams": [
+      "subscribe"
+    ],
+    "emission": "emitted"
+  },
+  "sidebar-doc-changed": {
+    "since": 12,
+    "capability": "sidebar-doc-deltas-v1",
     "streams": [
       "subscribe"
     ],
@@ -6109,6 +6193,32 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
       "session_end"
     ]
   },
+  "CloseSizingPolicy": {
+    "additional_properties": false,
+    "fields": {
+      "even": {
+        "default": false,
+        "description": "Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal.",
+        "nullable": false,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "boolean"
+        }
+      },
+      "fit_columns": {
+        "default": false,
+        "description": "Rescale surviving scrolling columns equally across the viewport when they fit before the close.",
+        "nullable": false,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "boolean"
+        }
+      }
+    },
+    "kind": "object"
+  },
   "CloseTerminalResult": {
     "additional_properties": false,
     "fields": {
@@ -7041,6 +7151,17 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
         "type": {
           "kind": "scalar",
           "name": "string"
+        }
+      },
+      "sizing": {
+        "capability": "split-sizing-policy-v1",
+        "default": null,
+        "description": "Atomic split sizing policy applied in the same layout commit (even or halve).",
+        "nullable": true,
+        "presence": "optional",
+        "type": {
+          "kind": "ref",
+          "name": "SplitSizingPolicy"
         }
       },
       "split_id": {
@@ -9300,6 +9421,30 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
     },
     "kind": "object"
   },
+  "ListPersonalKnown": {
+    "additional_properties": false,
+    "fields": {
+      "personal_revision": {
+        "default": null,
+        "nullable": true,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "uint64"
+        }
+      },
+      "registry_id": {
+        "default": null,
+        "nullable": true,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      }
+    },
+    "kind": "object"
+  },
   "ListTerminalsResult": {
     "additional_properties": false,
     "fields": {
@@ -9431,6 +9576,10 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
       }
     },
     "kind": "object"
+  },
+  "ListWorkspacesSnapshot": {
+    "kind": "opaque_json",
+    "reason": "true to take a snapshot on the first page, false for none, or the snapshot id string the first page named."
   },
   "LivePane": {
     "additional_properties": false,
@@ -10301,6 +10450,96 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
         "type": {
           "kind": "scalar",
           "name": "uint32"
+        }
+      }
+    },
+    "kind": "object"
+  },
+  "ProgramResumeRecord": {
+    "additional_properties": false,
+    "fields": {
+      "accepted_at_ms": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "kind": "scalar",
+          "name": "uint64"
+        }
+      },
+      "argv": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "items": {
+            "kind": "scalar",
+            "name": "string"
+          },
+          "kind": "array"
+        }
+      },
+      "cwd": {
+        "nullable": true,
+        "presence": "required",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
+      "cwd_from_key": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "kind": "scalar",
+          "name": "boolean"
+        }
+      },
+      "exited_at_ms": {
+        "nullable": true,
+        "presence": "required",
+        "type": {
+          "kind": "scalar",
+          "name": "uint64"
+        }
+      },
+      "owner_pid": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "kind": "scalar",
+          "name": "uint32"
+        }
+      },
+      "state": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
+      "terminal_id": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      }
+    },
+    "kind": "object"
+  },
+  "ProgramResumeRecordsResult": {
+    "additional_properties": false,
+    "fields": {
+      "records": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "items": {
+            "kind": "ref",
+            "name": "ProgramResumeRecord"
+          },
+          "kind": "array"
         }
       }
     },
@@ -11750,6 +11989,17 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
         "type": {
           "kind": "ref",
           "name": "Layout"
+        }
+      },
+      "layout_revision": {
+        "capability": "layout-revision-fence-v1",
+        "description": "Monotonic layout revision incremented on structural or ratio changes to this screen.",
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "uint64"
         }
       },
       "name": {
@@ -14609,6 +14859,13 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
     },
     "kind": "object"
   },
+  "SplitSizingPolicy": {
+    "kind": "enum",
+    "values": [
+      "even",
+      "halve"
+    ]
+  },
   "SurfaceResult": {
     "additional_properties": false,
     "fields": {
@@ -17147,6 +17404,18 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
           "kind": "array"
         }
       },
+      "page_tree_revision": {
+        "capability": "list-workspaces-snapshot-v1",
+        "constraints": [
+          "With snapshot: the tree_revision the daemon had when it copied the tree for the snapshot; every page of one snapshot carries the same one."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
       "pane_revision": {
         "nullable": false,
         "presence": "optional",
@@ -17193,6 +17462,42 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
           "name": "uint64"
         }
       },
+      "since_stale": {
+        "capability": "list-workspaces-snapshot-v1",
+        "constraints": [
+          "True when since came with limit and the daemon cannot answer its cursor: workspaces is empty; keep what you hold with no tree_revision."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "boolean"
+        }
+      },
+      "snapshot": {
+        "capability": "list-workspaces-snapshot-v1",
+        "constraints": [
+          "With snapshot on a limit page: the id of the snapshot the page was cut from; send it with after on the next page."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
+      "snapshot_expired": {
+        "capability": "list-workspaces-snapshot-v1",
+        "constraints": [
+          "True when a page named a snapshot the connection does not hold (expired, replaced or done): workspaces is empty; read again from the first page."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "boolean"
+        }
+      },
       "terminal_revision": {
         "nullable": false,
         "presence": "optional",
@@ -17200,6 +17505,18 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
         "type": {
           "kind": "scalar",
           "name": "uint64"
+        }
+      },
+      "too_large": {
+        "capability": "list-workspaces-snapshot-v1",
+        "constraints": [
+          "True when a request without limit, from a connection that declared list-workspaces-snapshot-v1, would answer a whole tree past the frame cap: workspaces is empty; read the list as snapshot pages."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "boolean"
         }
       },
       "total": {
@@ -19148,6 +19465,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "request": {
       "additional_properties": false,
       "fields": {
+        "close_sizing": {
+          "capability": "close-sizing-policy-v1",
+          "default": null,
+          "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "ref",
+            "name": "CloseSizingPolicy"
+          }
+        },
         "end_terminals": {
           "capability": "batch-close-v1",
           "default": false,
@@ -19278,6 +19606,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "request": {
       "additional_properties": false,
       "fields": {
+        "close_sizing": {
+          "capability": "close-sizing-policy-v1",
+          "default": null,
+          "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "ref",
+            "name": "CloseSizingPolicy"
+          }
+        },
         "surface": {
           "nullable": false,
           "presence": "required",
@@ -19298,6 +19637,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "request": {
       "additional_properties": false,
       "fields": {
+        "close_sizing": {
+          "capability": "close-sizing-policy-v1",
+          "default": null,
+          "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "ref",
+            "name": "CloseSizingPolicy"
+          }
+        },
         "end_terminals": {
           "capability": "batch-close-v1",
           "default": false,
@@ -19367,6 +19717,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
         "expected_generation and expected_revision are rejected."
       ],
       "fields": {
+        "close_sizing": {
+          "capability": "close-sizing-policy-v1",
+          "default": null,
+          "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "ref",
+            "name": "CloseSizingPolicy"
+          }
+        },
         "end_terminals": {
           "default": false,
           "nullable": false,
@@ -25086,7 +25447,22 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
   "list-personal": {
     "request": {
       "additional_properties": false,
-      "fields": {},
+      "fields": {
+        "known": {
+          "capability": "list-personal-known-v1",
+          "constraints": [
+            "The registry (identify registry_id) and personal_revision of the list-personal reply the client holds. When both are current the result is {unchanged: true, registry_id, personal_revision}: keep the reply you hold. Otherwise the whole reply."
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "ref",
+            "name": "ListPersonalKnown"
+          }
+        }
+      },
       "kind": "object"
     },
     "result": {
@@ -25266,6 +25642,19 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "type": {
             "kind": "ref",
             "name": "ListWorkspacesSince"
+          }
+        },
+        "snapshot": {
+          "capability": "list-workspaces-snapshot-v1",
+          "constraints": [
+            "With limit: true takes a snapshot for this page and the later ones; on every later page, the snapshot id the first page named. Each page of one snapshot is cut from one copy of the tree, so pages join with no gap and no repeat. A page naming a snapshot the connection does not hold answers snapshot_expired."
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "ref",
+            "name": "ListWorkspacesSnapshot"
           }
         }
       },
@@ -25925,6 +26314,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
             "name": "float32"
           }
         },
+        "sizing": {
+          "capability": "split-sizing-policy-v1",
+          "default": null,
+          "description": "Atomic split sizing policy applied in the same layout commit (even or halve).",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "ref",
+            "name": "SplitSizingPolicy"
+          }
+        },
         "transaction": {
           "default": null,
           "nullable": true,
@@ -26139,6 +26539,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
             "name": "Id"
           }
         },
+        "pane_id": {
+          "capability": "tab-split-client-pane-v1",
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
         "ratio": {
           "default": null,
           "nullable": true,
@@ -26157,6 +26568,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "type": {
             "kind": "ref",
             "name": "SplitRespawn"
+          }
+        },
+        "sizing": {
+          "capability": "split-sizing-policy-v1",
+          "default": null,
+          "description": "Atomic split sizing policy applied in the same layout commit (even or halve).",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "ref",
+            "name": "SplitSizingPolicy"
           }
         },
         "surface": {
@@ -28210,6 +28632,33 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "result": {
       "kind": "ref",
       "name": "ProcessInfoResult"
+    }
+  },
+  "program-resume-records": {
+    "request": {
+      "additional_properties": false,
+      "fields": {
+        "terminal_id": {
+          "constraints": [
+            {
+              "format": "terminal host id (UUIDv4 hex without dashes); absent lists every terminal",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        }
+      },
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "ProgramResumeRecordsResult"
     }
   },
   "put-blob": {
@@ -30677,6 +31126,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "request": {
       "additional_properties": false,
       "fields": {
+        "expected_layout_revision": {
+          "capability": "layout-revision-fence-v1",
+          "default": null,
+          "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "uint64"
+          }
+        },
         "transaction": {
           "nullable": false,
           "presence": "required",
@@ -30904,6 +31364,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "type": {
             "kind": "ref",
             "name": "Id"
+          }
+        },
+        "expected_layout_revision": {
+          "capability": "layout-revision-fence-v1",
+          "default": null,
+          "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "uint64"
           }
         },
         "fit": {
@@ -31150,6 +31621,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "request": {
       "additional_properties": false,
       "fields": {
+        "expected_layout_revision": {
+          "capability": "layout-revision-fence-v1",
+          "default": null,
+          "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "uint64"
+          }
+        },
         "ratio": {
           "constraints": [
             {
@@ -31404,6 +31886,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "request": {
       "additional_properties": false,
       "fields": {
+        "expected_layout_revision": {
+          "capability": "layout-revision-fence-v1",
+          "default": null,
+          "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "uint64"
+          }
+        },
         "pane": {
           "nullable": false,
           "presence": "required",
@@ -31736,6 +32229,19 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
             "name": "string"
           }
         },
+        "hand_listener_to": {
+          "capability": "daemon-takeover-v1",
+          "constraints": [
+            "A replacement owner's private side socket path, next to the session socket: once the handoff commits, the daemon hands its listening socket there instead of closing it, so the socket file never goes missing (RFD 0082 path 4). An older daemon ignores the field. Clients must require daemon-takeover-v1 before sending it."
+          ],
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
         "if_idle": {
           "capability": "daemon-stop-if-idle-v1",
           "constraints": [
@@ -32013,6 +32519,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
               "name": "string"
             },
             "kind": "array"
+          }
+        },
+        "sizing": {
+          "capability": "split-sizing-policy-v1",
+          "default": null,
+          "description": "Atomic split sizing policy applied in the same layout commit (even or halve).",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "ref",
+            "name": "SplitSizingPolicy"
           }
         },
         "split_id": {
@@ -32964,6 +33481,16 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "request": {
       "additional_properties": false,
       "fields": {
+        "engine": {
+          "default": null,
+          "description": "frontend-browser-tab-engine-v1: move the tab to this engine in place, \"webkit\" or \"cef\"; the tab keeps its id, place, URL and profile.",
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
         "favicon_url": {
           "default": null,
           "nullable": true,
@@ -35955,6 +36482,17 @@ export const EVENT_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
           "name": "Layout"
         }
       },
+      "layout_revision": {
+        "capability": "layout-revision-fence-v1",
+        "description": "Monotonic layout revision of the screen after this layout change.",
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "uint64"
+        }
+      },
       "screen": {
         "nullable": false,
         "presence": "required",
@@ -36406,6 +36944,45 @@ export const EVENT_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
           "kind": "scalar",
           "name": "uint64"
         }
+      },
+      "pins": {
+        "capability": "personal-deltas-v1",
+        "constraints": [
+          "The change set of the list-personal reply's pins since previous_revision, sent with workspaces and only when a pin changed: {removed:[{session_id,workspace_key}], put:[{session_id,workspace_key,profile}], count, digest}. Pins stay in the order of session_id then workspace_key (bytewise). count and digest are the number of pins after the change and a digest of them in order (FNV-1a, 64 bit, over each pin's session_id then a 0x1f byte, workspace_key then a 0x1e byte and profile then a 0x1d byte, as 16 hex digits): a client whose result differs, or that meets a part it does not know, applies nothing of the event and reads list-personal again."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "ref",
+          "name": "JsonValue"
+        }
+      },
+      "previous_revision": {
+        "capability": "personal-deltas-v1",
+        "constraints": [
+          "The personal_revision this subscription was last told (when it started, or by its last personal-changed). Sent only to a subscriber that said personal-deltas-v1 in set-client-info. Apply workspaces only when this is the personal_revision of the list-personal reply you hold; ignore an event whose personal_revision is not above it; read list-personal for any other."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "uint64"
+        }
+      },
+      "workspaces": {
+        "capability": "personal-deltas-v1",
+        "constraints": [
+          "The change set of the list-personal reply's workspaces since previous_revision: {removed:[{session_id,workspace_key}], placed:[{after:{session_id,workspace_key}|null,row}], count, order}. Rows are placed in order, each right after the row it names (null: first), without index: number the rows by their place. count and order (FNV-1a 64 of the keys in order) are the result's; read list-personal when yours differ. Absent when the change is not one of the workspace rows' order and the pins (pins) alone."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "ref",
+          "name": "JsonValue"
+        }
       }
     },
     "kind": "object"
@@ -36841,6 +37418,16 @@ export const EVENT_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
           "name": "Id"
         }
       },
+      "transaction": {
+        "default": null,
+        "description": "The numeric transaction of the request that changed the screen (set-column-dock, set-row-heights, float-pane), as a decimal string, when it sent one.",
+        "nullable": true,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
       "workspace": {
         "nullable": false,
         "presence": "required",
@@ -37094,6 +37681,47 @@ export const EVENT_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
         "type": {
           "kind": "scalar",
           "name": "uint64"
+        }
+      }
+    },
+    "kind": "object"
+  },
+  "sidebar-doc-changed": {
+    "additional_properties": false,
+    "fields": {
+      "changes": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "items": {
+            "kind": "ref",
+            "name": "JsonValue"
+          },
+          "kind": "array"
+        }
+      },
+      "event": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "kind": "literal",
+          "value": "sidebar-doc-changed"
+        }
+      },
+      "previous_revision": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
+      "revision": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
         }
       }
     },

@@ -77,6 +77,21 @@ import Testing
         #expect(relaunches == 1)
     }
 
+    @Test func anInstalledBuildCardShowsItsReleaseNotesAndChannelLink() async {
+        let updater = Self.updater(running: "100") { InstalledBuild(build: "101", shortVersion: "1.0.1") }
+        updater.notesLoader = { build in
+            ReleaseNotes(version: 1, build: build, shortVersion: "1.0.1", date: "2026-12-10", highlights: [],
+                         changes: ["A change waiting in the installed build"])
+        }
+        updater.relaunchInstalledBuild = {}
+        updater.checkInstalledBuild()
+        #expect(updater.readyCard?.notes.moreURL?.absoluteString == "https://github.com/manaflow-ai/cmux/releases/tag/nightly-next")
+        for _ in 0..<100 where updater.readyCard?.notes.changes.isEmpty ?? true {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(updater.readyCard?.notes.changes.map(\.title) == ["A change waiting in the installed build"])
+    }
+
     /// Leo 2026-11-29: "restart to update is sometimes unresponsive/i click and it doesnt seem to do
     /// anything". The relaunch into the installed build started but the app did not quit (a refused or
     /// stalled terminate): the card says Installing… and stays clickable, and a repeat click relaunches again.

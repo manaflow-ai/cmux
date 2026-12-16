@@ -6,8 +6,8 @@ import CmuxNextIcons
 /// One tab in the workspace hover card's tab list, laid out by frame on the card's grid
 /// (Lawrence msg 19245: "alignment here looks bad"): its icon on the card's icon column, its title and
 /// detail line on the card's text column, its status mark right after the title on the title's line, its
-/// trailing text at the end, and on hover a ✕ there that closes the tab (Leo 2026-11-02: "YOU SHOULD BE ABLE
-/// TO CLOSE THESE TABS FROM THE HOVER PREVIEW" / "PLUS THE PLACEMENT LOOKS LIKE SHIT"). The row reaches
+/// trailing text at the end, and on hover a ✕ there that closes the tab (Leo 2026-11-02: "You should be able
+/// to close these tabs from the hover preview" / "Plus the placement looks bad"). The row reaches
 /// `fillOutset` past both edges of the list, so its hover fill has room around the icon while the icon
 /// stays on the column.
 @MainActor
@@ -74,7 +74,7 @@ final class WorkspaceTabHoverCardRow: NSView {
         closeButton.isHidden = true
         closeButton.onPress = { [weak self] in self?.onClose?() }
         for view in [icon, title, detail, trailingLabel, activity, unreadDot, closeButton] { addSubview(view) }
-        addTrackingArea()
+        keepVisibleRectTrackingArea(&tracking, options: [.activeAlways, .mouseEnteredAndExited])
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
     }
@@ -255,7 +255,7 @@ final class WorkspaceTabHoverCardRow: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        addTrackingArea()
+        keepVisibleRectTrackingArea(&tracking, options: [.activeAlways, .mouseEnteredAndExited])
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
@@ -283,13 +283,6 @@ final class WorkspaceTabHoverCardRow: NSView {
     override func mouseUp(with event: NSEvent) {
         pressed = false
         paint()
-    }
-
-    private func addTrackingArea() {
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeAlways, .mouseEnteredAndExited], owner: self)
-        addTrackingArea(area)
-        tracking = area
     }
 
     private func paint() {

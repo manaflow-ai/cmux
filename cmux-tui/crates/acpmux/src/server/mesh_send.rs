@@ -336,7 +336,7 @@ struct Carried {
 }
 
 /// `request` as the relay carries it, or the refusal for what it cannot carry: an attachment. A
-/// class other than result goes as the text's first line, and a `--supersede` key is dropped.
+/// declared class goes as the text's first line, and a `--supersede` key is dropped.
 fn carried(request: &Value, target: &str) -> Result<Carried, RpcError> {
     let mut texts: Vec<&str> = Vec::new();
     // These refusals never say "no session": `acpmux send` turns any error with those words into
@@ -363,8 +363,12 @@ fn carried(request: &Value, target: &str) -> Result<Carried, RpcError> {
     // Nor a class (`prompt_class.rs`): the hub's message has no field for it, so a block, a
     // question or an FYI goes with its class as the first line of the text the receiver reads
     // (`[question]`), and the sender's row says so (`classInline`). Before, it was refused, and
-    // 0 of 9 sends of one batch went (cmuxterm-hq#17418).
-    let inline = crate::prompt_class::declared(request)?.filter(|c| *c != PromptClass::Result);
+    // 0 of 9 sends of one batch went (cmuxterm-hq#17418). A result goes as `[result]` too: the
+    // receiving inbox files a message with no class as an FYI (`hub/inbox.rs`
+    // `default_notice_class`), and an FYI never wakes an idle chat, so a `--class result` send
+    // that left the line off reached an idle lane as an FYI and sat unread (2026-12-13: six
+    // dispatches "delivered", no reply for 25+ minutes).
+    let inline = crate::prompt_class::declared(request)?;
     if let Some(class) = inline {
         texts.insert(0, class_line(class));
     }
@@ -427,8 +431,8 @@ fn sender(
     claim: Option<Value>,
     relay: Option<Value>,
 ) -> Sender {
-    // A program outside any session (`ACPMUX_FROM=glaeda-land`) with no relay of its own is its
-    // own relay: the record names it, so a receiver reads "glaeda-land on HOST", not the machine.
+    // A program outside any session (`ACPMUX_FROM=cmux-land`) with no relay of its own is its
+    // own relay: the record names it, so a receiver reads "cmux-land on HOST", not the machine.
     let relay = match caller {
         Some(_) => None,
         None => relay.or_else(|| program_relay(named.as_deref())),
@@ -582,8 +586,22 @@ fn status_of(receipt: &Receipt, target: &str) -> Value {
         "refused" | "expired" => "failed",
         _ => "queued",
     };
-    let accepted = matches!(status, "delivered" | "read" | "acked")
-        .then(|| json!({"promptId": receipt.prompt_id, "detail": receipt.detail}));
+    let accepted = matches!(status, "delivered" | "read" | "acked").then(|| {
+        let mut accepted = json!({"promptId": receipt.prompt_id, "detail": receipt.detail});
+        // The receiver acked it into an idle inbox that does not wake for it (`mesh_relay.rs`
+        // `acceptance`): the same `heldInInbox` a peer or local delivery carries, so `send
+        // --status` reads "inbox (receiver idle, not woken)", never plain "delivered". A receipt
+        // the receiver has read since is no longer held.
+        let held = status == "delivered"
+            && receipt
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with(super::mesh_relay::HELD_DETAIL));
+        if held {
+            accepted[crate::rpc::HELD_IN_INBOX] = json!(true);
+        }
+        accepted
+    });
     let error = (status == "failed")
         .then(|| receipt.detail.clone().unwrap_or_else(|| receipt.state.clone()));
     let updated = receipt

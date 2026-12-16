@@ -36,7 +36,8 @@ from real_git import real_git  # noqa: E402
 SOURCE = Path(__file__).resolve().parents[1]
 INSTALLER = "scripts/install-git-hooks.sh"
 AGENT_VARS = ("CMUX_AGENT", "CMUX_REQUIRE_FORMATTERS", "CI", "CLAUDECODE", "CODEX_CI", "CODEX_THREAD_ID",
-              "CODEX_SANDBOX", "CMUX_WEB_LINT_SKIP_REASON", "CMUX_LOCAL_HEAVY_CHECKS", "CMUX_WEB_LINT_STRICT",
+              "CODEX_SANDBOX", "CMUX_WEB_LINT_SKIP_REASON", "CMUX_WEB_LINT_REMOTE", "CMUX_LOCAL_HEAVY_CHECKS",
+              "CMUX_WEB_LINT_STRICT",
               "CMUX_WEB_LINT_TIMEOUT_SECONDS", "CMUX_PREPUSH_GATE_TIMEOUT_SECONDS",
               "CMUX_PREPUSH_QUEUE_HELD", "CMUX_PREPUSH_PASS_KEY_HELD")
 # A web lint finding never stops a push in the hook unless CMUX_WEB_LINT_STRICT=1 (lint never stops a push). The
@@ -90,6 +91,15 @@ exit $status
 """
 
 
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _process_gone_importlib  # noqa: E402
+from os import path as _process_gone_path  # noqa: E402
+_process_gone_spec = _process_gone_importlib.spec_from_file_location(
+    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
+process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
+
+
 def load_lint(repo):
     import importlib.util
     spec = importlib.util.spec_from_file_location("web_lint_prepush", repo / "scripts/web_lint_prepush.py")
@@ -109,13 +119,34 @@ class WebLintPrePushTests(unittest.TestCase):
         self.global_config = self.root / "gitconfig"
         self.global_config.write_text("[user]\n\tname = Fixture\n\temail = fixture@example.com\n")
         self.eslint_log = self.root / "eslint.log"
+        # The cross-process heavy-check pool keys its lock files by cgroup under the shared temp dir: on a CI runner
+        # the job's own fast gates hold those slots, so an in-process lint.main() here waited on them and its light
+        # checks finished first (cmux#71067's red: "light checks run beside the type-aware one"). Each test, its own.
+        pool = mock.patch.dict(os.environ, {"CMUX_HEAVY_POOL_DIR": str(self.root / "heavy-pool")})
+        pool.start()
+        self.addCleanup(pool.stop)
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith("GIT_") and key not in AGENT_VARS}
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.global_config),
                         HOME=str(self.root), ESLINT_LOG=str(self.eslint_log), CMUX_WEB_LINT_STRICT="1")
+        # The fixture's stand-in checks use no memory: it opts in (CMUX_LOCAL_HEAVY_CHECKS=1) so the unset default's
+        # free-memory gate (UnsetHeavyDefaultTests) never reads this host's memory. A test that says "0" still wins.
+        self.env["CMUX_LOCAL_HEAVY_CHECKS"] = "1"
+        opted = mock.patch.dict(os.environ, {"CMUX_LOCAL_HEAVY_CHECKS": "1"})
+        opted.start()
+        self.addCleanup(opted.stop)
         # The hook's queue is host-wide (/tmp), independent of HOME. Fixture pushes must not wait behind
         # another suite or a real push, nor inherit a parent's claim that it already holds a slot.
         self.env["CMUX_PREPUSH_QUEUE_DIR"] = str(self.root)
+        # Same for the heavy-check pool (heavy_pool_slot(): flock'd slots under /tmp keyed by the cgroup memory
+        # limit). On a CI host every runner sits under one limited slice, so a fixture's stand-in tsgolint waited
+        # for another job's real one and ran after the light checks, not beside them (#70726's linux jobs
+        # 142388351277 and 142398296728, two hosts). In-process lint.main() calls read os.environ, so set both.
+        pool = str(self.root / "heavy-pool")
+        self.env["CMUX_HEAVY_POOL_DIR"] = pool
+        environ = mock.patch.dict(os.environ, {"CMUX_HEAVY_POOL_DIR": pool})
+        environ.start()
+        self.addCleanup(environ.stop)
         git_fixture_env.without_auto_maintenance(self.env)
         self.stub_lint_tools()
 
@@ -174,6 +205,10 @@ class WebLintPrePushTests(unittest.TestCase):
             INSTALLER,
             "scripts/web_lint_prepush.py",
             "scripts/ci/fast_gate_webviews_checks.py",
+            "scripts/ci/ci_scratch.py",
+            # ci_scratch.py as the CI overlay lays it imports run_bounded from here; without it every run that
+            # loads fast_gate_webviews_checks stops on ModuleNotFoundError.
+            "scripts/ci/ci_process_tree.py",
             "scripts/cmux-next/prepush-gate.py",
             "scripts/cmux-next/push_range.py",
             "scripts/cmux-next/git_batch.py",
@@ -907,14 +942,7 @@ class WebLintPrePushTests(unittest.TestCase):
                       "started. The push goes on;", result.stderr)
         self.assertLess(took, 60, "the limit must end the step, not the 300 s sleep")
         grandchild = int(pid_file.read_text())
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            try:
-                os.kill(grandchild, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.1)
-        else:
+        if not process_gone.died(grandchild, within=10):
             os.kill(grandchild, 9)
             self.fail("the step's grandchild outlived the limit: the hook must stop the whole process group")
 
@@ -988,6 +1016,24 @@ class WebLintPrePushTests(unittest.TestCase):
         skipped = self.push(CMUX_WEB_LINT_SKIP_REASON="check-lanes is red on base abc1234 too")
         self.assertEqual(skipped.returncode, 0, skipped.stderr)
         self.assertIn("web lint skipped: check-lanes is red on base abc1234 too", skipped.stderr)
+
+    def test_a_host_that_lints_remotely_runs_nothing_and_needs_no_skip(self):
+        # 2026-12-02: the laptop's agents skipped a 5-minute lint with a reason or --no-verify; CI runs it anyway.
+        self.write("webviews/src/app.ts", "export const app = BAD_LANE;\n")
+        self.commit("bad")
+        # CMUX_WEB_LINT_STRICT=1 still lints here and refuses.
+        strict = self.push(CMUX_WEB_LINT_REMOTE="1", CMUX_WEB_LINT_STRICT="1")
+        self.assertNotEqual(strict.returncode, 0, strict.stderr)
+        self.assertNotIn("web lint runs remotely", strict.stderr)
+        # A leftover short skip reason does not refuse it; nothing runs, not even a lint tree.
+        env, trees = self.logged_trees()
+
+        result = self.push(CMUX_WEB_LINT_REMOTE="1", CMUX_WEB_LINT_SKIP_REASON="red", **HOOK_DEFAULT, **env)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("web lint runs remotely on this host (CMUX_WEB_LINT_REMOTE=1)", result.stderr)
+        self.assertEqual(trees(), [])
+        self.assertNotIn("web lint skipped", result.stderr)
 
     def lint_range(self, *extra):
         """web_lint_prepush.py on HEAD~1..HEAD, as the fast gates run it on a pull request merged with its base."""
@@ -1511,6 +1557,7 @@ class WebLintPrePushTests(unittest.TestCase):
         self.commit("web, webviews and tui changes")
         head = self.git("rev-parse", "HEAD").stdout.strip()
         lint = load_lint(self.repo)
+        stand_ins = f"{self.repo / 'webviews/node_modules/.bin'}{os.pathsep}{os.environ['PATH']}"
 
         def normal(area, words):
             return f"{Path(area).name}: {' '.join([Path(words[0]).name, *words[1:]])}"
@@ -1557,7 +1604,9 @@ class WebLintPrePushTests(unittest.TestCase):
                     with self.subTest(heavy=heavy, fix=fix, where=where):
                         if where == "lint tree":
                             self.git("checkout", "--quiet", "HEAD~1")
-                        env = {"CMUX_LOCAL_HEAVY_CHECKS": heavy, "GITHUB_ACTIONS": "", "CI": ""}
+                        # The fixture's bun stand-in on PATH: what a host with bun plans and runs, on any host (a
+                        # Linux pool runner has npm and no bun, and both runs then stop at the refused install).
+                        env = {"CMUX_LOCAL_HEAVY_CHECKS": heavy, "GITHUB_ACTIONS": "", "CI": "", "PATH": stand_ins}
                         # The dry run first: the run writes build and install stamps, which change what comes next.
                         with mock.patch.dict(os.environ, env), \
                                 mock.patch.object(lint, "build_current", lambda repo, build: False), \
@@ -1638,7 +1687,10 @@ class WebLintPrePushTests(unittest.TestCase):
             stderr.seek(0)
             stderr.truncate()
             spawned.clear()
-            with mock.patch.dict(os.environ, {"CMUX_LOCAL_HEAVY_CHECKS": "1", "GITHUB_ACTIONS": "", "CI": ""}), \
+            # The fixture's bun stand-in on PATH, so the install runs on a host without bun too.
+            stand_ins = f"{self.repo / 'webviews/node_modules/.bin'}{os.pathsep}{os.environ['PATH']}"
+            with mock.patch.dict(os.environ, {"CMUX_LOCAL_HEAVY_CHECKS": "1", "GITHUB_ACTIONS": "", "CI": "",
+                                              "PATH": stand_ins}), \
                     mock.patch.object(lint.subprocess, "run", spy), mock.patch("sys.stderr", stderr):
                 self.assertEqual(lint.main(["--repo", str(self.repo), "--base", "HEAD~2", "--head", "HEAD", *argv]), 0)
             return stderr.getvalue()
@@ -1670,7 +1722,21 @@ class WebLintPrePushTests(unittest.TestCase):
         lint = load_lint(self.repo)
         real = subprocess.run
         lock = threading.Lock()
-        running, peak, overlapped = set(), {}, []
+        running, peak, overlapped, stalled = set(), {}, [], []
+        cores = {0, 1}
+        # Set once a light check and a type-aware one run at the same time. Which thread reaches its core first is
+        # the OS's call: the type-aware one takes its own slot and the pool's before a core, so on a quiet machine
+        # both light checks often took the two cores, ran their whole simulated time, and only then let it start
+        # (9 of 10 runs alone on an 8-core Linux runner, at 8b2d7302 and 5db11918 alike), and nothing ever ran
+        # beside it. Each check now waits for one of the other kind to run beside it, under a deadline, so the
+        # overlap is an event the run reaches whatever the thread order, never a race against a sleep. A light check
+        # does not wait when light checks hold every core: the type-aware one needs one of them to start.
+        beside = threading.Event()
+        # With a right pool no wait runs out: whichever kind waits first, the other has a free core (a type-aware one
+        # holds the gate and its pool slot, a second light one never waits). A wait that runs out is the failure: the
+        # other kind could not start beside this check (light checks held behind the gate, or a queued type-aware
+        # check holding the core a light one needed).
+        rendezvous_deadline = 30.0
 
         def weighty(words):
             return words[:2] in (["vp", "lint"], ["vp", "check"]) or "check:nested" in words
@@ -1682,19 +1748,26 @@ class WebLintPrePushTests(unittest.TestCase):
             if Path(words[0]).name == "git":
                 return real(command, *args, **kwargs)
             if Path(words[0]).name == "sh" and words[1:2] == ["-c"]:
-                words = words[2:]
+                # Outside CI a check is `nice sh -c STRING`: STRING is one argument, so split it into its words.
+                words = " ".join(words[2:]).split()
             words = [Path(words[0]).name, *words[1:]]
             name = " ".join(words)
             with lock:
                 running.add(name)
                 heavy_now = [n for n in running if weighty(n.split())]
+                light_now = [n for n in running if not weighty(n.split())]
                 peak["heavy"] = max(peak.get("heavy", 0), len(heavy_now))
                 peak["all"] = max(peak.get("all", 0), len(running))
                 peak["seen"] = peak.get("seen", 0) + 1
-                if not weighty(words) and heavy_now:
+                if heavy_now and light_now:
                     overlapped.append(name)
-            # sleep-ok: a simulated command run time, the window the pool's overlap is measured in:
-            # long enough for the pool to start whatever it would run beside this one.
+                    beside.set()
+                waits = not beside.is_set() and (weighty(words) or len(light_now) < len(cores))
+            if waits and not beside.wait(rendezvous_deadline):
+                with lock:
+                    stalled.append(name)
+            # sleep-ok: a simulated command run time, the window the caps are measured in: long enough for the pool
+            # to start whatever it would wrongly run beside this one (a third check, a second type-aware one).
             time.sleep(0.3)
             with lock:
                 running.discard(name)
@@ -1704,9 +1777,11 @@ class WebLintPrePushTests(unittest.TestCase):
         for ci in ("true", ""):
             peak.clear()
             overlapped.clear()
+            stalled.clear()
+            beside.clear()
             with mock.patch.dict(os.environ, {"CMUX_LOCAL_HEAVY_CHECKS": "1", "GITHUB_ACTIONS": ci, "CI": ""}), \
                     mock.patch.object(lint.subprocess, "run", spy), \
-                    mock.patch.object(lint.os, "sched_getaffinity", lambda pid: {0, 1}, create=True), \
+                    mock.patch.object(lint.os, "sched_getaffinity", lambda pid: cores, create=True), \
                     mock.patch("sys.stderr", new_callable=lambda: open(os.devnull, "w")):
                 self.assertEqual(lint.heavy_slots(), 1, f"CI={ci!r}: type-aware slots on 2 cores")
                 self.assertEqual(lint.main(["--repo", str(self.repo), "--base", "HEAD~1", "--head", head]), 0)
@@ -1714,6 +1789,8 @@ class WebLintPrePushTests(unittest.TestCase):
             self.assertEqual(peak.get("heavy"), 1, f"CI={ci!r}: type-aware checks at once on 2 cores")
             self.assertLessEqual(peak.get("all", 0), 2, f"CI={ci!r}: checks at once on 2 cores")
             self.assertTrue(overlapped, f"CI={ci!r}: light checks run beside the type-aware one, not after it")
+            self.assertEqual(stalled, [], f"CI={ci!r}: checks that ran alone past the deadline, the other kind "
+                                          "kept from starting beside them")
 
     def test_new_only_reruns_a_piece_on_the_base_niced_and_capped(self):
         # Both the head and the base fail `vp lint` with the same finding: the base rerun is a second type check,
@@ -1782,6 +1859,39 @@ class WebLintPrePushTests(unittest.TestCase):
         with mock.patch.object(lint.shutil, "which", lambda name: None):
             missing = lint.ensure_deps(self.repo, "webviews", force=True)
         self.assertIn("bun is not on PATH", missing.output)
+
+    def test_a_host_without_bun_plans_the_refused_install_it_runs(self):
+        # A Linux pool runner with npm and no bun (run 48985041747): the dry run listed `bun install` and every check,
+        # while the run stopped at ensure_deps' "bun is not on PATH" and spawned none of them. The plan now names the
+        # refusal and holds the checks back, as the run does.
+        self.heavy_fixture()
+        (self.repo / "webviews/bun.lock").write_text("{}\n")
+        self.commit("a lockfile, so the run installs")
+        lint = load_lint(self.repo)
+        plan = lint.make_plan(self.repo, ["webviews/src/app.ts"], guard_executed=False)
+        real_which, real_run = shutil.which, subprocess.run
+        no_bun = lambda name, *a, **k: None if Path(name).name == "bun" else real_which(name, *a, **k)
+        spawned = []
+
+        def spy(command, *args, **kwargs):
+            words = command.split() if isinstance(command, str) else [str(w) for w in command]
+            if Path(words[0]).name == "git":
+                return real_run(command, *args, **kwargs)
+            spawned.append(" ".join(words))
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with mock.patch.object(lint.shutil, "which", no_bun), mock.patch.object(lint.subprocess, "run", spy), \
+                mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
+            _, setup, fixes, jobs = lint.plan_steps(self.repo, plan, False, True, True, "web-lint")
+            results = lint.run_plan(self.repo, plan, fix=False)
+
+        self.assertEqual(spawned, [], "the run spawns nothing after a refused install")
+        self.assertEqual([(r.label, r.returncode) for r in results], [("webviews", 127)])
+        self.assertIn("bun is not on PATH", results[0].output)
+        self.assertEqual((fixes, jobs), ([], []), "the plan holds back the checks the run never starts")
+        self.assertEqual([lint.shown(step) for step in setup if isinstance(step[1], str)],
+                         [lint.shown(step) for step in setup])
+        self.assertTrue(setup and all("bun is not on PATH" in lint.shown(step) for step in setup), setup)
 
     def test_a_nested_check_runner_resolves_to_its_pieces(self):
         lint = load_lint(self.repo)
@@ -2871,26 +2981,26 @@ class InstalledBunTests(unittest.TestCase):
 
     def test_the_installers_bun_is_put_on_path_when_none_is_there(self):
         bun = self.install(self.home / ".bun")
-        environ = {"PATH": str(self.empty)}
+        environ = git_fixture_env.fixture_env({"PATH": str(self.empty)})
         self.assertTrue(self.lint.add_installed_bun_to_path(environ, home=self.home))
         self.assertEqual(environ["PATH"], os.pathsep.join([str(bun.parent), str(self.empty)]))
         self.assertEqual(shutil.which("bun", path=environ["PATH"]), str(bun))
 
     def test_bun_install_names_the_directory(self):
         bun = self.install(self.home / "custom")
-        environ = {"PATH": str(self.empty), "BUN_INSTALL": str(self.home / "custom")}
+        environ = git_fixture_env.fixture_env({"PATH": str(self.empty), "BUN_INSTALL": str(self.home / "custom")})
         self.assertTrue(self.lint.add_installed_bun_to_path(environ, home=self.home))
         self.assertTrue(environ["PATH"].startswith(str(bun.parent)))
 
     def test_a_bun_already_on_path_wins_and_path_is_left_alone(self):
         self.install(self.home / ".bun")
         on_path = self.install(self.home / "first")
-        environ = {"PATH": str(on_path.parent)}
+        environ = git_fixture_env.fixture_env({"PATH": str(on_path.parent)})
         self.assertFalse(self.lint.add_installed_bun_to_path(environ, home=self.home))
         self.assertEqual(environ["PATH"], str(on_path.parent))
 
     def test_no_bun_anywhere_leaves_path_alone(self):
-        environ = {"PATH": str(self.empty)}
+        environ = git_fixture_env.fixture_env({"PATH": str(self.empty)})
         self.assertFalse(self.lint.add_installed_bun_to_path(environ, home=self.home))
         self.assertEqual(environ["PATH"], str(self.empty))
 
@@ -2957,6 +3067,179 @@ class FreeMemoryHeavyTests(unittest.TestCase):
         ok, err = self.run_it("lots", 32 * 1024 * 1024)
         self.assertFalse(ok)
         self.assertIn("not a number", err)
+
+
+class UnsetHeavyDefaultTests(unittest.TestCase):
+    """With CMUX_LOCAL_HEAVY_CHECKS unset (a person's own hook, or a host the fleet never told), the type-aware lint
+    runs here only when free memory holds its peak (HEAVY_PEAK_GIB) and no other push on the host holds HEAVY_LOCK.
+    2026-12-13: a push's tsgolint at 5.8 GB on a 16 GB Mac with little disk free and swap at its segment limit, and
+    the Mac reset. "1" keeps the old run-anyway; macOS reads vm_stat."""
+
+    VM_STAT = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+               "Pages free:                               65536.\n"
+               "Pages active:                            500000.\n"
+               "Pages inactive:                          131072.\n"
+               "Pages speculative:                        65536.\n"
+               "Pages throttled:                              0.\n"
+               "Pages wired down:                        200000.\n"
+               "Pages purgeable:                          10000.\n")
+
+    def setUp(self):
+        self.lint = load_lint(Path(__file__).resolve().parent.parent)
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(self.release)
+
+    def release(self):
+        if self.lint._heavy_lock is not None:
+            self.lint._heavy_lock.close()
+            self.lint._heavy_lock = None
+
+    def gate(self, free, value=None):
+        env = {"CI": "", "GITHUB_ACTIONS": "", "CMUX_LOCAL_HEAVY_WHEN_FREE_GB": "", "XDG_RUNTIME_DIR": str(self.tmp)}
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch.object(self.lint, "available_gib", return_value=free), \
+                mock.patch("sys.stderr", err):
+            os.environ.pop("CMUX_LOCAL_HEAVY_CHECKS", None)
+            if value is not None:
+                os.environ["CMUX_LOCAL_HEAVY_CHECKS"] = value
+            return self.lint.local_heavy_checks("pre-push"), err.getvalue()
+
+    def test_unset_with_less_free_memory_than_the_peak_leaves_the_type_check_to_ci(self):
+        ok, err = self.gate(4.0)
+        self.assertFalse(ok)
+        self.assertIn("free memory 4.0 GiB is under 9 GiB", err)
+
+    def test_unset_with_room_for_the_peak_runs_here_and_holds_the_host_lock(self):
+        ok, err = self.gate(32.0)
+        self.assertTrue(ok)
+        self.assertIsNotNone(self.lint._heavy_lock)
+        self.assertIn("running the type check", err)
+
+    def test_unset_while_another_push_holds_the_lock_leaves_it_to_ci(self):
+        import fcntl
+        holder = open(self.tmp / self.lint.HEAVY_LOCK, "a")
+        self.addCleanup(holder.close)
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        ok, err = self.gate(32.0)
+        self.assertFalse(ok)
+        self.assertIn("another push", err)
+
+    def test_unset_where_memory_cannot_be_read_runs_as_before(self):
+        self.assertTrue(self.gate(None)[0])
+
+    def test_an_explicit_opt_in_runs_whatever_the_memory(self):
+        for value in ("1", "true", "yes"):
+            with self.subTest(value=value):
+                self.assertTrue(self.gate(4.0, value)[0])
+
+    def test_one_process_asking_twice_keeps_its_own_lock(self):
+        self.assertTrue(self.gate(32.0)[0])
+        self.assertTrue(self.gate(32.0)[0])
+
+    def test_macos_free_memory_is_free_inactive_and_speculative_pages(self):
+        # (65536 + 131072 + 65536) pages of 16 KiB = 4 GiB
+        self.assertAlmostEqual(self.lint.vm_stat_available_gib(self.VM_STAT), 4.0)
+        self.assertIsNone(self.lint.vm_stat_available_gib("not vm_stat"))
+
+    def test_available_reads_vm_stat_where_there_is_no_proc_meminfo(self):
+        with mock.patch.object(self.lint, "cgroup_headroom_gib", return_value=None), \
+                mock.patch.object(self.lint, "vm_stat_text", return_value=self.VM_STAT):
+            self.assertAlmostEqual(self.lint.available_gib(str(self.tmp / "no-meminfo")), 4.0)
+
+
+class MacMemoryPressureTests(unittest.TestCase):
+    """macOS's free figure (free + inactive + speculative pages) does not see swap or compressor pressure: the Mac
+    that reset on 2026-12-13 was deep in swap and still showed inactive pages free. The gate also refuses when swap
+    in use reaches HEAVY_SWAP_MAX_GIB (sysctl vm.swapusage) or the kernel's memory pressure level (what
+    memory_pressure prints; sysctl kern.memorystatus_vm_pressure_level) is not normal."""
+
+    SWAP_HEAVY = "total = 8192.00M  used = 6144.00M  free = 2048.00M  (encrypted)"
+    SWAP_LIGHT = "total = 1024.00M  used = 120.50M  free = 903.50M  (encrypted)"
+    VM_STAT = UnsetHeavyDefaultTests.VM_STAT
+
+    def setUp(self):
+        self.lint = load_lint(Path(__file__).resolve().parent.parent)
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(self.release)
+
+    def release(self):
+        if self.lint._heavy_lock is not None:
+            self.lint._heavy_lock.close()
+            self.lint._heavy_lock = None
+
+    def gate(self, free, swap, level, value=None, floor=""):
+        env = {"CI": "", "GITHUB_ACTIONS": "", "CMUX_LOCAL_HEAVY_WHEN_FREE_GB": floor, "XDG_RUNTIME_DIR": str(self.tmp)}
+        answers = {"vm.swapusage": swap, "kern.memorystatus_vm_pressure_level": level}
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch.object(self.lint, "available_gib", return_value=free), \
+                mock.patch.object(self.lint, "sysctl_text", side_effect=lambda name: answers.get(name, "")), \
+                mock.patch("sys.stderr", err):
+            os.environ.pop("CMUX_LOCAL_HEAVY_CHECKS", None)
+            if value is not None:
+                os.environ["CMUX_LOCAL_HEAVY_CHECKS"] = value
+            return self.lint.local_heavy_checks("pre-push"), err.getvalue()
+
+    def test_a_swap_heavy_mac_with_free_pages_leaves_it_to_ci(self):
+        ok, err = self.gate(12.0, self.SWAP_HEAVY, "1")
+        self.assertFalse(ok)
+        self.assertIn("swap", err)
+        self.assertIsNone(self.lint._heavy_lock)
+
+    def test_memory_pressure_that_is_not_normal_leaves_it_to_ci(self):
+        for level in ("2", "4"):
+            ok, err = self.gate(12.0, self.SWAP_LIGHT, level)
+            self.assertFalse(ok, level)
+            self.assertIn("memory pressure", err)
+
+    def test_a_calm_mac_with_room_runs_here(self):
+        ok, err = self.gate(12.0, self.SWAP_LIGHT, "1")
+        self.assertTrue(ok)
+        self.assertIn("running the type check", err)
+
+    def test_unread_swap_and_pressure_do_not_refuse(self):
+        self.assertTrue(self.gate(12.0, "", "")[0])
+
+    def test_swap_used_is_read_from_vm_swapusage(self):
+        self.assertAlmostEqual(self.lint.swap_used_gib(self.SWAP_HEAVY), 6.0)
+        self.assertAlmostEqual(self.lint.swap_used_gib("total = 0.00M  used = 0.00M  free = 0.00M"), 0.0)
+        self.assertIsNone(self.lint.swap_used_gib(""))
+
+    def test_zero_plus_a_floor_gates_on_that_floor(self):
+        ok, err = self.gate(3.0, self.SWAP_LIGHT, "1", value="0", floor="4")
+        self.assertFalse(ok)
+        self.assertIn("under 4 GiB", err)
+        ok, err = self.gate(8.0, self.SWAP_LIGHT, "1", value="0", floor="4")
+        self.assertTrue(ok)
+        self.assertIn("(floor 4)", err)
+
+    def test_zero_without_a_floor_never_runs_here(self):
+        self.assertFalse(self.gate(64.0, self.SWAP_LIGHT, "1", value="0")[0])
+
+    def test_a_process_that_already_holds_the_lock_runs_without_reading_memory(self):
+        self.lint._heavy_lock = open(self.tmp / "held", "a")
+        with mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}), \
+                mock.patch.object(self.lint, "available_gib", side_effect=AssertionError("read memory")), \
+                mock.patch.object(self.lint, "sysctl_text", side_effect=AssertionError("read sysctl")):
+            os.environ.pop("CMUX_LOCAL_HEAVY_CHECKS", None)
+            self.assertTrue(self.lint.local_heavy_checks("pre-push"))
+
+    def test_macos_worker_count_follows_vm_stat(self):
+        # F2: available_gib() now answers on macOS (vm_stat), so heavy_slots() bounds weighty checks by it
+        # instead of by physical memory.
+        real = self.lint.available_gib
+        missing = str(self.tmp / "no-meminfo")
+        big = self.VM_STAT.replace("Pages free:                               65536.",
+                                   "Pages free:                             2555904.")  # + 38 GiB = 42 GiB
+        for text, want in ((self.VM_STAT, 1), (big, 4)):
+            with mock.patch.object(self.lint, "in_ci", return_value=False), \
+                    mock.patch.object(self.lint, "usable_cores", return_value=10), \
+                    mock.patch.object(self.lint, "cgroup_headroom_gib", return_value=None), \
+                    mock.patch.object(self.lint, "vm_stat_text", return_value=text), \
+                    mock.patch.object(self.lint, "host_memory_bytes", side_effect=AssertionError("physical memory")), \
+                    mock.patch.object(self.lint, "available_gib", side_effect=lambda *a, **k: real(missing, **k)):
+                self.assertEqual(self.lint.heavy_slots(), want)
 
 
 class CgroupHeadroomTests(unittest.TestCase):
@@ -3066,6 +3349,32 @@ class HeavyPoolTests(unittest.TestCase):
         self.assertIn("waits for one of 1 slot(s) of tasks.slice", second.stderr)
         self.assertGreater(time.monotonic() - started, 0.5)
 
+    def test_a_mac_with_no_cgroup_pools_on_host_memory(self):
+        # A 16 GiB Mac: no /proc/meminfo and no cgroup, so heavy_slots() went by cores alone
+        # and no cross-process pool applied: one lane's pre-push ran `vp lint` and `vp check` side by side, two
+        # tsgolint at 6 GB each, and swap took the shared APFS volume from 17 to 8 GiB free in 60 s.
+        with mock.patch.object(self.lint, "in_ci", return_value=False), \
+                mock.patch.object(self.lint, "memory_caps", return_value=[]), \
+                mock.patch.object(self.lint, "host_memory_bytes", return_value=16 * 1024 ** 3), \
+                mock.patch.object(self.lint, "usable_cores", return_value=10):
+            self.assertEqual(self.lint.pool_caps(), [("host", 16 * 1024 ** 3)])
+            self.assertEqual(self.lint.pool_slots(16 * 1024 ** 3), 1)
+            with mock.patch.object(self.lint, "available_gib", return_value=None):
+                self.assertEqual(self.lint.heavy_slots(), 1)
+        with mock.patch.object(self.lint, "in_ci", return_value=False), \
+                mock.patch.object(self.lint, "memory_caps", return_value=[("tasks.slice", 7 * 1024 ** 3)]):
+            self.assertEqual(self.lint.pool_caps(), [("tasks.slice", 7 * 1024 ** 3)])
+        with mock.patch.object(self.lint, "in_ci", return_value=True), \
+                mock.patch.object(self.lint, "memory_caps", return_value=[]):
+            self.assertEqual(self.lint.pool_caps(), [])
+
+    def test_the_host_pool_is_one_per_host_whatever_tmpdir_says(self):
+        # Each lane on a Mac gets its own TMPDIR; a pool under it bounds only that lane.
+        with mock.patch.dict(os.environ, {"TMPDIR": str(self.tmp / "lane-a")}):
+            os.environ.pop("CMUX_HEAVY_POOL_DIR", None)
+            self.assertEqual(self.lint.pool_directory("host").parent.parent, Path("/tmp"))
+            self.assertEqual(self.lint.pool_directory("host"), self.lint.pool_directory("host"))
+
     def test_no_limit_holds_nothing(self):
         with self.lint.heavy_pool_slot("x", cap=None):
             pass
@@ -3152,4 +3461,6 @@ class BloblessMirrorRefTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    import unittest_shard
+
+    unittest_shard.main()
