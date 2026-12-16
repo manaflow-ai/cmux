@@ -80,7 +80,9 @@ def switches(page: Page, pane: str) -> list[dict]:
         key = row["data"].get("rowKey")
         base = f'[data-row-key="{key}"] button[role=switch]'
         state = page.query(base)
-        if not state or "disabled" in state[0]["data"]:
+        # A row with several switches (a list row) needs its own selector per switch; its
+        # "old state" would match a sibling switch here.
+        if len(state) != 1 or "disabled" in state[0]["data"]:
             continue
         on = "checked" in state[0]["data"]
         now, was = (f"{base}[data-unchecked]", f"{base}[data-checked]") if on else (f"{base}[data-checked]", f"{base}[data-unchecked]")
@@ -122,10 +124,10 @@ def burst(page: Page) -> dict:
         on = next((e["data"]["textSize"] for e in page.query("label[data-on] input[data-text-size]")), None)
         if not timeline or timeline[-1]["on"] != on:
             timeline.append({"at_ms": round((time.perf_counter() - start) * 1000, 1), "on": on})
-    settled = page(action="wait", selector="label[data-on] input[data-text-size]", timeout_ms=15000)
+    settled = page(action="wait", selector="label[data-on]:has(input[data-text-size])", timeout_ms=15000)
     timeline.append({"at_ms": round((time.perf_counter() - start) * 1000, 1), "on": next((e["data"]["textSize"] for e in page.query("label[data-on] input[data-text-size]")), None), "settled": bool(settled.get("matched"))})
     page(action="click", selector="label:has(input[data-text-size=\"default\"])")
-    page(action="wait", selector="label[data-on] input[data-text-size=\"default\"]", timeout_ms=15000)
+    page(action="wait", selector="label[data-on]:has(input[data-text-size=\"default\"])", timeout_ms=15000)
     return {"clicked": steps, "clicks_ms": clicks_ms, "click_each_ms": each, "timeline": timeline, "final": timeline[-1]["on"] if timeline else None}
 
 
