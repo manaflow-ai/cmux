@@ -734,6 +734,14 @@ class PlanTest(unittest.TestCase):
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CMUXCommit": commit, "CFBundleVersion": "1"}))
         return app
 
+    def fake_web_app(self, commit: str) -> Path:
+        """A fake app that declares the fixture's web ABI, so a web-only change plans no build."""
+        app = self.fake_app(commit)
+        abi = app / hv.hot().APP_ABI
+        abi.parent.mkdir(parents=True, exist_ok=True)
+        abi.write_text('{"abi": 3}\n')
+        return app
+
     def test_run_on_uncarried_app_change_exits_3_with_its_plan_and_makes_no_copy(self):
         """A resource or manifest change still needs a complete build and makes no copy."""
         head = self.fx.change({"Packages/macOS/CmuxNext/Resources/Info.plist": "plist\n"})
@@ -761,7 +769,7 @@ class PlanTest(unittest.TestCase):
         stop.assert_not_called()
 
     def test_failed_copy_inspection_preserves_the_existing_copy(self):
-        app = self.fake_app(self.fx.base)
+        app = self.fake_web_app(self.fx.base)
         head = self.fx.change({"webviews/src/app.tsx": "export const title = 'new'\n"})
         with unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
                 unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
@@ -776,7 +784,7 @@ class PlanTest(unittest.TestCase):
         stop.assert_not_called()
 
     def test_failed_existing_copy_stop_aborts_replacement(self):
-        app = self.fake_app(self.fx.base)
+        app = self.fake_web_app(self.fx.base)
         head = self.fx.change({"webviews/src/app.tsx": "export const title = 'new'\n"})
         for remake in (None, "another golden app"):
             for raises in (False, True):
