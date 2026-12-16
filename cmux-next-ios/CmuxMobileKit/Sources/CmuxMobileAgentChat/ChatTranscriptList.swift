@@ -2650,9 +2650,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let moved = visible.minY - (lastCommitTop ?? visible.minY)
         lastCommitTop = visible.minY
         let aheadMargin = 2 * screen, behindMargin = Self.changedNowMargin * screen
-        let above = moved > 0.5 ? behindMargin : aheadMargin
-        let below = moved < -0.5 ? behindMargin : aheadMargin
-        let nearForChanged = CGRect(x: visible.minX, y: visible.minY - above, width: visible.width, height: visible.height + above + below)
+        let marginAbove = moved > 0.5 ? behindMargin : aheadMargin
+        let marginBelow = moved < -0.5 ? behindMargin : aheadMargin
+        let nearForChanged = CGRect(x: visible.minX, y: visible.minY - marginAbove, width: visible.width,
+                                    height: visible.height + marginAbove + marginBelow)
         let cellWidth = layout.columnWidth
         var budget = Self.steadySyncRows
         var late: [String] = []
