@@ -197,8 +197,8 @@ lume_env=(env HOME="$lume_home" CFFIXED_USER_HOME="$lume_home" XDG_CONFIG_HOME="
   LUME_TELEMETRY_ENABLED=0 LUME_LOG_LEVEL=error "$lume_dir/lume")
 lume() { "${lume_env[@]}" "$@"; }
 note "lume home $lume_home"
-# Every base or clone this script deletes goes to deletes.log beside it, with the time, the run and the reason. On cmux34
-# (2026-12-16) the 23 GB base went between 06:41Z and 06:46Z and no log named the deleter.
+# Every base or clone this script deletes goes to deletes.log beside it, with the time, the run and the reason. On one
+# bench Mac (2026-12-16) the 23 GB base went between 06:41Z and 06:46Z and no log named the deleter.
 lume_delete() {
   printf '%s pid=%s suite=%s delete %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$suite" "$1" "$2" >>"$lume_home/deletes.log"
   note "deleting $1: $2"
