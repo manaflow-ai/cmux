@@ -737,7 +737,7 @@ impl Engine {
             }
             "list_windows" => {
                 self.authorize(&config, ctx, Access::Discover, None, false)?;
-                let filter = args_str(args, "app_id");
+                let filter = crate::tools::app_id_arg(args);
                 let list = self.window_list(&config, |w| {
                     filter.is_none_or(|f| w.app_id.eq_ignore_ascii_case(f))
                         && ctx.scope.as_ref().is_none_or(|scope| w.id == scope.window_id)
@@ -925,7 +925,7 @@ impl Engine {
                 Ok((self.outcome(ctx, out), Some(app)))
             }
             "launch_app" => {
-                let id = need(args, "app_id")?;
+                let id = crate::tools::need_app_id(args)?;
                 // Policy sees what would really start (cmd -> cmd.exe,
                 // konsole -> org.kde.konsole), never only the agent's words.
                 let identities =
@@ -1043,7 +1043,7 @@ impl Engine {
         }
         if matches!(name, "status" | "list_apps" | "list_windows" | "list_machines" | "batch") {
             if name == "list_windows"
-                && args_str(args, "app_id")
+                && crate::tools::app_id_arg(args)
                     .is_some_and(|app| !app.eq_ignore_ascii_case(&scope.app_id))
             {
                 return Err(ToolOutput::error(

@@ -46,10 +46,14 @@ const REPLACE: Duration = Duration::from_millis(100);
 /// Session-key prefix of Show Cursor's spotlight (`worker.rs`): the only
 /// cursor drawn above every window, since it exists to be found.
 const SPOTLIGHT_PREFIX: &str = "spotlight:";
-/// Window-pinned collection behavior: stationary | ignoresCycle (no
-/// canJoinAllSpaces or fullScreenAuxiliary so SkyLight keeps the cursor in the
-/// target window's exact Space and z-order layer).
-const WINDOW_BEHAVIOR: usize = 16 | 64;
+/// Window-pinned collection behavior: canJoinAllSpaces | stationary | ignoresCycle |
+/// fullScreenAuxiliary so the cursor renders across secondary displays ("Displays have separate
+/// Spaces") and full-screen Spaces while `level` and `orderWindow:relativeTo:` keep it directly
+/// above the target window (behind foreground apps).
+const WINDOW_BEHAVIOR: usize = 1 | 16 | 64 | 256;
+/// macOS system chrome begins at `kCGDockWindowLevel` (20): Dock (20), Notification Center (23),
+/// Menubar (24), Window Server status indicators, etc.
+const DOCK_LAYER: i64 = 20;
 /// Spotlight collection behavior: canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary.
 const SPOTLIGHT_BEHAVIOR: usize = 1 | 16 | 64 | 256;
 /// Pixels per point the kite is drawn at (sharp on Retina, scaled on 1x).
@@ -341,10 +345,13 @@ fn contains_tip(w: &CgWindow, tip: Point) -> bool {
         && tip.y < w.frame.y + w.frame.height
 }
 
-/// The window an action at `tip` lands on: the frontmost visible window under
-/// it in `on_screen` (front to back), excluding this process's own panel.
+/// The window an action at `tip` lands on: the frontmost visible app window under
+/// it in `on_screen` (front to back), excluding this process's own panel and system chrome.
 pub(super) fn window_at(tip: Point, on_screen: &[CgWindow], own_pid: i32) -> Option<u32> {
-    on_screen.iter().find(|w| w.pid != own_pid && contains_tip(w, tip)).map(|w| w.id)
+    on_screen
+        .iter()
+        .find(|w| w.pid != own_pid && w.layer < DOCK_LAYER && contains_tip(w, tip))
+        .map(|w| w.id)
 }
 
 /// Decides whether and at what z-order to show the cursor at `tip`, given `on_screen`

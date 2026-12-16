@@ -240,3 +240,22 @@ fn get_ui_tree_type_text_press_key_and_screenshot_pin_resolved_window_id_before_
         assert_eq!(log[idx - 1], Entry::Target(None), "{log:?}");
     }
 }
+
+#[test]
+fn launch_app_accepts_app_alias_for_app_id_and_enforces_policy() {
+    let mut cfg = PolicyConfig::default();
+    cfg.mode = Mode::AutoAllow;
+    cfg.denied_apps.push("com.example.Secret".into());
+    let (_d, engine, _rec) = rig(cfg);
+
+    let ok = engine.call(&ctx(), "launch_app", &json!({"app": "com.example.Notes"}));
+    assert!(!ok.is_error, "expected `app` alias to work: {}", ok.body);
+
+    let denied = engine.call(&ctx(), "launch_app", &json!({"app": "com.example.Secret"}));
+    assert!(denied.is_error, "expected denied app via `app` alias to be refused");
+    assert_eq!(denied.body.get("code"), Some(&json!("app_denied")));
+
+    let missing = engine.call(&ctx(), "launch_app", &json!({}));
+    assert!(missing.is_error);
+    assert_eq!(missing.body.get("code"), Some(&json!("invalid_arguments")));
+}
