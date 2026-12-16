@@ -175,7 +175,12 @@
   padding: 0;
   border-radius: var(--cv-annotation-editor-radius);
   transform-origin: 0 0;
-  transition: height var(--cmux-motion-micro) var(--cv-annotation-ease);
+  /* Height and top move together: placed above its words the editor's top is its bottom edge minus its
+     height, so a height that glides while the top jumps would swing that edge (and the words under it)
+     for the length of the glide. Same duration and curve keep the bottom edge still. */
+  transition:
+    height var(--cmux-motion-micro) var(--cv-annotation-ease),
+    top var(--cmux-motion-micro) var(--cv-annotation-ease);
   animation: cv-annotation-editor-enter var(--cmux-motion-micro) var(--cmux-ease-out) both;
   --cv-annotation-font-size: var(--text-body);
   --cv-annotation-line: calc(24 * var(--ui-px, 1px));
