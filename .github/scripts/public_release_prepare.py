@@ -20,9 +20,44 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def get(path):
-    return json.loads(subprocess.check_output(["gh", "api", "--method", "GET", f"repos/{REPO}/{path}"],
-                                              timeout=30))
+# The job token shares one REST hour with every workflow run in the repository, so a release preparation
+# dispatched while routine jobs had drained it failed at its first tag read (cmux run 49727711296, 2026-12-16 05:43Z:
+# "0 core calls left", reset 23 min later), in all three signing lanes. A spent hour now waits for its reset, once
+# per read and within RATE_WAIT_SECONDS for the whole step; any other failure still stops the step at once.
+RATE_WAIT_SECONDS = 1800
+RATE_LIMITED = re.compile(r"rate limit|HTTP 429", re.I)
+_started = time.monotonic()
+
+
+def rate_reset(run):
+    """The core hour's reset (epoch seconds) from GET /rate_limit, which spends no quota; None when unreadable."""
+    try:
+        out = run(["gh", "api", "rate_limit", "--jq", ".resources.core.reset"], capture_output=True, text=True,
+                  timeout=30, env={**os.environ, "API_CALL_LOG_GH_PROBE": "1"}).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return int(out) if out.isdigit() else None
+
+
+def get(path, run=None, sleep=None, now=None, clock=None, reset=None):
+    run, sleep = run or subprocess.run, sleep or time.sleep
+    now, clock, reset = now or time.time, clock or time.monotonic, reset or rate_reset
+    argv = ["gh", "api", "--method", "GET", f"repos/{REPO}/{path}"]
+    waited = False
+    while True:
+        done = run(argv, capture_output=True, text=True, timeout=30)
+        sys.stderr.write(done.stderr or "")
+        if done.returncode == 0:
+            return json.loads(done.stdout)
+        left = RATE_WAIT_SECONDS - (clock() - _started)
+        if waited or not RATE_LIMITED.search(done.stderr or "") or left <= 0:
+            raise subprocess.CalledProcessError(done.returncode, argv, done.stdout, done.stderr)
+        until = reset(run)
+        pause = min(left, max(60, until - now() + 5) if until else 300)
+        print(f"GitHub rate limit on GET {path}: waiting {int(pause)} s for the token's hour to reset",
+              file=sys.stderr)
+        sleep(pause)
+        waited = True
 
 
 def validate(env, read=get):

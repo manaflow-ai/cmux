@@ -495,6 +495,8 @@ jobs:
         if: inputs.prepare_tag || inputs.prepare_sha || inputs.prepare_draft_id
         env:
           GH_TOKEN: ${{ github.token }}
+          # One to three reads that gate a release: the shim reserve that keeps NIGHTLY attest covers them too.
+          API_CALL_LOG_RESERVE: "on"
         run: python3 -I .github/scripts/public_release_prepare.py check
 
       - name: Validate Sparkle build number is monotonic
@@ -1588,6 +1590,8 @@ jobs:
         if: inputs.prepare_tag && steps.package.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          # One to three reads that gate a release: the shim reserve that keeps NIGHTLY attest covers them too.
+          API_CALL_LOG_RESERVE: "on"
           PRIMARY: ${{ needs.resolve-variants.outputs.primary_variant }}
           PACKAGE_ID: ${{ steps.package.outputs.artifact-id }}
           PACKAGE_DIGEST: ${{ steps.package.outputs.artifact-digest }}

@@ -55,6 +55,42 @@ class Prepare(unittest.TestCase):
             with self.subTest(key=key), patch.dict(release, {key: value}), self.assertRaises(ValueError):
                 prep.validate(env, read)
 
+    def test_spent_token_hour_waits_for_reset_then_reads(self):
+        # cmux run 49727711296: the first tag read hit a spent job-token hour and the check failed outright.
+        import subprocess
+        limited = subprocess.CompletedProcess([], 1, "", "gh: API rate limit exceeded: this token's hour has 0 core calls left")
+        calls, slept = [], []
+        def run(argv, **_):
+            if argv[2] == "rate_limit":
+                return subprocess.CompletedProcess(argv, 0, "1000\n", "")
+            calls.append(argv)
+            return limited if len(calls) == 1 else subprocess.CompletedProcess(argv, 0, "[]", "")
+        with patch.object(prep.subprocess, "run", run), patch.object(prep.time, "sleep", slept.append), \
+                patch.object(prep.time, "time", lambda: 400), patch.object(prep, "_started", prep.time.monotonic()):
+            self.assertEqual(prep.validate(self.env), "v2.0.1")
+        self.assertEqual(slept, [605])
+        self.assertEqual(len(calls), 2)
+        def always(argv, **_):
+            if argv[2] == "rate_limit":
+                return subprocess.CompletedProcess(argv, 0, "1000\n", "")
+            calls.append(argv)
+            return limited
+        calls.clear()
+        with self.assertRaises(subprocess.CalledProcessError):
+            prep.get("git/matching-refs/tags/v2.0.1", run=always, sleep=lambda _: None, now=lambda: 400,
+                     clock=lambda: prep._started)
+        self.assertEqual(len(calls), 2)
+        denied = lambda argv, **_: subprocess.CompletedProcess(argv, 1, "", "HTTP 403: Resource not accessible")
+        with self.assertRaises(subprocess.CalledProcessError):
+            prep.get("git/matching-refs/tags/v2.0.1", run=denied, sleep=self.fail)
+        with self.assertRaises(subprocess.CalledProcessError):
+            prep.get("x", run=lambda argv, **_: limited, sleep=self.fail, clock=lambda: prep._started + 1801)
+        steps = [s for job in yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"].values()
+                 for s in job.get("steps", []) if "public_release_prepare.py" in s.get("run", "")]
+        self.assertGreaterEqual(len(steps), 2)  # each signing job (owned and Blacksmith) has both steps
+        for step in steps:
+            self.assertEqual(step["env"]["API_CALL_LOG_RESERVE"], "on")
+
     def test_signed_manifest_and_appcast_match_tag_and_build(self):
         base = f"https://github.com/{prep.REPO}/releases/download/v2.0.1"
         info = dict(CFBundleIdentifier="com.cmuxterm.app", CFBundleShortVersionString="2.0.1",
