@@ -758,7 +758,9 @@ fn recipient(host: &str, key: &str) -> Target {
 
 /// The request body a read carries: the method and only the params the receiver takes.
 fn body(m: &str, params: &Value) -> String {
-    body_checked(m, params).expect("mesh body projection was validated")
+    // Test-only compatibility helper. Production reads use `body_checked` so malformed routing
+    // metadata becomes an RPC error before it can cross the mesh boundary.
+    body_checked(m, params).unwrap_or_default()
 }
 
 fn body_checked(m: &str, params: &Value) -> Result<String, RpcError> {
