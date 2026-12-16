@@ -5,8 +5,7 @@ use super::*;
 use crate::subagents::expiry::Ended;
 
 #[path = "antigravity_subagents.rs"]
-mod antigravity_subagents;
-
+pub(super) mod antigravity_subagents;
 impl Hub {
     /// Writes each of `ended`'s end into `session`'s log, as the harness would have: a
     /// `subagent_state_update` the tree annotates (its name, task, agent id, background mark),
@@ -89,7 +88,9 @@ impl Hub {
     /// The running subagents quiet past the bound end (`aged_out`), checked at most once a minute
     /// per chat, or now when `force`.
     pub(super) fn sweep_aged_subagents(&self, session: &Session, force: bool) {
-        self.reconcile_antigravity_subagents(session);
+        if !self.has_antigravity_subagent_tailer(session) {
+            self.reconcile_antigravity_subagents(session);
+        }
         let ended = session
             .subagents
             .lock()
