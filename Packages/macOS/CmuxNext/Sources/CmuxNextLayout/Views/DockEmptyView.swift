@@ -63,12 +63,14 @@ public final class DockEmptyView: NSView {
         hintLabel.alignment = .center
         hintLabel.isHidden = true
 
-        chiefButton.isHidden = true
         starts.orientation = .horizontal // side by side; stacked in a dock too narrow for both (`layout`)
         starts.spacing = Metrics.space5
         starts.alignment = .centerY
         starts.distribution = .fillEqually
         let stack = NSStackView(views: [iconView, titleLabel, subtitleLabel, starts, chiefButton, hintLabel])
+        // Keep the width constraint attached when the stage switches to Home and back.
+        stack.detachesHiddenViews = false
+        chiefButton.isHidden = true
         stack.orientation = .vertical
         stack.spacing = Metrics.space4
         stack.alignment = .centerX

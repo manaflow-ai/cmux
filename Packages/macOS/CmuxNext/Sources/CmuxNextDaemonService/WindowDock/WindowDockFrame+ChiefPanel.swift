@@ -48,6 +48,11 @@ public extension WindowDockFrame {
         return true
     }
 
+    func configureEmptyDock(_ page: DockEmptyView, workspace id: String, title: String, shortcut: String?) {
+        page.hideShortcut = shortcut
+        configureDockChief(page, workspace: id, title: title)
+    }
+
     /// Refresh the choice when the stage changes as well as when the last Dock tab closes.
     func configureDockChief(_ page: DockEmptyView, workspace id: String, title: String) {
         let available = frameDocks.edge(of: id) == .right && frameHome != nil && chiefPanelStage != nil && chiefPanelStage != frameHome

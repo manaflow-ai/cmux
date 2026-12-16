@@ -352,8 +352,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         let isEmpty = layoutModel.screens.allSatisfy { $0.panes.isEmpty }
         let shows = isEmpty && !(workspace.key.map { emptyWorkspaceRepair.isSettling($0) } ?? false)
         if shows, let window = services.windows.controller(for: state.id), window.holdsDock(workspace.id) {
-            window.configureDockChief(dockEmptyView, workspace: workspace.id, title: HomeStrings.chiefName)
-            dockEmptyView.hideShortcut = services.registry.effectiveShortcut(for: "window.toggleDockRight")?.displayString
+            window.configureEmptyDock(dockEmptyView, workspace: workspace.id, title: HomeStrings.chiefName, shortcut: services.registry.effectiveShortcut(for: "window.toggleDockRight")?.displayString)
             return contentView.showEmpty(dockEmptyView)
         }
         if shows, emptyView == nil { emptyView = EmptyWorkspaceView(onNew: { [weak self] in self?.newFromEmptyState() }) } // made the first time it shows
