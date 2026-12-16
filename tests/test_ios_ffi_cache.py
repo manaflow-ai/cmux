@@ -59,7 +59,7 @@ class FFIRepoCase(unittest.TestCase):
         for d in (self.origin,):
             sh(d, "git", "config", "user.email", "t@example.com")
             sh(d, "git", "config", "user.name", "t")
-        write(self.origin / "cmux-next-ios/rust/Cargo.toml", "[package]\nname = \"anchor\"\n")
+        write(self.origin / "cmux-next-ios/rust/Cargo.toml", "[package]\nname = \"anchor\"\nworkspace = \"../../cmux-tui\"\n")
         write(self.origin / "cmux-tui/Cargo.toml", "[workspace]\n")
         write(self.origin / "cmux-tui/Cargo.lock", "# lock\n")
         write(self.origin / "cmux-tui/rust-toolchain.toml", "[toolchain]\n")
