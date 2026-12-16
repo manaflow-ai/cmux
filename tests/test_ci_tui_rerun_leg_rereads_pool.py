@@ -27,8 +27,8 @@ RETRY_LINUX_BUILD = "cmux-need-secret-nightly"
 
 def runs_on() -> str:
     jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
-    # The build legs share one route (their matrix varies the target, not runs-on): read it as one.
-    return workflow_jobs.single_runs_on(jobs["build"])
+    # The route as written: label() below fills in the matrix values each case routes.
+    return workflow_jobs.runs_on(jobs["build"])
 
 
 def label(
