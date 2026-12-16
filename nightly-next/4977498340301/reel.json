@@ -1,0 +1,673 @@
+{
+  "version": 1,
+  "build": "4977498340301",
+  "notes": "notes/4977498340301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 85574,
+      "title": "ci(release): automate REVIEWED_PRODUCERS allowlist sync PR against main",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85380,
+      "title": "acpmux: run Antigravity's Full access on Accept edits, not sandboxed Auto",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85530,
+      "title": "tests: superseded-gate expects push-gate's CI_LINUX_SPLIT label read (base red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85517,
+      "title": "cueval: private task packs and a multi-page site fixture",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85533,
+      "title": "OnboardingService: cookieSyncGate made on first use, so the Linux build compiles",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85558,
+      "title": "acpmux: an added Antigravity account keeps its token in its own store file",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85548,
+      "title": "feat(acpmux): classify individual quota exhaustion as usage.limit with switch_account_retry action hint",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85513,
+      "title": "perf(acpmux): skip redundant start model and effort RPCs when session/new already matches",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84094,
+      "title": "ci: raise the pr-pipeline linux job ceiling to 4320 min so a new step fits",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85525,
+      "title": "render fix: prefer published acpmux before slow build",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85523,
+      "title": "webviews: artifact frame-pacing test compiles the bootstrap with vm.compileFunction, not new Function",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85472,
+      "title": "cu-driver-bench: one run at a time owns the Lume base; every delete is logged",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85507,
+      "title": "cueval: deny microphone and camera for the Nightly and Safari, fail a run that shows a TCC prompt",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85514,
+      "title": "fix(acpmux): construct SessionMeta via serde_json in family_trim_tests",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85519,
+      "title": "Recognize Antigravity OAuth stored only in the account’s private macOS Keychain",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85511,
+      "title": "acpmux: bound the security calls that make an Antigravity private keychain",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76479,
+      "title": "Show the remote composer while chat capabilities load",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76479/hv-50d87c0f8eb7-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 80362,
+      "title": "fix(chat): resume transcript following at the bottom",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/80362/hv-31c619c0c1d7-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 85114,
+      "title": "ios kit macOS test builds again: TabsKitSymbol iOS-only, CmuxSymbol names cross-platform",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84082,
+      "title": "App pane: This Mac's windows in a pane, and `cmux app-pane open`",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85483,
+      "title": "cueval: retire cases after 3 clean runs with the same inputs; board shows ran/skipped/retired",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85488,
+      "title": "ui-preview: show one after picture when no scene changed",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85481,
+      "title": "side-instance: fix shot and open-settings found on a live slot (follow-up to #85442)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85502,
+      "title": "acpmux: a message sent mid-turn reaches the running turn of every agent that can take one",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85338,
+      "title": "acpmux,cmux-tui: reactive sub-session reports, Gemini-compatible schemas, and code-mode parallel helper steer",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85491,
+      "title": "acpmux: keep cmux-chat in Claude's plugin; Computer Use instructions say what the tools are",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85330,
+      "title": "acpmux: isolate Antigravity login home and inherit Gemini/Antigravity sub-session model and route",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85359,
+      "title": "perf(webviews): O(delta) open code fences and memoized streaming list items, table rows, and code line chunks",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/85359/hv-175ecd530069-flow-before.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 85326,
+      "title": "perf(webviews): preserve kept suffix on older-page prepends in foldOlder, turnViewFrom, layoutConversation, and transcriptRepositories",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85484,
+      "title": "feat(acpmux): live Antigravity subagent transcripts, send_message, and manage_subagents tracking",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85494,
+      "title": "fix(acpmux): trim overlapping subsession/offer MCP servers for Antigravity",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85495,
+      "title": "feat(acpmux): map Antigravity run_workflow tool calls into workflow subagent UI",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85462,
+      "title": "fix(acpmux): drop Antigravity update_steps tool calls in todo_tools for harness parity",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84355,
+      "title": "iOS chat: stress bench, folded long items, no hitches or shifts (acpmux GUI chat)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85471,
+      "title": "loop: keep 28 GiB of a slot cargo profile, not 12",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85490,
+      "title": "fix(acpmux): call as_std().get_args() in probe_early_options test",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85446,
+      "title": "acpmux: skip closing recaps for short answers",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85450,
+      "title": "ACPMux: Label default chat capabilities in the CLI",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85422,
+      "title": "fix(acpmux): disable default cmux prompt steering across all agents and fix duplicate project instructions",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85479,
+      "title": "fix(cef): make generated CEF helper Info.plist files world-readable (0644)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85485,
+      "title": "fix(acpmux): borrow id in is_builtin_login_route_id call in connections.rs",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85445,
+      "title": "fix(next): quit never hangs on a stalled disk; coalesce chat tail writes (#85350)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85131,
+      "title": "Open Chief as a standard tab in the right Dock",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85474,
+      "title": "fix(release): normalize nested helper readability before notarizing",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85482,
+      "title": "fix(onboarding): pause background cookie sync while immersive onboarding is active",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85451,
+      "title": "cmux-tui: help terminal agents distinguish hook failures from command failures",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85245,
+      "title": "fix(cmux-next): settle offscreen computer-use preview",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/85245/hv-887a88cd9a54-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 84060,
+      "title": "perf(acpmux): replace O(N^2) load_history::unsettled with O(N + K log K) time and strict O(K) space",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85410,
+      "title": "fix(antigravity): use agy for sign-in and support multiple isolated accounts",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85455,
+      "title": "tests: drop glaeda-trusted-next-signing from the glaeda label ratchet",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85454,
+      "title": "tests: list the nightly signer-scripts tar handoff in the retention allowlist",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83546,
+      "title": "perf(webviews): index transcript pagination gap markers",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/83546/hv-824382fc82cd-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 83371,
+      "title": "perf(webviews): skip equivalent tool card publications",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85447,
+      "title": "loop push: accept --branch (as warm-slot push does) and refuse a bare --sha with the exact command",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85383,
+      "title": "Keep the gradient and glow in the tinted and clear cmux icons",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85430,
+      "title": "test(live-mode): the reverted source gets its own mtime",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85442,
+      "title": "side-instance: windows, shot, open-settings, open-palette (render a slot without Computer Use)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85386,
+      "title": "ci: keep the perf-trend artifact 3 days (report class)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85440,
+      "title": "fix(onboarding): keep sidebar divider visible while locked, simplify cmux.com/ios, and tighten Splash header",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85452,
+      "title": "Model picker: a harness whose check answered no model offers Refresh models, not an endless No models yet",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85378,
+      "title": "web-overlay.sh status: a hard deadline, and ask the target app's CLI",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85342,
+      "title": "fix(release): show Prepare ONLY (unpublished) in release.yml run-name on all workflow_dispatch runs",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85399,
+      "title": "acpmux: hold stalled-turn watchdog while live subagents run",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85438,
+      "title": "fix(composer): show pure per-model brand icons under Antigravity",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85409,
+      "title": "acpmux: track Antigravity child subagent lifecycle across turns via transcript",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85398,
+      "title": "perf(ci): use PyYAML CSafeLoader across ci/run Python steps",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85431,
+      "title": "perf(ci): extract gha_expr_eval so test_app_ffi_release_workflow stops triggering on unrelated workflows",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85424,
+      "title": "Keep Antigravity login and account status in the same configured folder",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85427,
+      "title": "loop: detect missing remote script via stdout sentinel when SSH zeroes exit codes",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85401,
+      "title": "acpmux: expose Antigravity turnUsage context window and compaction signals",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85421,
+      "title": "ui-preview worker: a branch with no open PR is no PR, not a section error",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85289,
+      "title": "ci: run fork runner routing in ci-guards",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85364,
+      "title": "Chat copy: leave out the dev server's Vite sheets, so web-live keeps a copy",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85433,
+      "title": "Model picker: never list legacy Gemini CLI, so the Antigravity tab never opens on it after an update",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85420,
+      "title": "fix(acpmux): treat GEMINI.md and AGENTS.md as native folder instructions for Antigravity",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85404,
+      "title": "slot_chat_seed: --reply gives the seeded chat's last assistant message a Markdown text",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85354,
+      "title": "cmux-proxy: no compiled-in root list; inspection compares against the platform's public roots",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85405,
+      "title": "cu eval VM: run the no-model tiers (tools, multi-agent) before the agent tier",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85415,
+      "title": "release: a missing Ghostty helper store is a clean miss",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85223,
+      "title": "ci: register the 16 unrun linux-guard tests in one-entry fragments (revives #85174)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85426,
+      "title": "acpmux: added Antigravity accounts sign in and run from a private home, not the person's keychain",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83132,
+      "title": "Agent toolbar at narrow widths: no chevron gap, icons fold into ⋯ before tab titles cut",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/83132/toolbar-fold-live-realtime.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 85360,
+      "title": "fix(agent-chat): eliminate dead hover gap above user-bubble action row",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85300,
+      "title": "fix(webviews): eliminate WebKit holdOffset double-shift snapbacks and blank flash on history load",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85351,
+      "title": "fix(composer): render Stop & send cleanly without inline key hint",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85344,
+      "title": "test(composer): annotate JSDOM mount deadline for short-timeout ratchet",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85340,
+      "title": "fix(transcript): prevent layout shifts when collapsing or expanding tool calls",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85348,
+      "title": "Release: restore content-addressed web bundles from shared R2 and local host cache",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85411,
+      "title": "ci(next): ignore non-checked sparse files in check-connection-notices",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85343,
+      "title": "ci(cmux-next): same-tree dispatch rescue reads after the GUI overflow",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85135,
+      "title": "measure: terminal key latency with cat echo and Ghostty beside it, at 120 Hz, under the granted launcher",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85355,
+      "title": "app-client contract: list the app's spawn sites as they are now",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/85355/hv-ae2e06177376-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 85402,
+      "title": "cu-driver-bench: retry the route probe when one pooled account is refused",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85329,
+      "title": "fix(onboarding): polish mobile QR, lock stage windows/pointer actions, and fix import/Keychain focus",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85417,
+      "title": "feat(acpmux): sign out grok, cursor, gemini cli and muse native sign-ins",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85250,
+      "title": "cmux-tui-core: surface rings read their slots with get, not indexing",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85356,
+      "title": "nightly-sim, tests: read ${{ }} with gh_expressions, not a regex",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85357,
+      "title": "settings-export-key-drift: read the exports from settings-exports.txt",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85384,
+      "title": "fix(release): reject an existing draft before recutting its RC",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85278,
+      "title": "cmux-next loop: test_loop_push_bound waits with tests/process_gone.py",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85412,
+      "title": "fix(release): retry transient read timeouts in cmux-tui slice preflight",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85262,
+      "title": "Show accounts and setup for model picker harnesses in Settings",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85381,
+      "title": "cmux-computer-use: clear the base clippy reds under --all-targets",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85407,
+      "title": "fix(release): preserve Intel helper architecture",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85320,
+      "title": "Fix right Dock motion test settling",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85349,
+      "title": "Nightly: overlap signer shadow upload (start/join) and use fast pigz -p 8 -1",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85352,
+      "title": "ci(cmux-tui): warm x86_64 universal marker in coalesced tree loop",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85339,
+      "title": "ci: drop the unmeasured webviews-typecheck linux_sizes entry; it runs on cmux-linux",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85305,
+      "title": "fix(composer): show Gemini icon in composer model pill for Antigravity Gemini models",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
