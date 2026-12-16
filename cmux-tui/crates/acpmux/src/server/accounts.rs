@@ -749,6 +749,10 @@ pub(crate) fn antigravity_login(folder: Option<&Path>) -> Login {
             None => return Login::default(),
         },
     };
+    if folder.is_some() && crate::agent_login::antigravity_keychain::present(&store) {
+        let email = crate::agent_login::antigravity_keychain::email(&store);
+        return Login { signed_in: true, email, ..Login::default() };
+    }
     let token_files = [
         store.join("antigravity-acp/acp_token.json"),
         store.join("antigravity-cli/antigravity-oauth-token"),
