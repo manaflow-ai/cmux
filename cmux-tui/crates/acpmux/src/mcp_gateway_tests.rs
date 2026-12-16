@@ -1541,19 +1541,11 @@ async fn an_earlier_port_the_predecessor_still_holds_is_served_once_it_lets_go()
     drop(predecessor);
     g.keep("chat-h", launch(home.path())).unwrap();
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "harness"}}});
-    let auth = g.endpoint("chat-h").authorization;
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        if let Ok(mut s) = tokio::net::TcpStream::connect(("127.0.0.1", stranded)).await {
-            let body = init.to_string();
-            let req = format!(
-                "POST /mcp/chat-h HTTP/1.1\r\nhost: x\r\nauthorization: {auth}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            s.write_all(req.as_bytes()).await.unwrap();
-            let mut out = String::new();
-            s.read_to_string(&mut out).await.unwrap();
-            assert!(out.contains("200") && out.contains("fake"), "{out}");
+        if tokio::net::TcpStream::connect(("127.0.0.1", stranded)).await.is_ok() {
+            let answer = rpc_at(&g, stranded, "chat-h", init).await;
+            assert_eq!(answer.pointer("/result/serverInfo/name"), Some(&json!("fake")));
             return;
         }
         assert!(Instant::now() < deadline, "the old port never answered: ECONNREFUSED");
