@@ -91,10 +91,11 @@ jobs:
     if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
     # The pinned Ghostty uses Zig 0.16.0, which links both slices on the same Xcode
     # as the RC build. Request that capability without a size restriction. Keep
-    # the explicit override and use the original pool on a rerun.
+    # the explicit override and use the original pool on a rerun. The stable
+    # repository ID scopes this to manaflow-ai/cmux, even among sibling forks.
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && fromJSON('["cmux-mac","xcode-27.2"]') || fromJSON(vars.RUNNER_POOLS).macos_15 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || github.repository_id == '1144115288' && github.run_attempt == 1 && fromJSON('["cmux-mac","xcode-27.2"]') || fromJSON(vars.RUNNER_POOLS).macos_15 }}
     timeout-minutes: 20
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
