@@ -197,6 +197,20 @@ lume_env=(env HOME="$lume_home" CFFIXED_USER_HOME="$lume_home" XDG_CONFIG_HOME="
   LUME_TELEMETRY_ENABLED=0 LUME_LOG_LEVEL=error "$lume_dir/lume")
 lume() { "${lume_env[@]}" "$@"; }
 note "lume home $lume_home"
+# Every base or clone this script deletes goes to deletes.log beside it, with the time, the run and the reason. On cmux34
+# (2026-12-16) the 23 GB base went between 06:41Z and 06:46Z and no log named the deleter.
+lume_delete() {
+  printf '%s pid=%s suite=%s delete %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$suite" "$1" "$2" >>"$lume_home/deletes.log"
+  note "deleting $1: $2"
+  lume delete "$1" --force >/dev/null 2>&1
+}
+# One run at a time reads, pulls, deletes or clones the base. Without the lock, a second run that found the base
+# mid-pull (provisioning) or mid-clone took it for a cut-short pull and deleted it under the first.
+# The lock is held on fd 8 from here until the clone exists; Lume's run of the clone does not inherit it.
+exec 8>>"$lume_home/base.lock"
+note "waiting for the base lock ($lume_home/base.lock)"
+perl -MFcntl=:flock -e 'open(my $fh, ">&=", 8) or die "base lock: $!"; flock($fh, LOCK_EX) or die "base lock: $!"' ||
+  { finish "could not take the base lock $lume_home/base.lock"; exit 4; }
 
 note "STAGE image"
 image_name=$(pin image name)
@@ -230,9 +244,14 @@ if [[ -z "$base_status" && -d "$lume_home/.lume/$base" ]]; then
 fi
 # A base counts only with the digest file this script writes after checking what Lume pulled.
 base_digest_file="$lume_home/$base.digest"
+if [[ "$base_status" == running ]]; then
+  # Only something outside this script boots the base itself; deleting it would take that VM's disk.
+  finish "the base $base is running outside this script; it was not deleted or pulled again"
+  exit 4
+fi
 if [[ -n "$base_status" && ( "$base_status" != stopped || "$(cat "$base_digest_file" 2>/dev/null)" != "$image_digest" ) ]]; then
   note "base $base is $base_status without a checked $image_digest; pulling it again"
-  lume delete "$base" --force >/dev/null 2>&1 || true
+  lume_delete "$base" "status $base_status, digest file $(cat "$base_digest_file" 2>/dev/null || echo missing), pin $image_digest" || true
   base_status=""
 fi
 pull_s=0
@@ -278,14 +297,14 @@ if [[ -z "$base_status" ]]; then
   pull_status=$?
   if [[ -n "$pull_stalled" ]]; then
     tail -20 "$out/pull.log"
-    lume delete "$base" --force >/dev/null 2>&1 || true
+    lume_delete "$base" "its pull moved no bytes for $pull_stall_s s" || true
     finish "lume pull moved no bytes for $pull_stall_s s (last: ${pull_done:-none}; pull.log); stopped and the base deleted"
     exit 4
   fi
   (( pull_status == 0 )) || { tail -20 "$out/pull.log"; finish "lume pull failed (pull.log)"; exit 4; }
   pulled=$(sed -n 's/.*DEBUG: Pulling image .*manifest_id=\(sha256_[0-9a-f]*\).*/\1/p' "$out/pull.log" | head -1)
   if [[ "${pulled/sha256_/sha256:}" != "$image_digest" ]]; then
-    lume delete "$base" --force >/dev/null 2>&1 || true
+    lume_delete "$base" "it pulled ${pulled:-an unlogged manifest}, not the pin $image_digest" || true
     finish "lume pulled ${pulled:-an unlogged manifest}, not the pinned $image_digest; the base was deleted"
     exit 4
   fi
@@ -308,9 +327,10 @@ note "STAGE boot"
 if [[ -s "$lume_home/leftover" ]]; then
   still=()
   while read -r old; do
-    [[ "$old" == cu-bench-* ]] || continue
+    # A clone only: the base's name (cu-bench-base-*) also starts with cu-bench-.
+    [[ "$old" == cu-bench-* && "$old" != cu-bench-base-* ]] || continue
     lume stop "$old" >/dev/null 2>&1 || true
-    lume delete "$old" --force >/dev/null 2>&1 || still+=("$old")
+    lume_delete "$old" "a clone an earlier run left (leftover)" || still+=("$old")
   done <"$lume_home/leftover"
   printf '%s\n' ${still[@]+"${still[@]}"} >"$lume_home/leftover"
 fi
@@ -323,11 +343,12 @@ cleanup() {
     kill "$run_pid" 2>/dev/null || true
     wait "$run_pid" 2>/dev/null || true
   fi
-  lume delete "$vm" --force >/dev/null 2>&1 && grep -v -x "$vm" "$lume_home/leftover" >"$lume_home/leftover.new" 2>/dev/null
+  lume_delete "$vm" "this run's clone, at its exit" && grep -v -x "$vm" "$lume_home/leftover" >"$lume_home/leftover.new" 2>/dev/null
   [[ -f "$lume_home/leftover.new" ]] && mv "$lume_home/leftover.new" "$lume_home/leftover"
 }
 trap cleanup EXIT
 lume clone "$base" "$vm" >"$out/clone.log" 2>&1 || { finish "lume clone failed (clone.log)"; exit 4; }
+exec 8>&- # the clone exists: the next run may read the base
 lume set "$vm" --cpu 6 --memory 12GB --display 1920x1080 >"$out/set.log" 2>&1 || { finish "lume set failed (set.log)"; exit 4; }
 # One boot that never answers SSH used to void the whole suite run (step 462455435aa3, 11-27): the clone gets a
 # second boot before the step gives up, and each failed try records whether Lume's run was alive and how many VM
