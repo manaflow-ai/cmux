@@ -262,12 +262,12 @@ public struct WorkspaceScreen: View {
                         ScreenSharingPage(service: screenSharing, connectTo: source.macName)
                             .toolbar {
                                 ToolbarItem(placement: .cancellationAction) {
-                                    Button("Done") { source.showingScreenSharing = false }
+                                    Button(String(localized: "Done", bundle: .module)) { source.showingScreenSharing = false }
                                         .accessibilityIdentifier("screenSharing.done")
                                 }
                                 // Screen Sharing as a tab of this workspace (user 2026-11-05).
                                 ToolbarItem(placement: .primaryAction) {
-                                    Button("Open as Tab", systemImage: "plus.rectangle.on.rectangle") { source.openScreenSharingTab() }
+                                    Button(String(localized: "Open as Tab", bundle: .module), systemImage: "plus.rectangle.on.rectangle") { source.openScreenSharingTab() }
                                         .labelStyle(.titleOnly)
                                         .accessibilityIdentifier("screenSharing.openAsTab")
                                 }
@@ -298,8 +298,8 @@ public struct WorkspaceScreen: View {
                     // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") {
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Rename", bundle: .module)) {
                     if let id = renameID { Task { await source.rename(id, to: renameText) } }
                 }
                     .keyboardShortcut(.defaultAction)
@@ -312,8 +312,8 @@ public struct WorkspaceScreen: View {
                 set: { shown in if !shown { source.resolvePendingClose(false) } }
             )) {
                 // The Mac's close question's button ("Close").
-                Button("Close", role: .destructive) { source.resolvePendingClose(true) }
-                Button("Cancel", role: .cancel) { source.resolvePendingClose(false) }
+                Button(String(localized: "Close", bundle: .module), role: .destructive) { source.resolvePendingClose(true) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) { source.resolvePendingClose(false) }
             } message: {
                 Text(source.pendingClose?.message ?? "")
             }
@@ -514,9 +514,9 @@ struct WorkspaceHostBar: ViewModifier {
                         // 2026-12-08). Select Tabs draws its own Close | More and Done.
                         ToolbarItem(placement: .topBarTrailing) {
                             Menu {
-                                Button("Close All Tabs", systemImage: "xmark", role: .destructive) { requestsCloseAll = true }
+                                Button(String(localized: "Close All Tabs", bundle: .module), systemImage: "xmark", role: .destructive) { requestsCloseAll = true }
                             } label: {
-                                Label("More", systemImage: "ellipsis")
+                                Label(String(localized: "More", bundle: .module), systemImage: "ellipsis")
                             }
                             .accessibilityIdentifier("tabs.overview.more")
                         }
@@ -531,7 +531,7 @@ struct WorkspaceHostBar: ViewModifier {
                                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                                 showsGrid = true
                             } label: {
-                                Label("Tabs", systemImage: "square.on.square")
+                                Label(String(localized: "Tabs", bundle: .module), systemImage: "square.on.square")
                             }
                             .accessibilityIdentifier("workspace.tabs")
                         }

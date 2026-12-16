@@ -294,7 +294,7 @@ public struct WorkspacesList: View {
                 if let id { linking?.link(id) }
             }
             .alert(unavailableTitle, isPresented: isPresented($unavailable), presenting: unavailable) { _ in
-                Button("OK", role: .cancel) {}
+                Button(String(localized: "OK", bundle: .module), role: .cancel) {}
             } message: { ws in
                 Text(unavailableMessage(ws))
             }
@@ -307,8 +307,8 @@ public struct WorkspacesList: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .submitLabel(.done)
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { creator.rename(ws, to: renameText) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Rename", bundle: .module)) { creator.rename(ws, to: renameText) }
                     .disabled(renameText.trimmingCharacters(in: .whitespaces).isEmpty)
                     .keyboardShortcut(.defaultAction)
             }
@@ -322,8 +322,8 @@ public struct WorkspacesList: View {
                     // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
-                Button("Cancel", role: .cancel) {}
-                Button("Create") {
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Create", bundle: .module)) {
                     withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.moveToNewGroup(ws, name: groupNameText) }
                 }
                     .keyboardShortcut(.defaultAction)
@@ -333,8 +333,8 @@ public struct WorkspacesList: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityIdentifier("workspaces.newGroup.name")
-                Button("Cancel", role: .cancel) {}
-                Button("Create") { creator.newGroup(on: macID, name: groupNameText) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Create", bundle: .module)) { creator.newGroup(on: macID, name: groupNameText) }
                     .keyboardShortcut(.defaultAction)
             } message: { (macID: String) in
                 Text("An empty group on \(mac(macID).map(displayName) ?? "the Mac"). Add workspaces with New Workspace in Group or Move Workspace to Group.")
@@ -345,17 +345,17 @@ public struct WorkspacesList: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .submitLabel(.done)
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { creator.renameGroup(target.group, on: target.macID, to: groupNameText) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Rename", bundle: .module)) { creator.renameGroup(target.group, on: target.macID, to: groupNameText) }
                     .disabled(groupNameText.trimmingCharacters(in: .whitespaces).isEmpty)
                     .keyboardShortcut(.defaultAction)
             }
             .confirmationDialog(deleteGroupTitle, isPresented: isPresented($deletingGroup), titleVisibility: .visible,
                                 presenting: deletingGroup) { (target: GroupTarget) in
-                Button("Delete Group", role: .destructive) {
+                Button(String(localized: "Delete Group", bundle: .module), role: .destructive) {
                     withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.deleteGroup(target.group, on: target.macID) }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { (target: GroupTarget) in
                 Text(deleteGroupMessage(target))
             }
@@ -1095,8 +1095,8 @@ public struct WorkspacesList: View {
 
     @ViewBuilder private func groupAccessibilityActions(_ group: MacWorkspaceGroup, macID: String, canEdit: Bool) -> some View {
         if canEdit {
-            Button("Rename Group…") { startRenameGroup(group, macID: macID) }
-            Button("Delete Group") { deletingGroup = GroupTarget(group: group, macID: macID) }
+            Button(String(localized: "Rename Group…", bundle: .module)) { startRenameGroup(group, macID: macID) }
+            Button(String(localized: "Delete Group", bundle: .module)) { deletingGroup = GroupTarget(group: group, macID: macID) }
         }
     }
 
@@ -1190,17 +1190,17 @@ public struct WorkspacesList: View {
                         }
                     }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { bulk in
                 Text(bulk.message(macName: mac(bulk.workspace.macID).map(displayName) ?? "the Mac"))
             }
             .confirmationDialog(closing.map { "Close \u{201C}\($0.title)\u{201D}?" } ?? "", isPresented: isPresented($closing),
                                 titleVisibility: .visible, presenting: closing) { ws in
-                Button("Close Workspace", role: .destructive) {
+                Button(String(localized: "Close Workspace", bundle: .module), role: .destructive) {
                     theme.haptics.impactLight()
                     withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.close(ws) }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { ws in
                 Text("Its tabs close on \(mac(ws.macID).map(displayName) ?? "the Mac").")
             }
@@ -1699,21 +1699,21 @@ struct WorkspaceListRow: View, Equatable {
                 if model.canArrange {
                     Button(ws.isPinned ? "Unpin Workspace" : "Pin Workspace") { host.creator.setPinned(current(), !ws.isPinned) }
                     if model.canMoveUp {
-                        Button("Move Workspace Up") {
+                        Button(String(localized: "Move Workspace Up", bundle: .module)) {
                             let ws = current()
                             host.creator.move(ws, by: -1, among: host.inbox.macOrder(of: ws))
                         }
                     }
                     if model.canMoveDown {
-                        Button("Move Workspace Down") {
+                        Button(String(localized: "Move Workspace Down", bundle: .module)) {
                             let ws = current()
                             host.creator.move(ws, by: 1, among: host.inbox.macOrder(of: ws))
                         }
                     }
                 }
-                Button("Rename") { host.startRename(current()) }
+                Button(String(localized: "Rename", bundle: .module)) { host.startRename(current()) }
                 if model.canDuplicate { Button(WorkspaceCreator.duplicateTitle) { host.creator.duplicate(current()) } }
-                Button("Close") { host.confirmClose(current()) }
+                Button(String(localized: "Close", bundle: .module)) { host.confirmClose(current()) }
             }
         }
         .accessibilityIdentifier("workspace.row.\(ws.id)")
@@ -1800,7 +1800,7 @@ struct WorkspacesFilterMenu: View, Equatable {
             // Toggles, not an inline Picker: a Picker drops each Mac's
             // presence subtitle. The chosen row shows the checkmark.
             Toggle(isOn: host.chosen(.all)) {
-                Label("All Macs", systemImage: "square.stack.3d.up")
+                Label(String(localized: "All Macs", bundle: .module), systemImage: "square.stack.3d.up")
             }
             .accessibilityIdentifier("workspaces.filter.all")
             ForEach(model.entries) { mac in

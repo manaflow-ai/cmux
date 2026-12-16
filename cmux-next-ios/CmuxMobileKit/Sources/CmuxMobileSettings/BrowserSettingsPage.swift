@@ -71,19 +71,19 @@ struct BrowserSettingsPage: View {
             macSignIns
             if !signIns.storedMacs.isEmpty {
                 Section {
-                    Button("Remove All Sign-ins from Macs") { confirmsRemoveAll = true }
+                    Button(String(localized: "Remove All Sign-ins from Macs", bundle: .module)) { confirmsRemoveAll = true }
                         .accessibilityIdentifier("settings.browser.signIns.removeAll")
                         // On the button: from iOS 26 the dialog is a popover that points at what opened it.
                         .confirmationDialog("Remove sign-ins from all your Macs on this \(CmuxMobileDevice.name)?", isPresented: $confirmsRemoveAll,
                                             titleVisibility: .visible) {
-                            Button("Remove All Sign-ins", role: .destructive) {
+                            Button(String(localized: "Remove All Sign-ins", bundle: .module), role: .destructive) {
                                 Task {
                                     await signIns.removeAllData()
                                     theme.haptics.success()
                                 }
                             }
                             .accessibilityIdentifier("settings.browser.signIns.removeAll.confirm")
-                            Button("Cancel", role: .cancel) {}
+                            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                         }
                 } footer: {
                     Text("Removes the cookies and site data that pages from your Macs keep on this \(CmuxMobileDevice.name). Your Macs keep their own.", bundle: .module)
@@ -220,18 +220,18 @@ struct BrowserSignInsMacPage: View {
                 Text(macSwitch)
             }
             Section {
-                Button("Remove Sign-ins") { confirmsRemove = true }
+                Button(String(localized: "Remove Sign-ins", bundle: .module)) { confirmsRemove = true }
                     .disabled(!signIns.storedMacs.contains(macID))
                     .accessibilityIdentifier("settings.browser.signIns.remove")
                     .confirmationDialog("Remove sign-ins from \(name) on this \(CmuxMobileDevice.name)?", isPresented: $confirmsRemove, titleVisibility: .visible) {
-                        Button("Remove Sign-ins", role: .destructive) {
+                        Button(String(localized: "Remove Sign-ins", bundle: .module), role: .destructive) {
                             Task {
                                 await signIns.removeData(for: macID)
                                 theme.haptics.success()
                             }
                         }
                         .accessibilityIdentifier("settings.browser.signIns.remove.confirm")
-                        Button("Cancel", role: .cancel) {}
+                        Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                     }
             } footer: {
                 Text("Removes the cookies and site data that pages from \(name) keep on this \(CmuxMobileDevice.name), including sign-ins it brought over.", bundle: .module)

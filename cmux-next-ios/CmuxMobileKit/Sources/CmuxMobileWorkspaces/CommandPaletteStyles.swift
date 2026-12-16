@@ -162,7 +162,7 @@ struct SpotlightPalette: View {
                 HStack(spacing: 10) {
                     PaletteField(query: $query, focus: $focused, scope: scope) { source.pickFirst(rows) } close: { source.palette = nil }
                         .glassEffect(.regular.interactive(), in: .capsule)
-                    Button("Cancel") { source.palette = nil }
+                    Button(String(localized: "Cancel", bundle: .module)) { source.palette = nil }
                         .font(.body.weight(.medium))
                         .foregroundStyle(theme.colors.label.color)
                         .buttonStyle(.cmuxPressFill)
@@ -230,7 +230,7 @@ struct ThumbPalette: View {
                     HStack(spacing: 6) {
                         // The page's own colors inverted: the app's accent is white in dark mode,
                         // which left white text on a white pill.
-                        Label("Run", systemImage: "command")
+                        Label(String(localized: "Run", bundle: .module), systemImage: "command")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(theme.colors.bg.color)
                             .padding(.horizontal, 10)
@@ -281,7 +281,7 @@ struct GridPalette: View {
                         source.pickFirst(source.paletteRows(query, scope: scope))
                     } close: { source.palette = nil }
                         .glassEffect(.regular.interactive(), in: .capsule)
-                    Button("Cancel") { source.palette = nil }
+                    Button(String(localized: "Cancel", bundle: .module)) { source.palette = nil }
                         .font(.body.weight(.medium))
                         .foregroundStyle(theme.colors.label.color)
                         .buttonStyle(.cmuxPressFill)
@@ -739,7 +739,7 @@ struct PaletteStylePicker: View {
     var body: some View {
         #if DEBUG
         Menu {
-            Picker("Command Palette Style", selection: $style) {
+            Picker(String(localized: "Command Palette Style", bundle: .module), selection: $style) {
                 ForEach(PaletteStyle.allCases) { Text($0.label).tag($0.rawValue) }
             }
         } label: {

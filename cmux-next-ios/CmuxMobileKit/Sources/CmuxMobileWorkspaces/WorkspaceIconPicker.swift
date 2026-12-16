@@ -27,11 +27,11 @@ struct WorkspaceIconPicker: View {
                 .autocorrectionDisabled()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { dismiss() }
+                        Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
                     }
                     if workspace.icon != nil {
                         ToolbarItem(placement: .destructiveAction) {
-                            Button("Remove Icon", role: .destructive) { pick(nil) }
+                            Button(String(localized: "Remove Icon", bundle: .module), role: .destructive) { pick(nil) }
                                 .accessibilityIdentifier("iconPicker.remove")
                         }
                     }
@@ -82,7 +82,7 @@ struct WorkspaceIconPicker: View {
             TextField("One emoji", text: $emoji)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("iconPicker.emoji")
-            Button("Use Emoji") {
+            Button(String(localized: "Use Emoji", bundle: .module)) {
                 if let value = WorkspaceIcon.emoji(emoji) { pick(value) }
             }
             .disabled(WorkspaceIcon.emoji(emoji) == nil)

@@ -47,7 +47,7 @@ struct AgentChatFindBar: View {
             .disabled(find.matches.isEmpty)
             .accessibilityLabel("Next match")
             .accessibilityIdentifier("agentChat.find.next")
-            Button("Done") { surface.closeFind() }
+            Button(String(localized: "Done", bundle: .module)) { surface.closeFind() }
                 .fontWeight(.semibold)
                 .accessibilityIdentifier("agentChat.find.done")
         }

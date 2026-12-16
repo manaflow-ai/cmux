@@ -150,15 +150,15 @@ struct WorkspaceComposeButton: View, Equatable {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .accessibilityIdentifier("workspaces.openFolder.path")
-            Button("Cancel", role: .cancel) {}
-            Button("Open") { openFolder() }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            Button(String(localized: "Open", bundle: .module)) { openFolder() }
                 .disabled(WorkspaceFolderPath(folderText) == nil)
                 .keyboardShortcut(.defaultAction)
         } message: {
             Text(target.map { "The new workspace's terminal opens in this folder on \(displayName($0))." } ?? "")
         }
         .alert("Can't open this folder", isPresented: Binding(get: { folderRefusal != nil }, set: { if !$0 { folderRefusal = nil } })) {
-            Button("OK", role: .cancel) {}
+            Button(String(localized: "OK", bundle: .module), role: .cancel) {}
         } message: {
             Text(folderRefusal ?? "")
         }

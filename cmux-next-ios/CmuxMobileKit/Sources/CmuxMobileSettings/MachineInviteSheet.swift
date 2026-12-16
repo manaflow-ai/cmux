@@ -64,7 +64,7 @@ public struct MachineInviteSheet: View {
             }
             if let done {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", action: done).accessibilityIdentifier("machineInvite.done")
+                    Button(String(localized: "Done", bundle: .module), action: done).accessibilityIdentifier("machineInvite.done")
                 }
             }
         }

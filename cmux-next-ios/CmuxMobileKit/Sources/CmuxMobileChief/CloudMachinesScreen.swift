@@ -27,7 +27,7 @@ public struct CloudMachinesScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("New Cloud Machine", systemImage: "plus") { creating = true }
+                    Button(String(localized: "New Cloud Machine", bundle: .module), systemImage: "plus") { creating = true }
                         .disabled(!model.canAct)
                         .accessibilityIdentifier("cloudMachines.new")
                 }
@@ -47,11 +47,11 @@ public struct CloudMachinesScreen: View {
                 .accessibilityIdentifier("cloudMachines.loading")
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't load Cloud machines", systemImage: "exclamationmark.triangle")
+                Label(String(localized: "Couldn't load Cloud machines", bundle: .module), systemImage: "exclamationmark.triangle")
             } description: {
                 Text(message)
             } actions: {
-                Button("Try Again") { Task { await model.load() } }.buttonStyle(.borderedProminent)
+                Button(String(localized: "Try Again", bundle: .module)) { Task { await model.load() } }.buttonStyle(.borderedProminent)
             }
             .accessibilityIdentifier("cloudMachines.failed")
         case .loaded:
@@ -63,11 +63,11 @@ public struct CloudMachinesScreen: View {
         List {
             if let plan = model.plan {
                 Section {
-                    LabeledContent("Plan", value: plan.planID.capitalized)
-                    LabeledContent("Running", value: "\(plan.active) of \(plan.maxActive)")
-                    LabeledContent("Saved", value: "\(plan.saved) of \(plan.maxSaved)")
+                    LabeledContent(String(localized: "Plan", bundle: .module), value: plan.planID.capitalized)
+                    LabeledContent(String(localized: "Running", bundle: .module), value: "\(plan.active) of \(plan.maxActive)")
+                    LabeledContent(String(localized: "Saved", bundle: .module), value: "\(plan.saved) of \(plan.maxSaved)")
                     if let used = plan.hoursUsed {
-                        LabeledContent("Machine hours", value: plan.hoursIncluded.map { "\(used.formatted(.number.precision(.fractionLength(0...1)))) of \($0.formatted())" }
+                        LabeledContent(String(localized: "Machine hours", bundle: .module), value: plan.hoursIncluded.map { "\(used.formatted(.number.precision(.fractionLength(0...1)))) of \($0.formatted())" }
                             ?? used.formatted(.number.precision(.fractionLength(0...1))))
                     }
                 }
@@ -83,9 +83,9 @@ public struct CloudMachinesScreen: View {
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             if machine.status == .running {
-                                Button("Pause", systemImage: "pause") { Task { await model.pause(machine) } }.tint(.orange).disabled(!model.canAct)
+                                Button(String(localized: "Pause", bundle: .module), systemImage: "pause") { Task { await model.pause(machine) } }.tint(.orange).disabled(!model.canAct)
                             } else if machine.status == .paused {
-                                Button("Start", systemImage: "play") { Task { await model.start(machine) } }.tint(.green).disabled(!model.canAct)
+                                Button(String(localized: "Start", bundle: .module), systemImage: "play") { Task { await model.start(machine) } }.tint(.green).disabled(!model.canAct)
                             }
                         }
                         .accessibilityIdentifier("cloudMachines.row.\(machine.id)")
@@ -109,11 +109,11 @@ public struct CloudMachinesScreen: View {
         .overlay {
             if model.machines.isEmpty && model.archives.isEmpty {
                 ContentUnavailableView {
-                    Label("No Cloud Machines", systemImage: "cloud")
+                    Label(String(localized: "No Cloud Machines", bundle: .module), systemImage: "cloud")
                 } description: {
                     Text("A Cloud machine runs your agents while your Mac sleeps.", bundle: .module)
                 } actions: {
-                    Button("New Cloud Machine") { creating = true }.buttonStyle(.borderedProminent).disabled(!model.canAct)
+                    Button(String(localized: "New Cloud Machine", bundle: .module)) { creating = true }.buttonStyle(.borderedProminent).disabled(!model.canAct)
                 }
                 .accessibilityIdentifier("cloudMachines.empty")
             }
@@ -196,8 +196,8 @@ struct CloudSnapshotRow: View {
         .contextMenu { buttons }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) { buttons }
         .confirmationDialog("Delete \(snapshot.title)?", isPresented: $deleting, titleVisibility: .visible) {
-            Button("Delete Snapshot", role: .destructive) { Task { await model.deleteSnapshot(snapshot) } }
-            Button("Cancel", role: .cancel) {}
+            Button(String(localized: "Delete Snapshot", bundle: .module), role: .destructive) { Task { await model.deleteSnapshot(snapshot) } }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: {
             Text("It can't be restored after this.", bundle: .module)
         }
@@ -205,9 +205,9 @@ struct CloudSnapshotRow: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        Button("Restore as New Machine", systemImage: "arrow.counterclockwise") { Task { await model.restore(snapshot) } }
+        Button(String(localized: "Restore as New Machine", bundle: .module), systemImage: "arrow.counterclockwise") { Task { await model.restore(snapshot) } }
             .disabled(!model.canAct || !snapshot.ready)
-        Button("Delete", systemImage: "trash", role: .destructive) { deleting = true }
+        Button(String(localized: "Delete", bundle: .module), systemImage: "trash", role: .destructive) { deleting = true }
             .disabled(!model.canAct)
     }
 
@@ -228,12 +228,12 @@ struct CloudMachineAlerts: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert("Couldn't do that", isPresented: Binding(get: { showsFailure && model.shownFailure != nil }, set: { if !$0 { model.dismissFailure() } })) {
-                Button("OK", role: .cancel) {}
+                Button(String(localized: "OK", bundle: .module), role: .cancel) {}
             } message: {
                 Text(model.shownFailure ?? "")
             }
             .alert("Waiting for approval", isPresented: Binding(get: { showsFailure && model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
-                Button("OK", role: .cancel) {}
+                Button(String(localized: "OK", bundle: .module), role: .cancel) {}
             } message: {
                 Text(model.notice ?? "")
             }
@@ -257,7 +257,7 @@ struct NewCloudMachineSheet: View {
                         .accessibilityIdentifier("cloudMachines.new.name")
                 }
                 Section {
-                    Picker("Memory", selection: Binding(get: { memoryMB ?? choices.first ?? 4096 }, set: { memoryMB = $0 })) {
+                    Picker(String(localized: "Memory", bundle: .module), selection: Binding(get: { memoryMB ?? choices.first ?? 4096 }, set: { memoryMB = $0 })) {
                         ForEach(choices, id: \.self) { mb in Text(CloudMachine.Size.gigabytes(mb)).tag(mb) }
                     }
                 } footer: {
@@ -267,9 +267,9 @@ struct NewCloudMachineSheet: View {
             .navigationTitle("New Cloud Machine")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Cancel", bundle: .module)) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
+                    Button(String(localized: "Create", bundle: .module)) {
                         let size = memoryMB ?? choices.first
                         dismiss()
                         Task { await model.create(name: name, memoryMB: size) }
@@ -303,21 +303,21 @@ struct CloudMachineDetail: View {
             if let machine = model.machine(id) {
                 List {
                     Section {
-                        LabeledContent("Status", value: cloudMachineStatusTitle(machine.status))
-                        LabeledContent("Size", value: machine.size.summary)
-                        if let cost = machine.cost(now: .now) { LabeledContent("Cost", value: cost) }
+                        LabeledContent(String(localized: "Status", bundle: .module), value: cloudMachineStatusTitle(machine.status))
+                        LabeledContent(String(localized: "Size", bundle: .module), value: machine.size.summary)
+                        if let cost = machine.cost(now: .now) { LabeledContent(String(localized: "Cost", bundle: .module), value: cost) }
                         if let active = machine.lastActiveAt {
-                            LabeledContent("Last active", value: active.formatted(.relative(presentation: .named)))
+                            LabeledContent(String(localized: "Last active", bundle: .module), value: active.formatted(.relative(presentation: .named)))
                         }
                         if let evict = machine.evictAt, !machine.keep {
-                            LabeledContent("Deleted automatically", value: evict.formatted(date: .abbreviated, time: .omitted))
+                            LabeledContent(String(localized: "Deleted automatically", bundle: .module), value: evict.formatted(date: .abbreviated, time: .omitted))
                         }
                     } footer: {
                         if let note = machine.note { Text(note) }
                     }
                     Section {
                         powerButton(machine)
-                        Button("Rename…", systemImage: "pencil") {
+                        Button(String(localized: "Rename…", bundle: .module), systemImage: "pencil") {
                             newName = machine.name ?? ""
                             renaming = true
                         }
@@ -326,7 +326,7 @@ struct CloudMachineDetail: View {
                     .disabled(!model.canAct)
                     if let openChats, machine.status == .running {
                         Section {
-                            Button("Agent Chats", systemImage: "bubble.left.and.bubble.right") { openChats() }
+                            Button(String(localized: "Agent Chats", bundle: .module), systemImage: "bubble.left.and.bubble.right") { openChats() }
                                 .accessibilityIdentifier("cloudMachines.chats")
                         } footer: {
                             Text("Open and start agent chats on it through your Mac.", bundle: .module)
@@ -336,11 +336,11 @@ struct CloudMachineDetail: View {
                         Picker(selection: Binding(get: { machine.idlePauseMinutes }, set: { minutes in Task { await model.setIdlePause(machine, minutes: minutes) } })) {
                             ForEach(Self.idleChoices(machine), id: \.self) { Text(idlePauseTitle($0)).tag($0) }
                         } label: {
-                            Label("Pause When Idle", systemImage: "moon.zzz")
+                            Label(String(localized: "Pause When Idle", bundle: .module), systemImage: "moon.zzz")
                         }
                         .accessibilityIdentifier("cloudMachines.idle")
                         Toggle(isOn: Binding(get: { machine.keep }, set: { keep in Task { await model.setKeep(machine, keep) } })) {
-                            Label("Keep", systemImage: "pin")
+                            Label(String(localized: "Keep", bundle: .module), systemImage: "pin")
                         }
                         .accessibilityIdentifier("cloudMachines.keep")
                         if !growChoices(machine).isEmpty {
@@ -349,7 +349,7 @@ struct CloudMachineDetail: View {
                                     Button(CloudMachine.Size.gigabytes(mb)) { Task { await model.grow(machine, memoryMB: mb) } }
                                 }
                             } label: {
-                                Label("Grow Memory", systemImage: "arrow.up.right.square")
+                                Label(String(localized: "Grow Memory", bundle: .module), systemImage: "arrow.up.right.square")
                             }
                             .accessibilityIdentifier("cloudMachines.grow")
                         }
@@ -359,7 +359,7 @@ struct CloudMachineDetail: View {
                     .disabled(!model.canAct || machine.status.isTransition)
                     Section {
                         ForEach(model.snapshots(of: machine.id)) { CloudSnapshotRow(model: model, snapshot: $0) }
-                        Button("Take Snapshot…", systemImage: "camera") {
+                        Button(String(localized: "Take Snapshot…", bundle: .module), systemImage: "camera") {
                             snapshotName = ""
                             snapshotting = true
                         }
@@ -370,10 +370,10 @@ struct CloudMachineDetail: View {
                     }
                     Section {
                         if machine.status == .paused || machine.status == .failed {
-                            Button("Archive and Delete…", systemImage: "archivebox", role: .destructive) { archiving = true }
+                            Button(String(localized: "Archive and Delete…", bundle: .module), systemImage: "archivebox", role: .destructive) { archiving = true }
                                 .accessibilityIdentifier("cloudMachines.archive")
                         }
-                        Button("Delete Machine…", systemImage: "trash", role: .destructive) { deleting = true }
+                        Button(String(localized: "Delete Machine…", bundle: .module), systemImage: "trash", role: .destructive) { deleting = true }
                             .accessibilityIdentifier("cloudMachines.delete")
                     }
                     .disabled(!model.canAct || machine.status == .deleting)
@@ -382,32 +382,32 @@ struct CloudMachineDetail: View {
                 .navigationTitle(machine.title)
                 .alert("Rename Machine", isPresented: $renaming) {
                     TextField("Name", text: $newName)
-                    Button("Rename") { Task { await model.rename(machine, to: newName) } }
-                    Button("Cancel", role: .cancel) {}
+                    Button(String(localized: "Rename", bundle: .module)) { Task { await model.rename(machine, to: newName) } }
+                    Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                 }
                 .alert("Take Snapshot", isPresented: $snapshotting) {
                     TextField("Name (optional)", text: $snapshotName)
-                    Button("Take Snapshot") { Task { await model.takeSnapshot(machine, name: snapshotName) } }
-                    Button("Cancel", role: .cancel) {}
+                    Button(String(localized: "Take Snapshot", bundle: .module)) { Task { await model.takeSnapshot(machine, name: snapshotName) } }
+                    Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                 } message: {
                     Text("Saves the machine's disk so you can restore it as a new machine.", bundle: .module)
                 }
                 .confirmationDialog("Delete \(machine.title)?", isPresented: $deleting, titleVisibility: .visible) {
-                    Button("Delete Machine", role: .destructive) {
+                    Button(String(localized: "Delete Machine", bundle: .module), role: .destructive) {
                         dismiss()
                         Task { await model.delete(machine) }
                     }
                     .accessibilityIdentifier("cloudMachines.delete.confirm")
-                    Button("Cancel", role: .cancel) {}
+                    Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                 } message: {
                     Text("Its disk and everything on it are gone for good.", bundle: .module)
                 }
                 .confirmationDialog("Archive and delete \(machine.title)?", isPresented: $archiving, titleVisibility: .visible) {
-                    Button("Archive and Delete", role: .destructive) {
+                    Button(String(localized: "Archive and Delete", bundle: .module), role: .destructive) {
                         dismiss()
                         Task { await model.archiveAndDelete(machine) }
                     }
-                    Button("Cancel", role: .cancel) {}
+                    Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                 } message: {
                     Text("cmux keeps its disk as an archive you can restore for a while, then deletes the machine.", bundle: .module)
                 }
@@ -425,10 +425,10 @@ struct CloudMachineDetail: View {
     @ViewBuilder private func powerButton(_ machine: CloudMachine) -> some View {
         switch machine.status {
         case .running:
-            Button("Pause", systemImage: "pause.circle") { Task { await model.pause(machine) } }
+            Button(String(localized: "Pause", bundle: .module), systemImage: "pause.circle") { Task { await model.pause(machine) } }
                 .accessibilityIdentifier("cloudMachines.pause")
         case .paused:
-            Button("Start", systemImage: "play.circle") { Task { await model.start(machine) } }
+            Button(String(localized: "Start", bundle: .module), systemImage: "play.circle") { Task { await model.start(machine) } }
                 .accessibilityIdentifier("cloudMachines.start")
         default:
             Label(cloudMachineStatusTitle(machine.status), systemImage: "hourglass").foregroundStyle(theme.colors.label2)

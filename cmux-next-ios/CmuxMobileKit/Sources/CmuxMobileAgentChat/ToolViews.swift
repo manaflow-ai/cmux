@@ -133,7 +133,7 @@ struct ToolOutputView: View {
             card(hasImages: !images.isEmpty)
             if call.outputCut != nil {
                 if loadFailed {
-                    Button("Couldn't load the full output. Try Again") {
+                    Button(String(localized: "Couldn't load the full output. Try Again", bundle: .module)) {
                         loadFailed = false
                         Task { loadFailed = !(await loadFull(call)) }
                     }

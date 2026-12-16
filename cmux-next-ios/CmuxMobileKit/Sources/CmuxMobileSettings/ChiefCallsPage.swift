@@ -97,8 +97,8 @@ struct ChiefCallsPage: View {
         }
         .settingsPage("Chief Calls")
         .confirmationDialog("Remove your OpenAI API key?", isPresented: $confirmsRemove, titleVisibility: .visible) {
-            Button("Remove Key", role: .destructive) { keys.remove() }
-            Button("Cancel", role: .cancel) {}
+            Button(String(localized: "Remove Key", bundle: .module), role: .destructive) { keys.remove() }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: {
             Text("Chief calls stop working on this \(CmuxMobileDevice.name) until you add a key again.", bundle: .module)
         }
@@ -128,7 +128,7 @@ struct ChiefCallsPage: View {
             }
             HStack {
                 if replacing {
-                    Button("Cancel") {
+                    Button(String(localized: "Cancel", bundle: .module)) {
                         replacing = false
                         draft = ""
                     }

@@ -50,7 +50,7 @@ struct PermissionCard: View {
                     Label(cwd, systemImage: "folder").font(.footnote).foregroundStyle(.secondary)
                 }
                 if let showChoices {
-                    Button("Allow or deny…", action: showChoices)
+                    Button(String(localized: "Allow or deny…", bundle: .module), action: showChoices)
                         .buttonStyle(CmuxMobileCapsuleButtonStyle(.secondary))
                         .transition(.opacity)
                 }
@@ -133,7 +133,7 @@ public struct PermissionActionBar: View {
                     .buttonStyle(CmuxMobileCapsuleButtonStyle(style(option), size: .bar))
             }
             if let replyInstead {
-                Button("Reply instead", action: replyInstead)
+                Button(String(localized: "Reply instead", bundle: .module), action: replyInstead)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 120, minHeight: 44)
@@ -181,7 +181,7 @@ public struct QuestionCard: View {
                 AnsweredSummary(question: question, answer: answer)
                     .transition(.opacity)
             } else if question.state == .cancelled {
-                Label("Question cancelled", systemImage: "xmark.circle").font(.subheadline).foregroundStyle(.secondary)
+                Label(String(localized: "Question cancelled", bundle: .module), systemImage: "xmark.circle").font(.subheadline).foregroundStyle(.secondary)
             } else {
                 card.transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity))
             }
@@ -240,7 +240,7 @@ public struct QuestionCard: View {
             ))
             HStack {
                 if state.activeItem > 0 {
-                    Button("Back") { page(-1) }
+                    Button(String(localized: "Back", bundle: .module)) { page(-1) }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .frame(minWidth: 44, minHeight: 44)
@@ -250,13 +250,13 @@ public struct QuestionCard: View {
                 // One rule: a single-choice step advances when an option is tapped, so it has
                 // no Next. Multi-select steps (and Other text) need Next to finish the step.
                 if state.activeItem < count - 1, needsNext(item) {
-                    Button("Next") { page(1) }
+                    Button(String(localized: "Next", bundle: .module)) { page(1) }
                         .buttonStyle(CmuxMobileCapsuleButtonStyle(.secondary))
                         .disabled(state.answer.selections[item.id]?.isEmpty != false)
                 }
                 // Answer only on the last page (SPEC 6.6), or once every item is answered.
                 if state.activeItem == count - 1 || state.canSubmit {
-                    Button("Answer") { send(.submit) }
+                    Button(String(localized: "Answer", bundle: .module)) { send(.submit) }
                         .buttonStyle(CmuxMobileCapsuleButtonStyle(.primary))
                         .disabled(!state.canSubmit)
                 }

@@ -35,10 +35,10 @@ struct AgentChooser: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { dismiss() }
+                        Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Start Chat") { startChat() }
+                        Button(String(localized: "Start Chat", bundle: .module)) { startChat() }
                             .disabled(selection == nil)
                             .accessibilityIdentifier("agentChooser.start")
                     }
@@ -60,11 +60,11 @@ struct AgentChooser: View {
                 .accessibilityIdentifier("agentChooser.loading")
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't load the agents", systemImage: AgentChooser.errorSymbol)
+                Label(String(localized: "Couldn't load the agents", bundle: .module), systemImage: AgentChooser.errorSymbol)
             } description: {
                 Text(message)
             } actions: {
-                Button("Check again") { Task { await reload() } }
+                Button(String(localized: "Check again", bundle: .module)) { Task { await reload() } }
             }
         case .loaded(let catalog):
             List {

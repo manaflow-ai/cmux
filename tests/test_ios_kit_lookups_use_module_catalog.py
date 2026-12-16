@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A CmuxMobileKit module with its own string catalog looks its literals up there, not in the app's.
 
-`String(localized: "Devices")` and `Text("Devices")` resolve in `Bundle.main` unless told otherwise, and the
+`String(localized: "Devices")`, `Text("Devices")` and `Button("Done")` resolve in `Bundle.main` unless told otherwise, and the
 iPhone app target has no string catalog, so in a package they stay English on every phone however well the
 package's own catalog is translated (2026-12-16: Settings, Chief, the Workspaces list and the New Workspace
 panel all read English on a German phone). In a module with a catalog, each must pass `bundle: .module`.
@@ -19,6 +19,10 @@ SOURCES = ROOT / "cmux-next-ios" / "CmuxMobileKit" / "Sources"
 BARE = (
     re.compile(r'String\(localized: "(?:[^"\\]|\\.)*"\)'),
     re.compile(r'(?<![A-Za-z.])Text\("(?:[^"\\]|\\.)*"\)'),
+    # A literal title is a LocalizedStringKey, looked up in Bundle.main; these take a String instead
+    # (`Button(String(localized: "Done", bundle: .module))`). Section and Menu are left out: modules
+    # declare nested types of those names.
+    re.compile(r'(?<![A-Za-z.])(?:Button|Toggle|Label|Picker|LabeledContent)\("(?:[^"\\]|\\.)*"(?=[,)])'),
 )
 
 
@@ -48,6 +52,10 @@ def test_patterns() -> None:
     assert bare_lookups('String(localized: "a", defaultValue: "A", bundle: .module)') == []
     assert bare_lookups('Text(verbatim: "x")') == []
     assert bare_lookups('label.Text("x")') == []
+    assert bare_lookups('Button("Done") { }') == ['Button("Done"']
+    assert bare_lookups('Label("Copy", systemImage: "doc")') == ['Label("Copy"']
+    assert bare_lookups('Button(String(localized: "Done", bundle: .module)) { }') == []
+    assert bare_lookups('UIButton("x")') == []
 
 
 def main() -> int:

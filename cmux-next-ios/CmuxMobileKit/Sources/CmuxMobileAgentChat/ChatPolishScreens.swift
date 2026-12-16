@@ -54,13 +54,13 @@ struct SessionInfoScreen: View {
                 NavigationLink {
                     ReplayConversationScreen(store: store)
                 } label: {
-                    Label("Replay Conversation", systemImage: "arrow.counterclockwise")
+                    Label(String(localized: "Replay Conversation", bundle: .module), systemImage: "arrow.counterclockwise")
                 }
                 .accessibilityIdentifier("chat.info.replay")
                 NavigationLink {
                     EventInspectorScreen(journal: store.source.eventJournal, sessionID: store.summary.id)
                 } label: {
-                    Label("Event Inspector", systemImage: "list.bullet.rectangle")
+                    Label(String(localized: "Event Inspector", bundle: .module), systemImage: "list.bullet.rectangle")
                 }
                 .accessibilityIdentifier("chat.info.inspector")
             }
@@ -108,13 +108,13 @@ struct SessionInfoScreen: View {
             Button {
                 surface.openAllChanges(of: store)
             } label: {
-                Label("Agent Edits", systemImage: "plus.forwardslash.minus")
+                Label(String(localized: "Agent Edits", bundle: .module), systemImage: "plus.forwardslash.minus")
             }
             .disabled(!AgentChatSurface.hasAgentEdits(store))
             Button {
                 surface.showArtifacts = true
             } label: {
-                Label("Files and Artifacts", systemImage: "folder")
+                Label(String(localized: "Files and Artifacts", bundle: .module), systemImage: "folder")
             }
             NavigationLink {
                 SubagentsScreen(store: store, surface: surface)
@@ -127,7 +127,7 @@ struct SessionInfoScreen: View {
 
     @ViewBuilder private var permissionSection: some View {
         Section {
-            LabeledContent("Allow for This Chat") {
+            LabeledContent(String(localized: "Allow for This Chat", bundle: .module)) {
                 switch permissions {
                 case .loading: CmuxSpinner()
                 case .failed: Text("Unknown", bundle: .module)
@@ -135,24 +135,24 @@ struct SessionInfoScreen: View {
                 }
             }
             .accessibilityIdentifier("chat.info.allowForChat")
-            Button("Revoke Chat Permission", systemImage: "hand.raised", role: .destructive) { confirmsRevoke = true }
+            Button(String(localized: "Revoke Chat Permission", bundle: .module), systemImage: "hand.raised", role: .destructive) { confirmsRevoke = true }
                 .disabled(revoking || permissions != .loaded(AgentChatPermissions(allowedForChat: true, openGroups: openGroups)))
                 .accessibilityIdentifier("chat.info.revoke")
                 // Anchored to the row it confirms (its popover points at it).
                 .confirmationDialog("Revoke Allow for This Chat?", isPresented: $confirmsRevoke, titleVisibility: .visible) {
-                    Button("Revoke", role: .destructive) { revoke() }
+                    Button(String(localized: "Revoke", bundle: .module), role: .destructive) { revoke() }
                         .accessibilityIdentifier("chat.info.revokeConfirm")
-                    Button("Cancel", role: .cancel) {}
+                    Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                 } message: {
                     Text("\(store.summary.agentName) asks again before each change in this chat.", bundle: .module)
                 }
-            Button("Check and Retry Permission", systemImage: "arrow.clockwise") {
+            Button(String(localized: "Check and Retry Permission", bundle: .module), systemImage: "arrow.clockwise") {
                 store.checkAndRetryPermission()
                 Task { await reloadPermissions() }
             }
             .disabled(!store.permissionAnswerUncertain)
             .accessibilityIdentifier("chat.info.retryPermission")
-            Button("Refresh Permissions", systemImage: "arrow.clockwise.circle") {
+            Button(String(localized: "Refresh Permissions", bundle: .module), systemImage: "arrow.clockwise.circle") {
                 store.source.refreshPermissions()
                 Task { await reloadPermissions() }
             }
@@ -356,7 +356,7 @@ struct EventInspectorList: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button("Copy as JSON Lines", systemImage: "doc.on.doc") {
+                        Button(String(localized: "Copy as JSON Lines", bundle: .module), systemImage: "doc.on.doc") {
                             // Raw tool output: kept on this iPhone (no Universal Clipboard) and
                             // gone from the pasteboard after ten minutes.
                             UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: journal.jsonLines(Array(memo.rows(journal)))]],
@@ -365,10 +365,10 @@ struct EventInspectorList: View {
                         }
                         // While a new filter runs the rows are the last filter's: copy waits for it.
                         .modifier(DisabledWhileFiltering(memo: memo, empty: rows.isEmpty))
-                        Button("Clear", systemImage: "trash", role: .destructive) { journal.clear() }
+                        Button(String(localized: "Clear", bundle: .module), systemImage: "trash", role: .destructive) { journal.clear() }
                             .disabled(total == 0)
                     } label: {
-                        Label("More", systemImage: "ellipsis")
+                        Label(String(localized: "More", bundle: .module), systemImage: "ellipsis")
                     }
                     .accessibilityIdentifier("chat.inspector.more")
                 }
@@ -429,7 +429,7 @@ struct EventInspectorDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = json.text }
+                Button(String(localized: "Copy", bundle: .module), systemImage: "doc.on.doc") { UIPasteboard.general.string = json.text }
             }
         }
     }
@@ -451,11 +451,11 @@ struct ReplayConversationScreen: View {
                 CmuxSpinner(label: Text("Loading this chat's history…", bundle: .module)).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .failed(let message):
                 ContentUnavailableView {
-                    Label("Couldn't load this chat's history.", systemImage: "exclamationmark.triangle")
+                    Label(String(localized: "Couldn't load this chat's history.", bundle: .module), systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("Try Again") { Task { await player.load(store) } }
+                    Button(String(localized: "Try Again", bundle: .module)) { Task { await player.load(store) } }
                 }
             case .empty:
                 ContentUnavailableView("Nothing to replay yet.", systemImage: "arrow.counterclockwise")
@@ -689,13 +689,13 @@ struct ChatReplayControls: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("chat.replay.clock")
                 Spacer()
-                Button("Previous tool call", systemImage: "backward.end") { player.previousToolCall() }
+                Button(String(localized: "Previous tool call", bundle: .module), systemImage: "backward.end") { player.previousToolCall() }
                     .labelStyle(.iconOnly)
                 Button(player.playing ? "Pause" : "Play", systemImage: player.playing ? "pause.fill" : "play.fill") { player.toggle() }
                     .labelStyle(.iconOnly)
                     .font(.title2)
                     .accessibilityIdentifier("chat.replay.play")
-                Button("Next tool call", systemImage: "forward.end") { player.nextToolCall() }
+                Button(String(localized: "Next tool call", bundle: .module), systemImage: "forward.end") { player.nextToolCall() }
                     .labelStyle(.iconOnly)
                 Spacer()
                 Button {

@@ -137,7 +137,7 @@ public struct GitHubConnectRow: View {
             Task { await model.connect() }
         } label: {
             HStack {
-                Label("Connect GitHub", systemImage: "link")
+                Label(String(localized: "Connect GitHub", bundle: .module), systemImage: "link")
                 Spacer()
                 if model.working {
                     CmuxSpinner()
@@ -152,7 +152,7 @@ public struct GitHubConnectRow: View {
             if phase == .active { Task { await model.refresh() } }
         }
         .alert("Couldn't connect GitHub", isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
-            Button("OK", role: .cancel) {}
+            Button(String(localized: "OK", bundle: .module), role: .cancel) {}
         } message: {
             Text(model.failure ?? "")
         }

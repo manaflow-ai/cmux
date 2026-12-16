@@ -29,7 +29,7 @@ struct MacFolderPrompts: ViewModifier {
                 presenting: folders.asking
             ) { ask in
                 // The cancel role: every way out of the note (OK, Escape) opens the folders.
-                Button("OK", role: .cancel) { folders.acknowledge(ask) }
+                Button(String(localized: "OK", bundle: .module), role: .cancel) { folders.acknowledge(ask) }
                     .accessibilityIdentifier("folders.ask.ok")
             } message: { ask in
                 Text(Self.message(ask.macName))
@@ -84,7 +84,7 @@ struct MacFolderBrowser: View {
                 }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { dismiss() }
+                        Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
                             .accessibilityIdentifier("folders.cancel")
                     }
                 }
@@ -95,15 +95,15 @@ struct MacFolderBrowser: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .accessibilityIdentifier("folders.goTo.path")
-            Button("Cancel", role: .cancel) {}
-            Button("Go") { goToFolder() }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            Button(String(localized: "Go", bundle: .module)) { goToFolder() }
                 .disabled(WorkspaceFolderPath(folderText) == nil)
                 .keyboardShortcut(.defaultAction)
         } message: {
             Text("A folder on \(session.macName), starting with / or ~/.", bundle: .module)
         }
         .alert("Can't open this folder", isPresented: Binding(get: { folderRefusal != nil }, set: { if !$0 { folderRefusal = nil } })) {
-            Button("OK", role: .cancel) {}
+            Button(String(localized: "OK", bundle: .module), role: .cancel) {}
         } message: {
             Text(folderRefusal ?? "")
         }
@@ -168,14 +168,14 @@ struct MacFolderPage: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button("Go to Folder…", systemImage: "folder.badge.questionmark", action: goToFolder)
+                        Button(String(localized: "Go to Folder…", bundle: .module), systemImage: "folder.badge.questionmark", action: goToFolder)
                             .accessibilityIdentifier("folders.goTo")
                         Toggle(isOn: $showsHidden) {
-                            Label("Show Hidden Items", systemImage: "eye")
+                            Label(String(localized: "Show Hidden Items", bundle: .module), systemImage: "eye")
                         }
                         .accessibilityIdentifier("folders.showHidden")
                     } label: {
-                        Label("More", systemImage: "ellipsis")
+                        Label(String(localized: "More", bundle: .module), systemImage: "ellipsis")
                     }
                     .accessibilityIdentifier("folders.more")
                 }

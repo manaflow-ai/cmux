@@ -594,20 +594,20 @@ public struct AgentChatScreen: View {
         ToolbarItem(placement: .principal) {
             Menu {
 
-                Button("Files and Artifacts", systemImage: "folder") { surface.showArtifacts = true }
-                Button("Agent Edits", systemImage: "plus.forwardslash.minus") { surface.openAllChanges(of: store) }
+                Button(String(localized: "Files and Artifacts", bundle: .module), systemImage: "folder") { surface.showArtifacts = true }
+                Button(String(localized: "Agent Edits", bundle: .module), systemImage: "plus.forwardslash.minus") { surface.openAllChanges(of: store) }
                     .disabled(!AgentChatSurface.hasAgentEdits(store))
                 AgentParityMenuItems(store: store, surface: surface)
-                Button("Session Info", systemImage: "info.circle") { surface.parityRoute = .sessionInfo }
-                Button("Copy…", systemImage: "doc.on.doc") { surface.showCopyChoices = true }
-                Button("Find in Chat…", systemImage: "magnifyingglass") { surface.openFind() }
+                Button(String(localized: "Session Info", bundle: .module), systemImage: "info.circle") { surface.parityRoute = .sessionInfo }
+                Button(String(localized: "Copy…", bundle: .module), systemImage: "doc.on.doc") { surface.showCopyChoices = true }
+                Button(String(localized: "Find in Chat…", bundle: .module), systemImage: "magnifyingglass") { surface.openFind() }
                     .disabled(store.turns.isEmpty)
-                Button("Jump to Turn…", systemImage: "arrow.up.arrow.down") { surface.openTurnNavigator() }
+                Button(String(localized: "Jump to Turn…", bundle: .module), systemImage: "arrow.up.arrow.down") { surface.openTurnNavigator() }
                     .disabled(store.turns.isEmpty)
-                Button("Text and Width…", systemImage: "textformat.size") { surface.showDisplaySettings = true }
+                Button(String(localized: "Text and Width…", bundle: .module), systemImage: "textformat.size") { surface.showDisplaySettings = true }
                 if !store.modes.isEmpty {
                     Section("Mode") {
-                        Picker("Mode", selection: Binding(get: { store.currentModeID ?? "" }, set: { store.setMode($0) })) {
+                        Picker(String(localized: "Mode", bundle: .module), selection: Binding(get: { store.currentModeID ?? "" }, set: { store.setMode($0) })) {
                             ForEach(store.modes) { Text($0.name).tag($0.id) }
                         }
                     }
@@ -629,15 +629,15 @@ public struct AgentChatScreen: View {
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
-                Button("Files and Artifacts", systemImage: "folder") { surface.showArtifacts = true }
+                Button(String(localized: "Files and Artifacts", bundle: .module), systemImage: "folder") { surface.showArtifacts = true }
                 // Built when chosen: a ShareLink took the whole transcript on every streamed token.
-                Button("Share Transcript", systemImage: "square.and.arrow.up") { ChatShare.present(AgentChatSurface.transcriptText(store)) }
-                Button("Stop Agent", systemImage: "stop.circle", role: .destructive) { store.cancel() }
+                Button(String(localized: "Share Transcript", bundle: .module), systemImage: "square.and.arrow.up") { ChatShare.present(AgentChatSurface.transcriptText(store)) }
+                Button(String(localized: "Stop Agent", bundle: .module), systemImage: "stop.circle", role: .destructive) { store.cancel() }
                     .disabled(!store.isRunning)
             } label: {
                 // A Label, not a sized Image: the bar hosts a native button whose touch area
                 // covers the whole 44 pt glass circle (a custom label view was cut to 36 pt).
-                Label("More", systemImage: "ellipsis")
+                Label(String(localized: "More", bundle: .module), systemImage: "ellipsis")
             }
             .accessibilityLabel("More")
         }
@@ -1200,9 +1200,9 @@ public struct AgentParityMenuItems: View {
             // Only where the session can list and restore them: the phone
             // link does not carry checkpoints yet.
             if store.source.supportsCheckpoints {
-                Button("Checkpoints", systemImage: "clock.arrow.circlepath") { surface.parityRoute = .checkpoints }
+                Button(String(localized: "Checkpoints", bundle: .module), systemImage: "clock.arrow.circlepath") { surface.parityRoute = .checkpoints }
             }
-            Button("Continue in…", systemImage: "arrow.triangle.branch") { surface.parityRoute = .handoff }
+            Button(String(localized: "Continue in…", bundle: .module), systemImage: "arrow.triangle.branch") { surface.parityRoute = .handoff }
         }
     }
 }
@@ -1647,8 +1647,8 @@ struct AnswerActionRow: View {
             // A card's picture draws its label (`StillMenu`).
             StillMenu {
                 Section(AgentTurn.menuTimestamp(turn.endedAt ?? turn.promptAt)) {
-                    Button("Copy as Markdown", systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
-                    Button("Retry", systemImage: "arrow.clockwise", action: retry)
+                    Button(String(localized: "Copy as Markdown", bundle: .module), systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
+                    Button(String(localized: "Retry", bundle: .module), systemImage: "arrow.clockwise", action: retry)
                     retryWith?.menu
                     polish
                 }

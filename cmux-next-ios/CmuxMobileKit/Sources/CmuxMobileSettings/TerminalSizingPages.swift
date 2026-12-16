@@ -33,7 +33,7 @@ struct HostSizePolicyEditor: View {
                     HStack {
                         Text(message).font(theme.type.meta).foregroundStyle(theme.colors.label2)
                         Spacer(minLength: 8)
-                        Button("Try Again") { Task { await model.reload() } }
+                        Button(String(localized: "Try Again", bundle: .module)) { Task { await model.reload() } }
                             .font(theme.type.rowTitle.weight(.medium))
                             .buttonStyle(.borderless)
                             .accessibilityIdentifier("sizing.retry")
@@ -250,7 +250,7 @@ public struct TerminalConnectedDevicesSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button(String(localized: "Done", bundle: .module)) { dismiss() }
                 }
             }
             .task { await model.reload() }

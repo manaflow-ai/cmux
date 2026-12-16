@@ -150,8 +150,8 @@ struct AccountPage: View {
         // tap outside it. Account deletion (Guideline 5.1.1(v)) shows Cancel
         // beside Delete Account on every iPhone and iPad.
         .alert("Delete your cmux account?", isPresented: $confirmsDeletion) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete Account", role: .destructive) { Task { await delete() } }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            Button(String(localized: "Delete Account", bundle: .module), role: .destructive) { Task { await delete() } }
         } message: {
             if CmuxMobileDevice.isPad {
                 Text("Your cmux account is used by every cmux app (Mac, iPhone, iPad and web). Deleting it signs you out everywhere, removes your devices from the cmux service and permanently deletes your account. This can't be undone.", bundle: .module)
@@ -171,13 +171,13 @@ struct AccountPage: View {
             Button(String(localized: "mobile.account.deleteAppStore.manage", defaultValue: "Manage Subscription", bundle: .module)) {
                 Task { await openAppStoreSubscriptionManagement(fallback: manageURL) }
             }
-            Button("Delete Account", role: .destructive) { Task { await delete() } }
-            Button("Cancel", role: .cancel) {}
+            Button(String(localized: "Delete Account", bundle: .module), role: .destructive) { Task { await delete() } }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: { _ in
             Text(String(localized: "mobile.account.deleteAppStore.message", defaultValue: "Deleting your cmux account doesn't cancel your App Store subscription: cancel it in the App Store. Deletion signs you out everywhere and is permanent.", bundle: .module))
         }
         .alert("Account not deleted", isPresented: Binding(get: { deletionError != nil }, set: { if !$0 { deletionError = nil } })) {
-            Button("OK", role: .cancel) {}
+            Button(String(localized: "OK", bundle: .module), role: .cancel) {}
         } message: {
             Text(deletionError ?? "")
         }
@@ -247,7 +247,7 @@ struct SettingsLoadError: View {
             HStack {
                 Text(message).font(theme.type.meta).foregroundStyle(theme.colors.label2)
                 Spacer(minLength: 8)
-                Button("Retry", action: retry).font(theme.type.rowTitle)
+                Button(String(localized: "Retry", bundle: .module), action: retry).font(theme.type.rowTitle)
             }
         }
     }

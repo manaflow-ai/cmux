@@ -94,10 +94,10 @@ struct EarlierPromptEditSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark") { dismiss() }
+                    Button(String(localized: "Cancel", bundle: .module), systemImage: "xmark") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Send", systemImage: "arrow.up") { send() }
+                    Button(String(localized: "Send", bundle: .module), systemImage: "arrow.up") { send() }
                         .disabled(trimmed.isEmpty || trimmed == edit.original.trimmingCharacters(in: .whitespacesAndNewlines) || sending)
                         .accessibilityIdentifier("chat.editEarlier.send")
                 }
@@ -144,7 +144,7 @@ struct SessionStatusSheet: View {
                     CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .failed(let message):
                     ContentUnavailableView {
-                        Label("Status is unavailable", systemImage: "exclamationmark.triangle")
+                        Label(String(localized: "Status is unavailable", bundle: .module), systemImage: "exclamationmark.triangle")
                     } description: {
                         Text(message)
                     } actions: {
@@ -180,11 +180,11 @@ struct SessionStatusSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done", systemImage: "checkmark") { dismiss() }
+                    Button(String(localized: "Done", bundle: .module), systemImage: "checkmark") { dismiss() }
                 }
                 if case .loaded(let status) = load {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("Copy All", systemImage: "doc.on.doc") {
+                        Button(String(localized: "Copy All", bundle: .module), systemImage: "doc.on.doc") {
                             UIPasteboard.general.string = status.copyText
                             copied = ""
                         }

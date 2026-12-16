@@ -151,7 +151,7 @@ struct ChatCopyChoicesSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", systemImage: "checkmark") { dismiss() }
+                    Button(String(localized: "Done", bundle: .module), systemImage: "checkmark") { dismiss() }
                 }
             }
             .sensoryFeedback(.success, trigger: copied)
@@ -282,7 +282,7 @@ struct ChatDisplaySettingsSheet: View {
             Form {
                 Section {
                     HStack {
-                        Button("Zoom Out", systemImage: "textformat.size.smaller") { zoom(-1) }
+                        Button(String(localized: "Zoom Out", bundle: .module), systemImage: "textformat.size.smaller") { zoom(-1) }
                             .labelStyle(.iconOnly)
                             .disabled(!settings.canZoomOut(system: system))
                             .accessibilityIdentifier("chat.display.zoomOut")
@@ -293,14 +293,14 @@ struct ChatDisplaySettingsSheet: View {
                             .accessibilityLabel(Text("Text size \(settings.percent(system: system)) percent", bundle: .module))
                             .accessibilityIdentifier("chat.display.percent")
                         Spacer()
-                        Button("Zoom In", systemImage: "textformat.size.larger") { zoom(1) }
+                        Button(String(localized: "Zoom In", bundle: .module), systemImage: "textformat.size.larger") { zoom(1) }
                             .labelStyle(.iconOnly)
                             .disabled(!settings.canZoomIn(system: system))
                             .accessibilityIdentifier("chat.display.zoomIn")
                     }
                     .buttonStyle(.cmuxPressFillTinted)
                     .font(.title2)
-                    Button("Actual Size") { preferences.update(summary) { $0.zoomStep = 0 } }
+                    Button(String(localized: "Actual Size", bundle: .module)) { preferences.update(summary) { $0.zoomStep = 0 } }
                         .disabled(settings.zoomStep == 0)
                         .accessibilityIdentifier("chat.display.actualSize")
                 } header: {
@@ -309,7 +309,7 @@ struct ChatDisplaySettingsSheet: View {
                     Text("Only this chat changes. Other chats keep your text size.", bundle: .module)
                 }
                 Section {
-                    Picker("Width", selection: Binding(get: { settings.fullWidth }, set: { full in
+                    Picker(String(localized: "Width", bundle: .module), selection: Binding(get: { settings.fullWidth }, set: { full in
                         preferences.update(summary) { $0.fullWidth = full }
                     })) {
                         Text("Full Width", bundle: .module).tag(true)
@@ -328,11 +328,11 @@ struct ChatDisplaySettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Reset") { preferences.update(summary) { $0 = ChatDisplaySettings() } }
+                    Button(String(localized: "Reset", bundle: .module)) { preferences.update(summary) { $0 = ChatDisplaySettings() } }
                         .disabled(settings == ChatDisplaySettings())
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", systemImage: "checkmark") { dismiss() }
+                    Button(String(localized: "Done", bundle: .module), systemImage: "checkmark") { dismiss() }
                 }
             }
         }
@@ -423,7 +423,7 @@ struct ChatTurnBar: View {
             .disabled(turns.isEmpty)
             .accessibilityLabel(navigator.bookmarkedOnly ? "Next Bookmarked Prompt" : "Next Turn")
             .accessibilityIdentifier("chat.turns.next")
-            Button("Done") { surface.turnNavigator = nil }
+            Button(String(localized: "Done", bundle: .module)) { surface.turnNavigator = nil }
                 .fontWeight(.semibold)
                 .accessibilityIdentifier("chat.turns.done")
         }

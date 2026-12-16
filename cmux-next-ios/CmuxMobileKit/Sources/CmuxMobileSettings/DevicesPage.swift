@@ -164,20 +164,20 @@ struct DevicesPage: View {
             isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
             presenting: pendingRemoval
         ) { device in
-            Button("Cancel", role: .cancel) {}
-            Button("Remove", role: .destructive) { Task { await remove(device) } }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            Button(String(localized: "Remove", bundle: .module), role: .destructive) { Task { await remove(device) } }
         } message: { device in
             Text(Self.removalExplanation(device, connected: isConnected(device), honorsRemoval: honorsRemoval(device),
                                          displayName: displayName(device)))
         }
         .alert("Remove this \(CmuxMobileDevice.name) from your Macs?", isPresented: $confirmingPhoneRemoval) {
-            Button("Cancel", role: .cancel) {}
-            Button("Remove", role: .destructive) { Task { await removeThisPhone() } }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            Button(String(localized: "Remove", bundle: .module), role: .destructive) { Task { await removeThisPhone() } }
         } message: {
             Text(String(localized: "mobile.devices.phoneRemoval", defaultValue: "Your Macs must approve this iPhone again; you stay signed in.", bundle: .module))
         }
         .alert("Couldn't remove", isPresented: Binding(get: { removalError != nil }, set: { if !$0 { removalError = nil } })) {
-            Button("OK", role: .cancel) {}
+            Button(String(localized: "OK", bundle: .module), role: .cancel) {}
         } message: {
             Text(removalError?.display ?? "")
         }
@@ -216,7 +216,7 @@ struct DevicesPage: View {
             .opacity(removing.contains(device.id) ? 0.5 : 1)
             .swipeActions(edge: .trailing) {
                 if canRemove(device) {
-                    Button("Remove", systemImage: "trash", role: .destructive) { pendingRemoval = device }
+                    Button(String(localized: "Remove", bundle: .module), systemImage: "trash", role: .destructive) { pendingRemoval = device }
                         // The app tints controls with the foreground color (white
                         // in dark mode), which made a blank white pill. Back to
                         // the system tint: red for the role.

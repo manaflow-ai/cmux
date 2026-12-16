@@ -391,13 +391,13 @@ struct CheckpointsScreen: View {
                 CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
                 ContentUnavailableView {
-                    Label("Checkpoints unavailable", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90")
+                    Label(String(localized: "Checkpoints unavailable", bundle: .module), systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90")
                 } description: {
                     Text(message)
                 }
             case .failed(let message):
                 ContentUnavailableView {
-                    Label("Couldn't load checkpoints", systemImage: "exclamationmark.triangle")
+                    Label(String(localized: "Couldn't load checkpoints", bundle: .module), systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(message)
                 } actions: {
@@ -409,7 +409,7 @@ struct CheckpointsScreen: View {
                         ForEach(checkpoints) { checkpoint in
                             row(checkpoint)
                                 .swipeActions(edge: .trailing) {
-                                    Button("Restore", systemImage: "clock.arrow.circlepath") { confirming = checkpoint }
+                                    Button(String(localized: "Restore", bundle: .module), systemImage: "clock.arrow.circlepath") { confirming = checkpoint }
                                         .tint(Color(uiColor: .systemOrange))
                                 }
                         }
@@ -434,8 +434,8 @@ struct CheckpointsScreen: View {
         .sensoryFeedback(.success, trigger: restoredTrigger)
         .confirmationDialog("Restore this checkpoint?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
                             titleVisibility: .visible, presenting: confirming) { checkpoint in
-            Button("Restore Files", role: .destructive) { restore(checkpoint) }
-            Button("Cancel", role: .cancel) {}
+            Button(String(localized: "Restore Files", bundle: .module), role: .destructive) { restore(checkpoint) }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: { checkpoint in
             Text("\(checkpoint.files) \(checkpoint.files == 1 ? "file" : "files") in \(store.summary.workspaceTitle) go back to \(checkpoint.isBeforeTurn ? "before" : "after") “\(checkpoint.title)”. The agent's conversation is not changed.")
         }
@@ -529,13 +529,13 @@ struct HandoffScreen: View {
                 CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
                 ContentUnavailableView {
-                    Label("Can't continue elsewhere", systemImage: "arrow.triangle.branch")
+                    Label(String(localized: "Can't continue elsewhere", bundle: .module), systemImage: "arrow.triangle.branch")
                 } description: {
                     Text(message)
                 }
             case .failed(let message):
                 ContentUnavailableView {
-                    Label("Couldn't load agents", systemImage: "exclamationmark.triangle")
+                    Label(String(localized: "Couldn't load agents", bundle: .module), systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(message)
                 } actions: {
@@ -631,18 +631,18 @@ struct HandoffReviewScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message), .failed(let message):
                 ContentUnavailableView {
-                    Label("Couldn't prepare the continuation", systemImage: "exclamationmark.triangle")
+                    Label(String(localized: "Couldn't prepare the continuation", bundle: .module), systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(message)
                 }
             case .loaded(let draft):
                 if let receipt {
                     ContentUnavailableView {
-                        Label("Continuing in \(receipt.targetName)", systemImage: "checkmark.circle.fill")
+                        Label(String(localized: "Continuing in \(receipt.targetName)", bundle: .module), systemImage: "checkmark.circle.fill")
                     } description: {
                         Text("The new chat started on \(store.summary.macName) with your reviewed summary. This chat stays as it is.", bundle: .module)
                     } actions: {
-                        Button("Done") { surface.parityRoute = nil }
+                        Button(String(localized: "Done", bundle: .module)) { surface.parityRoute = nil }
                             .buttonStyle(CmuxMobileCapsuleButtonStyle(.primary))
                     }
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
@@ -697,7 +697,7 @@ struct HandoffReviewScreen: View {
                     .font(.callout.monospaced())
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Toggle("I saved the working changes, including the files I need to keep.", isOn: $attested)
+                Toggle(String(localized: "I saved the working changes, including the files I need to keep.", bundle: .module), isOn: $attested)
                     .font(.callout)
                     // Green when on, not the chat's neutral tint (a white track in Dark Mode).
                     .toggleStyle(.cmuxMobileSwitch)
@@ -721,7 +721,7 @@ struct HandoffReviewScreen: View {
                 Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(Color.cmuxMobileDanger) }
             }
             Section {
-                Button("Discard continuation", role: .destructive) {
+                Button(String(localized: "Discard continuation", bundle: .module), role: .destructive) {
                     Task {
                         await store.source.discardHandoff(draft)
                         dismiss()
