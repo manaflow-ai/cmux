@@ -89,6 +89,19 @@ struct AgentChatTabActions {
         return registry.contextMenuItems(for: .agentChat, target: ActionTargetRef(kind: .tab, id: tab()),
                                          entries: registry.contextMenuEntries(for: .agentChat, removing: hidden()), machineID: machine)
     }
+    /// The chat's move rows (Move to Cloud, Bring Back Local) the App does not hide for it, rendered as its menu would
+    /// draw them: what the chat's place picker offers (`pane.tabState` `moves`). #76346 took them out of the
+    /// pointer menu (`menuItems()`), which the picker read, so the picker offered no move.
+    func moveItems() -> [NSMenuItem] {
+        guard let registry = registry() else { return [] }
+        let hidden = hidden()
+        let entries = Self.moves.filter { !hidden.contains($0) }.map(ContextMenuEntry.action)
+        guard !entries.isEmpty else { return [] }
+        return registry.contextMenuItems(for: .agentChat, target: ActionTargetRef(kind: .tab, id: tab()), entries: entries, machineID: machine)
+    }
+
+    static let moves: [ActionID] = ["cloudMove", "cloudBringBack"]
+
     /// A named chat's sidebar row rows (``ActionRegistry/priorityRowItems(chat:)``).
     func sessionMenuItems(_ session: String) -> [NSMenuItem] { registry()?.priorityRowItems(chat: session) ?? [] }
 }
