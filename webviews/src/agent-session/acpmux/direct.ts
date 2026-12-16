@@ -1850,7 +1850,7 @@ export class AcpmuxDirectClient {
   /// `_meta.acpmux.origin: "local"`; else WebSocket is remote, never pooled.
   private localOrigin = false;
   /// Origin acpmux names, else `unknown`.
-  private origin: NonNullable<AcpmuxSnapshot["origin"]> = "unknown";
+  private origin: NonNullable<AcpmuxSnapshot["origin"]> = "pending";
   /// On the person's own Cloud machine.
   private ownerCloud = false;
   /// First list page read.
@@ -2757,6 +2757,8 @@ export class AcpmuxDirectClient {
     this.features.clear();
     this.opening = true;
     // New socket re-proves feature and origin.
+    this.origin = "pending";
+    this.ownerCloud = false;
     this.peerEvents.configure(undefined);
     // Reconnect owns the copy's attach; a back-row waits (`copyBack`), no double.
     if (this.peerCopy && this.peerCopy.sessionId === this.selectedSessionId) this.peerCopy.attaching = true;
@@ -5807,6 +5809,42 @@ export class AcpmuxDirectClient {
       read.add(next);
       cursor = next;
     }
+  }
+
+  /// Lightweight newest-first page of finished processes for `sessionId` (`_acpmux/process/list`
+  /// with `order: "newest"`, `state: "finished"`, `summary: true`). Full output is fetched lazily
+  /// via `tailProcess` only when a task is opened.
+  async listFinishedProcessesPage(
+    sessionId: string,
+    limit: number,
+    cursor?: string,
+  ): Promise<{
+    processes?: unknown[];
+    nextCursor?: string | null;
+    hasMore?: boolean;
+    totalFinished?: number;
+  }> {
+    const reply = (await this.request("_acpmux/process/list", {
+      sessionId,
+      limit,
+      ...(cursor ? { cursor } : {}),
+      order: "newest",
+      state: "finished",
+      summary: true,
+    })) as
+      | {
+          processes?: unknown;
+          nextCursor?: unknown;
+          hasMore?: unknown;
+          totalFinished?: unknown;
+        }
+      | undefined;
+    return {
+      processes: Array.isArray(reply?.processes) ? reply.processes : [],
+      nextCursor: typeof reply?.nextCursor === "string" ? reply.nextCursor : null,
+      hasMore: reply?.hasMore === true || (typeof reply?.nextCursor === "string" && reply.nextCursor.length > 0),
+      ...(typeof reply?.totalFinished === "number" ? { totalFinished: reply.totalFinished } : {}),
+    };
   }
 
   /// Processes of `sessionId` started by `calls`, however old (hub/processes.rs
