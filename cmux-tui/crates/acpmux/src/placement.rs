@@ -558,7 +558,7 @@ fn held_at(registry: &Value, machine: &Value, names: &[String], now_ms: u64) -> 
         });
     }
     // A CI fleet host runs no agent session either, unless its entry says `agent_sessions` true:
-    // `runs` names ci-runner and no agent role, the rule leo-workspace tools/agent_hosts.py
+    // `runs` names ci-runner and no agent role, the rule lane placement's agent_hosts.py
     // `placement_refusal` already holds lane-place to. Leo, 2026-12-12: "DONT ... HOST ... AGENT
     // SESSIONS", "USE IT FOR ... CI". Before, only a host flagged `agent_sessions` false by hand was
     // refused here, so most CI runners stayed open to `--machine auto`, peer starts, moves and wakes,
@@ -595,14 +595,14 @@ fn held_at(registry: &Value, machine: &Value, names: &[String], now_ms: u64) -> 
     reserved_at(registry, names, now_ms)
 }
 
-/// Why a CI runner takes no agent session (`ci_runner`), word for word as leo-workspace
+/// Why a CI runner takes no agent session (`ci_runner`), word for word as lane placement
 /// tools/agent_hosts.py CI_WHY gives it, so both placers name one reason.
 pub const CI_RUNNER_WHY: &str = "a CI runner (registry runs ci-runner, no agent role): the model \
     gateway refuses CI and build-fleet hosts' model calls; agents run on agent hosts (runs \
     agent-host, agent-exec, session-host or try-host)";
 
 /// Whether registry entry `machine` is a CI runner with no agent role: its `runs` names
-/// `ci-runner` and none of agent-host, agent-exec, session-host or try-host (leo-workspace
+/// `ci-runner` and none of agent-host, agent-exec, session-host or try-host (lane placement
 /// tools/agent_hosts.py `ci_runner`, AGENT_RUNS).
 pub fn ci_runner(machine: &Value) -> bool {
     const AGENT_RUNS: [&str; 4] = ["agent-host", "agent-exec", "session-host", "try-host"];
