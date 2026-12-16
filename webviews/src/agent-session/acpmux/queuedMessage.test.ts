@@ -80,9 +80,15 @@ test("a queue row the pane never read the record of is an agent's message when t
       { promptId: "p2", prompt: "Also update the comment", fromAgent: null },
     ],
   );
+  // Rows built from the list alone are its preview until their record is read (#82219).
   expect(listed).toEqual([
-    { id: "p1", prompt: "Rebase first", message: { name: "lane-a", text: "Rebase first", raw: "Rebase first" } },
-    { id: "p2", prompt: "Also update the comment" },
+    {
+      id: "p1",
+      prompt: "Rebase first",
+      message: { name: "lane-a", text: "Rebase first", raw: "Rebase first" },
+      previewOnly: true,
+    },
+    { id: "p2", prompt: "Also update the comment", previewOnly: true },
   ]);
 });
 
@@ -110,10 +116,11 @@ test("a queue row the list says is the person's drops the agent's name its recor
   const message = { name: "lane-a", text: "Rebase first", raw: "Rebase first" };
   // Edited past the preview's cut: the head the list shows is the same, the sender is not.
   const current = [{ id: "p1", prompt: "Rebase first, then push", message }];
-  const listed = mergeQueue(current, [{ promptId: "p1", prompt: "Rebase first", fromAgent: null }]);
+  // acpmux marks its cut with "…"; a preview without one is the whole text (#82219).
+  const listed = mergeQueue(current, [{ promptId: "p1", prompt: "Rebase first…", fromAgent: null }]);
   expect(listed).toEqual([{ id: "p1", prompt: "Rebase first, then push" }]);
   // An older acpmux names no sender: the record's stays.
-  expect(mergeQueue(current, [{ promptId: "p1", prompt: "Rebase first" }])).toEqual(current);
+  expect(mergeQueue(current, [{ promptId: "p1", prompt: "Rebase first…" }])).toEqual(current);
 });
 
 // An agent's message the person edited, and a prompt acpmux could not attribute, are no agent's to
