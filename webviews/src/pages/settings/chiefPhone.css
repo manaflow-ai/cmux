@@ -1,0 +1,23 @@
+/* Settings > Chief > Phone Number (components/ChiefPhoneCard.tsx). */
+.chief-phone-wrap { white-space: normal; }
+.chief-phone-number { font-size: var(--text-title); line-height: var(--text-title--line-height); font-variant-numeric: tabular-nums; }
+.chief-phone-owner,
+.chief-phone-verify { display: flex; flex-direction: column; gap: var(--ds-space-2); }
+.chief-phone-field { flex: 1; min-width: 0; }
+.chief-phone-step { color: var(--text); }
+.chief-phone-code {
+  display: block;
+  align-self: flex-start;
+  padding: var(--ds-space-2) var(--ds-space-4);
+  border-radius: var(--ds-radius-control);
+  background: var(--input-bg);
+  font-size: calc(var(--text-title) * 1.6);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3em;
+  user-select: all;
+}
+.chief-phone-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted-text); }
+.chief-phone-dot[data-on] { background: var(--success); }
+.chief-phone-recent { display: flex; flex-direction: column; gap: var(--ds-space-1); margin: var(--ds-space-2) 0 0; padding: 0; list-style: none; }
+.chief-phone-recent li { display: grid; grid-template-columns: minmax(6rem, auto) 1fr auto; gap: var(--ds-space-3); align-items: baseline; }

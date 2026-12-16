@@ -66,6 +66,9 @@ import {
   type AllotmentSet,
   type AllotmentView,
   type BillingSummary,
+  type ChiefPhoneRun,
+  type ChiefPhoneRunReply,
+  type ChiefPhoneState,
   type AccountsState,
   type AgentsRun,
   type AgentsState,
@@ -1399,6 +1402,16 @@ export class SettingsStore {
     if (verb !== "status") await this.request("cmux.settings.customize.run", { verb });
     const reply = await this.request("cmux.settings.customize.run", { verb: "status" });
     return reply.ok ? (reply.value?.try_on ?? null) : null;
+  }
+
+  /** Settings > Chief > Phone Number: the service's state; the refusal when signed out or unreachable. */
+  async chiefPhoneState(): Promise<Reply<ChiefPhoneState>> {
+    return this.request("cmux.settings.chiefPhone.state", {});
+  }
+
+  /** One Phone Number gesture (the host refuses it without the person's click). */
+  async runChiefPhone(run: ChiefPhoneRun): Promise<Reply<ChiefPhoneRunReply>> {
+    return this.request("cmux.settings.chiefPhone.run", run);
   }
 
   /** Settings > Accounts > Billing: the plan and this period's meters; the refusal when the host

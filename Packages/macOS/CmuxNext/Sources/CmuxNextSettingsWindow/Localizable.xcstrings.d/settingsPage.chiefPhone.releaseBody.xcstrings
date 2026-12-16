@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.chiefPhone.releaseBody" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calls to %@ stop at once, and its voicemail and recent calls are deleted. You may not get the same number back."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تتوقف المكالمات إلى %@ فورًا، ويُحذف بريده الصوتي ومكالماته الأخيرة. قد لا تحصل على الرقم نفسه مرة أخرى."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozivi na %@ odmah prestaju, a njegova govorna pošta i nedavni pozivi se brišu. Možda nećete ponovo dobiti isti broj."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opkald til %@ stopper med det samme, og telefonsvarerbeskeder og seneste opkald slettes. Du får måske ikke det samme nummer igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anrufe an %@ enden sofort, und Mailbox-Nachrichten und letzte Anrufe werden gelöscht. Du bekommst die Nummer eventuell nicht wieder."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las llamadas a %@ se detienen de inmediato y se borran sus mensajes de voz y llamadas recientes. Es posible que no recuperes el mismo número."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les appels vers le %@ s’arrêtent immédiatement, et sa messagerie et ses appels récents sont supprimés. Vous ne récupérerez peut-être pas le même numéro."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le chiamate al %@ si interrompono subito e la segreteria e le chiamate recenti vengono eliminate. Potresti non riavere lo stesso numero."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ への通話はすぐに止まり、留守番電話と最近の通話は削除されます。同じ番号を再び取得できない場合があります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការហៅទៅ %@ ឈប់ភ្លាមៗ ហើយសារជាសំឡេង និងការហៅថ្មីៗរបស់វាត្រូវបានលុប។ អ្នកប្រហែលជាមិនទទួលបានលេខដដែលវិញទេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@(으)로 오는 전화가 즉시 중단되고 음성 메시지와 최근 통화가 삭제됩니다. 같은 번호를 다시 받지 못할 수도 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anrop til %@ stopper med en gang, og talepost og nylige anrop slettes. Du får kanskje ikke det samme nummeret igjen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Połączenia na %@ ustają od razu, a poczta głosowa i ostatnie połączenia zostają usunięte. Możesz nie odzyskać tego samego numeru."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As chamadas para %@ param na hora, e a caixa postal e as chamadas recentes são apagadas. Talvez você não receba o mesmo número de volta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Звонки на %@ сразу прекратятся, а голосовые сообщения и недавние звонки будут удалены. Тот же номер может не вернуться."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "สายที่โทรหา %@ จะหยุดทันที และข้อความเสียงกับสายล่าสุดจะถูกลบ คุณอาจไม่ได้หมายเลขเดิมกลับมา"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ numarasına gelen aramalar hemen durur, sesli mesajları ve son aramaları silinir. Aynı numarayı geri alamayabilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дзвінки на %@ одразу припиняться, а голосові повідомлення та нещодавні дзвінки буде видалено. Той самий номер може не повернутися."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuộc gọi đến %@ dừng ngay, thư thoại và cuộc gọi gần đây bị xóa. Bạn có thể không nhận lại được số này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拨打 %@ 的电话会立即停止，其语音留言和最近通话也会被删除。你可能无法再获得同一个号码。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撥打 %@ 的電話會立即停止，其語音留言和最近通話也會被刪除。你可能無法再取得同一個號碼。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

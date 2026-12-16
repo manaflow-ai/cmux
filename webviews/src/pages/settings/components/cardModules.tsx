@@ -55,6 +55,8 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
     import("./AgentSkillsCard").then(({ AgentSkillsCard }) => () => <AgentSkillsCard />),
   chiefs: () =>
     import("./ChiefsCard").then(({ ChiefsCard }) => (focus) => <ChiefsCard focus={focus} />),
+  chiefPhone: () =>
+    import("./ChiefPhoneCard").then(({ ChiefPhoneCard }) => () => <ChiefPhoneCard />),
   advancedInfo: () =>
     import("./HostCards").then(({ AdvancedInfo }) => () => <AdvancedInfo />),
   advancedActions: () =>
