@@ -2562,10 +2562,14 @@ export function paneSnapshotEffect({
         // The catalog acpmux uses, for a host without `models.catalog` (modelCatalogHost.ts): a
         // model the feed lists shows without a page update.
         "models.catalog": async ({ refresh }) => client.modelCatalog(refresh === true),
-        // The picker's Refresh models: acpmux re-probes every agent, then the catalog re-reads.
-        "models.refresh": async () => {
+        // The picker's Refresh models: acpmux re-probes every agent (`harnesses`: only those, a
+        // shown tab's own check), then the catalog re-reads.
+        "models.refresh": async ({ harnesses }) => {
+          const only = Array.isArray(harnesses)
+            ? harnesses.filter((id): id is string => typeof id === "string")
+            : undefined;
           try {
-            await client.refreshModels();
+            await client.refreshModels(only);
           } finally {
             // A refused or failed probe still re-reads what acpmux has.
             await rereadHarnesses(queryClient);

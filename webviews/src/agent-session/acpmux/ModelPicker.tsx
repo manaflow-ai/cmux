@@ -1176,7 +1176,8 @@ export function ModelPicker(given: ModelPickerProps) {
   }, [hostStatus, hostBoundMs]);
   const refreshStatus =
     localRefreshStatus ?? (hostStatus === "fetching" && hostOverdue ? "error" : (hostStatus ?? "idle"));
-  const refreshCatalog = useCallback(() => {
+  /** Refresh models: every harness, or `harnesses` alone (a shown tab's own check). */
+  const checkCatalogOf = useCallback((harnesses?: readonly string[]) => {
     if (!catalogRefresh || refreshStatus === "fetching") return;
     setLocalRefreshStatus("fetching");
     // A refresh that never answers ends as failed, so the button can be pressed again.
@@ -1189,7 +1190,7 @@ export function ModelPicker(given: ModelPickerProps) {
     };
     const bound = setTimeout(() => settle("error"), catalogRefresh.boundMs ?? CATALOG_REFRESH_BOUND_MS);
     try {
-      Promise.resolve(catalogRefresh.refresh()).then(
+      Promise.resolve(harnesses ? catalogRefresh.refresh(harnesses) : catalogRefresh.refresh()).then(
         () => settle("updated"),
         () => settle("error"),
       );
@@ -1197,6 +1198,8 @@ export function ModelPicker(given: ModelPickerProps) {
       settle("error");
     }
   }, [catalogRefresh, refreshStatus]);
+  // A press (its event is no harness list): every harness.
+  const refreshCatalog = useCallback(() => checkCatalogOf(), [checkCatalogOf]);
   const refreshDate = catalogRefresh?.date;
   const formattedRefreshDate = refreshDate
     ? intl
@@ -1706,7 +1709,13 @@ export function ModelPicker(given: ModelPickerProps) {
               logInKeepsOpen: true as const,
               // Its tab shown runs that check at once, as a person's ask (no background queue slot;
               // Antigravity's waited 7 min there, 2026-12-16). Never a Cloud harness or launch setup.
-              ...(awaitsModels && !cloudServed && !launchSuffix(entry.id) ? { checksOnShow: true as const } : {}),
+              // That check asks acpmux for this harness alone, never every harness's CLI at once.
+              ...(awaitsModels && !cloudServed && !launchSuffix(entry.id)
+                ? {
+                    checksOnShow: true as const,
+                    checkModels: () => checkCatalogOf([entry.acpmuxHarness ?? entry.id]),
+                  }
+                : {}),
             }
           : {}),
         ...(missing ? { notInstalled: true } : {}),

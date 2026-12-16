@@ -98,48 +98,86 @@ impl crate::hub::Hub {
     }
 }
 
-/// Hands out one [`Turn`] per probe of a sweep, in its order.
+/// Where a sweep's queue stands: every turn below `next` is done queueing (in the gate's queue,
+/// holding a slot, or dropped); `early` are those done out of order, waiting on one before them.
 #[derive(Default)]
+struct Line {
+    next: usize,
+    early: std::collections::BTreeSet<usize>,
+}
+
+/// Hands out one [`Turn`] per probe of a sweep, in its order.
 pub(crate) struct Turns {
-    last: Option<tokio::sync::oneshot::Receiver<()>>,
+    line: std::sync::Arc<tokio::sync::watch::Sender<Line>>,
+    handed: usize,
+}
+
+impl Default for Turns {
+    fn default() -> Self {
+        Self {
+            line: std::sync::Arc::new(tokio::sync::watch::channel(Line::default()).0),
+            handed: 0,
+        }
+    }
 }
 
 impl Turns {
-    /// The next probe's turn: it joins the gate's queue after the previous turn's probe did.
+    /// The next probe's turn: it joins the gate's queue once every turn before it has.
     pub(crate) fn next(&mut self) -> Turn {
-        let (done, after) = tokio::sync::oneshot::channel();
-        Turn { after: self.last.replace(after), done }
+        let turn = Turn { line: self.line.clone(), at: self.handed, done: false };
+        self.handed += 1;
+        turn
     }
 }
 
 /// One probe's place in its sweep's queue. Dropped unused (its task ended or was cancelled before
-/// the gate), the next probe goes on: a turn never holds the sweep up past its own task.
+/// the gate), it is done: the turns after it wait only on those before it that are still to queue.
 pub(crate) struct Turn {
-    after: Option<tokio::sync::oneshot::Receiver<()>>,
-    done: tokio::sync::oneshot::Sender<()>,
+    line: std::sync::Arc<tokio::sync::watch::Sender<Line>>,
+    at: usize,
+    done: bool,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.finish();
+    }
 }
 
 impl Turn {
+    /// This turn is done queueing: the line moves past it, and past every later turn done early.
+    fn finish(&mut self) {
+        if std::mem::replace(&mut self.done, true) {
+            return;
+        }
+        let at = self.at;
+        self.line.send_modify(|line| {
+            line.early.insert(at);
+            while line.early.remove(&line.next) {
+                line.next += 1;
+            }
+        });
+    }
+
     /// [`crate::background_cli::GATE`]'s slot, asked for in this turn's order.
     pub(crate) async fn slot(self, asker: Asker) -> Option<tokio::sync::SemaphorePermit<'static>> {
         self.slot_in(&crate::background_cli::GATE, asker).await
     }
 
-    /// `gate`'s slot, asked for once the turn before this one is in the gate's queue (or holds a
-    /// slot, or ended); the next turn goes on once this one is in the queue.
+    /// `gate`'s slot, asked for once every turn before this one is in the gate's queue (or holds a
+    /// slot, or was dropped); the turns after it go on once this one is in the queue.
     pub(crate) async fn slot_in<'g>(
         mut self,
         gate: &'g Gate,
         asker: Asker,
     ) -> Option<tokio::sync::SemaphorePermit<'g>> {
-        if let Some(after) = self.after.take() {
-            // Sent or dropped: either way the turn before is done queueing.
-            let _ = after.await;
-        }
+        let at = self.at;
+        // The sender lives in `self`, so the wait ends only on its turn.
+        let _ = self.line.subscribe().wait_for(|line| line.next >= at).await;
         let mut slot = std::pin::pin!(gate.slot(asker));
         // The first poll puts this probe in the semaphore's queue (or takes a free slot).
         let first = std::future::poll_fn(|cx| std::task::Poll::Ready(slot.as_mut().poll(cx))).await;
-        let _ = self.done.send(());
+        self.finish();
         match first {
             std::task::Poll::Ready(permit) => permit,
             std::task::Poll::Pending => slot.await,

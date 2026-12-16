@@ -173,10 +173,10 @@ function PickerChips({
     return holdModePick(modeId, (held) => pickMode(held, faceHarness));
   };
   const [refreshStatus, setRefreshStatus] = useState<"idle" | "fetching" | "updated" | "error">("idle");
-  const refreshCatalog = useCallback(async () => {
+  const refreshCatalog = useCallback(async (harnesses?: readonly string[]) => {
     setRefreshStatus("fetching");
     try {
-      await picker.refresh();
+      await (harnesses ? picker.refresh(harnesses) : picker.refresh());
       setRefreshStatus("updated");
     } catch {
       setRefreshStatus("error");

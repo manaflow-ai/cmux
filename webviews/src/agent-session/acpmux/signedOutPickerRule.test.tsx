@@ -120,7 +120,7 @@ async function mountPicker({
   onAddAgent?: () => void;
   sessionAuth?: ModelPickerProps["sessionAuth"];
   onHarness?: (id: string) => void;
-  onRefresh?: () => void;
+  onRefresh?: (harnesses?: readonly string[]) => void;
 }) {
   const { createRoot } = await import("react-dom/client");
   const { ModelPicker } = await import("./ModelPicker");
@@ -445,11 +445,15 @@ test("a signed-in harness whose check answered no model offers Refresh models be
 // ask): once per opening, never for a tab that lists models or one that is not shown.
 test("showing an empty tab whose check is pending asks for its models once per opening", async () => {
   let asked = 0;
+  const named: (readonly string[] | undefined)[] = [];
   const kiro: Entry = { id: "kiro", name: "Kiro", models: [], checking: true };
   const { open, chip } = await mountPicker({
     entries: [claude, kiro],
     signIn: { harnessAuth: { kiro: "signedIn" } },
-    onRefresh: () => void (asked += 1),
+    onRefresh: (harnesses) => {
+      asked += 1;
+      named.push(harnesses);
+    },
   });
   // Opens on Claude Code, which lists models: nothing is asked.
   let popup = await open();
@@ -468,6 +472,8 @@ test("showing an empty tab whose check is pending asks for its models once per o
   expect(asked).toBe(1);
   await openTab(async () => popup, "Kiro");
   expect(asked).toBe(2);
+  // Each asks acpmux for Kiro alone, never every harness's CLI at once.
+  expect(named).toEqual([["kiro"], ["kiro"]]);
 });
 
 test("a tab that lists models, or offers Log In, asks for no models on show", async () => {
