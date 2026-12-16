@@ -54,6 +54,11 @@ pub struct RpcError {
 /// `data.reason` of [`RpcError::no_peer`].
 pub const NO_PEER: &str = "no_peer";
 
+/// `data.reason` of a `session/new` refusal of what the request asked for (a harness or preset no
+/// one by that name, a preset a start cannot use): the caller's mistake on any host, which keeps
+/// the host in the pick (`placement::reach::refused_start`).
+pub const BAD_REQUEST: &str = "session_new.bad_request";
+
 /// A temporary refusal. The reason in `data` identifies the resource.
 pub(crate) const BUSY_CODE: i64 = -32031;
 

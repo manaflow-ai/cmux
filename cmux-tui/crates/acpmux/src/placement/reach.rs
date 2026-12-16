@@ -66,30 +66,18 @@ const REFUSED_KIND: &str = "refused";
 /// folder, `server/remote_guard/chat_folder.rs`; no harness; an agent that would not start; a
 /// start it never answered) and any refusal with no reason a caller caused. Not counted: the
 /// caller's folder, policy, trust and full-access refusals (`remote.*`, `policy*`, `trust*`),
-/// a refused or oversized request, and a link that is down, which the peer row already says.
-/// A wrong guess costs one host for at most [`COOLDOWN_MS`], and only for the pick.
+/// a request the host refused as malformed ([`crate::rpc::BAD_REQUEST`]: an unknown harness or
+/// preset), a refused or oversized request, and a link that is down, which the peer row already
+/// says. A wrong guess costs one host for at most [`COOLDOWN_MS`], and only for the pick.
 pub fn refused_start(error: &crate::rpc::RpcError) -> Option<String> {
-    refused_start_known(error, |_| true)
-}
-
-/// The harness name an `unknown harness "NAME"` refusal names (`Config::resolve_harness`).
-pub fn unknown_harness(message: &str) -> Option<String> {
-    let rest = message.trim_start().strip_prefix("unknown harness ")?;
-    // The name is written `{:?}`, a quoted string with escapes JSON reads the same way.
-    serde_json::Deserializer::from_str(rest).into_iter::<String>().next()?.ok()
-}
-
-/// [`refused_start`], where `known_here` says whether this machine knows a harness name. A host
-/// that says it does not know a harness this machine does not know either was asked for a name
-/// no one has: that is the caller's mistake, not the host's fault, and the host stays in the
-/// pick. A harness only the host lacks still counts. 2026-12-16: one start that asked for
-/// `gpt-6.2-sol` as a harness took the only lane host under its cap out of the pick for ten
-/// minutes, and every placement went to a host far past its cap as the overloaded fallback.
-pub fn refused_start_known(
-    error: &crate::rpc::RpcError,
-    known_here: impl Fn(&str) -> bool,
-) -> Option<String> {
-    if unknown_harness(&error.message).is_some_and(|name| !known_here(&name)) {
+    // A refusal of the request itself (a harness or preset no one by that name, bad preset args)
+    // is the caller's mistake on any host: the host stays in the pick. A host names it with
+    // [`crate::rpc::BAD_REQUEST`]; one from before that reason is read by its message.
+    // 2026-12-16: one start that asked for `gpt-6.2-sol` as a harness took the only lane host
+    // under its cap out of the pick for ten minutes, and every placement went to a host far past
+    // its cap as the overloaded fallback.
+    let said = error.message.trim_start();
+    if ["unknown harness ", "unknown preset "].iter().any(|p| said.starts_with(p)) {
         return None;
     }
     let reason = error.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str);
@@ -102,6 +90,7 @@ pub fn refused_start_known(
             || matches!(
                 r,
                 crate::rpc::NO_PEER
+                    | crate::rpc::BAD_REQUEST
                     | "session_new.not_allowed"
                     | "session_new.method_not_found"
                     | "message.too_large"
@@ -246,9 +235,6 @@ impl Failures {
 /// with nothing to change writes nothing.
 pub fn note_start_outcome(host: &str, error: Option<&crate::rpc::RpcError>) {
     let why = error.and_then(refused_start);
-    // Whether this machine knows the harness a refusal names is read from its config off the
-    // caller's task, below.
-    let named = error.and_then(|e| unknown_harness(&e.message));
     if why.is_none() && (error.is_some() || !Failures::load().has(host)) {
         return;
     }
@@ -256,12 +242,6 @@ pub fn note_start_outcome(host: &str, error: Option<&crate::rpc::RpcError>) {
     let dir = crate::config::home();
     let now = crate::store::now_ms();
     tokio::task::spawn_blocking(move || {
-        let known_here = |name: &str| {
-            crate::config::Config::load().is_ok_and(|cfg| cfg.resolve_harness(name).is_ok())
-        };
-        if why.is_some() && named.is_some_and(|name| !known_here(&name)) {
-            return;
-        }
         let noted = Failures::update(&dir, |f| match &why {
             Some(why) => f.record_refused(&host, why, now),
             None => {

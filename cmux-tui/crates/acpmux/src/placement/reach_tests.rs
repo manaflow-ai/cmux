@@ -149,30 +149,28 @@ fn a_listed_machine_the_pick_passes_over_says_why() {
 }
 
 /// 2026-12-16: a start asked for `gpt-6.2-sol` as a harness; the host refused it, and that took
-/// the only lane host under its cap out of the pick for ten minutes. A name this machine does not
-/// know either is the caller's mistake; one only the host lacks is still the host's.
+/// the only lane host under its cap out of the pick for ten minutes. A refusal of the request
+/// itself is the caller's mistake on any host, whatever the name and whether or not this machine
+/// knows it.
 #[test]
-fn an_unknown_harness_no_one_has_is_the_callers_not_the_hosts() {
+fn a_refusal_of_the_request_is_the_callers_not_the_hosts() {
     use crate::rpc::RpcError;
-    let refusal = |name: &str| {
-        RpcError::invalid_params(format!(
-            "unknown harness {name:?}; families: claude, codex; profiles: claude, codex"
-        ))
-        .with_data(json!({"reason": "session_new.invalid_params"}))
+    let old_host = |text: String| {
+        RpcError::invalid_params(text).with_data(json!({"reason": "session_new.invalid_params"}))
     };
-    assert_eq!(unknown_harness(&refusal("gpt-6.2-sol").message).as_deref(), Some("gpt-6.2-sol"));
-    let known = |name: &str| matches!(name, "claude" | "codex" | "gemini");
-    assert_eq!(refused_start_known(&refusal("gpt-6.2-sol"), known), None);
-    let why = refused_start_known(&refusal("gemini"), known).unwrap();
-    assert!(why.starts_with("session_new.invalid_params: unknown harness"), "{why}");
-    // Any other refusal counts as before.
-    let folder = RpcError::invalid_params("/home/cmux/chats is not a directory")
-        .with_data(json!({"reason": "session_new.invalid_params"}));
-    assert!(refused_start_known(&folder, |_| false).is_some());
-    assert_eq!(unknown_harness("no harness here"), None);
-    // A name with a quote in it reads back whole.
-    let odd = RpcError::invalid_params(format!("unknown harness {:?}; families: a", "a\"b"));
-    assert_eq!(unknown_harness(&odd.message).as_deref(), Some("a\"b"));
+    for name in ["gpt-6.2-sol", "gemini", "a\"b", "\u{7f}x\u{200b}"] {
+        let text = format!("unknown harness {name:?}; families: claude, codex; profiles: claude");
+        assert_eq!(refused_start(&old_host(text)), None, "{name:?}");
+    }
+    assert_eq!(refused_start(&old_host("unknown preset \"p\"; presets: none".into())), None);
+    let named = RpcError::invalid_params("preset \"p\" carries harness args")
+        .with_data(json!({"reason": crate::rpc::BAD_REQUEST}));
+    assert_eq!(refused_start(&named), None);
+    // The host's own trouble still counts.
+    let folder = old_host("/home/cmux/chats is not a directory".into());
+    assert!(refused_start(&folder).is_some());
+    let unavailable = old_host("harness codex is unavailable: not signed in".into());
+    assert!(refused_start(&unavailable).is_some());
 }
 
 /// A start the mesh hub failed before it passed it on (`teamWide`) or one still pending is

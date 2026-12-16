@@ -22,7 +22,7 @@ impl Hub {
     ) -> Result<Resolved, RpcError> {
         let preset_cfg = match preset {
             Some(n) => Some(cfg.presets.get(n).cloned().ok_or_else(|| {
-                RpcError::invalid_params(format!(
+                bad_request(format!(
                     "unknown preset {n:?}; presets: {}",
                     if cfg.presets.is_empty() {
                         "none".to_owned()
@@ -65,7 +65,7 @@ impl Hub {
                     {
                         text.push_str(&format!(". Also, {note}"));
                     }
-                    RpcError::invalid_params(text)
+                    bad_request(text)
                 })?;
                 if let Some(reason) = cfg.unavailable.get(&resolved) {
                     return Err(RpcError::invalid_params(format!(
@@ -79,12 +79,12 @@ impl Hub {
         };
         if let Some(p) = &preset_cfg {
             if remote && p.shapes_command() {
-                return Err(RpcError::invalid_params(format!(
+                return Err(bad_request(format!(
                     "preset {:?} carries harness args or a system prompt, which a remote-origin session never starts with (remote chains build their settings from scratch)",
                     preset.as_deref().unwrap_or_default()
                 )));
             }
-            check_preset_args(profile.kind, &p.args).map_err(RpcError::invalid_params)?;
+            check_preset_args(profile.kind, &p.args).map_err(bad_request)?;
             d.overlay(&crate::config::SessionDefaults {
                 model: p.model.clone(),
                 effort: p.effort.clone(),
@@ -313,6 +313,13 @@ pub(super) fn session_profile_checked(
         })?;
     }
     Ok(profile)
+}
+
+/// A refusal of what the request asked for (a harness or preset no one by that name, a preset a
+/// start cannot use): the caller's mistake on any host, so placement keeps the host
+/// (`placement::reach::refused_start`).
+fn bad_request(message: impl Into<String>) -> RpcError {
+    RpcError::invalid_params(message.into()).with_data(json!({"reason": crate::rpc::BAD_REQUEST}))
 }
 
 /// A folder profile refusal as session/new answers it: invalid params with
