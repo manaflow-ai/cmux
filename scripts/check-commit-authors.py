@@ -49,7 +49,7 @@ def from_api(path: str) -> list[dict]:
     pages = []
     dec = json.JSONDecoder()
     i = 0
-    while i < len(text):  # gh api --paginate writes one array per page, back to back
+    while i < len(text):  # `gh api --paginate` writes one array per page, back to back
         page, i = dec.raw_decode(text, i)
         pages.extend(page)
         while i < len(text) and text[i].isspace():

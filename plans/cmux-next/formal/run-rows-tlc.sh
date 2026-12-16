@@ -3,7 +3,7 @@
 #   main:    LayoutRows.cfg (one client, three ops), LayoutRows_2clients.cfg (two clients,
 #            two ops) and LayoutRows_dock3.cfg (three columns, outer two dock);
 #            every invariant and R6_OwnPlaceComplete; must pass.
-#   mutants: LayoutRows_<bug>.cfg, one deliberate defect each; each must fail.
+#   mutants: LayoutRows_<bug>.cfg, one deliberate defect each; each must violate its expected property.
 # Usage: run-rows-tlc.sh [main|mutants|all] (default all). Needs Java 11+.
 # TLC_WORKERS overrides 2; the main run needs about 4 GB of heap.
 set -euo pipefail
@@ -14,6 +14,11 @@ CACHE_DIR="${CMUX_TLA_CACHE:-$HOME/.cache/cmux-tla}"
 JAR="$CACHE_DIR/tla2tools-$TLA_VERSION.jar"
 WORKERS="${TLC_WORKERS:-2}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+
+mode="${1:-all}"
+if [[ $# -gt 1 || ( "$mode" != main && "$mode" != mutants && "$mode" != all ) ]]; then
+  echo "usage: $0 [main|mutants|all]" >&2; exit 2
+fi
 
 if ! java -version >/dev/null 2>&1; then
   echo "error: java not found; install a JDK (11+) or put one on PATH. TLC was not run." >&2
@@ -29,32 +34,46 @@ if [ ! -f "$JAR" ] || ! echo "$TLA_SHA256  $JAR" | shasum -a 256 -c - >/dev/null
   mv "$tmp" "$JAR"
 fi
 
-run() { # $1 = config file; returns TLC's exit code
-  local meta; meta="$(mktemp -d "${TMPDIR:-/tmp}/tlc-rows.XXXXXX")"
+run() ( # $1 = config, $2 = expected TLC exit, $3 = named property diagnostic
+  local meta rc=0
+  meta="$(mktemp -d "${TMPDIR:-/tmp}/tlc-rows.XXXXXX")" || return 1
+  trap 'rm -rf "$meta"' EXIT
   echo "== TLC $1 =="
-  set +e
+  if [[ $# -eq 1 ]]; then
+    (cd "$HERE" && java -XX:+UseParallelGC -Xmx4g -cp "$JAR" tlc2.TLC \
+        -workers "$WORKERS" -deadlock -metadir "$meta" -config "$1" LayoutRows.tla) || rc=$?
+    return "$rc"
+  fi
   (cd "$HERE" && java -XX:+UseParallelGC -Xmx4g -cp "$JAR" tlc2.TLC \
-      -workers "$WORKERS" -deadlock -metadir "$meta" -config "$1" LayoutRows.tla)
-  local rc=$?
-  set -e
-  rm -rf "$meta"
-  return $rc
-}
+      -workers "$WORKERS" -deadlock -metadir "$meta" -config "$1" LayoutRows.tla) >"$meta/out.txt" 2>&1 || rc=$?
+  if cat "$meta/out.txt" && [[ "$rc" -eq "$2" ]] && grep -Fxq "Error: $3 is violated." "$meta/out.txt"; then
+    echo "OK: $1 violated $3 (TLC exit $rc)"
+    return 0
+  fi
+  echo "FAIL: $1 expected $3 violation (TLC exit $2), got exit $rc without matching evidence" >&2
+  return 1
+)
 
-mode="${1:-all}"
 status=0
 if [ "$mode" = main ] || [ "$mode" = all ]; then
-  run LayoutRows.cfg || { echo "FAIL: LayoutRows.cfg violated a property"; status=1; }
-  run LayoutRows_2clients.cfg || { echo "FAIL: LayoutRows_2clients.cfg violated a property"; status=1; }
-  run LayoutRows_dock3.cfg || { echo "FAIL: LayoutRows_dock3.cfg violated a property"; status=1; }
-  run LayoutRows_frame.cfg || { echo "FAIL: LayoutRows_frame.cfg violated a property"; status=1; }
+  run LayoutRows.cfg || { echo "FAIL: LayoutRows.cfg did not pass"; status=1; }
+  run LayoutRows_2clients.cfg || { echo "FAIL: LayoutRows_2clients.cfg did not pass"; status=1; }
+  run LayoutRows_dock3.cfg || { echo "FAIL: LayoutRows_dock3.cfg did not pass"; status=1; }
+  run LayoutRows_frame.cfg || { echo "FAIL: LayoutRows_frame.cfg did not pass"; status=1; }
 fi
 if [ "$mode" = mutants ] || [ "$mode" = all ]; then
-  for bug in keepEmptyRow dock3_noDockNormalize ownPlaceRowOnly noDedup noFocusRepair \
-             focusColumnFirst respawnDropsTab frame_dockAllowsRows frame_pinRowNoCascade \
-             frame_orientTouchesPins; do
-    if run "LayoutRows_$bug.cfg"; then echo "FAIL: mutant $bug passed (expected a counterexample)"; status=1
-    else echo "OK: mutant $bug produced a counterexample"; fi
-  done
+  # These names and the expected detector are the historical LayoutRows
+  # counterexamples in formal/README.md. TLC 1.7.4 uses 12 for invariant
+  # violations and 13 for action violations; all other outcomes are failures.
+  run LayoutRows_keepEmptyRow.cfg 12 "Invariant R2_NoEmptyContainer" || status=1
+  run LayoutRows_dock3_noDockNormalize.cfg 12 "Invariant R5_DockConsistent" || status=1
+  run LayoutRows_ownPlaceRowOnly.cfg 13 "Action property R6_OwnPlaceComplete" || status=1
+  run LayoutRows_noDedup.cfg 12 "Invariant ExactlyOnce" || status=1
+  run LayoutRows_noFocusRepair.cfg 12 "Invariant ViewValid" || status=1
+  run LayoutRows_focusColumnFirst.cfg 12 "Invariant FocusStaysLocal" || status=1
+  run LayoutRows_respawnDropsTab.cfg 12 "Invariant R3_TabConservation" || status=1
+  run LayoutRows_frame_dockAllowsRows.cfg 12 "Invariant E3_BandOneRow" || status=1
+  run LayoutRows_frame_pinRowNoCascade.cfg 12 "Invariant R2_NoEmptyContainer" || status=1
+  run LayoutRows_frame_orientTouchesPins.cfg 13 "Action property E7_OrientationOnly" || status=1
 fi
 exit $status

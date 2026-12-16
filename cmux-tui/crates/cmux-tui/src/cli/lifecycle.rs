@@ -1007,6 +1007,7 @@ fn run_ensure(
     }
     // A shell's `cmux` of an app names no state directory: the app's own
     // session goes to the app's state, as the app starts it (app_owner_state_dir).
+    #[cfg(unix)]
     if spec.state.is_none() {
         spec.state = crate::app_identity::app_owner_state_dir(&spec.session);
     }

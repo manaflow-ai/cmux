@@ -45,6 +45,9 @@ const p95 = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length
 
 function measure(count: number) {
   const list = items(count);
+  Bun.gc(true);
+  const heapBefore = process.memoryUsage().heapUsed;
+  const cpuBefore = process.cpuUsage();
   const keys: number[] = [];
   const plain: number[] = [];
   const builds: number[] = [];
@@ -74,7 +77,19 @@ function measure(count: number) {
   const t = performance.now();
   SearchIndex.build(changed, CONFIG, before);
   const rebuild = performance.now() - t;
-  return { keyP50: p50(keys), keyP95: p95(keys), plainP50: p50(plain), build: p50(builds), rebuild, found };
+  const cpu = process.cpuUsage(cpuBefore);
+  Bun.gc(true);
+  const heapDelta = (process.memoryUsage().heapUsed - heapBefore) / 1048576;
+  return {
+    keyP50: p50(keys),
+    keyP95: p95(keys),
+    plainP50: p50(plain),
+    build: p50(builds),
+    rebuild,
+    found,
+    cpuMs: (cpu.user + cpu.system) / 1000,
+    heapDelta,
+  };
 }
 
 const contention = contentionFactor(probe());
@@ -84,7 +99,7 @@ for (const count of [1_000, 10_000, 100_000]) {
   console.log(
     `search-engine N=${count}: key p50 ${m.keyP50.toFixed(3)} ms p95 ${m.keyP95.toFixed(3)} ms ` +
       `(plain includes p50 ${m.plainP50.toFixed(3)} ms), build ${m.build.toFixed(1)} ms, ` +
-      `rebuild 1% changed ${m.rebuild.toFixed(1)} ms`,
+      `rebuild 1% changed ${m.rebuild.toFixed(1)} ms cpu_ms=${m.cpuMs.toFixed(2)} heap_delta_mb=${m.heapDelta.toFixed(3)}`,
   );
   if (count >= 10_000 && m.keyP50 > m.plainP50) {
     console.log(`  over budget: key p50 ${m.keyP50.toFixed(3)} ms > plain filter ${m.plainP50.toFixed(3)} ms`);

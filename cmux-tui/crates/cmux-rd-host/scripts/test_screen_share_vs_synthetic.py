@@ -185,6 +185,21 @@ class SyntheticSource(unittest.TestCase):
         self.assertIn(shlex.quote("/Applications/host copy.app"), logs["host"])
         self.assertIn(shlex.quote("/Applications/viewer copy.app"), logs["viewer"])
 
+    def test_a_trial_with_no_report_keeps_the_host_stderr(self):
+        # 12-16 ultra pair: the viewer said only "bytes 0"; the host's reason was in serve.err.
+        for synthetic in (True, False):
+            o = orchestrator()
+            o.synthetic = synthetic  # the rig's serve writes the same state/serve.err
+            cmds = []
+            o.host = types.SimpleNamespace(
+                run=lambda cmd, timeout=120: cmds.append(cmd) or "encoder: session create failed -12902\n")
+            viewer = types.SimpleNamespace(poll=lambda: 1, stderr=io.StringIO("no marker within 15 s (bytes 0)"))
+            host = types.SimpleNamespace(poll=lambda: None, stderr=io.StringIO(""))
+            got = o.no_report(viewer, host)
+            self.assertEqual(got["error"], "no marker within 15 s (bytes 0)")
+            self.assertEqual(got["host_error"], "running; stderr: encoder: session create failed -12902")
+            self.assertIn(shlex.quote("/home/u/cmux rd/state/serve.err"), cmds[0])
+
     def test_the_log_lines_keep_the_newest_and_drop_the_header(self):
         text = "Timestamp               Ty Process[PID:TID]\n" + "".join(f"line {i}\n" for i in range(5))
         lines, n = vs.app_diag_lines(text, max_lines=2, line_chars=4)

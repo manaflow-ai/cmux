@@ -579,7 +579,9 @@ test("the Gemini tab's Accounts panel wears the Gemini mark on its Antigravity r
   await settle();
   const footer = dom.window.document.querySelector<HTMLButtonElement>("button.acpmux-cols-profile-bar")!;
   await act(async () => footer.click());
-  const badge = dom.window.document.querySelector('[data-testid="picker-accounts-panel"] .acpmux-cols-subhead-mark [data-agent]');
+  const badge = dom.window.document.querySelector(
+    '[data-testid="picker-accounts-panel"] .acpmux-cols-subhead-mark [data-agent]',
+  );
   expect(badge?.getAttribute("data-agent")).toBe("antigravity");
 });
 
@@ -724,7 +726,8 @@ test("Vercel AI Gateway connects through Models without offering a fictitious CL
 test("Copilot with only foreign OpenCode models offers its own login", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { buildPickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const { composerPickerEntries } = await import("../src/agent-session/acpmux/composerPickerEntries");
   const id = "github-copilot";
   const catalog = [{ id, name: "GitHub Copilot", models: [{ id: "opencode/free" }], topModels: ["opencode/free"] }];
@@ -771,18 +774,37 @@ test("an empty OpenRouter probe still offers Refresh while checking", async () =
   let refreshed = 0;
   root = createRoot(host);
   const entry = { id: "openrouter", name: "OpenRouter", checking: true as const, models: [], pickable: true };
-  await act(async () => root!.render(
-    <ModelPicker catalog={[claude, entry]} harness="claude" model="opus" label="Opus" efforts={[]} recents={[]}
-      onLand={() => {}} onCombo={() => {}} onHarness={() => {}} onEffort={() => {}} quick={{}}
-      catalogRefresh={{ refresh: () => { refreshed++; } }} />,
-  ));
+  await act(async () =>
+    root!.render(
+      <ModelPicker
+        catalog={[claude, entry]}
+        harness="claude"
+        model="opus"
+        label="Opus"
+        efforts={[]}
+        recents={[]}
+        onLand={() => {}}
+        onCombo={() => {}}
+        onHarness={() => {}}
+        onEffort={() => {}}
+        quick={{}}
+        catalogRefresh={{
+          refresh: () => {
+            refreshed++;
+          },
+        }}
+      />,
+    ),
+  );
   await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
   await settle();
   const doc = dom.window.document;
   await act(async () => doc.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')[2]!.click());
   await settle();
   const list = doc.querySelector('.acpmux-cols [role="listbox"]')!;
-  const action = [...list.querySelectorAll<HTMLElement>('[role="button"]')].find((b) => /refresh/i.test(b.textContent ?? ""));
+  const action = [...list.querySelectorAll<HTMLElement>('[role="button"]')].find((b) =>
+    /refresh/i.test(b.textContent ?? ""),
+  );
   expect(action).toBeDefined();
   await act(async () => action!.click());
   expect(refreshed).toBe(1);

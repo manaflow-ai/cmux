@@ -5,7 +5,7 @@ Maintainers' notes and workflow are private; the commands below are the contribu
 
 **On your own machine** (any contributor's agent; all rules apply):
 - Build on your own Mac, a tagged build, never over the installed cmux: `./scripts/setup.sh` once, then `CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag <tag>`. Python in `scripts/`, `tests/` runs directly; `cmux-tui/` takes a focused `cargo test`.
-- On a checkout, before pushing: `python3 scripts/verify-local.py`, plus `scripts/web-lint.sh` for `webviews/`, `web/`. If you have only GitHub access, use the [CI-only contributor path](docs/contributor-verification.md#ci-only-contributors).
+- Fast loop: `bun run --cwd webviews test:impacted`, `python3 scripts/cmux-next/preflight.py`, `scripts/verify-local.py`. If you have only GitHub access, use the [CI-only contributor path](docs/contributor-verification.md#ci-only-contributors).
 - PR against `feat-cmux-next`; check CI once with `gh pr checks N`; Testing says what you ran and couldn't.
 - Person path (build, test, land, tree map): [docs/start-here.md](docs/start-here.md).
 

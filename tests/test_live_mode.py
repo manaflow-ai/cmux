@@ -401,6 +401,9 @@ class LiveModeTests(unittest.TestCase):
         source.write_text("B")
         built = live_mode.swift_sources(tree)
         source.write_text("A")  # reverted after the replacement build compiled B
+        # A coarse mtime clock (Linux) can stamp B and this revert alike: the scan would keep B's hash.
+        reverted = built[str(source.relative_to(tree))][0] + 10**9
+        os.utime(source, ns=(reverted, reverted))
         app = self.bundle("live.app")
         entry = root / "new"
         entry.mkdir()

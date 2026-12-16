@@ -30,6 +30,12 @@
 
 _git_fixture_opt_out=(maintenance.auto=false gc.auto=0 receive.autogc=false core.fsync=none)
 
+# 4. No __pycache__ in a fixture: a script under test that imports a sibling module wrote
+#    scripts/ci/__pycache__/*.pyc into the scratch repository, a later `git add -A` committed it on one branch,
+#    and `git checkout` of another refused ("untracked working tree files would be overwritten":
+#    pin-cmux-tui-probe and request-nightly-next on the base, 2026-12-14).
+export PYTHONDONTWRITEBYTECODE=1
+
 # Variables that point git at another repository, index, object store or config file (GIT_DIR, GIT_INDEX_FILE,
 # GIT_CONFIG and so on): a test run from inside a git hook inherits them, and a fixture's `git -C "$tmp" commit`
 # then writes the hook's repository. Same rule as tests/git_fixture_env.py REPO_REDIRECTS: git's own list

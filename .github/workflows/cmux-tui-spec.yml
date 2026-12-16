@@ -151,6 +151,7 @@ on:
       - "scripts/ci/**"
       - "schemas/theme/theme-sides.json"
       - ".github/actions/ci-infra-lay/**"
+      - "webviews/test/fixtures/picker-parity/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_call:
@@ -726,6 +727,7 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
@@ -984,6 +986,7 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
@@ -1003,6 +1006,17 @@ jobs:
           job: acpmux-tests
           key: ${{ needs.changes.outputs.acpmux_tests_tree }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       - name: Test the per-test verdict
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: python3 tests/test_cargo_test_verdict.py
@@ -1032,11 +1046,6 @@ jobs:
           key: acpmux-tests-base-log-${{ steps.scope.outputs.base || 'none' }}
           restore-keys: acpmux-tests-base-log-
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # As cmux-tui.yml's Linux test job: acpmux's sandbox tests need bubblewrap.
       - name: Install bubblewrap
         if: ${{ steps.tree.outputs.hit != 'true' }}
@@ -1578,6 +1587,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -1734,6 +1744,7 @@ jobs:
       CMUX_GHOSTTY_SRC: ""
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -2014,6 +2025,7 @@ jobs:
       CMUX_GHOSTTY_SRC: ""
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -2168,6 +2180,7 @@ jobs:
       CLIPPY_JOB_MINUTES: ${{ github.ref == 'refs/heads/feat-cmux-next' && '70' || '40' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -2273,6 +2286,20 @@ jobs:
           # base alike), so 6 GiB a job let -j4 in a 24 GiB slot SIGKILL it (cmux#68110, jobs 141468705714 and its rerun).
           jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
+
+      # clippy-changed builds the changed cmux-tui packages, the base panic-ratchet targets and cmux-host's
+      # identity tests into one cargo target. A pool VM used to reserve only the default 17 GiB job need, so
+      # another runner could be admitted beside it and the shared disk reached ENOSPC during a cold target or
+      # warm-target restore. Declare the Rust check's 36 GiB need before any cargo cache or warm target restore;
+      # the helper is a no-op off a pool VM and never fails this leg.
+      - name: Make room for clippy on a pool runner
+        if: ${{ runner.os == 'Linux' && runner.environment == 'self-hosted' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          bash scripts/ci/tests/pool-disk-need.test.sh
+          bash scripts/ci/pool-disk-need.sh 36
 
       # Warm start (projected fleet checkouts; Leo, 2026-11-17: "what if we were able to adopt
       # that... for our own workflows? our own remote machines, our own ci?"): the last
@@ -2423,10 +2450,17 @@ jobs:
           # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
           workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
           # v2: holds the frame work contracts' test build too (v1 entries are clippy-only and hit exactly, so never re-saved).
-          prefix="cmux-tui-spec-clippy-cargo-v2-$workspace-"
+          # v3: the exact key is saved only by a run whose test builds finished. A cold run that ran out of the job's
+          # budget saved the exact v2 key with a half-built test tree; every later run hit it exactly, never saved
+          # again, and built the frame work tests cold into the budget (job 151389874347, 2026-12-13: exact hit on
+          # cmux-tui-spec-clippy-cargo-v2-641812fe-..., frame work contracts 34 min, "ran out of the job's time
+          # budget (cold build)"). A cold run saves under partial-key instead: the prefix restore picks it up, the
+          # next run starts where it stopped, and the first run that finishes saves the exact key.
+          prefix="cmux-tui-spec-clippy-cargo-v3-$workspace-"
           {
             echo "target-prefix=$prefix"
             echo "target-key=$prefix$inputs"
+            echo "partial-key=$prefix$inputs-partial-$GITHUB_RUN_ID"
             echo "registry-prefix=cmux-tui-spec-cargo-registry-v1-"
             echo "registry-key=cmux-tui-spec-cargo-registry-v1-$inputs"
             echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
@@ -2600,6 +2634,7 @@ jobs:
       # ran them, and PR CI did not run acpmux-tui's, so a rail change could land a list that
       # draws all of itself. Runs when a change touches either crate's inputs.
       - name: visible-only frame work contracts
+        id: frame-work
         if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && steps.clippy-red.outputs.own != 'true' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
@@ -2607,7 +2642,9 @@ jobs:
         run: |
           set -o pipefail
           run_acpmux=1 run_tui=1
-          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] \
+          # A base run builds both test binaries whatever it changed: its R2 save is the tree pull requests build
+          # these tests on, and a base run that skipped them saved the exact key without them.
+          if [[ "$EVENT_NAME" == pull_request && "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] \
             && changed=$(git diff --no-renames --name-only "$BASE_SHA" HEAD); then
             { python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/acpmux-tui <<<"$changed" \
               || python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/acpmux <<<"$changed"; } || run_acpmux=0
@@ -2629,6 +2666,8 @@ jobs:
             timeout -k 20 "$left" cargo test --locked "$@" 2>&1 | tee "$log" || rc=$?
             echo "frame work contracts ($name): $((SECONDS - start)) s" >> "$GITHUB_STEP_SUMMARY"
             if (( rc == 124 || rc == 137 )); then
+              # The R2 save below keys a cold tree as partial, so the next run continues this build.
+              echo "CLIPPY_BUILD_COLD=true" >> "$GITHUB_ENV"
               echo "::error title=visible-only frame work contracts::$name ran out of the job's time budget (cold build); the post-merge batch saves the cache that makes it fast"
               exit 1
             fi
@@ -2689,6 +2728,7 @@ jobs:
           deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
           left=$(( deadline - $(date +%s) ))
           if (( left < 60 )); then
+            echo "CLIPPY_BUILD_COLD=true" >> "$GITHUB_ENV"
             echo "::warning title=Cloud host identity tests::skipped: the job's time budget is spent (cold build); the R2 save runs next so the next run is warm"
             exit 0
           fi
@@ -2698,6 +2738,7 @@ jobs:
           rc=0
           timeout -k 20 "$left" cargo test --locked -p cmux-host --lib identity 2>&1 | tee "$log" || rc=$?
           if (( rc == 124 || rc == 137 )); then
+            echo "CLIPPY_BUILD_COLD=true" >> "$GITHUB_ENV"
             echo "::error title=Cloud host identity tests::ran out of the job's time budget (cold build); the post-merge batch saves the cache that makes it fast"
             exit 1
           fi
@@ -2718,7 +2759,7 @@ jobs:
       # report it, so this HEAD-only probe (no download; as cmux-next-fast-tier-seed.yml's) does.
       - name: Does R2 already hold the base's cargo build?
         id: r2-cargo-held
-        if: ${{ !cancelled() && (steps.clippy.outcome == 'success' || steps.clippy.outcome == 'failure') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.commit == '' && inputs.only == '')) && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && (steps.clippy.outcome == 'success' || steps.clippy.outcome == 'failure') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.commit == '' && inputs.only == '')) && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' && env.CLIPPY_BUILD_COLD != 'true' }}
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -2739,7 +2780,7 @@ jobs:
 
       - name: Strip the workspace's own output before the R2 save
         id: r2-cargo-strip
-        if: ${{ !cancelled() && (steps.clippy.outcome == 'success' || steps.clippy.outcome == 'failure') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.commit == '' && inputs.only == '')) && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' && steps.r2-cargo-held.outputs.held != 'true' }}
+        if: ${{ !cancelled() && (steps.clippy.outcome == 'success' || steps.clippy.outcome == 'failure') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.commit == '' && inputs.only == '')) && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-key.outputs.target-key != '' && (steps.r2-cargo-target.outputs.cache-hit != 'true' || env.CLIPPY_BUILD_COLD == 'true') && steps.r2-cargo-held.outputs.held != 'true' }}
         continue-on-error: true
         env:
           REGISTRY: ${{ steps.r2-cargo-key.outputs.registry }}
@@ -2780,7 +2821,8 @@ jobs:
         with:
           backend: r2
           path: ${{ steps.r2-cargo-strip.outputs.target-path }}
-          key: ${{ steps.r2-cargo-key.outputs.target-key }}
+          # A cold run (the budget ran out mid-build) saves a partial entry; only a finished build takes the exact key.
+          key: ${{ env.CLIPPY_BUILD_COLD == 'true' && steps.r2-cargo-key.outputs.partial-key || steps.r2-cargo-key.outputs.target-key }}
 
       - name: Save the cargo registry to R2
         if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-strip.outcome == 'success' && steps.r2-cargo-registry.outputs.cache-hit != 'true' }}
