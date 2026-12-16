@@ -478,7 +478,7 @@ test("Connect enables supported subscriptions and excludes unsupported providers
   expect(Boolean(choice("gemini"))).toBe(false);
 });
 
-test("detected Gemini, Grok Build and Cursor sign-ins render in provider stacks", async () => {
+test("detected Gemini, Grok and Cursor sign-ins render in provider stacks, named Account 1 with no email", async () => {
   const detected = [
     ["grok", "Grok Build"],
     ["cursor", "Cursor"],
@@ -504,7 +504,9 @@ test("detected Gemini, Grok Build and Cursor sign-ins render in provider stacks"
     },
   });
   for (const { id, label } of detected) {
-    expect(row(rendered, id).textContent).toContain(label);
+    // The CLI's own name ("Grok Build") says nothing about whose account it is.
+    expect(row(rendered, id).querySelector(".models-connection-name")?.textContent).toBe("Account 1");
+    expect(row(rendered, id).textContent).not.toContain(label);
     // A Google CLI sign-in names its account; the others, with no known plan, name nothing.
     expect(row(rendered, id).querySelector(".models-row-plan")?.textContent).toBe(
       id.startsWith("gemini") ? "Google account" : undefined,

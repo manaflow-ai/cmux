@@ -12,6 +12,7 @@ import {
   rememberAccountEmails,
   resolveAccountLabel,
   setAccountLabel,
+  stackAccountLabel,
   useAccountLabels,
 } from "../../shared/accountLabels";
 import { ACCOUNT_ACTIONS } from "../../shared/signIn/accountSignIn";
@@ -358,6 +359,7 @@ export function ModelProviderStack({
                 onToggleMerged={(on) => toggleMembers(item, on)}
                 onRenameMerged={(name) => renameMembers(item, name)}
                 usage={item.usage}
+                accountNumber={idx + 1}
               />
             );
           }
@@ -379,6 +381,7 @@ export function ModelProviderStack({
               onAction={onAction}
               usage={item.usage}
               now={now}
+              accountNumber={idx + 1}
             />
           );
         })}
@@ -423,6 +426,7 @@ function HarnessStackChildRow({
   onAction,
   usage,
   now,
+  accountNumber,
 }: {
   account: ProviderAccount;
   members?: StackItem[];
@@ -438,6 +442,7 @@ function HarnessStackChildRow({
   onRename(name: string): Promise<string | null>;
   onAction(action: RowAction, trigger: HTMLElement): void;
   usage?: AcpmuxUsageLimits | null;
+  accountNumber?: number;
   now: number;
 }) {
   const store = useStore();
@@ -469,7 +474,9 @@ function HarnessStackChildRow({
         : m.account.id === "claude-login",
     ) ??
       false);
-  const defaultLabel = defaultAccountLabel(account.id, account.name, account.email);
+  const defaultLabel = stackAccountLabel(account.id, account.name, account.email, accountNumber, (n) =>
+    t("settingsWindow.models.account.numbered", String(n)),
+  );
   const displayName = resolveAccountLabel(account.id, defaultLabel, accountLabels);
   const showEmailMeta = Boolean(account.email && account.email.toLowerCase() !== displayName.toLowerCase());
   const warning = effectiveEnabled && !effectiveSignedIn ? t("settingsWindow.models.status.signInNeeded") : undefined;
