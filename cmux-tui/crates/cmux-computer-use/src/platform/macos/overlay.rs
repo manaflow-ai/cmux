@@ -364,9 +364,15 @@ pub(super) fn placement_for(
     if !contains_tip(target, tip) {
         return Placement::Hidden;
     }
+    // Only a window on the target's own layer hides the cursor. The panel is
+    // ordered right above the target at the target's level, so the window
+    // server already draws every higher layer over it: the Dock, the menu
+    // bar, floating panels. On macOS 27 the Dock's layer-20 window spans the
+    // whole main display (mostly transparent), so counting higher layers hid
+    // the cursor on every window of that display.
     let occluded = on_screen[..idx]
         .iter()
-        .any(|w| w.pid != own_pid && w.layer >= target.layer && contains_tip(w, tip));
+        .any(|w| w.pid != own_pid && w.layer == target.layer && contains_tip(w, tip));
     if occluded {
         Placement::Hidden
     } else {
@@ -852,5 +858,44 @@ mod z_order_tests {
         target.alpha = 1.0;
         target.frame.width = 1.0;
         assert_eq!(placement(&target), Placement::Hidden, "collapsed window");
+    }
+
+    /// macOS 27's window list (seen 2026-12-16): the Dock owns a
+    /// layer-20 window over the whole main display, in front of every app.
+    /// The cursor must still draw on an uncovered window there (it is ordered
+    /// at the target's level, so the Dock's real pixels still cover it), and
+    /// still hide under a same-layer app in front.
+    #[test]
+    fn the_docks_full_screen_window_does_not_hide_the_cursor() {
+        let win = |id, pid, layer, frame| CgWindow {
+            id,
+            pid,
+            layer,
+            frame,
+            title: String::new(),
+            on_screen: true,
+            alpha: 1.0,
+        };
+        let dock = win(38296, 67999, 20, Rect { x: 0.0, y: 0.0, width: 2560.0, height: 1440.0 });
+        let menu_bar = win(5, 410, 24, Rect { x: 0.0, y: 0.0, width: 2560.0, height: 33.0 });
+        let cmux = win(47968, 39280, 0, Rect { x: 155.0, y: 162.0, width: 600.0, height: 400.0 });
+        let calculator =
+            win(43616, 93677, 0, Rect { x: 830.0, y: 688.0, width: 230.0, height: 408.0 });
+        let on_screen = vec![menu_bar, dock, cmux.clone(), calculator.clone()];
+        let center = Point { x: 945.0, y: 892.0 };
+
+        assert_eq!(
+            placement_for(center, Some(43616), &on_screen, 999),
+            Placement::AboveWindow { window_id: 43616, level: 0 },
+            "an uncovered window on the Dock's display shows the cursor"
+        );
+        let mut covering = cmux;
+        covering.frame = Rect { x: 800.0, y: 600.0, width: 600.0, height: 600.0 };
+        let covered = vec![on_screen[0].clone(), on_screen[1].clone(), covering, calculator];
+        assert_eq!(
+            placement_for(center, Some(43616), &covered, 999),
+            Placement::Hidden,
+            "a same-layer app in front still hides it"
+        );
     }
 }
