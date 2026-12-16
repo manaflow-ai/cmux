@@ -87,7 +87,12 @@ jobs:
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
-    timeout-minutes: 220
+    # This job holds one controller pool slot (cmux-ctl-linux-x64) for its whole life. 2026-12-16: run 49761873759 held
+    # two for 2 h 25 min while its target half waited for a Mac that never came; the last 6 dispatches (none succeeded)
+    # ran 61-183 min before they failed, and hq#59569's checks died with `no machine took the job` (pool full).
+    # The bound is the half's own run bound (--timeout 5400 s = 90 min) plus the Mac wait (--queue-timeout 1800 s) and
+    # the checkout, not the 3 h queue wait the slot used to ride out.
+    timeout-minutes: 130
     steps:
       - name: Start from a clean checkout
         run: |
@@ -208,9 +213,9 @@ jobs:
             local status=0
             "$client" run --class light --measurement --script scripts/measure/mac-move-matrix.sh --ref "$script_ref" \
               --repo manaflow-ai/cmux --key "$key-$name" --target-worker "$worker" --pin-strict "$@" "${common[@]}" "${reason[@]}" \
-              --artifact .build/mac-move-matrix/report.tgz --timeout 5400 --queue-timeout 10800 >"$out/$name/step.log" 2>&1 || status=$?
+              --artifact .build/mac-move-matrix/report.tgz --timeout 5400 --queue-timeout 1800 >"$out/$name/step.log" 2>&1 || status=$?
             local step; step="$(grep -o -E 'step [0-9a-f]{24}' "$out/$name/step.log" | head -1 | cut -d' ' -f2 || true)"
-            [[ "$status" == 75 && -n "$step" ]] && { "$client" cancel "$step" --reason "mac move matrix: no Mac in 3 h" || true; }
+            [[ "$status" == 75 && -n "$step" ]] && { "$client" cancel "$step" --reason "mac move matrix: no Mac in 30 min" || true; }
             if [[ -n "$step" ]]; then
               "$client" artifact "$step" "$out/$name/report.tgz" || "$client" artifact --failed "$step" "$out/$name/report.tgz" || true
               [[ -s "$out/$name/report.tgz" ]] && tar -xzf "$out/$name/report.tgz" -C "$out/$name" 2>/dev/null
@@ -244,7 +249,7 @@ jobs:
           case "$status" in
             0) echo "Mac to Mac move matrix passed" >> "$GITHUB_STEP_SUMMARY" ;;
             1) echo "::error::Mac to Mac move matrix: a move or a reply failed (exit 1)" ;;
-            75) echo "::error::Mac to Mac move matrix: no Mac within 3 h (exit 75); nothing ran" ;;
+            75) echo "::error::Mac to Mac move matrix: no Mac within 30 min (exit 75); nothing ran" ;;
             *) echo "::error::Mac to Mac move matrix: the rig could not run it (exit $status)" ;;
           esac
           exit "$status"
