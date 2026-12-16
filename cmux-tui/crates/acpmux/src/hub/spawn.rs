@@ -885,6 +885,8 @@ impl Hub {
                     RpcError::internal(format!("Antigravity account home {store}: {e}"))
                 })?;
             p.env.insert("HOME".into(), private.display().to_string());
+            let (name, value) = crate::agent_login::antigravity_home::FILE_TOKENS;
+            p.env.insert(name.into(), value.into());
             // Never let a machine-wide key take precedence over the selected OAuth account.
             p.env.insert("GEMINI_API_KEY".into(), String::new());
             p.env.insert("GOOGLE_API_KEY".into(), String::new());

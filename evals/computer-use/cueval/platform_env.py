@@ -95,7 +95,7 @@ def python_for_fixtures() -> str:
     return os.environ.get("CUEVAL_FIXTURE_PYTHON", sys.executable)
 
 
-WEB_APP_KINDS = {"catalog", "prefs", "upload"}  # browser fixtures on every platform
+WEB_APP_KINDS = {"catalog", "prefs", "upload", "site"}  # browser fixtures on every platform
 
 
 def web_app_kind(kind: str) -> bool:
@@ -105,7 +105,10 @@ def web_app_kind(kind: str) -> bool:
 
 
 def start_fixture(kind: str, state_path: str, work: str, **opts) -> subprocess.Popen:
-    if kind == "upload":
+    if kind == "site":
+        cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_site.py"), "--root", opts["root"],
+               "--port", str(opts["port"]), "--state", state_path, "--vars", opts.get("vars") or "{}"]
+    elif kind == "upload":
         cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_upload.py"),
                "--port", str(opts["port"]), "--state", state_path, "--code", str(opts["code"])]
     elif web_app_kind(kind):
