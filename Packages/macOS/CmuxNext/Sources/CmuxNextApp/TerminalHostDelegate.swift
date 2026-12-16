@@ -14,7 +14,20 @@ import enum CmuxNextBrowser.TerminalLinkTarget
 /// notifications come from the daemon, which parses every terminal's output.
 final class TerminalHostDelegate: TerminalSessionDelegate {
     private let linkRouter: LinkRouter
-    weak var services: AppServices? { didSet { if let services { Self.routeLinks(to: services, router: linkRouter) } } }
+    private var cellPixelsSync: TerminalCellPixelsSync?
+    weak var services: AppServices? {
+        didSet {
+            if let services {
+                Self.routeLinks(to: services, router: linkRouter)
+                if cellPixelsSync == nil {
+                    let sync = TerminalCellPixelsSync(machines: services.machines)
+                    for entry in services.cache.terminals.values { sync.noteSession(entry.session) }
+                    for item in services.cache.guestTerminals.values { sync.noteSession(item.entry.session) }
+                    cellPixelsSync = sync
+                }
+            }
+        }
+    }
 
     init(linkRouter: LinkRouter = .shared) {
         self.linkRouter = linkRouter
@@ -39,6 +52,9 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
     }
     func terminalSession(_ session: TerminalSession, blankAfterReveal report: TerminalRevealReport) {
         services?.crashReporting.reporter.addBreadcrumb(category: "terminal.reveal", message: "blank after reveal", warning: true, data: report.fields)
+    }
+    func terminalSession(_ session: TerminalSession, didUpdateCellPixelSize size: CGSize) {
+        cellPixelsSync?.noteSession(session)
     }
 
     /// The declared terminal context menu (`ContextMenuCatalog`), targeted at the right-clicked
