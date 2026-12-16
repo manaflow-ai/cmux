@@ -16,10 +16,12 @@ import http.server
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import zipfile
@@ -486,7 +488,7 @@ class SequentialGateTest(unittest.TestCase):
         self.tart.write_text(f"""#!/bin/bash
 echo "tart $* home=$(basename "$TART_HOME")" >> {self.log}
 case "$1" in
-  pull) mkdir -p "$TART_HOME"; echo "${{@: -1}}" >> "$TART_HOME/cached" ;;
+  pull) [ -f {self.dir}/pull-sleep ] && sleep "$(cat {self.dir}/pull-sleep)"; mkdir -p "$TART_HOME"; echo "${{@: -1}}" >> "$TART_HOME/cached" ;;
   list) [ "$2 $3" = "--source oci" ] && cat "$TART_HOME/cached" 2>/dev/null ;;
 esac
 exit 0
@@ -662,6 +664,44 @@ exit 0
         run = self.run_gate()
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("verdict=noroom", self.output)
+
+    def test_a_pull_its_bound_cuts_is_noroom_and_goes_on_to_warm_the_host_for_the_next_run(self) -> None:
+        """2026-12-16 (runs 49652413124, 49685353712): macOS 26's fallback host pulled at 1 to 4 MB/s, each leg cut its
+        26.9 GB pull at 1200 s and deleted it, so every night began at 0% and the leg failed 9 nights of 13. A cut pull
+        is the host's problem (noroom, exit 0) and goes on outside the job, so the next leg there finds it cached."""
+        (self.dir / "pull-sleep").write_text("3")
+        run = self.run_gate("--majors", "26", NIGHTLY_MATRIX_PULL_SECONDS="1", NIGHTLY_MATRIX_LEG="fallback")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("verdict=noroom", self.output)
+        leg = self.leg()
+        self.assertEqual((leg["major"], leg["leg"], leg["verdict"]), ("26", "fallback", "noroom"))
+        self.assertIn("in the background", leg["reason"])
+        root = self.dir / "root"
+        self.assertTrue((root / "warming/26").exists(), "the warm runs on after the leg ended")
+        self.assertTrue(list((root / "inuse").glob("26@*")), "and marks its major in use, so no gate sweeps it")
+        for _ in range(200):
+            if not (root / "warming/26").exists():
+                break
+            time.sleep(0.1)
+        self.assertFalse((root / "warming/26").exists(), (root / "warm-26.log").read_text())
+        self.assertIn("done", (root / "warm-26.log").read_text())
+        pinned = next(i for i in json.loads(IMAGES.read_text())["images"] if i["major"] == "26")
+        self.assertEqual((root / "cache/26/cached").read_text().split(), [f"{pinned['ref']}@{pinned['digest']}"])
+        # The next leg routed here checks on the warmed image and fetches nothing.
+        (self.dir / "pull-sleep").unlink()
+        self.log.unlink()
+        run = self.run_gate("--majors", "26")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("verdict=pass", self.output)
+        self.assertFalse(any(c.startswith("tart pull") for c in self.calls()), self.calls())
+        # Off (NIGHTLY_MATRIX_WARM_SECONDS=0): a cut pull is deleted and cannot-run, as before.
+        (self.dir / "pull-sleep").write_text("3")
+        shutil.rmtree(root / "cache/26")
+        run = self.run_gate("--majors", "26", NIGHTLY_MATRIX_PULL_SECONDS="1", NIGHTLY_MATRIX_LEG="fallback",
+                            NIGHTLY_MATRIX_WARM_SECONDS="0")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("verdict=cannot-run", self.output)
+        self.assertFalse((root / "cache/26").exists())
 
     def test_no_free_vm_slot_is_noroom_and_a_dead_holders_slot_is_taken_over(self) -> None:
         slots = self.dir / "root/slots"
