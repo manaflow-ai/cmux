@@ -55,6 +55,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
       - name: Restore the webview test duration manifest
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -152,6 +157,11 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
 
       - name: Download the base bundles from R2
         if: ${{ needs.bundles.outputs.web_bundle_transport == 'r2' }}

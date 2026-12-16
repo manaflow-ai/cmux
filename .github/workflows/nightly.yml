@@ -2493,7 +2493,8 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ needs.decide.outputs.head_sha }}
-          sparse: ${{ needs.decide.outputs.one_job == 'true' && format('.github{0}scripts{0}/scripts/ci/language_boundaries.py', fromJSON('"\n"')) || '' }}
+          sparse: |
+            /scripts/ci/
           keep-git: true
       - *ci-infra-scripts
       - name: Checkout build ref
@@ -2507,7 +2508,8 @@ jobs:
           ref: ${{ needs.decide.outputs.head_sha }}
           submodules: false
           fetch-depth: 64
-          sparse-checkout: ${{ needs.decide.outputs.one_job == 'true' && needs.decide.outputs.head_sha == github.sha && format('.github{0}scripts{0}/scripts/ci/language_boundaries.py', fromJSON('"\n"')) || '' }}
+          sparse-checkout: |
+            /scripts/ci/
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
       - name: Drop the reused git store after a failed checkout
@@ -3288,6 +3290,7 @@ jobs:
       # nothing more, then the pack step's `command -v node` ended the job with a bare exit 1). The restore puts the
       # pinned Node in the tool cache first, so setup-node reads nothing; the check after it installs Node itself
       # (nodejs.org, sha256 checked) or fails the step by name.
+      - *ci-infra-scripts
       - &restore-pinned-node-22
         name: Restore pinned Node 22 from the CI cache bucket
         if: ${{ !env.LEFT_SLOT }}
@@ -3296,7 +3299,6 @@ jobs:
         env:
           TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ needs.decide.outputs.node_version_22 }}" || true
-      - *ci-infra-scripts
       - &set-up-node
         name: Set up Node
         if: ${{ !env.LEFT_SLOT }}
@@ -3364,13 +3366,14 @@ jobs:
         with:
           name: nightly-signing-inputs-${{ github.sha }}
           path: ${{ runner.temp }}/signing-inputs
-      - name: Admit this run's signing scripts by their digest (lays scripts/ci, no checkout)
+      - name: Unpack this run's scripts/ci by their digest (lays scripts/ci, no checkout)
         id: signer-scripts
         if: always()
         shell: bash
         env:
           WANT_SHA256: ${{ needs.resolve-nightly-cmux-tui-client.outputs.signing_inputs_sha256 }}
           DOWNLOADED: ${{ steps.signing-download.outcome }}
+          SCRIPTS_DIR: .nightly-signing-control
         run: |
           set -euo pipefail
           # No checkout cleans a reused workspace. Even a failed download must leave no old keychain script.
@@ -7365,6 +7368,11 @@ jobs:
             /scripts/ci/fleet_client_fetch.py
             /scripts/ci/timeout.sh
             /scripts/signed-app-manifest.py
+            /.github/actions/ci-infra-lay
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Wait for the signer shadow and compare it with the live signed app
         uses: ./.github/actions/nightly-sign-shadow
         with:
