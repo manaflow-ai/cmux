@@ -17,8 +17,8 @@ beforeEach(() => {
   globalThis.cancelAnimationFrame = () => {};
   globalThis.setTimeout = ((callback: TimerHandler) => {
     tasks.push(callback as () => void);
-    return tasks.length as ReturnType<typeof setTimeout>;
-  }) as typeof setTimeout;
+    return tasks.length as unknown as ReturnType<typeof setTimeout>;
+  }) as unknown as typeof setTimeout;
 });
 
 afterEach(() => {
