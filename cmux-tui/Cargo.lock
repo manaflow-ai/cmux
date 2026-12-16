@@ -2349,6 +2349,7 @@ name = "cmux-git"
 version = "0.1.0"
 dependencies = [
  "cmux-file-lock",
+ "cmux-home-rules",
  "libc",
  "proptest",
  "serde_json",

@@ -45,7 +45,10 @@ pub struct Paths {
 }
 
 pub fn paths(home: &Path) -> Paths {
-    let dir = home.join(".cmux");
+    let dir = cmux_git::worktree_root_path(home)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| home.to_path_buf());
     Paths { image: dir.join(IMAGE_NAME), mount: dir.join(MOUNT_NAME) }
 }
 
