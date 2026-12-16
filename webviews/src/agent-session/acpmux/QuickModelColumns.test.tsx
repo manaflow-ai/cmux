@@ -1811,22 +1811,15 @@ test("an expired default claude auth verdict does not bleed onto claude-sr2", as
   await openCard();
   // sr2 itself does not show claude's expired sign-in banner.
   expect(authRow()).toBeNull();
-  // Default Claude Code stays visible in the Harness section with its Signed out detail.
+  // Launch-only signed-out siblings stay hidden from the Harness section. The current SR2
+  // harness remains isolated from the default Claude auth verdict.
   const harnessRows = [
     ...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]'),
   ].map((node) => ({
     name: node.querySelector(".acpmux-cols-name")?.textContent,
     detail: node.querySelector(".acpmux-cols-detail")?.textContent,
   }));
-  expect(harnessRows).toEqual([
-    { name: "Claude Code (sr2 internal)", detail: undefined },
-    { name: "Claude Code", detail: "Signed out" },
-  ]);
-  // Clicking the signed-out Claude Code harness switches the inline view to offer its sign-in CTA.
-  await click(
-    [...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]')][1]!,
-  );
-  expect(accountsPanel()!.querySelector(".acpmux-cols-signin")?.textContent).toBe(SIGN_IN_CLAUDE);
+  expect(harnessRows).toEqual([]);
 });
 
 for (const refuseLaunch of [true, false])
@@ -1900,19 +1893,20 @@ test("a harness this Mac does not have leads its list with its note and Install 
 
 // Add account on a one-login harness stays inline inside the model picker (no modal, no Settings jump).
 test("Add account on a one-login harness renders inline in the picker and runs terminal login on submit", async () => {
-  const antigravity: QuickFamily = {
-    id: "agy",
-    name: "Antigravity",
-    accountFamily: "antigravity",
-    models: [model("agy", "Hydrogen", { efforts: [] })],
+  const pi: QuickFamily = {
+    id: "pi",
+    name: "Pi",
+    accountFamily: "pi",
+    loginCommand: "pi-acp --terminal-login",
+    models: [model("pi", "Hydrogen", { efforts: [] })],
     more: [],
   };
-  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+  const calls = await openMenu([pi, claude], "medium", undefined, {
     family: "claude",
-    current: "agy-Hydrogen",
+    current: "pi-Hydrogen",
     terminalLogIn: true,
   });
-  await click(tab("Antigravity"));
+  await click(tab("Pi"));
   await click(profileFooter()!);
   const add = accountsPanel()!.querySelector<HTMLElement>(".acpmux-cols-add")!;
   const opened = watchLinks();
@@ -1922,7 +1916,7 @@ test("Add account on a one-login harness renders inline in the picker and runs t
   expect(opened).toEqual([]);
   expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
   await click(inlineAdd!.querySelector<HTMLButtonElement>('button[type="submit"]')!);
-  expect(calls.terminalLogins).toEqual(["antigravity"]);
+  expect(calls.terminalLogins).toEqual(["pi"]);
   expect(calls.added).toEqual([]);
 });
 

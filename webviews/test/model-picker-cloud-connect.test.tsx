@@ -105,9 +105,7 @@ const allFamilies = (full: boolean) =>
   catalog.map((entry) =>
     full
       ? entry.name
-      : entry.id === "grok-build"
-        ? "Grok Build (build)"
-        : entry.id === "gemini"
+      : entry.id === "gemini"
           ? "Antigravity"
           : entry.name,
   );

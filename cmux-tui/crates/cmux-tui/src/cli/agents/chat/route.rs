@@ -20,6 +20,39 @@ pub(in crate::cli::agents) enum ChatTarget {
     NewChat { in_existing_workspace: bool },
 }
 
+/// Refuses explicit inference metadata when the selected daemon cannot enforce it.
+/// Older daemons ignore unknown metadata, so sending the request would silently
+/// turn a guarded inference session into an ordinary one.
+pub(super) fn require_inference_feature(meta: &Value, daemon_supports: bool) -> Result<(), String> {
+    let requested =
+        meta.get(acpmux::cli::command_new::INFERENCE_FEATURE).is_some_and(|value| !value.is_null());
+    acpmux::cli::command_new::require_inference_feature(requested, daemon_supports)
+        .map_err(str::to_owned)
+}
+
+/// Starts a chat in `cwd` with `meta` as its `_meta.acpmux`; the
+/// `session/new` reply. No `cwd`: the peer `meta` names picks the folder (`acpmux new --on`).
+pub(in crate::cli) fn new_session(
+    cwd: Option<&str>,
+    meta: Value,
+    socket: Option<&Path>,
+) -> Result<Value, String> {
+    let mut params = json!({"mcpServers": [], "_meta": {"acpmux": meta}});
+    if let (Some(cwd), Some(object)) = (cwd, params.as_object_mut()) {
+        object.insert("cwd".into(), json!(cwd));
+    }
+    acp::block_on(async {
+        let client = acp::client(socket).await?;
+        let meta = params.pointer("/_meta/acpmux").unwrap_or(&Value::Null);
+        require_inference_feature(
+            meta,
+            client.daemon_lists(acpmux::cli::command_new::INFERENCE_FEATURE),
+        )
+        .map_err(anyhow::Error::msg)?;
+        client.request(acpmux::rpc::method::SESSION_NEW, params).await
+    })
+}
+
 impl ChatRoute {
     pub(in crate::cli::agents) fn resolve(
         global: &GlobalArgs,

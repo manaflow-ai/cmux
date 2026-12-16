@@ -1086,7 +1086,9 @@ pub(in crate::cli) mod acp {
 
     use serde_json::{Value, json};
 
-    fn block_on<T>(work: impl Future<Output = anyhow::Result<T>>) -> Result<T, String> {
+    pub(in crate::cli) use super::route::new_session;
+
+    pub(super) fn block_on<T>(work: impl Future<Output = anyhow::Result<T>>) -> Result<T, String> {
         crate::acp::configure_home();
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1102,7 +1104,9 @@ pub(in crate::cli) mod acp {
         acpmux::config::socket_path()
     }
 
-    async fn client(socket: Option<&Path>) -> anyhow::Result<Arc<acpmux::client::Client>> {
+    pub(super) async fn client(
+        socket: Option<&Path>,
+    ) -> anyhow::Result<Arc<acpmux::client::Client>> {
         match socket {
             Some(path) => acpmux::client::Client::connect(path).await,
             None => acpmux::deliver::connect().await,
@@ -1204,40 +1208,6 @@ pub(in crate::cli) mod acp {
             let info =
                 client.request(acpmux::rpc::method::MUX_INFO, json!({"sessionId": id})).await?;
             Ok((id, info))
-        })
-    }
-
-    /// Starts a chat in `cwd` with `meta` as its `_meta.acpmux`; the
-    /// `session/new` reply. No `cwd`: the peer `meta` names picks the folder (`acpmux new --on`).
-    pub(super) fn require_inference_feature(
-        meta: &Value,
-        daemon_supports: bool,
-    ) -> Result<(), String> {
-        let requested = meta
-            .get(acpmux::cli::command_new::INFERENCE_FEATURE)
-            .is_some_and(|value| !value.is_null());
-        acpmux::cli::command_new::require_inference_feature(requested, daemon_supports)
-            .map_err(str::to_owned)
-    }
-
-    pub(in crate::cli) fn new_session(
-        cwd: Option<&str>,
-        meta: Value,
-        socket: Option<&Path>,
-    ) -> Result<Value, String> {
-        let mut params = json!({"mcpServers": [], "_meta": {"acpmux": meta}});
-        if let (Some(cwd), Some(object)) = (cwd, params.as_object_mut()) {
-            object.insert("cwd".into(), json!(cwd));
-        }
-        block_on(async {
-            let client = client(socket).await?;
-            let meta = params.pointer("/_meta/acpmux").unwrap_or(&Value::Null);
-            require_inference_feature(
-                meta,
-                client.daemon_lists(acpmux::cli::command_new::INFERENCE_FEATURE),
-            )
-            .map_err(anyhow::Error::msg)?;
-            client.request(acpmux::rpc::method::SESSION_NEW, params).await
         })
     }
 

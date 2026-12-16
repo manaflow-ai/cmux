@@ -1,5 +1,7 @@
 #[cfg(unix)]
 use super::acp::require_inference_feature;
+#[cfg(unix)]
+use super::route::require_inference_feature;
 use super::{
     MAX_EVENT_PAGES, Transcript, load, sender_name_of, shown_in_workspace, turn_failure,
     waiting_in_chat,
