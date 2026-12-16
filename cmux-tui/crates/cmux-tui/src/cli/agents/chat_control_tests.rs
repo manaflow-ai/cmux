@@ -4,6 +4,58 @@ use super::{
 use serde_json::json;
 
 #[test]
+fn inference_mode_is_a_session_choice_and_never_an_environment_override()
+-> Result<(), super::UsageError> {
+    for mode in ["free", "free_zdr", "zdr"] {
+        let chat = parse_new(&[
+            "--harness",
+            "cmux",
+            "--model",
+            "particle-ai/particle-1",
+            "--inference-mode",
+            mode,
+            "--mode",
+            "plan",
+            "--",
+            "hello",
+        ])?;
+        let meta = session_meta(&chat, "workspace");
+        assert_eq!(meta.get("inferenceMode"), Some(&json!(mode)));
+        assert_eq!(meta.get("mode"), Some(&json!("plan")));
+        assert_eq!(meta.get("env"), Some(&json!({"CMUX_WORKSPACE_ID": "workspace"})));
+        assert_eq!(chat.prompt.as_deref(), Some("hello"));
+    }
+    let bridge = parse_new(&[
+        "--harness",
+        "cloud-v2",
+        "--model",
+        "claude/particle-ai/particle-1",
+        "--inference-mode=free_zdr",
+        "--peer",
+        "studio",
+    ])?;
+    let meta = session_meta(&bridge, "workspace");
+    assert_eq!(meta.get("inferenceMode"), Some(&json!("free_zdr")));
+    assert_eq!(meta.get("env"), None);
+    let regular = parse_new(&["--harness", "claude", "--", "--inference-mode free"])?;
+    assert_eq!(session_meta(&regular, "workspace").get("inferenceMode"), None);
+    Ok(())
+}
+
+#[test]
+fn inference_mode_refuses_an_unknown_or_competing_route() {
+    for flags in [
+        &["--harness", "cmux", "--inference-mode", "paid"][..],
+        &["--harness", "cmux", "--inference-mode=free", "--inference-mode=zdr"],
+        &["--harness", "cmux", "--inference-mode"],
+        &["--harness", "claude", "--inference-mode", "free"],
+        &["--inference-mode", "free"],
+    ] {
+        assert!(parse_new(flags).is_err(), "{flags:?}");
+    }
+}
+
+#[test]
 fn attach_flags_come_before_the_text_and_repeat() {
     let words = ["--attach", "a.png", "--attach=b.txt", "--", "look"];
     let (attach, rest) = take_attach(&words, "agents chat send").unwrap();

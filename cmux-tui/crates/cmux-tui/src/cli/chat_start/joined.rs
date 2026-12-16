@@ -440,6 +440,9 @@ pub(in crate::cli) fn start_words(
     name: &str,
 ) -> Result<Vec<String>, UsageError> {
     super::here_wait(start)?;
+    if start.inference_mode.is_some() && machine.carrier == Carrier::Hub {
+        return Err(UsageError::new(crate::localization::catalog().chat_inference.unsupported));
+    }
     // Refused, never dropped: a joined machine's start takes a harness, model and folder only.
     if start.effort.is_some() || start.mode.is_some() {
         return Err(UsageError::new(format!(
@@ -464,6 +467,9 @@ pub(in crate::cli) fn start_words(
     };
     if let Some(harness) = harness {
         words.extend(["-m".to_owned(), harness]);
+    }
+    if let Some(mode) = start.inference_mode {
+        words.extend(["--inference-mode".to_owned(), mode.as_str().to_owned()]);
     }
     if let Some(cwd) = &start.cwd {
         words.extend(["--cwd".to_owned(), cwd.clone()]);

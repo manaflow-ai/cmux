@@ -28,6 +28,8 @@ pub(super) const AUTO: &str = "auto";
 /// clone, a folder here, an environment, files to attach), so a Cloud VM would run it the same.
 pub(super) fn applies(start: &Start) -> bool {
     start.on.is_none()
+        // The signed endpoint and Cloud bridge both launch through this Mac's daemon.
+        && start.inference_mode.is_none()
         && start.repo.is_none()
         && start.cwd.is_none()
         && start.from_folder.is_none()

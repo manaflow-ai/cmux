@@ -85,6 +85,7 @@ const MACHINE_GRACE: Duration = Duration::from_secs(30 * 60);
 /// files, as before.
 pub(super) fn takes(start: &Start, machine: &Machine, attach: bool) -> Option<String> {
     let plain = start.prompt.is_some()
+        && start.inference_mode.is_none()
         && start.environment.is_none()
         && start.from_folder.is_none()
         && !start.no_folder

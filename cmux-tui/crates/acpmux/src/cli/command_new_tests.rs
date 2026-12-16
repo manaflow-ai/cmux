@@ -41,6 +41,77 @@ struct New {
 }
 
 #[test]
+fn inference_mode_reaches_session_new_and_preserves_the_model_id() -> Result<(), String> {
+    for mode in ["free", "free_zdr", "zdr"] {
+        for (harness, model) in [
+            ("cmux", "particle-ai/particle-1"),
+            ("cmux-models", "moonshotai/kimi-k3.1-pro"),
+            ("cloud-v2", "claude/particle-ai/particle-1"),
+        ] {
+            let spec = format!("{harness}/{model}");
+            let args = New::try_parse_from(["new", "-m", &spec, "--inference-mode", mode])
+                .map_err(|error| error.to_string())?
+                .args;
+            let meta = args.target_meta()?;
+            assert_eq!(meta, json!({"harness": harness, "model": model, "inferenceMode": mode}));
+            let mut env = Default::default();
+            crate::session_env::inference::record(&mut env, Some(harness), Some(&meta))
+                .map_err(|error| error.message)?;
+            assert_eq!(crate::session_env::inference::stored(&env), Some(mode));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn inference_mode_prevents_reusing_a_different_or_unknown_route() -> Result<(), String> {
+    let args = New::try_parse_from([
+        "new",
+        "-m",
+        "cmux/particle-ai/particle-1",
+        "--inference-mode",
+        "free_zdr",
+        "--name",
+        "chat",
+        "--reuse",
+    ])
+    .map_err(|error| error.to_string())?
+    .args;
+    args.check_inference_reuse(&json!({"harness": "cmux", "inferenceMode": "free_zdr"}))?;
+    for info in [
+        json!({"harness": "cmux", "inferenceMode": "free"}),
+        json!({"harness": "cmux", "inferenceMode": "zdr"}),
+        json!({"harness": "cmux"}),
+        json!({"harness": "codex", "inferenceMode": "free_zdr"}),
+    ] {
+        assert!(args.check_inference_reuse(&info).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn inference_mode_never_defaults_or_goes_to_an_unrelated_harness() -> Result<(), String> {
+    for spec in ["cmux", "claude", "cloud-v2"] {
+        let args = New::try_parse_from(["new", "-m", spec]).map_err(|e| e.to_string())?.args;
+        assert_eq!(args.target_meta()?, json!({"harness": spec}));
+    }
+    let args = New::try_parse_from(["new", "-m", "codex", "--inference-mode", "free"])
+        .map_err(|e| e.to_string())?
+        .args;
+    assert!(args.target_meta().is_err());
+    for flags in [
+        &["new", "-m", "cmux", "--inference-mode", "paid"][..],
+        &["new", "-m", "cmux", "--inference-mode", "free-zdr"],
+        &["new", "-m", "cmux", "--inference-mode", "free", "--inference-mode", "zdr"],
+        &["new", "-m", "cmux", "--inference-mode", "zdr", "--parent", "lead"],
+        &["new", "--inference-mode", "free"],
+    ] {
+        assert!(New::try_parse_from(flags).is_err(), "{flags:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn compatibility_spellings_keep_the_name_and_wait_on_local() {
     let mut args = New::try_parse_from([
         "new",

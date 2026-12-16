@@ -23,6 +23,7 @@
 //! these commands
 //! reach only chats of this cmux session, as `send` and `read` do.
 
+use acpmux::cli::command_new::InferenceMode;
 use serde_json::{Map, Value, json};
 
 use super::super::app::{self, ActionName};
@@ -53,6 +54,7 @@ pub(in crate::cli) struct NewChat {
     /// The acpmux harness (`claude`, `codex`, a profile).
     pub harness: Option<String>,
     pub model: Option<String>,
+    pub inference_mode: Option<InferenceMode>,
     /// Thinking effort: default, low, medium, high, xhigh, max.
     pub effort: Option<String>,
     /// The harness mode to start in; acpmux decides whether a caller may.
@@ -85,7 +87,8 @@ pub(in crate::cli) struct NewChat {
 }
 
 const NEW_USAGE: &str = "agents chat new [--workspace <ws>|--pane <pane>|--top] [--peer <machine>] \
-     [--harness <h>] [--model <m>] [--effort <e>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] \
+     [--harness <h>] [--model <m>] [--inference-mode free|free_zdr|zdr] [--effort <e>] [--mode <m>] \
+     [--policy <p>] [--cwd <dir>] [--name <n>] \
      [--attach <file>]... [--role <topic:T>]... [--] [<prompt>]; or agents chat new --on <target> [cmux chat flags] \
      [--] <prompt> (cmux chat --help)";
 
@@ -122,6 +125,28 @@ pub(in crate::cli) fn on_target_words(args: &[String]) -> Option<Result<Vec<Stri
     words.extend(["chat".to_owned(), "new".to_owned()]);
     words.extend(rest.iter().cloned());
     Some(Ok(words))
+}
+
+/// Never let a second flag silently replace a privacy or billing choice.
+pub(in crate::cli) fn set_inference_mode(
+    slot: &mut Option<InferenceMode>,
+    value: &str,
+) -> Result<(), UsageError> {
+    let mode = InferenceMode::parse(value)
+        .filter(|_| slot.is_none())
+        .ok_or_else(|| UsageError::new(crate::localization::catalog().chat_inference.invalid))?;
+    *slot = Some(mode);
+    Ok(())
+}
+
+pub(in crate::cli) fn check_inference_mode(
+    mode: Option<InferenceMode>,
+    harness: Option<&str>,
+) -> Result<(), UsageError> {
+    if mode.is_some() && !InferenceMode::supports(harness) {
+        return Err(UsageError::new(crate::localization::catalog().chat_inference.wrong_harness));
+    }
+    Ok(())
 }
 
 /// `chat new ...` (the words after `new`).
@@ -182,6 +207,11 @@ pub(in crate::cli) fn parse_new(words: &[&str]) -> Result<NewChat, UsageError> {
             index += 1;
             continue;
         }
+        if flag == "--inference-mode" {
+            set_inference_mode(&mut chat.inference_mode, value)?;
+            index += 1;
+            continue;
+        }
         let slot = match flag {
             "--workspace" => &mut chat.workspace,
             "--pane" => &mut chat.pane,
@@ -203,6 +233,7 @@ pub(in crate::cli) fn parse_new(words: &[&str]) -> Result<NewChat, UsageError> {
         *slot = Some(value.to_owned());
         index += 1;
     }
+    check_inference_mode(chat.inference_mode, chat.harness.as_deref())?;
     if chat.workspace.is_some() && chat.pane.is_some() {
         return Err(UsageError::new("agents chat new: name --workspace or --pane, not both"));
     }
@@ -670,6 +701,9 @@ fn session_meta(chat: &NewChat, workspace_key: &str) -> Map<String, Value> {
         if let Some(value) = value {
             meta.insert(name.into(), json!(value));
         }
+    }
+    if let Some(mode) = chat.inference_mode {
+        meta.insert("inferenceMode".into(), json!(mode.as_str()));
     }
     if !chat.roles.is_empty() {
         meta.insert("roles".into(), json!(chat.roles));
