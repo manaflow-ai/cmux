@@ -26,6 +26,8 @@ extension TabDragContext {
         case .workspaces: []
         }
         let workspace = pane.workspace?.workspace
+        // A Dock's last tab leaves the Dock on its empty page (Cmd-W's rule), never closing or moving the Dock.
+        if !dragged.isEmpty, let id = workspace?.id { sourceKeepsEmpty = pane.services.windows.controllers.contains { $0.holdsDock(id) } }
         sourceStaysPut = dragged.isEmpty ? TabPromotion.staysPut(kind: workspace?.kind)
             : dragged.contains { TabPromotion.staysPut(tab: $0, in: workspace) }
     }

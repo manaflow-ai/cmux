@@ -81,7 +81,6 @@ public final class DockEmptyView: NSView {
     private let subtitleLabel = NSTextField(wrappingLabelWithString: LayoutStrings.dockEmptyExplainer)
     private let hintLabel = NSTextField(labelWithString: "")
     private lazy var chiefButton = Self.button("", icon: .home, action: #selector(openChief), target: self)
-    private lazy var actionWidth = starts.widthAnchor.constraint(equalToConstant: 220)
     private lazy var starts = NSStackView(views: [chatButton, terminalButton])
     private lazy var chatButton = Self.button(LayoutStrings.dockEmptyNewChat, icon: .agentChat, action: #selector(newChat), target: self)
     private lazy var terminalButton = Self.button(LayoutStrings.dockEmptyNewTerminal, icon: .tabTerminal, action: #selector(newTerminal), target: self)
@@ -116,7 +115,7 @@ public final class DockEmptyView: NSView {
         starts.alignment = .centerY
         starts.distribution = .fillEqually
         let stack = NSStackView(views: [iconView, titleLabel, subtitleLabel, starts, chiefButton, hintLabel])
-        // Keep the width constraint attached on edges without a Chief button.
+        // Keep the equal-width constraints attached on edges without a Chief button.
         stack.detachesHiddenViews = false
         chiefButton.isHidden = true
         stack.orientation = .vertical
@@ -132,9 +131,11 @@ public final class DockEmptyView: NSView {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Metrics.space6),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Metrics.space6),
-            chiefButton.widthAnchor.constraint(equalTo: starts.widthAnchor),
+            // Every choice is one width (Austin 2026-12-16: "make sure that the button widths are the same"): New Chat
+            // and New Terminal side by side, Chief centered under them.
             chatButton.widthAnchor.constraint(equalTo: terminalButton.widthAnchor),
-            chatButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 128),
+            chiefButton.widthAnchor.constraint(equalTo: chatButton.widthAnchor),
+            chatButton.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumButtonWidth),
         ])
         applyColors()
     }
@@ -150,19 +151,20 @@ public final class DockEmptyView: NSView {
         return button
     }
 
-    /// The subtitle wraps to the dock's width (at most 280 pt), so a narrow dock keeps it whole.
+    private static let minimumButtonWidth: CGFloat = 128
+
+    /// The subtitle wraps to the dock's width (at most 280 pt), so a narrow dock keeps it whole. New Chat and New
+    /// Terminal share a row while two buttons fit, else they stack; either way every choice is centered.
     override public func layout() {
         let width = min(280, max(0, bounds.width - 2 * Metrics.space6))
         if subtitleLabel.preferredMaxLayoutWidth != width { subtitleLabel.preferredMaxLayoutWidth = width }
-        let stacked = chiefTitle != nil || width < 2 * 128 + Metrics.space5
+        let stacked = width < 2 * Self.minimumButtonWidth + Metrics.space5
         let side: NSUserInterfaceLayoutOrientation = stacked ? .vertical : .horizontal
         if starts.orientation != side {
             starts.orientation = side
-            starts.alignment = stacked ? .width : .centerY
+            starts.alignment = stacked ? .centerX : .centerY
             starts.spacing = stacked ? Metrics.space4 : Metrics.space5
         }
-        actionWidth.constant = max(128, min(220, width))
-        actionWidth.isActive = stacked
         if dropHighlight != nil { showDropTarget(true) }
         super.layout()
     }

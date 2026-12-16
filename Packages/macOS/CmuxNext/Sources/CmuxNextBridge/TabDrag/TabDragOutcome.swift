@@ -65,6 +65,10 @@ public nonisolated struct TabDragContext: Hashable, Sendable {
     /// 2026-10-09): they never become a new workspace or a new window. The
     /// other tabs of Home drag out like any (`TabPromotion`).
     public var sourceStaysPut = false
+    /// The source workspace is a window's Dock: it never closes or moves when its last tab leaves, it stays on the
+    /// empty Dock page, as Cmd-W on that tab leaves it (cmux#83826; a drag out of the Dock closed it, or left it blank
+    /// with ⌥⌘B dead, 2026-12-16).
+    public var sourceKeepsEmpty = false
 
     public init(sourcePaneID: String, sourcePaneTabCount: Int, sourceWorkspaceID: String,
                 sourceWorkspaceTabCount: Int, draggedTabCount: Int, sourceWindowWorkspaceCount: Int = 1,
@@ -100,7 +104,8 @@ public nonisolated struct TabDragContext: Hashable, Sendable {
     /// The drag carries every tab of its workspace (the last tab of the last
     /// pane): the workspace moves with it, or closes once they land in
     /// another workspace (coordinator decision 2026-09-30).
-    public var emptiesSourceWorkspace: Bool { draggedTabCount >= sourceWorkspaceTabCount }
+    /// A Dock (`sourceKeepsEmpty`) never does: only its tabs move.
+    public var emptiesSourceWorkspace: Bool { !sourceKeepsEmpty && draggedTabCount >= sourceWorkspaceTabCount }
 }
 
 /// Pure outcome resolution from drop-target proposals. The session asks

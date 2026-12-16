@@ -92,7 +92,9 @@ enum WorkspaceMerge {
     static func finishClosing(_ workspace: WorkspaceModel, moved: Bool, services: AppServices) {
         guard let key = workspace.key else { return }
         let repair = repair(for: workspace, services: services)
-        guard moved, let current = services.workspace(id: workspace.id), current.screens.allSatisfy({ $0.panes.allSatisfy(\.tabs.isEmpty) }),
+        // A Dock emptied by a move stays on its empty Dock page, as Cmd-W leaves it (any mover: a merge, Move Pane to Workspace).
+        let docked = services.windows.controllers.contains { $0.holdsDock(workspace.id) }
+        guard moved, !docked, let current = services.workspace(id: workspace.id), current.screens.allSatisfy({ $0.panes.allSatisfy(\.tabs.isEmpty) }),
               let daemon = services.machines.daemon(forWorkspace: workspace.id) else {
             repair.endClosing(key)
             return
