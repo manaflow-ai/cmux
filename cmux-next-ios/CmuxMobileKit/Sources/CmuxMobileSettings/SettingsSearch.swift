@@ -27,6 +27,8 @@ struct SettingsSearchAvailability: Equatable, Sendable {
     var team: String?
     var screenSharing = false
     var chiefCalls = false
+    /// Settings → Chief (Phone Number).
+    var chief = false
     var longPressMenus = false
     var matchMacTheme = false
     var cloud = false
@@ -46,6 +48,7 @@ enum SettingsSearchIndex {
     static let browser = (symbol: "globe", tint: SettingsTint.sky)
     static let composer = (symbol: "keyboard.fill", tint: SettingsTint.orange)
     static let chiefCalls = (symbol: "phone.fill", tint: SettingsTint.green)
+    static let chief = (symbol: "person.wave.2.fill", tint: SettingsTint.purple)
     static let devices = (symbol: "laptopcomputer.and.iphone", tint: SettingsTint.blue)
     static let connection = (symbol: "antenna.radiowaves.left.and.right", tint: SettingsTint.green)
     static let screenSharing = (symbol: "rectangle.on.rectangle", tint: SettingsTint.indigo)
@@ -136,6 +139,12 @@ enum SettingsSearchIndex {
         add("composer.dismissKeyboard", String(localized: "Dismiss keyboard after sending"), in: composer, [.composer], Self.composer, ["keyboard"])
         add("composer.followUp", String(localized: "Follow-up while running"), in: composer, [.composer], Self.composer, ["queue", "steer"])
 
+        if available.chief {
+            let chiefTitle = ChiefPhoneCopy.chiefTitle
+            add("chief", chiefTitle, [.chief], Self.chief, ["assistant", "phone", "call"])
+            add("chief.phone", ChiefPhoneCopy.title, in: chiefTitle, [.chief, .chiefPhone], Self.chief,
+                ["phone", "call", "number", "voicemail", "telephone"])
+        }
         if available.chiefCalls {
             add("chiefCalls", String(localized: "Chief Calls"), [.chiefCalls], chiefCalls, ["voice", "openai", "api key", "call"])
         }

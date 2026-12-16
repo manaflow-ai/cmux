@@ -42,6 +42,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     let screenSharing: ScreenSharingService?
     /// The account's Cloud pages (Cloud Machines, Automations) and Connect GitHub (nil: no Cloud rows).
     let cloudPages: SettingsCloudPages?
+    /// Settings → Chief → Phone Number (nil: no Chief row).
+    let chiefPhone: ChiefPhoneModel?
     private let callKeys = OpenAIKeyModel.shared
     private let callPreferences = VoiceCallPreferences.shared
     private let accentTheme = CmuxMobileAccentTheme.shared
@@ -59,11 +61,12 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @AppStorage(UnfinishedFeature.matchMacTheme.switchKey) private var matchMacThemeSwitch = ""
     @AppStorage(UnfinishedFeature.longPressMenus.switchKey) private var longPressMenusSwitch = ""
 
-    public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
+    public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, chiefPhone: ChiefPhoneModel? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
         self.scrollRequest = scrollRequest
         self.callChief = callChief
         self.screenSharing = screenSharing
         self.cloudPages = cloudPages
+        self.chiefPhone = chiefPhone
         self.directory = directory
         self.sizing = sizing
         self.auth = auth
@@ -161,6 +164,12 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         tileLabel("Composer", SettingsSearchIndex.composer, value: settings.followUp.title)
                     }
                     .accessibilityIdentifier("settings.composer")
+                    if showsChief {
+                        NavigationLink(value: SettingsRoute.chief) {
+                            tileLabel("Chief", SettingsSearchIndex.chief, value: chiefPhone.flatMap { ChiefPhoneCopy.rowValue($0.screen) })
+                        }
+                        .accessibilityIdentifier("settings.chief.row")
+                    }
                     if showsChiefCalls {
                         NavigationLink(value: SettingsRoute.chiefCalls) {
                             tileLabel("Chief Calls", SettingsSearchIndex.chiefCalls,
@@ -252,6 +261,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             }
             // The count follows the account's Macs as discovery finds them.
             .task(id: store.accountMacCount) { await deviceList.load(directory) }
+            // Whether the Chief row shows (outside developer builds, once the service has a carrier).
+            .task(id: chiefPhone.map(ObjectIdentifier.init)) { await chiefPhone?.load() }
             // Screen Sharing hidden while its page shows (its DEV switch, UnfinishedFeature): the
             // page goes rather than stand empty.
             .onChange(of: screenSharing == nil) { _, gone in
@@ -277,6 +288,16 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     /// Settings > Chief Calls, the OpenAI key page of calls and voice mode: while either shows
     /// (UnfinishedFeature.chiefCalls and .voice, both hidden for v1).
     private var showsChiefCalls: Bool { showsCalls || UnfinishedFeature.voice.isEnabled(stored: voiceSwitch) }
+    /// Settings → Chief (its Phone Number page): with a phone service, in developer builds always, else
+    /// once the service offers numbers or the account has one.
+    private var showsChief: Bool {
+        guard let chiefPhone else { return false }
+        #if DEBUG
+        return chiefPhone.isOffered(developerBuild: true)
+        #else
+        return chiefPhone.isOffered(developerBuild: false)
+        #endif
+    }
     /// Its Call Chief button only while calls show.
     private var showsCalls: Bool { UnfinishedFeature.chiefCalls.isEnabled(stored: chiefCallsSwitch) }
     /// Appearance > Match Mac theme (UnfinishedFeature.matchMacTheme, hidden for v1).
@@ -290,7 +311,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     /// The rows this launch shows, so search never leads to a hidden page.
     private var searchAvailability: SettingsSearchAvailability {
         SettingsSearchAvailability(
-            team: store.activeTeam?.name, screenSharing: screenSharing != nil, chiefCalls: showsChiefCalls,
+            team: store.activeTeam?.name, screenSharing: screenSharing != nil, chiefCalls: showsChiefCalls, chief: showsChief,
             longPressMenus: showsLongPressMenus, matchMacTheme: showsMatchMacTheme, cloud: cloudPages != nil && CloudGate.enabled,
             internalSettings: InternalSettings.isAvailable, developer: showsDeveloper,
             diagnosticsChoice: HelpPage.currentSharing == .choice)
@@ -376,6 +397,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                                                        permission: notificationPermission)
         case .acknowledgements: AcknowledgementsPage()
         case .help: HelpPage()
+        case .chief: ChiefSettingsPage(phone: chiefPhone)
+        case .chiefPhone:
+            if let chiefPhone { ChiefPhonePage(model: chiefPhone) }
         case .chiefCalls: ChiefCallsPage(keys: callKeys, preferences: callPreferences, callChief: showsCalls ? callChief : nil)
         case .screenSharing:
             if let screenSharing { ScreenSharingPage(service: screenSharing) }
@@ -426,6 +450,8 @@ public enum SettingsRoute: Hashable, Sendable {
     case folderAccessMac(String)
     /// Chief Calls: the OpenAI API key, model and voice for live calls with Chief.
     case chiefCalls
+    /// Chief: the account's Chief settings; Chief → Phone Number, its phone number and calls.
+    case chief, chiefPhone
     /// Terminal → Terminal Size When Shared, and one Mac's page under it.
     case terminalSizing
     case terminalSizingMac(String)
@@ -462,7 +488,7 @@ public enum SettingsRoute: Hashable, Sendable {
             return
         }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
-                                    .folderAccess, .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
+                                    .folderAccess, .acknowledgements, .chiefCalls, .chief, .chiefPhone, .screenSharing, .accentColor, .cloudMachines, .automations,
                                     .longPressMenus, .devSwitches, .help, .internalSettings,
                                     .general, .appearance, .privacy, .developer, .about]
         guard let route = all.first(where: { "\($0)" == name }) else {
@@ -481,6 +507,15 @@ public enum SettingsRoute: Hashable, Sendable {
         // No Cloud on the iPhone for now (CloudGate).
         if route == .cloudMachines || route == .automations, !CloudGate.enabled { return nil }
         self = route
+    }
+
+    /// The pages a launch that names this one pushes, so Back walks to its parent: Phone Number sits
+    /// under Chief.
+    public var launchPath: [SettingsRoute] {
+        switch self {
+        case .chiefPhone: [.chief, .chiefPhone]
+        default: [self]
+        }
     }
 }
 

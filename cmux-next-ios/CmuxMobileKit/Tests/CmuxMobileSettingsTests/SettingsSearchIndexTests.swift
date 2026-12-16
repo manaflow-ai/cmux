@@ -8,13 +8,13 @@ import Testing
 /// settings push their parent page first, and the ranking puts the title the person typed first.
 @MainActor @Suite struct SettingsSearchIndexTests {
     private let everything = SettingsSearchAvailability(
-        team: "Manaflow", screenSharing: true, chiefCalls: true, longPressMenus: true, matchMacTheme: true,
+        team: "Manaflow", screenSharing: true, chiefCalls: true, chief: true, longPressMenus: true, matchMacTheme: true,
         cloud: true, internalSettings: true, developer: true, diagnosticsChoice: true)
 
     @Test func everyRootPageHasAnEntry() {
         let roots = Set(SettingsSearchIndex.entries(everything).filter { $0.trail == nil }.compactMap(\.path.first))
         let expected: Set<SettingsRoute> = [.account, .team, .devices, .transport, .screenSharing, .cloudMachines, .automations,
-                                            .general, .appearance, .terminal, .browser, .composer, .chiefCalls, .notifications,
+                                            .general, .appearance, .terminal, .browser, .composer, .chiefCalls, .chief, .notifications,
                                             .privacy, .developer, .internalSettings, .help, .about]
         #expect(roots == expected)
     }
@@ -27,7 +27,7 @@ import Testing
     @Test func hiddenFeaturesAreNeverResults() {
         let entries = SettingsSearchIndex.entries(SettingsSearchAvailability())
         let routes = Set(entries.flatMap(\.path))
-        for hidden: SettingsRoute in [.team, .screenSharing, .chiefCalls, .longPressMenus, .cloudMachines, .automations,
+        for hidden: SettingsRoute in [.team, .screenSharing, .chiefCalls, .chief, .chiefPhone, .longPressMenus, .cloudMachines, .automations,
                                       .developer, .internalSettings] {
             #expect(!routes.contains(hidden), "\(hidden) shows without its gate")
         }
@@ -81,6 +81,18 @@ import Testing
         #expect(ids.first == "privacy")
         #expect(ids.contains("privacy.faceID") && ids.contains("privacy.folders"))
         #expect(ids.contains("about.privacyPolicy"))
+    }
+
+    /// Settings → Chief → Phone Number answers "phone", "call" and "number", and opens under Chief.
+    @Test func chiefPhoneNumberIsFoundByItsWords() {
+        let entries = SettingsSearchIndex.entries(everything)
+        for word in ["phone", "call", "number", "Phone Number", "voicemail"] {
+            #expect(SettingsSearchIndex.results(word, in: entries).contains { $0.id == "chief.phone" }, "\(word)")
+        }
+        #expect(SettingsSearchIndex.results("number", in: entries).first?.id == "chief.phone")
+        #expect(entries.first { $0.id == "chief.phone" }?.path == [.chief, .chiefPhone])
+        #expect(SettingsRoute(name: "chiefPhone")?.launchPath == [.chief, .chiefPhone])
+        #expect(SettingsRoute(name: "chief")?.launchPath == [.chief])
     }
 
     @Test func routeNamesOpenTheNewPages() {
