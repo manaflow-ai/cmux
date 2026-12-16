@@ -57,6 +57,7 @@ ZERO_REST_PREPARE_PRODUCERS = (
     "a78ff4699b0b8cdf2191866290e785563f90b4a2",  # + #85287 (0-REST ls-remote + release App token)
     "8f2d3e1b37d8f68507a9c2755fff860254f43115",  # + #85230/#85287/#85294/#85314/#85303 (d8c8d3de1c6a)
     "7b791678e6c1f2b6b826aa3081252931d9077f23",  # + #85331 (prepare public app permissions before signing, 64c06ac766cf)
+    "d59b80b5d5146328fe7b7f45681529e39c156206",  # + #85328 (restore pinned Go before setup-go, d9bd4e27b6de)
 )
 PREPARE_ONLY_TAG_SELECTOR = "b46ef6dfb19b8a02e7b416dbdacfa903e1483036"  # + #85342 (Prepare ONLY run-name)
 PREPARE_ONLY_PRODUCERS = (
