@@ -820,6 +820,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // A tab whose card was never built has no host yet: its card asks
         // when the grid builds it.
         for tab in tabs { if let model = hosts[tab.id]?.model { refreshScreenText(for: tab, model: model, gridOpening: true) } }
+        // Their pages' docks go too: a card opened from the grid lands on a page whose dock
+        // fades in, not one that has it whole in the landing's frame (`TerminalZoomDock`).
+        for tab in tabs { hosts[tab.id]?.zoomDock(.gridOpens) }
     }
 
     // MARK: Cards while the grid shows (full verify D6, T-TABS-01)
@@ -838,6 +841,14 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         liveRefreshTask = nil
         gridTabs = visible ? tabs : nil
         wakeLiveRefresh()
+        // A page covers the grid: every page has its dock (`TerminalZoomDock`).
+        if !visible { for host in hosts.values { host.zoomDock(.gridCovered) } }
+    }
+
+    func overviewLeavingChanged(_ leaving: Bool) {
+        // Whichever page the zoom shows grows with its dock coming in; turned back, every page
+        // is its card's still again.
+        for host in hosts.values { host.zoomDock(leaving ? .headsToPage : .turnedBackToGrid) }
     }
 
     func overviewScrollingChanged(_ scrolling: Bool) {

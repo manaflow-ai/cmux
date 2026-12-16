@@ -1627,6 +1627,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Safari's is. Turned back to the grid, it holds a new picture. The streamed pages keep
     /// theirs until a page has settled (`freezeStreams`).
     public func overviewLeavingChanged(_ leaving: Bool) {
+        terminal.overviewLeavingChanged(leaving)
         guard freezesStreams else { return }
         if leaving {
             heldNativePage?.holdFrame(false)

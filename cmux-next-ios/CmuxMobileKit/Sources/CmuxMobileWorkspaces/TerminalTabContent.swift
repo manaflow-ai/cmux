@@ -83,6 +83,9 @@ public protocol TerminalTabContent: AnyObject {
     /// While visible, cards follow their terminals (full verify D6,
     /// T-TABS-01); `tabs` reads the workspace's terminal tabs as they are now.
     func overviewVisibilityChanged(_ visible: Bool, tabs: @escaping @MainActor () -> [WorkspaceTab])
+    /// A zoom from the grid heads to a page (true), or was turned back to the grid before it
+    /// landed (false): the terminal pages' docks follow.
+    func overviewLeavingChanged(_ leaving: Bool)
     /// The grid started or stopped scrolling: no card changes in a scroll frame.
     func overviewScrollingChanged(_ scrolling: Bool)
     /// A new terminal tab or workspace: put the keyboard up on its composer.
@@ -143,6 +146,7 @@ extension TerminalTabContent {
     public func cardContentOffset(for tab: WorkspaceTab, pageWidth: CGFloat, visibleHeight: CGFloat, insets: EdgeInsets) -> CGFloat { 0 }
     public func refreshCardStill(for tab: WorkspaceTab) {}
     public func overviewVisibilityChanged(_ visible: Bool, tabs: @escaping @MainActor () -> [WorkspaceTab]) {}
+    public func overviewLeavingChanged(_ leaving: Bool) {}
     public func overviewScrollingChanged(_ scrolling: Bool) {}
     public func focusInput(for tab: WorkspaceTab, in workspace: Workspace) {}
     public func draft(_ text: String, for tab: WorkspaceTab, in workspace: Workspace) {}

@@ -12,6 +12,9 @@ public final class TerminalTabHost {
     private(set) lazy var controller: TerminalViewController = {
         let controller = TerminalViewController(model: self.model, chrome: .embedded)
         self.controllerMade = true
+        // Made while the tab grid has the screen: its dock comes in as a fade once the page is
+        // shown, as a page made before does (`TerminalZoomDock`).
+        if self.madeForGrid { controller.zoomDock(.gridOpens) }
         if let place = self.handedPlace {
             self.handedPlace = nil
             controller.restoreScrollPlace(place)
@@ -22,6 +25,8 @@ public final class TerminalTabHost {
     private var controllerMade = false
     /// A place handed over before the controller was made.
     private var handedPlace: TerminalScrollPlace?
+    /// The tab grid has the screen and no page of this tab was made yet.
+    private var madeForGrid = false
     /// The pages that show the controller (`SharedContentHomes`).
     private var pageHomes = SharedContentHomes<TerminalPageHome>()
 
@@ -79,6 +84,23 @@ public final class TerminalTabHost {
         // taken out of accessibility and hit-testing here; the page's next
         // interactive update puts it back (V3-4, T-TABS-14).
         controller.viewIfLoaded.map { Self.expose($0, false) }
+        // And its dock goes: the card's still has none (`TerminalZoomDock`).
+        controller.zoomDock(.gridOpens)
+    }
+
+    /// The tab zoom took the page or gave it back: its dock follows (`TerminalZoomDock`). A host
+    /// only ever shown as a grid card has no page, and makes none here: it remembers that the
+    /// grid has the screen for the page it may make as its card is opened.
+    public func zoomDock(_ event: TerminalZoomDock.Event) {
+        guard controllerMade else {
+            var dock = TerminalZoomDock()
+            if madeForGrid { _ = dock.take(.gridOpens) }
+            // A zoom that heads to a page leaves it: the page is made as that zoom lands.
+            if event != .headsToPage { _ = dock.take(event) }
+            madeForGrid = dock.away
+            return
+        }
+        controller.zoomDock(event)
     }
 }
 
@@ -353,6 +375,8 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         // so its composer, Return and Scroll to bottom stayed exposed and took
         // taps and VoiceOver focus inside the card (V3-4, T-TABS-14).
         TerminalTabHost.expose(controller.view, isInteractive)
+        // A settled page has its dock, whatever the zoom left (`TerminalZoomDock`).
+        if isInteractive { controller.zoomDock(.takesInput) }
         // A zoom to the grid, a swipe or the page menu takes the page: its
         // keyboard goes, as in Safari. Only on the update the page stops taking
         // input, and only a keyboard its own composer or terminal holds: every
