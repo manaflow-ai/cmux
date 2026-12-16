@@ -418,7 +418,10 @@ The SDK does the protocol work: it sends `ready` and `context`, acks every input
 handled, and sends `textState`, `cursor` and `axTree` (at most once per run-loop turn, and during a live resize once
 it stops) when they change. It resizes in step with cmux (see [Resizing in step](#resizing-in-step)): a new size is
 laid out and drawn in the commit that carries cmux's fence, and a burst of sizes is drawn once, at the newest, releasing
-the burst's fences after that commit. It sends `frame` after the main run loop's passes that may have committed, at
+the burst's fences after that commit. The newest size read is drawn in the main-thread turn that delivers it, not a turn
+later behind other work, and what its layout changed (text state, accessibility tree) is sent after its commit. While
+cmux is connected the SDK holds a user-initiated activity: the helper's window is never on screen, so macOS would
+otherwise take the app for a hidden one and nap it (background priority, delayed timers). It sends `frame` after the main run loop's passes that may have committed, at
 most once a refresh (see [Showing each frame](#showing-each-frame)). It replays
 input as AppKit would deliver it: clicks and drags are posted to the app's event queue so control tracking loops
 work, keys go to the window, text goes to the first responder's `NSTextInputClient`, scrolls and gestures go to the
