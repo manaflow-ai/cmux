@@ -1523,3 +1523,40 @@ fn a_chats_server_never_inherits_the_daemons_tool_list() {
     let env = server_env(daemon, &own);
     assert_eq!(get(&env, "CMUX_MCP_TOOLS").as_deref(), Some("workspace_list"));
 }
+
+/// The handover case: the daemon this one replaces still holds the ports it recovered for earlier
+/// chats (only the main listener is handed over) and lets them go a moment after the successor
+/// starts. A chat configured at one of them must be answered once the predecessor is gone, not
+/// get `ECONNREFUSED` for the rest of its life (06:01Z 2026-12-16: every second
+/// handover left the earlier ports unbound).
+#[tokio::test]
+async fn an_earlier_port_the_predecessor_still_holds_is_served_once_it_lets_go() {
+    let home = tempfile::tempdir().unwrap();
+    let stranded = free_port().await;
+    let now = free_port().await;
+    keep_record(home.path(), now, &[stranded]);
+    let predecessor = TcpListener::bind(("127.0.0.1", stranded)).await.expect("holds the port");
+    let g = gateway_waiting(home.path(), Duration::ZERO).await;
+    assert_eq!(g.recovered_ports(), Vec::<u16>::new(), "held at start, so not bound yet");
+    drop(predecessor);
+    g.keep("chat-h", launch(home.path())).unwrap();
+    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "harness"}}});
+    let auth = g.endpoint("chat-h").authorization;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(mut s) = tokio::net::TcpStream::connect(("127.0.0.1", stranded)).await {
+            let body = init.to_string();
+            let req = format!(
+                "POST /mcp/chat-h HTTP/1.1\r\nhost: x\r\nauthorization: {auth}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(req.as_bytes()).await.unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).await.unwrap();
+            assert!(out.contains("200") && out.contains("fake"), "{out}");
+            return;
+        }
+        assert!(Instant::now() < deadline, "the old port never answered: ECONNREFUSED");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}

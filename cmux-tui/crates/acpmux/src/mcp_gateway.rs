@@ -71,6 +71,10 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 pub const HANDOVER_WAIT: Duration = Duration::from_secs(10);
 /// How often [`bind_kept`] tries the kept port again.
 const BIND_RETRY_EVERY: Duration = Duration::from_millis(100);
+/// How long [`rebind_later`] looks every [`BIND_RETRY_EVERY`].
+const REBIND_FAST: Duration = Duration::from_secs(60);
+/// How often [`rebind_later`] looks after [`REBIND_FAST`].
+const REBIND_SLOW_EVERY: Duration = Duration::from_secs(5);
 /// How many earlier ports `run/mcp-gateway.json` remembers, for the harnesses configured at them.
 /// A chat keeps dialing the port it was configured at for as long as it lives, and a busy home
 /// holds chats from many daemon runs: on 2026-11-22 one home's live configs named 20 ports, so a
@@ -617,6 +621,7 @@ pub async fn bind_at(
     earlier.truncate(PORTS_REMEMBERED);
     // Every earlier port that is free now, served with this gateway's routes and tokens.
     let mut recovered = Vec::new();
+    let mut pending = Vec::new();
     let mut listeners = vec![listener];
     for earlier in &earlier {
         match TcpListener::bind(("127.0.0.1", *earlier)).await {
@@ -624,7 +629,14 @@ pub async fn bind_at(
                 recovered.push(*earlier);
                 listeners.push(l);
             }
-            Err(e) => tracing::debug!("mcp gateway: earlier port {earlier} is not free ({e})"),
+            Err(e) => {
+                // The daemon this one replaces hands over only the main listener and still holds
+                // the extra ones it recovered, until it exits a moment later. Giving up here
+                // stranded every chat configured at them for the rest of its life (
+                // 2026-12-16 06:01Z): `rebind_later` keeps trying.
+                tracing::debug!("mcp gateway: earlier port {earlier} is not free yet ({e})");
+                pending.push(*earlier);
+            }
         }
     }
     let record = Listener { port, key: encode_hex(&key), earlier, holder: Holder::of_self(home) };
@@ -651,7 +663,31 @@ pub async fn bind_at(
         }
     }
     gateway.scope.spawn_named("mcp gateway idle stop", reap(gateway.clone(), reap_every));
+    for port in pending {
+        gateway.scope.spawn_named("mcp gateway rebind", rebind_later(gateway.clone(), port));
+    }
     Ok(gateway)
+}
+
+/// Serves an earlier port that was taken when the gateway started, as soon as it is free: every
+/// [`BIND_RETRY_EVERY`] for the first [`REBIND_FAST`], then every [`REBIND_SLOW_EVERY`], for as
+/// long as the gateway lives (a chat configured at it may be alive for days).
+async fn rebind_later(gateway: Arc<Gateway>, port: u16) {
+    let fast_until = Instant::now() + REBIND_FAST;
+    loop {
+        match TcpListener::bind(("127.0.0.1", port)).await {
+            Ok(listener) => {
+                tracing::info!("mcp gateway: now also on 127.0.0.1:{port}, let go by its holder");
+                serve(gateway, listener).await;
+                return;
+            }
+            Err(_) => {
+                let wait =
+                    if Instant::now() < fast_until { BIND_RETRY_EVERY } else { REBIND_SLOW_EVERY };
+                tokio::time::sleep(wait).await;
+            }
+        }
+    }
 }
 
 /// The ports this home's chats are configured at: every `http://127.0.0.1:PORT/mcp/` in the
