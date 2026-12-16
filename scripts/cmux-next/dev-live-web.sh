@@ -107,9 +107,9 @@ case "$cmd" in
     else
       if ours "$port" && answers "$port"; then
         echo "dev-live-web: web sources changed; restarting the dev server"
-        "$tree/scripts/cmux-next/web-overlay.sh" server off >/dev/null 2>&1 || true
+        bash "$tree/scripts/cmux-next/web-overlay.sh" server off >/dev/null 2>&1 || true
       fi
-      if ! "$tree/scripts/cmux-next/web-overlay.sh" server --local --worktree "$tree" --port "$port" >"$state/start.log" 2>&1; then
+      if ! bash "$tree/scripts/cmux-next/web-overlay.sh" server --local --worktree "$tree" --port "$port" >"$state/start.log" 2>&1; then
         echo "dev-live-web: the dev server did not start (log: $state/start.log)" >&2
         tail -n 5 "$state/start.log" >&2 || true
         exit 1
@@ -125,7 +125,7 @@ case "$cmd" in
     echo "http://127.0.0.1:$port/"
     ;;
   stop)
-    "$tree/scripts/cmux-next/web-overlay.sh" server off >/dev/null 2>&1 || true
+    bash "$tree/scripts/cmux-next/web-overlay.sh" server off >/dev/null 2>&1 || true
     rm -f "$source_key_file"
     echo "dev-live-web: stopped the dev server of $tree"
     ;;

@@ -94,6 +94,8 @@ def extract_runs(scenario: str, report: dict[str, Any]) -> list[dict[str, Any]]:
                      "app_cpu_percent": cpu.get("app"), "gpu": run.get("gpu")})
         if run.get("probe_csv"):
             rows[-1]["probe_csv"] = run["probe_csv"]
+        if "stream_successes" in run:
+            rows[-1]["stream_successes"] = run["stream_successes"]
     return rows
 
 
@@ -128,9 +130,15 @@ def validate_report(scenario: str, report: dict[str, Any], samples: int) -> list
             if scenario == "typing":
                 if row.get("complete") is not True or (row.get("clear") or {}).get("verified") is not True:
                     raise RuntimeError("typing: key integrity or composer reset was not verified")
-                if row["phase"] == "load" and not any(
-                        isinstance(count, (int, float)) and count > 0 for count in row.get("streams") or []):
-                    raise RuntimeError("typing: requested background stream never ran")
+                if row["phase"] == "load":
+                    proof = row.get("stream_successes")
+                    calls = row.get("streams")
+                    if (not row.get("pane") or not isinstance(proof, dict) or len(proof) != 2
+                            or any(not pane or pane == row["pane"] or type(n) is not int or n <= 0
+                                   for pane, n in proof.items())
+                            or not isinstance(calls, list) or len(calls) != 2
+                            or any(type(n) is not int or n <= 0 for n in calls)):
+                        raise RuntimeError("typing: expected successful streams in two distinct background panes")
                 # frame_timing.valid concerns listener->frame comparisons only. Mock load is
                 # intentional here; retain that caveat but do not treat it as missing CPU/GPU.
     rows = extract_runs(scenario, report)

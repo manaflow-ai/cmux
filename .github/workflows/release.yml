@@ -1199,7 +1199,7 @@ jobs:
               "$@" build
           }
 
-          if ! run_build YES "${cache_settings[@]}"; then
+          if ! run_build YES ${cache_settings[@]+"${cache_settings[@]}"}; then
             echo "::warning title=Release build cache retry::cached Release build failed; retrying once with compilation caching disabled"
             run_build NO
           fi

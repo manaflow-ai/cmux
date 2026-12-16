@@ -926,3 +926,47 @@ fn a_started_parked_shell_that_reports_no_directory_keeps_its_listed_one() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// A parked shell whose start fails for want of a PTY stays parked, and its row lost its title
+/// and directory: 3 and 4 of 256 parked rows went from "~" to a blank folder line when the host
+/// had 511 of 511 PTYs open, 2 per run until the next daemon start (pair, 2026-12-16). The row
+/// of a tab that stays parked lists what it listed before the failed start.
+#[test]
+fn a_parked_tab_whose_start_finds_no_pty_lists_its_title_and_directory_still() {
+    let _exclusive = exclusive_process_test();
+    let (mut harness, terminal_id, _, listed) = kept_shell_with("parked-row-no-pty", true);
+    new_shell(&harness, "front");
+    select(&harness, "front");
+    checkpoint(&harness);
+    // Every start after the reboot finds no free PTY.
+    harness.extra_env.push(("CMUX_TUI_TEST_RESPAWN_LAUNCH_FAILURES".into(), "1000".into()));
+    reboot(&mut harness, 2);
+
+    let parked = wait_for_parked(&harness, "kept");
+    assert_eq!(title_and_directory(&harness, "kept"), listed, "parked: {parked}");
+
+    // Its first need tries to start it; the start fails and the request with it.
+    let surface = parked["surface"].as_u64().expect("the parked tab has a surface id");
+    let _ = request_response(
+        &harness.socket,
+        serde_json::json!({"cmd":"read-screen","surface":surface}),
+    );
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
+    loop {
+        let tab = tab_named(&harness, "kept");
+        if tab["end"]["launch_failure"] == "pty_capacity_exhausted" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the start did not fail for want of a PTY: {tab}");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        let tab = tab_named(&harness, "kept");
+        assert_eq!(tab["dead"], true, "{tab}");
+        assert_eq!(tab["relaunch"]["on_show"], true, "the tab is no longer parked: {tab}");
+        assert_eq!(title_and_directory(&harness, "kept"), listed, "after the failed start: {tab}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!host_of(&harness, &terminal_id), "the failed start left a host");
+}
