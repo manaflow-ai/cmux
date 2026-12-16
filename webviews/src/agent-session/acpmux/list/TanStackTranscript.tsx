@@ -1459,6 +1459,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const wheelGlideRef = useRef<ReturnType<typeof installWheelGlide> | undefined>(undefined);
   const scrollIntentDirRef = useRef<"up" | "down" | null>(null);
   const upwardWheelPxRef = useRef(0);
+  /// Net upward travel of the reader's own scroll events (not this list's writes, not a layout clamp) while
+  /// following. WebKit scrolls a passive-wheel scroller on its scrolling thread and can hand the page the
+  /// scroll before its wheel (later still while a streamed render holds the main thread): counting only
+  /// wheel travel left a gentle scroll up followed, and the next streamed commit pinned it back to the end
+  /// (#85425: "it doesnt let me go up unless i scroll very hard").
+  const upwardScrollPxRef = useRef(0);
   const activeGlideRef = useRef(false);
   const listGlideFrameRef = useRef(0);
   const pointerInScrollerRef = useRef(false);
@@ -1488,6 +1494,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   }, []);
 
   const stopFollowing = useCallback(() => {
+    upwardScrollPxRef.current = 0;
     readerActedRef.current = true;
     openAtSettleUntilRef.current = 0;
     recentWritesRef.current.length = 0;
@@ -1739,6 +1746,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
     scrollIntentDirRef.current = null;
     upwardWheelPxRef.current = 0;
+    upwardScrollPxRef.current = 0;
     activeGlideRef.current = false;
     positionedSessionRef.current = UNPOSITIONED;
     setPositionedSession(UNPOSITIONED);
@@ -2367,6 +2375,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       virtualApi.cancelScroll();
       scrollIntentDirRef.current = "down";
       upwardWheelPxRef.current = 0;
+      upwardScrollPxRef.current = 0;
       if (canLoadNewer && onReturnToLatest) {
         pendingLatestRef.current = { focused };
         void onReturnToLatest();
@@ -2662,8 +2671,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       // Re-engage live-edge following only when user actively scrolls DOWN back to the bottom
       // without an active text selection (never on an upward scroll step near the bottom).
       const resizing = boxResizedNow || performance.now() < resizingUntilRef.current;
+      if (readerMoved && followingRef.current && !resizing && !clampedOlder && !clampedNewer) {
+        if (delta < -0.5) upwardScrollPxRef.current += -delta;
+        else if (delta > 0.5) upwardScrollPxRef.current = Math.max(0, upwardScrollPxRef.current - delta);
+      }
       const pulledUpByReader =
         upwardWheelPxRef.current >= WHEEL_BREAK_PX ||
+        upwardScrollPxRef.current >= WHEEL_BREAK_PX ||
         draggingThumbRef.current ||
         (!resizing && (pointerInScrollerRef.current || domBelow > FOLLOW_END_THRESHOLD));
       if (
@@ -2676,9 +2690,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         !hasSelectionInside(el)
       ) {
         upwardWheelPxRef.current = 0;
+        upwardScrollPxRef.current = 0;
         updateFollowing(true, true);
       } else if (readerMoved && followingRef.current && delta < -0.5 && pulledUpByReader) {
+        upwardScrollPxRef.current = 0;
         setSendTopState((prev) => (prev.room === 0 || prev.released ? prev : { ...prev, released: true }));
+        // Off at once, as `stopFollowing` does: a row landing before the next render must not pin the
+        // reader back through TanStack's end anchor (`followOnAppend`, `scrollEndThreshold`).
+        virtualApi.disableEndAnchor();
         updateFollowing(false, true);
       }
       // Genuine non-clamp reader scroll cancels any pending resize anchor restore and captures the
@@ -2816,6 +2835,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const rawBelow = maxTop - (measured ? measured.top : el.scrollTop);
       if (rawBelow >= -1 && rawBelow <= REENGAGE_END_THRESHOLD) {
         upwardWheelPxRef.current = 0;
+        upwardScrollPxRef.current = 0;
         updateFollowing(true, true);
       }
     },
