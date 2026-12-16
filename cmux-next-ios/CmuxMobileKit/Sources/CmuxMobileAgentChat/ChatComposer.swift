@@ -82,6 +82,8 @@ struct ChatComposer: View {
     /// The controls' glyphs grow with the text, a little (``ComposerGlyphs``).
     @ScaledMetric(relativeTo: .body) private var glyphScale: CGFloat = 1
     private var glyph: ComposerGlyphs { ComposerGlyphs(scale: glyphScale) }
+    /// The capsule at rest: the controls' row (44 pt, more at large text sizes) plus its edges.
+    private var restHeight: CGFloat { glyph.target + 2 * ChatComposerMetrics.edge }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var hasContent: Bool { !trimmed.isEmpty || !attachments.isEmpty }
@@ -386,14 +388,17 @@ struct ChatComposer: View {
             .padding(.bottom, ChatComposerMetrics.edge)
             .padding(.top, collapsed ? ChatComposerMetrics.edge : 0)
         }
-        .frame(minHeight: collapsed ? ChatComposerMetrics.restHeight : ChatComposerMetrics.draftHeight, alignment: .bottom)
+        .frame(minHeight: collapsed ? restHeight : ChatComposerMetrics.draftHeight, alignment: .bottom)
         // Its own height whatever it is offered: a min-height frame offered
         // less takes the offer, and the grown draft ran outside the rounded
         // card (user report 2026-11-12, the same rule as the terminal composer).
         .fixedSize(horizontal: false, vertical: true)
         // The card as drawn, for the trace that judges a send's frames (DEBUG, under the trace only).
         .chatSendTransitionMark(ChatSendTransitionMark.card)
-        .glassEffect(.regular, in: .rect(cornerRadius: collapsed ? ChatComposerMetrics.restHeight / 2 : ChatComposerMetrics.cardRadius,
+        // At rest a true capsule at every text size: its row grows with Dynamic Type (`glyph`), so
+        // the radius is half the grown row, not of the default one (a rounded rectangle at AX sizes).
+        // One shape for both states, so the radius still eases between them.
+        .glassEffect(.regular, in: .rect(cornerRadius: collapsed ? restHeight / 2 : ChatComposerMetrics.cardRadius,
                                          style: .continuous))
         // ChatGPT's widths: 24 pt from the screen's sides with the keyboard down, 12 pt with it up.
         .padding(.horizontal, ChatComposerMetrics.sideMargin(keyboardUp: focus.wrappedValue))
@@ -517,7 +522,7 @@ struct ChatComposer: View {
         return HStack(spacing: 6) {
             if let family = AgentSenderIcon.family(store.newChatHarness ?? store.summary.harness),
                AgentBrandCatalog.spec(forAgent: family) != nil {
-                AgentBrandMark(agent: family, size: 15, style: .brand)
+                AgentBrandMark(agent: family, size: (15 * glyph.scale).rounded(), style: .brand)
                     .accessibilityHidden(true)
             }
             Text(store.currentModelName ?? store.currentModelID ?? currentModeName ?? "Model")
@@ -1095,9 +1100,12 @@ struct ComposerGlyphs {
     let arrow: CGFloat
     let stop: CGFloat
     let plus: CGFloat
+    /// The factor itself, for marks drawn beside text (the picker's brand mark).
+    let scale: CGFloat
 
     init(scale: CGFloat) {
         let factor = min(max(scale, 1), 1.4)
+        self.scale = factor
         circle = (ChatComposerMetrics.sendCircle * factor).rounded()
         target = max(ChatComposerMetrics.target, circle + 12)
         arrow = (ChatComposerMetrics.arrowSize * factor).rounded()

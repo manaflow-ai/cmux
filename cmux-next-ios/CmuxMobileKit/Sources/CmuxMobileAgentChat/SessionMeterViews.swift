@@ -10,6 +10,8 @@ import SwiftUI
 struct ContextUsageRing: View {
     let usage: ContextUsage
     @State private var showsDetails = false
+    /// The pie grows with the text, a little, as the composer's other controls do (``ComposerGlyphs``).
+    @ScaledMetric(relativeTo: .caption) private var pieSize: CGFloat = 16
 
     var body: some View {
         Button { showsDetails = true } label: {
@@ -18,7 +20,7 @@ struct ContextUsageRing: View {
             // matters, in the warning colour (the composer's calm row, 2026-12-16).
             HStack(spacing: 4) {
                 ContextUsagePie(fraction: usage.fraction, tint: tint)
-                    .frame(width: 16, height: 16)
+                    .frame(width: min(pieSize, 22), height: min(pieSize, 22))
                 if usage.isNearlyFull {
                     Text("\(usage.percent)%")
                         .font(.caption.monospacedDigit().weight(.medium))
