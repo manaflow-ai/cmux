@@ -223,6 +223,13 @@ class Handoff(unittest.TestCase):
         self.assertEqual(fields["mode"]["default"], "check")
         job = workflow["jobs"]["finalize"]
         self.assertEqual(job["environment"], "release")
+        # Only one release VM, on every attempt. Check the resolved matrix label
+        # directly as well as the repository's routing tests.
+        self.assertEqual(job["runs-on"], "${{ matrix.runner }}")
+        self.assertEqual(job["strategy"]["matrix"], {"runner": ["cmux-need-secret"]})
+        self.assertEqual(set(job["env"]), {"CI_READ_POOL_TOKENS"})
+        self.assertNotIn("CI_READ_POOL_TOKENS", workflow["env"])
+        self.assertEqual(job["steps"][-1]["env"]["GH_TOKEN"], "${{ github.token }}")
         self.assertEqual(job["permissions"], {"actions": "read", "contents": "write"})
         self.assertEqual(job["steps"][0]["with"]["ref"], "${{ github.workflow_sha }}")
 
