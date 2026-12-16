@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49791387571",
+  "recorded_at": "2026-12-16T12:14:00Z",
+  "reason": "cmux-tui 2d1486f5b8cf changes the image's cmux-tui (pinned f8f67b1b4db9)",
+  "dry_run": false,
+  "cmux_tui": "2d1486f5b8cf6b83e56f081643b7c195bac94599",
+  "fixes": [
+    {
+      "sha": "1567492fa263c7252a57cfeae127cd814a917fb1",
+      "mergedAt": "2026-12-16T11:29:21Z",
+      "subject": "acpmux: boot out ended login-session jobs whose home folder is gone (#85567)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T12:14:00Z",
+    "snapshot_id": "sh-f311b2f3a1f747219c0581325545ac04",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49791387571): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3fd24d2e48c09277651b39001299fe3e05a98a2b",
+    "image": "cloud-native-auto-2d1486f5-49791387571-1",
+    "revision": "ci-49791387571-1",
+    "at": "2026-12-16T12:14:00Z"
+  },
+  "rolled_back": false
+}
