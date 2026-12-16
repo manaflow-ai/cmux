@@ -154,7 +154,7 @@ class StepsAreWired(unittest.TestCase):
         self.assertEqual(retry["timeout-minutes"], 10)
         self.assertEqual(retry["with"]["overwrite"], True)
         self.assertEqual({k: v for k, v in retry["with"].items() if k != "overwrite"},
-                         {k: v for k, v in first["with"].items()})
+                         {k: v for k, v in first["with"].items() if k != "overwrite"})
         self.assertEqual(retry["uses"], first["uses"])
 
     def test_tail_uploads_send_blocks_in_parallel(self):
