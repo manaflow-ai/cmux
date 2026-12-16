@@ -147,7 +147,7 @@ struct KeyRequestsTests {
         #expect(request.requester == "python3 sync.py")
         #expect(request.bannerTitle.contains("python3 sync.py"))
         #expect(requests.finish(request.id, .declined))
-        guard case .failure(let error) = await asked.value else { return Issue.record("a declined request answered") }
+        guard case .failure(let error) = await asked.value else { Issue.record("a declined request answered"); return }
         #expect(error.code == "declined")
     }
 
