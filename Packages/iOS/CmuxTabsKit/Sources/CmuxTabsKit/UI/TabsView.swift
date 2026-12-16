@@ -18,7 +18,7 @@ public struct TabsView<Source: TabsDataSource>: View {
     @Environment(\.tabsKitTheme) private var theme
     /// UIKit's room for the window's top-leading corner (`onLeadingCornerRoomChange`); nil until read.
     @State private var cornerRoom: CGFloat?
-    /// The window's own top inset, read for a host bar (`TabsKitTheme.Metrics.hostBar`); nil until read.
+    /// The top inset for the host bar's row (`TabsKitTheme.Metrics.hostBar`); nil until read.
     @State private var windowTop: CGFloat?
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
@@ -44,7 +44,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                     // Each side's inset is read on its own (iPhone Duo's vertical bar sits on one
                     // side only); the page, the bar and the grid keep their controls between them.
                     // Under a host bar the safe area's top is the bar's bottom; the kit's row is in
-                    // the bar's row, so it lays out against the window's own top (the status bar).
+                    // the bar's row, measured in this column on iPad and from the status bar on iPhone.
                     let hostBarTop = theme.metrics.hostBar && theme.metrics.barEdge == .top ? windowTop : nil
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, isRequestingCloseAll: isRequestingCloseAll, size: full.size,
                                safeTop: hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top,
@@ -52,13 +52,15 @@ public struct TabsView<Source: TabsDataSource>: View {
                                safeBottom: outer.safeAreaInsets.bottom,
                                safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
-                        // The window controls' corner on iPad (an iPhone app in a window): the top
+                        // The window controls' corner on iPad: the top
                         // row starts past it, as a navigation bar's leading items do. A corner the
                         // side inset already clears (iPhone Duo's rounded screen corner) moves nothing.
                         .environment(\.tabsKitLeadingCorner,
                                      theme.metrics.cornerToClear(full.containerCornerInsets.topLeading, room: cornerRoom))
                         .onLeadingCornerRoomChange { cornerRoom = $0 }
-                        .onWindowTopInsetChange { top in if theme.metrics.hostBar { windowTop = top } }
+                        .onToolbarTopInsetChange(metrics: theme.metrics) { top in
+                            if theme.metrics.hostBar { windowTop = top }
+                        }
                 }
                 .ignoresSafeArea()
             }
@@ -186,7 +188,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// swiped (the flung card passed under the live page of its neighbour),
     /// or it is being closed (its removal fades and shrinks the card).
     private var gridDrawsActive: Bool {
-        activeChangedOnGrid || (pressedCard != nil && pressedCard == activeID) || !cardSwipes.raisedCards.isEmpty
+        // The iPad detail can extend beneath the sidebar. Once the zoom lands,
+        // use the grid's preview and selection badge for every card. A scaled
+        // live chat lays out at window width and clips its leading text.
+        UIDevice.current.userInterfaceIdiom == .pad || activeChangedOnGrid
+            || (pressedCard != nil && pressedCard == activeID) || !cardSwipes.raisedCards.isEmpty
     }
     /// The pinch that drives the zoom (page -> grid, card -> page, or grabbing a running zoom).
     @State private var pinchSession = ZoomPinchSession()
@@ -249,7 +255,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var overviewLayout: OverviewLayout {
         OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: tabs.map(\.id)) ?? tabs.count,
                        pinned: pinnedCount, safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards,
-                       coveredLeading: coveredLeading, barBottom: hostBarBottom)
+                       coveredLeading: coveredLeading, barBottom: hostBarBottom, adaptiveColumns: UIDevice.current.userInterfaceIdiom == .pad)
     }
 
     private var toolbarLayout: ToolbarLayout {
@@ -282,7 +288,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 .background {
                     // A host bar's Back and Tabs fade with the kit's top row, on its animation.
                     if theme.metrics.hostBar, theme.metrics.barEdge == .top {
-                        HostNavigationBarAlpha(alpha: chrome.editing ? 0 : chrome.drawerChrome)
+                        HostNavigationBarAlpha(alpha: chrome.editing ? 0 : chrome.drawerChrome,
+                                               scheme: UIDevice.current.userInterfaceIdiom == .pad && !overviewVisible ? bandScheme : nil)
                     }
                 }
 
@@ -349,7 +356,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Out of the hierarchy on the settled grid (invisible there, and
             // accessibility tools list hidden views too).
             if zoomState.phase != .overview {
-            TabsToolbar(chrome: chrome, tab: activeTab, size: size, safeTop: safeTop, safeBottom: safeBottom,
+            TabsToolbar(chrome: chrome, tab: activeTab, bandScheme: bandScheme, size: size,
+                        safeTop: safeTop, safeBottom: safeBottom,
                         safeLeading: safeLeading, safeTrailing: safeTrailing, keyboard: keyboard,
                         history: source.providesHistoryMenus ? { direction in
                             activeID.map { source.history(direction, for: $0) } ?? []
@@ -684,8 +692,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let hidden = zoomState.phase == .overview ? (staticCardID == activeID || gridDrawsActive ? nil : activeID) : (zoomTabId ?? activeID)
         DormantGate(dormant: !overviewVisible) {
         TabOverview(source: source, layout: overviewLayout, shown: overviewShown, chrome: zoomDriver.chrome, swipes: cardSwipes,
-                    // On the settled grid the page layer draws the active
-                    // tab's card live (the same view as the page); on the
+                    // On phones the page layer normally draws the active
+                    // tab's card live on the settled grid. On the
                     // page and in the zoom it is the page itself, so its
                     // card is not built (a streaming chat's card re-rendered
                     // every token under the page).
@@ -954,7 +962,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if let id = newTabZoomID, id == zoomTabId {
             guard newTabZoom.fromLoneSlot else { return newTabZoom.rect(in: fullRect) }
             let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1,
-                                      safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom)
+                                      safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom, adaptiveColumns: UIDevice.current.userInterfaceIdiom == .pad)
             return lone.zoomScaled(lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: overviewShown, variant: zoomState.motion)
         }
         let index: Int
@@ -1095,7 +1103,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // Safari: before the page shrinks into its card, the grid jumps (no
         // animation) so the card is fully on screen.
         let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount,
-                                  safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom)
+                                  safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom, adaptiveColumns: UIDevice.current.userInterfaceIdiom == .pad)
         let offset = grid.offset(revealing: index, from: overviewScroll)
         if abs(offset - overviewScroll) > 0.5 {
             var t = Transaction()
@@ -1363,6 +1371,16 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The top bar shows the paged strip of the workspace's tabs (`TabsKitToolbarStyle.pagedTabs`).
     private var showsStrip: Bool {
         theme.metrics.toolbarStyle == .pagedTabs && theme.metrics.barEdge == .top && activeTab != nil
+    }
+
+    /// Over the active page's top color the bar takes its light or dark, as the status bar does:
+    /// a black terminal in light mode reads white chip titles, not black ones. The kit draws no
+    /// band of that color: each page's own scroll edge effect (or, for a page with no scroll
+    /// view, its own top fill) is what shows under the bar (Aziz, 2026-12-03: a hand-made band
+    /// read as an artificial grey strip over a black chat).
+    private var bandScheme: ColorScheme? {
+        guard showsStrip, !chrome.editing else { return nil }
+        return activeTab?.toolbarColorScheme(in: colorScheme)
     }
 
     /// The strip's pages: every pane's tabs (`TabsDataSource.stripTabs`), then New Tab. A chip of
