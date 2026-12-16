@@ -291,3 +291,28 @@ fn every_csi_at_every_block_offset_matches_the_byte_walk() {
         }
     }
 }
+
+/// The block scan stops at the same byte as a byte-at-a-time walk, for every
+/// byte value at every offset of a long printable run.
+#[test]
+fn the_printable_run_ends_at_the_first_byte_outside_printable_ascii() {
+    let base: Vec<u8> = (0..200u8).map(|i| b'A' + i % 58).collect();
+    for byte in 0..=u8::MAX {
+        for at in [0, 1, 15, 16, 31, 32, 33, 63, 64, 65, 150, 199] {
+            let mut data = base.clone();
+            data[at] = byte;
+            for from in [0, 1, 7, 32, at.min(40)] {
+                let expected = (from..data.len())
+                    .find(|&i| !(0x20..=0x7e).contains(&data[i]))
+                    .unwrap_or(data.len());
+                assert_eq!(
+                    printable_run_end(&data, from),
+                    expected,
+                    "{byte:#04x} at {at} from {from}"
+                );
+            }
+        }
+    }
+    assert_eq!(printable_run_end(b"", 0), 0);
+    assert_eq!(printable_run_end(b"abc", 3), 3);
+}

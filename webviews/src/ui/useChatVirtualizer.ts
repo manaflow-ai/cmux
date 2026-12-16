@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   observeElementOffset,
@@ -290,6 +291,8 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const readOffsetRef = useRef<((offset: number) => void) | null>(null);
   // One offset read per ResizeObserver batch (`measureElement` below), cleared after the batch's task.
   const offsetReadRef = useRef(false);
+  const visibleSizeChange = useRef(false);
+  const [, updatePlacement] = useState(0);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
   const bakedGapsRef = useRef(new Map<VirtualItem["key"], number>());
@@ -335,13 +338,35 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     // offset before the step: the write undid the step and the rows in view held still for that frame (the scroll-up
     // bench's probe, 2026-12-10: `writes anchor: 300` for a 228 px row and a 72 px wheel; one wheel frame in five at
     // 520 px). Before the batch's first measurement the element's offset is read in, as its scroll event would.
-    measureElement: (element, _entry, instance) => {
+    measureElement: (element, entry, instance) => {
       if (!offsetReadRef.current) {
         offsetReadRef.current = true;
-        queueMicrotask(() => (offsetReadRef.current = false));
+        queueMicrotask(() => {
+          offsetReadRef.current = false;
+          visibleSizeChange.current = false;
+        });
         readOffsetIn(instance, readOffsetRef.current);
       }
-      return measureElement(element, _entry, instance);
+      const size = measureElement(element, entry, instance);
+      if (entry && !visibleSizeChange.current && instance.range) {
+        const index = instance.indexFromElement(element);
+        // Only visible size changes need a placement render. Ignore ref measurements, unchanged
+        // boxes and overscan. TanStack sends one change after the whole batch.
+        if (index >= instance.range.startIndex && index < instance.range.endIndex) {
+          const item = instance.measurementsCache[index];
+          const cachedSize = item && (instance.itemSizeCache.get(item.key) ?? item.size);
+          if (item && size !== cachedSize) visibleSizeChange.current = true;
+        }
+      }
+      return size;
+    },
+    // TanStack notifies once after measuring the whole batch. Without a scroll correction
+    // React can defer its render past paint while the next line still sits inside the reply.
+    // Supply the callback on every render, including renders that suspend before commit.
+    onChange: (_instance, sync) => {
+      if (!visibleSizeChange.current) return;
+      visibleSizeChange.current = false;
+      if (!sync) flushSync(() => updatePlacement((revision) => revision + 1));
     },
     anchorTo: "end",
     followOnAppend: options.followOnAppend,

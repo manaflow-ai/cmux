@@ -1,6 +1,6 @@
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
 import { ChevronIcon } from "../ComposerPickers";
-import { EnvironmentIcon } from "../EnvironmentPicker";
+import { EnvironmentIcon } from "../environmentPickerIcons";
 import { gatedPlaceModes } from "../autoCloudLab";
 import { useAutoCloudLab } from "../chatDisplay";
 import { useT, type Translate } from "../i18n";
