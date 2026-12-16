@@ -15,10 +15,12 @@ public struct TerminalScreenRows: Equatable, Sendable {
     public private(set) var wraps: [Bool]
 
     /// The rows alone, from the rectangle read: a search for a reader's rows reads their text,
-    /// not their wraps (aligning the wraps is the longer half of the work).
-    public init(rectangle: String) {
+    /// not their wraps (aligning the wraps is the longer half of the work). Lines the read
+    /// joined are cut into the grid's rows (`cutIntoGridRows`), so row i is row i here too.
+    public init(rectangle: String, columns: Int) {
         rows = rectangle.split(separator: "\n", omittingEmptySubsequences: false).map(Self.trimmed)
-        wraps = Array(repeating: false, count: rows.count)
+        wraps = []
+        if !cutIntoGridRows(columns: max(1, columns)) { wraps = Array(repeating: false, count: rows.count) }
     }
 
     public init(rectangle: String, logical: String, columns: Int) {
@@ -28,20 +30,8 @@ public struct TerminalScreenRows: Equatable, Sendable {
         // was then line i, every row below a wrapped line was numbered too low, and a reader's
         // rows were never found in a replay of wrapped lines (`TerminalReadingMark`). A row wider
         // than the grid says so: each line is cut into the grid's rows.
-        if rows.contains(where: { Self.exceeds($0, columns: max(1, columns)) }) {
-            let joined = rows
-            rows = []
-            wraps = []
-            rows.reserveCapacity(joined.count * 2)
-            wraps.reserveCapacity(joined.count * 2)
-            for line in joined {
-                let pieces = Self.gridRows(of: line, columns: max(1, columns))
-                rows.append(contentsOf: pieces)
-                wraps.append(contentsOf: Array(repeating: true, count: pieces.count - 1))
-                wraps.append(false)
-            }
-            return
-        }
+        wraps = []
+        if cutIntoGridRows(columns: max(1, columns)) { return }
         wraps = Array(repeating: false, count: rows.count)
         let lines = logical.split(separator: "\n", omittingEmptySubsequences: false).map(Self.trimmed)
         // Align each logical line with the rows it spans. A row continues
@@ -87,6 +77,24 @@ public struct TerminalScreenRows: Equatable, Sendable {
             if !wraps[index] { out += "\n" }
         }
         return out
+    }
+
+    /// Cuts each line read into the grid's rows when any is wider than the grid (the read joined
+    /// soft-wrapped rows), with the wraps that says; false, and nothing changed, when none is.
+    private mutating func cutIntoGridRows(columns: Int) -> Bool {
+        guard rows.contains(where: { Self.exceeds($0, columns: columns) }) else { return false }
+        let joined = rows
+        rows = []
+        wraps = []
+        rows.reserveCapacity(joined.count * 2)
+        wraps.reserveCapacity(joined.count * 2)
+        for line in joined {
+            let pieces = Self.gridRows(of: line, columns: columns)
+            rows.append(contentsOf: pieces)
+            wraps.append(contentsOf: Array(repeating: true, count: pieces.count - 1))
+            wraps.append(false)
+        }
+        return true
     }
 
     /// More characters than the grid has columns: not one row.

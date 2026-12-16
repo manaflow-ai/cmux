@@ -386,7 +386,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// (the same row read twice a millisecond apart gave two lines): those are read from the
     /// whole screen, which numbers every row from the first.
     private func probeRows(near row: Int) -> (Int) -> String? {
-        if row + 2 * TerminalReadingMark.length + 12 > scrollbar.total - surface.grid.rows, let screen = surface.screenRows() {
+        if row + 2 * TerminalReadingMark.length + 12 > scrollbar.total - surface.grid.rows, let screen = surface.screenRowTexts() {
             return { $0 >= 0 && $0 < screen.count ? screen.rows[$0] : nil }
         }
         let reader = rowReader
@@ -2613,7 +2613,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // Nothing moved since the last restore: the same rows, not the
             // ones a misplaced restore put on screen.
             readingMark = restored.mark
-        } else if anchor.row + TerminalReadingMark.rowsAfter > scrollbar.total - surface.grid.rows, let screen = surface.screenRows() {
+        } else if anchor.row + TerminalReadingMark.rowsAfter > scrollbar.total - surface.grid.rows, let screen = surface.screenRowTexts() {
             // Rows near the end are addressed from the end, by the scrollbar's last report: output
             // parsed since that report has moved them, and each read as a row further down (a
             // line of three rows arrived, and the reader came back from the rebuild one line

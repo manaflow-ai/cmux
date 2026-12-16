@@ -102,10 +102,12 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
             if key == "interacting+flood" {
                 // Open, and not the indicator's drag: the frame for the first viewport asked as a
                 // finger leaves the newest rows is on screen before the screen is told of it, at
-                // the rows of the one before (1 to 7 frames, 25 rows off; in 3 of 5 runs in dark
-                // and none of 5 in light), and a frame asked for earlier can stand at the first
-                // rows when a drag ends there. Known, non-strict, until frames carry their viewport.
-                XCTExpectFailure("a frame on screen at the rows of the viewport before it", options: .nonStrict()) { placed() }
+                // the rows of the one before (1 to 10 frames of about 1,500, 25 rows off; in 3 of 5
+                // runs in dark and none of 5 in light), and a frame asked for earlier can stand at
+                // the first rows when a drag ends there. Bounded, not excused: more than this is a
+                // regression. Zero once frames carry their viewport.
+                XCTAssertLessThanOrEqual(stats["misplacedFrames"] as? Int ?? .max, 16,
+                                         "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
             } else {
                 placed()
             }

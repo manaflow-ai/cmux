@@ -456,6 +456,13 @@ final class TerminalSurfaceView: UIView {
         return TerminalScreenRows(rectangle: rectangle, logical: logical, columns: grid.columns)
     }
 
+    /// Every row's text alone (no soft wraps: one whole-screen read, not two, and no alignment),
+    /// for a search near the end of the screen that cannot wait for `readScreenRows`.
+    func screenRowTexts() -> TerminalScreenRows? {
+        guard let surface else { return nil }
+        return Self.screenText(surface, rectangle: true).map { TerminalScreenRows(rectangle: $0, columns: grid.columns) }
+    }
+
     /// The whole screen as text, in one read under the surface lock (any thread).
     private nonisolated static func screenText(_ surface: ghostty_surface_t, rectangle: Bool) -> String? {
         let selection = ghostty_selection_s(
@@ -479,11 +486,13 @@ final class TerminalSurfaceView: UIView {
         guard let surface else { return false }
         let ref = SurfaceRef(surface)
         let done = RowsCallback(body: completion)
+        // The grid's width as of the batches fed so far: the read runs behind them.
+        let columns = grid.columns
         outputQueue.async {
             #if DEBUG
             let began = CACurrentMediaTime()
             #endif
-            let rows = TerminalSurfaceView.screenText(ref.surface, rectangle: true).map { TerminalScreenRows(rectangle: $0) }
+            let rows = TerminalSurfaceView.screenText(ref.surface, rectangle: true).map { TerminalScreenRows(rectangle: $0, columns: columns) }
             #if DEBUG
             let ended = CACurrentMediaTime()
             #endif
