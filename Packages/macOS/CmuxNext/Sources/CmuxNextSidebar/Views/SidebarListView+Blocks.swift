@@ -349,6 +349,7 @@ extension SidebarListViewComponents {
         var heights: [String: CGFloat] = [:]
         for id in blocks.sections.keys {
             guard let content = blockContent(id, includeGap: includeGap) else { continue }
+            geometryPass.blockMeasures += 1
             heights[id] = SidebarRegionView.layout(of: content, width: bounds.width).height
         }
         return heights

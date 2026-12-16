@@ -108,7 +108,9 @@ extension SidebarListViewComponents {
         drawnTints = SidebarGroup.drawnTints(ordered, palette: sections.groupPalette, gradient: sections.groupGradient,
                                              wallpaper: DesignSettings.shared.groupWallpaperTint?.bands ?? [])
     }
-    func options(includeGap: Bool) -> SidebarLayoutOptions {
+    /// The layout's options now. `measuresBlocks`: false for a reader of one row's content and height (a row patch,
+    /// many a second while agents stream): the blocks' regions are then not laid out for heights it never reads.
+    func options(includeGap: Bool, measuresBlocks: Bool = true) -> SidebarLayoutOptions {
         var o = model.listOptions()
         o.showsSoleMachineHeader = true
         o.pullRequests = SidebarSessionTree.shared.pullRequests
@@ -135,7 +137,7 @@ extension SidebarListViewComponents {
             o.gap = DropPosition(section: section, group: group, index: index)
             o.gapHeight = metrics.rowHeight
         }
-        o.blockHeights = blockHeights(includeGap: includeGap)
+        if measuresBlocks { o.blockHeights = blockHeights(includeGap: includeGap) }
         // A band whose groups sit between its items draws one block row per run (`SidebarBandRuns`).
         if let blocks, !blocks.bands.isEmpty { o.blockRuns = blocks.blockRuns }
         o.collapsedDocSections = Set(model.collapsedLayoutSections.map(\.rawValue))
