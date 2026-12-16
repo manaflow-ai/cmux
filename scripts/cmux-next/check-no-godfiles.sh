@@ -76,6 +76,7 @@ check_swift=0; check_rust=0
 [[ "$only" != swift ]] && check_rust=1
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="${1:-$(git -C "$script_dir" rev-parse --show-toplevel)/Packages/macOS/CmuxNext}"
+root="$(cd "$root" && pwd -P)"
 repo="$(git -C "$root" rev-parse --show-toplevel)"
 baseline="$script_dir/godfile-baseline.tsv"
 
@@ -324,16 +325,41 @@ if [[ -n "$base_ref" ]] && has_line FAIL; then
     # Without this, a /var versus /private/var spelling mismatch makes the
     # base archive empty and turns inherited god-file debt into new failures.
     package_rel="$(pkg_rel "$root" "$repo")"
-    archive_paths=("$package_rel")
-    # cmux-tui is optional in focused fixtures and partial checkouts. A missing
-    # pathspec makes git archive fail before it writes the Swift package, which
-    # leaves base measurements empty and falsely turns inherited debt into new
-    # failures.
-    if git -C "$repo" cat-file -e "$base_commit:cmux-tui" 2>/dev/null; then
-      archive_paths+=(cmux-tui)
+    archive_paths=()
+    add_archive_path() {
+      local path="$1"
+      [[ -n "$path" ]] || return 0
+      if git -C "$repo" cat-file -e "$base_commit:$path" 2>/dev/null; then
+        archive_paths+=("$path")
+      fi
+      return 0
+    }
+    # A --file check needs only the changed Swift modules (to include all type
+    # extensions in a module), the changed Swift test files, and the changed
+    # Rust files. Extracting the whole package and cmux-tui tree made this
+    # focused check spend nearly all of its 12-second preflight budget in tar.
+    if (( check_swift )); then
+      while IFS= read -r module_dir; do
+        [[ -n "$module_dir" ]] || continue
+        add_archive_path "$package_rel/${module_dir#"$root/"}"
+      done < <(type_dirs "$root" "$repo")
+      while IFS= read -r rel; do
+        [[ "$rel" == "$package_rel/Tests/"*.swift ]] && add_archive_path "$rel"
+      done < <(printf '%s' "$files")
     fi
-    git -C "$repo" archive "$base_commit" -- "${archive_paths[@]}" 2>/dev/null |
-      tar -x -C "$base_tree" 2>/dev/null || true
+    if (( check_rust )); then
+      while IFS= read -r rel; do
+        [[ "$rel" == cmux-tui/*.rs ]] && add_archive_path "$rel"
+      done < <(printf '%s' "$files")
+    fi
+    if ((${#archive_paths[@]})); then
+      git -C "$repo" archive "$base_commit" -- "${archive_paths[@]}" 2>/dev/null |
+        tar -x -C "$base_tree" 2>/dev/null || true
+    fi
+    # A fixture or a new package can have no matching base path. Keep the
+    # expected root present so scoped measurement can still report an empty
+    # base instead of failing while resolving its package path.
+    mkdir -p "$base_tree/$package_rel"
     measure "$base_tree/$package_rel" "$base_tree" "$base_commit" > "$base_measurements"
     report="$(evaluate 1)"
   else

@@ -95,4 +95,17 @@ GODFILES_WARN_SLACK=0 bash "$srepo/scripts/cmux-next/check-no-godfiles.sh" --onl
 grep -q 'god file: Sources/Fixture/New.swift has 420 lines (limit 400)' "$tmp/swift.out" || { cat "$tmp/swift.out"; fail "New.swift must be named"; }
 grep -q 'Sources/Fixture/Old.swift has 450 lines (limit 400), over budget on the base too' "$tmp/swift.out" || { cat "$tmp/swift.out"; fail "Old.swift must be a base note"; }
 grep -q 'god file: .*Old.swift' "$tmp/swift.out" && { cat "$tmp/swift.out"; fail "Old.swift did not grow and must not fail"; }
+# The same scoped check must keep the base measurement keys stable when the
+# package root is supplied relative to the checkout. This catches the old
+# absolute-head versus relative-base mismatch that turned inherited debt into
+# a new failure.
+rel_rc=0
+(
+  cd "$srepo"
+  GODFILES_WARN_SLACK=0 bash scripts/cmux-next/check-no-godfiles.sh --only swift --base "$sbase" "${sargs[@]}" Packages/macOS/CmuxNext > "$tmp/swift-relative.out" 2>&1
+) || rel_rc=$?
+[[ "$rel_rc" == 1 ]] || { cat "$tmp/swift-relative.out"; fail "the relative-root Swift check must retain the New.swift failure (exit $rel_rc)"; }
+grep -q 'god file: .*New.swift' "$tmp/swift-relative.out" || { cat "$tmp/swift-relative.out"; fail "relative-root check must name New.swift"; }
+grep -q 'Sources/Fixture/Old.swift has 450 lines (limit 400), over budget on the base too' "$tmp/swift-relative.out" || { cat "$tmp/swift-relative.out"; fail "relative-root check must retain Old.swift as a base note"; }
+grep -q 'god file: .*Old.swift' "$tmp/swift-relative.out" && { cat "$tmp/swift-relative.out"; fail "relative-root Old.swift did not grow and must not fail"; }
 echo "godfiles grower: ok"
