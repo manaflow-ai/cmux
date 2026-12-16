@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextBridge
 import CmuxNextLayout
 import CmuxNextTabs
 import Testing
@@ -26,6 +27,25 @@ struct DockLastTabCloseTests {
                 "a sidebar workspace still closes with its last tab")
         #expect(TabCloseKind(panes: [(closing: true, empties: true)], home: docks(hidden: true).isDocked("ws-dock")) == .panes,
                 "a hidden dock's last tab (closed from the CLI) keeps the dock too")
+    }
+
+    // MARK: Dragging the last tab out of the dock
+
+    @Test func draggingTheDocksLastTabOutLeavesTheDockOnItsEmptyPage() {
+        // 2026-12-16: dragging the Dock's only tab (a Chief tab) onto the stage closed the Dock on one Mac and left it
+        // blank, with ⌥⌘B dead, on another. Cmd-W on that tab keeps the Dock; a drag must too: only the tab moves.
+        var context = TabDragContext(sourcePaneID: "1", sourcePaneTabCount: 1, sourceWorkspaceID: "ws-dock",
+                                     sourceWorkspaceTabCount: 1, draggedTabCount: 1, sourceWindowWorkspaceCount: 1)
+        let gap = TabDropProposal(kind: .newWorkspace(groupID: nil, index: 0), highlightFrame: .zero)
+        #expect(context.emptiesSourceWorkspace, "a sidebar workspace's last tab still takes its workspace along")
+        #expect(TabDragResolver.outcome(for: nil, insideWindow: false, screenPoint: .zero, context: context) == .moveWindow(screenPoint: .zero))
+        #expect(TabDragResolver.outcome(for: gap, insideWindow: true, screenPoint: .zero, context: context) == .moveWorkspace(groupID: nil, index: 0))
+        context.sourceKeepsEmpty = true
+        #expect(!context.emptiesSourceWorkspace, "a Dock is never closed by a drag out of it")
+        #expect(TabDragResolver.outcome(for: nil, insideWindow: false, screenPoint: .zero, context: context) == .tearOff(screenPoint: .zero),
+                "a tear-off takes the tab to a new window, never the Dock with it")
+        #expect(TabDragResolver.outcome(for: gap, insideWindow: true, screenPoint: .zero, context: context) == .newWorkspace(groupID: nil, index: 0),
+                "a sidebar drop makes a new workspace of the tab, never moves the Dock into the sidebar")
     }
 
     // MARK: A dock that closes returns to the stage
@@ -79,13 +99,23 @@ struct DockLastTabCloseTests {
         var opened: [String] = []
         page.configureChief(title: "Chief", conversation: { "conv_chief" }, open: { opened.append($0) })
         let chief = try #require(Self.all(NSButton.self, in: page).first { $0.title == "Chief" })
-        for width: CGFloat in [220, 360] {
+        // Every choice is one width and centered on the page (Austin 2026-12-16: New Chat and New Terminal in one
+        // row, Chief centered under them); a dock too narrow for two buttons stacks all three, still centered.
+        for width: CGFloat in [220, 360, 520] {
             page.frame.size.width = width
             page.layoutSubtreeIfNeeded()
+            let chatFrame = page.convert(chat.bounds, from: chat), terminalFrame = page.convert(terminal.bounds, from: terminal)
+            let chiefFrame = page.convert(chief.bounds, from: chief)
             #expect(!chief.isHidden && chief.bounds.width > 0 && chief.bounds.width <= width)
-            #expect(chat.bounds.width == terminal.bounds.width && terminal.bounds.width == chief.bounds.width)
-            #expect(page.convert(chat.bounds, from: chat).minX == page.convert(chief.bounds, from: chief).minX)
-            #expect(!page.convert(chief.bounds, from: chief).intersects(page.convert(terminal.bounds, from: terminal)))
+            #expect(chat.bounds.width == terminal.bounds.width && terminal.bounds.width == chief.bounds.width, "width \(width)")
+            #expect(abs(chiefFrame.midX - page.bounds.midX) < 1, "Chief is centered at width \(width)")
+            #expect(!chiefFrame.intersects(terminalFrame) && !chiefFrame.intersects(chatFrame))
+            if width >= 360 {
+                #expect(chatFrame.minY == terminalFrame.minY && chatFrame.maxX < terminalFrame.minX, "one row at width \(width)")
+                #expect(abs((chatFrame.minX + terminalFrame.maxX) / 2 - page.bounds.midX) < 1, "the row is centered at width \(width)")
+            } else {
+                #expect(abs(chatFrame.midX - page.bounds.midX) < 1 && abs(terminalFrame.midX - page.bounds.midX) < 1)
+            }
         }
         chief.performClick(nil)
         #expect(opened == ["conv_chief"] && chats == 1 && terminals == 1)
