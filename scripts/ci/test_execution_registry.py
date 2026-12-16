@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import ast
 import re
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -123,9 +124,85 @@ def _git(root: Path, *args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=root, text=True)
 
 
+def prefetch_at(root: Path, ref: str, paths: list[str]) -> None:
+    """In a blobless (partial) clone, fetch the blobs under `paths` at `ref` that it lacks in one
+    request. Without it each `git show` or `git archive` read lazily fetches one blob per request:
+    agent-preflight's blobless head clone spent its whole 30 s bound reading the base's 23 registry
+    fragments that way. Best effort: on any failure the reads fetch lazily as before."""
+    promisor = _git_quiet(root, "config", "--get-regexp", r"^remote\..*\.promisor$")
+    remotes = [line.split()[0][len("remote."):-len(".promisor")]
+               for line in (promisor or "").splitlines() if line.split()[-1:] == ["true"]]
+    if not remotes or not paths:
+        return
+    listing = _git_quiet(root, "ls-tree", "-r", "--format=%(objecttype) %(objectname)", ref, "--", *paths)
+    blobs = [line.split()[1] for line in (listing or "").splitlines() if line.startswith("blob ")]
+    if not blobs:
+        return
+    try:
+        check = subprocess.run(
+            ["git", "cat-file", "--batch-check=%(objectname)"],
+            cwd=root, input="\n".join(blobs) + "\n", text=True, capture_output=True,
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, timeout=30,
+        )
+        missing = [line.split()[0] for line in check.stdout.splitlines() if line.endswith(" missing")]
+        if missing:
+            subprocess.run(
+                ["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", remotes[0], "--no-tags",
+                 "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin"],
+                cwd=root, input="\n".join(missing) + "\n", text=True, capture_output=True, timeout=60,
+            )
+    except (OSError, subprocess.SubprocessError):
+        return
+
+
+def extract_tree_at(root: Path, ref: str, paths: list[str], dest: Path) -> None:
+    """Write the files under `paths` at `ref` into `dest`, read with one `git cat-file --batch`.
+
+    `git archive` of .github, tests and scripts/ci took 83 s in agent-preflight's blobless head
+    clone even with every blob already fetched, past the check's 30 s bound; one batch read of the
+    same blobs after one prefetch takes seconds. Regular files only (no symlinks or submodules)."""
+    prefetch_at(root, ref, paths)
+    listing = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "--format=%(objectmode) %(objectname)%x09%(path)", ref, "--", *paths],
+        cwd=root, capture_output=True, check=True,
+    ).stdout
+    files: list[tuple[str, str, str]] = []
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        meta, _, path = record.decode("utf-8", "surrogateescape").partition("\t")
+        mode, oid = meta.split(" ", 1)
+        if mode in ("100644", "100755"):
+            files.append((mode, oid, path))
+    if not files:
+        return
+    batch = subprocess.run(
+        ["git", "cat-file", "--batch"], cwd=root, check=True, capture_output=True,
+        input="".join(f"{oid}\n" for _, oid, _ in files).encode(),
+    ).stdout
+    offset = 0
+    base = dest.resolve()
+    for mode, oid, path in files:
+        end = batch.index(b"\n", offset)
+        header = batch[offset:end].decode().split()
+        if len(header) != 3 or header[0] != oid or header[1] != "blob":
+            raise ValueError(f"{ref}:{path}: git cat-file gave {' '.join(header)!r}")
+        size = int(header[2])
+        body = batch[end + 1:end + 1 + size]
+        offset = end + 1 + size + 1
+        target = (base / path).resolve()
+        if base not in target.parents:
+            raise ValueError(f"{ref}:{path}: path leaves the extraction directory")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(body)
+        if mode == "100755":
+            target.chmod(0o755)
+
+
 def registry_sources_at(root: Path, ref: str) -> list[tuple[str, str]]:
     """registry_sources for the tree of `ref`, read with git (a base commit has no checkout)."""
     sources: list[tuple[str, str]] = []
+    prefetch_at(root, ref, [LEGACY, f"{FRAGMENTS}/"])
     names = _git(root, "ls-tree", "--name-only", ref, "--", LEGACY, f"{FRAGMENTS}/").splitlines()
     if LEGACY in names:
         sources.append((LEGACY, _git(root, "show", f"{ref}:{LEGACY}")))

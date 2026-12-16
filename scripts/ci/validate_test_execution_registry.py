@@ -52,7 +52,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import io
 import json
 import os
 import re
@@ -74,7 +73,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_execution_registry import (  # noqa: E402
     FRAGMENTS, LEGACY, Fragments, entry_name, grown_fragment_entries, layout_findings, load_tree, load_tree_at,
-    registry_sources,
+    extract_tree_at, registry_sources,
 )
 import workload_entrypoints  # noqa: E402
 
@@ -697,15 +696,9 @@ def base_tree_findings(root: Path, base_sha: str, judge) -> set[str]:
     ]
     if "tests" not in present:
         return set()
-    archive = subprocess.run(["git", "archive", "--format=tar", point, "--", *present],
-                             cwd=root, capture_output=True, check=True).stdout
     with tempfile.TemporaryDirectory(prefix="registry-base-") as directory:
-        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-            try:
-                tar.extractall(directory, filter="data")
-            except TypeError:  # Python without extraction filters
-                tar.extractall(directory)  # noqa: S202 - our own repository's archive
         base = Path(directory)
+        extract_tree_at(root, point, present, base)
         try:
             registry_sources(base)
         except OSError:

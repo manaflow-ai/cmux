@@ -455,3 +455,9 @@ else
   fail_host_build "$release_status"
   exit "$release_status"
 fi
+
+# A successful thin compile can supply RC input evidence to the existing pack step.
+if [[ -n "${GITHUB_ENV:-}" && "${BUILD_TRACK:-}" == nightly-next &&
+      ("${GITHUB_JOB:-}" == nightly-next-build || "${GITHUB_JOB:-}" == nightly-next-prebuild) ]]; then
+  bash scripts/ci/nightly-arm64-product.sh handoff-key || echo "::notice::ARM compile key unavailable"
+fi

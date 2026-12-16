@@ -734,6 +734,9 @@ def write_manifest(archive: Path) -> dict:
         "producer_runner": os.environ.get("RUNNER_NAME", ""),
         **provenance(os.environ),
     }
+    source, _, key = os.environ.get("CMUX_ARM64_COMPILE_KEY", "").partition(":")
+    if source == manifest["source_sha"] and re.fullmatch(r"[0-9a-f]{64}", key):
+        manifest["arm64_product_key"] = key
     (archive.parent / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     (archive.parent / f"{archive.name}.sha256").write_text(f"{manifest['sha256']}  {archive.name}\n")
     return manifest

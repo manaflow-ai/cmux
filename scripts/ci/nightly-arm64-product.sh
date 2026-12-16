@@ -41,12 +41,16 @@ workflow_matches() {
 }
 
 compute_key() {
-  local recipe compile_track
+  local recipe compile_track xcode sdk sdk_build
+  xcode="$(xcodebuild -version)" || return 1
+  sdk="$(xcrun --sdk macosx --show-sdk-version)" || return 1
+  sdk_build="$(xcrun --sdk macosx --show-sdk-build-version)" || return 1
+  [[ -n "$xcode" && -n "$sdk" && -n "$sdk_build" ]] || return 1
   recipe="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import nightly_arm64_product_reuse as r; print(r.RECIPE)' "$repo_root/scripts/ci")"
   compile_track="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import nightly_arm64_product_reuse as r; print(r.compile_track(sys.argv[2]))' "$repo_root/scripts/ci" "${NIGHTLY_PRODUCT_TRACK:-}")"
   python3 -I "$repo_root/scripts/ci/job_input_fingerprint.py" nightly-arm64-product --root "$repo_root" \
-    --extra "xcode=$(xcodebuild -version | tr '\n' ' ')" \
-    --extra "sdk=$(xcrun --sdk macosx --show-sdk-version) $(xcrun --sdk macosx --show-sdk-build-version)" \
+    --extra "xcode=$xcode" \
+    --extra "sdk=$sdk $sdk_build" \
     --extra "arch=arm64" \
     --extra "recipe=$recipe" \
     --extra "compile_track=$compile_track" \
@@ -56,6 +60,27 @@ compute_key() {
     --extra "empty_browser_sources=${NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES-}" \
     --extra "password_readers_out=${NIGHTLY_PRODUCT_PASSWORD_READERS_OUT-}" \
     | sed -n 's/^fingerprint=//p'
+}
+
+# The compile step still has the actual flags and toolchain. Keep the key in
+# the ordinary prebuild handoff even if the later index upload is skipped.
+handoff_key() {
+  local key head
+  [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/nightly-next &&
+     "${BUILD_TRACK:-}" == nightly-next && "${NIGHTLY_COMPILE_ARCHS:-}" == arm64 &&
+     "${NIGHTLY_FAST_BUILD:-}" != true && "${CMUX_LIVE_CODE_BUILD:-0}" != 1 &&
+     "${IMPORT_VARIANT:-}" == full && "${SWIFT_IMPORT_FLAGS-}" == "" &&
+     "${EMPTY_BROWSER_SOURCES:-}" == false ]] || return 0
+  workflow_matches || return 0
+  head="$(git -C "$repo_root" rev-parse HEAD)" || return 0
+  [[ "$head" == "${GITHUB_SHA:-}" ]] || return 0
+  # Only normal RC-compatible builds (full import, no disabled readers).
+  key="$(NIGHTLY_PRODUCT_TRACK=nightly-next NIGHTLY_PRODUCT_IMPORT_VARIANT=full \
+    NIGHTLY_PRODUCT_SWIFT_IMPORT_FLAGS="" NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES=false \
+    NIGHTLY_PRODUCT_PASSWORD_READERS_OUT=false compute_key)" || return 0
+  if [[ "$key" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "CMUX_ARM64_COMPILE_KEY=$head:$key" >> "$GITHUB_ENV"
+  fi
 }
 
 lookup_once() {
@@ -70,7 +95,7 @@ lookup_once() {
   key="$(compute_key)" || key=""
   echo "key=$key"
   python3 -I "$repo_root/scripts/ci/nightly_arm64_product_reuse.py" lookup --key "${key:-none}" \
-    --skip "${SKIP_REASON:-}" --out "$work/lookup" --products "$products" --timeout 240
+    --source-sha "$(git -C "$repo_root" rev-parse HEAD)" --skip "${SKIP_REASON:-}" --out "$work/lookup" --products "$products" --timeout 240
 }
 
 lookup() {
@@ -130,7 +155,8 @@ record() {
 }
 
 case "${1:-}" in
+  handoff-key) handoff_key ;;
   lookup) lookup ;;
   record) record ;;
-  *) echo "usage: nightly-arm64-product.sh lookup|record" >&2; exit 2 ;;
+  *) echo "usage: nightly-arm64-product.sh lookup|record|handoff-key" >&2; exit 2 ;;
 esac
