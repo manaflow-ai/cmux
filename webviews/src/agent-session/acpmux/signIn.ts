@@ -32,8 +32,7 @@ export function isHarnessUnsigned(
   return false;
 }
 
-/// Families that currently have a signed-in enabled route or an enabled route bound as family/global
-/// default in `_acpmux/route/list`. Routes explicitly marked `signedIn: false` never count as active.
+/// Families that currently have an enabled route bound as family or global default in `_acpmux/route/list`.
 export function boundFamilyRoutes(reply: unknown): Set<string> {
   const out = new Set<string>();
   if (!reply || typeof reply !== "object") return out;
@@ -43,15 +42,12 @@ export function boundFamilyRoutes(reply: unknown): Set<string> {
   };
   const enabledById = new Map<string, string[]>();
   for (const entry of Array.isArray(raw.routes) ? raw.routes : []) {
-    const row = entry as { id?: unknown; enabled?: unknown; families?: unknown; signedIn?: unknown } | null;
-    if (typeof row?.id !== "string" || row.enabled === false || row.signedIn === false) continue;
+    const row = entry as { id?: unknown; enabled?: unknown; families?: unknown } | null;
+    if (typeof row?.id !== "string" || row.enabled === false) continue;
     const families = Array.isArray(row.families)
       ? row.families.filter((f): f is string => typeof f === "string" && f.length > 0)
       : [];
     enabledById.set(row.id, families);
-    if (row.signedIn === true) {
-      for (const family of families) out.add(family);
-    }
   }
   const families = raw.bindings?.families;
   if (families && typeof families === "object") {
@@ -62,6 +58,28 @@ export function boundFamilyRoutes(reply: unknown): Set<string> {
   const globalRoute = raw.bindings?.global;
   if (typeof globalRoute === "string") {
     for (const family of enabledById.get(globalRoute) ?? []) out.add(family);
+  }
+  return out;
+}
+
+/// Families with a signed-in account in `_acpmux/route/list`: an enabled added route that reports
+/// `signedIn: true`, or a CLI's own login (`builtins`) that does. The picker's footer names these
+/// accounts, so its body never asks to log in to one (cmux#85664: Antigravity read "Sign in to use
+/// Antigravity models" under its signed-in account while its health check answered unknown).
+export function signedInAccountFamilies(reply: unknown): Set<string> {
+  const out = new Set<string>();
+  if (!reply || typeof reply !== "object") return out;
+  const raw = reply as { routes?: unknown; builtins?: unknown };
+  for (const entry of Array.isArray(raw.routes) ? raw.routes : []) {
+    const row = entry as { enabled?: unknown; signedIn?: unknown; families?: unknown } | null;
+    if (row?.enabled === false || row?.signedIn !== true || !Array.isArray(row.families)) continue;
+    for (const family of row.families) if (typeof family === "string" && family) out.add(family);
+  }
+  if (raw.builtins && typeof raw.builtins === "object") {
+    for (const [family, info] of Object.entries(raw.builtins as Record<string, unknown>)) {
+      const row = info as { enabled?: unknown; signedIn?: unknown } | null;
+      if (row?.signedIn === true && row.enabled !== false) out.add(family);
+    }
   }
   return out;
 }
@@ -102,6 +120,9 @@ export type SignIn = {
   harnessAuth?: Readonly<Record<string, HarnessAuthState>>;
   /// Harness families that currently have an enabled default route bound on this Mac.
   activeFamilyRoutes?: ReadonlySet<string>;
+  /// Harness families with a signed-in account (an added route or the CLI's own login) on this Mac
+  /// (`signedInAccountFamilies`): the picker never offers Log In for these.
+  signedInFamilies?: ReadonlySet<string>;
   /// Runs `login` for `harness` in a terminal tab; the pane checks again when it is back.
   logIn(harness: string, login: string): void;
   /// ``logIn``, resolving whether the host opened the tab: it opens a login only on the person's

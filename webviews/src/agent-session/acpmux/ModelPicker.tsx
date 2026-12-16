@@ -793,6 +793,7 @@ export function ModelPicker(given: ModelPickerProps) {
           ...(signedOut !== undefined ? { signedOut } : {}),
           ...(signInCtx?.harnessAuth !== undefined ? { harnessAuth: signInCtx.harnessAuth } : {}),
           ...(signInCtx?.activeFamilyRoutes !== undefined ? { activeFamilyRoutes: signInCtx.activeFamilyRoutes } : {}),
+          ...(signInCtx?.signedInFamilies !== undefined ? { signedInFamilies: signInCtx.signedInFamilies } : {}),
           ...(harness !== undefined ? { harness } : {}),
           ...(props.harnessFixed !== undefined ? { harnessFixed: props.harnessFixed } : {}),
           ...(sessionAuth !== undefined ? { sessionAuth } : {}),
@@ -806,6 +807,7 @@ export function ModelPicker(given: ModelPickerProps) {
       signedOut,
       signInCtx?.harnessAuth,
       signInCtx?.activeFamilyRoutes,
+      signInCtx?.signedInFamilies,
       catalog,
       props.harnessFixed,
       harness,
@@ -1677,6 +1679,9 @@ export function ModelPicker(given: ModelPickerProps) {
         !shown.length &&
         !more.length;
       const offersRefresh = !signInAction && (status === "unavailable" || awaitsModels) && !!catalogRefresh;
+      // A refresh running for a tab with no model yet (its first check, or Refresh models): the tab
+      // shows it loading, never "No models yet" under a "Refreshing models" row (cmux#85664).
+      const loadingModels = awaitsModels && offersRefresh && !statusNote && refreshStatus === "fetching";
       const loginCommand =
         !cloudServed && !missing && !entry.accountName
           ? (entry.login ?? terminalLoginFor([], catalog, entry.acpmuxHarness ?? entry.id))
@@ -1709,6 +1714,7 @@ export function ModelPicker(given: ModelPickerProps) {
               ...(awaitsModels && !cloudServed && !launchSuffix(entry.id) ? { checksOnShow: true as const } : {}),
             }
           : {}),
+        ...(loadingModels ? { loadingModels: true as const } : {}),
         ...(missing ? { notInstalled: true } : {}),
         ...(!cloudServed && props.setups?.[entry.acpmuxHarness ?? entry.id]
           ? { setup: props.setups[entry.acpmuxHarness ?? entry.id] }

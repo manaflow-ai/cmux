@@ -209,6 +209,9 @@ export type QuickFamily = {
   /// Its models have not come (check pending or never answered): showing its tab runs `logIn`
   /// (Refresh models) once per opening, so the check runs as a person's ask, not in the queue.
   checksOnShow?: true;
+  /// Its models are being asked for (a check or a refresh running) and none has come: the tab shows
+  /// a loading row, never "No models yet" (cmux#85664).
+  loadingModels?: true;
   /// Sets up a harness this machine does not have (its Install… row); it runs in place, so the
   /// menu stays open and shows its progress (`setup`).
   setUp?(): void;

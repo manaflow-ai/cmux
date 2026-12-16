@@ -1972,7 +1972,7 @@ export function ComposerPickers({
           harnessFixed={forks}
           {...(signIn
             ? {
-                signedOut: pickableSignedOut(signIn.signedOut, summary, signIn.activeFamilyRoutes, pickerEntries),
+                signedOut: pickableSignedOut(signIn.signedOut, summary, signIn.activeFamilyRoutes, pickerEntries, signIn.signedInFamilies),
                 onLogIn: signIn.logIn,
               }
             : {})}
@@ -3264,13 +3264,14 @@ export const SlashIcon = () => (
 
 /// Level names the pane writes itself ("Xhigh" reads Extra High).
 /// Signed-out harnesses the picker blocks, never a started chat's own or any harness whose family
-/// already has an enabled bound route (`activeFamilyRoutes`): a signed-out built-in CLI must not
-/// lock out models served by an added account route.
+/// already has an enabled bound route (`activeFamilyRoutes`) or a signed-in account
+/// (`signedInFamilies`): a signed-out built-in CLI must not lock out models served by an added account.
 function pickableSignedOut(
   signedOut: Readonly<Record<string, string>>,
   summary: AcpmuxSnapshot["summary"],
   activeFamilyRoutes?: ReadonlySet<string>,
   catalog?: readonly { id: string; family?: string; acpmuxHarness?: string }[],
+  signedInFamilies?: ReadonlySet<string>,
 ): Readonly<Record<string, string>> {
   const running = summary?.sessionId ? summary.harness : undefined;
   let next: Record<string, string> | undefined;
@@ -3280,7 +3281,9 @@ function pickableSignedOut(
     const cleared =
       harnessId === running ||
       Boolean(activeFamilyRoutes?.has(harnessId)) ||
-      Boolean(family && activeFamilyRoutes?.has(family));
+      Boolean(family && activeFamilyRoutes?.has(family)) ||
+      Boolean(signedInFamilies?.has(harnessId)) ||
+      Boolean(family && signedInFamilies?.has(family));
     if (cleared) {
       if (!next) next = { ...signedOut };
       delete next[harnessId];

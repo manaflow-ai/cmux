@@ -631,3 +631,49 @@ test("signed-out muse-code asks to sign in with Log In, and empty unproven muse-
   await act(async () => btn!.click());
   expect(logins).toEqual([["muse-code", "muse login"]]);
 });
+
+// cmux#85664: the Antigravity tab read "Sign in to use Antigravity models" with Log In above a
+// footer naming its signed-in account. A family with a signed-in account (an added route or the
+// CLI's own login, from `_acpmux/route/list`) never asks to log in, whatever its health check says.
+for (const [label, health, signedOut] of [
+  ["unknown health (keychain-only login)", "unknown", undefined],
+  ["a built-in CLI home found signed out", "signedOut", { antigravity: "agy login" }],
+] as const) {
+  test(`a signed-in Antigravity account with ${label} shows no Log In`, async () => {
+    const agy: Entry = { id: "antigravity", name: "Antigravity", family: "antigravity", kind: "acp", models: [] };
+    const { open } = await mountPicker({
+      entries: [claude, agy],
+      ...(signedOut ? { signedOut } : {}),
+      signIn: { harnessAuth: { antigravity: health }, signedInFamilies: new Set(["antigravity"]) },
+    });
+    const popup = await openTab(open, "Antigravity");
+    expect(popup.textContent).not.toContain("Sign in to use");
+    expect(popup.textContent).not.toContain("Signed out");
+    expect(action(popup, /^Log In$/)).toBeUndefined();
+  });
+}
+
+test("with no signed-in account, an Antigravity tab with no models still asks to log in", async () => {
+  const agy: Entry = { id: "antigravity", name: "Antigravity", family: "antigravity", kind: "acp", models: [] };
+  const { open } = await mountPicker({
+    entries: [claude, agy],
+    signIn: { harnessAuth: { antigravity: "unknown" }, signedInFamilies: new Set(["claude"]) },
+  });
+  const popup = await openTab(open, "Antigravity");
+  expect(action(popup, /^Log In$/)).toBeDefined();
+});
+
+// cmux#85664: while its first models load, the tab read "Refreshing models" above "No models yet".
+test("a tab whose models are refreshing shows a loading row, never No models yet", async () => {
+  const agy: Entry = { id: "antigravity", name: "Antigravity", family: "antigravity", kind: "acp", models: [] };
+  const { open } = await mountPicker({
+    entries: [claude, agy],
+    catalogRefreshStatus: "fetching",
+    signIn: { harnessAuth: { antigravity: "signedIn" } },
+  });
+  const popup = await openTab(open, "Antigravity");
+  expect(popup.querySelector("[data-loading-models]")?.textContent).toContain("Loading models");
+  expect(popup.textContent).not.toContain("No models yet");
+  expect(action(popup, /^Refreshing models$/)).toBeUndefined();
+  expect(action(popup, /^Log In$/)).toBeUndefined();
+});

@@ -114,6 +114,8 @@ export type PickerEntryAuthContext = {
   harnessAuth?: Readonly<Record<string, HarnessAuthState>>;
   /** Families with an enabled default route bound. */
   activeFamilyRoutes?: ReadonlySet<string>;
+  /** Families with a signed-in account (an added route or the CLI's own login), `signedInAccountFamilies`. */
+  signedInFamilies?: ReadonlySet<string>;
   /** Current chat harness id, if any. */
   harness?: string;
   /** Whether the picker is locked to the chat harness. */
@@ -191,17 +193,20 @@ export function resolveEntryLogin(
   if (ctx.cloudState !== undefined || entry.notInstalled || entry.accountName) return undefined;
   const id = entry.acpmuxHarness ?? entry.id;
   const fallback = () => entry.login ?? terminalLoginFor([], ctx.catalog, id) ?? "";
+  // A family with a signed-in account never asks to log in (cmux#85664): the footer names that
+  // account, and a model list still loading, a built-in CLI home found signed out or a probe's
+  // sign-in refusal under another home is no evidence that this Mac has no account.
+  const keys = [id, ...entry.ids, ...(entry.family ? [entry.family] : [])];
+  if (keys.some((key) => ctx.signedInFamilies?.has(key))) return undefined;
   const coveredByRoute = Boolean(
     ctx.activeFamilyRoutes?.has(id) || (entry.family && ctx.activeFamilyRoutes?.has(entry.family)),
   );
-  const fixedOwn = Boolean(ctx.harnessFixed && entry.ids.includes(ctx.harness ?? ""));
-  if (!coveredByRoute && !fixedOwn && ctx.signedOut) {
-    for (const candidate of [id, ...entry.ids]) {
-      if (Object.hasOwn(ctx.signedOut, candidate)) {
-        return ctx.signedOut[candidate] || fallback();
-      }
+  for (const candidate of [id, ...entry.ids]) {
+    if (!coveredByRoute && ctx.signedOut && Object.hasOwn(ctx.signedOut, candidate)) {
+      return ctx.signedOut[candidate] || fallback();
     }
   }
+  const fixedOwn = Boolean(ctx.harnessFixed && entry.ids.includes(ctx.harness ?? ""));
   if (!coveredByRoute && !fixedOwn && ctx.harnessAuth) {
     const health = [id, ...entry.ids]
       .map((candidate) => ctx.harnessAuth?.[candidate])
@@ -214,7 +219,7 @@ export function resolveEntryLogin(
     return fallback();
   }
   if (fixedOwn) return undefined;
-  if (!coveredByRoute && entry.signInRefusal) return fallback();
+  if (entry.signInRefusal && !coveredByRoute) return fallback();
   if (
     !coveredByRoute &&
     !entry.unavailable &&
@@ -225,7 +230,7 @@ export function resolveEntryLogin(
     const login = fallback();
     if (login) return login;
   }
-  if (coveredByRoute || !entry.unavailable) return undefined;
+  if (!entry.unavailable) return undefined;
   if (!isSignInRefusalText(entry.unavailable)) return undefined;
   return fallback();
 }
@@ -276,9 +281,6 @@ export type QuickTabAuthResult = {
   authBlockedOwner: boolean;
   ownerEmptyUnproven: boolean;
   notConnected: boolean;
-  /** The terminal login of the owner tab's harness (ACP Registry's or acpmux's), for the footer's
-   * Log in while it is not connected. */
-  ownerLogInCommand: string | undefined;
   shownAuthBlocked: boolean;
   shownNeedsLogIn: boolean;
   shownLogInCommand: string | undefined;
@@ -332,11 +334,6 @@ export function resolveQuickTabAuth(input: QuickTabAuthInput): QuickTabAuthResul
     !owner.note &&
     owner.models.length === 0 &&
     !owner.more?.length &&
-    // An empty list alone proves no sign-out: a harness whose probe has not run yet lists nothing
-    // too (a Chief daemon probed Antigravity on no read, and its tab read "No Antigravity account"
-    // while `agy` was signed in, 2026-12-16). Only a health check that ran and found no sign-in
-    // (signed out, expired or unknown) reads as not connected.
-    ownerHealthAuth !== undefined &&
     ownerHealthAuth !== "signedIn" &&
     !planAccount &&
     !rawActiveAccount &&
@@ -405,7 +402,6 @@ export function resolveQuickTabAuth(input: QuickTabAuthInput): QuickTabAuthResul
     authBlockedOwner,
     ownerEmptyUnproven,
     notConnected,
-    ownerLogInCommand: ownerLoginCmd,
     shownAuthBlocked,
     shownNeedsLogIn,
     shownLogInCommand,

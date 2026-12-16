@@ -733,6 +733,7 @@ import {
   type SignIn,
   SignInContext,
   boundFamilyRoutes,
+  signedInAccountFamilies,
   harnessAuthStates,
   isHarnessUnsigned,
   listedHarnessesKey,
@@ -2420,10 +2421,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }, [authRevalidating, settleRoute, snapshot.sessionId]);
   const harnessAuth = useMemo(() => harnessAuthStates(healthRows), [healthRows]);
   const [activeFamilyRoutes, setActiveFamilyRoutes] = useState<ReadonlySet<string>>(() => new Set());
+  const [signedInFamilies, setSignedInFamilies] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
     const client = directClient.current;
     if (!connected || !client || !healthLocal) {
       setActiveFamilyRoutes((held) => (held.size ? new Set() : held));
+      setSignedInFamilies((held) => (held.size ? new Set() : held));
       return;
     }
     let live = true;
@@ -2431,10 +2434,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       .then(() => client.routes())
       .then((reply) => {
         if (!live) return;
+        const same = (held: ReadonlySet<string>, next: Set<string>) =>
+          held.size === next.size && [...next].every((id) => held.has(id));
         const next = boundFamilyRoutes(reply);
-        setActiveFamilyRoutes((held) =>
-          held.size === next.size && [...next].every((id) => held.has(id)) ? held : next,
-        );
+        setActiveFamilyRoutes((held) => (same(held, next) ? held : next));
+        const accounts = signedInAccountFamilies(reply);
+        setSignedInFamilies((held) => (same(held, accounts) ? held : accounts));
       })
       .catch(() => undefined);
     return () => {
@@ -2475,6 +2480,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       signedOut,
       harnessAuth,
       activeFamilyRoutes,
+      signedInFamilies,
       sessionAuth,
       authPending: authPreflightPending,
       recheckSession,
@@ -2500,6 +2506,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       signedOut,
       harnessAuth,
       activeFamilyRoutes,
+      signedInFamilies,
       sessionAuth,
       authPreflightPending,
       recheckSession,
@@ -3942,8 +3949,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => ({
       listProcesses: (sessionId, recent, endedWithin) =>
         directClient.current?.listProcesses(sessionId, recent, endedWithin) ?? Promise.reject(new Error()),
-      listFinishedPage: (sessionId, limit, cursor) =>
-        directClient.current?.listFinishedProcessesPage(sessionId, limit, cursor) ?? Promise.reject(new Error()),
       listProcessCalls: (sessionId, calls) =>
         directClient.current?.listProcessCalls(sessionId, calls) ?? Promise.reject(new Error()),
       watchProcesses: (listener) => directClient.current?.watchProcesses(listener) ?? (() => undefined),
@@ -4036,9 +4041,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const fromOwn = shownSubagent === subagentView ? ownLogged?.views[shownSubagent] : undefined;
     return (fromOwn?.length ?? 0) > (fromChat?.length ?? 0) ? fromOwn : fromChat;
   }, [shownSubagent, snapshot.subagentViews, subagentView, ownLogged]);
-  // Background tasks stays windowed and streams older finished pages on demand so opening it with
-  // tens of thousands of finished commands never drains the whole process table over IPC.
-  const wholeProcessList = (sessionInfoOn && sessionInfoOpened) || (!sessionInfoOn && summaryCard.shown);
+  // The whole history is read only while a list of it shows: Session Info, the Background tasks
+  // panel, or the summary card (which lists every task when Session Info is off, SummaryTasks.tsx).
+  const wholeProcessList =
+    (sessionInfoOn && sessionInfoOpened) || backgroundOpen || (!sessionInfoOn && summaryCard.shown);
   // Otherwise the registry holds running processes, those ended last or within the tray's linger
   // (plus a minute for clocks, subagents/trayLinger.ts), and those of every call the transcript's
   // tasks and a subagent view's rows name, so the tray, running line and counts (`backgroundRows`,
@@ -13367,10 +13373,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     backgroundPanel,
     backgroundList,
     backgroundListing: listedSubagents.loading,
-    backgroundOmittedFinished: processRegistry.omitted ?? 0,
-    backgroundHasMoreFinished: processRegistry.hasMoreFinished ?? false,
-    backgroundLoadingMoreFinished: processRegistry.loadingMoreFinished ?? false,
-    onLoadMoreBackgroundFinished: processRegistry.loadMoreFinished,
     clientEpoch,
     backgroundFocus,
     stopSubagent,

@@ -1575,9 +1575,11 @@ function Columns({
       (owner.accountFamily ? signInCtx?.harnessAuth?.[owner.accountFamily] : undefined))
     : undefined;
   const ownerTargetAuth = owner ? targetAuthMap[owner.id]?.state : undefined;
+  // A bound route, or any signed-in account of the family (cmux#85664), covers it: no Log In.
   const ownerHasActiveRoute = Boolean(
     (owner?.accountFamily && signInCtx?.activeFamilyRoutes?.has(owner.accountFamily)) ||
-    (owner?.id && signInCtx?.activeFamilyRoutes?.has(owner.id)),
+    (owner?.id && signInCtx?.activeFamilyRoutes?.has(owner.id)) ||
+    hasSignedInAccount(owner, signInCtx?.signedInFamilies),
   );
   // No harness (empty Starred tab) or one this Mac lacks: no account to open.
   const avatarShown = !!owner && !owner.setUp;
@@ -1591,7 +1593,8 @@ function Columns({
     : undefined;
   const shownHasActiveRoute = Boolean(
     (shown?.accountFamily && signInCtx?.activeFamilyRoutes?.has(shown.accountFamily)) ||
-    (shown?.id && signInCtx?.activeFamilyRoutes?.has(shown.id)),
+    (shown?.id && signInCtx?.activeFamilyRoutes?.has(shown.id)) ||
+    hasSignedInAccount(shown, signInCtx?.signedInFamilies),
   );
   const tabAuth = resolveQuickTabAuth({
     owner,
@@ -1619,7 +1622,6 @@ function Columns({
     shownNeedsLogIn,
     shownLogInCommand,
     shownAwaitsSignIn,
-    ownerLogInCommand,
   } = tabAuth;
   useLayoutEffect(() => {
     if (!open) return;
@@ -1993,29 +1995,6 @@ function Columns({
   const hasAuthLogin = !!ownerAuthNote && canSessionLogin(auth!.verdict) && !!auth!.onLogin;
   const offerSettingsSignIn = notConnected && !canSignIn && !hasAuthLogin && !ownerAuthNote && canAdd;
   const showAddRow = canAdd && !(offerSettingsSignIn && others.length === 0 && harnessRows.length === 0);
-  // Not connected on a harness with no account list of cmux's own (Antigravity, an ACP Registry agent): the
-  // footer is its Log in, never a "No <harness> account" whose chevron opened an accounts view with nothing to
-  // pick (2026-12-16). Its sign-in runs in place when acpmux signs it in (`localAccountSignIn`), else the
-  // harness's own login (`agy acp --login`). Claude and Codex keep their account footer and Add account.
-  const terminalLogIn = ownerLogInCommand && signInCtx?.logIn ? signInCtx.logIn : undefined;
-  const footerLogIn =
-    notConnected &&
-    !!owner &&
-    !owner.notInstalled &&
-    !owner.setUp &&
-    !owner.locked &&
-    !planAccount &&
-    addFamily !== "claude" &&
-    addFamily !== "codex"
-      ? inPlaceAdd
-        ? () => openAdd("models")
-        : terminalLogIn
-          ? () => {
-              close();
-              terminalLogIn(owner.id, ownerLogInCommand!);
-            }
-          : undefined
-      : undefined;
   const openAccountsFromFooter = () => {
     if (offerSettingsSignIn && others.length === 0 && harnessRows.length === 0) {
       openAdd("models");
@@ -2767,7 +2746,11 @@ function Columns({
                     data-locked={locked ? "" : undefined}
                   >
                     {/* A Cloud Connect row leads with the action and shows a reason when the picker has one. */}
-                    {!query && shown?.logIn && (locked || shown.cloudSoon || (shown.logInLabel && !shown.note)) && (
+                    {/* A tab still loading its first models shows only its loading row (cmux#85664). */}
+                    {!query &&
+                      shown?.logIn &&
+                      !(tabEmpty && shown.loadingModels) &&
+                      (locked || shown.cloudSoon || (shown.logInLabel && !shown.note)) && (
                       <DrivenRow
                         kind="button"
                         className="acpmux-cols-row acpmux-cols-unlock"
@@ -2810,7 +2793,18 @@ function Columns({
                     )}
                     {/* A harness this Mac lacks (or a signed-out one) leads its list with its note and its
                   Install or Log In row, above its catalog models, where the eye lands first. */}
-                    {tabEmpty && (
+                    {tabEmpty && shown.loadingModels && !shown.setUp && !shownAwaitsSignIn && (
+                      <div
+                        className="acpmux-cols-row acpmux-cols-note"
+                        aria-disabled="true"
+                        aria-busy="true"
+                        data-loading-models=""
+                      >
+                        <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />
+                        <span className="acpmux-cols-name">{t("picker.loadingModels")}</span>
+                      </div>
+                    )}
+                    {tabEmpty && !(shown.loadingModels && !shown.setUp && !shownAwaitsSignIn) && (
                       <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                         <span className="acpmux-cols-name">
                           {shown.setUp
@@ -2982,24 +2976,7 @@ function Columns({
                 data-split={showDirectFooterAdd ? "" : undefined}
                 data-unsigned={unsigned ? "" : undefined}
               >
-                {avatarShown && footerLogIn ? (
-                  <button
-                    type="button"
-                    className="acpmux-cols-profile-bar"
-                    data-log-in=""
-                    aria-label={t("picker.signInTo", { harness: ownerName })}
-                    title={t("picker.signInTo", { harness: ownerName })}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={footerLogIn}
-                  >
-                    <span className="acpmux-cols-profile-lead">
-                      <span className="acpmux-cols-profile-icon" aria-hidden="true">
-                        <UserIcon size={14} />
-                      </span>
-                      <span className="acpmux-cols-profile-name">{t("harness.logIn")}</span>
-                    </span>
-                  </button>
-                ) : avatarShown ? (
+                {avatarShown ? (
                   showDirectFooterAdd ? (
                     <>
                       <div className="acpmux-cols-profile-foot-main">
@@ -3120,4 +3097,13 @@ function Columns({
       </Popover>
     </>
   );
+}
+
+/// Whether `family` (a tab) has a signed-in account on this Mac (`SignIn.signedInFamilies`).
+function hasSignedInAccount(
+  family: Pick<QuickFamily, "id" | "accountFamily"> | undefined,
+  signedInFamilies: ReadonlySet<string> | undefined,
+): boolean {
+  if (!family || !signedInFamilies) return false;
+  return signedInFamilies.has(family.id) || (!!family.accountFamily && signedInFamilies.has(family.accountFamily));
 }
