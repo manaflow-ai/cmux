@@ -68,7 +68,8 @@ class Plan(unittest.TestCase):
         # Run 40723548016, shard 4: three Cloud tests sat 300 s packed beside other suites, and pass alone.
         # The family later grew to 282 tests and its single own process deadlocked before the first test printed.
         plan = shards.plan(PACKAGE / "Tests", PACKAGE / "Package.swift", "all", 10)
-        cloud = [s for s in plan if s["filter"].startswith(r"^(CmuxNextAppTests\.Cloud")]
+        cloud = [s for s in plan
+                 if not s["skip"] and r"CmuxNextAppTests\.(?:Cloud" in s["filter"]]
         self.assertEqual(len(cloud), 2)
         self.assertEqual(sum(s["tests"] for s in cloud), 282)
         self.assertLess(max(s["tests"] for s in cloud), 1.5 * sum(s["tests"] for s in cloud) / len(cloud))
