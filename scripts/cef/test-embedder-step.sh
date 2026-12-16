@@ -76,13 +76,17 @@ fi
 # its subdirectories, TMPDIR among them, are the build user's, which a gui-session-v1 step runs as.
 WORK="${CMUX_EMBEDDER_WORK:-${TMPDIR:-${CI_JOB_DIR:-/tmp}}/cef-embedder}"
 rm -rf "$WORK"; mkdir -p "$WORK/in" "$WORK/cef" "$WORK/run"
-CONTROLLER="${CMUX_CI_CONTROLLER:-http://100.64.0.246:18765}"
+# The controller store: CMUX_CI_CONTROLLER (a fleet worker sets it), else this host's fleet config
+# (scripts/lib/fleet_controller.py), read only when an input comes from the store; nothing names it: the step stops.
+CONTROLLER="${CMUX_CI_CONTROLLER:-}"
 
 fetch() { # fetch <sha256:hex> <dest>: from the controller store (or a local test dir), sha256 checked
   local hex="${1#sha256:}" url
   if [[ -n "${CMUX_EMBEDDER_INPUT_DIR:-}" ]]; then
     cp "$CMUX_EMBEDDER_INPUT_DIR/$hex" "$2" || die "no input $hex"
   else
+    : "${CONTROLLER:=$(/usr/bin/env python3 -I "$(dirname "${BASH_SOURCE[0]}")/../lib/fleet_controller.py")}"
+    [[ -n "$CONTROLLER" ]] || die "no fleet controller to fetch $1 from (the reason is above): set CMUX_CI_CONTROLLER"
     url="$(curl -fsS -A cmux-fleet-recipe "$CONTROLLER/v1/artifacts/sha256:$hex/url" |
       /usr/bin/env python3 -c 'import json,sys; print(json.load(sys.stdin).get("url",""))')" || die "the controller has no $1 for this job"
     [[ "$url" == http* ]] || die "the controller gave no URL for $1"

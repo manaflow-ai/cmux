@@ -199,7 +199,6 @@ APPLY_SECONDS = 900
 APP_BUILD_MARGIN = 1.25
 APP_BUILD_FLOOR, APP_BUILD_CAP = APPLY_SECONDS, 4500
 APP_BUILD_UNREAD = 4080
-DEFAULT_CONTROLLER = "http://100.64.0.246:18765"
 FLEET_CLIENT_CONFIG = Path.home() / ".local/share/cmux-fleet-client/client.json"
 # The most a look waits for the copy's window to repaint (the release socket says nothing about paint, so the
 # window's own pixels are read: Repaint): after launch, a theme change, and an overlay reload.
@@ -4755,18 +4754,27 @@ def _ci_run(argv: list[str], cwd: Path | None = None, timeout: int = APPLY_SECON
 
 
 def _controller() -> str:
-    """The fleet controller cmux-ci talks to: CMUX_CI_CONTROLLER, else the fleet client's configured one."""
+    """The fleet controller cmux-ci talks to: CMUX_CI_CONTROLLER, else the fleet client's configured one. With neither
+    it raises OSError naming what to set, instead of asking an address that answers nothing."""
     url = os.environ.get("CMUX_CI_CONTROLLER", "")
     if not url:
         with contextlib.suppress(OSError, ValueError, AttributeError):
             url = str(json.loads(FLEET_CLIENT_CONFIG.read_text()).get("controller") or "")
-    return (url or DEFAULT_CONTROLLER).rstrip("/")
+    if not url:
+        raise OSError("no fleet controller is configured on this host: set CMUX_CI_CONTROLLER to its URL, or install "
+                      f"the cmux fleet client (cmux-ci), which writes {FLEET_CLIENT_CONFIG}")
+    return url.rstrip("/")
 
 
 def _linux_pool_metrics() -> dict | None:
     """The controller's 24 h view of the Linux pool's cmux builds (GET /v1/linux-pool metrics_24h), or None."""
     try:
-        request = urllib.request.Request(f"{_controller()}/v1/linux-pool", headers={"User-Agent": "cmux-hot-verify"})
+        controller = _controller()
+    except OSError as error:
+        print(f"hot-verify: no Linux pool metrics: {error}", file=sys.stderr)
+        return None
+    try:
+        request = urllib.request.Request(f"{controller}/v1/linux-pool", headers={"User-Agent": "cmux-hot-verify"})
         with urllib.request.urlopen(request, timeout=10) as response:
             metrics = json.loads(response.read()).get("metrics_24h")
     except (urllib.error.URLError, OSError, ValueError, AttributeError):

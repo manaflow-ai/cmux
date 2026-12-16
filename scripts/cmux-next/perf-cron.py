@@ -3002,17 +3002,26 @@ def same_range(a, b):
 
 # ---------- fleet (gateway) ----------
 
+class NoController(OSError):
+    """No CMUX_CI_CONTROLLER and no fleet client config on this host: nothing names the fleet controller."""
+
+
 def controller_url():
-    if os.environ.get("CMUX_CI_CONTROLLER"):
-        return os.environ["CMUX_CI_CONTROLLER"].rstrip("/")
-    for path in (os.path.expanduser("~/.local/share/cmux-fleet-client/client.json"),):
-        try:
-            url = json.load(open(path)).get("controller")
-            if url:
-                return url.rstrip("/")
-        except (OSError, ValueError):
-            pass
-    return "http://100.64.0.246:18765"
+    """CMUX_CI_CONTROLLER (the fleet-client action exports it), else the fleet client's client.json. With neither it
+    raises NoController (an OSError, so the fleet check and the part say "the controller did not answer" with this
+    reason) instead of asking an address that answers nothing. Inline, not scripts/lib/fleet_controller.py: the part
+    job checks out this one file."""
+    for name in ("CMUX_CI_CONTROLLER", "CMUX_FLEET_CONTROLLER"):
+        if os.environ.get(name, "").startswith(("http://", "https://")):
+            return os.environ[name].rstrip("/")
+    try:
+        url = str(json.load(open(os.path.expanduser("~/.local/share/cmux-fleet-client/client.json"))).get("controller") or "")
+    except (OSError, ValueError, AttributeError):
+        url = ""
+    if url:
+        return url.rstrip("/")
+    raise NoController("no fleet controller is configured on this host: set CMUX_CI_CONTROLLER to its URL, or install "
+                       "the cmux fleet client (cmux-ci), which writes ~/.local/share/cmux-fleet-client/client.json")
 
 
 # The controller's public idle-host feed (cmuxterm-hq#19352: GET /perf-cron/hosts.json, beside results.json):
