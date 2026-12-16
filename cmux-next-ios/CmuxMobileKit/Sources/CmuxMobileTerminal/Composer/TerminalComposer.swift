@@ -189,16 +189,16 @@ struct TerminalComposer: View {
         .buttonStyle(.cmuxPressFillInLabel)
         .disabled(!canSend)
         .contextMenu {
-            Button("Send without Return", systemImage: "arrow.up.to.line") {
+            Button(String(localized: "Send without Return", bundle: .module), systemImage: "arrow.up.to.line") {
                 model.sendWithoutReturn()
             }
         }
-        .accessibilityLabel(look.label == .sendFailed ? "Send failed" : look.label == .bareReturn ? "Return" : "Send")
-        .accessibilityValue(look.wait == .uploading ? "Waiting for attachments to upload"
-                            : look.wait == .uploadFailed ? "An attachment didn't upload" : "")
+        .accessibilityLabel(look.label == .sendFailed ? String(localized: "Send failed", bundle: .module) : look.label == .bareReturn ? String(localized: "Return", bundle: .module) : String(localized: "Send", bundle: .module))
+        .accessibilityValue(look.wait == .uploading ? String(localized: "Waiting for attachments to upload", bundle: .module)
+                            : look.wait == .uploadFailed ? String(localized: "An attachment didn't upload", bundle: .module) : "")
         // retry-prompt-ok: only once an upload was cancelled by the person or failed past the quiet
         // bound (AttachmentUploads retries by itself until then, and in the background after).
-        .accessibilityHint(look.wait == .uploadFailed ? "Retry or remove the attachments that didn't upload" : "")
+        .accessibilityHint(look.wait == .uploadFailed ? String(localized: "Retry or remove the attachments that didn't upload", bundle: .module) : "")
         .accessibilityIdentifier("terminal.composer.send")
     }
 
@@ -339,16 +339,16 @@ struct TerminalAttachMenu: View, Equatable {
         TerminalAttachMenuProbe.builds[ObjectIdentifier(model), default: 0] += 1
         #endif
         return Menu {
-            Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
-            Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
-            Button("Paste", systemImage: "doc.on.clipboard") { actions.paste() }
+            Button(String(localized: "Photo Library", bundle: .module), systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
+            Button(String(localized: "Choose Files", bundle: .module), systemImage: "folder") { model.showFileImporter = true }
+            Button(String(localized: "Paste", bundle: .module), systemImage: "doc.on.clipboard") { actions.paste() }
             Section {
                 if TerminalCameraPicker.isAvailable {
-                    Button("Camera", systemImage: "camera") { model.showCamera = true }
+                    Button(String(localized: "Camera", bundle: .module), systemImage: "camera") { model.showCamera = true }
                 } else {
                     Button {} label: {
-                        Label("Camera", systemImage: "camera")
-                        Text("No camera on this device")
+                        Label(String(localized: "Camera", bundle: .module), systemImage: "camera")
+                        Text("No camera on this device", bundle: .module)
                     }
                     .disabled(true)
                 }
@@ -357,7 +357,7 @@ struct TerminalAttachMenu: View, Equatable {
             ComposerCircleLabel(systemImage: "paperclip")
         }
         .buttonStyle(.cmuxPressFill)
-        .accessibilityLabel("Add Attachment")
+        .accessibilityLabel(String(localized: "Add Attachment", bundle: .module))
         .accessibilityIdentifier("terminal.composer.attach")
     }
 }
@@ -382,7 +382,7 @@ struct TerminalComposerVoiceButton: View {
                     .symbolEffect(.variableColor.iterative, isActive: active)
             }
             .buttonStyle(.cmuxPressFill)
-            .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
+            .accessibilityLabel(active ? String(localized: "End Voice Mode", bundle: .module) : String(localized: "Voice Mode", bundle: .module))
             .accessibilityIdentifier("terminal.composer.voice")
         }
     }
@@ -444,7 +444,7 @@ struct AttachmentStrip: View {
                         // Tap opens it full screen before it is sent.
                         .onTapGesture { model.previewAttachment(attachment.id) }
                         .accessibilityAddTraits(.isButton)
-                        .accessibilityHint("Opens a preview")
+                        .accessibilityHint(String(localized: "Opens a preview", bundle: .module))
                         .attachmentUploadAccessibility(model.uploads.phase(attachment.id.uuidString),
                                                        cancel: { model.cancelUpload(attachment.id) },
                                                        retry: { model.retryUpload(attachment.id) })
@@ -465,7 +465,7 @@ struct AttachmentStrip: View {
                             }
                             .buttonStyle(.cmuxPressGlass)
                             .offset(x: 16, y: -16)
-                            .accessibilityLabel("Remove \(attachment.name)")
+                            .accessibilityLabel(String(localized: "Remove \(attachment.name)", bundle: .module))
                         }
                 }
             }

@@ -310,27 +310,27 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
                              suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard selection != nil else { return nil }
-        let copy = UIAction(title: String(localized: "Copy"), image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in self?.copy() }
-        let all = UIAction(title: String(localized: "Select All"), image: UIImage(systemName: "selection.pin.in.out")) { [weak self] _ in
+        let copy = UIAction(title: String(localized: "Copy", bundle: .module), image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in self?.copy() }
+        let all = UIAction(title: String(localized: "Select All", bundle: .module), image: UIImage(systemName: "selection.pin.in.out")) { [weak self] _ in
             self?.selectAll()
         }
         guard let selection, openLink != nil, let link = linkIn(selection) else { return UIMenu(children: [copy, all]) }
         let rows: [UIAction] = linkMenu(link).map { item in
             switch item {
             case .openLink:
-                UIAction(title: String(localized: "Open Link"), image: UIImage(systemName: "globe"),
+                UIAction(title: String(localized: "Open Link", bundle: .module), image: UIImage(systemName: "globe"),
                          identifier: UIAction.Identifier("terminal.selection.openLink")) { [weak self] _ in
                     self?.clear()
                     self?.openLink?(link, .openLink)
                 }
             case .openInSafari:
-                UIAction(title: String(localized: "Open in Safari"), image: UIImage(systemName: "safari"),
+                UIAction(title: String(localized: "Open in Safari", bundle: .module), image: UIImage(systemName: "safari"),
                          identifier: UIAction.Identifier("terminal.selection.openInSafari")) { [weak self] _ in
                     self?.clear()
                     self?.openLink?(link, .openInSafari)
                 }
             case .copyLink:
-                UIAction(title: link.isFileURL ? String(localized: "Copy Path") : String(localized: "Copy Link"),
+                UIAction(title: link.isFileURL ? String(localized: "Copy Path", bundle: .module) : String(localized: "Copy Link", bundle: .module),
                          image: UIImage(systemName: "link"),
                          identifier: UIAction.Identifier("terminal.selection.copyLink")) { [weak self] _ in
                     UIPasteboard.general.string = TerminalSelectionLink.copyText(link)
@@ -405,7 +405,7 @@ private final class SelectionHandleView: UIView {
         addSubview(caret)
         addSubview(knob)
         isAccessibilityElement = true
-        accessibilityLabel = isStart ? String(localized: "Selection start") : String(localized: "Selection end")
+        accessibilityLabel = isStart ? String(localized: "Selection start", bundle: .module) : String(localized: "Selection end", bundle: .module)
     }
 
     @available(*, unavailable)

@@ -73,13 +73,13 @@ public enum TerminalConnectionState: Sendable, Equatable {
     public var label: String? {
         switch self {
         case .connecting(let mac):
-            guard let mac, !mac.isEmpty else { return "Connecting…" }
-            return "Connecting to \(mac)…"
+            guard let mac, !mac.isEmpty else { return String(localized: "Connecting…", bundle: .module) }
+            return String(localized: "Connecting to \(mac)…", bundle: .module)
         case .reattaching:
-            return "Reattaching…"
+            return String(localized: "Reattaching…", bundle: .module)
         case .offline(let mac):
-            guard let mac, !mac.isEmpty else { return "Your Mac is offline" }
-            return "\(mac) is offline"
+            guard let mac, !mac.isEmpty else { return String(localized: "Your Mac is offline", bundle: .module) }
+            return String(localized: "\(mac) is offline", bundle: .module)
         case .failed(let message):
             return message
         case .attached:
@@ -91,12 +91,16 @@ public enum TerminalConnectionState: Sendable, Equatable {
     /// `LinkNoticeGrace.delay` (nil: attached). Plain words, never a
     /// transport error ("daemon channel closed").
     public var quietLine: String? {
-        func named(_ mac: String?) -> String { mac.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac" }
+        func named(_ mac: String?) -> String? { mac.flatMap { $0.isEmpty ? nil : $0 } }
         switch self {
-        case .connecting(let mac): return "Connecting to \(named(mac))…"
-        case .reattaching(let mac): return "Reconnecting to \(named(mac))…"
+        case .connecting(let mac):
+            guard let mac = named(mac) else { return String(localized: "Connecting to your Mac…", bundle: .module) }
+            return String(localized: "Connecting to \(mac)…", bundle: .module)
+        case .reattaching(let mac):
+            guard let mac = named(mac) else { return String(localized: "Reconnecting to your Mac…", bundle: .module) }
+            return String(localized: "Reconnecting to \(mac)…", bundle: .module)
         case .offline: return label
-        case .failed: return "Can't reach this terminal"
+        case .failed: return String(localized: "Can't reach this terminal", bundle: .module)
         case .attached: return nil
         }
     }
@@ -135,10 +139,13 @@ public enum TerminalConnectionState: Sendable, Equatable {
     /// once the terminal is back, or comes back to the composer if it never
     /// comes (``TerminalSessionEvent/inputNotSent(bytes:)``).
     public var composerNotSentNotice: String? {
-        func named(_ mac: String?) -> String { mac.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac" }
         switch self {
         case .attached: return nil
-        case .offline(let mac): return "Not sent: \(named(mac)) is offline. Send again when it's back."
+        case .offline(let mac):
+            guard let mac, !mac.isEmpty else {
+                return String(localized: "Not sent: your Mac is offline. Send again when it's back.", bundle: .module)
+            }
+            return String(localized: "Not sent: \(mac) is offline. Send again when it's back.", bundle: .module)
         case .failed(let message): return message
         // A first attach usually lands within a few hundred ms: the send
         // goes to the session, which holds it that long and says so if the
@@ -149,7 +156,7 @@ public enum TerminalConnectionState: Sendable, Equatable {
     }
 
     /// Said once keys typed during an outage were dropped (``TerminalSessionEvent/inputNotSent(bytes:)``).
-    public static let inputNotSentNotice = "Keys typed while your Mac was unreachable were not sent."
+    public static var inputNotSentNotice: String { String(localized: "Keys typed while your Mac was unreachable were not sent.", bundle: .module) }
 
     /// The composer notice once keys typed into this terminal reached the Mac
     /// (``TerminalSessionEvent/inputSent(bytes:)``): "keys were not sent" goes,
@@ -169,7 +176,7 @@ public enum TerminalConnectionState: Sendable, Equatable {
     /// been working for 6 minutes), and at once when the person dismisses it.
     public static let inputNotSentNoticeHold: TimeInterval = 8
     /// Said when the composer's message did not reach the Mac's terminal (its text is back in the composer).
-    public static let composerSendNotSentNotice = "Your message was not sent."
+    public static var composerSendNotSentNotice: String { String(localized: "Your message was not sent.", bundle: .module) }
 }
 
 /// One terminal on a Mac, as the phone sees it: bytes in, input out, resize and

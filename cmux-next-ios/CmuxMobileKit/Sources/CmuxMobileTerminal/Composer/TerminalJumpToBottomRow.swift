@@ -33,14 +33,14 @@ struct TerminalJumpToBottomRow: View {
         Button {
             model.scrollToBottom()
         } label: {
-            Label("Jump to bottom", systemImage: "arrow.down")
+            Label(String(localized: "Jump to bottom", bundle: .module), systemImage: "arrow.down")
                 .font(.footnote.weight(.semibold))
                 .padding(.horizontal, 12)
                 .frame(height: 28)
                 .glassSurface(in: .rect(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
         }
         .buttonStyle(.cmuxPressFill)
-        .accessibilityLabel("Scroll to bottom")
+        .accessibilityLabel(String(localized: "Scroll to bottom", bundle: .module))
         .accessibilityIdentifier("terminal.jumpToBottom")
         .padding(.bottom, TerminalDockMetrics.keyRowGap)
         .frame(maxWidth: .infinity, alignment: .center)

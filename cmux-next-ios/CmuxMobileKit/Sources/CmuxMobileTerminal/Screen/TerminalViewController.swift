@@ -701,7 +701,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         scrollToBottomButton.configuration?.image = UIImage(systemName: "arrow.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
         scrollToBottomButton.configuration?.cornerStyle = .capsule
         scrollToBottomButton.tintColor = .label
-        scrollToBottomButton.accessibilityLabel = "Scroll to bottom"
+        scrollToBottomButton.accessibilityLabel = String(localized: "Scroll to bottom", bundle: .module)
         scrollToBottomButton.alpha = 0
         scrollToBottomButton.translatesAutoresizingMaskIntoConstraints = false
         scrollToBottomButton.addAction(UIAction { [weak self] _ in self?.scrollToBottom(animated: true) }, for: .primaryActionTriggered)
@@ -4132,17 +4132,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The Mac's Send Text…: a field whose text is typed into the terminal as is, no Return.
     func presentSendText() {
         guard presentedViewController == nil else { return }
-        let alert = UIAlertController(title: String(localized: "Send Text"),
-                                      message: String(localized: "Typed into the terminal as is, without Return."),
+        let alert = UIAlertController(title: String(localized: "Send Text", bundle: .module),
+                                      message: String(localized: "Typed into the terminal as is, without Return.", bundle: .module),
                                       preferredStyle: .alert)
         alert.addTextField { field in
-            field.placeholder = String(localized: "Text")
+            field.placeholder = String(localized: "Text", bundle: .module)
             field.autocapitalizationType = .none
             field.autocorrectionType = .no
             field.accessibilityIdentifier = "terminal.sendText.field"
         }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        let send = UIAlertAction(title: String(localized: "Send"), style: .default) { @MainActor [weak self, weak alert] _ in
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel", bundle: .module), style: .cancel))
+        let send = UIAlertAction(title: String(localized: "Send", bundle: .module), style: .default) { @MainActor [weak self, weak alert] _ in
             guard let text = alert?.textFields?.first?.text else { return }
             self?.model.sendText(text)
         }
@@ -4152,7 +4152,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        let toggle = UIKeyCommand(title: String(localized: "Toggle Copy Mode"), action: #selector(toggleCopyMode),
+        let toggle = UIKeyCommand(title: String(localized: "Toggle Copy Mode", bundle: .module), action: #selector(toggleCopyMode),
                                   input: "m", modifierFlags: [.command, .shift])
         toggle.wantsPriorityOverSystemBehavior = true
         return [toggle]
