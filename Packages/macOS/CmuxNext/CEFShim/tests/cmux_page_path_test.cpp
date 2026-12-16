@@ -648,6 +648,17 @@ int main() {
            "cmux-page is standard, secure, CORS, fetch and code cache, nothing else (no local, CSP bypass or isolation)");
   }
 
+  // Artifact bootstrap frame pacing parity with PageArtifactFrame.swift.
+  {
+    const std::string doc(cmux_shim::kArtifactDocument);
+    Expect(doc.find("data.measureHeight !== false") != std::string::npos,
+           "C++ artifact bootstrap skips ResizeObserver when measureHeight is false");
+    Expect(doc.find("requestAnimationFrame") != std::string::npos,
+           "C++ artifact bootstrap coalesces ResizeObserver sizing onto requestAnimationFrame");
+    Expect(doc.find("lastHeight") != std::string::npos,
+           "C++ artifact bootstrap deduplicates unchanged cmux-render-size heights");
+  }
+
   std::string cleanup = "rm -rf '" + made + "' '" + base + "'";
   if (system(cleanup.c_str()) != 0) std::cerr << "warning: could not remove " << base << "\n";
   std::cout << g_cases << " cases, " << g_failures << " failures\n";
