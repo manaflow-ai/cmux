@@ -668,7 +668,12 @@ public final class NativeMarkdownView: UIView {
         fillLabels(all: false)
     }
 
-    /// Sets the text of the waiting labels near what the window shows (a screen above and below it), and with
+    /// How far past what the window shows a label gets its text before it scrolls in: a few frames of a fast
+    /// fling. The link sets those that come within it each frame, so a frame draws about what the scroll
+    /// brought in, not a screen or more of text at once.
+    static let fillMargin: CGFloat = 320
+
+    /// Sets the text of the waiting labels near what the window shows (`fillMargin` above and below it), and with
     /// `tick` one more, the nearest; the rest wait for the display link, a frame at a time. `all`: every one now
     /// (a selection, which may run past what shows).
     public func fillLabels(all: Bool = true) { fill(all: all, tick: false) }
@@ -679,7 +684,7 @@ public final class NativeMarkdownView: UIView {
             return
         }
         let shown = visibleRect()
-        let near = shown.map { $0.insetBy(dx: 0, dy: -max($0.height, 600)) }
+        let near = shown.map { $0.insetBy(dx: 0, dy: -Self.fillMargin) }
         for index in unfilled.keys.sorted() where all || near.map({ labels[index].frame.intersects($0) }) == true {
             labels[index].attributedText = unfilled.removeValue(forKey: index)
         }
