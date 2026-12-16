@@ -104,14 +104,15 @@ require('node:child_process').execFileSync = (exe, args, options) => {
   if (options.env.CHECKPOINT_KEY) throw Error('key in child environment');
   fs.appendFileSync('calls', [exe, ...args].join(' ') + '\\n');
   if (exe.endsWith('hdiutil') && args[0] === 'attach')
-    fs.mkdirSync(args[args.length-2] + '/cmux NIGHTLY.app');
+    fs.mkdirSync(args[args.length-2] + '/' + (process.env.CHANNEL_APP_NAME || 'cmux NIGHTLY') + '.app');
   if (exe.endsWith('ditto')) fs.mkdirSync(args[1]);
   if (exe.endsWith('plutil')) return ({
-    CFBundleIdentifier: 'com.cmuxterm.app.nightly', CFBundleVersion: '4969911799301',
-    CFBundleShortVersionString: '2.0.0-nightly.4969911799301',
+    CFBundleIdentifier: process.env.CHANNEL_BUNDLE_ID || 'com.cmuxterm.app.nightly',
+    CFBundleVersion: process.env.NIGHTLY_BUILD || '4969911799301',
+    CFBundleShortVersionString: process.env.NIGHTLY_MARKETING_VERSION || '2.0.0-nightly.4969911799301',
     CMUXCommit: process.env.COMMIT_OVERRIDE || '1f9ce5f', CFBundleExecutable: 'cmux'
   })[args[1]];
-  if (exe.endsWith('lipo')) return 'arm64';
+  if (exe.endsWith('lipo')) return process.env.LIPO_ARCHS_OVERRIDE || 'arm64';
   if (exe.endsWith(process.env.BAD_TOOL || 'no-such-tool')) throw Error('native verification failed');
   return '';
 };
@@ -275,6 +276,170 @@ require('node:child_process').execFileSync = (exe, args, options) => {
         for name in ordered[5:]:
             self.assertNotIn("checkpoint", self.steps[name].get("if", ""))
 
+
+
+class MatrixSignedCheckpoint(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+        cls.job = workflow["jobs"]["build-sign-notarize-nightly"]
+        cls.steps = {s.get("name"): s for s in cls.job["steps"]}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.mock = self.root / "native.cjs"
+        self.mock.write_text("""
+const fs = require('node:fs');
+require('node:child_process').execFileSync = (exe, args, options) => {
+  if (options.env.CHECKPOINT_KEY) throw Error('key in child environment');
+  fs.appendFileSync('calls', [exe, ...args].join(' ') + '\\n');
+  if (exe.endsWith('hdiutil') && args[0] === 'attach')
+    fs.mkdirSync(args[args.length - 2] + '/' + process.env.CHANNEL_APP_NAME + '.app');
+  if (exe.endsWith('ditto')) fs.mkdirSync(args[1]);
+  if (exe.endsWith('plutil')) return ({
+    CFBundleIdentifier: process.env.CHANNEL_BUNDLE_ID,
+    CFBundleVersion: process.env.NIGHTLY_BUILD,
+    CFBundleShortVersionString: process.env.NIGHTLY_MARKETING_VERSION,
+    CMUXCommit: process.env.COMMIT_OVERRIDE || '1f9ce5f',
+    CFBundleExecutable: 'cmux',
+  })[args[1]];
+  if (exe.endsWith('lipo')) return process.env.LIPO_ARCHS_OVERRIDE;
+  return '';
+};
+""", encoding="utf-8")
+
+    def run_variant_lifecycle(self, variant: str, lipo_archs: str, *, override_restore_lipo: str | None = None,
+                              override_restore_variant: str | None = None, expect_ok: bool = True):
+        case_dir = Path(tempfile.mkdtemp(prefix=f"case-{variant}-", dir=self.root))
+        first = case_dir / "first"
+        retry = case_dir / "retry"
+        first.mkdir()
+        retry.mkdir()
+        dmg_prefix = "cmux-rc-macos"
+        release = f"{dmg_prefix}-{variant}.dmg"
+        immutable = f"{dmg_prefix}-{variant}-{BUILD}.dmg"
+        payload = BYTES + variant.encode()
+        for name in (release, immutable):
+            (first / name).write_bytes(payload)
+        manifest = f"remote-daemon-assets/cmuxd-remote-manifest-{BUILD}.json"
+        (first / manifest).parent.mkdir(parents=True, exist_ok=True)
+        (first / manifest).write_bytes(b"{}")
+        (first / f"accepted-dmg-{variant}-{BUILD}").write_text("18aae875-4c11-4d9d-ae2e-3915d692ba52\n")
+        key_hex = hashlib.sha256(f"deterministic-key-{variant}".encode()).hexdigest()
+        base_env = dict(
+            os.environ,
+            GITHUB_REPOSITORY="manaflow-ai/cmux",
+            GITHUB_EVENT_NAME="push",
+            GITHUB_REF="refs/heads/rc/v2.0.0",
+            GITHUB_WORKFLOW_REF="manaflow-ai/cmux/.github/workflows/nightly.yml@refs/heads/rc/v2.0.0",
+            GITHUB_JOB="build-sign-notarize-nightly",
+            GITHUB_RUN_ID=RUN,
+            GITHUB_SHA=SOURCE,
+            GITHUB_WORKFLOW_SHA=SOURCE,
+            BUILD_SHA=SOURCE,
+            NIGHTLY_BUILD=BUILD,
+            NIGHTLY_VARIANT=variant,
+            TRACK="rc",
+            SIGN_CHANNEL="rc",
+            CHANNEL_BUNDLE_ID="com.cmuxterm.app.rc",
+            CHANNEL_APP_NAME="cmux RC",
+            CHANNEL_DMG_PREFIX=dmg_prefix,
+            NIGHTLY_DMG_RELEASE=release,
+            NIGHTLY_DMG_IMMUTABLE=immutable,
+            NIGHTLY_MARKETING_VERSION=f"2.0.0-rc.{BUILD}",
+            CHECKPOINT_KEY=key_hex,
+            CHECKPOINT_CEF="false",
+            CHECKPOINT_LANGUAGES="false",
+            CHECKPOINT_TOOLS="none",
+            LIPO_ARCHS_OVERRIDE=lipo_archs,
+            NODE_OPTIONS="--require=" + str(self.mock),
+        )
+        save_res = subprocess.run(
+            ["node", str(ROOT / "scripts/nightly/signed-checkpoint.cjs"), "save"],
+            cwd=first,
+            env=dict(base_env, RUNNER_TEMP=str(first), GITHUB_RUN_ATTEMPT="1",
+                     GITHUB_OUTPUT=str(first / "outputs"), GITHUB_ENV=str(first / "environment")),
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(save_res.returncode, 0, save_res.stderr)
+        self.assertEqual((first / "outputs").read_text(), "sealed=true\n")
+        sealed = first / f"nightly-checkpoint-{variant}-1"
+        restore_variant = override_restore_variant or variant
+        download = retry / f"nightly-checkpoint-{restore_variant}-2"
+        shutil.copytree(sealed, download)
+        shutil.rmtree(first)
+
+        restore_env = dict(
+            base_env,
+            RUNNER_TEMP=str(retry),
+            GITHUB_RUN_ATTEMPT="2",
+            GITHUB_OUTPUT=str(retry / "outputs"),
+            GITHUB_ENV=str(retry / "environment"),
+            LIPO_ARCHS_OVERRIDE=override_restore_lipo or lipo_archs,
+        )
+        if override_restore_variant:
+            restore_env["NIGHTLY_VARIANT"] = override_restore_variant
+            restore_env["NIGHTLY_DMG_RELEASE"] = f"{dmg_prefix}-{override_restore_variant}.dmg"
+            restore_env["NIGHTLY_DMG_IMMUTABLE"] = f"{dmg_prefix}-{override_restore_variant}-{BUILD}.dmg"
+        res = subprocess.run(
+            ["node", str(ROOT / "scripts/nightly/signed-checkpoint.cjs"), "restore"],
+            cwd=retry,
+            env=restore_env,
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(res.returncode == 0, expect_ok, res.stderr)
+        if expect_ok:
+            self.assertEqual((retry / "outputs").read_text(), "restored=true\n")
+            for name in (release, immutable):
+                self.assertEqual((retry / name).read_bytes(), payload)
+            self.assertIn("cmux RC.app", (retry / "environment").read_text())
+        else:
+            self.assertFalse((retry / "outputs").exists())
+
+    def test_intel_x86_64_and_universal_rc_checkpoints_round_trip(self):
+        for variant, archs in [("x86_64", "x86_64"), ("universal", "x86_64 arm64"), ("arm64", "arm64")]:
+            with self.subTest(variant=variant):
+                self.run_variant_lifecycle(variant, archs, expect_ok=True)
+
+    def test_rejects_lipo_arch_mismatch_for_intel_and_universal(self):
+        with self.subTest(case="arm64_binary_in_x86_64_dmg"):
+            self.run_variant_lifecycle("x86_64", "x86_64", override_restore_lipo="arm64", expect_ok=False)
+        with self.subTest(case="arm64_only_in_universal_dmg"):
+            self.run_variant_lifecycle("universal", "arm64 x86_64", override_restore_lipo="arm64", expect_ok=False)
+        with self.subTest(case="x86_64_only_in_universal_dmg"):
+            self.run_variant_lifecycle("universal", "arm64 x86_64", override_restore_lipo="x86_64", expect_ok=False)
+
+    def test_rejects_cross_variant_checkpoint_swap(self):
+        self.run_variant_lifecycle("arm64", "arm64", override_restore_variant="x86_64",
+                                   override_restore_lipo="x86_64", expect_ok=False)
+
+    def test_matrix_job_gate_ordering_and_per_variant_artifact_names(self):
+        names = [s.get("name") for s in self.job["steps"]]
+        ordered = [
+            "Download the encrypted Nightly checkpoint",
+            "Authenticate the notarized Nightly checkpoint",
+            "Import signing cert",
+            "Codesign apps",
+            "Notarize app ticket through final DMG",
+            "Finish the signed-app checks",
+            "Delete signing keychain after the DMG signature",
+            "Seal the notarized Nightly checkpoint",
+            "Retain the encrypted Nightly checkpoint",
+            "Gate distribution with syspolicy_check",
+            "Generate Sparkle appcasts (nightly)",
+            "Upload nightly variant artifacts",
+        ]
+        self.assertEqual([names.index(n) for n in ordered], sorted(names.index(n) for n in ordered))
+        self.assertEqual(
+            self.steps["Download the encrypted Nightly checkpoint"]["with"]["name"],
+            "nightly-sealed-${{ matrix.variant }}-${{ github.run_id }}-1",
+        )
+        self.assertEqual(
+            self.steps["Retain the encrypted Nightly checkpoint"]["with"]["name"],
+            "nightly-sealed-${{ matrix.variant }}-${{ github.run_id }}-1",
+        )
 
 if __name__ == "__main__":
     unittest.main()

@@ -3350,20 +3350,45 @@ jobs:
         name: Embed verified SSH daemon manifest
         if: ${{ !env.LEFT_SLOT }}
         run: s=scripts/ci/nightly-steps/sign-embed-ssh-daemon-manifest.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash -e "$s"
+      - name: Download the encrypted Nightly checkpoint
+        id: checkpoint-download
+        if: >-
+          github.run_attempt > 1 && github.repository == 'manaflow-ai/cmux' &&
+          (needs.decide.outputs.track == 'rc' || needs.decide.outputs.track == 'nightly-next') &&
+          needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' &&
+          needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.no_publish != 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: *a-download
+        with:
+          name: &matrix-checkpoint-name nightly-sealed-${{ matrix.variant }}-${{ github.run_id }}-1
+          path: &matrix-checkpoint-dir ${{ runner.temp }}/nightly-checkpoint-${{ matrix.variant }}-${{ github.run_attempt }}
+      - name: Authenticate the notarized Nightly checkpoint
+        id: checkpoint
+        if: steps.checkpoint-download.outcome == 'success' && !env.LEFT_SLOT
+        timeout-minutes: 10
+        env: &matrix-checkpoint-env
+          CHECKPOINT_KEY: ${{ secrets.RELEASE_DMG_CHECKPOINT_KEY || secrets.NIGHTLY_DMG_CHECKPOINT_KEY }}
+          BUILD_SHA: *build-sha
+          SIGN_CHANNEL: ${{ needs.decide.outputs.sign_channel }}
+          CHECKPOINT_CEF: ${{ needs.decide.outputs.track == 'nightly-next' && vars.CMUX_NEXT_CEF_ON_DEMAND == '1' }}
+          CHECKPOINT_LANGUAGES: ${{ needs.decide.outputs.track == 'nightly-next' && (vars.CMUX_NEXT_LANGUAGE_PACKS || '1') != '0' }}
+          CHECKPOINT_TOOLS: ${{ needs.decide.outputs.track == 'nightly-next' && (vars.CMUX_NEXT_TOOL_PACKS || 'default') || 'none' }}
+        run: k=scripts/create-dmg-kit.sh; [ -f "$k" ] || k=.nightly-signing-control/$k; s=scripts/nightly/signed-checkpoint.cjs; [ -f "$s" ] || s=.nightly-signing-control/$s; PATH="$RUNNER_TEMP/create-dmg-kit/bin:$PATH" bash "$k" run node "$s" restore
       - name: Import signing cert
-        if: ${{ !env.LEFT_SLOT }}
+        if: steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT
         env: &nightly-env-dup-1
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: ./scripts/ci/signing-keychain.sh create
       - name: Embed channel provisioning profile
-        if: needs.decide.outputs.profile_channel != '' && !env.LEFT_SLOT
+        if: needs.decide.outputs.profile_channel != '' && steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT
         env: &next-profile-inputs
           APP_PROVISIONING_PROFILE_BASE64: ${{ (needs.decide.outputs.profile_channel == 'NIGHTLY' && secrets.APPLE_NIGHTLY_PROVISIONING_PROFILE_BASE64 || needs.decide.outputs.profile_channel == 'RC' && secrets.APPLE_RC_PROVISIONING_PROFILE_BASE64 || needs.decide.outputs.profile_channel == 'RELEASE' && secrets.APPLE_RELEASE_PROVISIONING_PROFILE_BASE64 || '') }}
           PROFILE_SECRET_NAME: APPLE_${{ needs.decide.outputs.profile_channel }}_PROVISIONING_PROFILE_BASE64
         run: bash -e scripts/ci/nightly-steps/embed-provisioning-profile.sh
       - name: Codesign apps
-        if: ${{ !env.LEFT_SLOT }}
+        if: steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT
         env: &next-sign-inputs
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           CMUX_NEXT_CEF_ON_DEMAND: ${{ needs.decide.outputs.track == 'nightly-next' && vars.CMUX_NEXT_CEF_ON_DEMAND == '1' && '1' || '' }}
@@ -3442,12 +3467,12 @@ jobs:
 
 
       - name: Import signing cert for the DMG signature
-        if: ${{ !env.LEFT_SLOT }}
+        if: steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT
         env: *nightly-env-dup-1
         run: ./scripts/ci/signing-keychain.sh create
       - name: Notarize app ticket through final DMG
         id: notarize-nightly
-        if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && !env.LEFT_SLOT
+        if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT
         timeout-minutes: ${{ needs.decide.outputs.notary_test == 'true' && 205 || 130 }}
         env:
           CMUX_NOTARY_WAIT_TIMEOUT: ${{ needs.decide.outputs.notary_test == 'true' && '160m' || needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && '20m' || '40m' }}
@@ -3463,11 +3488,16 @@ jobs:
           CMUX_DEFER_LAUNCH_SMOKES: "true"
           CMUX_DEFER_DMG_VERIFY: "true"
         run: &nightly-notarize-dmg |
+          set -eo pipefail
           k=scripts/create-dmg-kit.sh; [ -f "$k" ] || k=.nightly-signing-control/$k
           PATH="$RUNNER_TEMP/create-dmg-kit/bin:$PATH" bash "$k" run ./scripts/ci/notarize-nightly-dmg.sh \
-            "$CHANNEL_APP_PATH" \
-            "$NIGHTLY_DMG_RELEASE" \
-            "$NIGHTLY_DMG_IMMUTABLE"
+            "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE" |
+            while IFS= read -r line; do
+              printf '%s\n' "$line"
+              if [[ "$line" =~ ^Apple\ accepted\ the\ DMG\ around\ the\ stapled\ app\ \(submission\ ([a-fA-F0-9-]+)\)$ ]]; then
+                printf '%s\n' "${BASH_REMATCH[1]}" > "$RUNNER_TEMP/accepted-dmg-$NIGHTLY_VARIANT-$NIGHTLY_BUILD" || true
+              fi
+            done
       - &x68
         name: Finish the signed-app checks
         id: signed-app-checks
@@ -3493,7 +3523,7 @@ jobs:
         uses: *a-upload
         with: *signed-app-upload
       - name: Upload the signed unnotarized app
-        if: "!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true' && (steps.notarize-nightly.outcome != 'success' || steps.notarize-nightly.outputs.submission_pending == 'true')"
+        if: "!cancelled() && steps.signed-app-checks.outcome == 'success' && steps.checkpoint.outputs.restored != 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true' && (steps.notarize-nightly.outcome != 'success' || steps.notarize-nightly.outputs.submission_pending == 'true')"
         continue-on-error: true
         env: *artifact-upload-concurrency
         uses: *a-upload
@@ -3515,6 +3545,31 @@ jobs:
         name: Delete signing keychain after the DMG signature
         if: always()
         run: ./scripts/ci/signing-keychain.sh delete
+      - name: Seal the notarized Nightly checkpoint
+        id: checkpoint-seal
+        if: >-
+          github.run_attempt == 1 && steps.notarize-nightly.outcome == 'success' &&
+          steps.notarize-nightly.outputs.stapled_app_fallback != 'true' &&
+          steps.notarize-nightly.outputs.submission_pending != 'true' &&
+          steps.signed-app-checks.outcome == 'success' && github.repository == 'manaflow-ai/cmux' &&
+          (needs.decide.outputs.track == 'rc' || needs.decide.outputs.track == 'nightly-next') &&
+          needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' &&
+          needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.no_publish != 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 3
+        env: *matrix-checkpoint-env
+        run: k=scripts/create-dmg-kit.sh; [ -f "$k" ] || k=.nightly-signing-control/$k; s=scripts/nightly/signed-checkpoint.cjs; [ -f "$s" ] || s=.nightly-signing-control/$s; PATH="$RUNNER_TEMP/create-dmg-kit/bin:$PATH" bash "$k" run node "$s" save
+      - name: Retain the encrypted Nightly checkpoint
+        if: steps.checkpoint-seal.outcome == 'success' && steps.checkpoint-seal.outputs.sealed == 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: *a-upload
+        with:
+          name: *matrix-checkpoint-name
+          path: *matrix-checkpoint-dir
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3  # retention-class: report
       - name: Prepare pending notarization recovery artifact
         id: prepare-notarization-recovery
         if: >-
