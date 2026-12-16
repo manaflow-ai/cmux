@@ -2236,7 +2236,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             dropDraft(id)
             surfaces[id] = nil
             browsers[id] = nil
-            streamed.drop(tab: id)
+            streamed.drop(tab: id, macID: workspace?.macID)
             native.drop(tab: id, macID: workspace?.macID)
         }
         // `workspaceTab` reads the listed copy: list the removals before reading it.
