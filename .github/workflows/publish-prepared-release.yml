@@ -43,7 +43,7 @@ jobs:
       contents: write
     env:
       # The release job's API logger can route repository reads to the read-only
-      # pool. The finalizer uses the job token for draft access and writes.
+      # pool. The finalizer prefers the release App token and falls back to github.token.
       CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -58,10 +58,23 @@ jobs:
             /scripts/ci/publish-release-assets.py
             /scripts/ci/finalize-release.py
             /scripts/ci/upload-r2-object.py
+      - name: Mint the release App token for verification and publication
+        id: publish-app-token
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-actions: read
       - name: Verify the prepared assets and finalize only in publish mode
         env:
           MODE: ${{ inputs.mode }}
           CANDIDATE: ${{ inputs.candidate }}
+          GH_APP_TOKEN: ${{ steps.publish-app-token.outputs.token }}
           GH_TOKEN: ${{ github.token }}
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}

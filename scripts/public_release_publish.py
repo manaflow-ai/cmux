@@ -109,6 +109,19 @@ def dispatch(env, c):
 
 def get(path, out=None):
     command = ["gh", "api", "--method", "GET", f"repos/{REPO}/{path}"]
+    app_token = os.environ.get("GH_APP_TOKEN", "")
+    fallback_token = os.environ.get("GH_TOKEN", "")
+    if app_token and app_token != fallback_token:
+        app_env = dict(os.environ, GH_TOKEN=app_token)
+        result = subprocess.run(command, stdout=out or subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env=app_env, timeout=150)
+        if result.returncode == 0:
+            return None if out is not None else json.loads(result.stdout)
+        if not fallback_token:
+            require(False, f"cannot read {path}")
+        if out is not None:
+            out.seek(0)
+            out.truncate(0)
     result = subprocess.run(command, stdout=out or subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=150)
     require(result.returncode == 0, f"cannot read {path}")
     if out is None:
