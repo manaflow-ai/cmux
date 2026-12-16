@@ -449,6 +449,12 @@ jobs:
           # An artifacts run's completion wakes this tick when the tree becomes ready.
           NIGHTLY_NEXT_PROMOTE_BUILDING_TREE: "0"
           NIGHTLY_NEXT_TREE_FALLBACK: "0"
+          # The promotion request is NIGHTLY's path, so it spends the job-token reserve the gh shim
+          # (scripts/ci/api_call_log/gh) holds back from routine workflows, as nightly.yml does. Without it
+          # the shim refused the dispatch with "held for NIGHTLY attest and publish" once routine jobs had
+          # spent the hour (run 49834298705, 2026-12-16 15:37Z: left=0, promotion of be09d350 not
+          # requested), and the feed went stale behind it.
+          API_CALL_LOG_RESERVE: "on"
           GH_BUDGET_WAIT_MAX_SECONDS: "300"
           TICK_COMMIT_SECONDS: "330"
           TICK_WALK_BUDGET_SECONDS: "900"
