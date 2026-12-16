@@ -120,6 +120,23 @@ fn inline_code_is_told_from_a_shells_options() {
 }
 
 #[test]
+fn a_shell_reading_stdin_names_no_script_from_its_arguments() {
+    // `ssh host 'bash -s before' < script.sh`: `before` is $1, not a script file.
+    let table = [
+        proc(9, 8, &["acpmux", "send"]),
+        proc(8, 7, &["bash", "-s", "before"]),
+        proc(7, 1, &["sshd-session: ec2-user@notty"]),
+    ];
+    assert_eq!(find(of(&table), 9), None);
+    let table = [
+        proc(9, 8, &["acpmux", "send"]),
+        proc(8, 7, &["sh", "-es", "x"]),
+        proc(7, 1, &["/usr/bin/python3", AUTOLAND]),
+    ];
+    assert_eq!(find(of(&table), 9), Some(json!({"name": "next-autoland", "path": AUTOLAND})));
+}
+
+#[test]
 fn a_cluster_with_inline_code_names_nothing_and_its_parent_is_read() {
     // Codex runs a command as `bash -lc CODE`; the code is never taken for a script.
     let table = [

@@ -22,7 +22,9 @@
 //! Without a catalog entry the harness keeps today's lists.
 
 use super::*;
-use crate::catalog::{Catalog, CatalogHarness, CatalogService, HarnessModel};
+use crate::catalog::{
+    Catalog, CatalogHarness, CatalogService, HarnessModel, is_specialized_variant, release_line,
+};
 use crate::config::HarnessKind;
 use crate::live_models::LiveModel;
 use cmux_json::JsonSet as _;
@@ -207,7 +209,11 @@ fn offered(
     // A newer release of a family it already runs shows even when this CLI predates it.
     let newer = if picks { newer_than_menu(curated, catalog, reported) } else { Vec::new() };
     for model in &curated.models {
-        if !picks || lists(reported, model) || newer.contains(&model.id) {
+        if picks {
+            if lists(reported, model) || newer.contains(&model.id) {
+                out.push(curated_row(model, catalog, reported));
+            }
+        } else if !is_specialized_variant(model, curated, catalog) {
             out.push(curated_row(model, catalog, reported));
         }
     }
@@ -286,20 +292,6 @@ fn newer_than_menu(
         })
         .map(|m| m.id.clone())
         .collect()
-}
-
-/// A model id without its version: "gpt-6.1-sol" and "gpt-6.2-sol" are both "gpt-sol". A newer
-/// release continues a line the menu lists, so a variant the feed files under the same family and
-/// dates later is not one: "gpt-6.1-sol-healthcare" (models.dev, 2026-11-24, family gpt-sol) is
-/// line "gpt-sol-healthcare", and an older Codex that lists GPT-6.1 Sol does not get it leading
-/// its menu as the newest Sol.
-fn release_line(id: &str) -> String {
-    let id = id.rsplit('/').next().unwrap_or(id);
-    let parts: Vec<&str> = id
-        .split('-')
-        .filter(|part| !part.chars().all(|c| c.is_ascii_digit() || c == '.'))
-        .collect();
-    parts.join("-")
 }
 
 /// Preserve the harness's own picker order independently of the catalog's metadata order.

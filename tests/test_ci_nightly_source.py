@@ -46,6 +46,7 @@ def git(cwd: Path, *args: str) -> str:
 
 
 MIRROR_MODE = "mirror()" in SCRIPT.read_text()
+MIRROR_DELTA = "refs/nightly-mirror/" in SCRIPT.read_text()
 
 class PackUnpack(unittest.TestCase):
     def setUp(self) -> None:
@@ -63,9 +64,13 @@ class PackUnpack(unittest.TestCase):
         git(src, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "two")
         self.src, self.sha = src, git(src, "rev-parse", "HEAD")
 
-    def run_script(self, *args: str, workspace: Path, out: Path | None = None) -> subprocess.CompletedProcess:
+    def run_script(
+        self, *args: str, workspace: Path, out: Path | None = None, extra_env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess:
         env = {**os.environ, "GITHUB_WORKSPACE": str(workspace), "GIT_NO_LAZY_FETCH": "1",
                "GITHUB_SERVER_URL": "https://example.invalid", "GITHUB_REPOSITORY": "o/r"}
+        if extra_env:
+            env.update(extra_env)
         env.pop("GITHUB_OUTPUT", None)
         if out:
             env["GITHUB_OUTPUT"] = str(out)
@@ -181,6 +186,79 @@ exec "{real}" "$@"
         mirror, ws, out = self.tmp / "empty.git", self.tmp / "ws6", self.tmp / "out6"
         subprocess.run(["git", "init", "-q", "--bare", str(mirror)], check=True)
         done = self.run_script(str(SCRIPT), "mirror", self.sha, str(mirror), workspace=ws, out=out)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertFalse(out.exists())
+        self.assertFalse((ws / ".git").exists())
+
+    @unittest.skipUnless(MIRROR_DELTA, "delta-fetch mirror mode lands via CI overlay sync")
+    def test_mirror_fetches_only_delta_when_mirror_has_history_but_lacks_commit(self) -> None:
+        # Mirror holds base history (with a large unchanged blob); a newer commit (e.g. rc/*) is pushed to origin.
+        base_repo = self.tmp / "base_repo"
+        base_repo.mkdir()
+        git(base_repo, "init", "-q")
+        big_payload = "B" * 200_000
+        for rel, body in {
+            "README": "base",
+            "big.bin": big_payload,
+            "cmux-next-ios/verify/big.png": "media",
+            "cmux-next-ios/app/a.swift": "app",
+        }.items():
+            (base_repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (base_repo / rel).write_text(body)
+        git(base_repo, "add", "-A")
+        git(base_repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base")
+        base_blob = git(base_repo, "rev-parse", "HEAD:big.bin")
+
+        mirror = self.tmp / "mirror-behind.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(base_repo), str(mirror)], check=True)
+
+        # Advance base_repo with a tiny RC commit not present in the mirror, and push to bare origin.
+        (base_repo / "README").write_text("rc-tip")
+        git(base_repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "rc-tip")
+        rc_sha = git(base_repo, "rev-parse", "HEAD")
+
+        origin = self.tmp / "origin.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(base_repo), str(origin)], check=True)
+        git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+        git(origin, "config", "uploadpack.allowReachableSHA1InWant", "true")
+
+        ws, out = self.tmp / "ws_delta", self.tmp / "out_delta"
+        done = self.run_script(
+            str(SCRIPT), "mirror", rc_sha, str(mirror),
+            workspace=ws, out=out,
+            extra_env={"GITHUB_SERVER_URL": f"file://{self.tmp}", "GITHUB_REPOSITORY": "origin.git"},
+        )
+        self.assertEqual(done.returncode, 0, f"stdout={done.stdout}\nstderr={done.stderr}")
+        self.assertEqual(out.read_text().strip(), "ok=true")
+        self.assertIn("github.com git fetches this job: 1 (incremental delta over host git mirror)", done.stdout)
+        self.assertEqual(git(ws, "rev-parse", "HEAD"), rc_sha)
+        self.assertEqual((ws / "README").read_text(), "rc-tip")
+        self.assertEqual(self.files(ws), {"README", "big.bin", "cmux-next-ios/app/a.swift"})
+        self.assertEqual((ws / ".git/objects/info/alternates").read_text().split(), [f"{mirror}/objects"])
+        self.assertEqual(git(ws, "status", "--porcelain"), "")
+        # Confirm big.bin came from the borrowed mirror, NOT re-transferred into ws/.git/objects.
+        local_objs = subprocess.run(
+            ["git", "rev-list", "--objects", "--all"],
+            cwd=ws, check=True, capture_output=True, text=True,
+        )
+        self.assertIn(base_blob, local_objs.stdout)
+        local_store_bytes = sum(f.stat().st_size for f in (ws / ".git/objects").rglob("*") if f.is_file() and f.name != "alternates")
+        self.assertLess(local_store_bytes, 50_000, f"delta fetch copied base history ({local_store_bytes} bytes)")
+
+    @unittest.skipUnless(MIRROR_DELTA, "delta-fetch mirror mode lands via CI overlay sync")
+    def test_mirror_delta_fetch_failure_cleans_up(self) -> None:
+        mirror = self.tmp / "mirror-offline.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(self.src), str(mirror)], check=True)
+        (self.src / "README").write_text("unmirrored")
+        git(self.src, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "three")
+        missing_sha = git(self.src, "rev-parse", "HEAD")
+
+        ws, out = self.tmp / "ws_offline", self.tmp / "out_offline"
+        done = self.run_script(
+            str(SCRIPT), "mirror", missing_sha, str(mirror),
+            workspace=ws, out=out,
+            extra_env={"GITHUB_SERVER_URL": f"file://{self.tmp}/no-such-origin", "GITHUB_REPOSITORY": "missing.git"},
+        )
         self.assertNotEqual(done.returncode, 0)
         self.assertFalse(out.exists())
         self.assertFalse((ws / ".git").exists())
@@ -301,6 +379,14 @@ class Wiring(unittest.TestCase):
         text = (ROOT / "scripts/ci/nightly-steps/chief-input-key.sh").read_text()
         # The fetch goes through net-retry.sh since #46050; it still runs only when the commit is missing.
         self.assertRegex(text, r'git cat-file -e "\$BUILD_SHA\^\{commit\}" 2>/dev/null \|\| [^\n]*\bnet-retry\.sh" -- git fetch ')
+
+
+    def test_mirror_step_falls_back_to_branch_tips_to_read_script(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        steps = [s for job in jobs.values() for s in job.get("steps") or [] if s.get("id") == "nightly-source-mirror"]
+        self.assertTrue(steps)
+        run = str(steps[0].get("run") or "")
+        self.assertIn('for at in "$SELF_SHA" "$SHA" feat-cmux-next main HEAD;', run)
 
 
 if __name__ == "__main__":
