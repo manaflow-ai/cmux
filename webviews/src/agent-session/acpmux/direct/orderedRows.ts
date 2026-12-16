@@ -360,8 +360,18 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     if (!known && this.prepending && (this.order.get(id) ?? Infinity) < this.prepending.below)
       this.prepending.made.push(id);
     if (this.ordered && !unchanged) this.keepOrdered(id, row, known);
+    if (this.prepending) {
+      if (previous !== undefined) {
+        if (!this.prependCreated.has(id) && !this.prependSaved.has(id)) this.prependSaved.set(id, previous);
+      } else {
+        this.prependCreated.add(id);
+      }
+    }
     if (row.kind === "compaction") this.compactionIds.add(id);
     else if (previous?.kind === "compaction") this.compactionIds.delete(id);
+    if (row.backgroundTask) this.backgroundTaskIds.add(id);
+    else if (previous?.backgroundTask) this.backgroundTaskIds.delete(id);
+    this.indexToolCalls(id, previous, row);
     if (
       previous !== row &&
       !(
@@ -625,7 +635,12 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       this.noteChange(id, this.current, made);
     this.dropOrdered(id);
     this.snapshot = undefined;
+    if (this.prepending && previous !== undefined && !this.prependCreated.has(id) && !this.prependSaved.has(id)) {
+      this.prependSaved.set(id, previous);
+    }
     this.compactionIds.delete(id);
+    this.backgroundTaskIds.delete(id);
+    this.indexToolCalls(id, previous, undefined);
     this.notePromptId(previous, -1);
     this.order.delete(id);
     this.local.delete(id);
@@ -651,6 +666,10 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.backgroundClaims.clear();
     this.backgroundEnds.clear();
     this.compactionIds.clear();
+    this.backgroundTaskIds.clear();
+    this.toolCallIds.clear();
+    this.prependSaved.clear();
+    this.prependCreated.clear();
     if (this.userPromptIds.size > 0) {
       this.userPromptIds.clear();
       this.userPromptIdsVersion += 1;
@@ -698,6 +717,12 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
 
   /// Compaction row ids: a turn's start and end settle running ones (`settleCompactions`) without walking every row.
   private readonly compactionIds = new Set<string>();
+  private readonly backgroundTaskIds = new Set<string>();
+  private readonly toolCallIds = new Map<string, string | Set<string>>();
+  /// Held rows overwritten or deleted while `prepending` is active (O(touched), never O(N_held)).
+  private prependSaved = new Map<string, AcpmuxRow>();
+  /// Row ids created fresh during `prepending` (absent before `beginPrepend`).
+  private prependCreated = new Set<string>();
   /// Held user rows' promptIds (and the subset that are steers), refcounted in O(1) so `shownEarlierPrompts`
   /// and `shownLaterPrompts` deduplicate carried steers across page cuts without walking rows or indexing columns.
   private readonly userPromptIds = new Map<string, number>();
@@ -758,6 +783,76 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       if (row?.kind === "compaction") rows.push(row);
     }
     return rows;
+  }
+
+  /// Rows carrying a `backgroundTask` payload, O(background tasks) instead of scanning all held rows.
+  backgroundTaskRows(): AcpmuxRow[] {
+    const rows: AcpmuxRow[] = [];
+    for (const id of this.backgroundTaskIds) {
+      const row = this.get(id);
+      if (row?.backgroundTask) rows.push(row);
+    }
+    return rows;
+  }
+
+  /// Rows currently containing a tool item with `callId`, O(matching rows) instead of scanning all held rows.
+  rowsForToolCall(callId: string): AcpmuxRow[] {
+    const entry = this.toolCallIds.get(callId);
+    if (entry === undefined) return [];
+    if (typeof entry === "string") {
+      const row = this.get(entry);
+      return row ? [row] : [];
+    }
+    const rows: AcpmuxRow[] = [];
+    for (const id of entry) {
+      const row = this.get(id);
+      if (row) rows.push(row);
+    }
+    return rows;
+  }
+
+  /// Pre-prepend held rows that were overwritten or deleted during the last `beginPrepend..endPrepend`.
+  prependedSavedHeld(): ReadonlyMap<string, AcpmuxRow> {
+    return this.prependSaved;
+  }
+
+  /// Row ids created fresh during the last `beginPrepend..endPrepend` (not held before it).
+  prependedCreatedIds(): ReadonlySet<string> {
+    return this.prependCreated;
+  }
+
+  private indexToolCalls(id: string, previous: AcpmuxRow | undefined, next: AcpmuxRow | undefined): void {
+    const prevItems = previous?.items;
+    const nextItems = next?.items;
+    if (prevItems === nextItems) return;
+    if (prevItems) {
+      for (const entry of prevItems) {
+        const callId = entry.tool?.id;
+        if (!callId) continue;
+        const existing = this.toolCallIds.get(callId);
+        if (existing === id) {
+          this.toolCallIds.delete(callId);
+        } else if (existing instanceof Set) {
+          existing.delete(id);
+          if (existing.size === 0) this.toolCallIds.delete(callId);
+          else if (existing.size === 1) this.toolCallIds.set(callId, existing.values().next().value!);
+        }
+      }
+    }
+    if (nextItems) {
+      for (const entry of nextItems) {
+        const callId = entry.tool?.id;
+        if (!callId) continue;
+        const existing = this.toolCallIds.get(callId);
+        if (existing === undefined) {
+          this.toolCallIds.set(callId, id);
+        } else if (typeof existing === "string") {
+          if (existing !== id) this.toolCallIds.set(callId, new Set([existing, id]));
+        } else {
+          existing.add(id);
+        }
+      }
+    }
   }
 
   /// Drops every row `keep` rejects; event order restarts (a lag rebuild replays events) and kept rows
@@ -999,6 +1094,8 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
   beginPrepend(below: number): void {
     this.inOrder();
     if (this.published && this.firstChanged === undefined && this.ordered) this.keptSuffix = this.ordered.length;
+    this.prependSaved = new Map();
+    this.prependCreated = new Set();
     this.prepending = { below, pending: [], made: [] };
   }
 

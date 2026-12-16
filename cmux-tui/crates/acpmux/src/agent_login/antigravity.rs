@@ -37,6 +37,10 @@ pub(super) fn sign_out_in(cli: &Cli, home: Option<&Path>) -> Result<(), LoginErr
     if let Some(id) = running {
         end(&id);
     }
+    if home.is_some() {
+        super::antigravity_keychain::disconnect(&store)
+            .map_err(|_| LoginError::new(reason::FAILED, "Could not disconnect Antigravity"))?;
+    }
     for path in antigravity_token_paths(&store) {
         if let Err(e) = crate::home_fs::remove_file(path)
             && e.kind() != std::io::ErrorKind::NotFound
