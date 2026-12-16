@@ -1,3 +1,4 @@
 [[test]]
 path = "tests/test_no_pin_file_under_github.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_no_pin_file_under_github.py"
