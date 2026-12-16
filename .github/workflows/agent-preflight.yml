@@ -219,8 +219,11 @@ jobs:
           merge_base_is_complete() {
             local candidate="$1" git_dir shallow
             [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || return 1
-            git_dir="$(git -C pr-head rev-parse --absolute-git-dir)"
-            shallow="$git_dir/shallow"
+            shallow="$(git -C pr-head rev-parse --git-path shallow)"
+            if [[ "$shallow" != /* ]]; then
+              git_dir="$(git -C pr-head rev-parse --absolute-git-dir)"
+              shallow="$git_dir/${shallow#./}"
+            fi
             [[ ! -s "$shallow" ]] || ! grep -Fxq "$candidate" "$shallow"
           }
           merge_base=""
