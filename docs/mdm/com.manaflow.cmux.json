@@ -1057,6 +1057,28 @@
       "title" : "Batch Wakes of Cold Chats",
       "type" : "boolean"
     },
+    "agents.collate.enabled" : {
+      "default" : true,
+      "description" : "Agents asking for the same git fetch get one, and big searches take turns instead of all running at once.",
+      "title" : "Share Agents' Repeated Work",
+      "type" : "boolean"
+    },
+    "agents.collate.scanCpuSeconds" : {
+      "default" : 1800,
+      "description" : "A search that runs past this much CPU time is stopped. 0 is no limit.",
+      "maximum" : 86400,
+      "minimum" : 0,
+      "title" : "CPU Limit per Search (Seconds)",
+      "type" : "number"
+    },
+    "agents.collate.scanSlots" : {
+      "default" : 0,
+      "description" : "0 lets cmux pick from this machine's cores.",
+      "maximum" : 64,
+      "minimum" : 0,
+      "title" : "Big Searches at Once",
+      "type" : "number"
+    },
     "agents.commitAttribution" : {
       "default" : "agent",
       "description" : "Remove leaves Claude Code’s co-author line and footer off commits and pull requests. Codex has no such setting.",

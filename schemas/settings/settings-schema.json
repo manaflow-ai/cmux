@@ -1730,6 +1730,18 @@
             }
           },
           {
+            "key" : "settings.group.agentCollate",
+            "rows" : [
+              "agents.collate.enabled",
+              "agents.collate.scanSlots",
+              "agents.collate.scanCpuSeconds"
+            ],
+            "title" : {
+              "key" : "settings.group.agentCollate",
+              "text" : "Shared Agent Work"
+            }
+          },
+          {
             "key" : "settings.group.agentSettle",
             "rows" : [
               "agents.autoSettle.onMerge",
@@ -22493,6 +22505,426 @@
       "title" : {
         "key" : "settings.agents.coldWake.compactAbove",
         "text" : "Compact Cold Chats Above (Tokens)"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : true,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.agentCollate",
+        "text" : "Shared Agent Work"
+      },
+      "help" : {
+        "key" : "settings.agents.collate.enabled.help",
+        "text" : "Agents asking for the same git fetch get one, and big searches take turns instead of all running at once."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "agents.collate.enabled",
+      "keywords" : [
+        "collate",
+        "fetch",
+        "git",
+        "search",
+        "scan",
+        "duplicate",
+        "agents",
+        "cpu"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "agents",
+        "collate",
+        "enabled"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "general",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:agents.collate.enabled"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.agents.collate.enabled",
+        "text" : "Share Agents' Repeated Work"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        0,
+        64,
+        32
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : 0,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.agentCollate",
+        "text" : "Shared Agent Work"
+      },
+      "help" : {
+        "key" : "settings.agents.collate.scanSlots.help",
+        "text" : "0 lets cmux pick from this machine's cores."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "agents.collate.scanSlots",
+      "keywords" : [
+        "collate",
+        "search",
+        "scan",
+        "budget",
+        "cpu",
+        "agents"
+      ],
+      "kind" : "number",
+      "page_hidden" : false,
+      "path" : [
+        "agents",
+        "collate",
+        "scanSlots"
+      ],
+      "placeholder" : null,
+      "range" : {
+        "max" : 64,
+        "min" : 0,
+        "placeholder" : 0,
+        "step" : 1,
+        "unit" : "count"
+      },
+      "refuses" : [
+        -64,
+        128,
+        "1"
+      ],
+      "section" : "general",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:agents.collate.scanSlots"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.agents.collate.scanSlots",
+        "text" : "Big Searches at Once"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        0,
+        86400,
+        43200
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : 1800,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.agentCollate",
+        "text" : "Shared Agent Work"
+      },
+      "help" : {
+        "key" : "settings.agents.collate.scanCpuSeconds.help",
+        "text" : "A search that runs past this much CPU time is stopped. 0 is no limit."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "agents.collate.scanCpuSeconds",
+      "keywords" : [
+        "collate",
+        "search",
+        "scan",
+        "cpu",
+        "limit",
+        "agents"
+      ],
+      "kind" : "number",
+      "page_hidden" : false,
+      "path" : [
+        "agents",
+        "collate",
+        "scanCpuSeconds"
+      ],
+      "placeholder" : null,
+      "range" : {
+        "max" : 86400,
+        "min" : 0,
+        "placeholder" : 0,
+        "step" : 60,
+        "unit" : "count"
+      },
+      "refuses" : [
+        -86400,
+        172800,
+        "1"
+      ],
+      "section" : "general",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:agents.collate.scanCpuSeconds"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.agents.collate.scanCpuSeconds",
+        "text" : "CPU Limit per Search (Seconds)"
       },
       "validation" : "portable"
     },
