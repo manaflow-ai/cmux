@@ -438,7 +438,7 @@ Hooks and calls:
 | `onFocus: (Bool) -> Void` | The pane got or lost the keyboard. |
 | `onResize: (NSSize) -> Void` | The pane's size changed; the view is already resized. |
 | `onConnection: (Bool) -> Void` | A pane connected or closed. |
-| `setTitle(_:)` | Sets the tab's title. |
+| `setTitle(_:)` | Sets the tab's title, any time (before `run()` too): each pane that connects gets the last one; an empty string goes back to the helper's name. |
 | `contentDidChange()` | The view changed on its own (a timer, finished work, a menu opened): sends the accessibility tree and text state again. Input and layout already do this. |
 | `onPicture: () -> CGImage?` | Your own picture for cmux's screenshots of its window. Without it the SDK answers `snapshot` with the view as AppKit draws it (`cacheDisplay`), which leaves out content AppKit does not draw: Metal, video, layers with raw contents. |
 | `report(_:fatal:)` | Shows an error over the pane; `fatal` ends the helper. |

@@ -156,8 +156,13 @@ public final class RemoteLayerHelper {
         return true
     }
 
-    /// Sets the tab's title.
+    /// The tab's title the helper set last (nil: none, the tab shows ``name``): each pane that connects gets it, so a
+    /// title set before ``run()`` or between panes is not lost.
+    public private(set) var title: String?
+
+    /// Sets the tab's title (an empty string goes back to ``name``). Callable any time, before ``run()`` too.
     public func setTitle(_ text: String) {
+        title = text
         send(.title(.init(text: text)))
     }
 
@@ -195,6 +200,7 @@ public final class RemoteLayerHelper {
             RemoteLayerFenceInbox(sender: $0) { fence in wire.send(.fenceReleased(.init(fence: fence))) }
         }
         channel.send(.ready(.init(pid: getpid(), name: name, fenceInbox: fenceInbox?.name)))
+        if let title { channel.send(.title(.init(text: title))) }
         onConnection?(true)
     }
 
