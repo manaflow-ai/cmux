@@ -25,7 +25,7 @@ jobs:
   sync-allowlist-pr:
     name: Open or update main REVIEWED_PRODUCERS sync PR
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds a write token for a pull request branch
     timeout-minutes: 10
     permissions:
       contents: write
