@@ -65,6 +65,19 @@ internal fun ChiefThread(
     val embedded = composition?.embedded == true
     val submit = rememberChiefSubmit(ui, composition)
     ChiefThreadLifecycle(ui, embedded)
+    var focusAfterInfo by remember(ui) { mutableStateOf(false) }
+    if (ui.settings) {
+        ChiefInfoPage(ui.session, title, close = { ui.settings = false }, open = open,
+            message = { ui.settings = false; focusAfterInfo = true },
+            mock = BuildConfig.DEBUG && session.demo && scene == "chief-info")
+        return
+    }
+    LaunchedEffect(focusAfterInfo) {
+        if (focusAfterInfo) {
+            ui.focus.requestFocus()
+            focusAfterInfo = false
+        }
+    }
     ChiefThreadInput(ui, scene, initialDraft, composition == null)
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -126,7 +139,7 @@ private fun ChiefThreadInput(ui: ChiefThreadState, scene: String, initialDraft: 
     }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
-        if (initialDraft.isNotEmpty() || demo && scene in setOf("chief-keyboard", "chief-turn-failed")) {
+        if (initialDraft.isNotEmpty() || demo && scene in setOf("chief-keyboard", "chief-typing", "chief-turn-failed")) {
             focus.requestFocus()
             keyboard?.show()
         }
@@ -138,9 +151,9 @@ private fun ChiefThreadInput(ui: ChiefThreadState, scene: String, initialDraft: 
 
 @Composable
 internal fun ChiefCircle(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
-                        click: () -> Unit, modifier: Modifier = Modifier) {
+                        click: () -> Unit, modifier: Modifier = Modifier, diameter: Dp = 44.dp) {
     val colors = MaterialTheme.colorScheme
-    IconButton(click, modifier.size(44.dp).clip(CircleShape).background(chiefCapsule.copy(alpha = .92f))
+    IconButton(click, modifier.size(diameter).clip(CircleShape).background(chiefCapsule.copy(alpha = .92f))
         .border(.5.dp, colors.onBackground.copy(alpha = .14f), CircleShape)) {
         Icon(icon, label, tint = colors.onBackground, modifier = Modifier.size(if (label == "Add") 28.dp else 23.dp))
     }

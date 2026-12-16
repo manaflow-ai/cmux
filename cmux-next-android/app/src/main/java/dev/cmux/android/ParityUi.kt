@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -21,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
@@ -91,16 +94,23 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
             pressedTab = null
         }
     }
+    val window = LocalConfiguration.current
+    val wide = WorkspaceLayout(window.screenWidthDp, window.screenHeightDp, null, true).wide
+    var wideSearchRequest by rememberSaveable(teamKey, start, linkSequence) { mutableIntStateOf(0) }
     val showDesktop = !demo && route == "screen-sharing"
-    // The direct chat fixture uses the conversation header. The tabs fixture
-    // and agents entered through a workspace keep the workspace toolbar.
-    val standaloneAgent = demo && start == "agent" && route == "agent"
+    val embedded = BuildConfig.DEBUG && demo && prefs.getBoolean("demo.embedAgentInWorkspace", false)
+    val standaloneAgent = pushedAgentScene(start, route, demo, wide, embedded)
     val fullScreen = showDesktop || standaloneAgent
     val open: (String) -> Unit = { next ->
         if (next == "signout" || isOnboarding(next)) exit(next)
-        else {
+        else if (wide && next == "search") {
+            // Open the sidebar without destroying its stack or the selected detail.
+            wideSearchRequest++
+            if (tab != RootTab.WORKSPACES) route = RootTab.WORKSPACES.route
+        } else {
             val target = RootTab.forRoute(next, feed)
             if (tab == target || next != target.route) {
+                if (target == RootTab.WORKSPACES) wideSearchRequest = 0
                 val targetStack = stackKey(target)
                 if (tab == target) {
                     revisions[targetStack] = (revisions[targetStack] ?: 0) + 1
@@ -129,7 +139,40 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
                 showTeams = false
             },
         ) {
-            Column(Modifier.fillMaxSize()) {
+            val barVisible = pressing || settling || (!immersive && !fullScreen && (feed || tab != RootTab.FEED))
+            val navigation: @Composable () -> Unit = {
+                if (barVisible) {
+                    RootBar(
+                        tab, feed, wide,
+                        needsYou = workspaceBadge(),
+                        feedCount = if (feed) feedBadge() else 0,
+                        pressed = { down ->
+                            if (down) {
+                                pressedRoute = route
+                                pressedLink = linkSequence
+                                pressedTab = tab
+                            }
+                            pressing = down
+                            settling = !down
+                        },
+                        choose = { target ->
+                            val openedUnderPress = pressedTab == target &&
+                                (pressedRoute != route || pressedLink != linkSequence || immersive || fullScreen)
+                            val keepWorkspace = wide && tab == RootTab.WORKSPACES && target == tab
+                            if (!openedUnderPress && !keepWorkspace) {
+                                if (target != tab) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                                open(target.route)
+                            }
+                        },
+                        search = { open("search") },
+                    )
+                }
+            }
+            // Consume the status inset above the tablet bar. Nested screens still
+            // own it when the bar is hidden or placed at the bottom of the window.
+            val top = if (wide && barVisible) Modifier.statusBarsPadding() else Modifier
+            Column(Modifier.fillMaxSize().then(top)) {
+                if (wide) navigation()
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     val menu: () -> Unit = { showTeams = true }
                     CompositionLocalProvider(
@@ -146,9 +189,13 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
                                         }
                                     } else if (standaloneAgent) {
                                         Box(Modifier.fillMaxSize().systemBarsPadding()) {
-                                            AgentRoute("agent", "agent", open, standalone = true)
+                                            AgentRoute(route, "agent", open, origin = AgentChatOrigin(
+                                                back = { open("workspaces") }, workspace = "cmux",
+                                            ))
                                         }
-                                    } else WorkspacesRoute(route, menu, setImmersive, open = open) { kind, tabId ->
+                                    } else WorkspacesRoute(
+                                        route, menu, setImmersive, open = open, searchRequest = wideSearchRequest,
+                                    ) { kind, tabId ->
                                         key(tabId) {
                                             TelemetryUsage(kind)
                                             val scene = if (route.startsWith(kind)) route else kind
@@ -168,31 +215,7 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
                         }
                     }
                 }
-                if (pressing || settling || (!immersive && !fullScreen && (feed || tab != RootTab.FEED))) {
-                    RootBar(
-                        tab, feed,
-                        needsYou = workspaceBadge(),
-                        feedCount = if (feed) feedBadge() else 0,
-                        pressed = { down ->
-                            if (down) {
-                                pressedRoute = route
-                                pressedLink = linkSequence
-                                pressedTab = tab
-                            }
-                            pressing = down
-                            settling = !down
-                        },
-                        choose = { target ->
-                            val openedUnderPress = pressedTab == target &&
-                                (pressedRoute != route || pressedLink != linkSequence || immersive || fullScreen)
-                            if (!openedUnderPress) {
-                                if (target != tab) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                                open(target.route)
-                            }
-                        },
-                        search = { open("search") },
-                    )
-                }
+                if (!wide) navigation()
             }
         }
     }
@@ -231,14 +254,97 @@ private fun RootBarSlot(tab: RootTab, content: @Composable () -> Unit) {
 private fun RootBar(
     tab: RootTab,
     feed: Boolean,
+    wide: Boolean,
     needsYou: Int,
     feedCount: Int,
     pressed: (Boolean) -> Unit,
     choose: (RootTab) -> Unit,
     search: () -> Unit,
 ) {
-    RootBarSlot(tab) {
-        RootBarContent(tab, feed, needsYou, feedCount, pressed, choose, search)
+    if (wide) {
+        TabletRootBar(tab, feed, needsYou, feedCount, pressed, choose, search)
+    } else {
+        RootBarSlot(tab) {
+            RootBarContent(tab, feed, needsYou, feedCount, pressed, choose, search)
+        }
+    }
+}
+
+@Composable
+private fun Modifier.observeTabPress(pressed: (Boolean) -> Unit): Modifier {
+    val onPress by rememberUpdatedState(pressed)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            onPress(true)
+            try {
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Final)
+                } while (event.changes.any { it.pressed })
+            } finally {
+                onPress(false)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TabletRootBar(
+    tab: RootTab,
+    feed: Boolean,
+    needsYou: Int,
+    feedCount: Int,
+    pressed: (Boolean) -> Unit,
+    choose: (RootTab) -> Unit,
+    search: () -> Unit,
+) {
+    val palette = MaterialTheme.colorScheme
+    val dark = palette.background.luminance() < .5f
+    val background = if (dark) Color(0xff202022) else Color(0xfff1f1f3)
+    val selectedFill = if (dark) Color(0xff08080a) else Color.White
+    // Keep all tabs reachable under large type without shrinking their hit regions.
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.testTag("shell.tablet.bar").shadow(2.dp, CircleShape)
+                .background(background).observeTabPress(pressed)
+                .horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(Modifier.selectableGroup()) {
+                for (item in RootTab.shown(feed)) {
+                    val selected = item == tab
+                    val count = when (item) {
+                        RootTab.WORKSPACES -> needsYou
+                        RootTab.FEED -> feedCount
+                        else -> 0
+                    }
+                    Box(
+                        Modifier.testTag("shell.tab.${item.route}").clip(CircleShape)
+                            .selectable(selected, role = Role.Tab, onClick = { choose(item) })
+                            .heightIn(min = 48.dp).padding(vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier.background(if (selected) selectedFill else Color.Transparent, CircleShape)
+                                .heightIn(min = 40.dp).padding(horizontal = 17.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(item.title, color = palette.onBackground, fontSize = 17.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                        }
+                        if (count > 0) {
+                            Badge(modifier = Modifier.align(Alignment.TopEnd),
+                                containerColor = Color(0xffff383c), contentColor = Color.White) {
+                                Text(count.toString(), fontSize = 10.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            IconButton(onClick = search, modifier = Modifier.testTag("shell.search")) {
+                Icon(Icons.Default.Search, "Search", Modifier.size(22.dp), tint = palette.onBackground)
+            }
+        }
     }
 }
 
@@ -252,7 +358,6 @@ private fun RootBarContent(
     choose: (RootTab) -> Unit,
     search: () -> Unit,
 ) {
-    val onPress by rememberUpdatedState(pressed)
     val palette = MaterialTheme.colorScheme
     val dark = palette.background.luminance() < .5f
     val glass = if (dark) Color(0xff1f1f21) else Color(0xfff8f8fa)
@@ -261,19 +366,7 @@ private fun RootBarContent(
     Row(
         Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 540.dp)
             .padding(horizontal = 14.dp, vertical = 6.dp)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    onPress(true)
-                    try {
-                        do {
-                            val event = awaitPointerEvent(PointerEventPass.Final)
-                        } while (event.changes.any { it.pressed })
-                    } finally {
-                        onPress(false)
-                    }
-                }
-            },
+            .observeTabPress(pressed),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {

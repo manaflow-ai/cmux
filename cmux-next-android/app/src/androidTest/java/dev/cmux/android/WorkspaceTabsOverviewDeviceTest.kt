@@ -34,17 +34,20 @@ class WorkspaceTabsOverviewDeviceTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val prefs get() = app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
 
-    // The standalone Agent fixture intentionally omits the workspace toolbar.
-    // "tabs" opens the same Agent thread inside a workspace with its real chip.
+    // The same conversation can be pushed from Feed or hosted in a workspace.
+    // These tests compare real tab previews, so request the workspace host explicitly.
     private fun launch(scene: String, theme: String = "dark", test: (ActivityScenario<MainActivity>) -> Unit) {
         check(BuildConfig.DEBUG)
         val tab = prefs.getString("tab", null)
+        val embedding = "demo.embedAgentInWorkspace"
+        val oldEmbedding = prefs.all[embedding] as? Boolean
         val intent = Intent(app, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             putExtra("screen", scene)
             putExtra("appearance", theme)
         }
         try {
+            prefs.edit().putBoolean(embedding, true).apply()
             ActivityScenario.launch<MainActivity>(intent).use { scenario ->
                 compose.waitUntilAtLeastOneExists(
                     hasTestTag(if (scene in listOf("overview", "group")) "workspace.tabs.grid" else "workspace.tabs.page"),
@@ -53,7 +56,9 @@ class WorkspaceTabsOverviewDeviceTest {
                 test(scenario)
             }
         } finally {
-            prefs.edit().putString("tab", tab).apply()
+            val restore = prefs.edit().putString("tab", tab)
+            if (oldEmbedding == null) restore.remove(embedding) else restore.putBoolean(embedding, oldEmbedding)
+            restore.apply()
         }
     }
 
@@ -179,13 +184,22 @@ class WorkspaceTabsOverviewDeviceTest {
         compose.onNode(editor).assertIsFocused()
         fun pinchTo(factor: Float) = node("workspace.tabs.page").performTouchInput {
             val delta = Offset(width * .3f, 0f)
-            pinch(center - delta, center + delta, center - delta * factor, center + delta * factor, 420L)
+            // Each pointer moves towards the same fixed midpoint. Crossing the
+            // fingers would end at the original span and cancel both pinches.
+            pinch(
+                start0 = center - delta, end0 = center - delta * factor,
+                start1 = center + delta, end1 = center + delta * factor,
+                durationMillis = 420L,
+            )
         }
         pinchTo(.91f)
         compose.onNodeWithTag("workspace.tabs.grid").assertDoesNotExist()
+        node("workspace.tabs.page").assertIsDisplayed()
         compose.onNode(editor).assertIsFocused()
         pinchTo(.45f)
+        compose.waitUntilAtLeastOneExists(hasTestTag("workspace.tabs.grid"), 5_000)
         compose.onNodeWithTag("workspace.tabs.grid").assertIsDisplayed()
+        node("workspace.tabs.page").assertDoesNotExist()
         compose.onNode(hasSetTextAction() and isFocused()).assertDoesNotExist()
     }
 

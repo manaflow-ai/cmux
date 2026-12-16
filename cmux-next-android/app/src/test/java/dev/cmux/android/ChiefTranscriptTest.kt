@@ -6,6 +6,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChiefTranscriptTest {
+    @Test fun demoReceiptIsDatedAndOnlyNewestOutgoingRowShowsRead() {
+        val old = ChiefBubble("old", "old", mine = true, seq = 7, clientId = "old")
+        val latest = ChiefBubble("latest", "Status?", mine = true, seq = 9, clientId = "latest")
+        val marked = chiefDemoMarkRead(listOf(old, latest), "latest", "5:56 AM")
+        assertNull(marked.first().readAt)
+        assertEquals("5:56 AM", marked.last().readAt)
+        assertTrue(chiefShouldShowRead(marked.last(), marked.last(), 0))
+        assertFalse(chiefShouldShowRead(marked.first(), marked.last(), 99))
+    }
+
+    @Test fun liveReceiptUsesUndatedRustCursor() {
+        val row = ChiefBubble("live", "Status?", mine = true, seq = 9)
+        assertTrue(chiefShouldShowRead(row, row, 9))
+        assertNull(row.readAt)
+    }
+
     @Test fun ownerSelectsOldestChiefAndRequiresBothParticipants() {
         fun summary(id: String, date: String, participant: String = "agent_mux") = JSONObject()
             .put("id", id).put("created_at", date).put("participants", JSONArray()

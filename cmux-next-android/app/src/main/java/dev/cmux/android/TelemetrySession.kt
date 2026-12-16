@@ -180,6 +180,10 @@ internal fun TelemetrySession(session: LiveSession, lifecycle: Lifecycle) {
                 // Samples can arrive from Rust callback threads after a selected-Mac switch.
                 // A generation fence keeps those late callbacks from repopulating this window.
                 val diagnosticsGeneration = AtomicReference<Any?>(null)
+                // A retiring token admits only the synchronous final sample. It is cleared
+                // immediately after retirement, so a callback already queued on a Rust thread
+                // cannot leak into the next selected-Mac generation.
+                val retiringDiagnosticsGeneration = AtomicReference<Any?>(null)
                 var freeBytes = disk.sample(this, start)
                 resources.sample(power)
                 launch {
@@ -204,8 +208,11 @@ internal fun TelemetrySession(session: LiveSession, lifecycle: Lifecycle) {
                             id?.takeIf { status[it] == LiveStatus.CONNECTED }
                         }.distinctUntilChanged().collect { id ->
                             if (id == diagnosticsMac && linkDiagnostics?.isRetired == false) return@collect
-                            diagnosticsGeneration.set(null)
+                            val previousGeneration = diagnosticsGeneration.get()
+                            retiringDiagnosticsGeneration.set(previousGeneration)
+                            diagnosticsGeneration.compareAndSet(previousGeneration, null)
                             linkDiagnostics?.retire(flush = true)
+                            retiringDiagnosticsGeneration.compareAndSet(previousGeneration, null)
                             linkDiagnostics = null
                             diagnosticsMac = id
                             recorder.latestLink.value = null
@@ -215,7 +222,9 @@ internal fun TelemetrySession(session: LiveSession, lifecycle: Lifecycle) {
                                 linkDiagnostics = session.startLinkDiagnostics(
                                     id, ownerScope, { recorder.enabled.value },
                                     onSample = { sample ->
-                                        if (diagnosticsGeneration.get() === generation && recorder.enabled.value) {
+                                        val current = diagnosticsGeneration.get()
+                                        val retiring = retiringDiagnosticsGeneration.get()
+                                        if ((current === generation || retiring === generation) && recorder.enabled.value) {
                                             recorder.publishLinkSample(sample)
                                             linkDiagnosticsRecords(sample, System.currentTimeMillis())
                                                 .forEach(recorder::submit)
@@ -226,8 +235,11 @@ internal fun TelemetrySession(session: LiveSession, lifecycle: Lifecycle) {
                             }
                         }
                     } finally {
-                        diagnosticsGeneration.set(null)
+                        val previousGeneration = diagnosticsGeneration.get()
+                        retiringDiagnosticsGeneration.set(previousGeneration)
+                        diagnosticsGeneration.compareAndSet(previousGeneration, null)
                         linkDiagnostics?.retire(flush = true)
+                        retiringDiagnosticsGeneration.compareAndSet(previousGeneration, null)
                         linkDiagnostics = null
                         diagnosticsMac = null
                         recorder.latestLink.value = null

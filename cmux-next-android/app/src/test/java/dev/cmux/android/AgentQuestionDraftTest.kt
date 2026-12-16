@@ -36,6 +36,14 @@ class AgentQuestionDraftTest {
         assertFalse(value.contains("\"rc\""))
     }
 
+    @Test fun encodedSchemaUsesDigestValuesWhileRetainingStableFieldNames() {
+        val value = requireNotNull(encodeAgentQuestionDraft(row(), 1, emptyMap()))
+        val payload = JSONObject(value)
+        assertEquals(setOf("fingerprint", "activeItem", "items"), payload.keys().asSequence().toSet())
+        assertTrue(payload.getString("fingerprint").matches(Regex("[0-9a-f]{64}")))
+        assertFalse(payload.getString("fingerprint") == "request-hash")
+    }
+
     @Test fun restoredDraftUsesOnlyTheExactQuestionFingerprintAndPositions() {
         val source = row()
         val encoded = requireNotNull(encodeAgentQuestionDraft(source, 1, mapOf(

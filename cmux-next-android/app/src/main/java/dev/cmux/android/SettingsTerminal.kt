@@ -72,7 +72,7 @@ internal fun SettingsTerminal(page: String, go: (String) -> Unit) {
             }
             SettingsGroup("Session") {
                 SettingsItem("Terminal Size When Shared", detail = "Which device controls a shared terminal’s size.") { go("sizing") }
-                SettingsToggle("Fit to Phone", "fitToPhone")
+                SettingsToggle("Fit to Phone", "fitToPhone", default = true)
                 SettingsToggle("Predictive echo", "predictiveEcho",
                     detail = "Show typing immediately and underline it until your Mac confirms it.")
                 SettingsToggle("Jump to Bottom Button", "terminalJumpToBottom", true,

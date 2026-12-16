@@ -204,6 +204,19 @@ class ChiefGestureDeviceTest {
             ui.onNodeWithTag("chief.failure").assertDoesNotExist()
             ui.onNodeWithTag("chief.composer", useUnmergedTree = true).assertIsFocused()
             ui.onAllNodesWithText(prompt).assertCountEquals(2)
+            ui.waitUntil(5_000) {
+                ui.onAllNodesWithTag("chief.receipt", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNodeWithTag("chief.receipt", useUnmergedTree = true).assertIsDisplayed()
+            ui.waitUntil(5_000) {
+                ui.onAllNodesWithTag("chief.typing", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNodeWithTag("chief.typing", useUnmergedTree = true).assertIsDisplayed()
+            ui.waitUntil(5_000) {
+                ui.onNodeWithText("Got it. I’ll take care of that.").isDisplayed()
+            }
+            ui.onNodeWithTag("chief.typing", useUnmergedTree = true).assertDoesNotExist()
+            composer.assertTextContains("Keep this unsent draft")
         }
     }
 

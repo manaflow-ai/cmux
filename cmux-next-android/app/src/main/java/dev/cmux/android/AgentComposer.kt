@@ -97,6 +97,7 @@ internal fun AgentComposer(
     voice: Boolean,
     setVoice: (Boolean) -> Unit,
     model: String = "",
+    promptAgent: String? = null,
     menu: () -> Unit = {},
     commands: Map<String, String> = if (LocalDemo.current) demoCommands else emptyMap(),
 ) {
@@ -109,8 +110,12 @@ internal fun AgentComposer(
     var plus by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val hasContent = draft.isNotBlank() || attachments.isNotEmpty()
-    val expanded = focused || expanding || draft.isNotEmpty() || attachments.isNotEmpty() || title.isBlank()
-    val placeholder = if (title.isBlank()) "Reply…" else "Reply to $title"
+    val expanded = focused || expanding || promptAgent != null || draft.isNotEmpty() || attachments.isNotEmpty() || title.isBlank()
+    val placeholder = when {
+        promptAgent != null -> "Ask $promptAgent"
+        title.isBlank() -> "Reply…"
+        else -> "Reply to $title"
+    }
     val shape = RoundedCornerShape(if (expanded) 24.dp else 32.dp)
     val suggestions = remember(draft, commands) { agentSuggestions(draft, commands) }
     var pending by remember { mutableStateOf<Pair<String, List<Uri>>?>(null) }

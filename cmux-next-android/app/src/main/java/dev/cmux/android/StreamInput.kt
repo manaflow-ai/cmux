@@ -1,6 +1,9 @@
 package dev.cmux.android
 
 import androidx.compose.runtime.*
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.ui.geometry.Offset
 import com.sun.jna.Memory
 import org.json.JSONArray
@@ -8,6 +11,17 @@ import org.json.JSONObject
 import uniffi.cmux_mobile_link_ffi.vncJson
 
 internal data class StreamShortcut(val name: String, val usage: Int, val modifiers: List<Int>)
+
+/** A host cursor shape accepted by the shared Rust screen rules. Dimensions and
+ * hotspot are fractions of the streamed display. */
+internal data class StreamCursorShape(
+    val id: String,
+    val bitmap: Bitmap,
+    val width: Float,
+    val height: Float,
+    val hotspotX: Float,
+    val hotspotY: Float,
+)
 
 private const val COMMAND = 0xe3
 private const val CONTROL = 0xe0
@@ -38,6 +52,16 @@ internal class StreamInput(
     private val deliver: (String) -> Unit,
 ) {
     var pointer by mutableStateOf(Offset(0.5f, 0.5f))
+        private set
+    /** Host telepointers are separate from the local input pointer. The iOS
+     * viewer draws both over the video after asking the host to omit its cursor. */
+    var remotePerson by mutableStateOf<Offset?>(null)
+        private set
+    var remoteAgent by mutableStateOf<Offset?>(null)
+        private set
+    var cursorShape by mutableStateOf<StreamCursorShape?>(null)
+        private set
+    var activeCursorShapeId by mutableStateOf<String?>(null)
         private set
     var displays by mutableStateOf<List<String>>(emptyList())
         private set
@@ -77,11 +101,48 @@ internal class StreamInput(
                 pasteId = null
             }
             "source" -> state = result.text("sourceState").orEmpty()
-            "telepointers" -> message.optJSONObject("person")?.let { point ->
-                pointer = Offset(point.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
-                    point.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f))
+            "cursor" -> decodeCursorShape(message.optJSONObject("cursor"))?.let { shape ->
+                cursorShape = shape
+            }
+            "telepointers" -> {
+                remotePerson = message.optJSONObject("person")?.fractionPoint()
+                remoteAgent = message.optJSONObject("agent")?.fractionPoint()
+                activeCursorShapeId = message.optString("shape").takeIf { it.isNotBlank() }
             }
         }
+    }
+
+    /** Ask a stream host to omit its cursor and send telepointer metadata and
+     * cursor PNG shapes. Rust validates the capability grammar before delivery. */
+    fun drawPointers() {
+        val request = JSONObject().put("t", "caps").put("s", "telepointers,cursor-shape")
+        val accepted = runCatching { JSONObject(RustMobileApi.screen("screen_cursor_caps", request.toString())) }
+            .getOrNull()?.let { it.optBoolean("pointers") && it.optBoolean("shapes") } == true
+        if (accepted) deliver(request.toString())
+    }
+
+    private fun JSONObject.fractionPoint(): Offset = Offset(
+        optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
+        optDouble("y", 0.5).toFloat().coerceIn(0f, 1f),
+    )
+
+    private fun decodeCursorShape(raw: JSONObject?): StreamCursorShape? {
+        raw ?: return null
+        val id = raw.optString("id").takeIf { it.isNotBlank() } ?: return null
+        val png = raw.optString("png").takeIf { it.isNotBlank() } ?: return null
+        if (png.length > 512 * 1024) return null
+        val drawable = runCatching {
+            JSONObject(RustMobileApi.screen("screen_cursor_drawable", raw.toString())).optBoolean("drawable")
+        }.getOrDefault(false)
+        if (!drawable) return null
+        val bytes = runCatching { Base64.decode(png, Base64.DEFAULT) }.getOrNull() ?: return null
+        // Probe before allocating pixels. The peer provides both encoded and display dimensions.
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outMimeType != "image/png" || bounds.outWidth !in 1..256 || bounds.outHeight !in 1..256) return null
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        return StreamCursorShape(id, bitmap, raw.getDouble("w").toFloat(), raw.getDouble("h").toFloat(),
+            raw.getDouble("hx").toFloat(), raw.getDouble("hy").toFloat())
     }
 
     fun dismissPaste() {

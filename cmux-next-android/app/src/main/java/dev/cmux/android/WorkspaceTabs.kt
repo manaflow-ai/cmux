@@ -114,7 +114,7 @@ internal fun WorkspaceTabs(
     start: String,
     onBack: () -> Unit,
     onChange: (WsItem) -> Unit,
-    toggleList: (() -> Unit)? = null,
+    toggleList: WorkspaceListToggle? = null,
     content: @Composable (kind: String, tabId: String) -> Unit,
 ) {
     val demo = LocalDemo.current
@@ -191,7 +191,7 @@ private fun WorkspaceTabHost(
     start: String,
     onBack: () -> Unit,
     onChange: (WsItem) -> Unit,
-    toggleList: (() -> Unit)?,
+    toggleList: WorkspaceListToggle?,
     configure: (String, AgentConfig) -> Unit,
     content: @Composable (kind: String, tabId: String) -> Unit,
 ) {
@@ -405,7 +405,7 @@ private fun WorkspaceTabHost(
                 onMove = { from, to -> renderUpdate(workspace.reorderTab(from, to)) },
                 onMenu = ::menu, onNew = { navigate(TabPage.New) },
                 onBack = ::leave, onPanes = { navigate(TabPage.Panes) },
-                onCloseMany = ::close, previews = previews,
+                onCloseMany = ::close, previews = previews, toggleList = toggleList,
                 renderPage = if (demo) pageContent else null,
             )
             TabPage.Panes -> WorkspacePanePage(
@@ -460,11 +460,10 @@ private fun WorkspaceTabHost(
 }
 
 @Composable
-private fun EmptyWorkspaceTabs(name: String, back: () -> Unit, toggleList: (() -> Unit)?, add: () -> Unit) {
+private fun EmptyWorkspaceTabs(name: String, back: () -> Unit, toggleList: WorkspaceListToggle?, add: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.align(Alignment.Start)) {
-            TextButton(onClick = back) { Text("Back") }
-            if (toggleList != null) TextButton(onClick = toggleList) { Text("Toggle workspace list") }
+            TextButton(onClick = toggleList?.toggle ?: back) { Text(toggleList?.label ?: "Back") }
         }
         Spacer(Modifier.weight(1f))
         Text(name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)

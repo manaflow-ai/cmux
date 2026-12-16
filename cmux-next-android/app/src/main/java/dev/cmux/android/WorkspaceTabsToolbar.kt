@@ -75,7 +75,7 @@ internal fun WorkspaceTabToolbar(
     onBack: () -> Unit,
     onSelect: (WsTab) -> Unit,
     onMenu: (WsTab) -> Unit,
-    toggleList: (() -> Unit)?,
+    toggleList: WorkspaceListToggle?,
     onHistory: () -> Unit,
     onDock: (WsTab?) -> Unit = {},
     onOverview: () -> Unit,
@@ -95,11 +95,10 @@ internal fun WorkspaceTabToolbar(
             .testTag("workspace.tabs.toolbar"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TabBarButton("Back", Icons.Default.ChevronLeft, onBack, onHistory)
         if (toggleList != null) {
-            IconButton(onClick = toggleList) {
-                Icon(Icons.Default.ViewSidebar, "Toggle workspace list", tint = colors.onBackground)
-            }
+            TabBarButton(toggleList.label, Icons.Default.ViewSidebar, toggleList.toggle, onHistory)
+        } else {
+            TabBarButton("Back", Icons.Default.ChevronLeft, onBack, onHistory)
         }
         if (!horizontal && style == "split") {
             IconButton(onClick = onHistory, modifier = Modifier.width(32.dp)) {

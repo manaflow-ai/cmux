@@ -10,6 +10,7 @@ import android.webkit.WebViewClient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.cmuxterm.mobile.ffi.TerminalSizingState
 import java.io.ByteArrayInputStream
 import java.util.Base64
 import kotlin.coroutines.resume
@@ -27,6 +28,22 @@ internal fun TerminalEvent.Bytes.writeScript(offset: Int, end: Int): String {
     val preserveModes = begin && resize != null
     return "write('$payload'," + (grid?.cols ?: 0) + "," + (grid?.rows ?: 0) +
         ",$begin," + (end == data.size) + ",$preserveModes)"
+}
+
+/** The daemon's Rust reducer already picked a grid and its owners. Forward
+ * only the label and dimensions needed to annotate the matching replay. */
+internal fun terminalHostContext(claim: TerminalGrid?, state: TerminalSizingState?, self: String?): JSONObject {
+    val context = JSONObject().put("claim", claim?.let { "${it.cols}×${it.rows}" }.orEmpty())
+    if (state == null) return context
+    val owns = self != null && self in state.owners
+    context.put("grid", "${state.cols}×${state.rows}").put("self", owns)
+    if (!owns) {
+        val first = state.owners.firstOrNull()
+        val device = state.participants.firstOrNull { it.participant.id == first }?.participant
+        val name = device?.deviceName?.takeIf { it.isNotBlank() } ?: device?.displayName
+        if (!name.isNullOrBlank()) context.put("owner", name.filterNot(Char::isISOControl).take(128))
+    }
+    return context
 }
 
 internal enum class TerminalSelection { NONE, TOUCH, COPY }

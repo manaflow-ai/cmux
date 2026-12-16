@@ -219,6 +219,7 @@ Production comparisons must also show that the gate hides their entry points.
 | `agent-harness-switch-and-fork` | AC-02 | `AgentDirectoryDeviceTest#switchHarnessAndForkFromStartedChat AgentDirectoryTest#macReportedChoicesControlVisibilityEffortAndConfiguration` |
 | `agent-start-reads-the-daemon` | AC-09 | `AgentStartTest#capabilityComesOnlyFromIdentifyAndDistinguishesOldDaemon AgentStartTest#paramsOmitEmptyHarnessAndUntrustedPaths AgentStartTest#replyMapsBoundTrustHomeOldOfflineWithoutRawBody` |
 | `agent-tab-starts-from-first-message` | AC-09 | `AgentStartTest#composerPicksWinAndFirstMessageGetsStableTurnIdentity` |
+| `new-chat-open-no-shift` | AC-09 | `AgentDirectoryDeviceTest#unstartedTabOpensWithoutVerticalShiftOnColdAndWarmFrames` |
 | `agents-channel-comes-back` | RU-01 | `LiveRecoveryTest#agentChannelReopensWithoutReplacingTheMac` |
 | `app-review-dead-controls` | LA-05 | `OnboardingDeviceTest#aTeamLoadFailureKeepsPersonalAndRetry` |
 | `app-review-demo-walk` | LA-08 | `OnboardingDeviceTest#reviewAccountShowsItsReadyMacWithoutSetupInstructions` |

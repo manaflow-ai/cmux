@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -80,6 +81,8 @@ internal fun WorkspaceList(
     pullReading: Boolean = loading,
     disconnected: Boolean = false,
     onAccount: (() -> Unit)? = null,
+    focusSearch: Boolean = false,
+    onSearchFocused: () -> Unit = {},
 ) {
     val palette = MaterialTheme.colorScheme
     val prefs = LocalPrefs.current
@@ -108,11 +111,10 @@ internal fun WorkspaceList(
     if (demo) DeveloperStressScroll(state)
     Box(Modifier.fillMaxSize().background(palette.background)) {
         Column(Modifier.fillMaxSize()) {
-            // Search occupies the navigation row. Opening the keyboard shouldn't
-            // insert a second toolbar between the title and the first section.
-            if (searching) {
-                WorkspaceSearch(query, onQuery) { onSearch(false) }
-            } else Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).heightIn(min = 62.dp),
+            // The split sidebar keeps its search drawer under the title, even
+            // beside an open tab. On a phone it replaces the navigation row.
+            if (!searching || layout.wide) Row(Modifier.fillMaxWidth()
+                .padding(horizontal = if (layout.wide) 8.dp else 14.dp).heightIn(min = 62.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 WorkspaceCircle(Icons.Default.Menu, "Teams", menu)
                 Column(Modifier.weight(1f).padding(horizontal = 6.dp),
@@ -151,6 +153,13 @@ internal fun WorkspaceList(
                         DropdownMenuItem(text = { Text("Refresh") }, onClick = { filters = false; onRefresh() })
                     }
                 }
+            }
+            if (searching || layout.wide) {
+                WorkspaceSearch(
+                    query, onQuery, wide = layout.wide, active = searching, focusSearch = focusSearch,
+                    onFocused = { if (!searching) onSearch(true) }, onSearchFocused = onSearchFocused,
+                    done = { onSearch(false) },
+                )
             }
             if (notice != null && (starting == null || notice != "Updating…")) {
                 Row(Modifier.align(Alignment.CenterHorizontally).clip(CircleShape)
@@ -261,12 +270,16 @@ private fun WorkspaceCircle(icon: ImageVector, label: String, action: () -> Unit
 }
 
 @Composable
-private fun WorkspaceSearch(query: String, onQuery: (String) -> Unit, done: () -> Unit) {
+private fun WorkspaceSearch(
+    query: String, onQuery: (String) -> Unit, wide: Boolean, active: Boolean, focusSearch: Boolean,
+    onFocused: () -> Unit, onSearchFocused: () -> Unit, done: () -> Unit,
+) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val palette = MaterialTheme.colorScheme
     val cancel = stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)
-    Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 14.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = if (wide) 52.dp else 62.dp)
+        .padding(horizontal = if (wide) 16.dp else 14.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f).heightIn(min = 44.dp).background(palette.surface, CircleShape)
@@ -277,14 +290,15 @@ private fun WorkspaceSearch(query: String, onQuery: (String) -> Unit, done: () -
             Icon(Icons.Default.Search, null, Modifier.size(21.dp), tint = palette.onSurfaceVariant)
             BasicTextField(
                 value = query, onValueChange = onQuery,
-                modifier = Modifier.weight(1f).focusRequester(focus).padding(vertical = 10.dp)
+                modifier = Modifier.weight(1f).focusRequester(focus).testTag("workspaces.search")
+                    .onFocusChanged { if (wide && it.isFocused) onFocused() }.padding(vertical = 10.dp)
                     .semantics { contentDescription = "Search workspaces" },
                 singleLine = true, textStyle = LocalTextStyle.current.copy(fontSize = 17.sp, color = palette.onBackground),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
                 cursorBrush = SolidColor(palette.primary),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) Text("Search workspaces", fontSize = 17.sp, maxLines = 1,
+                        if (query.isEmpty()) Text("Search", fontSize = 17.sp, maxLines = 1,
                             overflow = TextOverflow.Ellipsis, color = palette.onSurfaceVariant)
                         inner()
                     }
@@ -294,14 +308,17 @@ private fun WorkspaceSearch(query: String, onQuery: (String) -> Unit, done: () -
                 Icon(Icons.Default.Cancel, "Clear", tint = palette.onSurfaceVariant)
             }
         }
-        IconButton(onClick = done, modifier = Modifier.size(48.dp).background(palette.surface, CircleShape)
+        if (!wide || active) IconButton(onClick = done, modifier = Modifier.size(48.dp).background(palette.surface, CircleShape)
             .semantics { text = AnnotatedString(cancel) }) {
             Icon(Icons.Default.Close, null, tint = palette.onBackground)
         }
     }
-    LaunchedEffect(focus) {
-        focus.requestFocus()
-        keyboard?.show()
+    LaunchedEffect(focus, wide, focusSearch) {
+        if (!wide || focusSearch) {
+            focus.requestFocus()
+            keyboard?.show()
+            if (wide) onSearchFocused()
+        }
     }
 }
 @OptIn(ExperimentalFoundationApi::class)
@@ -355,7 +372,11 @@ private fun WorkspaceInboxRow(
     Row(Modifier.fillMaxWidth().then(if (swiped) Modifier.height(IntrinsicSize.Min) else Modifier).then(actions)) {
         Column(
             Modifier.weight(1f).testTag("workspaces.${row.listKey}").alpha(if (row.offline) .60f else 1f)
-                .background(if (selected) p.primary.copy(alpha = .18f) else Color.Transparent)
+                .background(when {
+                    !selected -> Color.Transparent
+                    p.background.luminance() < .5f -> Color.White.copy(alpha = .16f)
+                    else -> Color.Black.copy(alpha = .09f)
+                })
                 .combinedClickable(
                     onLongClickLabel = "Workspace actions",
                     onLongClick = {

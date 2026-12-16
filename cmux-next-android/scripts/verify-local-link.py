@@ -43,7 +43,19 @@ def adb(args, *command: str, timeout: int = 30) -> str:
         capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL,
     )
     if result.returncode:
-        raise RuntimeError("ADB operation failed")
+        # Identity arguments and tool output may contain pairing material. Only
+        # expose a fixed operation label and the exit code, even for other callers.
+        labels = {
+            ("shell", "getprop"): "emulator check",
+            ("emu", "avd"): "AVD check",
+            ("shell", "pm"): "package check",
+            ("shell", "run-as"): "debug check",
+            ("shell", "am"): "instrumentation",
+            ("reverse", "--no-rebind"): "reverse allocation",
+            ("reverse", "--remove"): "reverse cleanup",
+        }
+        stage = labels.get(command[:2], "operation")
+        raise RuntimeError(f"ADB {stage} failed (exit {result.returncode})")
     return result.stdout.decode(errors="replace").strip()
 
 
@@ -93,6 +105,25 @@ def service(binary: Path, root: Path, marker: bytes, *argv: str, **env: str):
         child.stderr.close()
 
 
+def remove_reverse(args, value: str, port: int):
+    """Reconcile a lost cleanup acknowledgement without removing another binding."""
+    local, remote = f"tcp:{value}", f"tcp:{port}"
+    try:
+        adb(args, "reverse", "--remove", local)
+    except RuntimeError:
+        # The transport may have reset or removed the ephemeral listener already.
+        # Query the dedicated AVD, never print its bindings or remove all of them.
+        mappings = [line.split() for line in adb(args, "reverse", "--list").splitlines()]
+        if any(len(row) not in (2, 3) for row in mappings):
+            raise RuntimeError("Could not verify reverse cleanup") from None
+        bound = [row[-1] for row in mappings if row[-2] == local]
+        if not bound:
+            return
+        if bound != [remote]:
+            raise RuntimeError("Fixture reverse mapping changed") from None
+        adb(args, "reverse", "--remove", local)
+
+
 def exercise(args, owner: str, mac: str, port: int):
     # tcp:0 allocates an unused port in the emulator. Never overwrite another mapping.
     value = adb(args, "reverse", "--no-rebind", "tcp:0", f"tcp:{port}")
@@ -112,7 +143,7 @@ def exercise(args, owner: str, mac: str, port: int):
             where = stages[-1] if stages and stages[-1] in STAGES else "startup"
             raise RuntimeError(f"Local link verification failed at {where}")
     finally:
-        adb(args, "reverse", "--remove", f"tcp:{value}")
+        remove_reverse(args, value, port)
 
 
 @contextlib.contextmanager
@@ -259,7 +290,7 @@ def supervised(args, binary, root, env, owner, mac, port):
                 if device.wait(timeout=10):
                     raise RuntimeError("Pairing instrumentation failed")
         finally:
-            adb(args, "reverse", "--remove", f"tcp:{value}")
+            remove_reverse(args, value, port)
     if args.reconnect:
         print("PASS  AndroidKeyStore · approved · reloaded · trusted reconnect · wrong Mac key refused · aliases removed")
         return

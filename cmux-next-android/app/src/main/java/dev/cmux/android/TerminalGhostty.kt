@@ -14,12 +14,17 @@ internal val terminalGhosttyPage = """
 html {background:#000;color:#e6e6e6;overflow-anchor:none}
 body {margin:0;padding:4px 6px;font:12px/16px monospace;
       font-variant-ligatures:none;letter-spacing:0;overflow-anchor:none}
-#rows{width:max-content;min-width:100%;white-space:pre}
+#rows{white-space:pre;overflow:clip}
+#grid-note{position:fixed;pointer-events:none;user-select:none;white-space:nowrap;opacity:.8;
+  font:12px/15px system-ui;overflow:hidden;text-overflow:ellipsis;max-width:calc(100vw - 12px)}
+#grid-note.corner{right:6px;border:1px solid #80808066;border-radius:6px;padding:2px 6px}
+#grid-note.letterbox{left:6px}
 #rows>div {height:var(--row);line-height:var(--row)}
 #measure {position:absolute;visibility:hidden;top:0;left:0}
 ::selection {background:#025ac8;color:white}
 mark {background:#ffe065;color:#171717}
 </style></head><body><span id="measure">0000000000</span><main id="rows" role="log" aria-label="Terminal output"></main>
+<div id="grid-note" hidden></div>
 <script>
 "use strict";
 let binary, g, t, ptr, scratch, chars, cols, rows, rowHeight, viewCols, viewRows;
@@ -68,14 +73,108 @@ function zoomBy(amount) {
   resize();
   schedule();
 }
+let pageWidth=0,pageHeight=0,cellWidth=0,cellHeight=0;
 function resize(){
-  let width=measure.getBoundingClientRect().width/10;
-  if(width<=0 || innerHeight<20 || innerWidth<25) return;
-  let c=Math.max(2,Math.floor((innerWidth-12)/width)), r=Math.max(2,Math.floor((innerHeight-8)/rowHeight));
-  if(viewCols===c && viewRows===r) return;
-  viewCols=c; viewRows=r;
-  if(!t) reset(c,r);
-  Phone.size(c,r);
+  const w=document.documentElement.clientWidth || innerWidth;
+  const h=document.documentElement.clientHeight || innerHeight;
+  const width=measure.getBoundingClientRect().width/10;
+  if(width<=0 || h<20 || w<25)return;
+  if(pageWidth===w && pageHeight===h && cellWidth===width && cellHeight===rowHeight)return;
+  pageWidth=w;pageHeight=h;cellWidth=width;cellHeight=rowHeight;
+  const c=Math.max(2,Math.floor((w-12)/width)),r=Math.max(2,Math.floor((h-8)/rowHeight));
+  const changed=viewCols!==c || viewRows!==r;
+  viewCols=c;viewRows=r;geometry=null;
+  if(!t)reset(c,r);
+  if(snapshot.length){
+    placeGrid();
+    if(follows && !alt && !holdSelection)moveBottom();
+  }
+  if(changed)Phone.size(c,r);
+}
+// Only the VT's committed replay determines the host grid. The measured
+// viewport stays independent, including when a wide surface overflows it.
+const gridNote=document.getElementById("grid-note");
+let hostInfo={}, priorClaim="", geometry=null, rowShift=0, typing=false;
+let lastShellPan=0,lastTUIPan=0, switched=false,writing=false;
+function hostContext(info){
+  if(info.claim!==hostInfo.claim)priorClaim=hostInfo.claim || "";
+  hostInfo=info;
+  geometry=null;
+  if(snapshot.length && !writing){
+    placeGrid();
+    if(follows && !alt && !holdSelection)moveBottom();
+  }
+}
+function layoutGrid(c,r,w,h,cell,line,own){
+  const visible=Math.max(2,Math.floor((h-8)/line));
+  const width=Math.max(0,w-12);
+  return {cell,width,visible,maxPan:Math.max(0,c*cell-width),
+    box:!own && r<visible?h-8-r*line:0,
+    hint:!own && (c!==Math.max(2,Math.floor(width/cell)) || r!==visible)};
+}
+function panToColumn(layout,col,x){
+  const clamp=v=>Math.min(layout.maxPan,Math.max(0,v));
+  const pan=clamp(x), margin=Math.max(0,Math.min(4,Math.floor((layout.width/layout.cell-1)/2)));
+  const left=(col-margin)*layout.cell, right=(col+1+margin)*layout.cell;
+  if(left<pan)return clamp(left);
+  if(right>pan+layout.width)return clamp(right-layout.width);
+  return pan;
+}
+function shiftToRow(total,visible,row,shift){
+  const clamp=v=>Math.min(Math.max(0,total-visible),Math.max(0,v));
+  const top=clamp(shift);
+  if(row==null)return top;
+  return clamp(Math.max(Math.min(top,row),row-visible+1));
+}
+function positionNote(){
+  if(!geometry?.hint || !geometry.box)return;
+  // On the primary screen the note scrolls out with the last output row.
+  const y=4+(historyRows+rows)*rowHeight-scrollY+Math.min(8,Math.max(0,(geometry.box-15)/2));
+  gridNote.style.top=y+"px";
+  gridNote.hidden=y<0 || y+15>geometry.height;
+}
+function placeGrid(){
+  if(!cellWidth || !snapshot.length || writing)return;
+  if(!geometry || geometry.cols!==cols || geometry.rows!==rows || geometry.alt!==alt){
+    const size=cols+"×"+rows, current=hostInfo.grid===size;
+    const owner=current?hostInfo.owner:null;
+    const own=hostInfo.claim===size || (current && hostInfo.self) || (!owner && priorClaim===size);
+    geometry={...layoutGrid(cols,rows,pageWidth,pageHeight,cellWidth,rowHeight,own),
+      cols,rows,alt,height:pageHeight};
+    // Ghostty is never resized to fit. WebView tiles wide rows, so there
+    // is no Metal texture-width cap. Native horizontal scrolling owns pan.
+    document.body.style.minWidth=Math.ceil(cols*cellWidth+12)+"px";
+    main.style.touchAction=alt?"pan-x":"auto";
+    const bottom=alt && rows>viewRows?pageHeight-8-viewRows*rowHeight:geometry.box;
+    document.body.style.paddingBottom=(4+bottom)+"px";
+    gridNote.hidden=!geometry.hint;
+    if(geometry.hint){
+      const full=size+" · set by "+(owner || "another device");
+      gridNote.textContent=geometry.box?full:size;
+      gridNote.setAttribute("aria-label",full);
+      gridNote.className=geometry.box?"letterbox":"corner";
+      gridNote.style.top="4px";
+      gridNote.style.backgroundColor=geometry.box?"transparent":canvasBackground;
+    }
+  }
+  if(alt){
+    rowShift=shiftToRow(rows,viewRows,cursorY,rowShift);
+    const y=rowShift*rowHeight;
+    if(switched || Math.abs(scrollY-y)>.5)window.scrollTo(switched?lastTUIPan:scrollX,y);
+    if(switched)Phone.scrolled(false);
+  }else if(switched){
+    rowShift=0;
+    window.scrollTo(lastShellPan,scrollY);
+  }
+  switched=false;
+  positionNote();
+}
+function revealForInput(){
+  if(!geometry || holdSelection)return;
+  typing=true;
+  const x=visibleCursor?panToColumn(geometry,cursorX,scrollX):scrollX;
+  if(!alt){follows=true;pendingRestore=null;Phone.scrolled(false)}
+  window.scrollTo(x,alt?scrollY:document.documentElement.scrollHeight);
 }
 function reset(c,r,preserveModes=false){
   // A resized hybrid keyframe starts a fresh screen. Read the actual VT, which
@@ -125,6 +224,7 @@ function localResize(c,r) {
 }
 function write(data,c,r,replay,last,preserveModes=false){
   try {
+    writing=!last;
     if(replay){
       if(holdSelection || !getSelection().isCollapsed)releaseSelection();
       reset(c,r,preserveModes);
@@ -154,6 +254,8 @@ function nearBottom(){
 }
 window.addEventListener("scroll",()=>{
   if(!t)return;
+  positionNote();
+  if(alt)return;
   follows=nearBottom();Phone.scrolled(!follows);
   if(!holdSelection && !follows && scrollY<=rowHeight && previousTop>scrollY)Phone.older();
   previousTop=scrollY;
@@ -231,37 +333,136 @@ function oscLinks(){
   }
   return {observe,destination};
 }
-// Resolve the selected point inside a logical line, including soft wraps, without
-// putting links or terminal-controlled markup in the WebView document.
-function linkAt(row,col,until=col+1,seen=null){
-  if(!snapshot[row])return null;
-  let left=row, right=row;
+// Resolve links with the same boundaries as iOS TerminalLinkFinder. The
+// terminal rows are cell text, not HTML, so this parser is intentionally ASCII
+// based and returns only a bounded address to the Kotlin bridge.
+function linkCharacter(c){
+  return !!c && (/[A-Za-z0-9]/.test(c) || "-._~:/?#[]@!$&'()*+,;=%".includes(c));
+}
+function hostCharacter(c){return !!c && /[A-Za-z0-9._-]/.test(c)}
+function hasPrefix(value,start,prefix){return value.slice(start,start+prefix.length).toLowerCase()===prefix}
+function linkEnd(value,start){
+  let end=start;
+  while(end<value.length && end-start<=8192 && linkCharacter(value[end]))end++;
+  if(end-start>8192)return start;
+  // Sentence punctuation around a URL is prose. Keep punctuation the URL
+  // opened, for example the closing ')' in Swift_(language).
+  while(end>start && ".,;:!?\'\"".includes(value[end-1]))end--;
+  if(end>start && value[end-1]===")"){
+    const body=value.slice(start,end);
+    const open=(body.match(/\(/g)||[]).length, close=(body.match(/\)/g)||[]).length;
+    if(close>open)end--;
+  }
+  return end;
+}
+function schemeLink(value,start){
+  const scheme=["https://","http://","file://"].find(x=>hasPrefix(value,start,x));
+  if(!scheme)return null;
+  const end=linkEnd(value,start), raw=value.slice(start,end);
+  if(end<=start+scheme.length)return null;
+  try{
+    const parsed=new URL(raw);
+    if(scheme==="file://")return parsed.pathname && parsed.pathname.length>1 ? {end,target:raw} : null;
+    return parsed.hostname ? {end,target:raw} : null;
+  }catch(_){return null}
+}
+function loopbackLink(value,start){
+  if(start>0 && hostCharacter(value[start-1]))return null;
+  const host=["localhost:","127.0.0.1:","0.0.0.0:","[::1]:"].find(x=>hasPrefix(value,start,x));
+  if(!host || !/[0-9]/.test(value[start+host.length]||""))return null;
+  const end=linkEnd(value,start), raw=value.slice(start,end);
+  try{
+    const parsed=new URL("http://"+raw);
+    return parsed.hostname && !parsed.username && !parsed.password ? {end,target:"http://"+raw} : null;
+  }catch(_){return null}
+}
+function pathLink(value,start){
+  if(value[start]!=="/" || value[start+1]==="/" || start+1>=value.length)return null;
+  if(start>0 && !/\s/.test(value[start-1]) && !"([='\"".includes(value[start-1]))return null;
+  const end=linkEnd(value,start), full=value.slice(start,end);
+  let target=full;
+  target=target.replace(/:\d+(?::\d+)?$/g,"");
+  if(target.length<2)return null;
+  const parts=target.split("/").filter(Boolean);
+  if(parts.length<2 || parts.some(part=>!/[A-Za-z0-9]/.test(part)))return null;
+  return {end,target};
+}
+function textLinks(value){
+  const found=[];
+  for(let i=0;i<value.length;){
+    const match=schemeLink(value,i)||loopbackLink(value,i)||pathLink(value,i);
+    if(match){found.push({start:i,end:match.end,target:match.target});i=match.end}else i++;
+  }
+  return found;
+}
+function firstLinkWord(value){
+  let i=0;
+  while(i<value.length && (/\s/.test(value[i]) || "─━│▌⎿".includes(value[i])))i++;
+  if(!linkCharacter(value[i]||""))return null;
+  let end=i+1;while(end<value.length && linkCharacter(value[end]))end++;
+  return {start:i,end};
+}
+function lastLinkWord(value){
+  let end=value.length;
+  while(end>0 && (/\s/.test(value[end-1]) || "─━│▌⎿".includes(value[end-1])))end--;
+  if(!linkCharacter(value[end-1]||""))return null;
+  let start=end-1;while(start>0 && linkCharacter(value[start-1]))start--;
+  return {start,end};
+}
+function continuesLink(previous,next){
+  const word=lastLinkWord(previous), first=firstLinkWord(next);
+  if(!word || !first)return false;
+  const endColumn=Math.max(0,Math.min(cols-1,word.end-1));
+  if(endColumn>=cols-1)return true;
+  if(endColumn>=cols-1-3 && /[\/?=%#&]/.test(next.slice(first.start,first.end)))return true;
+  // Codex sometimes wraps after a slash or hyphen before the edge. Only join
+  // a path-like continuation that would have crossed the grid edge.
+  const tail=previous.slice(word.start,word.end), piece=next.slice(first.start,first.end);
+  return /[\/-]$/.test(tail) && /[\/]|\.[A-Za-z0-9]/.test(piece) && endColumn+piece.length>=cols-1-3;
+}
+function logicalRows(row){
+  let left=row,right=row;
+  // Ghostty marks continuation rows. The preceding row's `wrap` is the
+  // continuation bit used by the document snapshot.
   while(left>0 && row-left<32 && snapshot[left].wrap)left--;
   while(right+1<snapshot.length && right-row<32 && snapshot[right+1].wrap)right++;
+  while(left>0 && row-left<32 && continuesLink(snapshot[left-1].text,snapshot[left].text))left--;
+  while(right+1<snapshot.length && right-row<32 && continuesLink(snapshot[right].text,snapshot[right+1].text))right++;
+  return [left,right];
+}
+// Resolve the selected point inside a logical line, including Ghostty soft
+// wraps and program-broken URL rows. OSC 8 ranges are checked before printed
+// URL text, matching TerminalSelectionLink's hyperlink precedence on iOS.
+function linkAt(row,col,until=col+1,seen=null){
+  if(!snapshot[row])return null;
+  const [left,right]=logicalRows(row);
   let line="",at=col,linked=[];
   for(let i=left;i<=right;i++){
     if(i<row)at+=snapshot[i].text.length;
-    for(const span of snapshot[i].links){
-      const start=line.length+span[0], end=line.length+span[1];
+    for(const span of snapshot[i].links||[]){
+      const start=line.length+span[0],end=line.length+span[1];
       const last=linked[linked.length-1];
-      if(last && last[1]===start)last[1]=end;else linked.push([start,end]);
+      if(last&&last[1]===start)last[1]=end;else linked.push([start,end]);
     }
     line+=snapshot[i].text;
   }
-  const overlaps=(start,end)=>at<end && at+until-col>start;
+  // `until` is an exclusive column in the tapped row. Convert it to the
+  // joined logical line before testing a soft- or program-wrapped link.
+  const spanEnd=at+(until-col), resolved=[];
+  const overlaps=(start,end)=>at<end && spanEnd>start;
   for(const [start,end] of linked){
     if(!overlaps(start,end))continue;
     const target=hyperlinks.destination(line.slice(start,end));
+    if(!target)continue;
     if(!seen)return target;
-    if(target)seen.add(target);
+    seen.add(target);
+    resolved.push([start,end]);
   }
-  let matches=/(?:https?:\/\/|file:\/\/|localhost:|127\.0\.0\.1:|0\.0\.0\.0:|\[::1\]:|(?:^|(?<=\s))\/)[^\s<>"']+/gi;
-  for(let m; (m=matches.exec(line));){
-    let target=m[0].replace(/[.,;:!?)\]]+$/,"");
-    if(target.startsWith("/") || target.startsWith("file:"))target=target.replace(/:\d+(?::\d+)?$/,"");
-    if(!overlaps(m.index,m.index+target.length) || target.length>8192)continue;
-    if(!seen)return target;
-    if(!linked.some(([a,b])=>m.index<b && m.index+target.length>a))seen.add(target);
+  for(const match of textLinks(line)){
+    if(!overlaps(match.start,match.end))continue;
+    if(!seen)return match.target;
+    // An OSC 8 range owns the same cells even when its label also resembles a URL.
+    if(!resolved.some(([start,end])=>match.start<end&&match.end>start))seen.add(match.target);
   }
   return null;
 }
@@ -285,6 +486,7 @@ function distance(touches){
   return Math.hypot(touches[1].clientX-touches[0].clientX,touches[1].clientY-touches[0].clientY)
 }
 main.addEventListener("touchstart",event=>{
+  typing=false;
   pinch=event.touches.length===2
     ? {distance:distance(event.touches),size:parseFloat(document.body.style.fontSize)}:null;
   const p=event.touches[0];
@@ -389,10 +591,13 @@ function readRow(pointer,y,old,index){
   return {div,text:trimmed,key,links,soft};
 }
 function draw(){
-  if(!t || !getSelection().isCollapsed || holdSelection)return;
+  if(!t || writing || !getSelection().isCollapsed || holdSelection)return;
   g.ghostty_render_state_update(t);
   let alternate=!!g.ghostty_terminal_is_alternate_screen(t);
-  if(alt!==alternate){alt=alternate;follows=true;snapshot=[];Phone.alternate(alt)}
+  if(alt!==alternate){
+    if(alt)lastTUIPan=scrollX;else lastShellPan=scrollX;
+    switched=true;alt=alternate;follows=true;snapshot=[];Phone.alternate(alt);
+  }
   let count=alt?0:g.ghostty_terminal_get_scrollback_length(t), from=Math.max(0,count-maxHistory);
   let kept=count-from;
   cursorX=g.ghostty_render_state_get_cursor_x(t);
@@ -433,16 +638,22 @@ function draw(){
   }
   while(main.children.length>next.length)main.lastChild.remove();
   snapshot=next;
+  placeGrid();
+  if(typing && contentChanged){
+    revealForInput();
+    typing=false;
+  }
   if(pendingRestore && !alt){
     const saved=pendingRestore;
     follows=false;
     window.scrollTo(scrollX,Math.max(0,saved.index+snapshot.length-saved.total)*rowHeight+saved.fraction);
-  } else if(follows)moveBottom();
+  } else if(follows && !alt)moveBottom();
   else if(anchor && snapshot[Math.floor(oldTop/rowHeight)]!==anchor){
     const at=snapshot.findIndex(a=>a===anchor || a.text===anchor.text);
     if(at>=0)window.scrollTo(scrollX,at*rowHeight+(oldTop%rowHeight))
   }
   pendingRestore=null;
+  positionNote();
   if(contentChanged){contentChanged=false;Phone.changed()}
   Phone.frame(cursorX,cols);
   g.ghostty_render_state_mark_clean(t);

@@ -28,6 +28,9 @@ import org.junit.runner.RunWith
 @OptIn(ExperimentalTestApi::class)
 class ShellDeviceTest {
     @get:Rule val ui = createEmptyComposeRule()
+    private val wide get() = context.resources.configuration.let {
+        WorkspaceLayout(it.screenWidthDp, it.screenHeightDp, null, true).wide
+    }
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val prefs get() = context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
 
@@ -55,9 +58,11 @@ class ShellDeviceTest {
         ui.onNodeWithTag("settings.appearance").performScrollTo().performClick()
         ui.onNodeWithTag("settings.appearance.dark").assertIsDisplayed()
         ui.onNodeWithTag("shell.search").performClick()
-        ui.onNodeWithTag("shell.tab.workspaces").assertIsSelected()
-        ui.onNodeWithText("Search workspaces").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Search workspaces").assertIsDisplayed()
+        if (wide) ui.onNodeWithTag("shell.tab.workspaces").assertIsSelected()
+        else ui.onNodeWithTag("shell.tab.workspaces").assertDoesNotExist()
         ui.onNodeWithText("Cancel").performClick()
+        ui.onNodeWithTag("shell.tab.workspaces").assertIsSelected()
         ui.onNodeWithTag("shell.tab.settings").performClick()
         ui.onNodeWithTag("settings.appearance.dark").assertIsDisplayed()
         ui.onNodeWithTag("shell.tab.settings").performClick()
@@ -76,11 +81,24 @@ class ShellDeviceTest {
         workspaces.assertIsDisplayed()
         workspaces.performTouchInput { up() }
         ui.mainClock.advanceTimeBy(600)
-        workspaces.assertDoesNotExist()
+        if (wide) workspaces.assertIsDisplayed().assertIsSelected() else workspaces.assertDoesNotExist()
         ui.onNodeWithTag("workspace.tabs.toolbar").assertIsDisplayed()
         androidx.test.espresso.Espresso.pressBack()
         workspaces.assertIsSelected()
         org.junit.Assert.assertEquals(initialSize, workspaces.fetchSemanticsNode().size)
+    }
+
+    @Test fun tabPlacementTracksTheWorkspaceSizeClass() = launch {
+        val tablet = ui.onNodeWithTag("shell.tablet.bar")
+        if (wide) tablet.assertIsDisplayed() else tablet.assertDoesNotExist()
+        val settings = ui.onNodeWithTag("shell.tab.settings").assertIsDisplayed().assertIsSelected()
+        val search = ui.onNodeWithTag("shell.search").assertIsDisplayed()
+        val root = ui.onNodeWithTag("settings.root").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+        for (control in listOf(settings, search)) {
+            val button = control.fetchSemanticsNode().boundsInWindow
+            if (wide) org.junit.Assert.assertTrue(button.bottom <= root.top + 1f)
+            else org.junit.Assert.assertTrue(button.top >= root.bottom - 1f)
+        }
     }
 
     @Test fun optionalFeedRespondsToLivePreferenceChanges() = launch {

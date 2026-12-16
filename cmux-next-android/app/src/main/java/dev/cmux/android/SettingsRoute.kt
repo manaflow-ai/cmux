@@ -325,7 +325,7 @@ private fun SettingsRootGroup(
 ) {
     val prefs = settingsPrefs()
     val colors = MaterialTheme.colorScheme
-    val large = LocalDensity.current.fontScale > 1.25f || LocalConfiguration.current.screenWidthDp < 360
+    val large = LocalDensity.current.fontScale > 1.25f || LocalConfiguration.current.screenWidthDp < 320
     SettingsGroup {
         entries.forEachIndexed { index, entry ->
             val tile = entry.parent ?: entry.id

@@ -201,7 +201,14 @@ internal fun ChiefMessageRow(
                     ) { ChiefRemoteAttachment(session, file) }
                 }
                 row.tapback?.let { Text(it, Modifier.padding(top = 3.dp), fontSize = 17.sp) }
-                if (showRead) Text("Read", Modifier.padding(top = 5.dp), fontSize = 12.sp, color = colors.onSurfaceVariant)
+                if (showRead) Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("Read") }
+                        row.readAt?.let { append(" "); append(it) }
+                    },
+                    Modifier.padding(top = 5.dp).testTag("chief.receipt"),
+                    fontSize = 12.sp, color = colors.onSurfaceVariant,
+                )
                 if (row.delivery != null) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(row.delivery, fontSize = 13.sp, color = if (row.retry) colors.error else colors.onSurfaceVariant)
                     if (row.retry) TextButton(onClick = { session.retry(row) }) { Text("Try Again") }

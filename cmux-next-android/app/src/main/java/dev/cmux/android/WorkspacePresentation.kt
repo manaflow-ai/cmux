@@ -18,9 +18,15 @@ internal data class WorkspaceLayout(
     val showList = selected == null || wide && sidebar
     val showDetail = selected != null || wide
     val immersive = selected != null && !wide
-    val listWidth = (width * .4f).toInt().coerceIn(252, 348)
+    // The balanced iPad sidebar is 320 pt in an 820 pt portrait window.
+    // Give smaller split windows more detail room, keeping title actions visible.
+    val listWidth = (width * .4f).toInt().coerceIn(252, 320)
 
     fun highlights(row: WsItem) = wide && selected?.macId == row.macId && selected.id == row.id
+}
+
+internal class WorkspaceListToggle(shown: Boolean, val toggle: () -> Unit) {
+    val label = if (shown) "Hide Workspaces" else "Show Workspaces"
 }
 
 internal enum class WorkspaceInbox {

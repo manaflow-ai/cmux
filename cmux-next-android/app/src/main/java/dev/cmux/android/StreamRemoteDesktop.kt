@@ -172,6 +172,9 @@ internal fun RemoteDesktop(
                 Box(imageSize.clip(RectangleShape).onSizeChanged { size = StreamRect(it.width, it.height) }) {
                     Box(Modifier.fillMaxSize().streamScale(camera)) {
                         RemoteTrack(track, context, fit || withPad, onFrame = { frame = it })
+                        if (frame.width > 0 && frame.height > 0 && size.width > 0 && size.height > 0) {
+                            StreamPointerOverlay(input, size, frame, fit || withPad)
+                        }
                     }
                     if (frame.width > 0 && size.width > 0 && size.height > 0) {
                         val ratioX = size.width.toFloat() / frame.width

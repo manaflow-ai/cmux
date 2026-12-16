@@ -373,7 +373,10 @@ def main() -> int:
     parser.add_argument("--themes", nargs="+", choices=("dark", "light"), default=["dark", "light"])
     parser.add_argument("--variants", nargs="+", choices=VARIANTS, default=["default"])
     parser.add_argument("--output", type=Path, default=ANDROID.parent / "artifacts/android-parity/screens")
-    parser.add_argument("--batch-size", type=int, default=24)
+    parser.add_argument(
+        "--batch-size", type=int,
+        help="Scenes per adb archive (default 48 for screenshots, 24 for recordings)",
+    )
     parser.add_argument("--resume", action="store_true", help="Skip valid PNGs or completed video batches")
     parser.add_argument("--keep-going", action="store_true", help="Continue after failed batches and exit nonzero")
     parser.add_argument("--record", action="store_true", help="Record demo transitions to a batch MP4 and JSON")
@@ -381,6 +384,9 @@ def main() -> int:
     parser.add_argument("--interactions", type=Path, help="Opt-in JSON actions outside parity/scenes.json")
     parser.add_argument("--dry-run", action="store_true", help="Print the plan without connecting to an emulator")
     args = parser.parse_args()
+    # Amortize archive transfer for stills, keeping recordings within screenrecord's time limit.
+    if args.batch_size is None:
+        args.batch_size = 24 if args.record else 48
     interactions = None
     if args.interactions:
         try:

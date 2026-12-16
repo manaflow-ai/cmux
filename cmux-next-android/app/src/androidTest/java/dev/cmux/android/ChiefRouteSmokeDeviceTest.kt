@@ -2,6 +2,7 @@ package dev.cmux.android
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -56,10 +57,68 @@ class ChiefRouteSmokeDeviceTest {
         compose.onNodeWithTag("chief.controls").assertIsDisplayed()
     }
 
+    @Test fun chiefInfoIsAFullPageAndMessageReturnsToTheSameComposer() = launch("chief-info") {
+        compose.onNodeWithTag("chief.info.page").assertIsDisplayed()
+        compose.onNodeWithTag("chief.info.back").assertIsDisplayed()
+        compose.onNodeWithTag("chief.info.message").assertIsDisplayed()
+        compose.onNodeWithText("Hide Alerts").assertIsDisplayed()
+        compose.onNodeWithText("Send Read Receipts").assertIsDisplayed()
+        compose.onNodeWithTag("chief.info.message").performClick()
+        compose.onNodeWithTag("chief.composer", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("shell.tab.chief").assertIsDisplayed()
+    }
+
+    @Test fun chiefInfoBackReturnsToTheSameComposer() = launch("chief-info") {
+        compose.onNodeWithTag("chief.info.back").performClick()
+        compose.onNodeWithTag("chief.composer", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("chief.info.page").assertDoesNotExist()
+    }
+
     @Test fun chiefRootOpensHistoryAndComposer() = launch("chief") {
         assertCoreChrome()
         compose.onNodeWithTag("chief.message.approval", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("Message Chief").assertIsDisplayed()
+    }
+
+    @Test fun chiefInfoTakesTheThreadAreaAndKeepsRootTabs() = launch("chief-info") {
+        awaitTag("chief.info.page")
+        val page = compose.onNodeWithTag("chief.info.page").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val shell = compose.onNodeWithTag("shell.drawer").fetchSemanticsNode().boundsInRoot
+        val tab = compose.onNodeWithTag("shell.tab.chief").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        check(page.top == shell.top && page.width == shell.width && page.height > shell.height * .60f)
+        check(page.bottom <= tab.top)
+        compose.onNodeWithTag("chief.transcript").assertDoesNotExist()
+        compose.onNodeWithTag("chief.settings.status").assertTextEquals("Not connected to your Mac")
+        compose.onNodeWithTag("chief.settings.stop").assertIsNotEnabled()
+        compose.onNodeWithTag("chief.settings.hideAlerts").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("chief.settings.readReceipts").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("chief.settings.aiConsent").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("chief.info.back").performClick()
+        assertCoreChrome()
+        compose.onNodeWithTag("chief.info.page").assertDoesNotExist()
+    }
+
+    @Test fun chiefInfoMessageReturnsToTheFocusedDraft() = launch("chief") {
+        assertCoreChrome()
+        compose.onNodeWithTag("chief.composer", useUnmergedTree = true).performTextInput("Keep my draft")
+        compose.onNode(hasText("Chief") and hasClickAction() and !hasTestTag("shell.tab.chief")).performClick()
+        awaitTag("chief.info.page")
+        compose.onNodeWithTag("chief.settings.status").assertTextEquals("Runs in the review demo")
+        compose.onNodeWithTag("chief.info.message").performClick()
+        awaitTag("chief.header")
+        compose.onNodeWithTag("chief.composer", useUnmergedTree = true)
+            .assertIsFocused().assertTextContains("Keep my draft")
+        compose.onNodeWithTag("chief.info.page").assertDoesNotExist()
+    }
+
+    @Test fun chiefInfoLeadingEdgeReturnsWithoutOpeningTeams() = launch("chief-info") {
+        awaitTag("chief.info.page")
+        compose.onNodeWithTag("chief.info.page").performTouchInput {
+            swipe(Offset(2f, center.y), Offset(width * .8f, center.y), 300)
+        }
+        assertCoreChrome()
+        compose.onNodeWithText("Teams").assertDoesNotExist()
+        compose.onNodeWithTag("chief.info.page").assertDoesNotExist()
     }
 
     @Test fun chiefQuestionIsOneBubbleWithTheUsualComposer() = launch("chief-question") {

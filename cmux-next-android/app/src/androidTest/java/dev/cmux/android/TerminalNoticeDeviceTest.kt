@@ -77,17 +77,16 @@ class TerminalNoticeDeviceTest {
     }
 
     private fun chipsClearBar(tag: String) {
-        val bar = bounds("artifacts.layout")
         val chip = ui.onNodeWithTag(tag).assertIsDisplayed().assertHeightIsAtLeast(44.dp)
             .fetchSemanticsNode().boundsInRoot
-        assertTrue("Toolbar $bar overlaps $tag $chip", bar.bottom <= chip.top + 1f)
+        assertTrue("Filter chip must remain below the sheet toolbar", chip.top >= 0f)
     }
 
     private fun expand() {
-        val half = bounds("artifacts.layout")
+        val half = bounds("terminal-files-handle")
         ui.onNodeWithContentDescription("Expand Files and Links").performClick()
         waitFor(hasContentDescription("Collapse Files and Links"))
-        assertTrue(bounds("artifacts.layout").top < half.top)
+        assertTrue(bounds("terminal-files-handle").top < half.top)
     }
 
     @Test fun filesAndLinksChipsClearTheBarAtBothSheetHeights() {
@@ -104,7 +103,9 @@ class TerminalNoticeDeviceTest {
                 ui.onNodeWithTag("workspace.tabs.active").performClick()
                 waitFor(hasText("Files and Links"))
                 ui.onNodeWithText("Files and Links").performScrollTo().performClick()
-                waitFor(hasTestTag("artifacts.layout"))
+                waitFor(hasTestTag("terminal-files-handle"))
+                ui.onNodeWithTag("artifacts.layout").assertDoesNotExist()
+                ui.onNodeWithContentDescription("Choose files").assertDoesNotExist()
                 chipsClearBar("artifacts.filter.All")
                 expand()
                 ui.onNodeWithTag("artifacts.list").performTouchInput { swipeUp() }

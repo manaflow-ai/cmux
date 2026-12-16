@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.UUID
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,7 +19,7 @@ class AgentQuestionDraftDeviceTest {
         val second = AccountPreferenceLease(prefs, "next")
         try {
             val row = AgentRow("ask", AgentRowKind.QUESTION, "Pick a channel",
-                questions = FeedSamples.questions, permissionId = "one", permissionFingerprint = "fingerprint")
+                questions = FeedSamples.questions, permissionId = "one", permissionFingerprint = "opaque-request-sentinel")
             val owner = questionOwner("same-team", "same-mac", "same-session")
             val answers = mapOf("channel" to AgentAnswer(setOf("rc")),
                 "notes" to AgentAnswer(setOf("transport", "feed"), "private free text"))
@@ -27,7 +28,14 @@ class AgentQuestionDraftDeviceTest {
             val feed = AgentQuestionDraftStore(first)
             feed.save(row, owner, 2, answers)
             val stored = prefs.all.entries.single()
-            for (text in listOf("fingerprint", "same-team", "same-session", "private free text", "transport")) {
+            val key = stored.key
+            assertTrue(key.startsWith("agent-question-draft.v1."))
+            assertTrue(key.removePrefix("agent-question-draft.v1.").matches(Regex("[0-9a-f]{64}")))
+            val payload = JSONObject(stored.value as String)
+            assertEquals(setOf("fingerprint", "activeItem", "items"), payload.keys().asSequence().toSet())
+            assertTrue(payload.getString("fingerprint").matches(Regex("[0-9a-f]{64}")))
+            assertFalse(payload.getString("fingerprint") == row.permissionFingerprint)
+            for (text in listOf("same-team", "same-mac", "same-session", "private free text", "transport", "opaque-request-sentinel")) {
                 assertFalse(stored.toString().contains(text))
             }
             val chat = AgentQuestionDraftStore(first)

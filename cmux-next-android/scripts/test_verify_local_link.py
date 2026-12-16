@@ -42,6 +42,17 @@ class LocalLinkTests(unittest.TestCase):
             response = self.output
         return subprocess.CompletedProcess(argv, 0, stdout=response.encode())
 
+    def test_adb_failures_report_only_the_stage_and_exit_code(self):
+        for args, label in [
+            (("shell", "am", "instrument", "sensitive"), "instrumentation"),
+            (("reverse", "--remove", "sensitive"), "reverse cleanup"),
+            (("sensitive",), "operation"),
+        ]:
+            refusal = subprocess.CompletedProcess(args, 1, stdout=b"sensitive", stderr=b"sensitive")
+            with patch.object(subprocess, "run", return_value=refusal), self.assertRaises(RuntimeError) as caught:
+                DRIVER["adb"](self.args, *args)
+            self.assertEqual(str(caught.exception), f"ADB {label} failed (exit 1)")
+
     def test_non_emulator_serial_never_reaches_adb(self):
         self.args.serial = "not-an-emulator"
         with self.assertRaisesRegex(RuntimeError, "dedicated emulator"):
@@ -59,6 +70,27 @@ class LocalLinkTests(unittest.TestCase):
         DRIVER["exercise"](self.args, "test", "fixture", 7654)
         self.assertIn("7728", self.commands[-2])
         self.assertEqual(self.commands[-1], ["reverse", "--remove", "tcp:7728"])
+
+    def test_failed_cleanup_checks_only_the_assigned_mapping(self):
+        for listing, attempts in [("", 2), ("emulator tcp:7728 tcp:7654", 3), ("tcp:7728 tcp:7654", 3)]:
+            with patch.object(subprocess, "run", side_effect=[
+                subprocess.CompletedProcess([], 1),
+                subprocess.CompletedProcess([], 0, stdout=listing.encode()),
+                subprocess.CompletedProcess([], 0, stdout=b""),
+            ]) as device:
+                DRIVER["remove_reverse"](self.args, "7728", 7654)
+                self.assertEqual(attempts, device.call_count)
+                self.assertEqual(["reverse", "--list"], device.call_args_list[1].args[0][3:])
+                if attempts == 3:
+                    self.assertEqual(["reverse", "--remove", "tcp:7728"], device.call_args.args[0][3:])
+
+    def test_reassigned_port_is_left_alone(self):
+        with patch.object(subprocess, "run", side_effect=[
+            subprocess.CompletedProcess([], 1),
+            subprocess.CompletedProcess([], 0, stdout=b"emulator tcp:7728 tcp:8888"),
+        ]) as device, self.assertRaisesRegex(RuntimeError, "mapping changed"):
+            DRIVER["remove_reverse"](self.args, "7728", 7654)
+        self.assertEqual(2, device.call_count)
 
     def test_missing_or_skipped_stage_fails_and_releases_mapping(self):
         self.output = self.output.replace("linkStage=identify", "missing")

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -17,6 +18,9 @@ class WorkspaceListDeviceTest {
     @get:Rule val ui = createEmptyComposeRule()
     private val first = "workspaces.row/studio/cmux"
     private val toolbar = "workspace.tabs.toolbar"
+    private val layout get() = InstrumentationRegistry.getInstrumentation().targetContext.resources.configuration.run {
+        WorkspaceLayout(screenWidthDp, screenHeightDp, null, true)
+    }
 
     private fun launch(scene: String, body: () -> Unit) {
         check(BuildConfig.DEBUG)
@@ -46,7 +50,8 @@ class WorkspaceListDeviceTest {
 
     private fun leaveDetail() {
         ui.waitUntilAtLeastOneExists(hasTestTag(toolbar), 15_000)
-        ui.onNode(hasContentDescription("Back") and hasAnyAncestor(hasTestTag(toolbar))).performClick()
+        if (layout.wide) androidx.test.espresso.Espresso.pressBack()
+        else ui.onNode(hasContentDescription("Back") and hasAnyAncestor(hasTestTag(toolbar))).performClick()
         ui.waitUntilDoesNotExist(hasTestTag(toolbar), 5_000)
     }
 
@@ -77,7 +82,7 @@ class WorkspaceListDeviceTest {
     }
 
     @Test fun searchOpensMatchedWorkspaceAndBackRestoresFilteredRows() = launch("search") {
-        val search = ui.onNode(hasSetTextAction())
+        val search = ui.onNodeWithTag("workspaces.search")
         search.performTextInput("transport")
         waitForRow()
         ui.waitUntilDoesNotExist(hasText("ghostty"), 5_000)
@@ -90,12 +95,66 @@ class WorkspaceListDeviceTest {
 
     @Test fun searchReplacesTheToolbarAndKeepsNeedsYouAtTheTop() = launch("search") {
         waitForRow()
-        ui.onNode(hasSetTextAction()).assertIsFocused()
+        ui.onNodeWithTag("workspaces.search").assertIsFocused()
         ui.onNodeWithText("Needs You").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Filter").assertDoesNotExist()
+        if (layout.wide) {
+            ui.onNodeWithContentDescription("Filter").assertIsDisplayed()
+            ui.onNodeWithText("No Workspace Selected").assertIsDisplayed()
+            ui.onNodeWithTag("shell.search").assertIsDisplayed()
+        } else {
+            ui.onNodeWithContentDescription("Filter").assertDoesNotExist()
+            ui.onNodeWithTag("shell.search").assertDoesNotExist()
+        }
         ui.onNodeWithText("Cancel").performClick()
+        ui.onNodeWithTag("shell.tab.workspaces").assertIsSelected()
         ui.onNodeWithContentDescription("Filter").assertIsDisplayed()
         ui.onNodeWithText("Needs You").assertIsDisplayed()
+    }
+
+    @Test fun wideAgentRetainsSelectionAcrossListToggleSearchAndTabChanges() {
+        org.junit.Assume.assumeTrue("Requires a tablet window", layout.wide)
+        launch("agent") {
+            waitForRow()
+            ui.waitUntilAtLeastOneExists(hasTestTag(toolbar), 15_000)
+            val active = ui.onNodeWithTag("workspace.tabs.active")
+            val field = ui.onNodeWithTag("workspaces.search")
+            active.assertTextContains("Refactor transport layer")
+            ui.onNodeWithTag(first).assertIsSelected()
+            ui.onNodeWithTag("workspaces.list").assertWidthIsEqualTo(layout.listWidth.dp)
+            field.assertIsDisplayed().assertIsNotFocused()
+            ui.onNodeWithContentDescription("Hide Workspaces").performClick()
+            ui.onNodeWithTag("workspaces.list").assertDoesNotExist()
+            ui.onNodeWithContentDescription("Show Workspaces").assertIsDisplayed()
+            ui.onNodeWithTag("shell.search").performClick()
+            ui.waitUntilAtLeastOneExists(hasTestTag("workspaces.search") and isFocused(), 5_000)
+            field.performTextInput("transport")
+            ui.waitUntilDoesNotExist(hasText("ghostty"), 5_000)
+            active.assertTextContains("Refactor transport layer")
+            ui.onNodeWithTag(first).assertIsSelected()
+            ui.onNodeWithText("Cancel").performClick()
+            ui.onNodeWithTag("shell.tab.settings").performClick()
+            ui.onNodeWithTag("shell.tab.workspaces").performClick()
+            waitForRow()
+            active.assertTextContains("Refactor transport layer")
+            field.assertIsNotFocused()
+            ui.onNodeWithTag("shell.tab.workspaces").performClick()
+            active.assertTextContains("Refactor transport layer")
+        }
+    }
+
+    @Test fun wideOverviewTogglesTheSidebarWithoutLeavingTheGrid() {
+        org.junit.Assume.assumeTrue("Requires a tablet window", layout.wide)
+        launch("overview") {
+            waitForRow()
+            ui.waitUntilAtLeastOneExists(hasTestTag("workspace.tabs.grid"), 15_000)
+            ui.onNodeWithContentDescription("Hide Workspaces").performClick()
+            ui.onNodeWithTag("workspaces.list").assertDoesNotExist()
+            ui.onNodeWithTag("workspace.tabs.grid").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Show Workspaces").performClick()
+            waitForRow()
+            ui.onNodeWithTag(first).assertIsSelected()
+            ui.onNodeWithTag("workspace.tabs.grid").assertIsDisplayed()
+        }
     }
 
     @Test fun reconnectingPreservesThePlannedInboxUnderTheNotice() = launch("workspaces-reconnecting") {

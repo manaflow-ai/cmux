@@ -305,6 +305,7 @@ private fun StreamConnection(
         LaunchedEffect(rtc) {
             connected()
             input.frameRate(view.display?.refreshRate?.toInt() ?: 60)
+            input.drawPointers()
             input.refresh()
         }
         RemoteDesktop(name, viewOnly, input, video, rtc.eglContext, quality, qualities, select) {

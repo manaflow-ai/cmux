@@ -28,6 +28,50 @@ internal enum class FeedArtifactFilter {
     }
 }
 
+/** The host owns the artifact browser chrome for each originating surface. */
+internal enum class FeedArtifactSurface { Feed, Terminal, Agent, Attachments }
+
+internal data class FeedArtifactSurfacePlan(
+    val title: String,
+    val showGrid: Boolean,
+    val showPicker: Boolean,
+    val filters: List<FeedArtifactFilter>,
+    val emptyDescription: String,
+)
+
+internal fun feedArtifactSurfacePlan(
+    surface: FeedArtifactSurface,
+    directory: Boolean = false,
+): FeedArtifactSurfacePlan {
+    val title = when {
+        directory -> "Folder"
+        surface == FeedArtifactSurface.Agent -> "Files and Artifacts"
+        surface == FeedArtifactSurface.Attachments -> "Attachments"
+        else -> "Files and Links"
+    }
+    val filters = when (surface) {
+        FeedArtifactSurface.Terminal -> listOf(
+            FeedArtifactFilter.All, FeedArtifactFilter.Files, FeedArtifactFilter.Folders,
+            FeedArtifactFilter.Images, FeedArtifactFilter.Videos, FeedArtifactFilter.Code,
+            FeedArtifactFilter.Links,
+        )
+        FeedArtifactSurface.Attachments -> listOf(FeedArtifactFilter.All, FeedArtifactFilter.Files)
+        else -> FeedArtifactFilter.entries.toList()
+    }
+    return FeedArtifactSurfacePlan(
+        title = title,
+        showGrid = surface != FeedArtifactSurface.Terminal,
+        showPicker = surface == FeedArtifactSurface.Feed || surface == FeedArtifactSurface.Attachments,
+        filters = filters,
+        emptyDescription = when (surface) {
+            FeedArtifactSurface.Terminal -> "Files, folders and links that appear in the terminal show up here."
+            FeedArtifactSurface.Agent -> "Files, folders, images and links the agent reads, edits, runs or mentions show up here."
+            FeedArtifactSurface.Attachments -> "Add files to prepare an attachment."
+            FeedArtifactSurface.Feed -> "Files and links from this session appear here."
+        },
+    )
+}
+
 internal data class FeedArtifact(
     val reference: String,
     val kind: FeedArtifactKind,
@@ -184,6 +228,17 @@ internal val feedArtifactSamples = listOf(
     """.trimIndent()),
     FeedArtifact("https://cmux.com", FeedArtifactKind.Link, "Linked in the answer"),
 )
+
+/** Exact terminal references emitted by the iOS and Android parity demos. */
+internal val feedArtifactTerminalSamples = listOf(
+    FeedArtifact("index.html", FeedArtifactKind.Html, text = "<!doctype html><html><body><h1>cmux-mobile-host build</h1></body></html>"),
+    FeedArtifact("README.md", FeedArtifactKind.Markdown, text = "# cmux-next\n\nThe terminal multiplexer for agents, on your Mac and your phone."),
+    FeedArtifact("screenshots/terminal.png", FeedArtifactKind.Image, "Captured"),
+    FeedArtifact("src/link/mux.rs", FeedArtifactKind.Code, "Edited", text = "use crate::frame::Frame;\n\npub fn encode(frame: &Frame) -> Vec<u8> { frame.payload.clone() }"),
+    FeedArtifact("recordings/demo.mp4", FeedArtifactKind.Video, "Recorded"),
+)
+
+internal val feedArtifactAgentSamples = feedArtifactSamples
 
 internal val feedArtifactDocs = listOf(
     FeedArtifact("docs/architecture.md", FeedArtifactKind.Markdown, text = """

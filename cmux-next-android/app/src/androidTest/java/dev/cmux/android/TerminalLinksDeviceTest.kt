@@ -22,6 +22,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
@@ -82,6 +83,68 @@ class TerminalLinksDeviceTest {
         compose.onNode(hasText("cmux.com") and hasAnyAncestor(hasTestTag("browser.bottomRow"))).assertIsDisplayed()
     }
 
+    /** Synthetic rows exercise the same linkAt path used by taps and selection gestures. */
+    @Test fun linkMetadataMatchesIosFinderVectorsAcrossWrapsAndSelection() = demo("dark") {
+        point("cmux.com", select = false)
+        fun quote(value: String) = JSONObject.quote(value)
+        fun rows(vararg values: String, wraps: Set<Int> = emptySet(), links: String = "[]"): String =
+            values.mapIndexed { index, value ->
+                "{text:${quote(value)},soft:${quote(value)},wrap:${index in wraps},links:${if (index == 0) links else "[]"}}"
+            }.joinToString(",", "[", "]")
+        fun link(setup: String, expression: String): String? =
+            evaluate("$setup;$expression")?.trim('"')
+
+        assertEquals("https://a.io/x", link(
+            "snapshot=${rows("(see https://a.io/x).")};cols=80;hyperlinks={destination:()=>null}",
+            "linkAt(0,8)"))
+        assertEquals("https://en.wikipedia.org/wiki/Swift_(language)", link(
+            "snapshot=${rows("https://en.wikipedia.org/wiki/Swift_(language).")};cols=80;hyperlinks={destination:()=>null}",
+            "linkAt(0,8)"))
+
+        assertEquals("https://github.com/manaflow-ai/cmux/pull/1234", link(
+            "snapshot=${rows("https://github.com/manaf", "low-ai/cmux/pull/1234", wraps=setOf(1))};cols=24;hyperlinks={destination:()=>null}",
+            "linkAt(1,12,16)"))
+        assertEquals("https://example.com/a/b?x=1", link(
+            "snapshot=${rows("  ⎿ https://example", ".com/a/b?x=1 done")};cols=19;hyperlinks={destination:()=>null}",
+            "linkAt(1,3)"))
+        assertEquals("null", link(
+            "snapshot=${rows("open https://cmux.com now", "and then more text")};cols=80;hyperlinks={destination:()=>null}",
+            "linkAt(1,1)"))
+
+        assertEquals("http://localhost:5173/", link(
+            "snapshot=${rows("listen localhost:5173/")};cols=80;hyperlinks={destination:()=>null}",
+            "linkAt(0,9)"))
+        assertEquals("/Users/me/cmux/Sources/App.swift", link(
+            "snapshot=${rows("error: /Users/me/cmux/Sources/App.swift:120:7")};cols=80;hyperlinks={destination:()=>null}",
+            "linkAt(0,10)"))
+        assertEquals("null", link(
+            "snapshot=${rows("and/or")};cols=80;hyperlinks={destination:()=>null}",
+            "linkAt(0,1)"))
+
+        val oscTarget = "https://cmux.com/blog/terminal-links"
+        assertEquals(oscTarget, link(
+            "snapshot=${rows("see Click here", links="[[4,14]]")};cols=80;hyperlinks={destination:(label)=>label===\"Click here\"?${quote(oscTarget)}:null}",
+            "linkAt(0,5)"))
+        assertEquals("https://cmux.com/?ref=term", link(
+            "snapshot=${rows("see https://cmux.com here", links="[[4,20]]")};cols=80;hyperlinks={destination:()=>\"https://cmux.com/?ref=term\"}",
+            "linkAt(0,8)"))
+
+        // The selection gesture must offer one touched link, preserve OSC 8
+        // precedence, reject adjacent links, and reject Select All-sized ranges.
+        val one = "https://cmux.com/docs/ios"
+        assertEquals(one, link(
+            "main.innerHTML='<div>$one</div>';snapshot=${rows(one)};cols=80;hyperlinks={destination:()=>null}",
+            "terminalSelection.selectedLink({y:0,x:8},{y:0,x:8})"))
+        assertEquals("null", link(
+            "main.innerHTML='<div>https://a.io and https://b.io</div>';snapshot=${rows("https://a.io and https://b.io")};cols=80;hyperlinks={destination:()=>null}",
+            "terminalSelection.selectedLink({y:0,x:0},{y:0,x:31})"))
+        val many = (0..12).joinToString(",") { "<div>row $it</div>" }
+        val manyRows = rows(*((0..12).map { "row $it" }.toTypedArray()))
+        assertEquals("null", link(
+            "main.innerHTML='$many';snapshot=$manyRows;cols=80;hyperlinks={destination:()=>null}",
+            "terminalSelection.selectedLink({y:0,x:0},{y:12,x:1})"))
+    }
+
     @Test fun fileAndLocalhostSelectionsNeverOfferTheSystemBrowser() {
         for (theme in listOf("dark", "light")) demo(theme) {
             point("localhost", select = true)
@@ -120,6 +183,18 @@ class TerminalLinksDeviceTest {
         } finally {
             demo.edit().putString("tab", before).apply()
         }
+    }
+
+    private fun ActivityScenario<MainActivity>.evaluate(expression: String): String? {
+        val done = CountDownLatch(1)
+        var result: String? = null
+        onActivity { activity ->
+            val web = activity.window.decorView.webView()
+            if (web == null) done.countDown()
+            else web.evaluateJavascript(expression) { value -> result = value; done.countDown() }
+        }
+        check(done.await(5, TimeUnit.SECONDS)) { "No response from terminal renderer" }
+        return result
     }
 
     private fun View.webView(): WebView? {

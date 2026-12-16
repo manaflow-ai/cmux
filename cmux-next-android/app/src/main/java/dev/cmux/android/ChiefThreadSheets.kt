@@ -31,9 +31,6 @@ internal fun ChiefThreadSheets(
     if (ui.macPicker) ChiefMacSheet(ui)
     val retryConfirm = ui.retryFor != null && ui.retryFor == session.rows.lastOrNull()?.id
     if (ui.consent || retryConfirm) ChiefConsentDialog(ui, retryConfirm, submit)
-    if (ui.settings) ModalBottomSheet(onDismissRequest = { ui.settings = false }) {
-        ChiefInfo(session, title, open = { ui.settings = false; open(it) })
-    }
     ui.actions?.let { row ->
         ChiefActions(session, row, reply = { ui.answer(row) }, dismiss = { ui.actions = null }, open = open,
             quote = { selection ->

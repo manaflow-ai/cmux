@@ -68,8 +68,9 @@ internal class IdentityService(context: Context) {
         const val CHIEF = "chief"
         const val TERMINAL_CHATS = "terminal_chats"
         const val AGENT_CHATS = "agent_chats"
+        const val AGENT_CATALOGS = "agent_catalogs"
         const val AGENT_HISTORY = "agent_history"
-        val sessionRecords = arrayOf(PENDING, FEED, CHIEF, TERMINAL_CHATS, AGENT_CHATS, AGENT_HISTORY)
+        val sessionRecords = arrayOf(PENDING, FEED, CHIEF, TERMINAL_CHATS, AGENT_CHATS, AGENT_CATALOGS, AGENT_HISTORY)
         val refreshLead = Random.nextInt(60, 121)
         var blockedUntil = 0L
         var rateLimitStreak = 0
@@ -429,6 +430,12 @@ internal class IdentityService(context: Context) {
 
     internal suspend fun readAgentChats(expected: JSONObject) =
         readArchive(AGENT_CHATS, expected) as? JSONObject
+
+    internal suspend fun storeAgentCatalogs(expected: JSONObject, value: JSONObject) =
+        storeArchive(AGENT_CATALOGS, expected, value)
+
+    internal suspend fun loadAgentCatalogs(expected: JSONObject) =
+        readArchive(AGENT_CATALOGS, expected) as? JSONObject
 
     internal suspend fun storeAgentHistory(expected: JSONObject, value: JSONObject) =
         storeArchive(AGENT_HISTORY, expected, value)

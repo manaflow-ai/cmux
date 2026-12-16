@@ -90,7 +90,10 @@ internal fun FeedRoute(start: String, menu: () -> Unit, open: (String) -> Unit) 
                     }
                 })
             }
-            page.startsWith("feed-artifact") -> FeedArtifacts(page, returnToList)
+            page.startsWith("feed-artifact") -> FeedArtifacts(
+                page, returnToList,
+                if (page.endsWith("-upload")) FeedArtifactSurface.Attachments else FeedArtifactSurface.Feed,
+            )
             page.startsWith("feed-diff") -> {
                 val candidate = model?.posts?.firstOrNull {
                     it.sourceMac == model.mac && ("diff --git" in it.row.text || "```diff" in it.row.text)
@@ -121,15 +124,8 @@ private fun FeedChat(post: FeedPost?, back: () -> Unit, open: (String) -> Unit) 
     val demo = LocalDemo.current
     val mac by LocalLive.current.macId.collectAsState()
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to Feed") }
-            Text(post?.workspace ?: "Chat", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
-                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (post != null && (demo || mac == post.sourceMac && !post.workspaceId.startsWith("$mac:chat:"))) {
-                IconButton(onClick = { open(post.route) }) { Icon(Icons.Outlined.OpenInNew, "Open in Workspaces") }
-            } else Spacer(Modifier.width(48.dp))
-        }
         if (post == null || !demo && post.sourceMac != mac) {
+            IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to Feed") }
             Text("Reconnect to the Mac that posted this event.", Modifier.padding(16.dp))
             return@Column
         }
@@ -144,7 +140,11 @@ private fun FeedChat(post: FeedPost?, back: () -> Unit, open: (String) -> Unit) 
                 post.row.kind == AgentRowKind.PERMISSION -> "agent-permission"
                 else -> "agent"
             }
-            AgentRoute(destination, post.tabId, open)
+            AgentRoute(destination, post.tabId, open, origin = AgentChatOrigin(
+                back = back, fromFeed = true, workspace = post.workspace,
+                agent = post.name, fallbackTitle = post.tabTitle,
+                openWorkspace = if (demo || workspace != null) ({ open(post.route) }) else null,
+            ))
         }
     }
 }

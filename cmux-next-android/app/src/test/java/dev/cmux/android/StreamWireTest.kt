@@ -108,4 +108,11 @@ class StreamWireTest {
         assertEquals("a\"😀\n", ime.getString("text"))
         assertTrue(ime.has("replacement") && ime.isNull("replacement"))
     }
+
+    @Test fun pointerOverlayAccountsForCroppingAndLetterboxing() {
+        val size = StreamRect(300, 400)
+        val frame = StreamRect(1600, 800)
+        assertEquals(StreamRect(300, 150), streamPictureSize(size, frame, fit = true))
+        assertEquals(StreamRect(800, 400), streamPictureSize(size, frame, fit = false))
+    }
 }

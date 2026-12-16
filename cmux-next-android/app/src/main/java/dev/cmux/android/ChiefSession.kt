@@ -49,7 +49,7 @@ internal class ChiefSession(
         else -> ChiefState.READY
     })
     var notice by mutableStateOf<String?>(null)
-    var typing by mutableStateOf(demo && scene == "chief-typing")
+    var typing by mutableStateOf(false)
     var stream by mutableStateOf(if (demo && scene == "chief-streaming") "Checking the latest test results…" else "")
     var engine by mutableStateOf(if (demo) ChiefSamples.engine else ChiefEngine())
     var busy by mutableStateOf(false)
@@ -65,6 +65,7 @@ internal class ChiefSession(
     private var order: ChiefOrder? = null
     private val held = mutableMapOf<ULong, JSONObject>()
     private var typingExpiry: Job? = null
+    private var demoReply: Job? = null
     private var editingExpiry: Job? = null
     private var editing = false
     private var wake: Job? = null
@@ -75,6 +76,51 @@ internal class ChiefSession(
     private val listener = Mutex()
     private var history: ChiefHistory? = null
     private var historyWrite: Job? = null
+
+    init {
+        if (demo && scene == "chief-typing") scheduleDemoTypingFixture()
+    }
+
+    /** Mirrors ChiefMockBackend's receipt, typing and answer phases without
+     * changing any live protocol path. Each phase checks that its row remains
+     * current, so a stop or retract cannot append a stale answer. */
+    private fun scheduleDemoTypingFixture() {
+        demoReply?.cancel()
+        val id = rows.lastOrNull { it.id == "status" }?.id ?: return
+        demoReply = scope.launch {
+            delay(700)
+            val current = rows.lastOrNull { it.id == id } ?: return@launch
+            if (!current.mine || current.retracted) return@launch
+            rows = rows.map { row -> if (row.id == id) row.copy(readAt = chiefTime()) else row }
+            peerRead = current.seq ?: peerRead
+            delay(400)
+            if (rows.lastOrNull { it.id == id }?.retracted == true) return@launch
+            typing = true
+        }
+    }
+
+    private fun scheduleDemoRetry(pending: ChiefBubble) {
+        demoReply?.cancel()
+        demoReply = scope.launch {
+            delay(700)
+            val current = rows.firstOrNull { it.id == pending.id } ?: return@launch
+            if (!current.mine || current.retracted) return@launch
+            rows = rows.map { row -> if (row.id == pending.id) row.copy(readAt = chiefTime()) else row }
+            peerRead = maxOf(peerRead, current.seq ?: 0L)
+            delay(400)
+            if (rows.firstOrNull { it.id == pending.id }?.retracted == true) return@launch
+            typing = true
+            delay(900)
+            if (rows.firstOrNull { it.id == pending.id }?.retracted == true) return@launch
+            val next = rows.maxOfOrNull { it.seq ?: 0L }?.plus(1) ?: 1L
+            rows = rows + ChiefBubble(
+                id = "demo-answer-${pending.clientId ?: pending.id}",
+                body = "Got it. I’ll take care of that.",
+                time = chiefTime(), seq = next, replyTo = pending.id,
+            )
+            typing = false
+        }
+    }
     private class PreparedPage(
         val before: Long,
         val read: Deferred<Pair<List<ChiefBubble>, Boolean>?>,
@@ -463,7 +509,10 @@ internal class ChiefSession(
         val pending = draft.pending()
         rows = rows + pending
         if (canSend) state = ChiefState.READY
-        if (demo) return true
+        if (demo) {
+            if (draft.retryParts != null) scheduleDemoRetry(pending)
+            return true
+        }
         drafts[draft.client] = draft
         providers[draft.client] = engine.consentKey
         startedAt[draft.client] = now().toLong()
@@ -650,6 +699,10 @@ internal class ChiefSession(
     fun retract(row: ChiefBubble) {
         if (!row.mine || row.retracted) return
         if (demo || row.seq == null) {
+            if (demo) {
+                demoReply?.cancel()
+                typing = false
+            }
             rows = rows.filterNot { it.id == row.id }
             row.clientId?.let {
                 drafts.remove(it)
@@ -722,7 +775,7 @@ internal class ChiefSession(
     }
 
     fun stop() {
-        if (demo) { typing = false; stream = ""; return }
+        if (demo) { demoReply?.cancel(); typing = false; stream = ""; return }
         action {
             val response = client.control("chief.stop", changes = true)
             if (response.optBoolean("stopped")) typing = false

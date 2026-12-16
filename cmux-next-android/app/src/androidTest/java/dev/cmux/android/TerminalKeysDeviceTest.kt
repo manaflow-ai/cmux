@@ -147,13 +147,38 @@ class TerminalKeysDeviceTest {
         for (i in 0 until parent.childCount) yieldAll(parent.getChildAt(i).descendants())
     }
 
+    /** Count only events in the disposable Vim fixture. No typed text or terminal bytes leave the page. */
+    private fun observeJoystick(scenario: ActivityScenario<MainActivity>) {
+        val installed = CompletableFuture<String?>()
+        scenario.onActivity { activity ->
+            val web = activity.window.decorView.descendants().filterIsInstance<WebView>().first { it.isShown }
+            web.evaluateJavascript("""
+                (() => {
+                    const counts = window.joystickStats = {presses: 0, inputs: 0, downInputs: 0, writes: 0, draws: 0};
+                    const press = terminalPress, push = input, output = write, paint = draw;
+                    terminalPress = function() { counts.presses++; return press.apply(this, arguments); };
+                    input = function(bytes) {
+                        counts.inputs++;
+                        if (bytes.length === 3 && bytes[0] === 27 && (bytes[1] === 91 || bytes[1] === 79)
+                            && bytes[2] === 66) counts.downInputs++;
+                        return push.apply(this, arguments);
+                    };
+                    write = function() { counts.writes++; return output.apply(this, arguments); };
+                    draw = function() { counts.draws++; return paint.apply(this, arguments); };
+                    return true;
+                })()
+            """.trimIndent()) { installed.complete(it) }
+        }
+        assertEquals("true", installed.get(10, TimeUnit.SECONDS))
+    }
+
     /** Only reads state from this test's in-app, isolated demo terminal. */
     private fun awaitFrame(scenario: ActivityScenario<MainActivity>, condition: String) {
         val probe = """
             (() => {
                 if (typeof g === "undefined" || !g || !t) return null;
                 return {ok: !!($condition), alt, cursorX, cursorY, cols, rows, painted: snapshot.length,
-                    keyboard: typeof terminalPress, bridge: typeof Phone.keys};
+                    keyboard: typeof terminalPress, bridge: typeof Phone.keys, joystick: window.joystickStats};
             })()
         """.trimIndent()
         var last: JSONObject? = null
@@ -177,12 +202,13 @@ class TerminalKeysDeviceTest {
     @Test fun joystickAndTypingUseGhostty() = launch("terminal-vim") { scenario ->
         awaitFrame(scenario, "alt && cursorY === 0")
         awaitCommit(scenario)
+        observeJoystick(scenario)
         button("Cursor joystick").assertIsDisplayed().assertIsEnabled().performTouchInput {
             // Cross the 8 dp dead zone inside the 28 dp cap across several motion
             // events. Release before the 400 ms repeat delay to send exactly one key.
             swipe(center, center + Offset(0f, height * .45f), 160)
         }
-        awaitFrame(scenario, "alt && cursorY === 1")
+        awaitFrame(scenario, "alt && cursorY === 1 && window.joystickStats.downInputs === 1")
         grid().performTouchInput { swipe(center, center - Offset(0f, height / 5f), 220) }
         awaitFrame(scenario, "alt && cursorY > 1")
         button("Keyboard").performClick()

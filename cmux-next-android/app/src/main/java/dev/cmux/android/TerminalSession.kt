@@ -50,6 +50,7 @@ internal class TerminalSession(
 ) {
     val viewport = MutableStateFlow<TerminalGrid?>(null)
     val sizing = MutableStateFlow<TerminalSizingState?>(null)
+    val selfParticipant = MutableStateFlow<String?>(null)
     val phase = MutableStateFlow(TerminalPhase.CONNECTING)
     private val input = Channel<TerminalSend>(256, onUndeliveredElement = { it.acknowledge?.invoke(false) })
 
@@ -152,8 +153,9 @@ internal class TerminalSession(
                 else if (resume == null && (history == null || "attach-replay-history-rows-v1" !in features)) throw error
                 attachPage(null)
             }
-            attached.optJSONObject("size_state")?.let(::updateSizing)
             val participant = attached.text("participant")
+            selfParticipant.value = participant
+            attached.optJSONObject("size_state")?.let(::updateSizing)
             phase.value = TerminalPhase.READY
             coroutineScope {
                 val inputLane = AtomicReference<LiveDaemon?>(null)

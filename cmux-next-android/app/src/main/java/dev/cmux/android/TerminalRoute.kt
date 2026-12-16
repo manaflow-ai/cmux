@@ -87,7 +87,7 @@ internal fun TerminalRoute(start: String, tabId: String, open: (String) -> Unit)
     CompositionLocalProvider(LocalTerminalPalette provides palette) {
         key(theme, font, size, demo, mac, surface, renderer) {
             val screen = remember { TerminalDisplay(light, font, size, palette.background.toArgb()) }
-            val controller = remember { TerminalController() }
+            val controller = remember { TerminalController(screen) }
             TerminalAttachment(screen, place, controller, scene, prefs, pair.shown, restart)
             TerminalPage(
                 scene, pair, place, screen, controller, open,
@@ -101,7 +101,7 @@ internal fun TerminalRoute(start: String, tabId: String, open: (String) -> Unit)
     }
 }
 
-private class TerminalController {
+private class TerminalController(private val screen: TerminalDisplay) {
     var phase by mutableStateOf(TerminalPhase.CONNECTING)
     var session by mutableStateOf<TerminalSession?>(null)
     val demoInput = Channel<TerminalSend>(256)
@@ -109,13 +109,13 @@ private class TerminalController {
     var omitted by mutableIntStateOf(0)
     var history by mutableIntStateOf(0)
     var hybridFallbacks = 0
-    var fit by mutableStateOf(false)
+    var fit by mutableStateOf(true)
 
     fun send(item: TerminalSend, demo: Boolean) {
         val queued = phase == TerminalPhase.READY && if (demo) {
             demoInput.trySend(item).isSuccess
         } else session?.submit(item) == true
-        if (!queued) {
+        if (queued) screen.script("revealForInput()") else {
             item.acknowledge?.invoke(false)
             notice = "Input wasn’t sent. Check your connection."
         }
@@ -154,15 +154,30 @@ private fun TerminalAttachment(
         }
         settled = next
     }
-    val claim = terminalClaim(settled, controller.fit, screen.alternate,
+    // A first attach must send the measured phone viewport even before
+    // the settle effect runs. A transient sheet or tab switch keeps it
+    // for one second. Backgrounding and an explicit opt-out release now.
+    val wanted = terminalClaim(settled ?: screen.viewport, controller.fit, screen.alternate,
         stage.isAtLeast(Lifecycle.State.RESUMED), focused, tabVisible, chat)
+    val releaseNow = !shown || !controller.fit && !screen.alternate
+    var held by remember(screen) { mutableStateOf<TerminalGrid?>(null) }
+    LaunchedEffect(wanted, releaseNow) {
+        if (wanted == null && !releaseNow && held != null) delay(1_000)
+        held = wanted
+    }
+    val claim = if (releaseNow) null else wanted ?: held
     val currentClaim by rememberUpdatedState(claim)
     val ready = screen.viewport != null && !screen.failed
     DisposableEffect(screen) {
-        controller.fit = prefs.getBoolean("fitToPhone", false)
+        controller.fit = prefs.getBoolean("fitToPhone", true)
+        val preference = SharedPreferences.OnSharedPreferenceChangeListener { store, key ->
+            if (key == "fitToPhone" || key == null) controller.fit = store.getBoolean("fitToPhone", true)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(preference)
         val observer = LifecycleEventObserver { _, _ -> stage = lifecycle.currentState }
         lifecycle.addObserver(observer)
         onDispose {
+            prefs.unregisterOnSharedPreferenceChangeListener(preference)
             controller.demoInput.cancel()
             lifecycle.removeObserver(observer)
             screen.dispose()
@@ -277,8 +292,15 @@ private fun TerminalAttachment(
             }
         }
     }
-    LaunchedEffect(controller.session, claim) {
-        controller.session?.viewport?.value = claim
+    val session = controller.session
+    val state = session?.sizing?.collectAsState()?.value
+    val participant = session?.selfParticipant?.collectAsState()?.value
+    LaunchedEffect(session, claim) { session?.viewport?.value = claim }
+    LaunchedEffect(session, claim, state, participant, ready) {
+        if (ready && session != null) {
+            val info = terminalHostContext(claim, state, participant)
+            screen.script("hostContext($info)")
+        }
     }
 }
 
@@ -297,7 +319,7 @@ private fun TerminalPage(
     val demo = LocalDemo.current
     val scope = rememberCoroutineScope()
     var artifacts by remember { mutableStateOf(scene == "terminal-files" || scene == "terminal-files-empty") }
-    val browser = rememberFeedArtifactBrowser { artifacts = true }
+    val browser = rememberFeedArtifactBrowser({ artifacts = true }, FeedArtifactSurface.Terminal)
     val clipboard = LocalClipboardManager.current
     val mac by LocalLive.current.macId.collectAsState()
     var find by remember { mutableStateOf(scene == "terminal-find") }
@@ -614,6 +636,6 @@ private fun TerminalFiles(empty: Boolean, close: () -> Unit) {
             }
         },
     ) {
-        FeedArtifacts(if (empty) "feed-artifacts-empty" else "feed-artifacts", close)
+        FeedArtifacts(if (empty) "feed-artifacts-empty" else "feed-artifacts", close, FeedArtifactSurface.Terminal)
     }
 }

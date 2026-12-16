@@ -48,14 +48,19 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun FeedArtifacts(start: String, back: () -> Unit) {
+internal fun FeedArtifacts(
+    start: String,
+    back: () -> Unit,
+    surface: FeedArtifactSurface = FeedArtifactSurface.Feed,
+) {
     val demo = LocalDemo.current
     val live = LocalLive.current
     val mac by live.macId.collectAsState()
     val palette = MaterialTheme.colorScheme
     val context = LocalContext.current.applicationContext
     val resolver = context.contentResolver
-    var grid by rememberSaveable(start) { mutableStateOf(start.endsWith("-grid")) }
+    val surfacePlan = feedArtifactSurfacePlan(surface)
+    var grid by rememberSaveable(start, surface) { mutableStateOf(surfacePlan.showGrid && start.endsWith("-grid")) }
     var folderPath by rememberSaveable(start, mac) { mutableStateOf<String?>(null) }
     val directory = folderPath != null
     var scene by rememberSaveable(start) { mutableStateOf(if (demo) start else "feed-artifacts") }
@@ -92,8 +97,9 @@ internal fun FeedArtifacts(start: String, back: () -> Unit) {
     // Exercise the real file reader and attachment chip with the same bundled tour asset in demo.
     val dark = palette.background.luminance() < .5f
     var sample by remember(dark, scene) { mutableStateOf<FeedArtifact?>(null) }
-    LaunchedEffect(demo, dark, scene) {
-        if (!demo || scene.endsWith("-empty") || scene.endsWith("-loading")) return@LaunchedEffect
+    LaunchedEffect(demo, dark, scene, surface) {
+        if (!demo || surface == FeedArtifactSurface.Terminal || surface == FeedArtifactSurface.Agent ||
+            scene.endsWith("-empty") || scene.endsWith("-loading")) return@LaunchedEffect
         val folder = File(context.cacheDir, "previews/${UUID.randomUUID()}")
         try {
             sample = withContext(Dispatchers.IO) {
@@ -116,7 +122,7 @@ internal fun FeedArtifacts(start: String, back: () -> Unit) {
         }
     }
     val uploads = rememberFeedArtifactUploads(if (upload) selected else emptyList())
-    val base = remember(demo, scene, folderPath, mac, live, sample) {
+    val base = remember(demo, scene, folderPath, mac, live, sample, surface) {
         when {
             !demo && directory -> {
                 // A directory reference can show files already named by the session.
@@ -127,6 +133,12 @@ internal fun FeedArtifacts(start: String, back: () -> Unit) {
             !demo -> live.feedArtifacts()
             directory -> feedArtifactDocs
             scene.endsWith("-empty") || upload -> emptyList()
+            surface == FeedArtifactSurface.Terminal -> {
+                live.feedArtifacts("demo-mac").ifEmpty { feedArtifactTerminalSamples }
+            }
+            surface == FeedArtifactSurface.Agent -> {
+                live.feedArtifacts("demo-mac").ifEmpty { feedArtifactAgentSamples }
+            }
             else -> feedArtifactSamples + listOfNotNull(sample)
         }
     }
@@ -151,13 +163,16 @@ internal fun FeedArtifacts(start: String, back: () -> Unit) {
     Column(Modifier.fillMaxSize().background(palette.background)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (directory) IconButton({ folderPath = null }) { Icon(Icons.Outlined.ArrowBack, "Back") }
-            IconButton({ grid = !grid }, Modifier.testTag("artifacts.layout")) {
-                Icon(if (grid) Icons.Outlined.FormatListBulleted else Icons.Outlined.GridView, if (grid) "List" else "Grid")
+            if (surfacePlan.showGrid && !directory) {
+                IconButton({ grid = !grid }, Modifier.testTag("artifacts.layout")) {
+                    Icon(if (grid) Icons.Outlined.FormatListBulleted else Icons.Outlined.GridView, if (grid) "List" else "Grid")
+                }
             }
-            Text(if (directory) folderPath.orEmpty().trimEnd('/').substringAfterLast('/') else if (upload) "Attachments" else "Files and Links",
-                Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+            val title = if (directory) folderPath.orEmpty().trimEnd('/').substringAfterLast('/')
+                else if (upload) "Attachments" else feedArtifactSurfacePlan(surface, directory).title
+            Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            if (!directory) IconButton({
+            if (!directory && (surfacePlan.showPicker || upload)) IconButton({
                 try { picker.launch(arrayOf("*/*")) } catch (_: android.content.ActivityNotFoundException) { pickerError = true }
             }) { Icon(Icons.Outlined.Add, "Choose files") }
             IconButton(back) { Icon(Icons.Outlined.Check, "Done", tint = palette.primary) }
@@ -181,7 +196,7 @@ internal fun FeedArtifacts(start: String, back: () -> Unit) {
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FeedArtifactFilter.entries.forEach { option ->
+            feedArtifactSurfacePlan(surface, directory).filters.forEach { option ->
                 if (option == FeedArtifactFilter.All || items.any { option.accepts(it.kind) }) {
                     val chosen = option == filter
                     Box(
@@ -204,7 +219,7 @@ internal fun FeedArtifacts(start: String, back: () -> Unit) {
             directory && filtered.isEmpty() -> ArtifactMessage("Open a file inside this folder.", folderPath.orEmpty())
             filtered.isEmpty() -> ArtifactMessage("Nothing referenced",
                 if (upload) "Add files to prepare an attachment." else "Files and links from this session appear here.")
-            grid -> LazyVerticalGrid(
+            grid && surfacePlan.showGrid -> LazyVerticalGrid(
                 GridCells.Adaptive(160.dp), modifier = Modifier.testTag("artifacts.grid"),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp),

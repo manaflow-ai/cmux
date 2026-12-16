@@ -22,7 +22,7 @@ class AgentDirectoryDeviceTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val prefs get() = app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
 
-    private fun launch(scene: String, theme: String, verify: () -> Unit) {
+    private fun launch(scene: String, theme: String, verify: (ActivityScenario<MainActivity>) -> Unit) {
         check(BuildConfig.DEBUG)
         val keys = listOf("tab", "agent.model", "agent.harness", "agent.mode", "agent.effort")
         val previous = keys.associateWith { prefs.getString(it, null) }
@@ -39,7 +39,7 @@ class AgentDirectoryDeviceTest {
             ActivityScenario.launch<MainActivity>(intent).use {
                 val ready = if (scene.startsWith("agent-list")) "agentChats.search" else "agent.composer.card"
                 ui.waitUntil(20_000) { ui.onAllNodesWithTag(ready).fetchSemanticsNodes().isNotEmpty() }
-                verify()
+                verify(it)
             }
         } finally {
             val edit = prefs.edit().putStringSet("demo.agentChats.archived", archived)
@@ -116,6 +116,50 @@ class AgentDirectoryDeviceTest {
         return ui.onNode(match).performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun unstartedTabOpensWithoutVerticalShiftOnColdAndWarmFrames() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        for (theme in listOf("light", "dark")) {
+            val positions = mutableListOf<Float>()
+            AgentPromptProbe.centerInWindow = { y -> positions.add(y) }
+            try {
+                launch("agent-new", theme) { scenario ->
+                    fun present(route: String) {
+                        scenario.onActivity { activity ->
+                            val intent = Intent(app, MainActivity::class.java)
+                                .putExtra("screen", route).putExtra("appearance", theme)
+                            activity.intent = intent
+                            instrumentation.callActivityOnNewIntent(activity, intent)
+                        }
+                    }
+                    fun verifyFrames() {
+                        ui.onNodeWithText("What should Claude do?").assertIsDisplayed()
+                        ui.onNodeWithTag("agent.composer.field").assertIsDisplayed()
+                        ui.onNodeWithTag("agent.transcript").assertDoesNotExist()
+                        ui.onNodeWithText("hasn't started", substring = true).assertDoesNotExist()
+                        // Force another draw at rest. The observer was already installed
+                        // before launch, so no transient frame is lost to waitForIdle.
+                        scenario.onActivity { it.window.decorView.invalidate() }
+                        ui.waitForIdle()
+                        val frames = ui.runOnIdle { positions.toList() }
+                        assertTrue("The prompt must have drawn", frames.isNotEmpty())
+                        val rest = frames.last()
+                        assertTrue("The prompt must stay centered throughout the open",
+                            frames.all { kotlin.math.abs(it - rest) <= ui.density.density })
+                    }
+                    verifyFrames()
+                    present("workspaces")
+                    ui.waitUntil(20_000) { ui.onAllNodesWithTag("agentChat.emptyState").fetchSemanticsNodes().isEmpty() }
+                    ui.runOnIdle { positions.clear() }
+                    present("agent-new")
+                    ui.waitUntil(20_000) { ui.onAllNodesWithTag("agentChat.emptyState").fetchSemanticsNodes().isNotEmpty() }
+                    verifyFrames()
+                }
+            } finally {
+                AgentPromptProbe.centerInWindow = null
+            }
+        }
+    }
+
     @Test fun emptyTabAppliesModelModeAndEffortBeforeSend() {
         for (theme in listOf("light", "dark")) launch("agent-new", theme) {
             ui.onNodeWithTag("agent.transcript").assertDoesNotExist()
@@ -158,7 +202,7 @@ class AgentDirectoryDeviceTest {
             choice("Claude Code").performClick()
             choice("Sonnet 5.5").performClick()
             ui.onNodeWithText("Done").performClick()
-            ui.onNodeWithText("New chat").assertIsDisplayed()
+            ui.onNodeWithText("What should Claude do?").assertIsDisplayed()
             ui.onNodeWithTag("agent.composer.model").assertTextContains("claude-sonnet-5-5")
             ui.onNodeWithTag("agent.transcript").assertDoesNotExist()
         }

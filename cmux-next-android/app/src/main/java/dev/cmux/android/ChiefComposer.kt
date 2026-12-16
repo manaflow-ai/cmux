@@ -26,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 
 @Composable
 internal fun ChiefComposer(
@@ -48,7 +50,12 @@ internal fun ChiefComposer(
             IconButton(onClick = { ui.reply = null }) { Icon(Icons.Default.Close, "Cancel reply") }
         }
     }
-    Row(Modifier.fillMaxWidth().testTag("chief.controls").padding(horizontal = 26.dp, vertical = 3.dp),
+    val density = LocalDensity.current
+    val keyboardVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
+    val sideInset = if (keyboardVisible) {
+        if (LocalConfiguration.current.screenWidthDp >= 440) 20.dp else 16.dp
+    } else 26.dp
+    Row(Modifier.fillMaxWidth().testTag("chief.controls").padding(horizontal = sideInset, vertical = 3.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
         ChiefAttachmentMenu(ui, embedded, open)
         ChiefMessageField(ui, title, submit)
@@ -81,7 +88,7 @@ private fun ChiefAttachmentMenu(ui: ChiefThreadState, embedded: Boolean, open: (
     val prefs = LocalPrefs.current
     val demo = ui.session.demo
     Box {
-        ChiefCircle("Add", Icons.Default.Add, { ui.plus = true })
+        ChiefCircle("Add", Icons.Default.Add, { ui.plus = true }, diameter = 40.dp)
         DropdownMenu(expanded = ui.plus, onDismissRequest = { ui.plus = false }) {
             DropdownMenuItem(text = { Text("Photos and videos") }, onClick = { ui.plus = false; ui.picking = true })
             DropdownMenuItem(text = { Text("Files") }, onClick = { ui.plus = false; ui.pickingFile = true })

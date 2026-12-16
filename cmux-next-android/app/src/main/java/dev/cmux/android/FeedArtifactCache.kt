@@ -17,27 +17,29 @@ import kotlinx.coroutines.*
 private val references = WeakHashMap<LiveSession, List<FeedArtifact>>()
 
 @Composable
-internal fun rememberFeedArtifactBrowser(open: (String) -> Unit): (String, String?) -> Unit {
+internal fun rememberFeedArtifactBrowser(
+    open: (String) -> Unit,
+    surface: FeedArtifactSurface = FeedArtifactSurface.Agent,
+): (String, String?) -> Unit {
     val live = LocalLive.current
     val demo = LocalDemo.current
     val scope = rememberCoroutineScope()
     return { text, cwd ->
-        val id = live.macId.value
+        val id = if (demo) "demo-mac" else live.macId.value
         scope.launch {
-            if (!demo) {
-                val found = if (id == null) emptyList() else withContext(Dispatchers.Default) {
-                    feedArtifactReferences(text, cwd, id)
-                }
-                if (id != live.macId.value) return@launch
-                references[live] = found
+            val found = if (id == null) emptyList() else withContext(Dispatchers.Default) {
+                feedArtifactReferences(text, cwd, id)
             }
+            // A late read from a previous Mac must never replace the selected Mac's rows.
+            if (!demo && id != live.macId.value) return@launch
+            references[live] = found
             open("artifacts")
         }
     }
 }
 
-internal fun LiveSession.feedArtifacts(): List<FeedArtifact> =
-    references[this].orEmpty().filter { it.macId != null && it.macId == macId.value }
+internal fun LiveSession.feedArtifacts(macOverride: String? = null): List<FeedArtifact> =
+    references[this].orEmpty().filter { it.macId != null && it.macId == (macOverride ?: macId.value) }
 
 private const val RESERVE = 64L shl 20
 internal const val FEED_ARTIFACT_CACHE_BYTES = 512L shl 20

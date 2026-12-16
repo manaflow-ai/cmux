@@ -371,6 +371,7 @@ internal fun WorkspaceTabGrid(
     onPanes: () -> Unit,
     onCloseMany: ((List<WsTab>) -> Unit)? = null,
     previews: WorkspaceTabPreviews? = null,
+    toggleList: WorkspaceListToggle? = null,
     renderPage: (@Composable (kind: String, tabId: String) -> Unit)? = null,
 ) {
     val prefs = LocalPrefs.current
@@ -445,8 +446,9 @@ internal fun WorkspaceTabGrid(
                     selection = if (chosen.size == tabs.size) arrayListOf() else tabs.mapTo(arrayListOf()) { it.id }
                 }) { Text(if (chosen.size == tabs.size) "Deselect All" else "Select All") }
             } else {
-                IconButton(onClick = onBack, modifier = control) {
-                    Icon(Icons.Default.ChevronLeft, "Back", Modifier.size(30.dp))
+                IconButton(onClick = toggleList?.toggle ?: onBack, modifier = control) {
+                    if (toggleList == null) Icon(Icons.Default.ChevronLeft, "Back", Modifier.size(30.dp))
+                    else Icon(Icons.Default.ViewSidebar, toggleList.label, Modifier.size(23.dp))
                 }
                 // Balance the trailing Search Tabs action so both lines center on the grid.
                 Spacer(Modifier.width(48.dp))
@@ -493,8 +495,11 @@ internal fun WorkspaceTabGrid(
             val columns = maxOf(2, ((maxWidth - 16.dp) / 240.dp).toInt())
             val loneWidth = maxWidth * (2f / 3)
             val columnWidth = ((maxWidth - 16.dp * (columns + 1)) / columns).coerceAtLeast(1.dp)
-            val wholePage = maxWidth >= 600.dp && maxHeight >= 480.dp
-            val aspect = if (wholePage) maxWidth / maxHeight else 177f / 249.3f
+            // A tablet detail can be narrower than 600 dp beside the sidebar.
+            // Model the whole page, including the bars outside the scrolling grid.
+            val wholePage = toggleList != null || maxWidth >= 600.dp && maxHeight >= 480.dp
+            val pageHeight = LocalConfiguration.current.screenHeightDp.dp
+            val aspect = if (wholePage && pageHeight > 0.dp) maxWidth / pageHeight else 177f / 249.3f
             if (tabs.isEmpty()) {
                 Column(
                     Modifier.align(Alignment.Center).padding(16.dp),

@@ -20,6 +20,22 @@ class WorkspacePresentationTest {
         assertFalse(WorkspaceLayout(840, 440, row, true).wide)
     }
 
+    @Test fun wideSidebarKeepsTheAgentAndCapsItsPortraitWidth() {
+        // A prior terminal selection must not change the direct agent link.
+        val items = WorkspaceDemo.items.map { item ->
+            item.copy(active = item.tabs.first { it.kind == "terminal" }.id)
+        }
+        val agent = requireNotNull(findWorkspace(items, "agent", true))
+        assertEquals("cmux-agent", agent.active)
+        val split = WorkspaceLayout(820, 1180, agent, sidebar = true)
+        assertTrue(split.showList && split.showDetail && split.highlights(agent))
+        assertEquals(320, split.listWidth)
+        assertEquals(320, split.copy(width = 1180, height = 820).listWidth)
+        assertEquals(252, split.copy(width = 600).listWidth)
+        assertFalse(split.copy(width = 599).showList)
+        assertFalse(split.copy(height = 479).showList)
+    }
+
     @Test fun toolbarContrastsWithThePageUnderIt() {
         assertTrue(workspaceToolbarDark("terminal", darkTheme = false))
         assertTrue(workspaceToolbarDark("screen-sharing", darkTheme = false))

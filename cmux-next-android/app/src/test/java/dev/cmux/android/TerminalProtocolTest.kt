@@ -128,6 +128,17 @@ class TerminalProtocolTest {
         assertThrows(IllegalArgumentException::class.java) { TerminalGrid(-4, 17) }
     }
 
+    @Test fun aHostReplayCannotChangeTheMeasuredPhoneClaim() {
+        val info = terminalClientInfo()
+        assertTrue("host-grid-view-v1" in terminalCapabilities(info))
+        val stream = TerminalStream(8)
+        val wide = stream.read(JSONObject("""{"event":"vt-state","surface":8,"cols":120,"rows":20}"""))
+        assertEquals(TerminalGrid(120, 20), (wide as TerminalEvent.Bytes).reset)
+        val own = terminalClaim(grid, true, false, true, true, true, false)
+        assertEquals("57×32", terminalHostContext(own, null, null).getString("claim"))
+        assertEquals(57, addr.attach(features, 0, own).getInt("cols"))
+    }
+
     @Test fun backgroundAndLockReleaseTheClaimAndResumeReclaims() {
         fun size(active: Boolean) = terminalClaim(grid, true, false, active, true, true, false)
         assertEquals(listOf(grid, null, null, grid), listOf(true, false, false, true).map(::size))

@@ -48,6 +48,8 @@ internal class AgentSession(
         private set
     var cwd by mutableStateOf<String?>(null)
         private set
+    var copyInfo by mutableStateOf<AgentCopyInfo?>(null)
+        private set
     var title by mutableStateOf("")
         private set
     var harnessSession by mutableStateOf<String?>(null)
@@ -116,7 +118,9 @@ internal class AgentSession(
                 ready()
                 if (detail != null) {
                     cwd = detail.text("cwd")
-                    harnessSession = detail.text("agentSessionId")
+                    val copy = AgentCopyInfo(detail, target)
+                    copyInfo = copy
+                    harnessSession = copy.harnessId
                     title = detail.text("title") ?: detail.text("lastPrompt")?.take(200).orEmpty()
                     settings = AgentConfig(
                         harness = detail.text("harness").orEmpty(),

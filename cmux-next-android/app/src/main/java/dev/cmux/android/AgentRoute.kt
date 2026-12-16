@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
@@ -34,10 +35,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AgentRoute(start: String, tabId: String, open: (String) -> Unit, standalone: Boolean = false) {
+internal fun AgentRoute(start: String, tabId: String, open: (String) -> Unit, origin: AgentChatOrigin? = null) {
     val demo = LocalDemo.current
     val activeMac by LocalLive.current.macId.collectAsState()
     val workspaceMac = LocalWorkspaceMac.current
@@ -68,12 +70,14 @@ internal fun AgentRoute(start: String, tabId: String, open: (String) -> Unit, st
         )
         return
     }
-    BackHandler(enabled = standalone) { open("workspaces") }
+    BackHandler(enabled = origin != null) { origin?.back?.invoke() }
     val sessionKey = "$demo/$mac/$selected/$scene"
     key(sessionKey) {
         sessions.SaveableStateProvider(sessionKey) {
             AgentConversation(
-                scene, selected, mac, open, chats = { directory = true }, standalone = standalone,
+                scene, selected, mac, open, chats = { directory = true }, origin = if (selected == tabId) origin else origin?.let {
+                    AgentChatOrigin(it.back, fromFeed = it.fromFeed)
+                },
                 newTab = selected == tabId && tabId.startsWith("new-"),
                 seed = forks[selected],
                 forkDemo = { rows, config ->
@@ -93,7 +97,7 @@ internal fun AgentRoute(start: String, tabId: String, open: (String) -> Unit, st
 
 @Composable
 private fun AgentConversation(
-    start: String, tabId: String, mac: String?, open: (String) -> Unit, chats: () -> Unit, newTab: Boolean, standalone: Boolean,
+    start: String, tabId: String, mac: String?, open: (String) -> Unit, chats: () -> Unit, newTab: Boolean, origin: AgentChatOrigin?,
     seed: Pair<List<AgentRow>, AgentConfig>?,
     forkDemo: (List<AgentRow>, AgentConfig) -> Unit,
 ) {
@@ -156,7 +160,8 @@ private fun AgentConversation(
     var attachments by remember { mutableStateOf<List<Uri>>(emptyList()) }
     val uploads = rememberFeedArtifactUploads(attachments, macId = mac)
     var preview by remember { mutableStateOf<List<Uri>>(emptyList()) }
-    val artifacts = rememberFeedArtifactBrowser(open)
+    var showArtifacts by rememberSaveable { mutableStateOf(false) }
+    val artifacts = rememberFeedArtifactBrowser({ showArtifacts = true }, FeedArtifactSurface.Agent)
     val initialConfig = if (newTab) LocalNewAgentSettings.current else seed?.second
     var config by remember {
         mutableStateOf(
@@ -192,13 +197,22 @@ private fun AgentConversation(
         else remote?.controls?.mark(row.promptId, selected)
     }
     var error by remember { mutableStateOf<String?>(null) }
-    var fontZoom by rememberSaveable { mutableFloatStateOf(1f) }
+    var showingTurns by rememberSaveable { mutableStateOf(false) }
+    var showingCopy by rememberSaveable { mutableStateOf(false) }
+    var showingDisplay by rememberSaveable { mutableStateOf(false) }
+    var allEdits by remember { mutableStateOf<List<AgentRow>?>(null) }
+    val displayStore = remember(prefs) { AgentDisplayStore(prefs) }
+    val displayOwner = if (demo) questionOwner(prefs.getString("activeTeam", "demo"), "demo", tabId) else remote?.draftOwner
+    val savedDisplay = remember(displayStore, displayOwner) { displayStore.read(displayOwner) }
+    var fontZoom by rememberSaveable(displayOwner) { mutableFloatStateOf(savedDisplay.zoom) }
+    var fullWidth by rememberSaveable(displayOwner) { mutableStateOf(savedDisplay.fullWidth) }
     val canZoomOut = LocalTabCanZoomOut.current
     SideEffect { canZoomOut?.value = fontZoom > 1f }
     var shown by rememberSaveable { mutableIntStateOf(if (demo && start == "agent-long") 40 else Int.MAX_VALUE) }
     val visible = remember(rows, shown) { rows.takeLast(shown) }
     AgentReadingEffect(remote, list, showMenu || showConfig || preview.isNotEmpty() ||
-        review != null || detail != null || find || childPath.isNotEmpty())
+        review != null || allEdits != null || detail != null || find || childPath.isNotEmpty() ||
+        showingCopy || showingDisplay || showArtifacts)
     val presentation = agentPacedRows(visible, busy && !find)
     val byId = remember(rows) { rows.associateBy { it.id } }
     val opacity = remember { Animatable(1f) }
@@ -294,6 +308,7 @@ private fun AgentConversation(
         focus.clearFocus()
     }
     BackHandler(enabled = find) { closeFind() }
+    BackHandler(enabled = showingTurns) { showingTurns = false }
 
     fun send() {
         if (draft.isBlank() && attachments.isEmpty()) return
@@ -349,7 +364,7 @@ private fun AgentConversation(
                 .onFailure { error = "Unable to open sharing." }
             AgentAction.REPLY -> reply = row
             AgentAction.RETRY -> if (remote?.resend(row) != true) promptFor(row)?.let { draft = it.text }
-            AgentAction.REVIEW -> if (demo && row.text == "transport-report.html") open("diff-report") else review = row
+            AgentAction.REVIEW -> review = row
             AgentAction.VIEW -> if (row.kind == AgentRowKind.SUBAGENT) childPath = childPath + row.id
                 else if (row.outputCut != null && remote != null) {
                     detail = "Full output" to "Loading the full output…"
@@ -399,18 +414,27 @@ private fun AgentConversation(
         ).filter { it.isNotBlank() }.joinToString("\n")
     }
     fun findInChat() {
+        showingTurns = false
         shown = maxOf(rows.size, shown)
         find = true
     }
-    val changes = rows.lastOrNull { it.kind == AgentRowKind.EDIT }
+    fun navigateTurns() {
+        if (find) closeFind()
+        shown = maxOf(rows.size, shown)
+        showingTurns = true
+    }
+    fun agentEdits() {
+        val changes = rows.filter { it.kind == AgentRowKind.EDIT }
+        if (changes.isEmpty()) detail = "Agent Edits" to "No changes yet"
+        else allEdits = changes
+    }
     WorkspacePageActions(
-        "Agent Edits" to {
-            if (changes != null) act(changes, AgentAction.REVIEW)
-            else detail = "Agent Edits" to "No changes yet"
-        },
+        "Agent Edits" to ::agentEdits,
         "Session Info" to ::showInfo,
-        "Copy…" to { clipboard.setText(AnnotatedString(rows.joinToString("\n\n") { it.text })) },
+        "Copy…" to { showingCopy = true },
         "Find in Chat…" to ::findInChat,
+        "Jump to Turn…" to ::navigateTurns,
+        "Text and Width…" to { showingDisplay = true },
         "Jump to Top" to { jumping = true },
     )
     var choosingFork by remember { mutableStateOf(false) }
@@ -506,11 +530,35 @@ private fun AgentConversation(
         FeedArtifactPreview(preview, 0) { preview = emptyList() }
         return
     }
-    review?.let { row ->
-        BackHandler { review = null }
-        val changes = remember(row) { listOf(FeedDiffFile.snippet(row.text, row.detail)) }
-        FeedDiff("diff", back = { review = null }, changes = changes)
+    if (showingCopy) {
+        val hostName = mac?.let { id -> source.macs.firstOrNull { it.id == id }?.name }
+        AgentCopyChoices(rows, remote, hostName) { showingCopy = false }
+    }
+    if (showingDisplay) {
+        AgentDisplay(fontZoom, fullWidth, change = { zoom, wide ->
+            fontZoom = zoom
+            fullWidth = wide
+            displayStore.write(displayOwner, AgentDisplaySettings(zoom, wide))
+        }, dismiss = { showingDisplay = false })
+    }
+    (allEdits ?: review?.let { listOf(it) })?.let { edits ->
+        val changes = remember(edits, demo) {
+            edits.flatMap { row ->
+                if (demo && row.text.substringAfterLast('/') == "transport-report.html") feedDemoDiff(true)
+                else listOf(FeedDiffFile.snippet(row.text, row.detail))
+            }
+        }
+        FeedDiff("diff", back = { review = null; allEdits = null }, changes = changes)
         return
+    }
+
+    // Keep the chat mounted while the session-scoped browser is shown over it.
+    if (showArtifacts) {
+        Dialog(onDismissRequest = { showArtifacts = false }) {
+            Surface(Modifier.fillMaxSize(), shape = MaterialTheme.shapes.large) {
+                FeedArtifacts("agent-artifacts", { showArtifacts = false }, FeedArtifactSurface.Agent)
+            }
+        }
     }
 
     if (childPath.isNotEmpty()) {
@@ -521,17 +569,52 @@ private fun AgentConversation(
         if (child != null) {
             fun leaveChild() { childPath = childPath.dropLast(1) }
             BackHandler { leaveChild() }
+            val childWindow = remember(childPath) { SubagentTranscriptWindow(child.childRows) }
+            LaunchedEffect(childWindow, child.childRows, child.resolved) {
+                childWindow.update(child.childRows, running = child.resolved == "running")
+            }
+            val childRows = childWindow.rows
+            val lastItem = childRows.lastIndex + if (child.detail.isNotBlank()) 1 else 0
+            val childList = key(childPath) { rememberLazyListState(lastItem.coerceAtLeast(0)) }
+            val dragging by childList.interactionSource.collectIsDraggedAsState()
+            // Initial layout and our own scrolls never imply a change in reading intent.
+            var settling by remember(childWindow) { mutableStateOf(false) }
+            LaunchedEffect(childList, dragging, childList.isScrollInProgress) {
+                if (dragging) {
+                    settling = true
+                    childWindow.moveAway()
+                } else if (settling && !childList.isScrollInProgress) {
+                    settling = false
+                    if (!childList.canScrollForward) childWindow.moveToEnd()
+                }
+            }
+            LaunchedEffect(childList, lastItem, childRows.lastOrNull(), childWindow.following) {
+                if (childWindow.following && !dragging && lastItem >= 0) childList.scrollToItem(lastItem)
+            }
             Column(Modifier.fillMaxSize().background(palette.background)) {
                 Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = ::leaveChild) { Icon(Icons.Outlined.ArrowBack, "Back to parent chat") }
                     Text(child.text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     child.resolved?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
                 }
+                if (childWindow.hasOlder) {
+                    TextButton(onClick = { if (childWindow.pageOlder()) scope.launch { childList.scrollToItem(0) } }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Show older subagent messages")
+                    }
+                }
+                if (childWindow.unseen > 0) {
+                    TextButton(onClick = {
+                        childWindow.jumpToEnd()
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("↓ ${childWindow.unseen} new")
+                    }
+                }
                 key(child.id) {
-                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(18.dp),
+                    LazyColumn(state = childList, modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (child.detail.isNotBlank()) item { Text(child.detail) }
-                        items(child.childRows, key = { it.id }) { nested ->
+                        items(childRows, key = { it.id }) { nested ->
                             AgentMessage(nested, "", false, null, act = { action ->
                                 when (action) {
                                     AgentAction.MORE -> detail = "Select text" to nested.text
@@ -549,53 +632,38 @@ private fun AgentConversation(
     }
 
     Column(Modifier.fillMaxSize().background(palette.background)) {
-        if (standalone) {
-            var menu by remember { mutableStateOf(false) }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)
-                .testTag("agent.standalone.header"), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { open("workspaces") }) { Icon(Icons.Outlined.ArrowBack, "Back to Workspaces") }
-                TextButton(onClick = { selected = null; showMenu = true }, modifier = Modifier.weight(1f)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(title.ifBlank { "New chat" }, style = MaterialTheme.typography.titleMedium,
-                            color = palette.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            val waiting = rows.any { it.resolved == null && it.kind in setOf(AgentRowKind.QUESTION, AgentRowKind.PERMISSION) }
-                            val dot = when {
-                                offline -> palette.outline
-                                busy || waiting -> androidx.compose.ui.graphics.Color(0xffe99a25)
-                                else -> androidx.compose.ui.graphics.Color(0xff36ad62)
-                            }
-                            Box(Modifier.size(6.dp).background(dot, CircleShape))
-                            val agent = when (config.harness) {
-                                "", "claude" -> "Claude Code"
-                                "codex" -> "Codex"
-                                else -> config.harness
-                            }
-                            Text(listOfNotNull(agent, host?.name ?: if (demo) "cmux" else null).joinToString(" · "),
-                                color = palette.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                        }
-                    }
-                }
-                Box {
-                    IconButton({ menu = true }) { Icon(Icons.Outlined.MoreHoriz, stringResource(R.string.ios_chief_mobile_chief_menu_more)) }
-                    DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem({ Text("Files and Artifacts") }, onClick = {
-                            menu = false
-                            artifacts(rows.flatMap { it.attachmentPaths + it.text }.joinToString("\n"), remote?.cwd)
-                        })
-                        DropdownMenuItem({ Text("Share Transcript") }, onClick = {
-                            menu = false
-                            runCatching { context.startActivity(agentShare(rows.joinToString("\n\n") { it.text })) }
-                                .onFailure { error = "Unable to open sharing." }
-                        }, enabled = rows.isNotEmpty())
-                        DropdownMenuItem({ Text("Stop Agent") }, onClick = {
-                            menu = false
-                            if (sample != null) sample.stop() else remote?.stop()
-                        }, enabled = busy)
-                    }
+        if (origin != null) {
+            AgentChatHeader(
+                origin = origin,
+                title = title.ifBlank { origin.fallbackTitle?.takeIf { it.isNotBlank() } ?: "New chat" },
+                agent = when {
+                    origin.agent != null && config.harness.isBlank() -> origin.agent
+                    config.harness.isBlank() && !demo -> "Agent"
+                    else -> emptyAgentName(config.harness)
+                },
+                status = agentHeaderStatus(loading, offline, busy, rows),
+                hasRows = rows.isNotEmpty(), hasChanges = rows.any { it.kind == AgentRowKind.EDIT },
+                canStop = busy && !offline,
+            ) { action ->
+                when (action) {
+                    AgentHeaderAction.Artifacts ->
+                        artifacts(rows.flatMap { it.attachmentPaths + it.text }.joinToString("\n"), remote?.cwd)
+                    AgentHeaderAction.Edits -> agentEdits()
+                    AgentHeaderAction.Info -> showInfo()
+                    AgentHeaderAction.Copy -> showingCopy = true
+                    AgentHeaderAction.Find -> findInChat()
+                    AgentHeaderAction.Turns -> navigateTurns()
+                    AgentHeaderAction.Display -> showingDisplay = true
+                    AgentHeaderAction.Model -> showConfig = true
+                    AgentHeaderAction.Actions -> { selected = null; showMenu = true }
+                    AgentHeaderAction.Share -> runCatching {
+                        context.startActivity(agentShare(rows.joinToString("\n\n") { it.text }))
+                    }.onFailure { error = "Unable to open sharing." }
+                    AgentHeaderAction.Stop -> if (sample != null) sample.stop() else remote?.stop()
                 }
             }
         }
+        if (showingTurns) AgentTurnBar(visible, list, ::bookmarked) { showingTurns = false }
         if (deciding) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (find) AgentFind(visible, list, query, { query = it }, ::closeFind)
         if (offline) {
@@ -634,7 +702,9 @@ private fun AgentConversation(
                     CompositionLocalProvider(LocalDensity provides scaled) {
                         LazyColumn(
                             state = list, reverseLayout = true,
-                            modifier = Modifier.fillMaxSize().testTag("agent.transcript").graphicsLayer {
+                            modifier = Modifier.align(Alignment.Center)
+                                .then(if (fullWidth) Modifier else Modifier.widthIn(max = 720.dp))
+                                .fillMaxSize().testTag("agent.transcript").graphicsLayer {
                                 alpha = opacity.value
                                 translationY = shift.value
                             }.pointerInput(Unit) {
@@ -643,7 +713,7 @@ private fun AgentConversation(
                                     do {
                                         val event = awaitPointerEvent()
                                         if (event.changes.none { it.isConsumed } && event.changes.count { it.pressed } >= 2) {
-                                            fontZoom = (fontZoom * event.calculateZoom()).coerceIn(.8f, 1.8f)
+                                            fontZoom = (fontZoom * event.calculateZoom()).coerceIn(AgentDisplayZoom.factors.first(), AgentDisplayZoom.factors.last())
                                             event.changes.forEach { it.consume() }
                                         }
                                     } while (event.changes.any { it.pressed })
@@ -660,7 +730,7 @@ private fun AgentConversation(
                                     promptImages = if (LocalWorkspaceTabVisible.current) remote?.promptImages else null,
                                     open = open,
                                     preview = { path ->
-                                        if (demo && path == "transport-report.html") open("diff-report")
+                                        if (demo && path == "transport-report.html") review = row.copy(text = path)
                                         else artifacts(path, remote?.cwd)
                                     },
                                     answer = { answers ->

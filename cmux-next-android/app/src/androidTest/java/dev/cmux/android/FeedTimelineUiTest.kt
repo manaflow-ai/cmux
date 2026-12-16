@@ -55,6 +55,23 @@ class FeedTimelineUiTest {
         }
     }
 
+    @Test fun failedRefreshKeepsPostsWhenRetrying() = launch("feed-error") {
+        compose.onNodeWithText("Not connected to your Mac.").assertIsDisplayed()
+        compose.onNodeWithTag("feed.row.f-question").assertIsDisplayed()
+        compose.onNodeWithText("No events").assertDoesNotExist()
+        compose.onNodeWithTag("feed.retry").assertIsEnabled().performClick()
+        compose.onNodeWithTag("feed.retry").assertDoesNotExist()
+        compose.onNodeWithTag("feed.row.f-question").assertIsDisplayed()
+    }
+
+    @Test fun dismissingRefreshErrorDoesNotDropOrReplacePosts() = launch("feed-error") {
+        compose.onNodeWithTag("feed.row.f-question").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Dismiss").performClick()
+        compose.onNodeWithTag("feed.retry").assertDoesNotExist()
+        compose.onNodeWithText("Not connected to your Mac.").assertDoesNotExist()
+        compose.onNodeWithTag("feed.row.f-question").assertIsDisplayed()
+    }
+
     @Test fun filterMenuUsesTheWorkspaceListAndMarksEvenFilteredOutItems() = launch("feed") {
         fun filter() = compose.onNodeWithTag("feed.filter").performClick()
         filter()

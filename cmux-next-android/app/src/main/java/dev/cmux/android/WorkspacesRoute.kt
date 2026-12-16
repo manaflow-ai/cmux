@@ -3,6 +3,8 @@ package dev.cmux.android
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -13,7 +15,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -28,6 +34,7 @@ internal fun WorkspacesRoute(
     menu: () -> Unit,
     immersive: (Boolean) -> Unit,
     open: (String) -> Unit = {},
+    searchRequest: Int = 0,
     content: @Composable (kind: String, tabId: String) -> Unit,
 ) {
     val source = workspaceSource()
@@ -35,7 +42,7 @@ internal fun WorkspacesRoute(
     key(source.team, source.demo) {
         var scene by rememberSaveable(start) { mutableStateOf(if (source.demo) start else "") }
         WorkspaceMacStartProvider(scene, demoConnected = { scene = "" }) {
-            WorkspaceHome(source, start, scene, { scene = "" }, menu, immersive, open, content)
+            WorkspaceHome(source, start, scene, { scene = "" }, menu, immersive, open, searchRequest, content)
         }
     }
 }
@@ -49,6 +56,7 @@ private fun WorkspaceHome(
     menu: () -> Unit,
     immersive: (Boolean) -> Unit,
     open: (String) -> Unit,
+    searchRequest: Int,
     content: @Composable (kind: String, tabId: String) -> Unit,
 ) {
     val live = LocalLive.current
@@ -81,6 +89,10 @@ private fun WorkspaceHome(
     var byFolder by remember { mutableStateOf(prefs.getBoolean("workspaceGroupFolder", false)) }
     val folds = source.history.state.folds
     var searching by rememberSaveable { mutableStateOf(start.startsWith("search")) }
+    // A wide Search tap reveals the list without rebuilding the open workspace.
+    // Consume its focus request once, even if we leave and return to this root.
+    var handledSearch by rememberSaveable(team) { mutableIntStateOf(0) }
+    var focusSearch by rememberSaveable(team) { mutableStateOf(start.startsWith("search")) }
     var query by rememberSaveable {
         mutableStateOf(when (scene) { "search-empty" -> "nothing found"; "search-results" -> "cmux"; else -> "" })
     }
@@ -189,6 +201,7 @@ private fun WorkspaceHome(
 
     fun search(show: Boolean) {
         searching = show
+        focusSearch = show
         if (!show) {
             focus.clearFocus()
             query = ""
@@ -360,7 +373,17 @@ private fun WorkspaceHome(
     }
     val window = LocalConfiguration.current
     val layout = WorkspaceLayout(window.screenWidthDp, window.screenHeightDp, selected, showingList)
-    LaunchedEffect(layout.immersive) { immersiveChanged(layout.immersive) }
+    LaunchedEffect(searchRequest, layout.wide) {
+        if (layout.wide && searchRequest != handledSearch) {
+            handledSearch = searchRequest
+            if (searchRequest != 0) {
+                showingList = true
+                search(true)
+            }
+        }
+    }
+    val hideNavigation = layout.immersive || (searching && !layout.wide)
+    LaunchedEffect(hideNavigation) { immersiveChanged(hideNavigation) }
     LaunchedEffect(layout.showList, state) {
         if (!layout.showList) return@LaunchedEffect
         snapshotFlow { planning }.first { !it }
@@ -421,17 +444,24 @@ private fun WorkspaceHome(
                         },
                         createTarget = target, knownEmpty = knownEmpty, onAccount = { open("settings-account") },
                         onPull = ::pull, pullReading = refreshing, disconnected = disconnected,
+                        focusSearch = focusSearch, onSearchFocused = { focusSearch = false },
                     )
                 }
-                if (wide) VerticalDivider()
             }
             if (layout.showDetail && selected == null) {
-                Column(Modifier.weight(1f).fillMaxHeight().padding(24.dp),
-                    verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.weight(1f).fillMaxHeight().testTag("workspaces.detail.empty"),
+                    contentAlignment = Alignment.Center) {
                     val available = rows.any { !it.offline }
-                    Text(if (available) "No Workspace Selected" else "Workspaces", style = MaterialTheme.typography.titleLarge)
-                    Text(if (available) "Choose a workspace in the list." else "Workspace tabs will appear here.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(Modifier.padding(horizontal = 20.dp).widthIn(max = 300.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Outlined.Layers, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onBackground)
+                        Text(if (available) "No Workspace Selected" else "Workspaces",
+                            Modifier.padding(top = 16.dp), fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+                            lineHeight = 21.sp, textAlign = TextAlign.Center)
+                        Text(if (available) "Choose a workspace in the list." else "Workspace tabs will appear here.",
+                            Modifier.padding(top = 6.dp), fontSize = 15.sp, lineHeight = 18.sp,
+                            textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             if (selected != null) {
@@ -471,7 +501,9 @@ private fun WorkspaceHome(
                                         if (next.tabs != old.tabs) live.relistWorkspaces(old.macId)
                                     }
                                 }
-                            }, toggleList = if (wide) ({ showingList = !showingList }) else null, content = content)
+                            }, toggleList = if (wide) WorkspaceListToggle(showingList) {
+                                showingList = !showingList
+                            } else null, content = content)
                         }
                     }
                 }

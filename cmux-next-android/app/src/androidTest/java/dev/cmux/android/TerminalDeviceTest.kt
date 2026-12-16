@@ -84,6 +84,44 @@ class TerminalDeviceTest {
         assertEquals("true", app.evaluate("main.firstChild.firstChild.style.color !== main.lastChild.firstChild.style.color"))
     }
 
+    @Test fun hostGridPansWithoutReflowAndLeavesThePhoneClaimAlone() = launch("terminal-links") { app ->
+        app.await("lines().some(line=>line.includes('ls -la'))")
+        val phoneCols = checkNotNull(app.evaluate("viewCols")).toInt()
+        val phoneRows = checkNotNull(app.evaluate("viewRows")).toInt()
+        val wide = phoneCols + 48
+        val short = maxOf(2, phoneRows / 2)
+        val tall = phoneRows + 12
+        val own = "viewCols===$phoneCols && viewRows===$phoneRows"
+        fun write(text: String, grid: TerminalGrid? = null) {
+            val event = TerminalEvent.Bytes(text.toByteArray(), reset = grid)
+            assertEquals("true", app.evaluate(event.writeScript(0, event.data.size)))
+        }
+        app.evaluate("hostContext({claim:'${phoneCols}×$phoneRows',grid:'${wide}×$short',owner:'Studio'})")
+        write("x".repeat(wide - 1), TerminalGrid(wide, short))
+        app.await("""
+            $own && lines()[0].length===$wide-1 && geometry.maxPan>0 &&
+            gridNote.textContent==='${wide}×$short · set by Studio' && !gridNote.hidden &&
+            gridNote.getBoundingClientRect().top>=main.lastChild.getBoundingClientRect().bottom &&
+            Math.abs(main.firstChild.getBoundingClientRect().top-4)<1
+        """.trimIndent())
+        app.evaluate("window.scrollTo(geometry.maxPan/2,0)")
+        app.await("Math.abs(scrollX-geometry.maxPan/2)<2")
+        write("\u001b[2;${wide}H")
+        app.await("cursorY===1 && Math.abs(scrollX-geometry.maxPan/2)<2")
+        app.evaluate("revealForInput()")
+        app.await("$own && Math.abs(scrollX-geometry.maxPan)<2")
+        write("\u001b[?1049h\u001b[${tall};1H", TerminalGrid(wide, tall))
+        app.await("""
+            $own && alt && rowShift===12 && Math.abs(scrollY-12*rowHeight)<2 &&
+            main.lastChild.getBoundingClientRect().bottom<=pageHeight &&
+            gridNote.textContent==='${wide}×$tall' && gridNote.className==='corner'
+        """.trimIndent())
+        write("\u001b[5;1H")
+        app.await("rowShift===4 && Math.abs(scrollY-4*rowHeight)<2")
+        write("own", TerminalGrid(phoneCols, phoneRows))
+        app.await("$own && !alt && gridNote.hidden && scrollX<1 && lines()[0]==='own'")
+    }
+
     @Test fun replacementsAtDifferentWidthsStartWithBlankCells() = launch("terminal-links") { app ->
         app.await("lines().some(line=>line.includes('ls -la'))")
         val url = "https://example.com/docs/this-url-wraps-onto-another-row-at-different-widths"
@@ -157,8 +195,16 @@ class TerminalDeviceTest {
             return [(b.left+b.width/2)/innerWidth,(b.top+b.height/2)/innerHeight];
         })()""")
         val grid = ui.onNodeWithTag("terminal-grid")
-        grid.performTouchInput { longClick(Offset(width * at.x, height * at.y), durationMillis = 700L) }
-        app.await("holdSelection && terminalSelection.text()==='beta'")
+        // Compose batches a longClick into one dispatch. Keep the pointer down
+        // until the WebView's own long-press timer has selected the word.
+        val selected = "holdSelection && terminalSelection.text()==='beta'"
+        grid.performTouchInput { down(Offset(width * at.x, height * at.y)) }
+        try {
+            app.await(selected)
+        } finally {
+            grid.performTouchInput { up() }
+        }
+        app.await(selected)
         ui.waitUntilAtLeastOneExists(hasTestTag("terminal-selection"), 5_000)
         val knob = point("""(() => {
             const b=document.getElementById("selection-end").getBoundingClientRect();
@@ -167,9 +213,14 @@ class TerminalDeviceTest {
         grid.performTouchInput {
             down(Offset(width * knob.x, height * knob.y))
             moveTo(Offset(width * at.x * 2f, height * at.y))
-            up()
         }
-        app.await("terminalSelection.text().trimEnd()==='beta gamma'")
+        val extended = "terminalSelection.text().trimEnd()==='beta gamma'"
+        try {
+            app.await(extended)
+        } finally {
+            grid.performTouchInput { up() }
+        }
+        app.await(extended)
     }
 
     @Test fun copyModeCanMoveAndExitWithoutWritingToTheShell() = launch("terminal-links") { app ->

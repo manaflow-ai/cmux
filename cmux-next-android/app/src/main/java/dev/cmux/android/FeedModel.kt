@@ -106,11 +106,22 @@ internal class FeedModel(
 
     fun clearError() { error = null }
 
+    // The timeline stays visible while the Mac comes back. The live watch sends a
+    // fresh read as soon as its subscription is accepted on the new connection.
+    suspend fun retry() {
+        val session = live
+        if (session != null && mac?.let { session.status.value[it] } != LiveStatus.CONNECTED) {
+            session.refresh()
+            return
+        }
+        refresh()
+    }
+
     private fun demoPosts(scene: String): List<FeedPost> {
         val now = System.currentTimeMillis()
         val all = FeedSamples.posts(now)
         return when (scene) {
-            "feed-empty", "feed-loading", "feed-error" -> emptyList()
+            "feed-empty", "feed-loading" -> emptyList()
             "feed-swipe", "feed-sending", "feed-send-error" -> all.drop(2)
             "feed-denied" -> all.drop(2).map {
                 if (it.id == "f-permission") it.copy(row = it.row.copy(resolved = "Denied")) else it
@@ -197,8 +208,8 @@ internal class FeedModel(
 
     suspend fun refresh() = readLock.withLock {
         if (demo) {
-            if (connecting || error != null) posts = demoPosts("feed")
-            else demoArrivals()
+            if (connecting) posts = demoPosts("feed")
+            else if (error == null) demoArrivals()
             connecting = false
             offline = false
             error = null

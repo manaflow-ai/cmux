@@ -638,6 +638,125 @@ private fun ChatListRow(
 internal data class AgentMenuItem(val id: String, val title: String, val unavailableReason: String? = null) {
     val unavailable get() = unavailableReason != null
 }
+
+/** Presentation-only catalog cache for unbound chats. The Mac remains authoritative. */
+internal object AgentCatalogCache {
+    private const val maxTargets = 8
+    private const val maxBytes = 128 * 1024
+    private const val maxHarnesses = 32
+    private const val maxModels = 64
+    private const val maxChoices = 64
+
+    fun scope(team: String?, mac: String?): String? {
+        if (team.isNullOrBlank() || mac.isNullOrBlank() || team.length > 256 || mac.length > 256) return null
+        return JSONArray().put(team).put(mac).toString()
+    }
+
+    fun archive(previous: JSONObject?, team: String, mac: String, value: JSONObject): JSONObject {
+        val target = scope(team, mac) ?: return JSONObject()
+        val result = JSONObject().put(target, value)
+        previous?.keys()?.asSequence()?.filter { it != target }?.take(maxTargets - 1)?.forEach { key ->
+            previous.optJSONObject(key)?.let { result.put(key, it) }
+        }
+        while (result.length() > maxTargets || result.toString().toByteArray().size > maxBytes * 2) {
+            val last = result.keys().asSequence().lastOrNull() ?: break
+            result.remove(last)
+        }
+        return result
+    }
+
+    fun encode(team: String, mac: String, menus: List<AgentHarnessMenu>): JSONObject? {
+        if (scope(team, mac) == null) return null
+        val result = JSONObject().put("version", 1).put("team", team).put("mac", mac)
+        val harnesses = JSONArray()
+        result.put("harnesses", harnesses)
+        for (menu in menus.take(maxHarnesses)) {
+            val row = JSONObject().put("id", menu.choice.id.bounded(256))
+                .put("title", menu.choice.title.bounded(200))
+            menu.choice.unavailableReason?.let { row.put("unavailable", it.bounded(160)) }
+            row.put("preferredModel", menu.preferredModel.bounded(256))
+                .put("preferredEffort", menu.preferredEffort.bounded(128))
+                .put("effortOptionId", menu.effortOptionId.bounded(128))
+            row.put("models", JSONArray(menu.models.take(maxModels).map { model ->
+                JSONObject().put("id", model.choice.id.bounded(256)).put("title", model.choice.title.bounded(200))
+                    .put("current", model.current).put("aliases", JSONArray(model.aliases.take(maxChoices).map { it.bounded(256) }))
+                    .put("preferredEffort", model.preferredEffort.bounded(128))
+                    .put("efforts", JSONArray(model.efforts.take(maxChoices).map(::menuChoice)))
+                    .also { model.choice.unavailableReason?.let { reason -> it.put("unavailable", reason.bounded(160)) } }
+            }))
+            row.put("modes", JSONArray(menu.modes.take(maxChoices).map(::menuChoice)))
+            row.put("efforts", JSONArray(menu.effortChoices.take(maxChoices).map(::menuChoice)))
+            row.put("extras", JSONArray(menu.extras.take(maxChoices).map { extra ->
+                JSONObject().put("id", extra.id.bounded(128)).put("title", extra.title.bounded(200))
+                    .put("choices", JSONArray(extra.choices.take(maxChoices).map(::menuChoice)))
+            }))
+            harnesses.put(row)
+            if (result.toString().toByteArray().size > maxBytes) {
+                harnesses.remove(harnesses.length() - 1)
+                break
+            }
+        }
+        return result
+    }
+
+    private fun menuChoice(choice: AgentMenuItem) = JSONObject().put("id", choice.id.bounded(256))
+        .put("title", choice.title.bounded(200)).apply {
+            choice.unavailableReason?.let { put("unavailable", it.bounded(160)) }
+        }
+
+    fun decode(team: String, mac: String, value: JSONObject?): List<AgentHarnessMenu> {
+        if (scope(team, mac) == null || value?.optInt("version", -1) != 1 || value.field("team") != team ||
+            value.field("mac") != mac || value.toString().toByteArray().size > maxBytes) return emptyList()
+        val rows = value.optJSONArray("harnesses") ?: return emptyList()
+        if (rows.length() > maxHarnesses) return emptyList()
+        return (0 until rows.length()).mapNotNull { decodeMenu(rows.optJSONObject(it)) }
+    }
+
+    private fun decodeMenu(row: JSONObject?): AgentHarnessMenu? {
+        if (row == null) return null
+        val id = row.field("id").takeIf { it.valid(256) } ?: return null
+        val title = row.field("title").takeIf { it.valid(200) } ?: return null
+        val choice = AgentMenuItem(id, title, row.optString("unavailable").takeIf { it.isNotBlank() })
+        val models = decodeModels(row.optJSONArray("models"))
+        val modes = decodeChoices(row.optJSONArray("modes"))
+        val efforts = decodeChoices(row.optJSONArray("efforts"))
+        val extrasArray = row.optJSONArray("extras") ?: JSONArray()
+        if (extrasArray.length() > maxChoices) return null
+        val extras = (0 until extrasArray.length()).mapNotNull { i ->
+            val extra = extrasArray.optJSONObject(i) ?: return@mapNotNull null
+            val eid = extra.field("id").takeIf { it.valid(128) } ?: return@mapNotNull null
+            val etitle = extra.field("title").takeIf { it.valid(200) } ?: return@mapNotNull null
+            AgentSettingMenu(eid, etitle, decodeChoices(extra.optJSONArray("choices")))
+        }
+        return AgentHarnessMenu(choice, models, row.field("preferredModel"), modes, extras,
+            efforts, row.field("preferredEffort"), row.field("effortOptionId").ifBlank { "effort" })
+    }
+
+    private fun decodeModels(array: JSONArray?): List<AgentModelMenu> {
+        if (array == null || array.length() > maxModels) return emptyList()
+        return (0 until array.length()).mapNotNull { i ->
+            val row = array.optJSONObject(i) ?: return@mapNotNull null
+            val id = row.field("id").takeIf { it.valid(256) } ?: return@mapNotNull null
+            val title = row.field("title").takeIf { it.valid(200) } ?: return@mapNotNull null
+            AgentModelMenu(AgentMenuItem(id, title, row.optString("unavailable").takeIf { it.isNotBlank() }),
+                decodeChoices(row.optJSONArray("efforts")), row.field("preferredEffort"),
+                row.optJSONArray("aliases")?.strings()?.take(maxChoices).orEmpty(), row.optBoolean("current", true))
+        }
+    }
+
+    private fun decodeChoices(array: JSONArray?): List<AgentMenuItem> {
+        if (array == null || array.length() > maxChoices) return emptyList()
+        return (0 until array.length()).mapNotNull { i ->
+            val row = array.optJSONObject(i) ?: return@mapNotNull null
+            val id = row.field("id").takeIf { it.valid(256) } ?: return@mapNotNull null
+            val title = row.field("title").takeIf { it.valid(200) } ?: return@mapNotNull null
+            AgentMenuItem(id, title, row.optString("unavailable").takeIf { it.isNotBlank() })
+        }
+    }
+
+    private fun String.valid(limit: Int) = isNotBlank() && length <= limit
+}
+
 internal data class AgentModelMenu(
     val choice: AgentMenuItem,
     val efforts: List<AgentMenuItem> = emptyList(),
@@ -782,8 +901,10 @@ internal fun AgentPicker(
     val demo = LocalDemo.current
     val live = LocalLive.current
     val device by live.macId.collectAsState()
+    val team = live.teamId.collectAsState().value
     val mac = if (demo) null else device
-    key(demo, mac) {
+    val identity = LocalIdentity.current
+    key(demo, live, team, mac) {
         var menus by remember { mutableStateOf<List<AgentHarnessMenu>?>(if (demo) exampleCatalog() else null) }
         var attempt by remember { mutableIntStateOf(0) }
         var failed by remember { mutableStateOf(false) }
@@ -791,9 +912,27 @@ internal fun AgentPicker(
         LaunchedEffect(attempt) {
             if (demo) return@LaunchedEffect
             failed = false
+            // Pin the archive to the session that requested the catalog. Retiring that
+            // session invalidates both reads and writes, even with the same Mac selected.
+            val owner = try {
+                identity.cachedSession()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
+            if (menus == null && owner != null && team != null && mac != null) {
+                try {
+                    val saved = AgentCatalogCache.scope(team, mac)?.let { identity.loadAgentCatalogs(owner)?.optJSONObject(it) }
+                    val restored = withContext(Dispatchers.Default) { AgentCatalogCache.decode(team, mac, saved) }
+                    if (restored.isNotEmpty()) menus = restored
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // A missing vault record leaves the Mac request authoritative.
+                }
+            }
             try {
                 requireNotNull(mac)
-                menus = coroutineScope {
+                val fresh = coroutineScope {
                     val models = async {
                         try {
                             live.agentRequest("_acpmux/models", macId = mac)
@@ -802,6 +941,22 @@ internal fun AgentPicker(
                         } catch (_: Exception) { null }
                     }
                     agentMenus(live.agentRequest("_acpmux/harnesses", macId = mac), models.await())
+                }
+                if (team != live.teamId.value || mac != live.macId.value) return@LaunchedEffect
+                menus = fresh
+                if (owner != null && team != null) {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            AgentCatalogCache.encode(team, mac, fresh)?.let { value ->
+                                val previous = identity.loadAgentCatalogs(owner)
+                                identity.storeAgentCatalogs(owner, AgentCatalogCache.archive(previous, team, mac, value))
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // A cache failure never prevents the live picker from opening.
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -819,13 +974,16 @@ internal fun AgentPicker(
             title = { Text("Agent settings", fontWeight = FontWeight.SemiBold) },
             text = {
                 when {
-                    failed -> Text(if (mac == null) "Connect to your Mac to choose a model." else "Couldn’t load agents from your Mac.")
+                    failed && menus.isNullOrEmpty() -> Text(if (mac == null) "Connect to your Mac to choose a model." else "Couldn’t load agents from your Mac.")
                     menus == null -> Row(verticalAlignment = Alignment.CenterVertically) {
                         CmuxSpinner(Modifier.size(20.dp))
                         Text("Loading agents…", Modifier.padding(start = 10.dp))
                     }
                     options.isEmpty() -> Text("No agents are set up in cmux on this Mac.")
                     else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 470.dp)) {
+                        if (failed) item {
+                            Text("Showing saved choices. Reconnect to refresh.", style = MaterialTheme.typography.bodySmall)
+                        }
                         if (fork != null) item {
                             TextButton(onClick = { fork(config) }) { Text("Fork Conversation…") }
                         }

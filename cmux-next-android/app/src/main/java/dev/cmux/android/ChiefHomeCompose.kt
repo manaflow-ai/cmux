@@ -20,6 +20,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -68,7 +71,10 @@ internal fun ColumnScope.ChiefHomeCompose(
     var top by remember { mutableIntStateOf(0) }
     var bottom by remember { mutableIntStateOf(0) }
     var refusal by remember { mutableStateOf(false) }
-    var picker by remember { mutableStateOf(demo && start == "chief-compose-picker") }
+    val toFocus = remember { FocusRequester() }
+    val messageFocus = remember { FocusRequester() }
+    var focusTarget by remember { mutableStateOf("to") }
+    var contactsSheet by remember { mutableStateOf(demo && start == "chief-compose-picker") }
     var input by remember { mutableStateOf(if (demo && start == "chief-compose-agent") "Refactor" else "") }
     val draft = remember { mutableStateOf(TextFieldValue()) }
     val attachment = remember { mutableStateOf<String?>(null) }
@@ -81,16 +87,16 @@ internal fun ColumnScope.ChiefHomeCompose(
         })
     }
     val selectedIds = tokens.mapNotNull { it.id }.toSet()
-    val matches = remember(contacts, input, selectedIds, picker) {
-        homeSuggestions(contacts, input, selectedIds, picker)
+    val matches = remember(contacts, input, selectedIds) {
+        homeSuggestions(contacts, input, selectedIds, false)
     }
     val issue = homeRecipientIssue(tokens, contacts)
-    val editing = picker || input.isNotBlank() || tokens.isEmpty()
+    val editing = input.isNotBlank() || tokens.isEmpty()
     val target = homeComposeRecipient(tokens, contacts, editing, sentTo)
     fun add(token: HomeToken) {
         if (token !in tokens) tokens = tokens + token
         input = ""
-        picker = false
+        contactsSheet = false
         refusal = false
     }
     fun resolve(text: String) {
@@ -102,8 +108,21 @@ internal fun ColumnScope.ChiefHomeCompose(
         tokens = tokens - token
         if (token.id == null) input = token.label
     }
+    var restoreFocus by remember { mutableStateOf(false) }
+    fun dismissContacts() {
+        contactsSheet = false
+        restoreFocus = true
+    }
+    // Request focus in the parent window only once the dialog has been disposed.
+    LaunchedEffect(contactsSheet, restoreFocus, sentTo) {
+        if (restoreFocus && !contactsSheet && sentTo == null) {
+            restoreFocus = false
+            if (focusTarget == "message" && (target == null || target.agent)) messageFocus.requestFocus()
+            else toFocus.requestFocus()
+        }
+    }
     if (sentTo == null) {
-        BackHandler(picker) { picker = false }
+        BackHandler(contactsSheet) { dismissContacts() }
         Column(Modifier.fillMaxWidth().zIndex(1f).onSizeChanged { top = it.height }
             .background(Brush.verticalGradient(listOf(palette.background, palette.background.copy(alpha = .94f))))) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -140,6 +159,7 @@ internal fun ColumnScope.ChiefHomeCompose(
                             input = parts.last()
                         },
                         modifier = Modifier.widthIn(min = 80.dp).weight(1f).padding(vertical = 6.dp).testTag("compose.to")
+                            .focusRequester(toFocus).onFocusChanged { if (it.isFocused) focusTarget = "to" }
                             .semantics { contentDescription = "Recipients" }
                             .onPreviewKeyEvent {
                                 if (it.type == KeyEventType.KeyDown && it.key == Key.Backspace &&
@@ -155,9 +175,8 @@ internal fun ColumnScope.ChiefHomeCompose(
                         keyboardActions = KeyboardActions(onDone = { resolve(input) }),
                     )
                 }
-                IconButton(onClick = { picker = !picker }) {
-                    Icon(if (picker) Icons.Filled.Cancel else Icons.Filled.AddCircleOutline,
-                        if (picker) "Close picker" else "All recipients", tint = palette.primary)
+                IconButton(onClick = { contactsSheet = true }, modifier = Modifier.testTag("compose.contacts")) {
+                    Icon(Icons.Filled.AddCircleOutline, "All recipients", tint = palette.primary)
                 }
             }
             HorizontalDivider()
@@ -167,8 +186,15 @@ internal fun ColumnScope.ChiefHomeCompose(
             }
         }
     }
+    if (contactsSheet && sentTo == null) {
+        ChiefRecipientPickerSheet(
+            contacts = contacts,
+            selectedIds = selectedIds,
+            onPick = { add(HomeToken(it.name, it.id)); dismissContacts() },
+            onDismiss = ::dismissContacts,
+        )
+    }
     // Keep the same session, stream and outbox alive after the first accepted send.
-    // A pending delivery on another device must never dismiss this sheet.
     if (target != null && !target.agent) {
         Box(Modifier.fillMaxWidth().weight(1f).testTag("compose.existing")) {
             ChiefConversation(
@@ -195,7 +221,7 @@ internal fun ColumnScope.ChiefHomeCompose(
             },
         ) {
             if (input.isBlank() && matches.isNotEmpty()) item {
-                Text(if (picker) "All recipients" else "Chiefs", color = palette.onSurfaceVariant, fontWeight = FontWeight.Medium)
+                Text("Chiefs", color = palette.onSurfaceVariant, fontWeight = FontWeight.Medium)
             }
             items(matches, key = { it.id }) { contact ->
                 Row(
@@ -264,7 +290,8 @@ internal fun ColumnScope.ChiefHomeCompose(
             }
             BasicTextField(
                 value = draft.value, onValueChange = { draft.value = it },
-                modifier = Modifier.weight(1f).testTag("compose.message").background(palette.surface, RoundedCornerShape(22.dp))
+                modifier = Modifier.weight(1f).testTag("compose.message").focusRequester(messageFocus)
+                    .onFocusChanged { if (it.isFocused) focusTarget = "message" }.background(palette.surface, RoundedCornerShape(22.dp))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 maxLines = 4,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.onSurface),
@@ -278,7 +305,7 @@ internal fun ColumnScope.ChiefHomeCompose(
                 IconButton(onClick = {
                     if (input.isNotBlank()) resolve(input)
                     else {
-                        picker = false
+                        contactsSheet = false
                         refusal = true
                     }
                 }, modifier = Modifier.background(palette.primary, CircleShape)) {

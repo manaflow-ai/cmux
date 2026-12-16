@@ -514,20 +514,27 @@ private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
                 awaitEachGesture {
                     // Accept a down already observed by an ancestor, and observe
                     // movement before parents such as scroll containers.
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     down.consume()
+                    var sent = false
                     try {
                         while (true) {
                             val change = awaitPointerEvent(PointerEventPass.Initial)
                                 .changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
+                            // A brief flick can be coalesced into just down and up. Use the
+                            // release position only if no motion has emitted a key yet.
+                            if (!change.pressed && (sent || change.isConsumed)) break
                             offset = change.position - down.position
                             val direction = terminalDirection(offset.x / density, offset.y / density)
                             if (direction != held) {
                                 held = direction
-                                if (direction != null) emit(direction)
+                                if (direction != null) {
+                                    sent = true
+                                    emit(direction)
+                                }
                             }
                             if (direction != null) change.consume()
+                            if (!change.pressed) break
                         }
                     } finally {
                         offset = Offset.Zero

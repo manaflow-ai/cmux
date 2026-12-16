@@ -8,10 +8,10 @@ import android.widget.EditText
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.keyframes
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -32,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -196,10 +198,18 @@ internal fun OnboardingEmail(
         dragHandle = null,
     ) {
         BackHandler(enabled = checking) { changeEmail() }
+        // The IME can leave only 330 dp of sheet height on a 320 × 640 dp phone.
+        // Measure the space left by the actual keyboard, including split windows.
+        // Reduce gaps only. Keep the editor, tap targets and scroll fallback intact.
+        val normalCodeHeightPx = with(LocalDensity.current) { 400.dp.roundToPx() }
+        var shortSheet by remember { mutableStateOf(false) }
+        val compact = checking && shortSheet
         Column(
-            Modifier.fillMaxHeight(.925f).fillMaxWidth().imePadding().padding(horizontal = 20.dp, vertical = 12.dp),
+            Modifier.fillMaxHeight(.925f).fillMaxWidth().imePadding()
+                .onSizeChanged { shortSheet = it.height < normalCodeHeightPx }
+                .padding(horizontal = 20.dp, vertical = if (compact) 8.dp else 12.dp),
         ) {
-            Box(Modifier.height(52.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.height(if (compact) 48.dp else 52.dp), contentAlignment = Alignment.CenterStart) {
                 IconButton(
                     onClick = { if (checking) changeEmail() else close() },
                     modifier = Modifier.offset(x = (-4).dp).size(44.dp).background(colors.onBackground.copy(alpha = .09f), CircleShape)
@@ -209,16 +219,25 @@ internal fun OnboardingEmail(
                     else Icon(Icons.Default.Close, "Close", Modifier.size(21.dp))
                 }
             }
-            val scroll = key(checking) { rememberScrollState() }
+            // Reset the offset when switching editors, keeping the same composition
+            // group as the native code field and the address field trade places.
+            val scroll = rememberSaveable(checking, saver = ScrollState.Saver) { ScrollState(0) }
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
                 Text(
                     if (checking) "Check your email" else "What's your email?",
-                    Modifier.padding(top = 12.dp).semantics { heading() },
+                    Modifier.padding(top = if (compact) 4.dp else 12.dp).semantics { heading() },
                     fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 24.sp,
                 )
                 Text(
                     if (checking) "Enter the code we sent to $email." else "We'll send you a code to sign in.",
-                    Modifier.padding(top = 6.dp, bottom = if (checking) 24.dp else 20.dp),
+                    Modifier.padding(
+                        top = if (compact) 4.dp else 6.dp,
+                        bottom = when {
+                            compact -> 8.dp
+                            checking -> 24.dp
+                            else -> 20.dp
+                        },
+                    ),
                     color = colors.onSurfaceVariant, fontSize = 15.sp, lineHeight = 20.sp,
                 )
                 if (checking) {
@@ -242,12 +261,18 @@ internal fun OnboardingEmail(
                     LaunchedEffect(Unit) { focus.requestFocus() }
                 }
                 failure?.let {
-                    Text(it, Modifier.fillMaxWidth().padding(top = if (checking) 14.dp else 10.dp)
+                    val gap = when {
+                        compact -> 4.dp
+                        checking -> 14.dp
+                        else -> 10.dp
+                    }
+                    Text(it, Modifier.fillMaxWidth().padding(top = gap)
                         .semantics { liveRegion = LiveRegionMode.Polite },
                         color = if (dark) Color(0xffff453a) else Color(0xffd70015),
                         fontSize = 13.sp, lineHeight = 18.sp, textAlign = if (checking) TextAlign.Center else TextAlign.Start)
                 }
                 if (checking) {
+                    Spacer(Modifier.height(if (compact) 4.dp else 20.dp))
                     ResendButton(deadline, !sending && !verifying) { send() }
                     EmailTextAction("Use a different email") { changeEmail() }
                 }
@@ -271,7 +296,6 @@ private fun ResendButton(deadline: Long, enabled: Boolean, send: () -> Unit) {
             seconds = EmailEntry.secondsLeft(deadline, SystemClock.elapsedRealtime())
         }
     }
-    Spacer(Modifier.height(20.dp))
     EmailTextAction(
         if (seconds > 0) "Resend in 0:" + seconds.toString().padStart(2, '0') else "Resend code",
         enabled = enabled && seconds == 0, onClick = send,

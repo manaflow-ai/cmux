@@ -28,6 +28,8 @@ internal data class ChiefBubble(
     val retracted: Boolean = false,
     val failedTurn: String? = null,
     val originalParts: JSONArray? = null,
+    // Demo-only dated receipt. Live receipts come from the Rust read cursor.
+    val readAt: String? = null,
 )
 
 internal data class ChiefSkill(val name: String, val detail: String)
@@ -227,6 +229,15 @@ internal fun chiefRetryTurn(rows: List<ChiefBubble>): ChiefDraft? {
     return ChiefDraft(request.body, null, request.replyTo, retryParts = parts)
 }
 
+/** Read receipts are shown only on the latest outgoing row. Live sessions use
+ * peerRead from the Rust cursor, while the review fixture stores the dated
+ * receipt on the row so screenshots exercise the iOS presentation. */
+internal fun chiefShouldShowRead(row: ChiefBubble, newest: ChiefBubble?, peerRead: Long): Boolean =
+    row.mine && row == newest && (row.readAt != null || row.seq != null && row.seq <= peerRead)
+
+internal fun chiefDemoMarkRead(rows: List<ChiefBubble>, client: String, at: String): List<ChiefBubble> =
+    rows.map { row -> if (row.clientId == client) row.copy(readAt = at) else row }
+
 /** The review account's local thread. Never constructed by a signed-in live session. */
 internal object ChiefSamples {
     val engine = ChiefEngine("claude", skills = listOf(
@@ -244,6 +255,9 @@ internal object ChiefSamples {
         add(ChiefBubble("finished", "Claude finished the TabsKit integration. It opened 3 files and ran the build: **BUILD SUCCEEDED**.", time = "5:54 AM"))
         add(ChiefBubble("thanks", "🙌 thanks", true, "5:54 AM"))
         add(ChiefBubble("approval", "**Heads up:** Claude in cmux is asking to run `cargo test -p cmux-mobile-link`. Want me to allow it?", time = "5:55 AM"))
+        if (scene == "chief-typing") {
+            add(ChiefBubble("status", "Status?", mine = true, time = "5:56 AM", stamp = "Today 5:56 AM", seq = 9))
+        }
         when (scene) {
             "chief-media" -> add(ChiefBubble("orphan", "Still can’t answer that.", mine = false, replyTo = "unloaded"))
             "chief-history" -> {

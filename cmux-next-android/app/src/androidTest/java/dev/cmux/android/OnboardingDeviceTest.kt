@@ -2,10 +2,13 @@ package dev.cmux.android
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.widget.EditText
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
@@ -21,6 +24,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.replaceText
+import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -68,19 +73,63 @@ class OnboardingDeviceTest {
         compose.onNodeWithText(value).assertIsDisplayed()
     }
 
-    private fun checkCodeKeyboard() {
-        compose.onNodeWithTag("onboarding.email.code").assertIsDisplayed()
-        // The activity's insets describe the window *under* ModalBottomSheet.
+    // The activity sits under the sheet. Get the keyboard edge from the dialog's
+    // window and compare the whole control, including any part clipped by scrolling.
+    private fun aboveKeyboard(vararg controls: SemanticsNodeInteraction) {
+        var previousTop = 0
+        var stableSince = 0L
         compose.waitUntil(12_000) {
-            var ready = false
-            nativeCode().check { view, failure ->
+            var keyboardTop = 0
+            onView(isRoot()).inRoot(isDialog()).check { view, failure ->
                 if (failure != null) throw failure
-                val input = view as EditText
-                ready = input.isFocused && input.hasWindowFocus() &&
-                    ViewCompat.getRootWindowInsets(input)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                val decor = checkNotNull(view).rootView
+                val ime = WindowInsetsCompat.Type.ime()
+                val insets = ViewCompat.getRootWindowInsets(decor)
+                if (decor.hasWindowFocus() && insets != null && insets.isVisible(ime) && insets.getInsets(ime).bottom > 0) {
+                    keyboardTop = decor.height - insets.getInsets(ime).bottom
+                }
             }
-            ready
+            // A partially raised IME can briefly leave enough space for all actions.
+            if (keyboardTop != previousTop) {
+                previousTop = keyboardTop
+                stableSince = SystemClock.elapsedRealtime()
+            }
+            keyboardTop > 0 && SystemClock.elapsedRealtime() - stableSince >= 250 && controls.all {
+                val node = it.fetchSemanticsNode()
+                val frame = node.boundsInWindow
+                frame.height > 0f && frame.height + 1f >= node.size.height && frame.bottom <= keyboardTop + 1f
+            }
         }
+        controls.forEach { it.assertIsDisplayed() }
+    }
+
+    private fun checkAddressKeyboard() {
+        val field = compose.onNodeWithContentDescription("Email")
+        aboveKeyboard(field, compose.onNodeWithText("Continue"))
+        field.assertIsFocused()
+    }
+
+    private fun checkCodeKeyboard(rejected: Boolean = false) {
+        val field = compose.onNodeWithTag("onboarding.email.code")
+        val resend = compose.onNodeWithText("Resend", substring = true)
+        val change = compose.onNodeWithText("Use a different email")
+        if (rejected) {
+            aboveKeyboard(field, compose.onNodeWithText("Invalid code. Please try again."), resend, change)
+        } else {
+            aboveKeyboard(field, resend, change)
+        }
+        nativeCode().check { view, failure ->
+            if (failure != null) throw failure
+            val input = view as EditText
+            assertTrue(input.isFocused && input.hasWindowFocus())
+        }
+    }
+
+    @Test fun emailAddressAndContinueClearTheKeyboardWhileEditing() = launch("email") {
+        checkAddressKeyboard()
+        compose.onNodeWithContentDescription("Email").performTextReplacement("someone@example.com")
+        compose.onNodeWithText("Continue").assertIsEnabled()
+        checkAddressKeyboard()
     }
 
     @Test fun codeOpensWithTheKeyboardAndKeepsItAfterRejection() = launch("email-code") {
@@ -89,7 +138,7 @@ class OnboardingDeviceTest {
         compose.onNodeWithText("Resend in 0:", substring = true).assertIsNotEnabled()
         nativeCode().perform(replaceText("FWT88N"))
         expectText("Invalid code. Please try again.")
-        checkCodeKeyboard()
+        checkCodeKeyboard(rejected = true)
         nativeCode().check { view, failure ->
             if (failure != null) throw failure
             assertTrue((view as EditText).text.isEmpty())
@@ -99,8 +148,9 @@ class OnboardingDeviceTest {
     }
 
     @Test fun codeErrorGoesBackWithoutReopeningTheErrorOrCallingTheService() = launch("email-error") {
-        checkCodeKeyboard()
+        checkCodeKeyboard(rejected = true)
         compose.onNodeWithText("Use a different email").performClick()
+        checkAddressKeyboard()
         val address = compose.onNodeWithContentDescription("Email")
         address.assertTextContains("someone@example.com")
         address.performTextReplacement("someone-else@example.com")
@@ -113,6 +163,7 @@ class OnboardingDeviceTest {
         compose.onNodeWithText("Continue with email").performClick()
         compose.onNodeWithText("What's your email?").assertIsDisplayed()
         compose.onNodeWithText("Continue").assertIsNotEnabled()
+        checkAddressKeyboard()
     }
 
     @Test fun personalStaysSelectableWhileTheTeamsLoad() = launch("teams-loading") {

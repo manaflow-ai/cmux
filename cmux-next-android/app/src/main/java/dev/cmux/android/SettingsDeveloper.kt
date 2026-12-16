@@ -333,6 +333,7 @@ internal val developerVariants = listOf(
     ),
     variant("workspaces.slim", "Workspaces Slim Rows", "auto",
         "auto" to "Ask the Mac for it",
+        "v1" to "First slim row only (compare without v2)",
         "off" to "Off (compare without it)",
     ),
     variant("chat.pagesAhead", "Chat Pages Kept Ahead", "on",

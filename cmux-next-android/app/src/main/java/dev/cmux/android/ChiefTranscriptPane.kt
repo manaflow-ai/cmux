@@ -1,6 +1,12 @@
 package dev.cmux.android
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -144,18 +150,22 @@ private fun ChiefThreadList(
             }
         }
         if (session.typing || session.stream.isNotBlank()) item {
-            Text(session.stream.ifEmpty { "•••" },
-                Modifier.graphicsLayer { translationX = offset.dp.toPx() }
-                    .clip(RoundedCornerShape(18.dp)).background(chiefCapsule).padding(14.dp, 9.dp)
-                    .semantics { contentDescription = "$title is typing" },
-                color = colors.onBackground)
+            if (session.stream.isNotBlank()) {
+                Text(session.stream,
+                    Modifier.graphicsLayer { translationX = offset.dp.toPx() }
+                        .clip(RoundedCornerShape(18.dp)).background(chiefCapsule).padding(14.dp, 9.dp)
+                        .semantics { contentDescription = "$title is typing" },
+                    color = colors.onBackground)
+            } else {
+                ChiefTypingIndicator(title, offset)
+            }
         }
         items(rows.asReversed(), key = { it.id }) { row ->
             val quote = row.replyTo?.let { id -> indexed[id]?.body ?: "Original message" }
             CompositionLocalProvider(LocalChiefColors provides ui.paint) {
                 ChiefMessageRow(
                     row, session, quote, ui.accent, ui.zoom, offset,
-                    showRead = row.mine && row == newest && (row.seq ?: Long.MAX_VALUE) <= session.peerRead,
+                    showRead = chiefShouldShowRead(row, newest, session.peerRead),
                     reply = { ui.answer(row) }, options = { ui.actions = row },
                 )
             }
@@ -164,6 +174,48 @@ private fun ChiefThreadList(
             TextButton(onClick = session::older, enabled = !session.busy, modifier = Modifier.fillMaxWidth()) {
                 Text(if (session.busy) "Loading…" else "Load earlier messages")
             }
+        }
+    }
+}
+
+@Composable
+private fun ChiefTypingIndicator(title: String, offset: Float) {
+    val bubble = chiefCapsule
+    val transition = rememberInfiniteTransition(label = "Chief typing")
+    val elapsed by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1000f,
+        animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Restart),
+        label = "Chief typing phase",
+    )
+    val colors = MaterialTheme.colorScheme
+    Canvas(
+        Modifier.graphicsLayer { translationX = offset.dp.toPx() }
+            .size(width = 58.dp, height = 47.dp)
+            .testTag("chief.typing")
+            .semantics { contentDescription = "$title is typing" },
+    ) {
+        val density = size.width / 58.dp.toPx()
+        val left = 0f
+        val top = 0f
+        val width = 57.5f * density
+        val height = 35f * density
+        drawRoundRect(bubble, androidx.compose.ui.geometry.Offset(left, top),
+            androidx.compose.ui.geometry.Size(width, height), androidx.compose.ui.geometry.CornerRadius(18f * density))
+        val tail = Path().apply {
+            moveTo(7f * density, height - 1f * density)
+            cubicTo(4f * density, height + 8f * density, 1f * density, height + 10f * density, -2f * density, height + 11f * density)
+            cubicTo(4f * density, height + 11f * density, 9f * density, height + 8f * density, 12f * density, height + 4f * density)
+            close()
+        }
+        drawPath(tail, bubble)
+        val centerY = 17.5f * density
+        val radius = 4.25f * density
+        for (i in 0..2) {
+            val phase = ((elapsed - i * 250f + 1000f) % 1000f) / 1000f
+            val pulse = if (phase < .5f) phase * 2f else 2f - phase * 2f
+            drawCircle(colors.onSurface.copy(alpha = .2f + .25f * pulse), radius,
+                androidx.compose.ui.geometry.Offset((20f + i * 12.5f) * density, centerY))
         }
     }
 }
