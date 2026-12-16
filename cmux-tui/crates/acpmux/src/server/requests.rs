@@ -1063,7 +1063,7 @@ async fn handle_request_unstamped(
     params: Value,
     sender_token: Option<crate::sender_token::Presented>,
 ) -> Result<Value, RpcError> {
-    // Freed memory goes back to the system once requests stop (malloc_quiet_trim.rs).
+    crate::protocol::params::check_reserved_route(&params)?;
     cmux_tui_platform::malloc_quiet_trim::note_activity();
     if conn.is_trigger() && !m.starts_with("trigger/chat.") {
         return Err(RpcError::new(
@@ -1418,7 +1418,7 @@ async fn dispatch_request_with_identity(
     fixed_id: Option<String>,
     received: tokio::time::Instant,
 ) -> Result<Value, RpcError> {
-    // The Chief reads a paired machine's harnesses before placing a task there.
+    crate::protocol::params::check_reserved_route(&params)?;
     // Only this machine's own clients may select a peer; send no caller params
     // onward, so neither another hop nor a health refresh/update can be requested.
     if matches!(m, method::MUX_HARNESSES | method::MUX_HARNESS_HEALTH) {
