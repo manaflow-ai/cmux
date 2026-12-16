@@ -302,7 +302,18 @@ def main(out_dir: str | None = None) -> int:
                                                               "foreground_calls": []},
                "system_alerts": {"during": [{"app_id": "com.apple.UserNotificationCenter", "window_id": "7",
                                              "title": "", "first_s": 4.0, "last_s": 6.0}]}}, None, [], False,
-              "system_alert")]
+              "system_alert"),
+             # background-person-typing t0 on a lane host, 2026-12-16: only the frontmost-app sampler saw it.
+             ({**bad, "background_safe": False, "background": {"focus_lost": 1, "keys_leaked": 0, "pointer_drift": 0.0,
+                                                              "foreground_calls": [], "front_apps": [
+                                                                  {"at_s": 0.09, "app": "python3"},
+                                                                  {"at_s": 23.94, "app": "com.apple.UserNotificationCenter"}]}},
+              None, [], False, "system_alert"),
+             # the same front app with a foreground call of the agent's own stays the agent's
+             ({**bad, "background_safe": False, "background": {"focus_lost": 1, "keys_leaked": 0, "pointer_drift": 0.0,
+                                                              "foreground_calls": ["activate"], "front_apps": [
+                                                                  {"at_s": 23.94, "app": "com.apple.UserNotificationCenter"}]}},
+              None, [], False, "background_unsafe")]
     got = [fail_cause({}, v, e, c, h) for v, e, c, h, _ in cases]
     expect(got == [want for *_, want in cases], f"fail causes: {got}")
     # The model API ending a trial is api_error, set aside and rerun, not a Computer Use failure (nightly
