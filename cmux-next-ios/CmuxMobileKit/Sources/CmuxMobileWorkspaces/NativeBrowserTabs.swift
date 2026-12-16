@@ -318,7 +318,7 @@ public final class NativeBrowserTabs {
     private func restoreLoopbackPorts() {
         guard let forwarder else { return }
         for key in nativeKeys {
-            guard let port = entries[key]?.url.flatMap(URL.init(string)).flatMap(PhoneReach.port),
+            guard let port = entries[key]?.url.flatMap({ URL(string: $0) }).flatMap(PhoneReach.port),
                   macForwardsLocalhost(Self.macID(ofKey: key)) == true else { continue }
             let macID = Self.macID(ofKey: key)
             Task { @MainActor [weak self, weak forwarder] in
