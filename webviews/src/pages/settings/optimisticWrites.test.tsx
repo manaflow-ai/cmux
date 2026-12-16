@@ -30,8 +30,11 @@ type ChangeEvent = import("./transport").ChangeEvent;
 type SettingsTransport = import("./transport").SettingsTransport;
 
 /** React's own time from a gesture to the commit that shows it, in jsdom (development React). A
- * control over it is slow; one that does not show the value at all is not optimistic. */
-const LATENCY_BUDGET_MS = 120;
+ * control over it is slow; one that does not show the value at all is not optimistic. Loose for a
+ * loaded fleet worker: a control that waits on the host never shows its value here at all. */
+const LATENCY_BUDGET_MS = 250;
+/** The median control's: a change that re-renders the whole page per gesture moves this first. */
+const MEDIAN_BUDGET_MS = 25;
 
 /** The host ops a write waits on. */
 const HELD = new Set(["cmux.settings.set", "cmux.settings.reset", "cmux.settings.reset_all", "cmux.settings.history"]);
@@ -175,6 +178,8 @@ test("every control on every Settings page shows its new value before the host a
   expect(samples.length).toBeGreaterThan(60);
   for (const kind of ["switch", "menu", "slider", "radio"])
     expect(samples.some((sample) => sample.kind === kind)).toBe(true);
+  const sorted = samples.map((sample) => sample.ms).sort((a, b) => a - b);
+  expect(sorted[Math.floor(sorted.length / 2)]!).toBeLessThan(MEDIAN_BUDGET_MS);
   const late = samples.filter((sample) => !sample.shown || sample.ms > LATENCY_BUDGET_MS);
   expect(
     late.map(
@@ -182,7 +187,7 @@ test("every control on every Settings page shows its new value before the host a
         `${sample.pane} ${sample.key} ${sample.kind} ${sample.shown ? `${sample.ms.toFixed(1)}ms` : "not shown"}`,
     ),
   ).toEqual([]);
-});
+}, 300_000);
 
 /** An owner in memory whose writes wait for `answer()`, in any order the test picks. */
 function memoryOwner() {
@@ -270,7 +275,7 @@ test("every schema row's write is in the page state when set returns, history re
   expect(tracked).toBeGreaterThan(20);
   expect(slow).toEqual([]);
   store.dispose();
-});
+}, 120_000);
 
 const KEY = "history.commandRetentionDays";
 
