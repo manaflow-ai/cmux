@@ -44,7 +44,7 @@ type Props = {
   /// The default, List, opens the one shared columns picker every composer opens (#55848).
   menu?: boolean;
   /// A new chat on Particle-1 with the account's live offers. The Mac fixture has no Cloud bridge.
-  included?: "plan" | "shared" | "local-free" | "cloud-free";
+  included?: "plan" | "shared" | "local-free" | "cloud-free" | "prepaid";
 };
 
 const directAccounts: ChatAccounts = {
@@ -249,6 +249,8 @@ const includedStatus = {
     provider: "Particle",
     tier,
     rank,
+    efforts: [model === "particle-ai/glm-5.3-flash" ? "minimal" : "none", "low", "medium", "high"],
+    default_effort: "medium",
     ...(rank === 0 ? { preselect: "no_login" } : {}),
   })),
   retention: null,
@@ -257,7 +259,7 @@ const includedStatus = {
 /// Opening the same offer uses the local endpoint on this Mac and the machine's Claude launcher on Cloud.
 function GalleryIncluded({ offer }: { offer: NonNullable<Props["included"]> }) {
   const local = offer === "local-free";
-  const free = local || offer === "cloud-free";
+  const free = local || offer === "cloud-free" || offer === "prepaid";
   const [heard, setHeard] = useState(false);
   useEffect(() => {
     // Only the paid shared-data plan earns a usage multiple.
@@ -282,11 +284,11 @@ function GalleryIncluded({ offer }: { offer: NonNullable<Props["included"]> }) {
             tier: "retained",
             default: { ...includedStatus.default, tier: "retained" },
             ...(free ? { included: { plan: "free" } } : {}),
-            offer: includedStatus.offer.map((row, index) => ({
+            offer: includedStatus.offer.map((row) => ({
               ...row,
               tier: "retained",
               ...(free ? { inference_mode: "free" } : {}),
-              ...(index === 0 ? { prepaid_zdr: true } : {}),
+              ...(offer === "prepaid" ? { prepaid_zdr: true } : {}),
             })),
             retention,
           };
@@ -316,7 +318,7 @@ function GalleryIncluded({ offer }: { offer: NonNullable<Props["included"]> }) {
       <div className="acpmux-composer-gallery-shell">
         <div className="acpmux-composer-gallery-copy">
           <strong>{local ? "New chat on this Mac" : "New Cloud chat"}</strong>
-          <span>{free ? "Free account with shared data enabled" : "Models included with the plan"}</span>
+          <span>{offer === "prepaid" ? "Free account with prepaid model credits" : free ? "Free account with shared data enabled" : "Models included with the plan"}</span>
         </div>
         {heard && (
           <ComposerPickers
@@ -774,7 +776,7 @@ const morePicker: Play = async (ctx) => {
 /// Personal ordering can move the cmux tab. It must stay selected and list exactly the four live offers.
 /// Check the painted width too. An ellipsized privacy label still has the right textContent.
 const openIncluded =
-  (sharedNote?: string): Play =>
+  (sharedNote?: string, prepaid = false): Play =>
   async (ctx) => {
     await ctx.waitFor(() => (ctx.document.querySelector(".acpmux-chips")?.textContent ?? "").includes("Particle-1"));
     await ctx.click(MODEL);
@@ -796,15 +798,11 @@ const openIncluded =
         throw new Error("Missing or clipped privacy note on " + names[index] + ": " + note?.textContent);
     }
     const actions = [...ctx.document.querySelectorAll<HTMLButtonElement>(".acpmux-cols-row .acpmux-cols-credits")];
-    if (sharedNote) {
-      if (
-        actions.length !== 1 ||
-        !rows[0]?.contains(actions[0]!) ||
-        actions[0]!.textContent !== "Use credits · ZDR" ||
-        actions[0]!.disabled
-      )
-        throw new Error("only the dual Particle row should expose the prepaid ZDR action");
-    } else if (actions.length) throw new Error("included ZDR must not ask for credits");
+    if (prepaid) {
+      if (actions.length !== rows.length || actions.some((button, index) =>
+        !rows[index]?.contains(button) || button.textContent !== "Use credits · ZDR" || button.disabled))
+        throw new Error("each dual offer needs its own prepaid ZDR action");
+    } else if (actions.length) throw new Error("an account with no prepaid offer must not be asked for credits");
   };
 
 const openMode: Play = async (ctx) => {
@@ -964,7 +962,7 @@ export default componentEntry<Props>({
     },
     "cloud-included-shared": {
       height: 520,
-      note: "A shared-data plan shows its usage multiple and offers a separate credit action on Particle-1.",
+      note: "A shared-data plan shows its usage multiple without a separate credit action.",
       props: { included: "shared" },
       play: openIncluded("Included · Non-ZDR (3x)"),
     },
@@ -979,6 +977,12 @@ export default componentEntry<Props>({
       note: "The same free account on Cloud sees the same prices and data choices.",
       props: { included: "cloud-free" },
       play: openIncluded("Free · Non-ZDR"),
+    },
+    "cloud-prepaid": {
+      height: 520,
+      note: "A prepaid balance unlocks an explicit ZDR action on each model. Its main row stays free.",
+      props: { included: "prepaid" },
+      play: openIncluded("Free · Non-ZDR", true),
     },
     "pill-rail": {
       note: "The 400 px Codex rail keeps model, effort and access quiet; its reported collaboration mode has no footer control.",
