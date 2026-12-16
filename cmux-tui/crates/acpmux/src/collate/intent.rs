@@ -290,17 +290,38 @@ fn history_key(
     configs: &[String],
     rest: &[String],
 ) -> Option<String> {
+    // Reflog walks depend on the append-only logs/ files, which are not represented by ref tips.
+    // Leave those calls untouched until their reflog state has a similarly cheap key.
+    if rest.iter().any(|arg| arg == "--reflog") {
+        return None;
+    }
     let refs = ref_tips(git, repo)?;
+    let config = git_config_key(git, repo)?;
     Some(
         json!({
             "common": common,
             "refs": refs,
+            "config": config,
             "configs": configs,
             "args": rest,
             "env": history_env_key(),
         })
         .to_string(),
     )
+}
+
+/// Hash the effective Git configuration without putting values such as credentials in the key.
+fn git_config_key(git: &str, repo: &Path) -> Option<String> {
+    let out = cmux_process::Command::new(git)
+        .arg("-C")
+        .arg(repo)
+        .args(["config", "--null", "--list"])
+        .env(DONE_ENV, "1")
+        .stdin(cmux_process::Stdio::null())
+        .stderr(cmux_process::Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then(|| crate::sha256::sha256_hex(&out.stdout))
 }
 
 /// The reachable ref tips, plus HEAD when it is detached. `for-each-ref` is local and does not
@@ -318,7 +339,8 @@ fn ref_tips(git: &str, repo: &Path) -> Option<Vec<String>> {
     if !out.status.success() {
         return None;
     }
-    let mut refs: Vec<String> = String::from_utf8(out.stdout).ok()?.lines().map(str::to_owned).collect();
+    let mut refs: Vec<String> =
+        String::from_utf8(out.stdout).ok()?.lines().map(str::to_owned).collect();
     let head = cmux_process::Command::new(git)
         .arg("-C")
         .arg(repo)

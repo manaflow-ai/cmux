@@ -289,11 +289,19 @@ fn a_history_key_changes_when_a_ref_tip_moves() {
         other => panic!("{other:?}"),
     };
     git(&["commit", "-q", "--allow-empty", "-m", "two"]);
-    let second = match classify("git", &words("log --all --oneline -- src.rs"), repo.path(), "git") {
+    let second = match classify("git", &words("log --all --oneline -- src.rs"), repo.path(), "git")
+    {
         Intent::HistoryScan { key, .. } => key,
         other => panic!("{other:?}"),
     };
     assert_ne!(first, second, "a moved ref must invalidate the history answer");
+    git(&["config", "log.date", "relative"]);
+    let third = match classify("git", &words("log --all --oneline -- src.rs"), repo.path(), "git") {
+        Intent::HistoryScan { key, .. } => key,
+        other => panic!("{other:?}"),
+    };
+    assert_ne!(second, third, "a changed Git config must invalidate the history answer");
+    assert_eq!(classify("git", &words("log --reflog"), repo.path(), "git"), Intent::Pass);
 }
 
 #[test]

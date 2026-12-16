@@ -341,14 +341,15 @@ pub fn history(
     key: &str,
 ) -> i32 {
     let h = hex32(key);
-    let lock_path = dir.join(format!("history-{h}.lock"));
+    let scope = hex32(&common.to_string_lossy());
+    let lock_path = dir.join(format!("history-{scope}-{h}.lock"));
     let kept_path = dir.join(format!("history-{h}.json"));
     let run = || {
         let (slot, _) = take_slot(dir, scan_slots(), SLOT_WAIT);
         run_kept_with_slot(git, args, cwd, path_env, slot)
     };
-    let (kept, _) = single_read(dir, "history", &lock_path, &kept_path, key, u64::MAX, &run, &|| None);
-    let _ = common;
+    let (kept, _) =
+        single_read(dir, "history", &lock_path, &kept_path, key, u64::MAX, &run, &|| None);
     replay(&kept)
 }
 
