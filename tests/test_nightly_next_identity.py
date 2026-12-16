@@ -177,7 +177,8 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     assert 'local feed_url="$3"' in builder and builder.count(":SUFeedURL string") == 1
     # ...and nothing reassigns the values between the checks above and their use.
     assert len(re.findall(r"\bfeed_url=", builder)) == 1
-    decide = job_block("decide")
+    # Quoted text is not code: decide.cjs's messages say "variants=arm64" (cmux-infra's RC preparation checks).
+    decide = re.sub(r"'(?:[^'\\\n]|\\.)*'", "''", job_block("decide"))
     assert len(re.findall(r"\b(?:variants|feeds)\b\s*(?:\[[^\]]*\]\s*)?(?:\.(?:push|unshift|splice|fill|reverse|sort)\b|=(?!=))", decide)) == 2
     assert 'Add :SUFeedURL string ${feed_url}"' in builder
     # The arm64 variant bakes appcast-arm64.xml (only universal keeps appcast.xml).
