@@ -271,7 +271,7 @@ import Testing
         let arguments = InstalledBuildRelaunch.arguments(bundle: bundle, pid: 0, openOptions: options)
         let script = arguments[2].replacingOccurrences(of: "exec /usr/bin/open", with: #"exec /usr/bin/printf '%s\n' /usr/bin/open"#)
         // A pid no process holds: the helper goes straight to open.
-        let argv = [arguments[0], arguments[1], script, arguments[3], "999999", arguments[5]] + arguments.dropFirst(6)
+        let argv = [arguments[0], arguments[1], script, arguments[3], "999999", arguments[5], arguments[6]] + arguments.dropFirst(7)
         #expect(try RelaunchHomeShell.run(argv) == ["/usr/bin/open", "--env", "HOME=/private/tmp/d h",
                                                     "--env", "CFFIXED_USER_HOME=/private/tmp/d h", bundle.path])
     }
