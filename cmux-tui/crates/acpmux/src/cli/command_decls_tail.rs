@@ -1,4 +1,3 @@
-
 #[derive(Args)]
 pub struct DispatchArgs {
     /// Local Markdown/text brief file (use `-` for stdin).
