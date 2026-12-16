@@ -1104,6 +1104,61 @@ def no_free_error(slots: list[dict], want_slot: str | None, now: float) -> str:
     return "no free slot: " + "; ".join(parts)
 
 
+LOST_LEASE_READS = 4  # reads of a host's own lease record after the lease call's ssh died
+LOST_LEASE_READ_GAP_S = 15.0
+LOST_LEASE_BUILD_WAIT_S = 3600.0  # the lease's build on the host: a rebuild is 5-40 min
+
+
+def host_lease_record(host: str, slot: str, lease_id: str, reads: int = LOST_LEASE_READS,
+                      gap: float = LOST_LEASE_READ_GAP_S, build_wait: float = LOST_LEASE_BUILD_WAIT_S,
+                      sleep=time.sleep, clock=time.monotonic) -> dict | None:
+    """The host's own word on a lease whose call lost its ssh: SLOT's status row once its lease.json holds LEASE_ID
+    and its build ended (read again while it is still busy, up to BUILD_WAIT), {} when the host answered without
+    that lease (never taken), None when READS reads in a row went unanswered."""
+    misses, deadline = 0, clock() + build_wait
+    while True:
+        try:
+            got = remote_json(host, ["status", "--fast"], timeout=60)
+        except (subprocess.SubprocessError, OSError) as e:
+            got = {"error": str(e)}
+        rows = got.get("slots") if isinstance(got, dict) else None
+        if not isinstance(rows, list):
+            misses += 1
+            if misses >= reads:
+                return None
+            sleep(gap)
+            continue
+        misses = 0
+        row = next((r for r in rows if r.get("slot") == slot), None) or {}
+        if ((row.get("lease") or {}).get("id")) != lease_id:
+            return {}
+        if row.get("busy") and clock() < deadline:
+            sleep(gap)
+            continue
+        return row
+
+
+def adopted_lease(host: str, slot: str, lease_id: str, row: dict, sha: str | None) -> dict:
+    """A lease answer from the host's record, for a lease call whose ssh died after the host took it."""
+    last = row.get("last") if isinstance(row.get("last"), dict) else {}
+    built = last.get("sha") or row.get("built_sha")
+    out = {"ok": last.get("ok") is not False and not row.get("busy"), "host": host, "slot": slot,
+           "lease": row.get("lease"), "adopted": "the lease call lost its ssh; this is the host's lease record",
+           "sha": built, "rung": last.get("rung"), "busy": bool(row.get("busy"))}
+    if sha:
+        out["shows_sha"] = built == sha
+        if built != sha:
+            out["ok"] = False
+            out["error"] = f"the slot's last build is {built}, not the asked {sha}"
+    if last.get("error"):
+        out["error"] = last["error"]
+    here = "scripts/cmux-next/loop"
+    out["edit"] = f"{here} push --host {host} --slot {slot} --lease {lease_id}"
+    out["renew"] = f"{here} renew --lease {lease_id}"
+    out["release"] = f"{here} release --lease {lease_id}"
+    return out
+
+
 def cmd_lease(args) -> int:
     """Take a free slot at the asked commit. The remote side takes the lease under a lock, so two callers racing for
     one slot get one lease and one exit 4 (the loser tries the next free slot)."""
@@ -1140,7 +1195,18 @@ def cmd_lease(args) -> int:
             op += ["--idle-release", str(args.idle_release)]
         res = remote(host, op + ["--json"], check=False, stream=True, timeout=7200)
         if res.returncode == UNREACHABLE and not res.stdout:
-            last = {"ok": False, "error": f"{host} unreachable: {res.stderr}"[-400:], "slots": last.get("slots")}
+            # The ssh died, not necessarily the lease: the host may have taken it and be building for it
+            # (2026-12-16, hosted#5527: exit 255 read "no free slot" while aws-m4pro-7:a:a87e8687 built on the host).
+            # The host's own lease record decides; only a host that answers without this lease means not taken.
+            row = host_lease_record(host, slot, lease_id)
+            if row:
+                print(json.dumps(adopted_lease(host, slot, lease_id, row, args.sha)) if args.json
+                      else json.dumps(adopted_lease(host, slot, lease_id, row, args.sha), indent=2))
+                return 0 if (row.get("last") or {}).get("ok") is not False else 1
+            note = "" if row == {} else (f"; its lease record is unread too, so {lease_id} may be held there: "
+                                         f"`loop release --lease {lease_id}` frees it")
+            last = {"ok": False, "error": f"{host} unreachable: {res.stderr}"[-400:] + note, "slots": last.get("slots"),
+                    **({"maybe_lease": lease_id} if note else {})}
             continue
         try:
             out = json.loads(res.stdout.strip().splitlines()[-1])
