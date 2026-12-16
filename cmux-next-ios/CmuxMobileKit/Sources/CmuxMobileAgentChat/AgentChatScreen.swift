@@ -166,7 +166,7 @@ public final class AgentChatSurface {
     }
     @ObservationIgnored private var storedFollowing = true
     var showJump = false
-    /// Jump to top was asked and holds for the chat's first page (`ChatTranscriptController.holdForTop`):
+    /// Jump to top was asked and holds while the store moves another page (`ChatTranscriptController.holdForTop`):
     /// the jump circle shows the wait.
     var topHolds = false
     var diffRoute: DiffRoute?

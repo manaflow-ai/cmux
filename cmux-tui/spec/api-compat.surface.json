@@ -2474,6 +2474,15 @@
       "/personal_revision": {
         "ty": "uint64",
         "required": true
+      },
+      "/pins": {
+        "ty": "json"
+      },
+      "/previous_revision": {
+        "ty": "uint64"
+      },
+      "/workspaces": {
+        "ty": "json"
       }
     },
     "event:phone-open-link": {
@@ -6220,6 +6229,30 @@
       },
       "/revision": {
         "ty": "uint64",
+        "required": true
+      }
+    },
+    "event:sidebar-doc-changed": {
+      "/changes": {
+        "ty": "array",
+        "required": true
+      },
+      "/changes/*": {
+        "ty": "json"
+      },
+      "/event": {
+        "ty": "literal",
+        "required": true,
+        "values": [
+          "\"sidebar-doc-changed\""
+        ]
+      },
+      "/previous_revision": {
+        "ty": "string",
+        "required": true
+      },
+      "/revision": {
+        "ty": "string",
         "required": true
       }
     },
@@ -16104,7 +16137,20 @@
         "ty": "boolean"
       }
     },
-    "request:list-personal": {},
+    "request:list-personal": {
+      "/known": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/known/personal_revision": {
+        "ty": "uint64",
+        "nullable": true
+      },
+      "/known/registry_id": {
+        "ty": "string",
+        "nullable": true
+      }
+    },
     "request:list-saved-screen-groups": {},
     "request:list-saved-tab-groups": {},
     "request:list-tab-groups": {},

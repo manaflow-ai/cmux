@@ -141,8 +141,14 @@ if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
   measure_fetch_commit "$root" "$commit" 2>>"$out/fetch.err" || true
   since="$(python3 -I -c 'import sys, datetime; print(datetime.datetime.fromtimestamp(int(sys.argv[1]) - 86400, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' \
     "$(git -C "$root" show -s --format=%ct "$commit" 2>/dev/null || date +%s)")"
-  git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-recurse-submodules \
-    --shallow-since="$since" origin "$head" ${tip:+"$tip"} 2>>"$out/fetch.err" \
+  # Each of measure_fetch_remotes in turn (origin, the host mirror, the public repository): the step's source has no
+  # origin, so an origin-only fetch here never ran there.
+  since_fetched=""
+  while IFS= read -r remote; do
+    measure_git_fetch "$root" --shallow-since="$since" "$remote" "$head" ${tip:+"$tip"} 2>>"$out/fetch.err" \
+      && { since_fetched=1; break; }
+  done < <(measure_fetch_remotes "$root")
+  [[ -n "$since_fetched" ]] \
     && echo "UPL history since $since fetched for the head's own fork" \
     || echo "UPL could not fetch history since $since; the plan's own fork may stop at the shallow edge"
 fi
@@ -250,7 +256,9 @@ fi
 # has no debug.window_snapshot, so on a Mac whose step user has no Screen Recording grant its before shots all failed
 # ("could not create image from window", cmux#78469's look on 2026-12-11) and the record said "did not run"; the bench
 # base takes them in-app, and before and after then differ by the change alone, as the recordings do.
-python3 "$hv" look --source "sha:$head" --pr "$pr" --app "${base_app:-$app}" ${head_args[@]+"${head_args[@]}"} --side upl-look \
+# The CI worker exports the capture kit it carries (CMUX_CI_CAPTURE_KIT); pass it so the look captures with it.
+kit_args=(); [[ -n "${CMUX_CI_CAPTURE_KIT:-}" ]] && kit_args=(--kit "$CMUX_CI_CAPTURE_KIT")
+python3 "$hv" look --source "sha:$head" --pr "$pr" --app "${base_app:-$app}" ${head_args[@]+"${head_args[@]}"} ${kit_args[@]+"${kit_args[@]}"} --side upl-look \
   --out "$out/look" --record --no-post ${rust_args[@]+"${rust_args[@]}"} ${state_args[@]+"${state_args[@]}"} ${video_args[@]+"${video_args[@]}"} 2>&1 | tee "$out/look.log"
 code=${PIPESTATUS[0]}
 record="$out/look/proof-record.md"
@@ -262,7 +270,7 @@ if [[ -n "$rec_script" ]]; then
   # NIGHTLY beside the bench build of its own commit, at the look's screen. A plan with web or rust layers would put
   # them into the second copy too, so the check runs only for a Swift-only plan.
   if python3 -I -c 'import json,sys; sys.exit(0 if not json.load(open(sys.argv[1])).get("layers") else 1)' "$out/plan.json"; then
-    python3 "$hv" look --source "sha:$head" --pr "$pr" --app "$app" --head-app "$base_app" --side upl-inert \
+    python3 "$hv" look --source "sha:$head" --pr "$pr" --app "$app" --head-app "$base_app" ${kit_args[@]+"${kit_args[@]}"} --side upl-inert \
       --out "$out/inert" --no-video ${state_args[@]+"${state_args[@]}"} >"$out/inert.log" 2>&1 || true
     python3 -I "$rec_tool" inert "$out/inert/before" "$out/inert/after" >"$out/inert.json" 2>>"$out/inert.log"
     echo "UPL bench hooks inert: $(cat "$out/inert.json")"

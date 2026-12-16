@@ -37,7 +37,9 @@ def _matches(core: str, path: str) -> bool:
 def _checkout_has(spec, cone: bool, rel: str) -> bool:
     """Whether a sparse-checkout spec (as actions/checkout takes it) brings `rel` into the tree.
 
-    Cone mode: a listed directory brings its whole subtree, and the root's files always come. Non-cone mode: the
+    Cone mode: a listed directory brings its whole subtree, and the files sitting directly in the root and in each
+    directory above a listed one come too (`scripts/ci` brings `scripts/select-ci-xcode.sh`, git-sparse-checkout(1)
+    "parent patterns"; #85024's rc-rosetta-smoke was refused for a file it had). Non-cone mode: the
     patterns are gitignore-style, the last one that matches the path or a directory above it decides.
     """
     if spec is None:
@@ -45,7 +47,12 @@ def _checkout_has(spec, cone: bool, rel: str) -> bool:
     pats = [line.strip() for line in str(spec).splitlines() if line.strip() and not line.strip().startswith("#")]
     if cone:
         dirs = [p.strip("/") for p in pats]
-        return "/" not in rel or any(rel == d or rel.startswith(d + "/") for d in dirs)
+        parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
+        return (
+            not parent
+            or any(rel == d or rel.startswith(d + "/") for d in dirs)
+            or any(d == parent or d.startswith(parent + "/") for d in dirs)
+        )
     parts = rel.split("/")
     prefixes = [("/".join(parts[:i]), i < len(parts)) for i in range(1, len(parts) + 1)]
     keep = False
@@ -202,6 +209,9 @@ class SparseCheckoutsCarryWhatTheyRun(unittest.TestCase):
         self.assertTrue(_checkout_has("scripts/ci", True, "scripts/ci/a.py"))
         self.assertFalse(_checkout_has("scripts/ci", True, "scripts/b.sh/x"))
         self.assertTrue(_checkout_has("scripts/ci", True, "README.md"))
+        self.assertTrue(_checkout_has("scripts/ci", True, "scripts/select-ci-xcode.sh"))
+        self.assertFalse(_checkout_has("scripts/ci", True, "scripts/other/x.sh"))
+        self.assertFalse(_checkout_has("scripts/ci", True, "tools/x.sh"))
         self.assertFalse(_checkout_has(".github/actions/fleet-client\nscripts/ci/f.py\n", False, "scripts/ci/g.py"))
         self.assertTrue(_checkout_has("scripts/ios-live\n", False, "scripts/ios-live/ios-live"))
 

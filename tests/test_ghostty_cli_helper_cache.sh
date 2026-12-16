@@ -211,6 +211,23 @@ PATH="$TMP_DIR/series-zig:$PATH" CMUX_ZIG="$FOREIGN_ZIG" CMUX_DISABLE_GHOSTTY_HE
 grep -q 'warning: CMUX_ZIG is zig 9.9.9, not' "$TMP_DIR/foreign-cmux-zig.log"
 cmp -s "$FIRST" "$TMP_DIR/foreign-cmux-zig"
 
+# Exercise the real universal path twice. Only a fresh pair can be staged for release.
+(
+  cd "$FIXTURE_ROOT"
+  sed 's|/usr/bin/lipo|fixture-lipo|g' scripts/build-ghostty-cli-helper.sh > scripts/universal.sh
+  printf '#!/bin/sh\ncp "$2" "$5"\n' > "$TMP_DIR/probe-tools/fixture-lipo"
+  chmod +x "$TMP_DIR/probe-tools/fixture-lipo"
+  export PATH="$TMP_DIR/probe-tools:$PATH" CMUX_ZIG="$FAKE_ZIG"
+  export GITHUB_JOB=build-nightly-ghostty-cli-helper GITHUB_OUTPUT="$TMP_DIR/rc-output"
+  export CMUX_GHOSTTY_HELPER_CACHE_DIR="$TMP_DIR/universal-cache"
+  bash scripts/universal.sh --universal --output nightly-helper/ghostty > "$TMP_DIR/fresh.log"
+  grep -qx fresh_universal=true "$GITHUB_OUTPUT"
+  : > "$GITHUB_OUTPUT"
+  bash scripts/universal.sh --universal --output nightly-helper/ghostty > "$TMP_DIR/warm.log"
+  grep -q 'Reusing cached Ghostty CLI helper' "$TMP_DIR/warm.log"
+  [[ ! -s "$GITHUB_OUTPUT" ]]
+)
+
 echo "PASS: Ghostty CLI helper cache reuses matching builds, rejects tampering, and disables safely"
 
 python3 "$ROOT_DIR/tests/test_ghostty_cli_helper_cache_failures.py"
