@@ -1017,7 +1017,7 @@ jobs:
           cache-bin: false
           workspaces: cmux-tui -> target
           shared-key: cmux-tui-linux-${{ matrix.target }}${{ inputs.lto == 'thin' && '-thin' || '' }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
-          save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
+          save-if: ${{ (github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/')) && github.event_name != 'pull_request' }}
 
       # Off Blacksmith the GitHub store above misses (it is full and churns in minutes), so the dependency
       # builds of the three shipped legs that run on pool hosts (aarch64-apple-darwin built on Linux, and both
@@ -1027,7 +1027,7 @@ jobs:
       # of a 22.6 min aarch64 leg in run 45443556021 (2026-11-24), which the channel point waits for.
       - name: Key the cargo build in R2
         id: r2-cargo-key
-        if: ${{ (github.repository == 'manaflow-ai/cmux' && !startsWith(runner.name, 'blacksmith') && runner.os == 'Linux' && ((matrix.cross == true && !matrix.darwin_on_linux) || matrix.darwin_on_linux) && steps.fat-warm-x86_64.outcome != 'success' && steps.fat-warm-aarch64.outcome != 'success' && steps.fat-warm-darwin-aarch64.outcome != 'success' && steps.pool-warm-darwin.outputs.hit != 'true' && steps.pool-warm-linux.outputs.hit != 'true') && steps.stored.outputs.hit != 'true' }}
+        if: ${{ (github.repository == 'manaflow-ai/cmux' && (!startsWith(runner.name, 'blacksmith') || (matrix.darwin_on_linux && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/') || github.ref == 'refs/heads/main' || matrix.target == 'x86_64-apple-darwin'))) && runner.os == 'Linux' && ((matrix.cross == true && !matrix.darwin_on_linux) || matrix.darwin_on_linux) && steps.fat-warm-x86_64.outcome != 'success' && steps.fat-warm-aarch64.outcome != 'success' && steps.fat-warm-darwin-aarch64.outcome != 'success' && steps.pool-warm-darwin.outputs.hit != 'true' && steps.pool-warm-linux.outputs.hit != 'true') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           LEG: ${{ matrix.target }}-${{ inputs.lto }}
@@ -1527,7 +1527,7 @@ jobs:
       # push-only save-if never wrote an entry and every leg, base and pull request, built cold
       # ("No cache found", cargo 18-22 min; jobs 136816451772, 137080163013, 2026-11-21/22).
       - name: Restore the macOS-on-Linux cargo cache
-        if: ${{ (matrix.darwin_on_linux && steps.fat-warm-darwin-aarch64.outcome != 'success' && (startsWith(runner.name, 'blacksmith') || github.repository != 'manaflow-ai/cmux')) && steps.stored.outputs.hit != 'true' }}
+        if: ${{ (matrix.darwin_on_linux && steps.fat-warm-darwin-aarch64.outcome != 'success' && steps.r2-cargo-target.outputs.cache-matched-key == '' && (startsWith(runner.name, 'blacksmith') || github.repository != 'manaflow-ai/cmux')) && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -1537,7 +1537,7 @@ jobs:
           workspaces: cmux-tui -> target
           shared-key: cmux-tui-darwin-on-linux-${{ matrix.target }}
           key: ${{ steps.darwin-cross.outputs.key }}-${{ hashFiles('scripts/ci/macos-cross.sh', 'scripts/ci/macos-stubs/**', 'first-party-apps/cloud/server/Cargo.lock', 'cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock', 'cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
-          save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
+          save-if: ${{ (github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/')) && github.event_name != 'pull_request' }}
 
       # COLD_DARWIN_REROUTE (the cold_darwin_reroute input): darwin-fallback-plan matches this step's name, so a
       # rename changes both. CROWDED_DARWIN_SPILL: the same hand-off when the owned host is crowded. The same crates took
