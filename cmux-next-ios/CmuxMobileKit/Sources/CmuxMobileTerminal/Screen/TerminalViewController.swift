@@ -1086,8 +1086,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #if DEBUG
         logPin()
         #endif
-        setScrollButton(visible: scrollButtonVisibility.update(
-            offsetY: scrollView.contentOffset.y, minOffsetY: -scrollView.contentInset.top, maxOffsetY: maxOffsetY))
+        placeScrollButton()
     }
 
     /// The navigation bar reads its scroll edge effect from the top view
@@ -3668,8 +3667,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         // The rubber band past the top of a short scrollback is not a scroll
         // away from the prompt (verify/jump-button.md).
-        setScrollButton(visible: scrollButtonVisibility.update(
-            offsetY: scrollView.contentOffset.y, minOffsetY: -scrollView.contentInset.top, maxOffsetY: maxOffsetY))
+        placeScrollButton()
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -3753,6 +3751,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                                    targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         // No fling away from the prompt after a pinned dismissal.
         if dragPinsToComposer { targetContentOffset.pointee = scrollView.contentOffset }
+    }
+
+    /// Jump to bottom for where the page is. Not while a reader's rows are being rebuilt: a
+    /// reset's replay takes the scroll model back to the prompt until their place is put back
+    /// (`restoreReadingMark`), but the reader has gone nowhere. The row left, the composer
+    /// shrank, and both came back at every arrival of older rows under a reader at rest
+    /// (Aziz, 2026-12-15, "a blinking-ish effect").
+    private func placeScrollButton() {
+        if model.isScrolledUp, readingMark != nil || pendingRestore != nil { return }
+        setScrollButton(visible: scrollButtonVisibility.update(
+            offsetY: scrollView.contentOffset.y, minOffsetY: -scrollView.contentInset.top, maxOffsetY: maxOffsetY))
     }
 
     private func setScrollButton(visible requested: Bool) {
