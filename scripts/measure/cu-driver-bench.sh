@@ -298,8 +298,14 @@ printf "git=%s\n" "$(git --version 2>&1 | head -1)"
 printf "free=%s\n" "$(df -h / | tail -1 | awk "{print \$4}")"
 printf "console_user=%s\n" "$(stat -f %Su /dev/console)"
 '
-probe_status=0
-lume ssh "$vm" -t 120 "$probe" >"$out/guest.txt" 2>"$out/guest.err" || probe_status=$?
+# The image logs lume in on its own, a little after ssh answers: a probe that ran first saw root at the
+# login window and blocked a full run (2026-12-16). Probe again, up to 120 s, until the session is up.
+for attempt in $(seq 1 12); do
+  probe_status=0
+  lume ssh "$vm" -t 120 "$probe" >"$out/guest.txt" 2>"$out/guest.err" || probe_status=$?
+  [[ $probe_status != 0 ]] || grep -q '^console_user=lume$' "$out/guest.txt" && break
+  (( attempt < 12 )) && sleep 10
+done
 cat "$out/guest.txt"
 facts=$(python3 -I - "$out/guest.txt" "$(sw_vers -productVersion)" "$(scutil --get ComputerName 2>/dev/null || hostname)" "$image_name:$image_tag" "$image_digest" "$lume_sum" "$(git rev-parse HEAD)" "$facts" <<'EOF'
 import json, sys
