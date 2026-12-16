@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = 'fedf25a37427cbebec0885466d06790896f4fe40f0dbbace1242018be900fa77'
+IR_SHA256 = '632d5cf8541732698ba417c21ce5dd1d79685f188343c3178e76c922684a7ea1'
 
 
 @dataclass(frozen=True)
@@ -73,6 +73,37 @@ COMMANDS = {
             'group': CommandFieldMetadata(None, None),
             'surfaces': CommandFieldMetadata(None, None),
             'transaction': CommandFieldMetadata(None, None),
+        },
+    ),
+    'api-describe': CommandMetadata(
+        'api-describe',
+        'control',
+        12,
+        'api-describe-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'method': CommandFieldMetadata(None, None),
+        },
+    ),
+    'api-list': CommandMetadata(
+        'api-list',
+        'control',
+        12,
+        'api-list-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+        },
+    ),
+    'api-llms': CommandMetadata(
+        'api-llms',
+        'control',
+        12,
+        'api-list-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
         },
     ),
     'apply-layout': CommandMetadata(
@@ -1554,6 +1585,16 @@ COMMANDS = {
         None,
         {
             'group': CommandFieldMetadata(None, None),
+        },
+    ),
+    'describe-api': CommandMetadata(
+        'describe-api',
+        'control',
+        12,
+        'api-describe-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
         },
     ),
     'detach-attached-view': CommandMetadata(
