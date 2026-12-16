@@ -67,7 +67,7 @@ private struct ChiefComputerScreen: View {
             case .waking:
                 VStack(spacing: 8) {
                     CmuxSpinner(tint: .white, role: .connecting)
-                    Text(String(localized: "Waking up…", bundle: .module))
+                    Text(String(localized: "mobile.chief.computer.wakingUpProgress", defaultValue: "Waking up…", bundle: .module))
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.8))
                 }

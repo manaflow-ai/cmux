@@ -2096,7 +2096,7 @@
         "zh-Hant": {"stringUnit": {"state": "translated", "value": "電腦處於睡眠狀態"}}
       }
     },
-    "Waking up…": {
+    "mobile.chief.computer.wakingUpProgress": {
       "comment": "ChiefComputerCard.swift: label under a spinner while Chief's computer wakes up.",
       "extractionState": "manual",
       "localizations": {
@@ -2231,7 +2231,7 @@
         "zh-Hant": {"stringUnit": {"state": "translated", "value": "新增 Chief…"}}
       }
     },
-    "Invite to cmux…": {
+    "mobile.chief.newMessage.inviteAction": {
       "comment": "HomeNewMessageDirectory.swift: action row in New Message's recipient list that invites someone to cmux.",
       "extractionState": "manual",
       "localizations": {
