@@ -1713,8 +1713,9 @@ function Columns({
     const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
+    const signInDiffers = !!signIn && name.trim().toLowerCase() !== signIn.trim().toLowerCase();
     // No "Default" line: the picker uses the last account picked, so no account is the default.
-    const detail = custom && emailDiffers ? email : custom || email ? signIn : undefined;
+    const detail = custom && emailDiffers ? email : (custom || email) && signInDiffers ? signIn : undefined;
     const groupFace: Face =
       custom || email
         ? { id: builtinId ?? name, name }

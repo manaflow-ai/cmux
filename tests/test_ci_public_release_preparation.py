@@ -462,6 +462,207 @@ class TagPreparedReuseBridge(unittest.TestCase):
         self.assertIn("--restore-plan", "\n".join(s.get("run", "") for s in jobs["publish-release"]["steps"]))
 
 
+def _eval_gha_run_name(template: str, *, event_name: str, inputs: dict[str, str], workflow_name: str) -> str:
+    """Evaluate a GitHub Actions run-name expression supporting (), &&, ||, ==, format(), and context lookups."""
+    expr = template.strip()
+    if not (expr.startswith("${{") and expr.endswith("}}")):
+        return expr or workflow_name
+    src = expr[3:-2].strip()
+    pos = 0
+
+    def skip_ws() -> None:
+        nonlocal pos
+        while pos < len(src) and src[pos].isspace():
+            pos += 1
+
+    def parse_or():
+        nonlocal pos
+        val = parse_and()
+        while True:
+            skip_ws()
+            if src.startswith("||", pos):
+                pos += 2
+                rhs = parse_and()
+                val = val if val else rhs
+            else:
+                return val
+
+    def parse_and():
+        nonlocal pos
+        val = parse_eq()
+        while True:
+            skip_ws()
+            if src.startswith("&&", pos):
+                pos += 2
+                rhs = parse_eq()
+                val = rhs if val else val
+            else:
+                return val
+
+    def parse_eq():
+        nonlocal pos
+        val = parse_atom()
+        skip_ws()
+        if src.startswith("==", pos):
+            pos += 2
+            rhs = parse_atom()
+            return val == rhs
+        if src.startswith("!=", pos):
+            pos += 2
+            rhs = parse_atom()
+            return val != rhs
+        return val
+
+    def parse_atom():
+        nonlocal pos
+        skip_ws()
+        if src[pos] == "(":
+            pos += 1
+            val = parse_or()
+            skip_ws()
+            assert src[pos] == ")", f"missing ) at {pos}: {src[pos:]}"
+            pos += 1
+            return val
+        if src[pos] == "'":
+            pos += 1
+            out = []
+            while pos < len(src):
+                if src[pos] == "'":
+                    if pos + 1 < len(src) and src[pos + 1] == "'":
+                        out.append("'")
+                        pos += 2
+                        continue
+                    pos += 1
+                    return "".join(out)
+                out.append(src[pos])
+                pos += 1
+            raise AssertionError("unterminated string literal")
+        start = pos
+        while pos < len(src) and (src[pos].isalnum() or src[pos] in "._-"):
+            pos += 1
+        ident = src[start:pos]
+        skip_ws()
+        if pos < len(src) and src[pos] == "(":
+            pos += 1
+            args = []
+            skip_ws()
+            if src[pos] != ")":
+                while True:
+                    args.append(parse_or())
+                    skip_ws()
+                    if src[pos] == ",":
+                        pos += 1
+                        continue
+                    break
+            assert src[pos] == ")", f"missing ) for {ident}(...) at {pos}"
+            pos += 1
+            assert ident == "format", f"unsupported function {ident}"
+            fmt = str(args[0])
+            for idx, arg in enumerate(args[1:]):
+                fmt = fmt.replace("{" + str(idx) + "}", str(arg))
+            return fmt
+        if ident == "github.event_name":
+            return event_name
+        if ident.startswith("inputs."):
+            return inputs.get(ident.removeprefix("inputs."), "")
+        raise AssertionError(f"unsupported identifier {ident}")
+
+    rendered = str(parse_or())
+    skip_ws()
+    assert pos == len(src), f"unparsed tail: {src[pos:]}"
+    return rendered or workflow_name
+
+
+class ReleaseRunNameTests(unittest.TestCase):
+    def _render(self, *, event_name: str, inputs: dict[str, str]) -> str:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        return _eval_gha_run_name(
+            doc["run-name"],
+            event_name=event_name,
+            inputs=inputs,
+            workflow_name=doc["name"],
+        )
+
+    def test_prepare_tag_without_draft_renders_unpublished_prepare_only(self) -> None:
+        title = self._render(
+            event_name="workflow_dispatch",
+            inputs={"prepare_tag": "v2.0.0", "prepare_draft_id": "", "variants": "all"},
+        )
+        self.assertEqual(title, "Prepare ONLY (unpublished) v2.0.0 (all)")
+
+    def test_prepare_tag_with_draft_renders_unpublished_prepare_only_and_matches_tag_router(self) -> None:
+        import public_release_tag as router
+
+        title = self._render(
+            event_name="workflow_dispatch",
+            inputs={"prepare_tag": "v2.0.0", "prepare_draft_id": "19", "variants": "universal"},
+        )
+        self.assertEqual(title, "Prepare ONLY (unpublished) v2.0.0 draft 19 (universal)")
+        self.assertTrue(router._is_staged_title(title, "v2.0.0"))
+        self.assertEqual(router._match_prepared_title(router.TITLE, title), ("v2.0.0", "19", "universal"))
+        self.assertEqual(router._match_prepared_title(router.TITLE_ANY, title), ("v2.0.0", "19", "universal"))
+
+        # Legacy prepared titles remain accepted for already-staged drafts.
+        legacy = "Prepare public v2.0.0 draft 19 all"
+        self.assertTrue(router._is_staged_title(legacy, "v2.0.0"))
+        self.assertEqual(router._match_prepared_title(router.TITLE, legacy), ("v2.0.0", "19", "all"))
+
+        # Non-draft preparation titles must NOT match as staged drafts.
+        no_draft = self._render(
+            event_name="workflow_dispatch",
+            inputs={"prepare_tag": "v2.0.0", "prepare_draft_id": "", "variants": "all"},
+        )
+        self.assertFalse(router._is_staged_title(no_draft, "v2.0.0"))
+        self.assertIsNone(router._match_prepared_title(router.TITLE, no_draft))
+
+    def test_plain_workflow_dispatch_renders_unpublished_dry_run(self) -> None:
+        title = self._render(
+            event_name="workflow_dispatch",
+            inputs={"prepare_tag": "", "prepare_draft_id": "", "variants": "arm64"},
+        )
+        self.assertEqual(title, "Prepare ONLY (unpublished) dry-run (arm64)")
+
+    def test_tag_push_still_renders_release_macos_app(self) -> None:
+        title = self._render(event_name="push", inputs={})
+        self.assertEqual(title, "Release macOS app")
+
+
+class ReleasePostNotarizeOverlapTests(unittest.TestCase):
+    def test_sentry_dsym_upload_starts_in_background_and_joins_after_sparkle_and_upload(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        names = [step.get("name", "") for step in steps]
+
+        notarize_idx = names.index("Notarize app")
+        sentry_start_idx = names.index("Upload dSYMs to Sentry")
+        syspolicy_idx = names.index("Gate distribution with syspolicy_check")
+        appcast_idx = names.index("Generate Sparkle appcast")
+        upload_idx = names.index("Upload signed variant bundle")
+        sentry_finish_idx = names.index("Finish uploading dSYMs to Sentry")
+        cleanup_idx = names.index("Cleanup keychain")
+
+        self.assertLess(notarize_idx, sentry_start_idx)
+        self.assertLess(sentry_start_idx, syspolicy_idx)
+        self.assertLess(syspolicy_idx, appcast_idx)
+        self.assertLess(appcast_idx, upload_idx)
+        self.assertLess(upload_idx, sentry_finish_idx)
+        self.assertLess(sentry_finish_idx, cleanup_idx)
+
+        start_step = steps[sentry_start_idx]
+        self.assertIn("background_build.py start", start_step["run"])
+        self.assertIn("./scripts/upload-sentry-dsyms.sh", start_step["run"])
+        self.assertIn("sentry-dsyms", start_step["run"])
+
+        finish_step = steps[sentry_finish_idx]
+        self.assertTrue(finish_step.get("continue-on-error"))
+        self.assertIn("background_build.py join", finish_step["run"])
+        self.assertIn("sentry-dsyms", finish_step["run"])
+
+        cleanup_step = steps[cleanup_idx]
+        self.assertIn("background_build.py stop", cleanup_step["run"])
+        self.assertIn("sentry-dsyms", cleanup_step["run"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -480,3 +681,42 @@ class ReleaseWarmDerivedDataAndCacheTests(unittest.TestCase):
         self.assertIn("run_build YES", script)
         self.assertIn("run_build NO", script)
         self.assertIn("name '*.app' -exec rm -rf", script)
+
+
+class ReleaseWebBundleCacheTests(unittest.TestCase):
+    def test_release_checks_shared_r2_and_local_web_bundle_cache_before_building(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        key_idx = names.index("Source key of the cmux-next web bundles")
+        r2_idx = names.index("Restore the published web bundles from R2")
+        provide_idx = names.index("Provide the cmux-next web bundles")
+        self.assertLess(key_idx, r2_idx)
+        self.assertLess(r2_idx, provide_idx)
+        r2_step = steps[r2_idx]
+        self.assertEqual(r2_step["uses"], "./.github/actions/cache-restore")
+        self.assertEqual(r2_step["with"]["backend"], "r2")
+        self.assertIn("cmux-next-web-bundles-v1-", r2_step["with"]["key"])
+        provide_run = steps[provide_idx]["run"]
+        self.assertIn("build-web-bundles.sh --from web-bundles-out", provide_run)
+        self.assertIn("CMUX_WEB_BUNDLE_CACHE_DIR", provide_run)
+        self.assertIn("build-web-bundles.sh --force --out-root", provide_run)
+
+
+class ReleaseRestorePinnedGoTests(unittest.TestCase):
+    def test_release_restores_pinned_go_from_toolchain_cache_before_setup_go(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        restore_idx = names.index("Restore pinned Go from the CI cache bucket")
+        setup_idx = names.index("Set up Go for bundled daemons")
+        self.assertLess(restore_idx, setup_idx)
+        restore_step = steps[restore_idx]
+        self.assertTrue(restore_step.get("continue-on-error"))
+        self.assertEqual((restore_step.get("env") or {}).get("TOOLCHAIN_R2_ALL"), "1")
+        self.assertIn("toolchain-r2.sh", restore_step["run"])
+        self.assertIn("daemon/remote/go.mod", restore_step["run"])
+
+
+if __name__ == "__main__":
+    unittest.main()
