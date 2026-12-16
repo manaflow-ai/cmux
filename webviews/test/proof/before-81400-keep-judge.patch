@@ -1,0 +1,1676 @@
+diff --git a/webviews/src/agent-session/acpmux/VirtualTranscript.tsx b/webviews/src/agent-session/acpmux/VirtualTranscript.tsx
+index cc1d797cbd0..c8ab4e7a708 100644
+--- a/webviews/src/agent-session/acpmux/VirtualTranscript.tsx
++++ b/webviews/src/agent-session/acpmux/VirtualTranscript.tsx
+@@ -125,8 +125,8 @@ import { followTrace } from "./followTrace";
+ import {
+   FIELD_GROWTH_EVENT,
+   type FieldGrowthDetail,
+-  type FieldFollower,
+-  followFieldHeight,
++  growthTranslate,
++  shiftTranslate,
+   type FieldGrowthEvent,
+   growthPendingIn,
+ } from "./composer/fieldGrowthEvent";
+@@ -1310,11 +1310,12 @@ function TranscriptView({
+   const freezeGrowthRise = useRef<() => void>(() => {});
+   /// Whether a dock/composer growth animation or deferred growth room is currently active.
+   const hasDockMotion = useRef<() => boolean>(() => false);
++  /// True during a `take()` flushSync driven by an interactive `fieldGrowth` edit (not a send clear),
++  /// so `anchorPass` never lets `cardCleared` hijack the shrink onto `followChase`.
++  const fieldGrowthInteractive = useRef(false);
+   // `scroll` events also fire for layout-driven scrollTop writes. Keep the user's intent in a ref so
+   // they cannot turn a pinned transcript into a one-frame jump when the composer height changes.
+   const followingRef = useRef(true);
+-  /// Blank room held under the rows as of the last pass (roomUnder.ts `heldBlank`, plus a held end): read by `riseFirst`.
+-  const blankUnderRef = useRef(0);
+   /// The current gesture's upward wheel travel (`nudgeAtEnd`), when it last moved, and the followed
+   /// scroll offset it started from (so slow upward scrolling past the deadband always releases follow).
+   const endNudge = useRef<{ up: number; at: number; base: number | undefined }>({
+@@ -1554,11 +1555,7 @@ function TranscriptView({
+   /// than jumping by what landed above (the live line, a steer under its new footer).
+   const tailGlide = useRef<TailGlide>(undefined);
+   if (tailGlide.current == null) tailGlide.current = createTailGlide();
+-  // A field edit owns both the layout pass reserving its room and the offset between
+-  // that layout and the current frame. Neither is incoming text for the chase to follow.
+-  const fieldTakingRoom = useRef(false);
+-  const fieldMove = useRef<FieldFollower>(undefined);
+-  /// A row in view and its layout top (box less the thread's offsets) as of the last followed pass;
++  /// A row in view and its layout top (box less the chase's translate) as of the last followed pass;
+   /// the next pass measures how far the seen rows moved from it.
+   const chaseAnchor = useRef<{ id: string; top: number } | undefined>(undefined);
+   /// Jump to latest landed: what streams on keeps the latest row over the bottom stack (the chase
+@@ -1636,15 +1633,14 @@ function TranscriptView({
+     // With no computed style (a DOM with no layout) it is the chase's own offset.
+     const drawnBy = () => {
+       const view = thread.current?.ownerDocument.defaultView;
+-      const fieldOffset = fieldMove.current?.offset() ?? 0;
+-      if (!thread.current || typeof view?.getComputedStyle !== "function") return fieldOffset + chase.outstanding();
++      if (!thread.current || typeof view?.getComputedStyle !== "function") return chase.outstanding();
+       const translate = view.getComputedStyle(thread.current).translate;
+-      if (!translate || translate === "none") return fieldOffset;
++      if (!translate || translate === "none") return 0;
+       // A one-component translate ("10px") moves x only: y is 0.
+       const parts = translate.trim().split(/\s+/);
+-      if (parts.length < 2) return fieldOffset;
++      if (parts.length < 2) return 0;
+       const y = Number.parseFloat(parts[1]!);
+-      return fieldOffset + (Number.isFinite(y) ? y : 0);
++      return Number.isFinite(y) ? y : 0;
+     };
+     const rowOf = (id: string) =>
+       thread.current?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(id)}"]`) ?? undefined;
+@@ -1952,49 +1948,52 @@ function TranscriptView({
+       );
+     };
+     dock.addEventListener("click", toggled, { capture: true });
+-    // Rows follow the field height sampled by the dock observer. Only room allocation
+-    // renders the transcript, once per growth. See list/listDockMotion.ts for the other lists.
+-    let growth: { field: HTMLElement; detail: FieldGrowthDetail } | undefined;
+-    // perf-hot: no render in the key's frame composer-field-growth. When the view follows
+-    // and overflows, defer the room update to the idle lane after landing or until another
+-    // change needs it. The render cost the growth its frames under load.
+-    let deferred: { from: number } | undefined;
++    // The prompt field's growth motion (composer/fieldGrowth.ts), while it runs: the field, its end height, and the rows' move on its curve. The stack is measured as it will be once the field lands (drawn height plus what the field has yet to grow), so the motion's frames render nothing here: the room takes the end height once, at the start, and the rows go home on the compositor with the field.
++    let growth: { field: HTMLElement; to: number; interactive: boolean } | undefined;
++    let rowsMove: Animation | undefined;
++    // perf-hot: no render in the key's frame composer-field-growth. A view that follows its latest row and overflows by the growth takes no room in the key's frame (chat-render-pipeline.md stage 7): the rows ride the field's curve up by the growth on `translate` (the compositor, R6), and the room takes the end height once, in the idle lane after the field lands (R11), or at once when anything else moves (`takeRoom`). The render in the key's frame cost the growth its frames under load (Leo, 2026-12-08: "the composer growing animation loses frames under load"). As list/listDockMotion.ts plays it for the anchored and TanStack lists.
++    let deferred: { detail: FieldGrowthDetail; from: number } | undefined;
+     const roomKey = `transcript:growth-room:${++growthRoomKeys}`;
+     // The reader's input wins over the rise: the rows freeze where painted (the rise's part handed to the follow chase) and the card grows on over them, as `cardHold` does. Played on, the rise moved rows while the reader scrolled up. Two style reads, only while a rise plays. The stack's own moves (below) freeze the same way.
+     const stackMoves = new Set<Animation>();
+-    hasDockMotion.current = () => Boolean(deferred || fieldMove.current || stackMoves.size > 0);
++    const playingMove = (one: Animation | undefined) => one && one.playState !== "finished" && one.playState !== "idle";
++    hasDockMotion.current = () => Boolean(deferred || playingMove(rowsMove) || stackMoves.size > 0);
+     freezeGrowthRise.current = () => {
+       // The room first: a rise whose room waits holds nothing the chase can carry.
+       takeRoom();
+       const rows = thread.current;
+-      const move = fieldMove.current;
++      const move = rowsMove;
+       // The thread's one motion (motionTransaction.ts) stops where drawn too, handed to the chase.
+       const held = rows ? threadTransaction(rows) : undefined;
+-      if (held?.active()) followChase.current?.carry(rows!, held.freeze());
+-      if (!rows || (!move && stackMoves.size === 0)) return;
+-      const before = rows.getBoundingClientRect().top;
++      if (held?.active()) {
++        const offset = held.freeze();
++        followChase.current?.carry(rows!, offset);
++      }
++      if (!rows || (!playingMove(move) && stackMoves.size === 0)) return;
++      const drawnY = () => {
++        const value = getComputedStyle(rows).translate;
++        return value && value !== "none" ? Number.parseFloat(value.split(" ")[1] ?? "") || 0 : 0;
++      };
++      const before = drawnY();
+       move?.cancel();
+-      fieldMove.current = undefined;
++      rowsMove = undefined;
+       for (const one of stackMoves) one.cancel();
+       stackMoves.clear();
+-      followChase.current?.carry(rows, before - rows.getBoundingClientRect().top);
++      followChase.current?.carry(rows, before - drawnY());
+     };
+     /// What the field has yet to grow (px); 0 once it rests.
+     const toGrow = () => {
+       if (!growth) return 0;
+-      if (growth.field.isConnected && growth.field.getAnimations().includes(growth.detail.animation))
+-        return growth.detail.to - growth.field.getBoundingClientRect().height;
++      if (growth.field.isConnected && growth.field.getAnimations().length > 0)
++        return growth.to - growth.field.getBoundingClientRect().height;
+       growth = undefined;
+       // A motion cut short (Reduce Motion on, chat left) lands the rows with the field.
+-      fieldMove.current?.cancel();
+-      fieldMove.current = undefined;
++      rowsMove?.cancel();
++      rowsMove = undefined;
+       return 0;
+     };
+-    const take = () => {
++    const take = (interactiveGrowth = Boolean(growth?.interactive)) => {
+       noteQueue();
+-      // toGrow releases the follower on its final frame. The layout that replaces
+-      // that offset still belongs to this edit, including a deferred room update.
+-      const edit = growth !== undefined && !growth.detail.outside;
+       const rest = toGrow();
+       const drawn = over();
+       const next = drawn > 0 ? drawn + rest : 0;
+@@ -2014,7 +2013,8 @@ function TranscriptView({
+         Math.abs(nextTray - dockTrayRef.current) >= 0.5 ||
+         noticeChanged
+       ) {
+-        fieldTakingRoom.current = edit;
++        const prevInteractive = fieldGrowthInteractive.current;
++        fieldGrowthInteractive.current = interactiveGrowth;
+         try {
+           flushSync(() => {
+             setDockSpace(next);
+@@ -2024,7 +2024,7 @@ function TranscriptView({
+             setDockNotice(nextNotice);
+           });
+         } finally {
+-          fieldTakingRoom.current = false;
++          fieldGrowthInteractive.current = prevInteractive;
+         }
+       }
+     };
+@@ -2055,8 +2055,7 @@ function TranscriptView({
+     let growths = 0;
+     const resized = () => {
+       // A growth that already landed (its room still deferred, waiting for the idle lane) claims no new edit: taken here, the room read the field at the new line's height, the rows glided there, and the edit's growth then rode them up by the same line again, a line over the composer until a later glide brought them back (list/listDockMotion.ts; Leo, 2026-12-12: "the transcript keeps bouncing... esp at high load").
+-      const growthMoving =
+-        !!growth && growth.field.isConnected && growth.field.getAnimations().includes(growth.detail.animation);
++      const growthMoving = !!growth && growth.field.isConnected && growth.field.getAnimations().length > 0;
+       if (growthPendingIn(dock) && !growthMoving) {
+         if (!waitedForGrowth) {
+           const heard = growths;
+@@ -2067,26 +2066,26 @@ function TranscriptView({
+         }
+         return;
+       }
+-      fieldMove.current?.update();
+       const rows = thread.current;
+       const ownClock = ownClockMoved();
+       // The field's own frames while its room waits for it to land (`deferred`): the rows ride it, and nothing renders. Anything else that moved, or a resize once the field landed, takes the room now.
+       if (deferred && growth && !ownClock && !asksFolding()) {
+-        if (growth.field.getAnimations().includes(growth.detail.animation)) return;
+-        // perf-hot: no render in the growth's last frame composer-field-growth. The field landed where its growth went and the held transform draws the rows where the room puts them: the room waits for the idle lane, as the field's finish does (chat-render-pipeline.md R11), or for whatever measures first.
+-        if (
+-          growth.field.isConnected &&
+-          Math.abs(growth.field.getBoundingClientRect().height - growth.detail.to) < 0.5
+-        ) {
+-          const move = fieldMove.current;
++        if (growth.field.getAnimations().length > 0) return;
++        // perf-hot: no render in the growth's last frame composer-field-growth. The field landed where its growth went and the rise (fill forwards) draws the rows where the room puts them: the room waits for the idle lane, as the rise's finish does (chat-render-pipeline.md R11), or for whatever measures first.
++        if (growth.field.isConnected && Math.abs(growth.field.getBoundingClientRect().height - growth.to) < 0.5) {
++          const move = rowsMove;
+           pageLanes().idle(roomKey, () => {
+-            if (fieldMove.current === move && deferred) takeRoom();
++            if (rowsMove === move && deferred) takeRoom();
+           });
+           return;
+         }
+       }
+-      // A field that changed height with no motion of its own while its room waited: the room goes in now and the rows move with it in this frame, as the field did. Landing never starts a glide (one clock, layout/motionOwner.ts).
+-      takeRoom();
++      // The field changed height with no motion of its own while its room waited: the rows move with it in the same frame, not on a glide (list/listDockMotion.ts).
++      const snapped =
++        deferred && growth && !ownClock && growth.field.isConnected && growth.field.getAnimations().length === 0
++          ? Math.abs(growth.to - growth.field.getBoundingClientRect().height)
++          : 0;
++      takeRoom(snapped);
+       if (!rows || growth || asksFolding() || ownClock) {
+         take();
+         return;
+@@ -2122,36 +2121,79 @@ function TranscriptView({
+       move.addEventListener("finish", () => stackMoves.delete(move));
+     };
+     const observer = new ResizeObserver(resized);
+-    // Commit the deferred room under the rows. If another resize or the reader needs it
+-    // mid-growth, follow the remaining height from here. Landing never starts a fold.
+-    function takeRoom() {
+-      if (!deferred) return;
++    /// The rise's keyframes from `start` px to `end` px on the growth's curve.
++    const riseFrames = (detail: FieldGrowthDetail, start: number, end: number): Keyframe[] =>
++      (detail.progress ?? [0, 1]).map((value) => ({ translate: `0 ${start + (end - start) * value}px` }));
++    /// The keyframes the rise plays, so a room taken mid-growth replays them laid over (`takeRoom`).
++    let riseKeys: Keyframe[] | undefined;
++    const playRise = (rows: HTMLElement, detail: FieldGrowthDetail, frames: Keyframe[], fill: FillMode) => {
++      const move = rows.animate(frames, {
++        duration: detail.duration,
++        easing: detail.progress ? "linear" : detail.easing,
++        composite: "add",
++        fill,
++      });
++      if (detail.animation.startTime !== null) move.startTime = detail.animation.startTime;
++      rowsMove = move;
++      riseKeys = frames;
++      move.addEventListener("finish", () => {
++        if (rowsMove !== move) return;
++        if (!deferred) {
++          rowsMove = undefined;
++          return;
++        }
++        // The landed rows draw where the room puts them, so taking it shows nothing new: it waits for the idle lane, out of the field's last frame. Anything that takes the room first (a resize, the reader's input) takes it then.
++        pageLanes().idle(roomKey, () => {
++          if (rowsMove === move && deferred) takeRoom();
++        });
++      });
++      return move;
++    };
++    /// The room takes the field's height now, in one render: the rows' rise is dropped in the same task, so the frame draws them where the rise left them. A growth still moving goes on on its own curve from where the rows are drawn.
++    function takeRoom(snapped = 0) {
++      const growing = deferred;
++      if (!growing) return;
+       deferred = undefined;
+       const rows = thread.current;
+-      if (!rows) return take();
++      if (!rows) return take(true);
+       const before = rows.getBoundingClientRect().top;
+-      fieldMove.current?.cancel();
+-      fieldMove.current = undefined;
+-      take();
+-      if (!growth) return;
+-      const { field, detail } = growth;
+-      const from = field.getBoundingClientRect().height;
++      const riding = rowsMove;
++      const keys = riseKeys;
++      // The room is taken under the rise as drawn, so what the render moved is the room's alone.
++      take(true);
++      if (riding && rowsMove === riding && keys && riding.playState === "running" && growth) {
++        // Mid-growth (a wheel, a resize): the same rise on the same clock, laid over by the room, draws the rows where they were in this frame and goes on with the field.
++        const delta = before - rows.getBoundingClientRect().top;
++        riding.cancel();
++        playRise(rows, growing.detail, shiftTranslate(keys, delta), "none");
++        return;
++      }
++      if (rowsMove === riding) {
++        riding?.cancel();
++        rowsMove = undefined;
++      }
+       const delta = before - rows.getBoundingClientRect().top;
+-      if (Math.abs(delta) >= 0.5 && from !== detail.to)
+-        fieldMove.current = followFieldHeight(rows, field, { from, to: detail.to }, delta, 0);
++      if (Math.abs(delta) < 0.5) return;
++      if (growth && growth.field.getAnimations().length > 0) {
++        playRise(rows, growing.detail, growthTranslate(growing.detail, delta), "none");
++        return;
++      }
++      // Landed: the rise drew the rows where the room puts them, so this moves nothing; a stack that read otherwise (a row that came meanwhile) glides the rest on the fold's clock. A field that moved with no motion (`snapped`) takes the rows with it at once.
++      if (snapped >= 0.5 && Math.abs(Math.abs(delta) - snapped) < 1) return;
++      const ms = foldMs(rows);
++      if (!(ms > 0)) return;
++      const move = rows.animate([{ translate: `0 ${delta}px` }, { translate: "0 0" }], {
++        duration: ms,
++        easing: foldMotion.easing(rows),
++        composite: "add",
++      });
++      stackMoves.add(move);
++      move.addEventListener("finish", () => stackMoves.delete(move));
+     }
+     /// Whether the room this growth makes moves the rows up by exactly `rise` px, so the rows can ride that far on the compositor and the room wait for the field to land: the view follows its latest row, overflows already (taking the room scrolls it to the end by as much), and the stack stays inside the view.
+     const riseFirst = (rise: number) => {
+       const view = ref.current;
+       if (!view || !followingRef.current || jumpTarget.current !== undefined || Math.abs(rise) < 0.5) return false;
+-      // Blank room held under the rows (a tail's give-back, a held end) eats the change first: riding the
+-      // whole rise would move the rows up, then back down as the room lands (Leo, 2026-12-12: "the layout
+-      // moves as one, not multiple motions"; detector: layout/oneMotion.ts `judgeOneMotion`).
+-      if (blankUnderRef.current > 0.5) return false;
+-      // A shrink never rides ahead: the list may keep its end where the stack's room was (a floor), and the
+-      // rows that rode down with the field went back up 9 px and glided home. Taken at once instead, the
+-      // rows move only by what the room moved, on the field's clock.
+-      if (rise < 0) return false;
+       if (view.scrollHeight - view.clientHeight - view.scrollTop > 1) return false;
+       if (view.scrollHeight - view.clientHeight < Math.abs(rise) + 1) return false;
+       const stack = dock.getBoundingClientRect();
+@@ -2182,60 +2224,42 @@ function TranscriptView({
+         detail.outside.claim();
+       }
+       growths++;
+-      growth = { field: target, detail };
+-      // The last height can round to the preceding one. Finish the handoff even if the dock
+-      // has no further resize. Ignore callbacks from a superseded growth or an unmounted dock.
+-      const landed = () => {
+-        if (growth?.detail === detail) resized();
+-      };
+-      detail.animation.addEventListener("finish", landed, { once: true });
+-      detail.animation.addEventListener("cancel", landed, { once: true });
++      growth = { field: target, to: detail.to, interactive: !detail.outside };
+       // After the edit's own task (ProseMirror update, composer render), before the frame.
+       queueMicrotask(() => {
+         const rows = thread.current;
+-        if (!rows || growth?.detail !== detail) return;
++        if (!rows || growth?.field !== target) return;
+         const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
+-        // No render in the key's frame: the rows follow the field on `transform`, and the room waits for it to land (`deferred` above). A retarget of a growth whose room is still to take rides on from where the rows are drawn.
+-        const start = deferred?.from ?? detail.from;
+-        // roomUnder rounds the cumulative negative lift, not each line. From 22.75 to
+-        // 45.5 the drawn lift changes from -23 to -45. Rounding the new line to 23 instead
+-        // overshot by a pixel, then reversed when the layout took over from the transform.
++        // No render in the key's frame: the rows ride the field up on `translate`, and the room waits for it to land (`deferred` above). A retarget of a growth whose room is still to take rides on from where the rows are drawn.
++        const start = deferred?.from ?? target.getBoundingClientRect().height;
+         const whole = detail.to - start;
+-        const prior = liftedBefore.current;
+-        const rise = Math.round(-prior) - Math.round(-prior - whole);
+-        if (
+-          !detail.outside &&
+-          !tx?.active() &&
+-          stackMoves.size === 0 &&
+-          (!fieldMove.current || deferred) &&
+-          riseFirst(whole)
+-        ) {
++        if (!detail.outside && !tx?.active() && stackMoves.size === 0 && (!rowsMove || deferred) && riseFirst(whole)) {
+           const top = rows.getBoundingClientRect().top;
+           let drawn = 0;
+-          if (fieldMove.current) {
+-            fieldMove.current.cancel();
++          if (rowsMove) {
++            rowsMove.cancel();
+             drawn = top - rows.getBoundingClientRect().top;
+           }
+-          deferred = { from: start };
+-          fieldMove.current = followFieldHeight(rows, target, detail, drawn, -rise);
++          rowsMove = undefined;
++          deferred = { detail, from: start };
++          playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
+           return;
+         }
+-        // Else as it always played: the room takes the end height now and the rows go home from where they are drawn.
+-        deferred = undefined;
++        // Else as it always played: the room takes the end height now and the rows go home from where they are drawn. Read as drawn first: a room still waiting goes in under the rows in the same render, with no rise replayed between (list/listDockMotion.ts).
+         const before = rows.getBoundingClientRect().top;
+-        fieldMove.current?.cancel();
+-        fieldMove.current = undefined;
++        deferred = undefined;
++        rowsMove?.cancel();
++        rowsMove = undefined;
+         take();
+         // Where the rows lie against where they were drawn: they start there and go home.
+         const delta = before - rows.getBoundingClientRect().top;
+         if (Math.abs(delta) < 0.5) return;
+-        // Only a send can take ownership of the field animation. A normal edit that
+-        // overlaps a running transaction still follows its own field height.
+-        if (detail.outside && tx?.active()) {
++        // A move already in flight (a send's, the stack's): the growth joins its plan, one curve.
++        if (tx?.active()) {
+           tx.move(delta, "field");
+           return;
+         }
+-        fieldMove.current = followFieldHeight(rows, target, detail, delta, 0);
++        playRise(rows, detail, growthTranslate(detail, delta), "none");
+       });
+     };
+     dock.addEventListener(FIELD_GROWTH_EVENT, grew);
+@@ -2255,10 +2279,8 @@ function TranscriptView({
+       dock.removeEventListener("click", toggled, { capture: true });
+       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
+       deferred = undefined;
+-      growth = undefined;
+       if (waitedForGrowth) cancelAnimationFrame(waitedForGrowth);
+-      fieldMove.current?.cancel();
+-      fieldMove.current = undefined;
++      rowsMove?.cancel();
+       for (const move of stackMoves) move.cancel();
+       freezeGrowthRise.current = () => {};
+       hasDockMotion.current = () => false;
+@@ -4524,9 +4546,6 @@ function TranscriptView({
+   const lift = unheldLift - sendHeldPx;
+   rowsEndRef.current = rowsEnd;
+   const totalHeight = under.total;
+-  useLayoutEffect(() => {
+-    blankUnderRef.current = heldBlank(under) + Math.max(0, under.total - under.rowsEnd);
+-  });
+   const layout = useMemo(() => ({ ...measured.layout, totalHeight }), [measured, totalHeight]);
+   // Each commit records what this pass kept for the reader (`readerKept`) and whether it followed.
+   useLayoutEffect(() => {
+@@ -5379,12 +5398,11 @@ function TranscriptView({
+         const sendWindow = sends !== seenSends.current || performance.now() < sendRiseUntil.current;
+         // Read only in a send's window: one style read per pass for at most SEND_RISE_MS.
+         const sendLands = sendWindow && !(sendRiseMs(node) > 0);
+-        const cardCleared = dockCard < box.dockCard && box.dockSpace - dockSpace <= box.dockCard - dockCard + 0.5;
+-        // Deleting a line looks like a cleared card. Letting the stream chase this
+-        // shrink moved rows for another 300 ms after a 60 ms field animation.
+-        const dockMoved =
+-          fieldTakingRoom.current ||
+-          (box.dockSpace !== dockSpace && !((sendWindow || cardCleared) && dockSpace < box.dockSpace));
++        const cardCleared =
++          !fieldGrowthInteractive.current &&
++          dockCard < box.dockCard &&
++          box.dockSpace - dockSpace <= box.dockCard - dockCard + 0.5;
++        const dockMoved = box.dockSpace !== dockSpace && !((sendWindow || cardCleared) && dockSpace < box.dockSpace);
+         const now = performance.now();
+         if (unmeasured || box.height !== height || box.width !== width || (!chasing && box.dockSpace !== dockSpace)) {
+           resizedAt.current = now;
+diff --git a/webviews/src/agent-session/acpmux/composer/attachmentIntakeModel.ts b/webviews/src/agent-session/acpmux/composer/attachmentIntakeModel.ts
+index f3c49e3a7f0..d64a9399cfe 100644
+--- a/webviews/src/agent-session/acpmux/composer/attachmentIntakeModel.ts
++++ b/webviews/src/agent-session/acpmux/composer/attachmentIntakeModel.ts
+@@ -485,18 +485,7 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
+         if (!preview) return;
+         setPending((chips) =>
+           chips.some((chip) => chip.id === id && !chip.failed && !chip.preview)
+-            ? chips.map((chip) =>
+-                chip.id === id
+-                  ? {
+-                      ...chip,
+-                      preview,
+-                      // Keep a late-header image held until its final shape is known. Revealing the
+-                      // preview first makes the composer grow to the fallback tile and then grow
+-                      // again when the header answers, which is two motions for one paste.
+-                      ...(chip.sizing && !chip.size ? {} : { sizing: false }),
+-                    }
+-                  : chip,
+-              )
++            ? chips.map((chip) => (chip.id === id ? { ...chip, preview, sizing: false } : chip))
+             : chips,
+         );
+       });
+diff --git a/webviews/src/agent-session/acpmux/composer/fieldGrowth.ts b/webviews/src/agent-session/acpmux/composer/fieldGrowth.ts
+index 92ce0844009..4d688056106 100644
+--- a/webviews/src/agent-session/acpmux/composer/fieldGrowth.ts
++++ b/webviews/src/agent-session/acpmux/composer/fieldGrowth.ts
+@@ -13,20 +13,29 @@ import { fieldGrowthMotion, type FieldGrowthArm } from "./fieldGrowth.experiment
+ // field lays out at its natural height (markdownField.css: auto, up to its cap); when an edit
+ // changes that height, this draws the field from the height it showed to the new one on the snap
+ // spring, at rest in 60 ms (fieldGrowth.experiment.ts arms; Leo 2026-11-23: "one good motion and
+-// feeling nigh instant"). A tile starts in the edit, a line in the field's resize observer.
+-// The transcript reserves the end height once and derives its offset from the height the
+-// field actually draws in each layout, with no render per frame (fieldGrowthEvent.ts).
++// feeling nigh instant"). It starts in the edit's own task, before the frame's layout and
++// observers, so the first frame still draws the old height, and tells the transcript
++// (fieldGrowthEvent.ts): it takes the end height into its room in one render and moves its rows
++// home on the same curve and clock, on the compositor, with no render per frame.
+ //
+-// The dock grows up from a fixed bottom edge (composerLocation.css). Keep the last line
+-// and its caret on that edge as the field opens. Anchoring them to the top instead put the
+-// new caret outside the field for two frames (composer-caret-frames.browser.test.ts).
+-// When a line or an attachment goes away, keep the surviving text on the moving top edge.
+-// Aligning it to the bottom immediately would drop it by the removed height on the first
+-// frame (composer-geometry-stable.test.ts).
++// Where the text rides: on the field's bottom edge, which never moves (the dock grows upward from it,
++// and the controls stand on it: composerLocation.css). Every line, the caret's and each attachment's
++// tile is drawn at its final place on the screen from the move's first frame, and only the top edge
++// glides, uncovering the top line as it rises or covering it as it falls (Leo 2026-11-22: "the caret
++// gets shot down past the composer as it goes" and "deleting attachments make the composer
++// AND the text jump in a layout shift instead of a smooth motion"). A growth holds the text's
++// end on the bottom edge by its scroll (`holdBottom`). Its top used to ride the moving top edge
++// instead: the new line, and the caret on it, came in below the field's bottom for the spring's
++// length (11 px out for two frames in Chromium, composer-caret-frames.browser.test.ts). A shrink
++// rides the top edge: what is left of the text sits above what went (a deleted line, a removed
++// attachment), so it moves with the top edge on the spring, and the field never shows less than
++// its text meanwhile. Padding the shrink's top to hold the bottom edge instead drew all of the
++// text that is left one removed height down in the first frame (25 px for an attachment,
++// composer-geometry-stable.test.ts).
+ // A growth that reaches the field's cap keeps the caret in view on every frame (caretInView.ts).
+ //
+ // A field whose top edge stays put instead (New Tab's, which grows downward from a fixed top:
+-// `--acpmux-field-grows: down` in newtab/screen.css) holds its text on that top edge (`holdText`), so
++// `--acpmux-field-grows: down` in newtab/screen.css) holds its text on that top edge (`holdTop`), so
+ // its text never moves on the screen either.
+ //
+ // A move to a height the text fits draws no scrollbar thumb (scrollers.ts SETTLING_SCROLLER_ATTRIBUTE):
+@@ -67,40 +76,56 @@ function tileArm(arm: FieldGrowthArm): FieldGrowthArm {
+ }
+ 
+ type Motion = {
++  /** The running animation; replaced, at the same time on the same curve, when an edit keeps its end. */
+   animation: Animation;
++  keyframes: Keyframe[];
++  timing: KeyframeAnimationOptions;
+   /** The height it lands on (px). */
+   to: number;
+   /** When it lands (performance.now). */
+   end: number;
+   /** The caret stays in view on each frame (caretInView); else the text keeps its end on the bottom edge. */
+   reveal: boolean;
++  /** The text holds the field's top edge (a shrink, New Tab's growth), else its bottom. */
++  holdsTop: boolean;
+   /** An attachment's move (`tileArm`); a retarget keeps its curve. */
+   tile: boolean;
+   /** The text's own size changes while it moves (a rewrap): retarget. */
+   observer: ResizeObserver | undefined;
+   /** Stops watching the motion gate (`watchMotionGate`). */
+   unwatch: () => void;
+-  /** Stops holding the text on its edge (`holdText`); nothing for a reveal. */
++  /** Stops holding the text on its edge (`holdBottom`, `holdTop`); nothing for a reveal. */
+   release: () => void;
+   /** Another clock plays it (a send's collapse claimed by the transcript): a same-end call leaves it. */
+   ridden?: boolean;
+ };
+ 
+-/** The field's height is the only animation. While the draft fits its destination, clip it to
+- *  the moving field and let layout pin it to the fixed edge. A second animation on the editor,
+- *  even given the same startTime, could start a frame late in WebKit. Clipping also prevents the
+- *  browser's caret reveal from scrolling the shorter box between frames. */
+-function holdText(field: HTMLElement, top: boolean): () => void {
+-  const reset = () => {
+-    if (field.scrollTop) field.scrollTop = 0;
++/** While a growth holds the text's end on the field's bottom edge, keeps the field scrolled to its
++ *  end. As the field grows the engine clamps its scroll by as much, so the text's end stays put; the
++ *  engine's own caret reveal at each key typed while the field still moves (ProseMirror's
++ *  handleScrollToSelection is held off, the engine's is not) cannot scroll it elsewhere: a scroll
++ *  event runs in the frame's steps before paint, so the reset lands in the frame it would have
++ *  drawn. Mid-move the text fits the height it lands on, so the person's own scroll has nowhere to
++ *  go. */
++function holdBottom(field: HTMLElement): () => void {
++  const hold = () => {
++    const end = field.scrollHeight - field.clientHeight;
++    if (Math.abs(field.scrollTop - end) > 0.5) field.scrollTop = end;
+   };
+-  reset();
+-  field.addEventListener("scroll", reset);
+-  field.setAttribute("data-growth-edge", top ? "top" : "bottom");
+-  return () => {
+-    field.removeEventListener("scroll", reset);
+-    field.removeAttribute("data-growth-edge");
++  hold();
++  field.addEventListener("scroll", hold, { passive: true });
++  return () => field.removeEventListener("scroll", hold);
++}
++
++/** While a growth on a field that grows downward holds its text on the fixed top edge, keeps the
++ *  field scrolled to its top (the engine's caret reveal in the shorter box would scroll it). */
++function holdTop(field: HTMLElement): () => void {
++  const hold = () => {
++    if (field.scrollTop !== 0) field.scrollTop = 0;
+   };
++  hold();
++  field.addEventListener("scroll", hold, { passive: true });
++  return () => field.removeEventListener("scroll", hold);
+ }
+ 
+ /** Calls `still` when the motion gate of `field`'s page leaves full motion while a growth runs: the
+@@ -127,23 +152,13 @@ function watchMotionGate(field: HTMLElement, still: () => void): () => void {
+ /** The motion running on each field (`.acpmux-md-field`), read by caretInView. */
+ const moving = new WeakMap<HTMLElement, Motion>();
+ 
+-/** Whether layout holds the text on an edge of `scroller`: the caret's own reveal waits for
++/** Whether `scroller`'s move holds its text on the bottom edge now: the caret's own reveal waits for
+  *  it to land (the text is already where it lands). */
+ export function growthHoldsText(scroller: HTMLElement): boolean {
+   const motion = moving.get(scroller);
+   return motion !== undefined && !motion.reveal;
+ }
+ 
+-/** Puts back the effect `follow` took off `animation` to read the field's natural height, on the clock
+- *  it ran on. An animation with no effect is finished: it holds its current time and drops its start
+- *  time, so given its effect back it played on from a new start resolved a frame later. Each same-end
+- *  call mid-move (a tile's render, a key on the same line) drew one still frame: the composer rose
+- *  15.9 px, held a frame, then rose 85 px more (oneMotion.ts `restart`, composer-moves-as-one). */
+-function reattach(animation: Animation, effect: AnimationEffect | null, startTime: CSSNumberish | null): void {
+-  animation.effect = effect;
+-  if (startTime !== null && animation.startTime !== startTime) animation.startTime = startTime;
+-}
+-
+ /** Keyframes and timing of a move from `from` to `to` px on `arm`, over at most `remaining` ms. */
+ function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?: number) {
+   const frame = (height: number): Keyframe => ({ height: `${height}px` });
+@@ -152,14 +167,9 @@ function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?:
+     // The spring sampled as height keyframes (linearly interpolated), so every engine runs it the
+     // same, with no `linear()` easing (WebKit before Safari 17.2 has none).
+     const { durationMs, progress } = springCurve(spring);
+-    // Do not leave a subpixel tail between two painted frames. WebKit can sample the last spring
+-    // segment just before its final keyframe, paint a still frame, then paint the remaining tail as
+-    // a second move. Holding the target for the final fifth of the sampled curve keeps the last
+-    // visible step part of the same motion while preserving the spring's settled endpoint.
+-    const settled = progress.map((value, index) => (index >= progress.length - 5 ? 1 : value));
+     return {
+-      progress: settled,
+-      keyframes: settled.map((value) => frame(from + (to - from) * value)),
++      progress,
++      keyframes: progress.map((value) => frame(from + (to - from) * value)),
+       // A retarget keeps the motion's end, but never runs longer than the arm's own move.
+       duration: remaining === undefined ? durationMs : Math.max(remaining, Math.min(MOTION_MS.quick, durationMs)),
+       easing: "linear",
+@@ -184,31 +194,12 @@ export function fieldGrowth(external: () => boolean): Plugin {
+       // ends in the rAF of the frame after it: a later resize (a window rewrap) is not an edit's growth.
+       let editWaitingForResize = false;
+       let editWait = 0;
+-      let movingRetargetWait = 0;
+-      let movingRetargetGeneration = 0;
+       const endEditWait = () => {
+         editWaitingForResize = false;
+         if (scroller) markGrowthPending(scroller, false);
+         if (editWait) cancelAnimationFrame(editWait);
+         editWait = 0;
+       };
+-      // A run of backspaces or fast typing is one edit from the person's point of view. Do not
+-      // retarget the field once per ProseMirror transaction: WebKit can paint the first retarget,
+-      // hold for a frame, then paint the next one as a second motion. Wait for one quiet painted
+-      // frame and measure the final text height once.
+-      const deferMovingRetarget = (tile: boolean) => {
+-        const seen = ++movingRetargetGeneration;
+-        if (movingRetargetWait || typeof requestAnimationFrame !== "function") return;
+-        movingRetargetWait = requestAnimationFrame(() => {
+-          movingRetargetWait = 0;
+-          if (seen !== movingRetargetGeneration) {
+-            deferMovingRetarget(tile);
+-            return;
+-          }
+-          const field = scroller;
+-          if (field && moving.has(field)) follow(undefined, tile);
+-        });
+-      };
+       // The height the field last drew at rest, kept as it changes for any reason (a rewrap, the
+       // window's cap) by the field's own observer, which delivers after the edit that changes it.
+       let shown = -1;
+@@ -275,7 +266,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
+           const measured = entry?.target === field ? field.getBoundingClientRect().height : undefined;
+           if (editWaitingForResize && measured !== undefined) {
+             endEditWait();
+-            follow(measured, false, true);
++            follow(measured);
+           } else if (measured !== undefined) {
+             shown = measured;
+           }
+@@ -321,7 +312,6 @@ export function fieldGrowth(external: () => boolean): Plugin {
+       const land = (field: HTMLElement) => {
+         const motion = moving.get(field);
+         if (!motion) return;
+-        dropHold();
+         moving.delete(field);
+         unsettle(field);
+         motion.observer?.disconnect();
+@@ -329,11 +319,11 @@ export function fieldGrowth(external: () => boolean): Plugin {
+         motion.release();
+         motion.animation.cancel();
+       };
+-      const run = (field: HTMLElement, motion: Motion) => {
+-        const { animation } = motion;
++      /** Runs `motion` as `animation`, and lets the field rest when it ends. */
++      const run = (field: HTMLElement, motion: Motion, animation: Animation) => {
++        motion.animation = animation;
+         const done = () => {
+-          if (moving.get(field) !== motion) return;
+-          dropHold();
++          if (moving.get(field) !== motion || motion.animation !== animation) return;
+           moving.delete(field);
+           unsettle(field);
+           motion.observer?.disconnect();
+@@ -354,42 +344,24 @@ export function fieldGrowth(external: () => boolean): Plugin {
+       // serializes a length to six significant digits ("237.3828125px" reads "237.383px"), so a string
+       // compare never matched a mid-motion height and the field kept it for good, tall and empty after a
+       // long paste was cleared (cmux#75373).
+-      let held: { field: HTMLElement; height: string; prior: string; frame: number } | undefined;
++      let held: { field: HTMLElement; height: string; frame: number } | undefined;
+       /** Drops the one-frame hold now, unless something else set the field's height since. */
+       const dropHold = () => {
+         const hold = held;
+         if (!hold) return;
+         held = undefined;
+         cancelAnimationFrame(hold.frame);
+-        if (hold.field.style.height === hold.height) hold.field.style.height = hold.prior;
++        if (hold.field.style.height === hold.height) hold.field.style.removeProperty("height");
+       };
+       const holdFirstFrame = (field: HTMLElement, height: number) => {
+         dropHold();
+-        const prior = field.style.height;
+         field.style.height = `${height}px`;
+-        held = { field, prior, height: field.style.height, frame: requestAnimationFrame(dropHold) };
+-      };
+-      /**
+-       * Reads the field's natural box height without taking the running effect off it. The scroll
+-       * height is independent of the animated client height, and the max-height clamp is the only
+-       * other limit on this box. This is used to recognize an unchanged target before the precise
+-       * detach-and-measure path. Detaching an unchanged effect can leave WebKit or Chromium with a
+-       * still painted frame when it is reattached, which is a second motion to the one-motion judge.
+-       */
+-      const naturalHeight = (field: HTMLElement): number => {
+-        const maxHeight = Number.parseFloat(getComputedStyle(field).maxHeight);
+-        const contentHeight = field.scrollHeight;
+-        return Number.isFinite(maxHeight) ? Math.min(contentHeight, maxHeight) : contentHeight;
++        held = { field, height: field.style.height, frame: requestAnimationFrame(dropHold) };
+       };
+       const follow = (measuredTo?: number, tile = false, afterLayout = false) => {
+         const field = scroller;
+         if (!field) return;
+         const running = moving.get(field);
+-        // A retarget replaces the running effect before the next paint. Holding the field's
+-        // current height here would add a visible still frame between the old and new effects
+-        // (the attachment path's second shape read), which the one-motion judge correctly sees
+-        // as a restart. The hold remains for a move first started by a post-layout observer.
+-        const retargeting = running !== undefined;
+         // Where the field is drawn now: mid-motion, the motion's height this frame.
+         const from = running ? field.getBoundingClientRect().height : shown;
+         // A hold from an earlier call is drawn in `from`; every read of the field's natural height below
+@@ -397,32 +369,20 @@ export function fieldGrowth(external: () => boolean): Plugin {
+         dropHold();
+         // Its natural height, with no motion on it. Taller for that read, the field would clamp its
+         // scroll to the taller box's end: the scroll it draws with is kept.
+-        const scrolled = field.scrollTop;
+-        const outside = external();
+-        const full = arm !== "instant" && motionMode(field.ownerDocument) === "full";
+-        const moves = full && !outside;
+-        // A running animation already owns this target. Keep its effect attached when the independent
+-        // scroll-height read agrees, since removing and restoring the effect can cost one painted
+-        // frame even when no retarget is needed. The precise read below is reserved for a changed
+-        // target, where a new animation must start from the height drawn on this frame.
+-        if (running && measuredTo === undefined) {
+-          const target = naturalHeight(field);
+-          if ((running.ridden || moves) && Math.abs(target - running.to) < 0.5) {
+-            shown = target;
+-            field.scrollTop = running.reveal ? scrolled : 0;
+-            return;
+-          }
++        if (running?.ridden) {
++          // A collapse the transcript plays on the send's clock: a call that ends where it lands (a second
++          // transaction of the clear) leaves it riding. Replayed on its own clock it drew the tall field
++          // again during the rows' glide and collapsed after them. Read with its effect off, kept paused.
++          const effect = running.animation.effect;
++          running.animation.effect = null;
++          const natural = measuredTo ?? field.getBoundingClientRect().height;
++          running.animation.effect = effect;
++          if (Math.abs(natural - running.to) < 0.5) return;
+         }
+-        // Measure with the effect detached. A second keystroke on the same line must leave the
+-        // original Animation intact, including its listeners and the transcript following it.
+-        const effect = running?.animation.effect;
+-        const startTime = running?.animation.startTime ?? null;
+-        if (running) running.animation.effect = null;
++        const started = running?.animation.startTime ?? null;
++        const scrolled = field.scrollTop;
++        running?.animation.cancel();
+         const to = measuredTo ?? field.getBoundingClientRect().height;
+-        if (running?.ridden && Math.abs(to - running.to) < 0.5) {
+-          reattach(running.animation, effect ?? null, startTime);
+-          return;
+-        }
+         shown = to;
+         // The rects include the composer's density zoom; line height and keyframes are in its CSS pixels. Unscaled, a
+         // zoomed composer (every density but Default) animated toward the wrong height and jumped at the end.
+@@ -431,10 +391,20 @@ export function fieldGrowth(external: () => boolean): Plugin {
+         const scale = cssHeight > 0 && to > 0 ? to / cssHeight : 1;
+         // Read before the same-end path: an edit after motion went off (or a value set from outside)
+         // lands a running growth instead of playing it on.
++        const outside = external();
++        const full = arm !== "instant" && motionMode(field.ownerDocument) === "full";
++        const moves = full && !outside;
+         if (running && moves && Math.abs(to - running.to) < 0.5) {
+-          reattach(running.animation, effect ?? null, startTime);
+-          field.scrollTop = running.reveal ? scrolled : 0;
+-          if (afterLayout && !retargeting) holdFirstFrame(field, from / scale);
++          // The same end (a second edit on the same line, the text's observer's first call): the
++          // motion goes on where it was, on the same curve and clock. A started animation given its
++          // start time runs from the next frame; left pending it would hold a frame still.
++          const again = field.animate(running.keyframes, running.timing);
++          if (started !== null) again.startTime = started;
++          // A reveal keeps the scroll it drew with; a growth that holds the text's end keeps it at the
++          // end (`holdBottom` runs on the scroll this sets); a shrink or a downward growth, its top.
++          field.scrollTop = running.reveal ? scrolled : running.holdsTop ? 0 : field.scrollHeight - field.clientHeight;
++          run(field, running, again);
++          if (afterLayout) holdFirstFrame(field, from / scale);
+           return;
+         }
+         if (running) land(field);
+@@ -463,7 +433,9 @@ export function fieldGrowth(external: () => boolean): Plugin {
+         );
+         const timing = { duration, easing };
+         const animation = field.animate(keyframes, timing);
+-        // Retarget from the drawn height on this frame of the document timeline.
++        // Started now on the document's clock, not left pending: WebKit holds a pending animation a
++        // few frames, which the rows' move (VirtualTranscript) would run ahead of. A retarget moves
++        // on in the next frame from where the field is drawn.
+         const timeline = field.ownerDocument.timeline?.currentTime;
+         if (typeof timeline === "number") animation.startTime = timeline;
+         if (running && reveal) field.scrollTop = scrolled;
+@@ -490,13 +462,18 @@ export function fieldGrowth(external: () => boolean): Plugin {
+             : undefined;
+         const motion: Motion = {
+           animation,
++          keyframes,
++          timing,
+           to,
+           end: now + duration,
+           reveal,
++          holdsTop,
+           tile: tileMove,
+           observer,
+           unwatch: watchMotionGate(field, () => land(field)),
+-          release: reveal ? () => {} : holdText(field, holdsTop),
++          // The text fits the height it lands on: a growth holds its end on the bottom edge by the scroll,
++          // which reaches 0 as the field lands; a shrink (and New Tab's growth) holds it on the top.
++          release: reveal ? () => {} : holdsTop ? holdTop(field) : holdBottom(field),
+         };
+         moving.set(field, motion);
+         // Read at the end height above: the text fits the field it lands on, so no thumb meanwhile.
+@@ -504,14 +481,13 @@ export function fieldGrowth(external: () => boolean): Plugin {
+         // A mark the edit's own frame left (the draft a line over the motion's height, composerScrollLane.ts
+         // flashThumbOnLength, told before this) is the motion's too: the draft fits where it lands.
+         if (!capped) unmarkScrolling(field);
+-        run(field, motion);
+-        if (afterLayout && !retargeting) holdFirstFrame(field, from / scale);
++        run(field, motion, animation);
++        if (afterLayout) holdFirstFrame(field, from / scale);
+         observer?.observe(view.dom);
+-        // Give the dock both endpoints and the identity of the animation it follows.
++        // The transcript takes the end height into its room now and moves its rows on this curve.
+         let claimed = !outside;
+         if (outside) motion.ridden = true;
+         const detail: FieldGrowthDetail = {
+-          from,
+           to,
+           easing,
+           duration,
+@@ -545,19 +521,17 @@ export function fieldGrowth(external: () => boolean): Plugin {
+           // Keep the synchronous path for engines without ResizeObserver; the observer is the
+           // signal that makes the deferred path safe on supported engines.
+           const immediate =
+-            newTile || external() || restObserver === undefined || typeof requestAnimationFrame !== "function";
++            newTile ||
++            external() ||
++            moving.has(scroller!) ||
++            restObserver === undefined ||
++            typeof requestAnimationFrame !== "function";
+           if (immediate) {
+             endEditWait();
+             follow(undefined, newTile);
+             observeTiles();
+             return;
+           }
+-          if (moving.has(scroller!)) {
+-            endEditWait();
+-            deferMovingRetarget(false);
+-            observeTiles();
+-            return;
+-          }
+           // A stable-height key must not synchronously read layout. If this edit wraps or unwraps
+           // the field, its observer delivers the measured end height before paint and starts the
+           // same growth motion from `shown`.
+@@ -574,9 +548,6 @@ export function fieldGrowth(external: () => boolean): Plugin {
+           view.dom.removeEventListener(TILE_SHAPE_EVENT, shaped);
+           tileObserver?.disconnect();
+           tileMutations?.disconnect();
+-          if (movingRetargetWait) cancelAnimationFrame(movingRetargetWait);
+-          movingRetargetWait = 0;
+-          movingRetargetGeneration++;
+           endEditWait();
+           restObserver?.disconnect();
+           dropHold();
+diff --git a/webviews/src/agent-session/acpmux/composer/fieldGrowthEvent.ts b/webviews/src/agent-session/acpmux/composer/fieldGrowthEvent.ts
+index 2a4df995f70..2160b3feb6f 100644
+--- a/webviews/src/agent-session/acpmux/composer/fieldGrowthEvent.ts
++++ b/webviews/src/agent-session/acpmux/composer/fieldGrowthEvent.ts
+@@ -1,8 +1,8 @@
+-import { followDrawn, type DrawnFollower } from "../../../layout/motionOwner";
+ /// The prompt field's growth motion, told to what moves with it (fieldGrowth.ts). Dispatched on the
+ /// field (`.acpmux-md-field`), bubbling, in the edit's own task as the motion starts or retargets.
+-/// The transcript reserves the final height once. Both dock observers derive the row offset
+-/// from the measured field height before paint.
++/// The transcript (VirtualTranscript) takes the field's end height into its room at once, in one
++/// render, and moves its rows from where they are drawn on the same curve and clock, so no frame of
++/// the motion renders it again.
+ export const FIELD_GROWTH_EVENT = "acpmux-field-growth";
+ 
+ /// An attachment tile in the text took a new shape with no edit (its header read, its loading tile
+@@ -34,17 +34,14 @@ export function growthPendingIn(root: Element): boolean {
+ }
+ 
+ export type FieldGrowthDetail = {
+-  /// The drawn height when this edit took over, including a retarget mid-flight.
+-  from: number;
+   /// The height the field lands on (px); its drawn height minus this is what the stack has yet to grow.
+   to: number;
+   /// The motion's curve as progress points from 0 to 1, run linearly over `duration` (the spring
+-  /// arms); unset, a two-point move on `easing`. The owner's own: nothing that moves with the field
+-  /// animates on it (a second clock, layout/motionOwner.ts); scripts/check-one-clock.ts counts reads.
++  /// arms); unset, a two-point move on `easing`.
+   progress?: readonly number[];
+   easing: string;
+   duration: number;
+-  /// The field animation identifies this edit and signals its finish or cancellation.
++  /// The field's own animation: what moves with it starts on its start time (the same frame).
+   animation: Animation;
+   /// Set for a change of the value from outside (a send clearing a tall prompt): the field lands at
+   /// once, as such a change always did, unless a listener calls `claim` during the dispatch and plays
+@@ -54,19 +51,17 @@ export type FieldGrowthDetail = {
+ 
+ export type FieldGrowthEvent = CustomEvent<FieldGrowthDetail>;
+ 
+-/** The transcript's rows follow the field's growth (layout/motionOwner.ts: one owner, one clock). The
+- *  dock observer runs after each frame's layout and before its paint whenever the field changes height;
+- *  `update` there reads the height the field draws and places the rows from it, on `transform` (the
+- *  reader's follow chase owns `translate`). Nothing here has a timing, curve or start of its own, so even a
+- *  stalled frame or a retarget cannot move the rows apart from the field. */
+-export function followFieldHeight(
+-  rows: HTMLElement,
+-  field: HTMLElement,
+-  { from, to }: Pick<FieldGrowthDetail, "from" | "to">,
+-  start: number,
+-  end: number,
+-) {
+-  return followDrawn(rows, () => field.getBoundingClientRect().height, from, to, start, end);
++/// `delta` px to 0 on the growth's curve, as translate keyframes (what moves with the field).
++export function growthTranslate(detail: FieldGrowthDetail, delta: number): Keyframe[] {
++  const progress = detail.progress ?? [0, 1];
++  return progress.map((value) => ({ translate: `0 ${delta * (1 - value)}px` }));
+ }
+ 
+-export type FieldFollower = DrawnFollower;
++/// `frames` (translate keyframes, as `growthTranslate` makes) moved by `by` px each: a move replayed on
++/// the same clock this far over draws where the first did, laid out `by` px higher.
++export function shiftTranslate(frames: readonly Keyframe[], by: number): Keyframe[] {
++  return frames.map((frame) => {
++    const y = Number.parseFloat(String(frame.translate ?? "0 0").split(" ")[1] ?? "") || 0;
++    return { ...frame, translate: `0 ${y + by}px` };
++  });
++}
+diff --git a/webviews/src/agent-session/acpmux/composer/inlineCaret.ts b/webviews/src/agent-session/acpmux/composer/inlineCaret.ts
+index fcbde9219ff..1d82e643ec7 100644
+--- a/webviews/src/agent-session/acpmux/composer/inlineCaret.ts
++++ b/webviews/src/agent-session/acpmux/composer/inlineCaret.ts
+@@ -125,9 +125,6 @@ export function inlineCaretPlugin(): Plugin {
+       caret.className = "acpmux-md-caret";
+       caret.setAttribute("aria-hidden", "true");
+       let field: HTMLElement | null = null;
+-      // Anchor the bar to the same box as the text. During growth the editor changes its
+-      // position inside the field without changing size, so it need not send a resize.
+-      const root = view.dom.closest<HTMLElement>(".acpmux-md-root");
+       let stopFieldEvents: (() => void) | undefined;
+       let last = "";
+       const hide = () => {
+@@ -149,7 +146,7 @@ export function inlineCaretPlugin(): Plugin {
+         if (!(block instanceof HTMLElement)) return hide();
+         if (!field) {
+           field = view.dom.closest<HTMLElement>(".acpmux-md-field") ?? view.dom.parentElement;
+-          (root ?? field)?.append(caret);
++          field?.append(caret);
+           if (field) {
+             const redraw = () => {
+               last = "";
+@@ -178,16 +175,15 @@ export function inlineCaretPlugin(): Plugin {
+               observed.add(chip);
+               observer.observe(chip);
+             }
+-        const anchor = root ?? field;
+-        const box = anchor.getBoundingClientRect();
+-        const scale = anchor.offsetWidth > 0 ? box.width / anchor.offsetWidth || 1 : 1;
++        const box = field.getBoundingClientRect();
++        const scale = field.offsetWidth > 0 ? box.width / field.offsetWidth || 1 : 1;
+         const place = caretPlace(view, block, scale);
+         if (!place) return hide();
+         // In the field's scrolled content, so a scroll carries the caret with the text.
+         const width = parseFloat(getComputedStyle(caret).width) || 2;
+-        // Convert the selection to the CSS coordinates of the bar's containing block.
+-        const left = (place.x - box.left) / scale - width / 2 - anchor.clientLeft + anchor.scrollLeft;
+-        const top = (place.top - box.top) / scale - anchor.clientTop + anchor.scrollTop;
++        // Viewport px back to the field's own CSS px, where its absolute children are placed.
++        const left = (place.x - box.left) / scale - width / 2 - field.clientLeft + field.scrollLeft;
++        const top = (place.top - box.top) / scale - field.clientTop + field.scrollTop;
+         const height = (place.bottom - place.top) / scale;
+         const color = getComputedStyle(view.dom).caretColor;
+         const key = `${left}:${top}:${height}:${color}`;
+diff --git a/webviews/src/agent-session/acpmux/conversation/compoundPlay.ts b/webviews/src/agent-session/acpmux/conversation/compoundPlay.ts
+index f2f70c48adc..0e74f470c70 100644
+--- a/webviews/src/agent-session/acpmux/conversation/compoundPlay.ts
++++ b/webviews/src/agent-session/acpmux/conversation/compoundPlay.ts
+@@ -67,7 +67,7 @@ function growField(root: ParentNode, lines: number) {
+     easing: MOTION_SETTLE,
+   });
+   field.style.height = `${to}px`;
+-  const detail: FieldGrowthDetail = { from, to, easing: MOTION_SETTLE, duration, animation };
++  const detail: FieldGrowthDetail = { to, easing: MOTION_SETTLE, duration, animation };
+   field.dispatchEvent(new CustomEvent(FIELD_GROWTH_EVENT, { bubbles: true, detail }));
+ }
+ 
+diff --git a/webviews/src/agent-session/acpmux/list/AnchoredList.tsx b/webviews/src/agent-session/acpmux/list/AnchoredList.tsx
+index 70edaf71bc0..07ba1175f75 100644
+--- a/webviews/src/agent-session/acpmux/list/AnchoredList.tsx
++++ b/webviews/src/agent-session/acpmux/list/AnchoredList.tsx
+@@ -165,8 +165,6 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
+   // The reader's wheel over a rise of the rows with the prompt field (listDockMotion.ts).
+   const [riseView] = useState(() => ({
+     follows: () => engine.following,
+-    // Blank room held under the rows (a running turn's held tail): the stack's change comes out of it first.
+-    floor: () => engine.blankUnder,
+     moveBy: (delta: number) => engine.moveBy(delta),
+   }));
+   const stack = useListDock(dock, scroller, sessionId, queueIds, riseView);
+diff --git a/webviews/src/agent-session/acpmux/list/listDockMotion.ts b/webviews/src/agent-session/acpmux/list/listDockMotion.ts
+index 56d64775c8d..6ad7c9d902d 100644
+--- a/webviews/src/agent-session/acpmux/list/listDockMotion.ts
++++ b/webviews/src/agent-session/acpmux/list/listDockMotion.ts
+@@ -1,15 +1,23 @@
+ // What moves the anchored list's rows with the bottom stack on a clock that is not the engine's.
+-// The engine places rows above the stack in one pass. On a field edit the dock observer reads
+-// the drawn field height and offsets the thread with followFieldHeight. The thread has no
+-// animation of its own. If a following view overflows, it takes its room in the idle lane once
+-// the field lands, or when another change needs it. This keeps the key frame free of renders.
+-// Under load the render in the key's frame cost the growth its frames (Leo, 2026-12-08: "the
++// The engine places the rows over the stack's reach in the pass that hears of it, so a stack that
++// changes height would move every row of a view that follows in one frame. Two changes ease instead,
++// as on the shipped list (VirtualTranscript's dock effect), each with the thread's `translate` alone
++// on top of the engine's final layout: no height the engine reads changes, and nothing here writes an offset.
++// - The prompt field's growth (composer/fieldGrowth.ts): the field draws from the height it showed to
++//   its text's height on its own short motion. The stack is measured as it is once the field lands,
++//   once, as the motion starts, and the rows start where they were drawn and go home on the field's
++//   curve and clock. So the rows rest the same distance over the composer on every frame, and no
++//   frame of the motion measures or renders again. A view that follows its latest row and overflows
++//   renders nothing in the key's frame (chat-render-pipeline.md stage 7): its rows ride the field's
++//   curve up by the growth on `translate` (the compositor), and the room takes the end height once,
++//   in the idle lane after the field lands, or at once when anything else moves (`takeRoom`).
++//   Under load the render in the key's frame cost the growth its frames (Leo, 2026-12-08: "the
+ //   composer growing animation loses frames under load"). A typed edit's growth can start in the field's own
+ //   observer, after the stack's observer heard of the field at its text's height: taken then, the
+ //   rows led the field by a line for one frame (agent-pane-queue-scroll-bottom, "a new line in the
+ //   composer": a gap of 78.75 px against the 56 px rest gap). The stack's observer leaves a change a
+ //   growth is still to claim to the growth's event, which comes in the same round.
+-// The stack's own change of height (an ask that comes or goes, the composer's card with no edit):
++// - The stack's own change of height (an ask that comes or goes, the composer's card with no edit):
+ //   the room takes the new height at once, and the rows glide home on the fold's clock.
+ // The running tray, the queue and an ask that folds move on clocks of their own, frame by frame: the
+ // room takes each frame's height and the rows ride with it, with no glide on top.
+@@ -25,8 +33,8 @@ import {
+   type FieldGrowthDetail,
+   type FieldGrowthEvent,
+   growthPendingIn,
+-  type FieldFollower,
+-  followFieldHeight,
++  growthTranslate,
++  shiftTranslate,
+ } from "../composer/fieldGrowthEvent";
+ import { pageLanes } from "../schedule";
+ import { TRAY_GHOST } from "../subagents/trayMotionModel";
+@@ -79,11 +87,18 @@ export function watchDockMotion(
+     return () => (mark.isConnected ? (last = mark.getBoundingClientRect().top) : last);
+   };
+   /// The field whose growth plays, and the height it lands on.
+-  let growth: { field: HTMLElement; detail: FieldGrowthDetail } | undefined;
++  let growth: { field: HTMLElement; to: number } | undefined;
+   /// The rows' move with the field.
+-  let rise: FieldFollower | undefined;
+-  /// The reader's wheel freezes the current transform without stopping the field.
+-  let held: { move: FieldFollower; timer: ReturnType<typeof setTimeout> | undefined } | undefined;
++  let rise: Animation | undefined;
++  /// The rise the reader's wheel holds, and its timer and listener.
++  /// `over`: a rise held before its room was taken (`deferred`), whose room went under it since; played
++  /// on, it goes on laid over by that much, so it lands on the room as an undeferred rise does.
++  let held: { move: Animation; timer: ReturnType<typeof setTimeout> | undefined; over?: number } | undefined;
++  /// How far the thread is drawn from its layout, in px (the moves on it, composed).
++  const drawnY = (rows: HTMLElement) => {
++    const value = getComputedStyle(rows).translate;
++    return value && value !== "none" ? Number.parseFloat(value.split(" ")[1] ?? "") || 0 : 0;
++  };
+   /// Ends the hold. `home`: the rise plays on from where it stopped. Else it goes, and what it drew
+   /// goes into the offset, so no row moves on screen.
+   const release = (home: boolean) => {
+@@ -93,12 +108,19 @@ export function watchDockMotion(
+     clearTimeout(hold.timer);
+     view.removeEventListener("scroll", scrolled);
+     if (rise !== hold.move) return;
+-    if (home && growth) return hold.move.update();
++    if (home) {
++      const effect = hold.move.effect;
++      if (hold.over !== undefined && riseKeys && effect instanceof KeyframeEffect) {
++        effect.setKeyframes(shiftTranslate(riseKeys, hold.over));
++        effect.updateTiming({ fill: "none" });
++      }
++      return hold.move.play();
++    }
+     const rows = thread();
+-    const before = rows?.getBoundingClientRect().top ?? 0;
++    const before = rows ? drawnY(rows) : 0;
+     hold.move.cancel();
+     rise = undefined;
+-    if (rows && !home) list?.moveBy(rows.getBoundingClientRect().top - before);
++    if (rows) list?.moveBy(drawnY(rows) - before);
+   };
+   const quietSoon = () => {
+     if (!held) return;
+@@ -116,9 +138,18 @@ export function watchDockMotion(
+   const wheeled = (event: WheelEvent) => {
+     if (!list || event.deltaY >= 0 || event.ctrlKey) return;
+     if (held) return quietSoon();
+-    // No read or write on the wheel frame. The observer leaves this offset alone until release.
++    // A rise whose room waits for the field (`deferred`) is held as drawn: taking the room now would
++    // redraw the rows' move in the wheel's frame. Its room goes under it once the field lands, the view
++    // off the latest row (`takeRoom`). Else the room first: a held rise is one whose room is taken, so
++    // what it drew can go into the offset.
++    if (!(deferred && rise?.playState === "running")) takeRoom();
+     const move = rise;
+-    if (!move || !growth) return;
++    if (!move || move.playState !== "running") return;
++    // A pause alone takes at the next frame, a frame of the rise later than the rows are drawn: the
++    // time it shows now, set again, takes at once.
++    const at = move.currentTime;
++    move.pause();
++    if (at !== null) move.currentTime = at;
+     held = { move, timer: undefined };
+     view.addEventListener("scroll", scrolled, { passive: true });
+     quietSoon();
+@@ -126,8 +157,8 @@ export function watchDockMotion(
+   view.addEventListener("wheel", wheeled, { capture: true, passive: true });
+   const toGrow = () => {
+     if (!growth) return 0;
+-    if (growth.field.isConnected && growth.field.getAnimations().includes(growth.detail.animation))
+-      return growth.detail.to - growth.field.getBoundingClientRect().height;
++    if (growth.field.isConnected && growth.field.getAnimations().length > 0)
++      return growth.to - growth.field.getBoundingClientRect().height;
+     const left = !growth.field.isConnected;
+     growth = undefined;
+     // A rise the reader holds outlives the field's growth: it stays where it is drawn until they are
+@@ -156,8 +187,7 @@ export function watchDockMotion(
+   /// Growth events heard, so a wait for one knows whether it came.
+   let growths = 0;
+   /// A growth whose field still moves; a landed one (its room still deferred) claims no new edit.
+-  const growthMoving = () =>
+-    !!growth && growth.field.isConnected && growth.field.getAnimations().includes(growth.detail.animation);
++  const growthMoving = () => !!growth && growth.field.isConnected && growth.field.getAnimations().length > 0;
+   const resized = () => {
+     // An edit's growth is still to start: its event takes this change, on the field's curve. One no
+     // growth claims by the next frame is taken then. A growth that already landed (its room waiting
+@@ -175,19 +205,18 @@ export function watchDockMotion(
+       }
+       return;
+     }
+-    if (!held) rise?.update();
+     const rows = thread();
+     const own = ownClockMoved();
+     // The field's own frames while its room waits for it to land (`deferred`): the rows ride it, and
+     // nothing renders. Anything else that moved, or a field that landed elsewhere, takes the room now.
+     if (deferred && growth && !own && !asksFolding()) {
+-      if (growth.field.getAnimations().includes(growth.detail.animation)) return;
++      if (growth.field.getAnimations().length > 0) return;
+       // perf-hot: no render in the growth's last frame composer-field-growth. The field landed where its
+-      // growth went, and the held transform draws the rows where the room puts them: taking the
++      // growth went, and the rise (fill forwards) draws the rows where the room puts them: taking the
+       // room here rendered the transcript twice in the field's last frame (6 of 6 keys under load,
+-      // composer-shift-enter-load.test.ts). It waits for the idle lane, as the field's finish does
++      // composer-shift-enter-load.test.ts). It waits for the idle lane, as the rise's finish does
+       // (chat-render-pipeline.md R11: work the frame does not show), or for whatever measures first.
+-      if (growth.field.isConnected && Math.abs(growth.field.getBoundingClientRect().height - growth.detail.to) < 0.5) {
++      if (growth.field.isConnected && Math.abs(growth.field.getBoundingClientRect().height - growth.to) < 0.5) {
+         const move = rise;
+         pageLanes().idle(roomKey, () => {
+           if (rise === move && deferred) takeRoom();
+@@ -195,9 +224,13 @@ export function watchDockMotion(
+         return;
+       }
+     }
+-    // A field that changed height with no motion of its own while its room waited: the room goes in now
+-    // and the rows move with it in this frame, as the field did. Landing never starts a glide (one clock).
+-    takeRoom();
++    // The field changed height with no motion of its own while its room waited (an edit whose growth
++    // played no motion): the rows move with it in the same frame, as the field did, not on a glide.
++    const snapped =
++      deferred && growth && !own && !growthMoving() && growth.field.isConnected
++        ? Math.abs(growth.to - growth.field.getBoundingClientRect().height)
++        : 0;
++    takeRoom(snapped);
+     if (!rows || growth || own || asksFolding()) return measure(toGrow());
+     const top = drawnAt(rows);
+     const before = top();
+@@ -209,35 +242,94 @@ export function watchDockMotion(
+   /// A growth whose room the list has not taken yet (`riseFirst`): the rows ride `rise` up to where the
+   /// room puts them, and the room is taken once, as the field lands (`takeRoom`). `from`: the field's
+   /// height as the growth started, so a retarget knows the whole rise.
+-  let deferred: { from: number } | undefined;
+-  // Commit the room once. Only a field still in flight can move the rows from here.
+-  function takeRoom() {
+-    if (!deferred) return;
++  let deferred: { detail: FieldGrowthDetail; from: number } | undefined;
++  /// The rise's keyframes from `start` px to `end` px on the growth's curve.
++  const riseFrames = (detail: FieldGrowthDetail, start: number, end: number): Keyframe[] =>
++    (detail.progress ?? [0, 1]).map((value) => ({ translate: `0 ${start + (end - start) * value}px` }));
++  /// The keyframes `rise` plays, so a room taken mid-growth replays them laid over (`takeRoom`).
++  let riseKeys: Keyframe[] | undefined;
++  const playRise = (rows: HTMLElement, detail: FieldGrowthDetail, frames: Keyframe[], fill: FillMode) => {
++    const move = rows.animate(frames, {
++      duration: detail.duration,
++      easing: detail.progress ? "linear" : detail.easing,
++      composite: "add",
++      fill,
++    });
++    if (detail.animation.startTime !== null) move.startTime = detail.animation.startTime;
++    rise = move;
++    riseKeys = frames;
++    move.addEventListener("finish", () => {
++      if (rise !== move) return;
++      if (!deferred) {
++        rise = undefined;
++        return;
++      }
++      // The landed rows draw where the room puts them, so taking it shows nothing new: it waits for the
++      // idle lane (chat-render-pipeline.md R11, work the frame does not show), out of the field's last
++      // frame. Anything that measures first (a key, a resize, the wheel) takes it then.
++      pageLanes().idle(roomKey, () => {
++        if (rise === move && deferred) takeRoom();
++      });
++    });
++    return move;
++  };
++  /// The room takes the field's height now, in one render: the rows' rise is dropped in the same task, so
++  /// the frame draws them where the rise left them. A growth still moving goes on on its own curve from
++  /// where the rows are drawn (as an undeferred growth plays).
++  /// `snapped`: px the field moved with no motion since its growth landed; a move of the rows by just
++  /// that much is drawn at once, with the field.
++  function takeRoom(snapped = 0) {
++    const growing = deferred;
++    if (!growing) return;
+     deferred = undefined;
+     const rows = thread();
+-    if (!rows || held) return measure(toGrow());
++    if (!rows) return measure(toGrow());
++    if (held && rise === held.move) {
++      // The reader holds the rise up in the chat: the room goes in under the rows, which stay where drawn.
++      measure(toGrow());
++      held.over = growing.detail.to - growing.from;
++      return;
++    }
+     const top = drawnAt(rows);
+     const before = top();
+-    rise?.cancel();
+-    rise = undefined;
++    const riding = rise;
++    const keys = riseKeys;
++    // The room is taken under the rise as drawn, so what the render moved is the room's alone.
+     measure(toGrow());
+-    if (!growth) return;
+-    const { field, detail } = growth;
+-    const from = field.getBoundingClientRect().height;
++    if (riding && rise === riding && keys && riding.playState === "running" && growth) {
++      // Mid-growth (a wheel, a resize): the same rise on the same clock, laid over by the room, draws
++      // the rows where they were in this frame and goes on with the field, so the wheel's hold pauses
++      // rows that never jumped.
++      const delta = before - top();
++      riding.cancel();
++      playRise(rows, growing.detail, shiftTranslate(keys, delta), "none");
++      return;
++    }
++    if (rise === riding) {
++      riding?.cancel();
++      rise = undefined;
++    }
+     const delta = before - top();
+-    if (Math.abs(delta) >= 0.5 && from !== detail.to)
+-      rise = followFieldHeight(rows, field, { from, to: detail.to }, delta, 0);
++    if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
++    if (growth && growth.field.getAnimations().length > 0) {
++      playRise(rows, growing.detail, growthTranslate(growing.detail, delta), "none");
++      return;
++    }
++    // Landed: the rise drew the rows where the room puts them, so this moves nothing; a stack that read
++    // otherwise (a row that came meanwhile) glides the rest on the fold's clock.
++    if (snapped >= 0.5 && Math.abs(Math.abs(delta) - snapped) < 1) return;
++    playRoomGiven(rows, -delta);
+   }
+   const freeze = () => {
+     takeRoom();
+     const rows = thread();
+     const move = rise;
+-    const before = rows?.getBoundingClientRect().top ?? 0;
++    const before = rows ? drawnY(rows) : 0;
+     release(false);
+     if (!move || rise !== move) return;
+     move.cancel();
+     rise = undefined;
+-    if (rows) list?.moveBy(rows.getBoundingClientRect().top - before);
++    if (rows) list?.moveBy(drawnY(rows) - before);
+   };
+   /// Whether the room this growth makes moves the rows up by exactly `rise` px, so the rows can ride
+   /// that far on the compositor and the room wait for the field to land: the view follows its latest
+@@ -245,12 +337,10 @@ export function watchDockMotion(
+   /// inside the view. Else the room is taken at once (the rows' move read off the render).
+   const riseFirst = (rise: number) => {
+     if (!list?.follows() || Math.abs(rise) < 0.5) return false;
+-    // Room under the latest turn eats the change first, so the room taken moves the rows by less than
+-    // the field grows, or not at all: a rise of the whole growth drew the rows up with the field and
+-    // then glided them back down, two motions for one edit (Leo, 2026-12-12: "the layout moves as one,
+-    // not multiple motions"). The room is taken now instead, and the rows move only by what it moved.
+-    // A sent turn's floor takes it the same way (chat-flow-shift-budget `clear draft`).
+-    if ((list.floor?.() ?? 0) > 0.5) return false;
++    // A sent turn's floor takes the stack's change, not the scroll: a rise would draw the rows down (or
++    // up) and the room would bring them back as it lands, the follow reversing (chat-flow-shift-budget
++    // `clear draft`). The render then reads the rows' real move, which is none.
++    if ((list.floor?.() ?? 0) > 0) return false;
+     if (view.scrollHeight - view.clientHeight - view.scrollTop > 1) return false;
+     if (view.scrollHeight - view.clientHeight < Math.abs(rise) + 1) return false;
+     const stack = dock.getBoundingClientRect();
+@@ -264,18 +354,11 @@ export function watchDockMotion(
+     // lines it gives back stay under the rows for the prompt's row (listStackRoom.ts `cleared`).
+     if (detail.outside) return;
+     growths++;
+-    growth = { field: target, detail };
+-    // The last height can round to the preceding one. Finish the handoff even if the dock
+-    // has no further resize. Ignore callbacks from a superseded growth or an unmounted dock.
+-    const landed = () => {
+-      if (growth?.detail === detail) resized();
+-    };
+-    detail.animation.addEventListener("finish", landed, { once: true });
+-    detail.animation.addEventListener("cancel", landed, { once: true });
++    growth = { field: target, to: detail.to };
+     // After the edit's own task (the editor's update, the composer's render), before the frame.
+     queueMicrotask(() => {
+       const rows = thread();
+-      if (!rows || growth?.detail !== detail) return;
++      if (!rows || growth?.field !== target) return;
+       // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
+       release(false);
+       const top = drawnAt(rows);
+@@ -284,27 +367,31 @@ export function watchDockMotion(
+       // field's end height once, as the field lands, not in the frame the key draws: the rows ride the
+       // field's curve up to where that room puts them on the compositor meanwhile, so every frame of
+       // the growth draws them where the room-first render did (chat-render-pipeline.md stage 7: a key
+-      // renders nothing in the transcript). The render was
++      // renders nothing in the transcript; R6: the move on `translate`, one clock). The render was
+       // about 23 ms of the key's frame at a 4x throttle (composer-shift-enter-load.test.ts).
+-      const start = deferred?.from ?? detail.from;
++      const start = deferred?.from ?? target.getBoundingClientRect().height;
+       const whole = detail.to - start;
+       // A retarget of a growth whose room is still to take rides on from where the rows are drawn.
+-      if ((!rise || deferred) && riseFirst(whole)) {
+-        rise?.cancel();
+-        const drawn = rise ? before - top() : 0;
+-        deferred = { from: start };
+-        rise = followFieldHeight(rows, target, detail, drawn, -whole);
++      if (typeof rows.animate === "function" && (!rise || deferred) && riseFirst(whole)) {
++        const drawn = rise ? before - (rise.cancel(), top()) : 0;
++        rise = undefined;
++        deferred = { detail, from: start };
++        playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
+         return;
+       }
+       // Else as it always played: the room takes the end height now and the rows go home from where
+-      // they are drawn.
+-      deferred = undefined;
++      // they are drawn. Read as drawn first: a room still waiting goes in under the rows in the same
++      // measure, with no rise replayed between (on the last growth's clock, under load it had ended and
++      // drew nothing, so the rows started a line off: a 8.6 px bounce on a shrink).
++      const from = top();
++      if (held) takeRoom();
++      else deferred = undefined;
+       rise?.cancel();
+       rise = undefined;
+       measure(toGrow());
+-      const delta = before - top();
+-      if (Math.abs(delta) < 0.5) return;
+-      rise = followFieldHeight(rows, target, detail, delta, 0);
++      const delta = from - top();
++      if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
++      playRise(rows, detail, growthTranslate(detail, delta), "none");
+     });
+   };
+   dock.addEventListener(FIELD_GROWTH_EVENT, grew);
+diff --git a/webviews/src/agent-session/acpmux/list/listEngine.ts b/webviews/src/agent-session/acpmux/list/listEngine.ts
+index 60699eb0a20..e833de20ad8 100644
+--- a/webviews/src/agent-session/acpmux/list/listEngine.ts
++++ b/webviews/src/agent-session/acpmux/list/listEngine.ts
+@@ -19,7 +19,7 @@ import { rowOpenState } from "../conversation/rowOpenState";
+ import { type LayoutGeometry } from "../conversationGeometry";
+ import { type AcpmuxRow, type ConversationLayout, type PlacedLayout, placedWithOrigin, isLiveLine } from "../model";
+ import { promptLanded } from "../transcript/arrivals";
+-import { drawnHeightOf, type QueueDrawn, drawnHeightFromEntry } from "../transcript/drawnHeight";
++import { drawnHeightFromEntry, drawnHeightOf, type QueueDrawn } from "../transcript/drawnHeight";
+ import { holdMomentum, installMomentumHold } from "../threadMinimap/momentumHold";
+ import { paintSoftEdges } from "../transcript/softEdges";
+ import { FOLLOW_BOTTOM_DEADBAND_PX } from "../virtualTranscriptModel";
+@@ -754,14 +754,6 @@ export class ListEngine {
+     return this.pinned;
+   }
+ 
+-  /// The blank room held under the rows now (a running turn's rows gave it back, or a part of the stack
+-  /// left with a send): a change of the stack eats it before any row moves (listDockMotion.ts `floor`).
+-  get blankUnder() {
+-    const current = this.current;
+-    if (!current) return 0;
+-    return Math.max(0, (current.tail?.hold ?? 0) - current.stack.over);
+-  }
+-
+   /// The view rests at the latest row: it follows the end of rows that end the chat, no glide is still
+   /// on its way there, and no held row keeps it elsewhere (a prompt sent now lands in view).
+   get atLatest() {
+diff --git a/webviews/src/agent-session/acpmux/list/stackRoom.test.tsx b/webviews/src/agent-session/acpmux/list/stackRoom.test.tsx
+index fdc03150859..d40d6597e8f 100644
+--- a/webviews/src/agent-session/acpmux/list/stackRoom.test.tsx
++++ b/webviews/src/agent-session/acpmux/list/stackRoom.test.tsx
+@@ -354,13 +354,12 @@ function playsOnThread() {
+ /// The prompt field's growth motion starts (composer/fieldGrowth.ts): it draws from the height it shows
+ /// to `to` px, and tells what moves with it.
+ function fieldGrows(field: HTMLElement, to: number) {
+-  const motion = new dom.window.EventTarget() as unknown as Animation;
+-  const from = field.getBoundingClientRect().height;
++  const motion = { startTime: 1234 } as unknown as Animation;
+   (field as unknown as { getAnimations: () => Animation[] }).getAnimations = () => [motion];
+   field.dispatchEvent(
+     new dom.window.CustomEvent(FIELD_GROWTH_EVENT, {
+       bubbles: true,
+-      detail: { from, to, easing: "ease-out", duration: 60, animation: motion },
++      detail: { to, easing: "ease-out", duration: 60, animation: motion },
+     }),
+   );
+ }
+@@ -370,9 +369,8 @@ const fieldRests = (field: HTMLElement) =>
+ 
+ for (const list of ["shipped", "anchored"] as const) {
+   async function mount(name: string, parts: Parts, first: Props) {
+-    // Anchored is the fallback behind TanStack. Setting anchoredList=1 alone exercises
+-    // TanStack instead of the stack holds and wheel handling of AnchoredList.
+-    dom.window.location.hash = list === "anchored" ? "#tanstackVirtual=0&anchoredList=1" : "#anchoredList=0";
++    // Named both ways, so the case draws the list it says whichever one is the default.
++    dom.window.location.hash = list === "anchored" ? "#anchoredList=1" : "#anchoredList=0";
+     const stack = makeStack(parts);
+     const host = doc.createElement("div");
+     doc.body.append(host);
+@@ -401,7 +399,6 @@ for (const list of ["shipped", "anchored"] as const) {
+       stack,
+       render,
+       scroller,
+-      transform: () => scroller().querySelector<HTMLElement>(".acpmux-thread")!.style.transform,
+       /// Where each mounted row is drawn in the view.
+       tops: () => new Map(rowNodes().map((node) => [node.dataset.rowId!, node.getBoundingClientRect().top])),
+       /// How far the last row's foot is from the stack's top: under 0 the stack lies over the foot.
+@@ -1006,20 +1003,17 @@ for (const list of ["shipped", "anchored"] as const) {
+         // The edit: the field's motion starts from the height it showed (40 px), and says where it lands.
+         await act(async () => fieldGrows(chat.stack.field, 62));
+         // Either list, a view that follows and overflows: the key's frame renders nothing (chat-render-pipeline.md
+-        // stage 7). No animation starts on the thread. Only observed field height moves it.
++        // stage 7). The rows ride the field's curve up by its growth on `translate`, held there.
+         expect(moved(before, chat.tops())).toEqual([]);
+-        expect(plays.list).toEqual([]);
+-        expect(chat.transform()).toBe("translateY(0px)");
+-        await chat.stack.set({ card: 100 });
+-        expect(chat.transform()).toBe("translateY(-12px)");
++        expect(plays.list).toEqual([
++          { from: "0 0px", to: "0 -22px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
++        ]);
++        // A frame of the motion: the field draws taller, and nothing is placed.
+         await chat.stack.set({ card: 100 });
+-        expect(chat.transform()).toBe("translateY(-12px)");
+         expect(moved(before, chat.tops())).toEqual([]);
+         // It lands: the room takes the end height once, where the rise drew the rows.
+         fieldRests(chat.stack.field);
+         await chat.stack.set({ card: 110 });
+-        expect(chat.transform()).toBe("");
+-        expect(plays.list).toEqual([]);
+         expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
+         expect(chat.gap()).toBeCloseTo(rest, 0);
+       } finally {
+@@ -1028,30 +1022,6 @@ for (const list of ["shipped", "anchored"] as const) {
+       }
+     });
+ 
+-    if (list === "shipped") {
+-      test("two fractional lines follow the same rounded lift the room will draw", async () => {
+-        const chat = await mount("fractional-lines", { card: 88 }, { rows: history });
+-        try {
+-          for (const [card, delta] of [
+-            [110.75, -23],
+-            [133.5, -22],
+-          ] as const) {
+-            const before = chat.tops();
+-            await act(async () => fieldGrows(chat.stack.field, card - 48));
+-            await chat.stack.set({ card });
+-            expect(chat.transform()).toBe(`translateY(${delta}px)`);
+-            fieldRests(chat.stack.field);
+-            await chat.stack.set({ card });
+-            expect(chat.transform()).toBe("");
+-            const changes = moved(before, chat.tops()).map((line) => line.split(" ")[1]);
+-            expect(new Set(changes)).toEqual(new Set([`${delta}px`]));
+-          }
+-        } finally {
+-          await chat.unmount();
+-        }
+-      });
+-    }
+-
+     test("the stack's observer hears of a new line before the field's motion starts: no row moves until it does", async () => {
+       const chat = await mount("field-observer-first", { card: 88 }, { rows: history });
+       const plays = playsOnThread();
+@@ -1073,11 +1043,9 @@ for (const list of ["shipped", "anchored"] as const) {
+         });
+         // Taken at the text's height, the rows led the field by the line for a frame.
+         expect(early).toEqual([]);
+-        // The rows follow the measured field height until the room takes over.
++        // The rows ride the field up on `translate`; the room waits for it to land.
+         expect(moved(before, chat.tops())).toEqual([]);
+-        expect(plays.list).toEqual([]);
+-        await chat.stack.set({ card: 97 });
+-        expect(chat.transform()).toBe("translateY(-9px)");
++        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -22px"]]);
+       } finally {
+         markGrowthPending(field, false);
+         plays.stop();
+@@ -1148,25 +1116,25 @@ for (const list of ["shipped", "anchored"] as const) {
+     // The shipped list holds the rise on its follow chase (VirtualTranscript `freezeGrowthRise`), a
+     // mechanism of its own: test/agent-pane-composer-dock-motion.test.ts reads both in a browser.
+     if (list === "anchored") {
+-      // Hold the sampled offset through more field frames and resume only at the latest row.
++      // The hold: the rise whose room waits for the field (listDockMotion.ts `deferred`) is paused as
++      // drawn, at the time it showed at the wheel (a pause alone takes a frame later). Its room is not
++      // taken in the wheel's frame, which would render the transcript there: it goes in under the held
++      // rows once the field lands (`takeRoom`, `held.over`).
++      const HELD = ["pause", "at 30"];
+       test("the reader's wheel up holds the rows' rise with the field, and back at the latest row it plays on", async () => {
+         const chat = await mount("rise-held", { card: 88 }, { rows: history });
+         const plays = playsOnThread();
+         try {
+           await act(async () => fieldGrows(chat.stack.field, 62));
+-          expect(plays.list).toEqual([]);
+-          await chat.stack.set({ card: 98 });
+-          expect(chat.transform()).toBe("translateY(-10px)");
++          expect(plays.list.length).toBe(1);
+           await chat.wheelBy(-600);
+-          expect(chat.transform()).toBe("translateY(-10px)");
+-          await chat.stack.set({ card: 104 });
++          expect(plays.calls).toEqual(HELD);
+           // More of the same scroll holds it on.
+           await chat.wheelBy(-100);
+-          expect(chat.transform()).toBe("translateY(-10px)");
++          expect(plays.calls).toEqual(HELD);
+           await chat.wheelBy(4000);
+           expect(chat.under()).toBe(0);
+-          expect(chat.transform()).toBe("translateY(-16px)");
+-          expect(plays.list).toEqual([]);
++          expect(plays.calls).toEqual([...HELD, "play"]);
+         } finally {
+           plays.stop();
+           await chat.unmount();
+@@ -1178,14 +1146,12 @@ for (const list of ["shipped", "anchored"] as const) {
+         const plays = playsOnThread();
+         try {
+           await act(async () => fieldGrows(chat.stack.field, 62));
+-          await chat.stack.set({ card: 98 });
+-          expect(chat.transform()).toBe("translateY(-10px)");
+           await chat.wheelBy(-600);
+           const before = chat.tops();
+           // The field lands, and the stack reports its height once more.
+           fieldRests(chat.stack.field);
+           await chat.stack.set({ card: 110 });
+-          expect(chat.transform()).toBe("translateY(-10px)");
++          expect(plays.calls).toEqual(HELD);
+           expect(moved(before, chat.tops())).toEqual([]);
+         } finally {
+           plays.stop();
+@@ -1198,14 +1164,11 @@ for (const list of ["shipped", "anchored"] as const) {
+         const plays = playsOnThread();
+         try {
+           await act(async () => fieldGrows(chat.stack.field, 62));
+-          await chat.stack.set({ card: 98 });
+-          expect(chat.transform()).toBe("translateY(-10px)");
+           await chat.wheelBy(-600);
+           const before = chat.tops();
+           // fixed-wait: the quiet window itself (HELD_RISE_QUIET_MS) is the input under test.
+           await act(async () => new Promise((resolve) => setTimeout(resolve, HELD_RISE_QUIET_MS + 100)));
+-          expect(chat.transform()).toBe("");
+-          expect(plays.list).toEqual([]);
++          expect(plays.calls).toEqual([...HELD, "cancel"]);
+           expect(moved(before, chat.tops())).toEqual([]);
+         } finally {
+           plays.stop();
+diff --git a/webviews/src/agent-session/acpmux/markdownField.css b/webviews/src/agent-session/acpmux/markdownField.css
+index 7dcce231d7d..6695fe7dceb 100644
+--- a/webviews/src/agent-session/acpmux/markdownField.css
++++ b/webviews/src/agent-session/acpmux/markdownField.css
+@@ -22,15 +22,6 @@
+   line-height: var(--text-content--line-height);
+   color: var(--agent-text);
+ }
+-/* Only an uncapped draft uses this. Its content can be taller than the animated box.
+-   Keep the last line at the field's bottom throughout growth, including the first layout.
+-   On deletion the surviving lines follow the top edge. */
+-.acpmux-md-field[data-growth-edge] {
+-  overflow: clip;
+-}
+-.acpmux-md-field[data-growth-edge="bottom"] {
+-  align-content: unsafe end;
+-}
+ /* A long draft's soft edges (Leo 2026-10-21), the transcript's (.acpmux-scroll, conversation.css):
+    the edge with more draft past it (data-fade-top / data-fade-bottom, MarkdownField.tsx) fades the
+    text out as it scrolls under it. An alpha mask on the scroller itself, never a painted overlay, so
+@@ -283,7 +274,6 @@
+ 
+ /* Editor box behavior required by the clean-room composer spec. */
+ .acpmux-md-root {
+-  position: relative; /* The drawn caret shares the editor’s alignment. */
+   min-width: 0;
+ }
+ .acpmux-md {
+diff --git a/webviews/src/layout/motionOwner.ts b/webviews/src/layout/motionOwner.ts
+deleted file mode 100644
+index f58a3eda900..00000000000
+--- a/webviews/src/layout/motionOwner.ts
++++ /dev/null
+@@ -1,63 +0,0 @@
+-// One change, one clock (Leo, 2026-12-12: "adding and removing attachments need to get the memo that the
+-// layout moves as one, not multiple motions. get the motion working as a unit, and look for how we can fix
+-// these entire classes of bugs").
+-//
+-// The class: a change of layout drawn by two animations that are meant to run together. Two Web Animations
+-// given the same keyframe curve and even the same `startTime` are still two clocks: WebKit resolves a new
+-// animation's start a frame after Chromium does, a retarget restarts one and not the other, and a stalled
+-// frame advances them unequally. Each frame they disagree, one box leads another by a few px and then
+-// corrects (oneMotion.ts judges that as a `reversal` or a `restart`). Measured on the composer in WebKit:
+-// the text 1 to 1.7 px off for a frame after each key, 9 to 20 px of drop before an attachment's growth,
+-// the shipped list's rows in two steps (22.4 px, then 1.2 px).
+-//
+-// The rule, made structural here:
+-// - A change has exactly one owner: the one box whose size changes on an animation (the prompt field's
+-//   height, composer/fieldGrowth.ts). Only the owner has keyframes, a duration, a curve or a start time.
+-// - Whatever moves with it is placed from what the owner draws in that same frame, never from a timing
+-//   of its own: by layout (the text and caret are anchored in the field, the composer's top and controls
+-//   sit on the dock's flow), or, for a box layout cannot carry (the transcript's rows, which a separate
+-//   scroller places), by `followDrawn` below: the follower's offset is a pure function of the owner's
+-//   drawn size, read in the observer that runs after the frame's layout and before its paint, and
+-//   written as one transform. A follower has no animation, so there is nothing to start a frame late.
+-// - A listener of the owner's motion gets its endpoints and its Animation (to know when it lands or to
+-//   take it over whole, as the send's transaction does), not its curve: FieldGrowthDetail carries no
+-//   keyframes, duration or easing to rebuild a second clock from.
+-// - `scripts/check-one-clock.ts` fails a change that copies one animation's start time onto another or
+-//   reads a growth's curve, the two ways a second clock was built before (VirtualTranscript `playRise`,
+-//   listDockMotion `playRise`, the text's own lift on the field's clock).
+-
+-/** A follower of an owner's drawn size: `update` re-reads it (each frame the owner moves), `offset` is
+- *  what it draws now, `cancel` puts the follower's style back. */
+-export type DrawnFollower = { update: () => void; offset: () => number; cancel: () => void };
+-
+-/**
+- * Draws `follower` at `start` px when the owner reads `from` and at `end` px when it reads `to`, linearly in
+- * between, on `transform` (a follow chase may own `translate`). `drawn()` reads the owner's size as this
+- * frame lays it out. Call `update` from the observer that sees the owner change (a ResizeObserver on its
+- * container): it runs after layout and before paint, so the follower is drawn with the owner in that frame.
+- */
+-export function followDrawn(
+-  follower: HTMLElement,
+-  drawn: () => number,
+-  from: number,
+-  to: number,
+-  start: number,
+-  end: number,
+-): DrawnFollower {
+-  const prior = follower.style.transform;
+-  const suffix = prior && prior !== "none" ? ` ${prior}` : "";
+-  let y = start;
+-  const update = () => {
+-    const progress = from === to ? 1 : (drawn() - from) / (to - from);
+-    y = start + (end - start) * progress;
+-    follower.style.transform = `translateY(${y}px)${suffix}`;
+-  };
+-  update();
+-  return {
+-    update,
+-    offset: () => y,
+-    cancel() {
+-      follower.style.transform = prior;
+-    },
+-  };
+-}
