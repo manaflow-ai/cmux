@@ -471,6 +471,27 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         stop.set()
         self.assertEqual(loop.read_lease(self.p)["expires_at"], other["expires_at"])  # someone else's: untouched
 
+    def test_a_holders_push_keeps_its_lease_alive_through_its_build(self):
+        """2026-12-16: a 600 s lease lapsed at 17:16:42Z in its holder's rebuild that began 17:12:25Z."""
+        now = time.time()
+        mine = {"id": "h:a:1", "holder": "x", "taken_at": now, "expires_at": now + 0.3, "ttl": 0.3}
+        loop.write_lease(self.p, dict(mine))
+        saved = {k: getattr(loop, k) for k in ("slot_paths", "_remote_apply")}
+        seen = []
+        try:
+            loop.slot_paths = lambda slot: self.p
+            loop._remote_apply = lambda args: (time.sleep(1.0), seen.append(loop.live_lease(self.p)), 0)[-1]
+            code = loop.remote_apply(argparse.Namespace(slot="a", lease="h:a:1", owner=None))
+            self.assertEqual(code, 0)
+            self.assertIsNotNone(seen[0])  # three TTLs into the build, still held
+            loop.write_lease(self.p, dict(mine, expires_at=time.time() + 0.3))
+            seen.clear()
+            loop.remote_apply(argparse.Namespace(slot="a", lease="h:a:1", owner="lease x"))
+            self.assertIsNone(seen[0])  # the lease's own setup beats in remote_lease, not here
+        finally:
+            for k, v in saved.items():
+                setattr(loop, k, v)
+
 
 class ProbeTimeoutIsNotUnset(unittest.TestCase):
     """2026-12-16: three set-up slots were refused "no slot a set up" because their busy host's 30 s status probe
