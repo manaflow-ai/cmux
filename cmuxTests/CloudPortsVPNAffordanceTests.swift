@@ -17,7 +17,7 @@ struct CloudPortsVPNAffordanceTests {
     @Test("A populated live Ports tree keeps visible VPN setup guidance")
     func populatedPortsKeepSetupMessage() throws {
         let suite = "ports-vpn-populated-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let machine = SurfaceMachineID.cloud("vpn-guidance-vm")
         let info = SurfaceMachineInfo(id: machine, name: "Test VM", status: "running", image: nil,
@@ -259,7 +259,7 @@ struct CloudPortsVPNAffordanceTests {
     @Test("Every visible machine row requests port discovery once, open Ports tab or not")
     func openedPortsDemand() throws {
         let suite = "ports-demand-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = CloudTreeExpansionStore(defaults: defaults)
         var requested: [SurfaceMachineID] = []
@@ -346,7 +346,7 @@ struct CloudPortsVPNAffordanceTests {
         let coordinator = CloudTreeOutlineView.Coordinator(
             machineActions: machineActions(upgrade: { upgrades += 1 }),
             nodeActions: nodeActions(newTerminal: { terminals.append($0) }),
-            expansionStore: CloudTreeExpansionStore(defaults: try #require(UserDefaults(suiteName: "ports-plan-\(UUID())"))),
+            expansionStore: CloudTreeExpansionStore(defaults: try #require(UserDefaults(testSuiteName: "ports-plan-\(UUID())"))),
             tabDragTransferRegistry: { nil })
         coordinator.nodes = [machineNode(id: "expired", expired: true), machineNode(id: "paid")]
         coordinator.performPortAction(.openMachine, machineID: .cloud("expired"))
@@ -364,7 +364,7 @@ struct CloudPortsVPNAffordanceTests {
         let coordinator = CloudTreeOutlineView.Coordinator(
             machineActions: machineActions(),
             nodeActions: actions,
-            expansionStore: CloudTreeExpansionStore(defaults: try #require(UserDefaults(suiteName: "ports-section-\(UUID())"))),
+            expansionStore: CloudTreeExpansionStore(defaults: try #require(UserDefaults(testSuiteName: "ports-section-\(UUID())"))),
             tabDragTransferRegistry: { nil })
         // The Machines panel always groups cloud machines under this section row.
         coordinator.nodes = [CloudTreeNode(id: "cloud-machines-section", kind: .cloudMachinesSection(canCreateMachine: true),
@@ -384,7 +384,7 @@ struct CloudPortsVPNAffordanceTests {
         let coordinator = CloudTreeOutlineView.Coordinator(
             machineActions: machineActions(),
             nodeActions: actions,
-            expansionStore: CloudTreeExpansionStore(defaults: try #require(UserDefaults(suiteName: "ports-status-click-\(UUID())"))),
+            expansionStore: CloudTreeExpansionStore(defaults: try #require(UserDefaults(testSuiteName: "ports-status-click-\(UUID())"))),
             tabDragTransferRegistry: { nil })
         coordinator.nodes = [machineNode(id: "paid")]
         func status(link: SurfaceLinkState, discovery: CloudPortDiscoveryState) -> CloudTreeNode {

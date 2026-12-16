@@ -131,7 +131,7 @@ struct TmuxWorkspacePaneOverlayModelTests {
 
     @Test @MainActor
     func refreshIgnoresLiveLayoutSamplingTimestamp() {
-        let defaults = UserDefaults(suiteName: "TmuxWorkspacePaneOverlayModelTests")!
+        let defaults = UserDefaults(testSuiteName: "TmuxWorkspacePaneOverlayModelTests")!
         defer { defaults.removePersistentDomain(forName: "TmuxWorkspacePaneOverlayModelTests") }
         defaults.removePersistentDomain(forName: "TmuxWorkspacePaneOverlayModelTests")
         defaults.set(true, forKey: TmuxOverlayExperimentSettings.enabledKey)

@@ -15,7 +15,7 @@ struct SidebarWorkspaceRowSuspensionTests {
     ) -> SidebarWorkspaceSnapshotBuilder.Snapshot {
         SidebarWorkspaceSnapshotBuilder.Snapshot(
             presentationKey: SidebarWorkspaceSnapshotFactory.presentationKey(
-                settings: SidebarTabItemSettingsSnapshot(defaults: UserDefaults(suiteName: UUID().uuidString)!),
+                settings: SidebarTabItemSettingsSnapshot(defaults: UserDefaults(testSuiteName: UUID().uuidString)!),
                 showsAgentActivity: false,
                 customColorHex: nil
             ),
@@ -72,7 +72,7 @@ struct SidebarWorkspaceRowSuspensionTests {
         checklistStyle: WorkspaceTodoChecklistStyle? = nil,
         workspaceId: UUID = UUID()
     ) -> SidebarWorkspaceRowModel {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let defaults = UserDefaults(testSuiteName: UUID().uuidString)!
         if let checklistStyle {
             defaults.set(
                 checklistStyle.rawValue,

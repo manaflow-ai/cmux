@@ -279,7 +279,7 @@ struct DockSessionPersistenceTests {
         try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: root) }
         let defaultsName = "cmux-dock-owner-rotation-defaults-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
         defer { defaults.removePersistentDomain(forName: defaultsName) }
 

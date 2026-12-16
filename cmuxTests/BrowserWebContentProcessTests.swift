@@ -254,7 +254,7 @@ struct BrowserWebContentProcessTests {
     @Test
     func browserAppSessionRequestAdmitsRestoredSessionWithoutPostSignInHook() async throws {
         let suiteName = "BrowserAppSessionRestoredSessionTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let coordinator = makeRestoredSessionCoordinator(defaults: defaults)
@@ -276,7 +276,7 @@ struct BrowserWebContentProcessTests {
     @Test
     func browserAppSessionCleanupFailureRetainsOwnershipAndBoundsRetries() async throws {
         let suiteName = "BrowserAppSessionFailedCleanupTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let coordinator = makeRestoredSessionCoordinator(defaults: defaults)
@@ -574,7 +574,7 @@ struct BrowserWebContentProcessTests {
     @Test
     func browserAppSessionRegistryTracksPanelsUsingOwnedStores() throws {
         let suiteName = "BrowserAppSessionOwnedPanelTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let websiteDataStore = WKWebsiteDataStore.nonPersistent()
@@ -602,7 +602,7 @@ struct BrowserWebContentProcessTests {
     @Test
     func browserAppSessionRegistryDoesNotResetAClosingPanel() throws {
         let suiteName = "BrowserAppSessionClosingPanelTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let websiteDataStore = WKWebsiteDataStore.nonPersistent()
@@ -631,7 +631,7 @@ struct BrowserWebContentProcessTests {
     @Test
     func browserAppSessionRegistryRetainsAClosingPanelAssociation() throws {
         let suiteName = "BrowserAppSessionClosingPanelAssociationTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let websiteDataStore = WKWebsiteDataStore.nonPersistent()
@@ -905,7 +905,7 @@ struct BrowserWebContentProcessTests {
     @Test
     func browserAppSessionStoreOwnershipDoesNotClaimPersistentProfiles() throws {
         let suiteName = "BrowserAppSessionStoreOwnershipTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let defaultsKey = "owned-stores"
@@ -935,7 +935,7 @@ struct BrowserWebContentProcessTests {
     @Test
     func browserAppSessionDoesNotReopenASharedPersistentProfileForCleanup() throws {
         let suiteName = "BrowserAppSessionSharedProfileTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let environment = BrowserAppSessionEnvironment(
@@ -961,7 +961,7 @@ struct BrowserWebContentProcessTests {
     @Test
     func browserAppSessionStoreRegistryRetiresPersistedOwnershipMarkers() throws {
         let suiteName = "BrowserAppSessionStoreEnvironmentTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let defaultsKey = "owned-stores"
@@ -994,7 +994,7 @@ struct BrowserWebContentProcessTests {
     @Test
     func browserAppSessionStoreOwnershipMigratesProjectScopedRecords() throws {
         let suiteName = "BrowserAppSessionStoreMigrationTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let legacyPrefix = "cmux.auth.browserAppSessionStores."

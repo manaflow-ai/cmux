@@ -90,7 +90,7 @@ struct DeviceNotificationSyncTests {
         live.register(viewer)
         let catalog = SurfaceCatalog(live: live)
         let defaultsName = "DeviceNotificationSync-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let record = DeviceDirectoryRecord(instance: instance, deviceName: "Mac mini", platform: "mac",
             bundleID: nil, presenceState: .online, isPaired: false, lastSeenAt: nil, routes: [],

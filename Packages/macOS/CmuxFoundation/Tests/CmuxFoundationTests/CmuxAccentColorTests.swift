@@ -26,7 +26,7 @@ import Testing
 
     @Test func storedModeParsesAndFallsBackToCmux() throws {
         let suite = "CmuxAccentColorTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         #expect(CmuxAccentColorMode.stored(in: defaults) == .cmux)
@@ -40,7 +40,7 @@ import Testing
 
     @Test func customModeDrawsTheStoredColorInBothSchemes() throws {
         let suite = "CmuxAccentColorTests.custom.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         defaults.set(CmuxAccentColorMode.custom.rawValue, forKey: CmuxAccentColorMode.userDefaultsKey)
@@ -64,7 +64,7 @@ import Testing
     @MainActor
     @Test func observerPostsWhenTheCustomColorChanges() throws {
         let suite = "CmuxAccentColorTests.customObserver.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(CmuxAccentColorMode.custom.rawValue, forKey: CmuxAccentColorMode.userDefaultsKey)
         defaults.set("#FF6A00", forKey: CmuxAccentColorMode.customHexUserDefaultsKey)
@@ -139,7 +139,7 @@ import Testing
     @MainActor
     @Test func observerResolvesOnceAndPostsOnlyOnChange() throws {
         let suite = "CmuxAccentColorTests.observer.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let center = NotificationCenter()
         var posts = 0

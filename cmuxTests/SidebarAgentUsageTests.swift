@@ -16,7 +16,7 @@ struct SidebarAgentUsageTests {
     private static let usage = SidebarAgentUsage(modelName: "Opus 4.8", contextFraction: 0.4213, estimatedCostUSD: 1.2)
 
     private static func makeDefaults(enabled: Bool) -> UserDefaults {
-        let defaults = UserDefaults(suiteName: "SidebarAgentUsageTests.\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "SidebarAgentUsageTests.\(UUID().uuidString)")!
         defaults.set(enabled, forKey: SidebarWorkspaceDetailDefaults.showAgentUsageKey)
         return defaults
     }
@@ -87,7 +87,7 @@ struct SidebarAgentUsageTests {
     }
 
     @Test func settingIsOffByDefaultAndHiddenByHideAllDetails() {
-        let defaults = UserDefaults(suiteName: "SidebarAgentUsageTests.\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "SidebarAgentUsageTests.\(UUID().uuidString)")!
         #expect(!SidebarTabItemSettingsSnapshot(defaults: defaults).visibleAuxiliaryDetails.showsAgentUsage)
 
         defaults.set(true, forKey: SidebarWorkspaceDetailDefaults.showAgentUsageKey)

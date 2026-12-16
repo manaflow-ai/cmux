@@ -44,7 +44,7 @@ private actor RecordingManagedPolicyTransport: CmxByteTransport {
 struct ManagedPolicyRemoteControlTests {
     @Test func userAvailabilityOffRefusesAdmissionEvenWithDevicesEnabled() async throws {
         let suite = "cmux.incoming-access.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: SettingCatalog().devices.discoveryEnabled.userDefaultsKey)
         defaults.set(false, forKey: SettingCatalog().devices.incomingAccessEnabled.userDefaultsKey)

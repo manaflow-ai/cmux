@@ -8,7 +8,7 @@ struct CloudNotificationSyncStoreTests {
     @Test
     func equalPlacedRowsSkipASecondFold() {
         var resolutions = 0
-        let sync = CloudNotificationSync(machineID: "vm", clientID: "mac", store: CloudNotificationSyncStore(defaults: UserDefaults(suiteName: "CloudNotificationSyncStoreTests.\(UUID().uuidString)")!), resolveTarget: { _ in
+        let sync = CloudNotificationSync(machineID: "vm", clientID: "mac", store: CloudNotificationSyncStore(defaults: UserDefaults(testSuiteName: "CloudNotificationSyncStoreTests.\(UUID().uuidString)")!), resolveTarget: { _ in
             resolutions += 1
             return .init(workspaceID: UUID(), panelID: nil)
         }, deliver: { _, _ in .delivered }, send: { _ in })
@@ -22,7 +22,7 @@ struct CloudNotificationSyncStoreTests {
     func declinedDeliveryRetriesOnAnEqualSnapshot() {
         var declined = true
         var deliveries = 0
-        let sync = CloudNotificationSync(machineID: "vm", clientID: "mac", store: CloudNotificationSyncStore(defaults: UserDefaults(suiteName: "CloudNotificationSyncStoreTests.\(UUID().uuidString)")!), resolveTarget: { _ in .init(workspaceID: UUID(), panelID: nil) }, deliver: { _, _ in
+        let sync = CloudNotificationSync(machineID: "vm", clientID: "mac", store: CloudNotificationSyncStore(defaults: UserDefaults(testSuiteName: "CloudNotificationSyncStoreTests.\(UUID().uuidString)")!), resolveTarget: { _ in .init(workspaceID: UUID(), panelID: nil) }, deliver: { _, _ in
             deliveries += 1
             return declined ? .declined : .delivered
         }, send: { _ in })
@@ -45,7 +45,7 @@ struct CloudNotificationSyncStoreTests {
     @Test
     func providerReplacementReadsQueuedDeliveryAndForgetCannotResurrectIt() async throws {
         let suite = "CloudNotificationSyncStoreTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = CloudNotificationSyncStore(defaults: defaults)
         var deliveries = 0
@@ -77,7 +77,7 @@ struct CloudNotificationSyncStoreTests {
     @Test
     func writesDrainInOrderAcrossBatchesAndMachines() async throws {
         let suite = "CloudNotificationSyncStoreTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = CloudNotificationSyncStore(defaults: defaults)
         store.save(.init(delivered: ["old"]), machineID: "a")
@@ -98,7 +98,7 @@ struct CloudNotificationSyncStoreTests {
     @Test
     func acknowledgementIsPersistedBeforeSendingAndDrainedAfterSuccess() async throws {
         let suite = "CloudNotificationSyncStoreTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = CloudNotificationSyncStore(defaults: defaults)
         var sent = 0
@@ -123,7 +123,7 @@ struct CloudNotificationSyncStoreTests {
     @Test
     func readByOnlyChangeRefreshesUnreadAndRecordsTheObservedRead() async throws {
         let suite = "CloudNotificationSyncStoreTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = CloudNotificationSyncStore(defaults: defaults)
         var unreadChanges: [Set<String>] = []

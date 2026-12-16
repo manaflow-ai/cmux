@@ -349,7 +349,7 @@ struct CloudNotificationSyncTests {
     /// clients reading, and restarts through the durable store. Every step
     /// checks the invariant.
     @Test @MainActor func syncConvergesUnderRandomFaults() async throws {
-        let defaults = try #require(UserDefaults(suiteName: "cmux.tests.cloud-notification-sync.\(UUID().uuidString)"))
+        let defaults = try #require(UserDefaults(testSuiteName: "cmux.tests.cloud-notification-sync.\(UUID().uuidString)"))
         defer { defaults.removePersistentDomain(forName: defaults.volatileDomainNames.first ?? "") }
         let store = CloudNotificationSyncStore(defaults: defaults)
         let machineID = "vm-fuzz"

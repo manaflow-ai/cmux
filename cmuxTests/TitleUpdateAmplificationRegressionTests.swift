@@ -22,7 +22,7 @@ struct TitleUpdateAmplificationRegressionTests {
     @Test
     func multilineAutomaticTitleIsBoundedBeforeManyWorkspaceSnapshotEncoding() async throws {
         let suiteName = "AutomaticTerminalTitleBounds.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -178,7 +178,7 @@ struct TitleUpdateAmplificationRegressionTests {
     @Test
     func titleBurstUsesTheSafetyCoalescingWindowByDefault() async throws {
         let suiteName = "TitleUpdateAmplification.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 

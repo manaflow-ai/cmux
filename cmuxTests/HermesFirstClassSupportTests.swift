@@ -730,7 +730,7 @@ struct HermesFirstClassSupportTests {
     @Test("An idle Python console-script Hermes TUI remains armed for reopen")
     func idlePythonConsoleScriptHermesTUIRemainsArmedForReopen() throws {
         let defaultsName = "cmux-hermes-idle-console-script-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 

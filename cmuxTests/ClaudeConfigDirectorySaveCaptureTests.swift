@@ -64,7 +64,7 @@ struct ClaudeConfigDirectorySaveCaptureTests {
         try fileManager.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: hookStateDirectory, withIntermediateDirectories: true)
         let defaultsName = "cmux-claude-config-capture-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
         return Fixture(
             root: root,

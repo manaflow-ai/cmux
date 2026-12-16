@@ -35,7 +35,7 @@ struct SidebarCloudButtonActionTests {
           arguments: [CloudWelcomeNextStep.signIn, .upgrade, .enable, .openCloud])
     func disabledCloudAlwaysIntroduces(step: CloudWelcomeNextStep) throws {
         let suite = "SidebarCloudButtonActionTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         CloudWelcomeWindowController.markCampaignSeen(in: defaults)
         var nextSteps: [CloudWelcomeNextStep] = []
@@ -70,7 +70,7 @@ struct SidebarCloudButtonActionTests {
     @Test("an explicit introduction records the seen marker so launch does not repeat it")
     func introductionMarksWelcomeSeen() throws {
         let suite = "SidebarCloudButtonActionTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let welcome = CloudWelcomeWindowController(defaults: defaults)
         defer { welcome.dismiss() }

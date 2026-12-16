@@ -49,7 +49,7 @@ struct CloudGuestURLRoutingTests {
         let selectedPanel = selected.focusedPanelId
         let sourcePane = owner.bonsplitController.focusedPaneId
         let suite = "guest-url-background-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: BrowserAvailabilitySettings.disabledKey)
         defaults.set(true, forKey: BrowserLinkOpenSettings.openTerminalLinksInCmuxBrowserKey)
@@ -68,7 +68,7 @@ struct CloudGuestURLRoutingTests {
 
     @Test func guestOpenerUsesTerminalPolicyAndPreservesFocus() throws {
         let suite = "guest-url-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: BrowserAvailabilitySettings.disabledKey)
         defaults.set(true, forKey: BrowserLinkOpenSettings.openTerminalLinksInCmuxBrowserKey)
@@ -98,7 +98,7 @@ struct CloudGuestURLRoutingTests {
 
     @Test func guestOpenerDoesNotClaimSuccessWhenPaneCreationFails() throws {
         let suite = "guest-url-failure-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: BrowserAvailabilitySettings.disabledKey)
         defaults.set(true, forKey: BrowserLinkOpenSettings.openTerminalLinksInCmuxBrowserKey)

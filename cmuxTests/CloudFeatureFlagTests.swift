@@ -17,7 +17,7 @@ struct CloudFeatureFlagTests {
     @Test("Agent inbox quick view defaults off")
     func agentInboxQuickViewDefaultsOff() throws {
         let suite = "cmux.agentInbox.flag.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let flags = CmuxFeatureFlags(
             defaults: defaults,
@@ -33,7 +33,7 @@ struct CloudFeatureFlagTests {
     @Test("Cloud availability no longer depends on the remote rollout flag")
     func cloudAvailabilityIsLocal() throws {
         let suite = "cmux.cloud.flag.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let definition = CmuxFeatureFlags.cloudMachinesFlag
         #expect(!CmuxFeatureFlags.allFlags.contains { $0.key == definition.key })
@@ -53,7 +53,7 @@ struct CloudFeatureFlagTests {
     @Test("Retired rollout values are neither requested nor exposed in flag controls", arguments: [false, true])
     func retiredRolloutValuesAreIgnored(remoteValue: Bool) throws {
         let suite = "cmux.retired.rollout.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let retiredKeys = [CmuxFeatureFlags.cloudMachinesFlag.key, "pro-upgrade-ui-enabled-release"]
         for key in retiredKeys {
@@ -90,7 +90,7 @@ struct CloudFeatureFlagTests {
     @Test("Remaining flag accessors keep their own keys after rollout retirement")
     func remainingFlagAccessorsDoNotShift() throws {
         let suite = "cmux.remaining.flags.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let accessors: [(String, KeyPath<CmuxFeatureFlags, Bool>)] = [
             ("mobile-connect-button-enabled-release", \.isMobileConnectButtonEnabled),
@@ -187,7 +187,7 @@ struct CloudFeatureFlagTests {
     @Test("Cloud tab availability does not depend on the activation marker")
     func tabAvailabilityBeforeActivation() throws {
         let suite = "cmux.cloud.availability.beforeActivation.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: CloudActivationCoordinator.activationKey)
         let policy = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { _, _ in nil })
@@ -198,7 +198,7 @@ struct CloudFeatureFlagTests {
     @Test("Cloud activation moves from disabled through setup to success once")
     func activationSuccess() async throws {
         let suite = "cmux.cloud.activation.success.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: CloudActivationCoordinator.activationKey)
         let started = AsyncStream<Void>.makeStream()
@@ -232,7 +232,7 @@ struct CloudFeatureFlagTests {
     @Test("Cloud activation exposes a retryable failure and reuses the same setup owner")
     func activationFailureRetry() async throws {
         let suite = "cmux.cloud.activation.retry.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: CloudActivationCoordinator.activationKey)
         var prepareCalls = 0
@@ -267,7 +267,7 @@ struct CloudFeatureFlagTests {
     @Test("Cloud activation cancellation is recoverable and unavailable Cloud never starts setup")
     func activationCancellationAndUnavailable() async throws {
         let suite = "cmux.cloud.activation.cancel.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: CloudActivationCoordinator.activationKey)
         let started = AsyncStream<Void>.makeStream()
@@ -310,7 +310,7 @@ struct CloudFeatureFlagTests {
     @Test("An existing Cloud activation opens directly without repeating setup")
     func existingActivation() throws {
         let suite = "cmux.cloud.activation.existing.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: CloudActivationCoordinator.activationKey)
         var prepareCalls = 0

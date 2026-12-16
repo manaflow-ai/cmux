@@ -986,7 +986,7 @@ import Testing
 
     @Test func lastOpenedTabIsRestoredAcrossStoreInstances() {
         let suiteName = "MobileShellCompositeLastTabTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let workspaceA = MobileWorkspacePreview(
@@ -1209,7 +1209,7 @@ import Testing
 
     @Test func legacyComputerPriorityMigratesToBuildScopedPairings() async throws {
         let suiteName = "computer-priority-migration-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(
             Data(#"{"mode":"computerPriority","computerPriority":["mac-a"]}"#.utf8),

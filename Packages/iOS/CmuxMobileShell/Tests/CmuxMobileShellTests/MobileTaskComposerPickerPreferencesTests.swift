@@ -9,7 +9,7 @@ import CmuxMobileShellModel
 struct MobileTaskComposerPickerPreferencesTests {
     @Test(.timeLimit(.minutes(1))) func corruptedPickerPreferencesAreDroppedAndDiagnosed() async throws {
         let suite = "MobileTaskComposerPickerPreferencesTests.corrupt.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         let attachmentRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("picker-preferences-corrupt-\(UUID().uuidString)", isDirectory: true)
         let log = DiagnosticLog(capacity: 8)
@@ -41,7 +41,7 @@ struct MobileTaskComposerPickerPreferencesTests {
 
     @Test func remembersEveryPickerAcrossRelaunchAndKeepsMacInstancesSeparate() throws {
         let suite = "MobileTaskComposerPickerPreferencesTests.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         let attachmentRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("picker-preferences-\(UUID().uuidString)", isDirectory: true)
         defer { defaults.removePersistentDomain(forName: suite) }

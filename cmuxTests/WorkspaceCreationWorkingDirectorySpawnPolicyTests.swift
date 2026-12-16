@@ -16,7 +16,7 @@ struct WorkspaceCreationWorkingDirectorySpawnPolicyTests {
     @Test("disabled inheritance passes Ghostty's home default to the first terminal")
     func disabledInheritancePassesGhosttyHomeDefaultToFirstTerminal() throws {
         let suiteName = "WorkspaceCreationWorkingDirectorySpawnPolicyTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let settings = UserDefaultsSettingsClient(defaults: defaults)
@@ -104,7 +104,7 @@ struct WorkspaceCreationWorkingDirectorySpawnPolicyTests {
         let manager: TabManager
 
         init(_ inheritance: GhosttyWorkingDirectoryInheritance) throws {
-            let defaults = try #require(UserDefaults(suiteName: suiteName))
+            let defaults = try #require(UserDefaults(testSuiteName: suiteName))
             for directory in [root + "/source", root + "/default"] {
                 try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
             }
@@ -130,7 +130,7 @@ struct WorkspaceCreationWorkingDirectorySpawnPolicyTests {
         }
 
         func tearDown() {
-            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+            UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName)
             try? FileManager.default.removeItem(atPath: root)
         }
     }

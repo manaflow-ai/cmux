@@ -931,7 +931,7 @@ extension MobileHostAuthorizationTests {
 
     @Test @MainActor func testMobileWorkspaceChangesFlagDefaultsAndRemoteValue() {
         let suiteName = "cmux-tests-mobile-changes-flag-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         var remoteValue: Any?
@@ -955,7 +955,7 @@ extension MobileHostAuthorizationTests {
 
     @Test @MainActor func testMobileTaskComposerFlagDefaultsOnAndCanDisableRemotely() {
         let suiteName = "cmux-tests-mobile-task-composer-flag-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         var remoteValue: Any?

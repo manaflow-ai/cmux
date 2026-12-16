@@ -19,7 +19,7 @@ struct CloudWelcomePresentationTests {
     @Test("a direct action shows and marks once, then continues without the card")
     func directActionMarksSeenAndContinues() throws {
         let suite = "CloudWelcomePresentationTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var steps: [CloudWelcomeNextStep] = []
         var resumed = 0
@@ -41,7 +41,7 @@ struct CloudWelcomePresentationTests {
         #expect(steps == [.enable])
         #expect(resumed == 1)
 
-        let relaunchedDefaults = try #require(UserDefaults(suiteName: suite))
+        let relaunchedDefaults = try #require(UserDefaults(testSuiteName: suite))
         let relaunched = CloudWelcomeWindowController(defaults: relaunchedDefaults)
         let policy = ManagedDevicePolicy(defaults: relaunchedDefaults, releaseDomainDefaults: nil, forcedObject: { _, _ in nil })
         #expect(!relaunched.claimLaunchPresentation(appVersion: "0.65.2", policy: policy))
@@ -51,7 +51,7 @@ struct CloudWelcomePresentationTests {
           arguments: [CloudWelcomeNextStep.signIn, .enable, .upgrade, .openCloud])
     func launchViewerSkipsCard(step: CloudWelcomeNextStep) throws {
         let suite = "CloudWelcomePresentationTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let policy = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { _, _ in nil })
         let launch = CloudWelcomeWindowController(defaults: defaults)
@@ -77,7 +77,7 @@ struct CloudWelcomePresentationTests {
     @Test("debug force-show marks seen and reset permits another first presentation")
     func debugForceAndReset() throws {
         let suite = "CloudWelcomePresentationTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let controller = CloudWelcomeWindowController(defaults: defaults, performNextStep: { _, _ in })
         defer { controller.dismiss() }

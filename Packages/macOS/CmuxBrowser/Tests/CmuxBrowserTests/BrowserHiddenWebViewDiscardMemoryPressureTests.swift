@@ -73,7 +73,7 @@ private func makeMemoryPressureHiddenWebViewDiscardBlockerSnapshot(
 @MainActor
 private func withMemoryPressureHiddenWebViewDiscardPolicyEnabled(_ body: (UserDefaults) -> Void) {
     let suiteName = "com.cmux.BrowserHiddenWebViewDiscardMemoryPressureTests.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suiteName)!
+    let defaults = UserDefaults(testSuiteName: suiteName)!
     defaults.set(true, forKey: BrowserHiddenWebViewDiscardPolicy.enabledKey)
     defaults.set(
         BrowserHiddenWebViewDiscardPolicy.defaultHiddenDelay,

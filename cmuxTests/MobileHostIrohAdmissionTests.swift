@@ -381,7 +381,7 @@ struct IrohTailscaleVersionSkewMacGateTests {
         key: String
     ) throws {
         let suiteName = "IrohTailscaleVersionSkewMacGateTests.\(suffix).\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(true, forKey: key)
 

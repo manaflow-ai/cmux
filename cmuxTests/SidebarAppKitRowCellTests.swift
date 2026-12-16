@@ -21,7 +21,7 @@ struct SidebarAppKitRowCellTests {
     ) -> SidebarWorkspaceSnapshotBuilder.Snapshot {
         SidebarWorkspaceSnapshotBuilder.Snapshot(
             presentationKey: SidebarWorkspaceSnapshotFactory.presentationKey(
-                settings: SidebarTabItemSettingsSnapshot(defaults: UserDefaults(suiteName: UUID().uuidString)!),
+                settings: SidebarTabItemSettingsSnapshot(defaults: UserDefaults(testSuiteName: UUID().uuidString)!),
                 showsAgentActivity: false,
                 customColorHex: nil
             ),
@@ -78,7 +78,7 @@ struct SidebarAppKitRowCellTests {
         colorSchemeIsDark: Bool = true
     ) -> SidebarWorkspaceRowModel {
         let resolvedSettings = settings
-            ?? SidebarTabItemSettingsSnapshot(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+            ?? SidebarTabItemSettingsSnapshot(defaults: UserDefaults(testSuiteName: UUID().uuidString)!)
         return SidebarWorkspaceRowModel(
             workspaceId: workspaceId,
             index: 0,
@@ -172,7 +172,7 @@ struct SidebarAppKitRowCellTests {
     }
 
     private static func makeDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "SidebarAppKitRowCellTests.\(UUID().uuidString)")!
+        UserDefaults(testSuiteName: "SidebarAppKitRowCellTests.\(UUID().uuidString)")!
     }
 
     static func makeActions(

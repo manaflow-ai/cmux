@@ -5,7 +5,7 @@ import Testing
 struct InterfaceDensityTests {
     @Test func storedReadsEachDensityAndFallsBackToStandard() throws {
         let suite = "InterfaceDensityTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         #expect(InterfaceDensity.defaultValue == .standard)

@@ -1265,7 +1265,7 @@ final class GhosttyConfigTests: XCTestCase {
 
     func testClaudeCodeIntegrationDefaultsToEnabledWhenUnset() {
         let suiteName = "cmux.tests.claude-hooks.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated user defaults suite")
             return
         }
@@ -1279,7 +1279,7 @@ final class GhosttyConfigTests: XCTestCase {
 
     func testClaudeCodeIntegrationRespectsStoredPreference() {
         let suiteName = "cmux.tests.claude-hooks.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated user defaults suite")
             return
         }
@@ -1296,7 +1296,7 @@ final class GhosttyConfigTests: XCTestCase {
 
     func testKiroIntegrationDefaultsToEnabledWithStandardNotificationsWhenUnset() {
         let suiteName = "cmux.tests.kiro-hooks.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated user defaults suite")
             return
         }
@@ -1312,7 +1312,7 @@ final class GhosttyConfigTests: XCTestCase {
 
     func testKiroIntegrationRespectsStoredPreferenceAndNotificationLevel() {
         let suiteName = "cmux.tests.kiro-hooks.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated user defaults suite")
             return
         }
@@ -1331,7 +1331,7 @@ final class GhosttyConfigTests: XCTestCase {
 
     func testSubagentNotificationSuppressionDefaultsToEnabledWhenUnset() {
         let suiteName = "cmux.tests.subagent-notifications.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated user defaults suite")
             return
         }
@@ -1345,7 +1345,7 @@ final class GhosttyConfigTests: XCTestCase {
 
     func testSubagentNotificationSuppressionRespectsStoredPreference() {
         let suiteName = "cmux.tests.subagent-notifications.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated user defaults suite")
             return
         }
@@ -1362,7 +1362,7 @@ final class GhosttyConfigTests: XCTestCase {
 
     func testTelemetryDefaultsToEnabledWhenUnset() {
         let suiteName = "cmux.tests.telemetry.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated user defaults suite")
             return
         }
@@ -1377,7 +1377,7 @@ final class GhosttyConfigTests: XCTestCase {
 
     func testTelemetryRespectsStoredPreference() {
         let suiteName = "cmux.tests.telemetry.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated user defaults suite")
             return
         }
@@ -1904,7 +1904,7 @@ final class BrowserPanelWebViewLifecycleTests: XCTestCase {
 
     func testHiddenDiscardPolicyReadsUserDefaults() throws {
         let suiteName = "cmux.browserHiddenDiscardPolicyTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -2243,7 +2243,7 @@ final class BrowserDefaultsNormalizationTests: XCTestCase {
     /// explicit `.system` choice and silently skips the migration.
     func testNormalizeMigratesLegacyForcedDarkModeBeforeDefaultFallbackRegistration() throws {
         let suiteName = "cmux.browserDefaultsLegacyThemeMigrationTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.removeObject(forKey: BrowserThemeSettings.modeKey)
@@ -2265,7 +2265,7 @@ final class BrowserDefaultsNormalizationTests: XCTestCase {
     /// available for unset keys.
     func testNormalizeRewritesOutOfRangeAndLegacyValues() throws {
         let suiteName = "cmux.browserDefaultsNormalizationTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         // Out-of-range / invalid raw values that must be canonicalized.
@@ -2291,7 +2291,7 @@ final class BrowserDefaultsNormalizationTests: XCTestCase {
     /// valid user settings during normalization).
     func testNormalizePreservesValidValues() throws {
         let suiteName = "cmux.browserDefaultsNormalizationTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let validSpacing = BrowserToolbarAccessorySpacingDebugSettings.supportedValues.last ?? BrowserToolbarAccessorySpacingDebugSettings.defaultSpacing

@@ -35,7 +35,7 @@ import Testing
 
     @Test func replayDoesNotAcknowledgeUpdates() throws {
         let suite = "MobileWhatsNewReplayTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let center = MobileWhatsNewCenter(apiBaseURL: "https://cmux.test", buildType: .beta, defaults: defaults)
         let before = center.unseenPages.map(\.listID)

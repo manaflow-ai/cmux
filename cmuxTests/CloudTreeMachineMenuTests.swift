@@ -44,7 +44,7 @@ struct CloudTreeMachineMenuTests {
             machineActions: Self.machineActions(recording: recorder),
             nodeActions: Self.nodeActions(recording: recorder),
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-ports-menu-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-ports-menu-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )
@@ -82,7 +82,7 @@ struct CloudTreeMachineMenuTests {
             machineActions: Self.machineActions(recording: recorder),
             nodeActions: Self.nodeActions(recording: recorder),
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-menu-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-menu-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )
@@ -407,7 +407,7 @@ struct CloudTreeMachineMenuTests {
             machineActions: Self.machineActions(recording: recorder),
             nodeActions: Self.nodeActions(recording: recorder),
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-owner-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-owner-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )
@@ -465,7 +465,7 @@ struct CloudTreeMachineMenuTests {
         let coordinator = CloudTreeOutlineView.Coordinator(
             machineActions: Self.machineActions(recording: recorder),
             nodeActions: Self.nodeActions(recording: recorder),
-            expansionStore: CloudTreeExpansionStore(defaults: UserDefaults(suiteName: "cloud-tree-open-verb-\(UUID())")!),
+            expansionStore: CloudTreeExpansionStore(defaults: UserDefaults(testSuiteName: "cloud-tree-open-verb-\(UUID())")!),
             tabDragTransferRegistry: { nil }
         )
         let container = CloudTreeContainerView(coordinator: coordinator)
@@ -505,7 +505,7 @@ struct CloudTreeMachineMenuTests {
             machineActions: Self.machineActions(recording: recorder),
             nodeActions: Self.nodeActions(recording: recorder),
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-close-tab-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-close-tab-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )
@@ -534,7 +534,7 @@ struct CloudTreeMachineMenuTests {
             machineActions: Self.machineActions(recording: recorder),
             nodeActions: Self.nodeActions(recording: recorder),
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-double-click-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-double-click-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )
@@ -608,7 +608,7 @@ struct CloudTreeMachineMenuTests {
     @Test("catalog-only machine pins update the real menu, survive refresh, and append discoveries")
     func catalogMachinePinsRoundTripThroughSidebar() throws {
         let suite = "cloud-sidebar-pin-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = CloudMachinePinStore(defaults: defaults, scopeProvider: { "user:test|team:one" })
         var catalog = Self.catalog(["older", "pin-me"])
@@ -668,7 +668,7 @@ struct CloudTreeMachineMenuTests {
     @Test("Both sidebar projections observe the one pin store")
     func sharedPinsInvalidateBothPanels() async throws {
         let suite = "observed-machine-pins-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = CloudMachinePinStore(defaults: defaults, scopeProvider: { "scope" })
         let catalog = Self.catalog(["one", "two"])
@@ -689,7 +689,7 @@ struct CloudTreeMachineMenuTests {
     @Test("An account switch hides retired catalog rows until refreshed")
     func scopeRefreshDoesNotRememberPreviousAccountsMachines() async throws {
         let suite = "scoped-machine-pins-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var scope = "old"
         let store = CloudMachinePinStore(defaults: defaults, scopeProvider: { scope })
@@ -761,7 +761,7 @@ struct CloudTreeMachineMenuTests {
             machineActions: Self.machineActions(recording: recorder),
             nodeActions: Self.nodeActions(recording: recorder),
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-browser-rename-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-browser-rename-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )
@@ -834,7 +834,7 @@ struct CloudTreeMachineMenuTests {
             machineActions: Self.machineActions(recording: recorder),
             nodeActions: Self.nodeActions(recording: recorder),
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-display-rename-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-display-rename-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )
@@ -885,7 +885,7 @@ struct CloudTreeMachineMenuTests {
             machineActions: Self.machineActions(recording: recorder),
             nodeActions: Self.nodeActions(recording: recorder),
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-device-rename-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-device-rename-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )
@@ -932,7 +932,7 @@ struct CloudTreeMachineMenuTests {
     @Test("expired machines still allow local pinning")
     func expiredMachineCanBePinned() throws {
         let suite = "expired-pin-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let recorder = CloudTreeMenuVerbRecorder()
         let coordinator = CloudTreeOutlineView.Coordinator(
@@ -963,7 +963,7 @@ struct CloudTreeMachineMenuTests {
             machineActions: Self.machineActions(recording: recorder),
             nodeActions: Self.nodeActions(recording: recorder),
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-hover-trash-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-hover-trash-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )
@@ -1013,7 +1013,7 @@ struct CloudTreeMachineMenuTests {
             machineActions: Self.machineActions(recording: recorder),
             nodeActions: Self.nodeActions(recording: recorder),
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-idle-hover-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-idle-hover-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )
@@ -1070,7 +1070,7 @@ struct CloudTreeMachineMenuTests {
             machineActions: Self.machineActions(recording: recorder),
             nodeActions: Self.nodeActions(recording: recorder),
             expansionStore: CloudTreeExpansionStore(
-                defaults: UserDefaults(suiteName: "cloud-tree-agent-updates-\(UUID().uuidString)")!
+                defaults: UserDefaults(testSuiteName: "cloud-tree-agent-updates-\(UUID().uuidString)")!
             ),
             tabDragTransferRegistry: { nil }
         )

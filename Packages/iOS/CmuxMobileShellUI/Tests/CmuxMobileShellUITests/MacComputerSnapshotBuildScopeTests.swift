@@ -83,7 +83,7 @@ import Testing
 
     private func shellStore(pairedMacs: [MobilePairedMac]) async -> CMUXMobileShellStore {
         let suiteName = "MacComputerSnapshotBuildScopeTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        let defaults = UserDefaults(testSuiteName: suiteName) ?? .standard
         let store = MobileShellComposite(
             isSignedIn: true,
             pairedMacStore: WorkspaceMacSelectionPairedMacStore(pairedMacs),

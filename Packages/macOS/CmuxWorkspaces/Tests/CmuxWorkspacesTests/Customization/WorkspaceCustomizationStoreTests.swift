@@ -134,7 +134,7 @@ struct WorkspaceCustomizationStoreTests {
         legacyStorageKey: String
     ) {
         let suiteName = "WorkspaceCustomizationStore.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         let storageKey = "test.workspace-customizations"
         let legacyStorageKey = "test.directory-customizations"

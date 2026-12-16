@@ -8,7 +8,7 @@ import Testing
 /// read/write semantics (defaults, legacy-key fallback chains, trim rules)
 /// against a scratch `UserDefaults` suite.
 private func makeScratchDefaults() -> UserDefaults {
-    UserDefaults(suiteName: "cmux.tests.\(UUID().uuidString)")!
+    UserDefaults(testSuiteName: "cmux.tests.\(UUID().uuidString)")!
 }
 
 @Suite("DefaultsKey direct access")
@@ -60,11 +60,11 @@ struct DefaultsKeyDirectAccessTests {
         // one, the synchronous key accessor reads through the other.
         let suiteName = "cmux.tests.\(UUID().uuidString)"
         let key = AppCatalogSection().appearance
-        let store = UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        let store = UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
         await store.set(.dark, for: key)
         let storeValue = await store.value(for: key)
         #expect(storeValue == .dark)
-        #expect(key.value(in: UserDefaults(suiteName: suiteName)!) == .dark)
+        #expect(key.value(in: UserDefaults(testSuiteName: suiteName)!) == .dark)
     }
 }
 
@@ -408,7 +408,7 @@ struct LanguageSettingsStoreTests {
         // plain read never returns nil; assert on the suite's persistent
         // domain to observe only the override this store writes/removes.
         let suiteName = "cmux.tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         let store = LanguageSettingsStore(defaults: defaults, domainName: suiteName)
 
         store.applyLanguageOverride(.ja)

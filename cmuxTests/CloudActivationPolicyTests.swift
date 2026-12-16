@@ -136,7 +136,7 @@ struct CloudActivationPolicyTests {
 
         init() throws {
             suiteName = "cmux.cloud.activation.\(UUID().uuidString)"
-            defaults = try #require(UserDefaults(suiteName: suiteName))
+            defaults = try #require(UserDefaults(testSuiteName: suiteName))
             defaults.removePersistentDomain(forName: suiteName)
             home = FileManager.default.temporaryDirectory
                 .appendingPathComponent("cmux-activation-\(UUID().uuidString)", isDirectory: true)
@@ -273,7 +273,7 @@ struct CloudActivationPolicyTests {
     @Test("the machine cache is unknown until the first list and forgets on clear")
     func machineCacheLifecycle() throws {
         let suiteName = "cmux.cloud.machineCache.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let cache = CloudMachineCache(defaults: defaults)
         #expect(cache.hasAnyMachine == nil)
@@ -288,7 +288,7 @@ struct CloudActivationPolicyTests {
     @Test("Cloud requires activation and never bypasses managed DisableCloud")
     func cloudMachinesGateRequiresActivation() throws {
         let suiteName = "cmux.cloud.feature.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let unmanaged = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { _, _ in nil })
         let managedOff = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { _, key in

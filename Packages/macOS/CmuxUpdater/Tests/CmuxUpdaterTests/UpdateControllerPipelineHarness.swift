@@ -10,7 +10,7 @@ struct Harness {
 
     init() {
         let suiteName = "cmux.updater.pipeline-tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         let updater = FakeUpdater()
         let clock = TestDeadlineClock()

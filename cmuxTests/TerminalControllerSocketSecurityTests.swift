@@ -2458,7 +2458,7 @@ private final class WorkerLaneReplyBox: @unchecked Sendable {
 struct ControlHandleOrdinalPersistenceTests {
     @Test func firstUpgradedLaunchLeavesLegacyLowRefsUnknown() throws {
         let suite = "cmux-control-handle-legacy-floor-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let store = ControlHandleOrdinalDefaultsStore(defaults: defaults)
@@ -2474,7 +2474,7 @@ struct ControlHandleOrdinalPersistenceTests {
 
     @Test func aLaterLaunchStartsOutsideThePriorReservation() throws {
         let suite = "cmux-control-handle-ordinals-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let firstStore = ControlHandleOrdinalDefaultsStore(
@@ -2503,7 +2503,7 @@ struct ControlHandleOrdinalPersistenceTests {
 
     @Test func exhaustingAReservationAdvancesTheNextLaunch() throws {
         let suite = "cmux-control-handle-ordinal-extension-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let firstStore = ControlHandleOrdinalDefaultsStore(

@@ -11,7 +11,7 @@ struct CloudMachinePinStoreTests {
 
     private func makeDefaults() -> (UserDefaults, String) {
         let suite = "cloud-machine-pins-\(UUID().uuidString)"
-        return (UserDefaults(suiteName: suite)!, suite)
+        return (UserDefaults(testSuiteName: suite)!, suite)
     }
 
     @Test func pinsPersistPerAccountAndTeamAndKeepStableOrder() {

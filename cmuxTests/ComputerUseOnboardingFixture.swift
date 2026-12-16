@@ -19,7 +19,7 @@ struct ComputerUseOnboardingFixture {
     var completionKey: String { "cmux.computerUse.onboarding.completion.\(paths.scope)" }
 
     init() throws {
-        defaults = try #require(UserDefaults(suiteName: suite))
+        defaults = try #require(UserDefaults(testSuiteName: suite))
         root = URL(fileURLWithPath: "/tmp/cu-\(UUID().uuidString.prefix(8))", isDirectory: true)
         paths = ComputerUseRuntimePaths(
             homeDirectoryURL: root.appendingPathComponent("home"),

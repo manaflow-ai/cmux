@@ -4942,7 +4942,7 @@ import Testing
         )
         defer { try? FileManager.default.removeItem(at: directory) }
         let multiMacDefaultsName = "fresh-switch-pool-\(UUID().uuidString)"
-        let multiMacDefaults = UserDefaults(suiteName: multiMacDefaultsName)!
+        let multiMacDefaults = UserDefaults(testSuiteName: multiMacDefaultsName)!
         multiMacDefaults.set(false, forKey: "multiMacAggregation")
         defer {
             multiMacDefaults.removePersistentDomain(

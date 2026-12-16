@@ -451,7 +451,7 @@ struct CloudTreeMachineResourcesTests {
         })
         let terminals = try #require(machineNode.children.dropFirst(3).first)
         let resources = try #require(machineNode.children.last)
-        let defaults = UserDefaults(suiteName: "CloudTreeResources-\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "CloudTreeResources-\(UUID().uuidString)")!
         let store = CloudTreeExpansionStore(defaults: defaults)
         #expect(store.isExpanded(workspaces))
         #expect(!store.isExpanded(ports))

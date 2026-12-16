@@ -29,7 +29,7 @@ struct ProductAnalyticsPipelineTests {
             defaults: UserDefaults? = nil
         ) {
             let suiteName = defaults == nil ? "product-analytics-\(UUID().uuidString)" : nil
-            let defaults = defaults ?? UserDefaults(suiteName: suiteName)!
+            let defaults = defaults ?? UserDefaults(testSuiteName: suiteName)!
             ownedSuiteName = suiteName
             let sink = RecordingAnalyticsSink()
             let clock = TestClock()

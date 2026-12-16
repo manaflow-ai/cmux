@@ -7,7 +7,7 @@ struct CloudWorkspaceCoordinatorTests {
     @Test("Issue 13184: A → local, B → local, then pin/reorder fallback ignores the old default")
     func concreteVerificationFlow() async throws {
         let suite = "cloud-target-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("a", forKey: "cloud.defaultMachineID")
         let pins = CloudMachinePinStore(defaults: defaults, scopeProvider: { "scope" })
@@ -43,7 +43,7 @@ struct CloudWorkspaceCoordinatorTests {
     @Test("A deleted or cross-team machine falls back to the displayed order", arguments: [false, true])
     func invalidSelection(crossTeam: Bool) async throws {
         let suite = "cloud-target-stale-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let pins = CloudMachinePinStore(defaults: defaults, scopeProvider: { "current" })
         pins.reconcile(machineIDs: ["b", "a"])
@@ -62,7 +62,7 @@ struct CloudWorkspaceCoordinatorTests {
     @Test("Empty fleet is explicit and never invokes creation")
     func emptyFleet() async throws {
         let suite = "cloud-target-empty-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let coordinator = CloudWorkspaceCoordinator(
             machinePinStore: CloudMachinePinStore(defaults: defaults, scopeProvider: { "scope" }),
@@ -77,7 +77,7 @@ struct CloudWorkspaceCoordinatorTests {
     @Test("Availability and scope changes fence both the load and the create", arguments: ["signed-out", "scope-before", "scope-during", "access-during", "cancel"])
     func availability(change: String) async throws {
         let suite = "cloud-target-gates-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var scope = change == "scope-before" ? "other" : "scope"
         var available = change != "signed-out"
@@ -107,7 +107,7 @@ struct CloudWorkspaceCoordinatorTests {
     @Test("Later selection cannot redirect an intent already resolving or overwrite its memory")
     func selectionDuringLoad() async throws {
         let suite = "cloud-target-race-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = CloudWorkspaceSelectionState(scopeProvider: { "scope" })
         state.select(workspaceID: UUID(), machineID: "a")

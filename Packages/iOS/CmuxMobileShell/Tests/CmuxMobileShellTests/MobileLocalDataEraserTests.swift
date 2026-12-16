@@ -41,7 +41,7 @@ import Testing
                 )
                 try Data("x".utf8).write(to: url)
             }
-            let defaults = try #require(UserDefaults(suiteName: suiteName))
+            let defaults = try #require(UserDefaults(testSuiteName: suiteName))
             defaults.set("account", forKey: "cmux.activeAccountID.test")
             defaults.set(false, forKey: "sendAnonymousTelemetry")
         }
@@ -72,7 +72,7 @@ import Testing
             ))
         }
 
-        var defaults: UserDefaults { UserDefaults(suiteName: suiteName)! }
+        var defaults: UserDefaults { UserDefaults(testSuiteName: suiteName)! }
 
         func cleanUp() {
             try? FileManager.default.removeItem(at: home)

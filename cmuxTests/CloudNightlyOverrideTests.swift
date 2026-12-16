@@ -41,7 +41,7 @@ struct CloudNightlyOverrideTests {
     @Test
     func taggedArtifactPreservesActivationButClearsDogfoodOverride() throws {
         let suite = "cmux.cloud.debug.marker.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: BetaFeaturesCatalogSection().cloudMachines.userDefaultsKey)
         defaults.set(true, forKey: "cmux.flags.override.\(cloud.key)")
@@ -62,7 +62,7 @@ struct CloudNightlyOverrideTests {
     @Test
     func ordinaryDebugBuildKeepsPersistedCloudSettings() throws {
         let suite = "cmux.cloud.debug.stable.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let betaKey = BetaFeaturesCatalogSection().cloudMachines.userDefaultsKey
         let overrideKey = "cmux.flags.override.\(cloud.key)"
@@ -84,7 +84,7 @@ struct CloudNightlyOverrideTests {
     @Test
     func nightlyPickerControlsLegacyLocalOverride() throws {
         let suite = "cmux.cloud.nightly.picker.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let flags = CmuxFeatureFlags(
             defaults: defaults, overrideCapability: nightly, remoteFlagValueProvider: { _ in nil }
@@ -123,7 +123,7 @@ struct CloudNightlyOverrideTests {
     @Test
     func nightlyOverridesAndClearingPersistAcrossReconstruction() throws {
         let suite = "cmux.cloud.nightly.persistence.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let flags = CmuxFeatureFlags(
             defaults: defaults, overrideCapability: nightly, remoteFlagValueProvider: { _ in false }
@@ -131,7 +131,7 @@ struct CloudNightlyOverrideTests {
         flags.applyLoadedFlags()
         flags.setOverride(true, for: cloud)
 
-        let nextDefaults = try #require(UserDefaults(suiteName: suite))
+        let nextDefaults = try #require(UserDefaults(testSuiteName: suite))
         let relaunched = CmuxFeatureFlags(
             defaults: nextDefaults, overrideCapability: nightly, remoteFlagValueProvider: { _ in nil }
         )
@@ -161,7 +161,7 @@ struct CloudNightlyOverrideTests {
         let expectedValue = CmuxFeatureFlags.cloudMachinesDefault
         let persistedOverride = !expectedValue
         let suite = "cmux.cloud.stable.override.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let dogfood = CmuxFeatureFlags(defaults: defaults, overrideCapability: nightly)
         dogfood.setOverride(persistedOverride, for: cloud)
@@ -190,7 +190,7 @@ struct CloudNightlyOverrideTests {
     @Test
     func nightlyExceptionDoesNotOverrideOtherFlags() throws {
         let suite = "cmux.cloud.nightly.scope.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let flags = CmuxFeatureFlags(
             defaults: defaults, overrideCapability: nightly, remoteFlagValueProvider: { _ in false }
@@ -222,7 +222,7 @@ struct CloudNightlyOverrideTests {
             .write(to: contents.appendingPathComponent("Info.plist"))
         let bundle = try #require(Bundle(url: contents.deletingLastPathComponent()))
         let suite = "cmux.cloud.reload.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let betaKey = BetaFeaturesCatalogSection().cloudMachines.userDefaultsKey
         defaults.set(false, forKey: betaKey)

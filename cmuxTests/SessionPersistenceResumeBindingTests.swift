@@ -533,7 +533,7 @@ import Testing
         defer { try? fileManager.removeItem(at: root) }
 
         let suiteName = "cmux-session-resume-binding-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 

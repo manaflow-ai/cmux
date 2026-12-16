@@ -80,7 +80,7 @@ struct BrowserSearchSettingsStoreTests {
 
     private func makeDefaults() throws -> (UserDefaults, String) {
         let suiteName = "cmux.browserSearchSettingsStoreTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return (defaults, suiteName)
     }

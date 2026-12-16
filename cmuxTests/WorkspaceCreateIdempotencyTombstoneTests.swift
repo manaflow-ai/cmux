@@ -131,7 +131,7 @@ import Testing
 
     @Test func acceptedOperationIsDurableBeforeWorkspaceConstruction() throws {
         let suiteName = "WorkspaceCreateIdempotencyTombstoneTests.\(UUID().uuidString)"
-        let defaults = try #require(ObservingUserDefaults(suiteName: suiteName))
+        let defaults = try #require(ObservingUserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let cache = Self.cache(defaults: defaults)
         let manager = TabManager()
@@ -171,7 +171,7 @@ import Testing
 
     @Test func persistenceFailureAbortsBeforeWorkspaceConstruction() throws {
         let suiteName = "WorkspaceCreateIdempotencyTombstoneTests.\(UUID().uuidString)"
-        let defaults = try #require(DroppingUserDefaults(suiteName: suiteName))
+        let defaults = try #require(DroppingUserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let manager = TabManager()
         let baselineIDs = Set(manager.tabs.map(\.id))
@@ -397,7 +397,7 @@ import Testing
     }
 
     private static func makeDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "WorkspaceCreateIdempotencyTombstoneTests.\(UUID().uuidString)")!
+        UserDefaults(testSuiteName: "WorkspaceCreateIdempotencyTombstoneTests.\(UUID().uuidString)")!
     }
 
     private static func makeFileStore() throws -> (

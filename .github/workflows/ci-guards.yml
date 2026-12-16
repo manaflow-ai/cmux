@@ -2339,6 +2339,12 @@ jobs:
           python3 tests/test_ci_socket_capability_guard.py
           python3 scripts/check-socket-capabilities.py
 
+      - name: Fail on a test UserDefaults suite nothing removes
+        if: ${{ matrix.group == 'quality-determinism' }}
+        run: |
+          python3 scripts/check-test-defaults-leak.py --self-test
+          python3 scripts/check-test-defaults-leak.py
+
       - name: Validate test determinism gate
         if: ${{ matrix.group == 'quality-determinism' }}
         run: |

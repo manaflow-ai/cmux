@@ -80,7 +80,7 @@ import Testing
         let defaults: UserDefaults
 
         init() throws {
-            defaults = try #require(UserDefaults(suiteName: suiteName))
+            defaults = try #require(UserDefaults(testSuiteName: suiteName))
             store = MobileShellComposite(
                 clientIDRepository: MobileClientIDRepository(defaults: defaults),
                 pairingHintDefaults: defaults,

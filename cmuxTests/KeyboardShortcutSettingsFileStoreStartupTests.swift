@@ -897,7 +897,7 @@ final class KeyboardShortcutSettingsFileStoreStartupTests: XCTestCase {
 
     @MainActor
     func testWorkspaceTabBarVisibilityHonorsSettingOutsideMinimalMode() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "cmux.tests.tabBarVisibility.\(UUID().uuidString)"))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: "cmux.tests.tabBarVisibility.\(UUID().uuidString)"))
         defaults.set(PaneTabBarVisibility.multipleTabs.rawValue, forKey: AppCatalogSection().tabBarVisibility.userDefaultsKey)
         XCTAssertEqual(Workspace.tabBarVisibility(defaults: defaults), .multipleTabs)
 
@@ -1842,7 +1842,7 @@ final class KeyboardShortcutSettingsFileStoreStartupTests: XCTestCase {
     }
 
     func testSleepyModeReloadsTypedValuesFromAtomicEdit() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "cmux-sleepy-\(UUID().uuidString)"))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: "cmux-sleepy-\(UUID().uuidString)"))
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("cmux.json")
@@ -1883,7 +1883,7 @@ final class KeyboardShortcutSettingsFileStoreStartupTests: XCTestCase {
     }
 
     func testSleepyModeMalformedSectionPreservesLastGoodValues() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "cmux-sleepy-invalid-\(UUID().uuidString)"))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: "cmux-sleepy-invalid-\(UUID().uuidString)"))
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("cmux.json")
@@ -1929,7 +1929,7 @@ final class KeyboardShortcutSettingsFileStoreStartupTests: XCTestCase {
             """,
             to: settingsFileURL
         )
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "cmux-settings-watcher-\(UUID().uuidString)"))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: "cmux-settings-watcher-\(UUID().uuidString)"))
         let recorder = SettingsFileDiagnosticRecorder()
         let invalidEdit = expectation(description: "invalid edit is reported")
         let deleteEdit = expectation(description: "delete is reported")
