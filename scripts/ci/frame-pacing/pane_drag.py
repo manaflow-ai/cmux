@@ -236,16 +236,21 @@ def workspace_tab_ownership(snapshot: dict, workspace: str | None) -> dict[str, 
 
 
 def tab_drop_ownership(what: str, before: dict | None, after: dict | None,
-                       source: str | None, target: str | None) -> str:
+                       source: str | None, target: str | None,
+                       requested_tab: str | None) -> str:
     """Check logical ownership independently of observed motion.
 
-    For a split, one tab must leave the intended source for the sole new pane;
-    for a join, the sole source tab must arrive in the intended destination.
+    For a split, the requested tab must leave the intended source for the sole
+    new pane; for a join, that same tab must arrive in the intended destination.
     Other tab memberships must be identical. The split's precise destination
-    edge and which source tab was grabbed need additional evidence.
+    edge needs additional evidence.
     """
-    if before is None or after is None or source == target or source not in before or target not in before:
+    if before is None or after is None or not requested_tab or source == target or source not in before or target not in before:
         return "unverified"
+    if requested_tab not in set().union(*before.values()):
+        return "unverified"
+    if requested_tab not in before[source]:
+        return "mismatch"
     expected = dict(before)
     if what == "split":
         if len(before[source]) < 2:
@@ -255,17 +260,48 @@ def tab_drop_ownership(what: str, before: dict | None, after: dict | None,
             return "mismatch"
         new_pane = next(iter(added))
         moved = before[source] - after[source]
-        if len(moved) != 1:
+        if moved != {requested_tab}:
             return "mismatch"
         expected[source] = before[source] - moved
         expected[new_pane] = moved
     elif what == "join":
-        if len(before[source]) != 1:
+        if before[source] != {requested_tab}:
             return "unverified"
         expected[target] = before[target] | expected.pop(source)
     else:
         return "unverified"
     return "matched" if expected == after else "mismatch"
+
+
+def split_destination_outcome(before: dict | None, after: dict | None, target: str | None) -> str:
+    """Check that the target pane was split to make the one new pane."""
+    if not before or not after or not target or target not in before or target not in after:
+        return "unverified"
+    added = after.keys() - before.keys()
+    if len(added) != 1:
+        return "mismatch"
+    new_pane = after[next(iter(added))]
+    before_target = before[target]
+    destination = after[target]
+    if len(new_pane) < 4 or len(before_target) < 4 or len(destination) < 4:
+        return "unverified"
+    if not all(math.isfinite(float(value)) for rect in (new_pane, before_target, destination) for value in rect[:4]):
+        return "unverified"
+    nx, ny, nw, nh = (float(value) for value in new_pane[:4])
+    bx, by, bw, bh = (float(value) for value in before_target[:4])
+    tx, ty, tw, th = (float(value) for value in destination[:4])
+    if min(nw, nh, bw, bh, tw, th) <= 0 or not _moved(before_target, destination):
+        return "unverified"
+    tolerance = 1.0
+    same_width = abs(nx - tx) <= tolerance and abs(nw - tw) <= tolerance
+    same_height = abs(ny - ty) <= tolerance and abs(nh - th) <= tolerance
+    horizontal = (same_width and abs(nx - bx) <= tolerance and abs(nw - bw) <= tolerance
+                  and abs(min(ny, ty) - by) <= tolerance
+                  and abs(max(ny + nh, ty + th) - (by + bh)) <= tolerance)
+    vertical = (same_height and abs(ny - by) <= tolerance and abs(nh - bh) <= tolerance
+                and abs(min(nx, tx) - bx) <= tolerance
+                and abs(max(nx + nw, tx + tw) - (bx + bw)) <= tolerance)
+    return "matched" if horizontal or vertical else "mismatch"
 
 
 def pane_swap_outcome(before: dict | None, after: dict | None,
@@ -290,6 +326,20 @@ def pane_swap_outcome(before: dict | None, after: dict | None,
     expected = dict(before)
     expected[source], expected[target] = expected[target], expected[source]
     return "mismatch" if _layout_differs(expected, after) else "matched"
+
+
+def apply_outcome(verdict: dict, key: str, outcome: str) -> dict:
+    """Attach an independent settled-state outcome and invalidate motion-only success on failure.
+
+    Frame geometry proves that something moved. The workspace snapshot oracle proves that the
+    requested identity transition happened. Keeping this rule in one helper makes synthetic
+    replays and live measurements apply the same success criterion.
+    """
+    verdict[key] = outcome
+    if outcome != "matched":
+        verdict["landed"] = False
+        verdict.setdefault("note", f"{key.replace('_', ' ')} {outcome}")
+    return verdict
 
 
 def judge_drop(drop: dict) -> dict:
@@ -702,8 +752,9 @@ class Driver:
     def measure(self, start: tuple, end: tuple, modifiers: list, meta: dict, name: str) -> dict:
         """One drop: recorder, trace and frame probe around the drag, then the judge's input."""
         check_swap = meta.get("gesture") == "pane" and meta.get("what") in ("swap", "swap back")
+        check_split = meta.get("gesture") == "tab" and meta.get("what") == "split"
         check_ownership = check_swap or (meta.get("gesture") == "tab" and meta.get("what") in ("split", "join"))
-        before_rects = self.panes() if check_swap else None
+        before_rects = self.panes() if check_swap or check_split else None
         workspace, before_owners = None, None
         if check_ownership:
             snapshot = self.rpc("snapshot.get")
@@ -763,23 +814,21 @@ class Driver:
             if check_swap:
                 outcome = pane_swap_outcome(before_rects, rest_after if settled else None,
                                             before_owners, after_owners, source, target)
-                verdict["swap_outcome"] = outcome
-                if outcome != "matched":
-                    verdict["landed"] = False
-                    verdict.setdefault("note", "pane swap " + outcome)
+                apply_outcome(verdict, "swap_outcome", outcome)
             else:
-                ownership = tab_drop_ownership(meta["what"], before_owners, after_owners, source, target)
-                verdict["ownership"] = ownership
-                if ownership != "matched":
-                    verdict["landed"] = False
-                    verdict.setdefault("note", "tab ownership " + ownership)
-                elif meta["what"] == "split":
-                    verdict["created_pane"] = next(iter(after_owners.keys() - before_owners.keys()))
+                ownership = tab_drop_ownership(meta["what"], before_owners, after_owners, source, target,
+                                               meta.get("tab_id"))
+                apply_outcome(verdict, "ownership", ownership)
+                if ownership == "matched" and meta["what"] == "split":
+                    destination = split_destination_outcome(before_rects, rest_after if settled else None, target)
+                    apply_outcome(verdict, "destination", destination)
+                    if destination == "matched":
+                        verdict["created_pane"] = next(iter(after_owners.keys() - before_owners.keys()))
         verdict["panes_rest_after"] = len(rest_after)
         print("PANE-DRAG drop " + json.dumps({k: verdict.get(k) for k in (
             "gesture", "kind", "drop", "landed", "note", "error", "panes_before", "panes_after", "drop_ms", "lift_ms",
             "blank_frames", "jumps", "up_from", "samples", "pixel_measured", "ownership", "swap_outcome", "source_pane", "target_pane",
-            "created_pane", "winner_before_up", "panes_rest_after")})[:900], flush=True)
+            "created_pane", "destination", "winner_before_up", "panes_rest_after")})[:900], flush=True)
         for stall in verdict["stalls"][:3]:
             print(f"PANE-DRAG stall {stall['ms']} ms ({stall['kind']}): " + " < ".join(stall["frames"]), flush=True)
         return verdict
@@ -806,12 +855,13 @@ class Driver:
                 out.append({"error": "one pane only"})
                 break
             tab = (strip.get("tabs") or [])[-1]
+            tab_id = tab.get("id")
             tx, ty, tw, th = tab["frame"]
             tr = target[1]
             name = f"tab-{len(panes)}-{pair}"
             split = self.measure((tx + tw / 2, ty + th / 2), (tr[0] + tr[2] / 2, tr[1] + tr[3] * 0.9), [],
                                  {"gesture": "tab", "kind": kind, "what": "split",
-                                   "source_pane": pane, "target_pane": target[0]}, name + "-split")
+                                   "source_pane": pane, "target_pane": target[0], "tab_id": tab_id}, name + "-split")
             out.append(split)
             if split.get("ownership") != "matched":
                 continue  # do not drag an unrelated pane after a failed split
@@ -827,7 +877,7 @@ class Driver:
             home = after[pane]
             out.append(self.measure((nx + nw / 2, ny + nh / 2), (home[0] + home[2] / 2, home[1] + home[3] / 2), [],
                                     {"gesture": "tab", "kind": kind, "what": "join",
-                                      "source_pane": new_pane, "target_pane": pane}, name + "-join"))
+                                      "source_pane": new_pane, "target_pane": pane, "tab_id": tab_id}, name + "-join"))
         return out
 
     @staticmethod

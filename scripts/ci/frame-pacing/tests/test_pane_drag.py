@@ -118,35 +118,61 @@ class Judge(unittest.TestCase):
         for state in ({"loaded": False}, {"daemon_state": "connecting"}, {"settling": True}):
             self.assertIsNone(pd.workspace_tab_ownership({"topology": {**topology, **state}}, "w"))
 
+    def test_independent_outcome_overrides_motion_only_success(self):
+        landed = {"landed": True}
+        self.assertEqual(pd.apply_outcome(landed, "ownership", "mismatch")["landed"], False)
+        self.assertEqual(landed["note"], "ownership mismatch")
+        matched = {"landed": True}
+        self.assertIs(pd.apply_outcome(matched, "ownership", "matched"), matched)
+        self.assertTrue(matched["landed"])
+
     def test_split_ownership_requires_one_tab_from_the_requested_source(self):
         before = {"a": {"a1", "a2"}, "b": {"b1", "b2"}}
         good = {"a": {"a1"}, "b": {"b1", "b2"}, "c": {"a2"}}
         wrong = {"a": {"a1", "a2"}, "b": {"b1"}, "c": {"b2"}}
         unrelated = {"a": {"a1"}, "b": {"b1", "b3"}, "c": {"a2"}}
-        self.assertEqual(pd.tab_drop_ownership("split", before, good, "a", "b"), "matched")
-        self.assertEqual(pd.tab_drop_ownership("split", before, wrong, "a", "b"), "mismatch")
-        self.assertEqual(pd.tab_drop_ownership("split", before, unrelated, "a", "b"), "mismatch")
+        self.assertEqual(pd.tab_drop_ownership("split", before, good, "a", "b", "a2"), "matched")
+        self.assertEqual(pd.tab_drop_ownership("split", before, wrong, "a", "b", "a2"), "mismatch")
+        self.assertEqual(pd.tab_drop_ownership("split", before, unrelated, "a", "b", "a2"), "mismatch")
+
+    def test_tab_ownership_rejects_a_different_tab_that_happens_to_move(self):
+        before = {"a": {"a1", "a2"}, "b": {"b1"}}
+        wrong_tab = {"a": {"a1"}, "b": {"b1"}, "c": {"a2"}}
+        self.assertEqual(pd.tab_drop_ownership("split", before, wrong_tab, "a", "b", "a1"), "mismatch")
+        self.assertEqual(pd.tab_drop_ownership("split", before, wrong_tab, "a", "b", None), "unverified")
+
+    def test_split_destination_requires_the_new_pane_to_touch_the_requested_target(self):
+        before = {"a": (0, 0, 800, 1000), "b": (800, 0, 800, 1000)}
+        adjacent = {"a": before["a"], "b": (800, 0, 800, 500), "c": (800, 500, 800, 500)}
+        wrong_target = {"a": before["a"], "b": (800, 0, 800, 500), "c": (0, 500, 800, 500)}
+        wrong_source = {"a": (0, 0, 800, 500), "b": before["b"], "c": (0, 500, 800, 500)}
+        self.assertEqual(pd.split_destination_outcome(before, adjacent, "b"), "matched")
+        self.assertEqual(pd.split_destination_outcome(before, wrong_target, "b"), "mismatch")
+        self.assertEqual(pd.split_destination_outcome(before, wrong_source, "b"), "unverified")
 
     def test_join_ownership_requires_the_requested_destination(self):
         before = {"a": {"a1"}, "b": {"b1"}, "c": {"c1"}}
         good = {"b": {"b1", "a1"}, "c": {"c1"}}
         wrong = {"b": {"b1"}, "c": {"c1", "a1"}}
         lost = {"b": {"b1"}, "c": {"c1"}}
-        self.assertEqual(pd.tab_drop_ownership("join", before, good, "a", "b"), "matched")
-        self.assertEqual(pd.tab_drop_ownership("join", before, wrong, "a", "b"), "mismatch")
-        self.assertEqual(pd.tab_drop_ownership("join", before, lost, "a", "b"), "mismatch")
+        self.assertEqual(pd.tab_drop_ownership("join", before, good, "a", "b", "a1"), "matched")
+        self.assertEqual(pd.tab_drop_ownership("join", before, wrong, "a", "b", "a1"), "mismatch")
+        self.assertEqual(pd.tab_drop_ownership("join", before, lost, "a", "b", "a1"), "mismatch")
 
     def test_ownership_requires_evidence_and_valid_fixture_preconditions(self):
         before = {"a": {"a1", "a2"}, "b": {"b1"}}
-        self.assertEqual(pd.tab_drop_ownership("split", before, None, "a", "b"), "unverified")
-        self.assertEqual(pd.tab_drop_ownership("split", before, before, "a", "missing"), "unverified")
-        self.assertEqual(pd.tab_drop_ownership("join", before, before, "a", "b"), "unverified")
-        self.assertEqual(pd.tab_drop_ownership("split", before, before, "a", "a"), "unverified")
+        self.assertEqual(pd.tab_drop_ownership("split", before, None, "a", "b", "a1"), "unverified")
+        self.assertEqual(pd.tab_drop_ownership("split", before, before, "a", "missing", "a1"), "unverified")
+        self.assertEqual(pd.tab_drop_ownership("join", before, before, "a", "b", "a1"), "unverified")
+        self.assertEqual(pd.tab_drop_ownership("split", before, before, "a", "a", "a1"), "unverified")
+        self.assertEqual(pd.tab_drop_ownership("split", before, before, "a", "b", "missing"), "unverified")
+        self.assertEqual(pd.split_destination_outcome(before, before, "b"), "mismatch")
 
     def test_return_join_uses_the_verified_split_pane_not_an_unrelated_new_pane(self):
         class FakeDriver:
             def __init__(self, created):
                 self.created = created
+                self.tab_id = "a2"
                 self.calls = []
                 self.before = {"a": (0, 0, 800, 1000), "b": (800, 0, 800, 1000)}
                 self.after = {**self.before, "unrelated": (0, 500, 400, 500), "c": (800, 500, 800, 500)}
@@ -161,7 +187,8 @@ class Judge(unittest.TestCase):
                 return None
 
             def strip_of(self, rect, strips):
-                return {"tabs": [{"frame": [rect[0], rect[1], 100, 30]}] * (2 if rect == self.before["a"] else 1)}
+                ids = ["a1", self.tab_id] if rect == self.before["a"] else [self.tab_id]
+                return {"tabs": [{"id": tab_id, "frame": [rect[0], rect[1], 100, 30]} for tab_id in ids]}
 
             def measure(self, start, end, modifiers, meta, name):
                 self.calls.append(meta)
@@ -170,6 +197,8 @@ class Judge(unittest.TestCase):
         driver = FakeDriver("c")
         pd.Driver.tab_drops(driver, 2, {"a": "chromium"})
         self.assertEqual(len(driver.calls), 2)
+        self.assertEqual(driver.calls[0]["tab_id"], "a2")
+        self.assertEqual(driver.calls[1]["tab_id"], "a2")
         self.assertEqual(driver.calls[1]["source_pane"], "c")
         self.assertEqual(driver.calls[1]["target_pane"], "a")
         missing = FakeDriver("missing")
