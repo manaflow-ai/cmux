@@ -24,6 +24,17 @@ use zeroize::Zeroizing;
 use crate::hub::Hub;
 use crate::pairing::{DeviceAuth, Role, TICKET_HEADER};
 
+/// The tailnet listener has already checked the source with Tailscale WhoIs before TLS.
+/// This admission is deliberately separate from the dashboard and pairing credentials used by
+/// the ordinary WebSocket listener. A WhoIs proof maps to the local machine identity and serves
+/// the connection as the owner's peer.
+#[derive(Debug)]
+enum TailnetAdmission {
+    WhoIs,
+    Ticket(String),
+    Device(DeviceAuth),
+}
+
 const HANDSHAKE_BOUND: Duration = Duration::from_secs(10);
 /// The most connections being admitted at once (LocalAPI status, whois and certificate on a
 /// blocking thread); an admitted one gives its place back.
@@ -184,7 +195,7 @@ fn tls_config(fqdn: &str, pem: &[u8]) -> Result<Arc<rustls::ServerConfig>> {
     Ok(Arc::new(config))
 }
 
-fn request_admission(hub: &Hub, fqdn: &str, request: &Request) -> Option<super::pairing::Admitted> {
+fn request_admission(hub: &Hub, fqdn: &str, request: &Request) -> Option<TailnetAdmission> {
     let headers = request.headers();
     let mut hosts = headers.get_all("host").iter();
     let host = hosts.next()?.to_str().ok()?;
@@ -207,16 +218,20 @@ fn request_admission(hub: &Hub, fqdn: &str, request: &Request) -> Option<super::
         return hub
             .pairing
             .ticket_open_bound(secret, hub.person.instance())
-            .then(|| super::pairing::Admitted::Ticket(secret.to_owned()));
+            .then(|| TailnetAdmission::Ticket(secret.to_owned()));
     }
     let mut authorizations = headers.get_all("authorization").iter();
-    let token = cmux_local_auth::bearer_token(authorizations.next()?.to_str().ok()?)?;
+    let Some(authorization) = authorizations.next() else {
+        // The listener's outer accept path checked WhoIs for this source before it reached TLS.
+        // No application token is needed on the tailnet path, so this is the direct peer mode.
+        return Some(TailnetAdmission::WhoIs);
+    };
+    let token = cmux_local_auth::bearer_token(authorization.to_str().ok()?)?;
     if authorizations.next().is_some() {
         return None;
     }
     let device = hub.pairing.device_for(token)?;
-    matches!(device.role, Role::Client | Role::ReadOnly)
-        .then_some(super::pairing::Admitted::Device(device))
+    matches!(device.role, Role::Client | Role::ReadOnly).then_some(TailnetAdmission::Device(device))
 }
 
 async fn stopped(stop: &mut watch::Receiver<bool>) {
@@ -267,7 +282,10 @@ where
         result = tokio::time::timeout(HANDSHAKE_BOUND, handshake) => result??,
     };
     match admitted.ok_or_else(|| anyhow!("tailnet admission missing"))? {
-        super::pairing::Admitted::Ticket(secret) => {
+        TailnetAdmission::WhoIs => {
+            whois_connection(hub, ws, stop, restart).await;
+        }
+        TailnetAdmission::Ticket(secret) => {
             let close = tokio::select! {
                 biased;
                 () = restart.normal() => Some(false),
@@ -279,14 +297,63 @@ where
                 super::ws_shutdown::close(&mut ws, restarting).await;
             }
         }
-        super::pairing::Admitted::Device(device) => {
-            device_connection(hub, ws, device, stop, restart).await
-        }
-        super::pairing::Admitted::Dashboard => {
-            return Err(anyhow!("tailnet refuses dashboard tokens"));
-        }
+        TailnetAdmission::Device(device) => device_connection(hub, ws, device, stop, restart).await,
     }
     Ok(())
+}
+
+async fn whois_connection<S>(
+    hub: Arc<Hub>,
+    ws: tokio_tungstenite::WebSocketStream<S>,
+    mut stop: watch::Receiver<bool>,
+    restart: super::WsShutdown,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut sink, mut source) = ws.split();
+    let (input, incoming) = mpsc::channel(256);
+    let (output, mut outgoing) = mpsc::channel::<String>(4096);
+    let transport = async move {
+        let network = async {
+            loop {
+                tokio::select! {
+                    frame = source.next() => match frame {
+                        Some(Ok(Message::Text(text))) => {
+                            if input.send(text.to_string()).await.is_err() { break }
+                        }
+                        Some(Ok(Message::Ping(bytes))) => {
+                            if sink.send(Message::Pong(bytes)).await.is_err() { break }
+                        }
+                        Some(Ok(Message::Pong(_))) => {},
+                        _ => break,
+                    },
+                    line = outgoing.recv() => {
+                        let Some(line) = line else { break };
+                        if sink.send(Message::Text(line.trim_end_matches('\n').to_owned().into())).await.is_err() { break }
+                    }
+                }
+            }
+        };
+        let restarting = tokio::select! {
+            biased;
+            () = restart.normal() => false,
+            () = restart.closing() => true,
+            _ = stopped(&mut stop) => false,
+            _ = network => false,
+        };
+        super::ws_shutdown::close(&mut sink, restarting).await;
+        drop(input);
+    };
+    tokio::join!(
+        transport,
+        super::serve_connection_authed(
+            hub,
+            incoming,
+            output,
+            super::Origin::Peer,
+            super::ConnAuth::PeerToken,
+        )
+    );
 }
 
 async fn device_connection<S>(
