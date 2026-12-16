@@ -7,14 +7,14 @@ use super::*;
 pub(super) const TYPE_CHUNK: usize = 16;
 
 /// Posts `post` on `route`: a process route only while the app is not
-/// primed (under its lock; [`super::activation::post_unprimed`]), the
+/// primed (under its lock; [`super::super::activation::post_unprimed`]), the
 /// system-wide route at once.
 pub(super) fn unprimed(
     route: Route,
-    post: impl FnOnce(&super::activation::Posting) -> DResult<()>,
+    post: impl FnOnce(&super::super::activation::Posting) -> DResult<()>,
 ) -> DResult<()> {
-    super::activation::post_unprimed(route, post).unwrap_or_else(|| {
-        Err(DesktopError::Unsupported(super::activation::PRIMED_KEYS_REFUSAL.into()))
+    super::super::activation::post_unprimed(route, post).unwrap_or_else(|| {
+        Err(DesktopError::Unsupported(super::super::activation::PRIMED_KEYS_REFUSAL.into()))
     })
 }
 
@@ -24,20 +24,20 @@ pub(super) fn unprimed(
 pub(in crate::platform::macos) fn reporting_hand_back(
     action: impl FnOnce() -> DResult<ActionOutcome>,
 ) -> DResult<ActionOutcome> {
-    super::activation::take_hand_back_failed();
+    super::super::activation::take_hand_back_failed();
     with_hand_back_flag(action())
 }
 
 /// Adds a failed hand-back to an action's result or refusal, however the
 /// scope ended (an explicit end or a drop on an early return).
 pub(super) fn with_hand_back_flag(res: DResult<ActionOutcome>) -> DResult<ActionOutcome> {
-    if !super::activation::take_hand_back_failed() {
+    if !super::super::activation::take_hand_back_failed() {
         return res;
     }
-    let note = super::activation::HAND_BACK_FAILED;
+    let note = super::super::activation::HAND_BACK_FAILED;
     match res {
         Ok(mut out) => {
-            super::activation::append_note(&mut out.note, note);
+            super::super::activation::append_note(&mut out.note, note);
             Ok(out)
         }
         Err(DesktopError::Unsupported(m)) if !m.contains(note) => {
@@ -58,7 +58,7 @@ pub(super) fn with_hand_back_flag(res: DResult<ActionOutcome>) -> DResult<Action
 /// A refusal inside a key-in-app scope: the scope ends first (the app is
 /// handed back), and a failed hand-back is said in the message.
 pub(super) fn scope_refusal(
-    key: Option<super::activation::KeyInApp<'static>>,
+    key: Option<super::super::activation::KeyInApp<'static>>,
     why: &str,
 ) -> DesktopError {
     with_hand_back(DesktopError::Unsupported(why.into()), key)
@@ -67,13 +67,13 @@ pub(super) fn scope_refusal(
 /// Ends the scope, if one is open, and adds a failed hand-back to `err`.
 pub(super) fn with_hand_back(
     err: DesktopError,
-    key: Option<super::activation::KeyInApp<'static>>,
+    key: Option<super::super::activation::KeyInApp<'static>>,
 ) -> DesktopError {
-    let failed = key.is_some_and(|k| k.end() == super::activation::Ended::HandBackFailed);
+    let failed = key.is_some_and(|k| k.end() == super::super::activation::Ended::HandBackFailed);
     if !failed {
         return err;
     }
-    let add = |m: String| with_notes(m, super::activation::HAND_BACK_FAILED);
+    let add = |m: String| with_notes(m, super::super::activation::HAND_BACK_FAILED);
     match err {
         DesktopError::Unsupported(m) => DesktopError::Unsupported(add(m)),
         DesktopError::Failed(m) => DesktopError::Failed(add(m)),
@@ -106,22 +106,22 @@ pub(super) fn chord_is_service(code: u16, flags: u64) -> bool {
 /// localized titles.
 pub(super) fn prime_block_of(
     item: &Ax,
-    scope: Option<&super::activation::KeyInApp<'static>>,
+    scope: Option<&super::super::activation::KeyInApp<'static>>,
 ) -> Option<&'static str> {
     // Short reads; the item keeps the timeout it had (short inside a scope).
     let restore = if scope.is_some() {
-        super::activation::AX_TIMEOUT_IN_SCOPE
+        super::super::activation::AX_TIMEOUT_IN_SCOPE
     } else {
-        super::ax::MESSAGE_TIMEOUT_SECONDS
+        super::super::ax::MESSAGE_TIMEOUT_SECONDS
     };
-    let _short = item.timeout_until_drop(super::activation::AX_TIMEOUT_IN_SCOPE, restore);
+    let _short = item.timeout_until_drop(super::super::activation::AX_TIMEOUT_IN_SCOPE, restore);
     let live = || scope.is_none_or(|k| k.live());
     // The item's place: its menu items' titles up to the menu bar, read one
     // parent at a time with the short timeout.
     let mut node = item.element("AXParent");
     let parents = std::iter::from_fn(|| {
         let n = node.take()?;
-        n.set_timeout(super::activation::AX_TIMEOUT_IN_SCOPE);
+        n.set_timeout(super::super::activation::AX_TIMEOUT_IN_SCOPE);
         let role = n.attr("AXRole").ok().flatten().and_then(|v| v.as_string());
         let title = n.attr("AXTitle").map(|t| t.and_then(|t| t.as_string())).map_err(|_| ());
         node = n.element("AXParent");
@@ -157,7 +157,7 @@ pub(super) fn prime_block_of(
 /// window (the key-in-app scope landed there), with a short AX timeout.
 pub(super) fn focused_on_target(t: &Target) -> bool {
     let Some(app) = Ax::application(t.window.pid) else { return false };
-    app.set_timeout(super::activation::AX_TIMEOUT_IN_SCOPE);
+    app.set_timeout(super::super::activation::AX_TIMEOUT_IN_SCOPE);
     app.element("AXFocusedWindow").and_then(|w| w.window_id()) == Some(t.window.id)
 }
 
@@ -165,7 +165,7 @@ pub(super) fn focused_on_target(t: &Target) -> bool {
 /// is an error; a timeout or cannot-complete may come back after the item
 /// ran (a dialog or menu it opened), so it is delivered with a note.
 pub(super) fn press_outcome(
-    res: Result<(), super::sys::AXError>,
+    res: Result<(), super::super::sys::AXError>,
     route: &str,
 ) -> DResult<ActionOutcome> {
     match res {

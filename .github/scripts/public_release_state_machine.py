@@ -1628,6 +1628,10 @@ class VariantMatrixResolution:
     primary_variant: str
 
     @property
+    def compile_once(self) -> bool:
+        return len(self.matrix) >= 2
+
+    @property
     def matrix_json(self) -> str:
         return json.dumps(list(self.matrix), separators=(",", ":"))
 
@@ -1783,6 +1787,7 @@ def _cmd_resolve_variants(env: Mapping[str, str]) -> int:
             handle.write(f"matrix={resolved.matrix_json}\n")
             handle.write(f"variants={resolved.variants}\n")
             handle.write(f"primary_variant={resolved.primary_variant}\n")
+            handle.write(f"compile_once={'true' if resolved.compile_once else 'false'}\n")
     if resolved.mode == "partial":
         missing = " ".join(item["variant"] for item in resolved.matrix)
         print(f"Release variant mode: partial (building missing only: {missing}; primary={resolved.primary_variant})")

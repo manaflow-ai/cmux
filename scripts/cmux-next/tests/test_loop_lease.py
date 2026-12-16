@@ -579,12 +579,17 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
         self.assertIn("release --lease", out["release"])
 
     @staticmethod
-    def row(busy=False, sha="abc123", ok=True, error=None, lease_sha=None):
-        return lambda lid: {"slots": [{"slot": "a", "busy": busy, "lease": {"id": lid, "sha": lease_sha},
-                                        "last": {"sha": sha, "ok": ok, "rung": "rebuild", "error": error}}]}
+    def row(busy=False, sha="abc123", ok=True, error=None, lease_sha=None, built=False, last_sha=None):
+        def answer(lid):
+            lease = {"id": lid, "sha": lease_sha}
+            if built:
+                lease["built"] = {"at": 1.0, "sha": sha, "ok": ok, "error": error}
+            return {"slots": [{"slot": "a", "busy": busy, "lease": lease,
+                               "last": {"sha": last_sha or sha, "ok": ok, "rung": "rebuild", "error": error}}]}
+        return answer
 
     def test_f1_a_sha_mismatch_or_a_running_build_exits_1(self):
-        code, out = self.lease([self.row(sha="old999")])
+        code, out = self.lease([self.row(sha="old999", built=True)])
         self.assertEqual((code, out["ok"]), (1, False))
         with mock.patch.object(loop, "LOST_LEASE_BUILD_WAIT_S", 0.0):
             code, out = self.lease([self.row(busy=True)])
@@ -592,7 +597,7 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
         self.assertIn("still running", out["error"])
 
     def test_f2_under_a_branch_the_lease_is_judged_by_the_sha_the_host_resolved(self):
-        code, out = self.lease([self.row(sha="old999", lease_sha="new111")], sha=None, branch="b")
+        code, out = self.lease([self.row(sha="old999", lease_sha="new111", built=True)], sha=None, branch="b")
         self.assertEqual((code, out["want_sha"]), (1, "new111"))
         self.assertIn("not the lease's new111", out["error"])
         code, out = self.lease([self.row(sha="new111", lease_sha="new111")], sha=None, branch="b")
@@ -604,7 +609,7 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
         self.assertEqual(out["lease"]["id"], self.lease_ids[-1])
 
     def test_f4_a_failed_build_keeps_the_sha_mismatch_in_its_error(self):
-        code, out = self.lease([self.row(sha="old999", ok=False, error="cargo failed")])
+        code, out = self.lease([self.row(sha="old999", ok=False, error="cargo failed", built=True)])
         self.assertEqual(code, 1)
         self.assertIn("not the lease's abc123", out["error"])
         self.assertIn("cargo failed", out["error"])
@@ -619,6 +624,40 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
         self.assertEqual(code, loop.EXIT_NONE_FREE)
         self.assertEqual(out["maybe_lease"], self.lease_ids[-1])
         self.assertIn("may be held there", out["error"])
+
+
+    def test_g1_a_lease_is_adopted_only_after_its_own_build_not_the_slots_earlier_one(self):
+        # cmux#85836 review F1: an idle slot whose last build was an older commit read as the lease's answer before
+        # the lease's own build had even started. The host's lease.built marker (or, from an older host, the
+        # slot idle at the lease's commit) is what ends the wait.
+        code, out = self.lease([self.row(sha="old999"),                        # taken, not fetched yet
+                                self.row(sha="old999", lease_sha="new1111"),   # fetched, build not started
+                                self.row(busy=True, sha="old999", lease_sha="new1111"),
+                                self.row(sha="new1111", lease_sha="new1111", built=True, last_sha="new1111")],
+                               sha=None, branch="b")
+        self.assertEqual((code, out["ok"], out["sha"]), (0, True, "new1111"))
+        code, out = self.lease([self.row(sha="old999", lease_sha="new1111"),
+                                self.row(sha="new1111", lease_sha="new1111")], sha=None, branch="b")
+        self.assertEqual((code, out["sha"]), (0, "new1111"))  # a host from before the marker
+
+    def test_g2_a_short_asked_sha_matches_the_hosts_full_one(self):
+        full = "abc1234" + "0" * 33
+        code, out = self.lease([self.row(sha=full, lease_sha=full, built=True)], sha="abc1234")
+        self.assertEqual((code, out["ok"], out["want_sha"], out["shows_sha"]), (0, True, full, True))
+        self.assertTrue(loop.same_sha("ABC1234", full))
+        self.assertFalse(loop.same_sha("abc12", full))  # under 7 characters is no commit name
+
+    def test_g3_an_unanswered_read_breaks_a_run_of_absent_reads(self):
+        absent = {"slots": [{"slot": "a", "lease": None}]}
+        code, out = self.lease([absent, {"error": "no answer"}, absent, self.row(built=True)])
+        self.assertEqual((code, out["ok"]), (0, True))
+        self.assertEqual(out["lease"]["id"], self.lease_ids[-1])
+
+    def test_g4_the_waits_sleep_is_read_at_the_call_so_tests_never_really_sleep(self):
+        with mock.patch.object(loop.time, "sleep") as slept:
+            loop.remote_json = lambda host, op, timeout=60: {"error": "no answer"}
+            self.assertIsNone(loop.host_lease_record("h", "a", "h:a:1", reads=3))
+        self.assertEqual(slept.call_count, 2)
 
 
 class UnreachableHost(unittest.TestCase):

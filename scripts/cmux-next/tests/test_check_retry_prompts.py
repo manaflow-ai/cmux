@@ -96,6 +96,20 @@ class RetryPrompts(unittest.TestCase):
         self.assertIn("Screen.swift", out)
         self.assertIn("chats.rs", out)
 
+    def test_a_file_name_that_starts_with_reload_is_not_a_prompt(self) -> None:
+        # cmux-tui/crates/cmux-tui/src/cli/app/inner.rs (#84853) names a script in its error; the check read
+        # "(reload" as a prompt and turned the base red.
+        self.write("cmux-tui/crates/cmux-tui/src/cli/app/inner.rs", """\
+            fn f() { fail("swift needs --log XCODEBUILD_LOG (reload-log-path.sh did not answer)"); }
+            fn g() { fail("Stopped; reconnect_state.json was empty"); }
+        """)
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.write("cmux-tui/crates/x/src/page.rs", 'fn h() { fail("The page went away (reload it to see it)"); }\n')
+        code, out = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("page.rs", out)
+
     def test_marked_prompt_passes(self) -> None:
         self.write("webviews/src/pages/Send.tsx", """\
             export function Send() {
