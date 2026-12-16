@@ -2,11 +2,11 @@
 # scripts/ci/test_execution_registry.py says how the registry is split and read.
 
 [[test]]
-path = "tests/test_release_bundle_permissions_preflight.py"
+path = "tests/test_release_changelog_lines.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_release_changelog_lines.py"
+path = "tests/test_release_compile_once_thin.py"
 lane = "linux-guard"
 
 [[test]]
