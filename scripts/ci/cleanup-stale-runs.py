@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Report or remove Actions runs stranded by closed pull requests, or queued at a superseded head.
 
-The scheduled workflow is deliberately report-only.  Destructive cleanup is
-available only from an explicit workflow_dispatch and is bounded by a small
-action limit.  Runs with no pull request, or with any open pull request for
-their commit, are always ignored.
+The scheduled workflow runs a bounded superseded-head cleanup.  The wider
+closed-PR and duplicate cleanup remains available only from an explicit
+workflow_dispatch.  Runs with no pull request, or with any open pull request
+for their commit, are always ignored.
 
-SUPERSEDED=true (dispatch only) also cancels queued pull_request runs whose
+SUPERSEDED=true (dispatch or the scheduled superseded pass) also cancels queued pull_request runs whose
 pull request is open at a newer head (classify_superseded): on 2026-11-19 cmux
 had 2,500 queued runs against 118 in progress while Blacksmith's Linux labels
 stalled, many of them at heads a later push had replaced. A run whose head is
@@ -443,7 +443,9 @@ def main() -> int:
         print("stale-run-janitor: MAX_ACTIONS must not exceed 25", file=sys.stderr)
         return 2
 
-    cleanup_requested = env_bool("CLEANUP") and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    event_name = os.environ.get("GITHUB_EVENT_NAME")
+    scheduled_superseded = event_name == "schedule" and env_bool("SCHEDULED_SUPERSEDED")
+    cleanup_requested = env_bool("CLEANUP") and (event_name == "workflow_dispatch" or scheduled_superseded)
     janitor = GitHub(token, repo)
     if env_bool("DEAD_QUEUED") and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
         try:
@@ -454,7 +456,7 @@ def main() -> int:
             print(f"stale-run-janitor: MAX_SUPERSEDED must be 1..{SUPERSEDED_LIMIT_MAX}", file=sys.stderr)
             return 2
         return dead_queued_pass(janitor, repo, cleanup=cleanup_requested, limit=limit)
-    if env_bool("SUPERSEDED") and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+    if env_bool("SUPERSEDED") and (event_name == "workflow_dispatch" or scheduled_superseded):
         try:
             limit = int(os.environ.get("MAX_SUPERSEDED", "200"))
         except ValueError:
