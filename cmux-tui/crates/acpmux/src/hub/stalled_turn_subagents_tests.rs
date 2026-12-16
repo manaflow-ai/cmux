@@ -26,6 +26,7 @@ fn chat_for(family: &str, condition: Option<&str>) -> (Arc<Hub>, Arc<Session>) {
     let session = hub.make_session(meta);
     session.heard.store(1, Ordering::SeqCst);
     hub.sessions.lock().unwrap().insert(session.id.clone(), session.clone());
+    hub.live_session_ids.lock().unwrap().insert(session.id.clone());
     (hub, session)
 }
 
