@@ -113,7 +113,11 @@ final class RunDaemon: @unchecked Sendable {
 @MainActor @Suite(.timeLimit(.minutes(3))) struct TerminalAttachPlaceTests {
     func session(_ daemon: RunDaemon, _ channels: ChannelLog = ChannelLog(), surface: Int = 7, terminalID: String? = "term_a",
                  generation: String?, fromKept: Bool = false) -> DaemonTerminalSession {
-        let link = MockMacLink { service, line in daemon.respond(service, line) }
+        let link = MockMacLink { service, line in
+            // PROBE: a starved run, forced: the attach takes longer than the typed-key hold.
+            if String(decoding: line, as: UTF8.self).contains("resolve-terminal") { Thread.sleep(forTimeInterval: 11) }
+            return daemon.respond(service, line)
+        }
         let session = DaemonTerminalSession.patient(surface: surface, terminalID: terminalID, open: {
             DaemonClient(channel: try await channels.open(on: link))
         }, fromKept: fromKept, generation: generation)
