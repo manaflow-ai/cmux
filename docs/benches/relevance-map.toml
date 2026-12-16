@@ -5101,6 +5101,10 @@ paths = ["daemon/remote/**"]
 tests = ["cd daemon/remote && go test ./..."]
 
 [[unit]]
+name = "design:AppIcon-Mono.icon"
+paths = ["design/AppIcon-Mono.icon/**"]
+
+[[unit]]
 name = "design:agent-icons"
 paths = ["design/agent-icons/**"]
 

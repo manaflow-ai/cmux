@@ -38,6 +38,15 @@ icon (`ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES`). Without it macOS 26 drew
 one's layered icon and `AppIcon` in light, dark and tinted, and fails on any actool warning.
 `tests/test_app_icon_wiring.py` checks the project wiring on Linux.
 
+## White on dark
+
+[`design/AppIcon-Mono.icon`](../../../design/AppIcon-Mono.icon) is the same chevron in white on a
+fixed dark background (#1F1F1F to #0F0F0F, the system's dark fill), for places that want the mark
+without its colour: slides, social cards, a dark website header, a monochrome alternate icon. Its
+layers are `AppIcon.icon`'s chevron and glow with every pixel set to white and the alpha kept, so the
+shape and the soft glow are the artwork's exactly; the groups, glass and Liquid Glass settings are
+`AppIcon.icon`'s. No app ships it. Open it in Icon Composer to export a size.
+
 ## Files
 
 | File | Size | Use |
