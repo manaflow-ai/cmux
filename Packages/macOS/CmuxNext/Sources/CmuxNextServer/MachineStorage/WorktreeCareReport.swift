@@ -42,28 +42,11 @@ nonisolated struct WorktreeCareReport: Decodable, Equatable, Sendable {
     /// The registered worktree store and its hard cap, when the daemon mounted one.
     let store: Store?
     /// Worktrees admitted on the home volume because the store could not reserve them.
-    let refused: [Refused]
+    let refused: [Refused]?
     /// Whether passes run by themselves (`worktrees.autoCleanup`).
     let autoCleanup: Bool?
     /// When the pass ended, in milliseconds since 1970.
     let at: Double?
-
-    private enum CodingKeys: String, CodingKey {
-        case disk, applied, items, freed, reclaimable, store, refused, autoCleanup, at
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        disk = try container.decodeIfPresent(Disk.self, forKey: .disk)
-        applied = try container.decode(Bool.self, forKey: .applied)
-        items = try container.decode([Item].self, forKey: .items)
-        freed = try container.decode(UInt64.self, forKey: .freed)
-        reclaimable = try container.decode(UInt64.self, forKey: .reclaimable)
-        store = try container.decodeIfPresent(Store.self, forKey: .store)
-        refused = try container.decodeIfPresent([Refused].self, forKey: .refused) ?? []
-        autoCleanup = try container.decodeIfPresent(Bool.self, forKey: .autoCleanup)
-        at = try container.decodeIfPresent(Double.self, forKey: .at)
-    }
 
     /// The worktrees the pass leaves as they are.
     var kept: Int { items.filter { $0.verdict.action == "keep" }.count }
