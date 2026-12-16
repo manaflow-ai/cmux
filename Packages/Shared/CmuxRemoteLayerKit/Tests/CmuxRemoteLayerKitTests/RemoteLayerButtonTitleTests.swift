@@ -22,8 +22,12 @@ struct RemoteLayerButtonTitleTests {
             .filter { $0.role == NSAccessibility.Role.button.rawValue }.map(\.label)
     }
 
+    /// Every test makes its symbol first. A button with a symbol image, made while the process has no application yet,
+    /// leaves one the helper can no longer adopt (on a CI step outside the GUI login, the helper-first tests of the
+    /// other suites then failed), so the SDK's application comes first, as `RemoteLayerNilTargetTests` does.
     static func symbol(_ name: String) -> NSImage {
-        NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? NSImage(size: NSSize(width: 16, height: 16))
+        RemoteLayerApplication.adopt(.shared)
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? NSImage(size: NSSize(width: 16, height: 16))
     }
 
     @Test("an image and a title: the title")
