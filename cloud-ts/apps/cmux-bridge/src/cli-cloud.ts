@@ -2,7 +2,7 @@ import { timing } from "./timing.ts";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
-import { type AgentKind, newId, type MachineSize } from "@cloud-ts/protocol";
+import { isInferenceMode, type AgentKind, type InferenceMode, newId, type MachineSize } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import { MODEL_LOGIN_EVENT, MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
@@ -104,6 +104,9 @@ async function putLogin(c: CloudContext, chat: string): Promise<void> {
   if (c.noModelLogin) return;
   try {
     const t = await c.ops.thread(chat);
+    // A pinned included route never uses a person's BYO credential, including when this
+    // CLI is a fresh process after the control plane restarted.
+    if (t.inferenceMode !== undefined) return;
     const login = await modelLogin(c)(t.agent, t.model ?? undefined);
     if (login) await c.client.call("PUT", `/v1/model-route/threads/${t.id}/credentials`, { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) });
   } catch {
@@ -147,6 +150,10 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     folderPath = realpathSync(p);
   }
   const machineSel = str(a, "machine");
+  const requestedInferenceMode = a.inference_mode;
+  if (requestedInferenceMode !== undefined && !isInferenceMode(requestedInferenceMode))
+    throw new OpError("usage", "--inference-mode is one of free, free_zdr, zdr", EXIT.usage);
+  const inferenceMode = requestedInferenceMode as InferenceMode | undefined;
   // With CMUX_CLOUD_V2_TIMING=1: where this command's own seconds go, one line per step on stderr (timing.ts).
   const t = timing(c.env);
   t.mark("cli.start");
@@ -183,9 +190,12 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   }
   // The model login rides with the start as it does from the composer: the chat answers where no team route does.
   const agent = (str(a, "agent") ?? c.opts.agent) as AgentKind;
-  if (a.model_login === false) c.noModelLogin = true;
-  const login = a.model_login !== false ? await t.span("cli.model_login", () => modelLogin(c)(agent, str(a, "model"))) : undefined;
+  if (a.model_login === false || inferenceMode !== undefined) c.noModelLogin = true;
+  // An explicit route is served by cmux's included model router. Do not read or forward a
+  // person's BYO credential, which would select their own provider and bypass the route pin.
+  const login = a.model_login !== false && inferenceMode === undefined ? await t.span("cli.model_login", () => modelLogin(c)(agent, str(a, "model"))) : undefined;
   if (login) extra.credentials = { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) };
+  if (inferenceMode !== undefined) extra.inferenceMode = inferenceMode;
   // With no login of its own the chat runs on the plan's included models, which are called as the person.
   await handAccount(c);
   let folder: Awaited<ReturnType<typeof folderStart>> | undefined;
@@ -469,6 +479,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
       model: s("The agent's model."),
       effort: s("Reasoning effort, as the agent names it."),
       mode: s("Permission mode (default bypassPermissions: nobody answers a permission card here; `default` is the agent's own)."),
+      inference_mode: s("Particle inference route: free shared-data, free_zdr trial, or paid zero-data-retention.", { enum: ["free", "free_zdr", "zdr"] }),
       machine: s("Start on this machine of yours instead of a new one: its id or name."),
       title: s("The chat's title.", { flags: ["chat-name"] }),
       github_login: b("Carry this computer's gh login to the machine (default true; --no-github-login leaves it here)."),
@@ -831,6 +842,7 @@ export function parseArgs(op: CloudOp, words: string[]): ParsedCommand {
         if (no && !flags.has(name)) throw usage(`unknown flag --${name}`);
         value ??= words[++i];
         if (value === undefined) throw usage(`--${name} needs a value`);
+        if (key === "inference_mode" && out.args[key] !== undefined) throw usage("--inference-mode may be given only once");
         if (p.type === "integer") {
           if (!/^-?\d+$/.test(value)) throw usage(`--${name} is a whole number, not ${value}`);
           out.args[key] = Number(value);
