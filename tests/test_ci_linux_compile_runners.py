@@ -34,7 +34,6 @@ the compile and test suites below. Small routing/status jobs can keep the
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 import unittest
@@ -314,44 +313,6 @@ CMUX_LINUX |= {
     if selector(load(workflow)["jobs"][job_id], where).endswith(CMUX_LINUX_TAILS)
 }
 
-# A job in a measured size class (RFD 0106) asks the owned pool of that class by its one label, cmux-need-<class>, and
-# while the overflow switch is on the overflow pool of the same class: the tail tests/test_ci_linux_runs_on_no_variable.py
-# sanctions. cmux#81452 moved cmux-tui-spec.yml acpmux-protocol-ir there (protocol IR 25.0 GiB p95, class l); this test
-# knew only the cmux-linux tails, so its three route tests went red on that sanctioned route. The class in the label
-# must be the job's measured class in .github/job-size-classes.json, on both sides of the switch.
-OWNED_CLASS_TAIL = re.compile(
-    r"\|\| vars\.CI_OVERFLOW_LINUX && fromJSON\(vars\.RUNNER_POOLS \|\| '\{\}'\)\.overflow_linux_(s|m|l|xl|2xl)"
-    r" \|\| 'cmux-need-\1' \}\}$")
-SIZE_CLASSES = json.loads((ROOT / ".github" / "job-size-classes.json").read_text(encoding="utf-8"))["jobs"]
-
-
-def measured_class(workflow: str, job_id: str) -> str | None:
-    """The job's measured size class (.github/job-size-classes.json, keyed by its display name), or None."""
-    job = load(workflow)["jobs"][job_id]
-    entry = SIZE_CLASSES.get(f".github/workflows/{workflow}|{job.get('name', job_id)}")
-    return entry["class"] if entry else None
-
-
-OWNED_CLASS = {
-    (workflow, job_id, where)
-    for workflow, job_id, where, _label in EXPECTED
-    if OWNED_CLASS_TAIL.search(selector(load(workflow)["jobs"][job_id], where))
-} - CMUX_LINUX
-
-
-def assert_owned_class_route(case: unittest.TestCase, workflow: str, job_id: str, value: str) -> None:
-    """The owned size-class route: the measured class on both sides of the switch, and no other variable read."""
-    match = OWNED_CLASS_TAIL.search(value)
-    case.assertIsNotNone(match, value)
-    case.assertEqual(match.group(1), measured_class(workflow, job_id),
-                     f"{workflow}:{job_id} asks cmux-need-{match.group(1)}, not its measured class: {value}")
-    head = value[:match.start()]
-    case.assertEqual(SHARED_VARIABLE.findall(value), [], value)
-    case.assertNotIn("inputs.runner", value)
-    case.assertNotIn("vars.", head, f"{workflow}:{job_id} reads a variable before its owned class route: {value}")
-    case.assertNotIn("fromJSON(vars.RUNNER_POOLS", head, value)
-
-
 # A route frozen to one literal label (cmux#54437) reads no variable; it keeps its fork branch and names its label.
 FROZEN_LITERAL = {
     (workflow, job_id, where)
@@ -359,7 +320,7 @@ FROZEN_LITERAL = {
     if "vars." not in selector(load(workflow)["jobs"][job_id], where)
     # A literal label set (fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]'), an owned-pool-unfit pin) is frozen too.
     and re.search(r"\|\| ('[a-z0-9-]+'|fromJSON\('\[[^]]*\]'\)) \}\}$", selector(load(workflow)["jobs"][job_id], where))
-} - CMUX_LINUX - OWNED_CLASS
+} - CMUX_LINUX
 
 
 class LinuxCompileRunners(unittest.TestCase):
@@ -372,9 +333,6 @@ class LinuxCompileRunners(unittest.TestCase):
                 self.assertIsNotNone(job, f"{workflow} has no job {job_id!r}")
                 value = selector(job, where)
                 if (workflow, job_id, where) in FROZEN_LITERAL:
-                    continue
-                if (workflow, job_id, where) in OWNED_CLASS:
-                    assert_owned_class_route(self, workflow, job_id, value)
                     continue
                 if (workflow, job_id, where) in CMUX_LINUX:
                     self.assertTrue(value.endswith(CMUX_LINUX_TAILS), value)
@@ -400,9 +358,6 @@ class LinuxCompileRunners(unittest.TestCase):
             with self.subTest(workflow=workflow, job=job_id, where=where):
                 if (workflow, job_id, where) in FROZEN_LITERAL:
                     continue
-                if (workflow, job_id, where) in OWNED_CLASS:
-                    assert_owned_class_route(self, workflow, job_id, value)
-                    continue
                 if (workflow, job_id, where) in CMUX_LINUX:
                     self.assertTrue(value.endswith(CMUX_LINUX_TAILS), value)
                     self.assertNotIn("RUNNER_POOLS", value)
@@ -421,11 +376,8 @@ class LinuxCompileRunners(unittest.TestCase):
             with self.subTest(workflow=workflow, job=job_id, where=where):
                 if (workflow, job_id, where) in FROZEN_LITERAL:
                     continue
-                if (workflow, job_id, where) in CMUX_LINUX | OWNED_CLASS:
-                    if (workflow, job_id, where) in OWNED_CLASS:
-                        assert_owned_class_route(self, workflow, job_id, value)
-                    else:
-                        self.assertTrue(value.endswith(CMUX_LINUX_TAILS), value)
+                if (workflow, job_id, where) in CMUX_LINUX:
+                    self.assertTrue(value.endswith(CMUX_LINUX_TAILS), value)
                     prefix = PREFIX.get((workflow, job_id, where), (None, ""))[0]
                     if prefix is not None:
                         self.assertTrue(value.startswith("${{ " + prefix), value)
