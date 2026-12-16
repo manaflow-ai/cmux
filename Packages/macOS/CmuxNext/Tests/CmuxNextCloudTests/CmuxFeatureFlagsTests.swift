@@ -374,14 +374,16 @@ struct CmuxFeatureFlagsTests {
     /// Each flags request goes to the daemon's `cloud.owner.flags`: the route, the body as the app's JSON text, the
     /// app's version on the evaluation, no team, and an empty credential signed out (Rust then sends no
     /// Authorization); a refusal is an answer, never a snapshot.
-    @Test func flagsRequestsGoThroughTheDaemonsOwnerFlagsCall() async throws {
+    @Test(.timeLimit(.minutes(1))) func flagsRequestsGoThroughTheDaemonsOwnerFlagsCall() async throws {
         let pricingKey = CmuxFeatureFlag.onboardingPricingWall.key
         let snapshot = #"{"env":"production","etag":"e1","evaluatedAt":"2026-12-10T00:00:00Z","ttlSeconds":300,"flags":{"\#(pricingKey)":{"key":"\#(pricingKey)","value":true,"reason":"rule_match","revision":3}}}"#
-        let sent = Mutex<[Data]>([])
+        let (requests, received) = AsyncStream<Data>.makeStream()
+        defer { received.finish() }
+        var sent = requests.makeAsyncIterator()
         let status = Mutex(200)
         let run: CloudAccountAPI.Run = { input, _ in
             let request = try #require(try JSONSerialization.jsonObject(with: input) as? [String: Any])
-            sent.withLock { $0.append(input) }
+            received.yield(input)
             let body = request["args"].flatMap { ($0 as? [String: Any])?["route"] as? String } == "evaluate" ? snapshot : "{}"
             let answer: [String: Any] = ["ok": true, "body": ["status": status.withLock { $0 }, "body": body]]
             return try JSONSerialization.data(withJSONObject: answer)
@@ -399,9 +401,10 @@ struct CmuxFeatureFlagsTests {
         )
 
         #expect(await store.refresh())
-        #expect(store.bool(.onboardingPricingWall) == true)
+        // Inspect the snapshot without queuing an exposure ahead of the explicit signed-in event.
+        #expect(store.peekBool(.onboardingPricingWall) == true)
         let decode = { (data: Data) throws -> [String: Any] in try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any]) }
-        let evaluate = try decode(try #require(sent.withLock { $0.first }))
+        let evaluate = try decode(try #require(await sent.next()))
         #expect(evaluate["call"] as? String == "owner.flags")
         #expect(evaluate["auth"] as? String == "owner")
         #expect(evaluate["api"] as? String == "https://cloud-api.cmux.dev")
@@ -419,8 +422,7 @@ struct CmuxFeatureFlagsTests {
         // Signed in, the event carries the session; Rust sends it as the bearer.
         token.withLock { $0 = "tok_session" }
         store.trackEvent(CmuxFlagAnalyticsEvent.onboardingStarted.rawValue)
-        for _ in 0..<200 where sent.withLock({ $0.count }) < 2 { try await Task.sleep(for: .milliseconds(10)) }
-        let event = try decode(try #require(sent.withLock { $0.count > 1 ? $0[1] : nil }))
+        let event = try decode(try #require(await sent.next()))
         #expect(event["call"] as? String == "owner.flags")
         #expect(event["credential"] as? String == "tok_session")
         let eventArgs = try #require(event["args"] as? [String: Any])
@@ -430,6 +432,6 @@ struct CmuxFeatureFlagsTests {
         // A refusal keeps the last snapshot.
         status.withLock { $0 = 503 }
         #expect(await store.refresh() == false)
-        #expect(store.bool(.onboardingPricingWall) == true)
+        #expect(store.peekBool(.onboardingPricingWall) == true)
     }
 }
