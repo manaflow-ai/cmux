@@ -617,6 +617,7 @@ fn place_request(params: Value) -> Option<Value> {
     runtime.block_on(async {
         let client = acpmux::deliver::connect().await.ok()?;
         let asked = client.request("_acpmux/place", params);
+        // timeout: bound the local placement RPC so a missing daemon preserves the move fallback.
         tokio::time::timeout(Duration::from_secs(10), asked).await.ok()?.ok()
     })
 }
