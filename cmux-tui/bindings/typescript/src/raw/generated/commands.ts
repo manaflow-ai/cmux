@@ -1283,6 +1283,12 @@ export interface DeleteWorkspaceGroupRequest extends CmuxRequestBase {
 }
 export type DeleteWorkspaceGroupResult = T.JsonValue;
 
+/** Protocol v12; authority: control. */
+export interface DescribeApiRequest extends CmuxRequestBase {
+  cmd: "describe-api";
+}
+export type DescribeApiResult = T.JsonValue;
+
 /** Protocol v10; authority: frontend. */
 export interface DetachAttachedViewRequest extends CmuxRequestBase {
   cmd: "detach-attached-view";
@@ -3412,6 +3418,7 @@ export type CmuxRequest =
   | DeleteSavedTabGroupRequest
   | DeleteTerminalCommandsRequest
   | DeleteWorkspaceGroupRequest
+  | DescribeApiRequest
   | DetachAttachedViewRequest
   | DetachClientRequest
   | DeviceSetupRequest
@@ -4540,6 +4547,14 @@ export interface CmuxCommandDefinitionMap {
     authority: "control";
     since: 12;
     capability: "workspace-groups-v1";
+    stream: null;
+  };
+  "describe-api": {
+    request: DescribeApiRequest;
+    result: DescribeApiResult;
+    authority: "control";
+    since: 12;
+    capability: "api-describe-v1";
     stream: null;
   };
   "detach-attached-view": {
