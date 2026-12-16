@@ -1,0 +1,82 @@
+diff --git a/webviews/src/agent-session/acpmux/chatSnapshot/swapDiff.ts b/webviews/src/agent-session/acpmux/chatSnapshot/swapDiff.ts
+index ea5f647e05a..c54d60dd3f9 100644
+--- a/webviews/src/agent-session/acpmux/chatSnapshot/swapDiff.ts
++++ b/webviews/src/agent-session/acpmux/chatSnapshot/swapDiff.ts
+@@ -68,7 +68,18 @@ function boxesIn(scope: ParentNode): Record<string, Box> {
+     const rows = [...scope.querySelectorAll(ROWS)].slice(-3);
+     rows.forEach((row, index) => add(`row-${rows.length - index}`, row));
+   }
+-  // No scroll rail: the copy carries none, so the swap waits on no tick and only the live rail draws.
++  // The scroll rail and its first and last drawn ticks. A chat's ticks draw the frame after its first
++  // paint (ThreadMinimap `ticksDrawn`), its list one spacer as tall until then: the rail's box was the
++  // same, so the swap took that frame and the rail the copy drew whole went empty for about 120 ms,
++  // then filled, on every relaunch (bench/first-load-after-restart.bench.ts TRACE=1 "rail rows 120 -> 0";
++  // Leo, 2026-11-11: "this is so wack idk what happened after restarting the loading is so wack").
++  const rail = scope.querySelector(".acpmux-minimap__rail");
++  add("rail", rail);
++  const ticks = rail?.querySelectorAll("[data-tick]");
++  if (ticks?.length) {
++    add("tick-first", ticks[0]);
++    add("tick-last", ticks[ticks.length - 1]);
++  }
+   return boxes;
+ }
+ 
+diff --git a/webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx b/webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx
+index 5e68137408b..9e381059610 100644
+--- a/webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx
++++ b/webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx
+@@ -52,7 +52,7 @@ import { experimentArm } from "../../../experiments/experiment";
+ import { useExperimentSwitch } from "../../../experiments/switches";
+ import { tickRanges } from "./tickWindow";
+ import { drawTicksAfterPaint } from "./ticksFrame";
+-import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "../chatSnapshot/shared";
++import { showsChatSnapshot } from "../chatSnapshot/live";
+ import { RailRows, tickRows, turnRows } from "./railRows";
+ import { PromptHeads } from "../promptHeads";
+ import { useThreadMinimapArm, setRailShow, useRailControl, useRailShow } from "../chatDisplay";
+@@ -1628,8 +1628,8 @@ function ThreadMinimapView({
+       setListTop(next);
+       followPointer(node);
+     };
+-    // Place in the next frame's callback, before paint, never in the commit. A chat switch or rail click mounts new rows in the commit, so an offset write there was the first forced style/layout of the whole new chat, repeated by the transcript's anchor pass (bench/settled-page.bench.ts chat_switch: 45 ms of a 190 ms switch; rail clicks paid it on every commit while pages arrive, bench/chat-fast-scroll.bench.ts rail_click_paint). By the frame the page is laid out once and the write only moves the list; a commit moving the band again replaces the pending place. With no frames (DOM test env) the commit places it.
+-    if (typeof requestAnimationFrame !== "function") {
++    // Place in the next frame's callback, before paint, never in the commit. A chat switch or rail click mounts new rows in the commit, so an offset write there was the first forced style/layout of the whole new chat, repeated by the transcript's anchor pass (bench/settled-page.bench.ts chat_switch: 45 ms of a 190 ms switch; rail clicks paid it on every commit while pages arrive, bench/chat-fast-scroll.bench.ts rail_click_paint). By the frame the page is laid out once and the write only moves the list; a commit moving the band again replaces the pending place. With no frames (DOM test env) the commit places it. Under a relaunch's chat copy (chatSnapshot/live.ts) it also places in the commit: the swap waits for the live rail to match the copy's, and waiting a frame held every relaunch (bench/first-load-after-restart.bench.ts).
++    if (typeof requestAnimationFrame !== "function" || showsChatSnapshot()) {
+       place();
+       return;
+     }
+@@ -1754,11 +1754,17 @@ function ThreadMinimapView({
+     [held.focused, held.hovered, reveal, showCard ? held.card : undefined, domFocused],
+     rowPitch,
+   );
+-  /// A chat's ticks draw after its first paint, not in the open's commit: that commit drew ~180 ticks and the next ~200 more (bench/chat-open.bench.ts PROFILE=1), so the open waited on the rail. Until the frame after the first commit the list is one spacer as tall as every row, so nothing moves when they come.
+-  const [ticksFor, setTicksFor] = useState<{ sessionId?: string } | undefined>(undefined);
++  /// A chat's ticks draw after its first paint, not in the open's commit: that commit drew ~180 ticks and the next ~200 more (bench/chat-open.bench.ts PROFILE=1), so the open waited on the rail. Until the frame after the first commit the list is one spacer as tall as every row, so nothing moves when they come. Under a relaunch's chat copy (chatSnapshot/live.ts) the swap waits for the live ticks to match the copy's (swapDiff.ts `tick-first`); waiting a paint held it ~100 ms (bench/first-load-after-restart.bench.ts), so they draw in that commit.
++  const [ticksFor, setTicksFor] = useState<{ sessionId?: string } | undefined>(() =>
++    showsChatSnapshot() ? { sessionId } : undefined,
++  );
+   const ticksDrawn = ticksFor !== undefined && ticksFor.sessionId === sessionId;
+   useEffect(() => {
+     if (ticksDrawn) return;
++    if (showsChatSnapshot()) {
++      setTicksFor({ sessionId });
++      return;
++    }
+     return drawTicksAfterPaint(() => setTicksFor({ sessionId }));
+   }, [ticksDrawn, sessionId]);
+   const drawnKey = ticksDrawn ? `drawn ${drawn.join(" ")}` : "none";
+@@ -1832,13 +1838,6 @@ function ThreadMinimapView({
+   return (
+     <div
+       className="acpmux-minimap"
+-      // The relaunch copy (chatSnapshot/capture.ts) leaves the rail out: only the live rail draws, from
+-      // the chat's real prompts, and none shows before it has them. The copy's rail was a stand-in laid
+-      // out at the size and prompt count the copy was written at, and it drew beside the live one, a
+-      // second column of ticks offset from the first (Leo, 2026-12-13: "the placeholder scroll rail is
+-      // kinda bad sometimes because it causes doubling ups.. maybe we should justnot have the scrol rail
+-      // skeleton placeholder drawn").
+-      {...{ [SNAPSHOT_TRANSIENT_ATTRIBUTE]: "" }}
+       // The scroller's mask reads the side from its own child (conversation.css): a deeper `:has()` would be rechecked for every node a streamed chunk inserts.
+       data-side={side}
+       style={
