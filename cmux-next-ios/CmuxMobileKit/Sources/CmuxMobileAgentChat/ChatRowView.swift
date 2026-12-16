@@ -183,7 +183,7 @@ struct ChatRowView: View {
         case .editedFiles(let changes):
             EditedFilesCard(changeSet: changes)
         case .stopped:
-            Text("Stopped").font(.footnote).foregroundStyle(.tertiary)
+            Text("Stopped", bundle: .module).font(.footnote).foregroundStyle(.tertiary)
         case .subagentOf(let parent):
             SubagentOfPill(parent: parent)
         case .subagentFooter(let footer):

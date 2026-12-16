@@ -187,7 +187,7 @@ public struct SkeletonList: View {
             withAnimation(theme.motion.snap.animation.unlessReduceMotion) { isVisible = true }
         }
         .accessibilityElement()
-        .accessibilityLabel(caption.map { Text($0) } ?? Text("Loading"))
+        .accessibilityLabel(caption.map { Text($0) } ?? Text("Loading", bundle: .module))
     }
 }
 

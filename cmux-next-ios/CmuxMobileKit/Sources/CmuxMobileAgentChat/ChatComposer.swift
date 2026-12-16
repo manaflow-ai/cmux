@@ -497,7 +497,7 @@ struct ChatComposer: View {
         // Nothing to open until the Mac answered.
         .disabled(store.newChatPickerLoading)
         .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : "Mode")
-        .accessibilityValue(store.newChatPickerLoading ? Text("Loading")
+        .accessibilityValue(store.newChatPickerLoading ? Text("Loading", bundle: .module)
             : Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
                 .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
@@ -600,7 +600,7 @@ struct ChatComposer: View {
         } else if models.isEmpty {
             Button { agentSwitch.pick(agent.id, nil) } label: {
                 Text(agent.name)
-                if agentSwitch.opensNewChat { Text("Opens a new chat") }
+                if agentSwitch.opensNewChat { Text("Opens a new chat", bundle: .module) }
             }
             .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
         } else {
@@ -612,7 +612,7 @@ struct ChatComposer: View {
                 Text(agent.name)
                 // Where a pick goes: a new chat, or the model a chat of it starts on.
                 if agentSwitch.opensNewChat {
-                    Text("Opens a new chat")
+                    Text("Opens a new chat", bundle: .module)
                 } else if let start = agent.model(agent.offeredDefaultModel) {
                     Text(start.displayName)
                 }
@@ -630,7 +630,7 @@ struct ChatComposer: View {
                 checkButton(mode.name, checked: mode.id == store.currentModeID) { store.setMode(mode.id) }
             }
         } label: {
-            Text("Mode")
+            Text("Mode", bundle: .module)
             if let name = currentModeName { Text(name) }
         }
         // The agent's order.
@@ -647,7 +647,7 @@ struct ChatComposer: View {
                 }
             }
         } label: {
-            Text("Effort")
+            Text("Effort", bundle: .module)
             if let name = currentEffortName { Text(name) }
         }
         .menuOrder(.fixed)
@@ -760,8 +760,8 @@ struct ChatComposer: View {
         }
         .accessibilityLabel(state == .stop ? "Stop" : "Send")
         .accessibilityIdentifier("agentChat.composer.send")
-        .accessibilityValue(state == .waiting ? (store.uploads.isUploading ? Text("Waiting for attachments to upload")
-                                                 : Text("An attachment didn't upload")) : Text(""))
+        .accessibilityValue(state == .waiting ? (store.uploads.isUploading ? Text("Waiting for attachments to upload", bundle: .module)
+                                                 : Text("An attachment didn't upload", bundle: .module)) : Text("", bundle: .module))
     }
 
     /// A hardware Return: what the send button would do with a draft (never Stop).
@@ -908,7 +908,7 @@ struct ChatComposer: View {
     /// sizes, where "/status" broke into "sta-" and "tus" (I35 audit).
     @ViewBuilder
     private func slashRow(_ command: ACPAvailableCommand) -> some View {
-        let name = Text("/\(command.name)").font(.body.monospaced())
+        let name = Text("/\(command.name)", bundle: .module).font(.body.monospaced())
             .lineLimit(1).minimumScaleFactor(0.5).layoutPriority(1)
         let description = Text(command.description).font(.footnote).foregroundStyle(.secondary)
         if dynamicTypeSize.isAccessibilitySize {
@@ -979,7 +979,7 @@ struct ChatComposer: View {
 
     private func loadMovie(_ item: PhotosPickerItem, into id: String) async {
         guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
-            dropPlaceholder(id, error: String(localized: "Couldn't read the video."))
+            dropPlaceholder(id, error: String(localized: "Couldn't read the video.", bundle: .module))
             return
         }
         guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
@@ -998,7 +998,7 @@ struct ChatComposer: View {
 
     private func loadPhoto(_ item: PhotosPickerItem, into id: String) async {
         guard var data = try? await item.loadTransferable(type: Data.self) else {
-            dropPlaceholder(id, error: String(localized: "Couldn't read the photo."))
+            dropPlaceholder(id, error: String(localized: "Couldn't read the photo.", bundle: .module))
             return
         }
         // HEIC and other formats agents do not accept go over as JPEG.
@@ -1137,7 +1137,7 @@ struct QueuedPromptsView: View {
             Button("Remove", role: .destructive) { store.removeQueued(item.id) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Your draft stays in the composer.")
+            Text("Your draft stays in the composer.", bundle: .module)
         }
     }
 
@@ -1353,7 +1353,7 @@ struct ChatPlusMenu: View, Equatable {
                     // Simulators and devices without a camera: say why instead of failing on tap.
                     Button {} label: {
                         Label("Camera", systemImage: "camera")
-                        Text("No camera on this device")
+                        Text("No camera on this device", bundle: .module)
                     }
                     .disabled(true)
                 }
@@ -1386,7 +1386,7 @@ struct ChatPlusMenu: View, Equatable {
                             Button {
                                 actions.command(command.name)
                             } label: {
-                                Text("/\(command.name)")
+                                Text("/\(command.name)", bundle: .module)
                                 Text(command.description)
                             }
                         }

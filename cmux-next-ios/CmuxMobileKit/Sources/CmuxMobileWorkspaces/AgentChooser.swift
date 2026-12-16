@@ -55,7 +55,7 @@ struct AgentChooser: View {
             // "the spinner is too close to the text, just use a normal native spinner"). The shared
             // spinner turns at every cmux spinner's speed (NoSystemSpinnerTests); VoiceOver says what loads.
             // placeholder-ok: the chooser reads this Mac's agents as it opens; nothing kept can stand in.
-            CmuxSpinner().controlSize(.large).accessibilityLabel(Text("Loading agents"))
+            CmuxSpinner().controlSize(.large).accessibilityLabel(Text("Loading agents", bundle: .module))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("agentChooser.loading")
         case .failed(let message):
@@ -128,7 +128,7 @@ struct AgentChooser: View {
                 }
                 Spacer()
                 if reason != nil {
-                    Text("Unavailable").font(theme.type.meta).foregroundStyle(theme.colors.label2.color)
+                    Text("Unavailable", bundle: .module).font(theme.type.meta).foregroundStyle(theme.colors.label2.color)
                 }
                 if id == modelID {
                     Image(systemName: "checkmark").fontWeight(.semibold)

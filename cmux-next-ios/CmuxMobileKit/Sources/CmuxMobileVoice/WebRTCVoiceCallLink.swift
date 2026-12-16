@@ -104,7 +104,7 @@ public final class WebRTCVoiceCallLink: VoiceCallLink {
             try session.setConfiguration(configuration, active: true)
             try session.overrideOutputAudioPort(speaker ? .speaker : .none)
         } catch {
-            throw VoiceCallFailure.network(String(localized: "The microphone couldn't start: \(error.localizedDescription)"))
+            throw VoiceCallFailure.network(String(localized: "The microphone couldn't start: \(error.localizedDescription)", bundle: .module))
         }
     }
 
@@ -151,7 +151,7 @@ private final class Peer: NSObject, @unchecked Sendable, RTCPeerConnectionDelega
         configuration.rtcpMuxPolicy = .require
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         guard let connection = Peer.factory.peerConnection(with: configuration, constraints: constraints, delegate: nil) else {
-            throw VoiceCallFailure.network(String(localized: "The audio connection couldn't be set up."))
+            throw VoiceCallFailure.network(String(localized: "The audio connection couldn't be set up.", bundle: .module))
         }
         self.connection = connection
         let source = Peer.factory.audioSource(with: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil))
@@ -163,7 +163,7 @@ private final class Peer: NSObject, @unchecked Sendable, RTCPeerConnectionDelega
         let channelConfiguration = RTCDataChannelConfiguration()
         channelConfiguration.isOrdered = true
         guard let channel = connection.dataChannel(forLabel: "oai-events", configuration: channelConfiguration) else {
-            throw VoiceCallFailure.network(String(localized: "The audio connection couldn't be set up."))
+            throw VoiceCallFailure.network(String(localized: "The audio connection couldn't be set up.", bundle: .module))
         }
         channel.delegate = self
         lock.withLock { self.channel = channel }
@@ -191,7 +191,7 @@ private final class Peer: NSObject, @unchecked Sendable, RTCPeerConnectionDelega
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             let resumeNow: Result<Void, any Error>? = lock.withLock {
                 if isOpen { return .success(()) }
-                if closed { return .failure(VoiceCallFailure.network(String(localized: "The audio connection failed."))) }
+                if closed { return .failure(VoiceCallFailure.network(String(localized: "The audio connection failed.", bundle: .module))) }
                 openWaiters.append(continuation)
                 return nil
             }
@@ -239,7 +239,7 @@ private final class Peer: NSObject, @unchecked Sendable, RTCPeerConnectionDelega
             defer { openWaiters.removeAll() }
             return (was, openWaiters)
         }
-        for waiter in waiters { waiter.resume(throwing: VoiceCallFailure.network(String(localized: "The audio connection failed."))) }
+        for waiter in waiters { waiter.resume(throwing: VoiceCallFailure.network(String(localized: "The audio connection failed.", bundle: .module))) }
         if !wasClosed { sink.yield(.closed) }
     }
 

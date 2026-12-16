@@ -64,7 +64,7 @@ struct WorkspacePicker: View {
                 // The last other workspace closed while the sheet was open.
                 if workspaces.isEmpty {
                     ContentUnavailableView("No Other Workspaces", systemImage: "rectangle.stack",
-                                           description: Text("Open another workspace on this Mac to move tabs to it."))
+                                           description: Text("Open another workspace on this Mac to move tabs to it.", bundle: .module))
                 }
             }
             .navigationTitle(title)

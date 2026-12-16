@@ -46,8 +46,8 @@ struct NativeBrowserPage: View {
                 .padding(12)
                 .padding(.bottom, insets.bottom)
                 .padding(.trailing, insets.trailing)
-                .accessibilityLabel(Text("Mirror from \(macName)"))
-                .accessibilityHint(Text("This page is open on this \(CmuxMobileDevice.name). Shows \(macName)'s page instead."))
+                .accessibilityLabel(Text("Mirror from \(macName)", bundle: .module))
+                .accessibilityHint(Text("This page is open on this \(CmuxMobileDevice.name). Shows \(macName)'s page instead.", bundle: .module))
                 .accessibilityIdentifier("browser.mirror")
             }
         }
@@ -79,20 +79,20 @@ struct NativeBrowserPage: View {
 
     /// The alert's title: a question naming the Mac (sentence case, HIG Alerts).
     static func signInTitle(macName: String) -> String {
-        String(localized: "Use your sign-in from “\(macName)”?")
+        String(localized: "Use your sign-in from “\(macName)”?", bundle: .module)
     }
 
     /// The alert's message: the site, what comes over and for how long, and that the remembered
     /// answers cover the whole Mac (Aziz, 2026-12-04: per machine).
     static func signInMessage(site: String) -> String {
-        String(localized: "\(site) opens signed in with that Mac's cookies and site data for it, kept on this \(CmuxMobileDevice.name) until they expire, as on the Mac. Always Allow and Don't Allow apply to every page from that Mac.")
+        String(localized: "\(site) opens signed in with that Mac's cookies and site data for it, kept on this \(CmuxMobileDevice.name) until they expire, as on the Mac. Always Allow and Don't Allow apply to every page from that Mac.", bundle: .module)
     }
 
     static func title(_ problem: BrowserTabModel.Problem, label: String, macName: String) -> String {
-        if problem.macRefused { return String(localized: "Server Not Running") }
-        if problem.isMacOnly { return String(localized: "\(label) is on \(macName)") }
-        if problem.isInsecure { return String(localized: "This \(CmuxMobileDevice.name) can't open \(label)") }
-        return String(localized: "This \(CmuxMobileDevice.name) can't reach \(label)")
+        if problem.macRefused { return String(localized: "Server Not Running", bundle: .module) }
+        if problem.isMacOnly { return String(localized: "\(label) is on \(macName)", bundle: .module) }
+        if problem.isInsecure { return String(localized: "This \(CmuxMobileDevice.name) can't open \(label)", bundle: .module) }
+        return String(localized: "This \(CmuxMobileDevice.name) can't reach \(label)", bundle: .module)
     }
 
     static func detail(_ problem: BrowserTabModel.Problem, macName: String) -> String {
@@ -100,16 +100,16 @@ struct NativeBrowserPage: View {
         if let detail = problem.detail {
             let named = detail.replacingOccurrences(of: "this Mac", with: macName).replacingOccurrences(of: "the Mac", with: macName)
             // Its dev server is down: what to do about it.
-            return problem.macRefused ? String(localized: "\(named) Start the server on \(macName), then try again.") : named
+            return problem.macRefused ? String(localized: "\(named) Start the server on \(macName), then try again.", bundle: .module) : named
         }
         if problem.isInsecure {
-            return String(localized: "It isn't a secure (https) page, and iOS opens only secure pages in cmux. \(macName)'s mirrored page can show it.")
+            return String(localized: "It isn't a secure (https) page, and iOS opens only secure pages in cmux. \(macName)'s mirrored page can show it.", bundle: .module)
         }
         if problem.isMacOnly {
-            return String(localized: "It runs on \(macName) itself, so only the mirrored page can show it.")
+            return String(localized: "It runs on \(macName) itself, so only the mirrored page can show it.", bundle: .module)
         }
         if problem.isPrivateNetwork {
-            return String(localized: "It may only be reachable from \(macName)'s network, such as its local network or tailnet.")
+            return String(localized: "It may only be reachable from \(macName)'s network, such as its local network or tailnet.", bundle: .module)
         }
         return problem.message
     }
@@ -174,8 +174,8 @@ struct NativeBrowserProblem: View {
             }
             if canMirror {
                 Button("Mirror from Mac", action: mirror)
-                    .accessibilityLabel(Text("Mirror from \(macName)"))
-                    .accessibilityHint(Text("Shows \(macName)'s page instead of this \(CmuxMobileDevice.name)'s."))
+                    .accessibilityLabel(Text("Mirror from \(macName)", bundle: .module))
+                    .accessibilityHint(Text("Shows \(macName)'s page instead of this \(CmuxMobileDevice.name)'s.", bundle: .module))
                     .accessibilityIdentifier("browser.native.mirror")
             }
         }

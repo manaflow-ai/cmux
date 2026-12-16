@@ -40,7 +40,7 @@ struct SessionInfoScreen: View {
                         .background(Color.cmuxMobileSurfaceRaised, in: .circle)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(store.displayTitle).font(.headline).lineLimit(2)
-                        Text("\(store.summary.agentName) · \(store.summary.workspaceTitle)")
+                        Text("\(store.summary.agentName) · \(store.summary.workspaceTitle)", bundle: .module)
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -130,7 +130,7 @@ struct SessionInfoScreen: View {
             LabeledContent("Allow for This Chat") {
                 switch permissions {
                 case .loading: CmuxSpinner()
-                case .failed: Text("Unknown")
+                case .failed: Text("Unknown", bundle: .module)
                 case .loaded(let state): Text(state.allowedForChat ? "On" : "Off")
                 }
             }
@@ -144,7 +144,7 @@ struct SessionInfoScreen: View {
                         .accessibilityIdentifier("chat.info.revokeConfirm")
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("\(store.summary.agentName) asks again before each change in this chat.")
+                    Text("\(store.summary.agentName) asks again before each change in this chat.", bundle: .module)
                 }
             Button("Check and Retry Permission", systemImage: "arrow.clockwise") {
                 store.checkAndRetryPermission()
@@ -158,14 +158,14 @@ struct SessionInfoScreen: View {
             }
             .accessibilityIdentifier("chat.info.refreshPermissions")
         } header: {
-            Text("Permissions")
+            Text("Permissions", bundle: .module)
         } footer: {
             if let actionError {
                 Text(actionError).foregroundStyle(Color.cmuxMobileDanger)
             } else if case .failed(let message) = permissions {
                 Text(message)
             } else {
-                Text("Revoke Allow for This Chat and the agent asks again before each change.")
+                Text("Revoke Allow for This Chat and the agent asks again before each change.", bundle: .module)
             }
         }
         .tint(.primary)
@@ -185,14 +185,14 @@ struct SessionInfoScreen: View {
             copied = id
         } label: {
             LabeledContent(String(localized: String.LocalizationValue(label))) {
-                Text(copied == id ? String(localized: "Copied") : (shown ?? String(localized: "Not reported")))
+                Text(copied == id ? String(localized: "Copied", bundle: .module) : (shown ?? String(localized: "Not reported", bundle: .module)))
                     .multilineTextAlignment(.trailing)
                     .lineLimit(3)
             }
         }
         .tint(.primary)
         .disabled(shown == nil)
-        .accessibilityHint(shown == nil ? "" : String(localized: "Copies the value"))
+        .accessibilityHint(shown == nil ? "" : String(localized: "Copies the value", bundle: .module))
         .accessibilityIdentifier("chat.info.\(id)")
     }
 
@@ -254,7 +254,7 @@ struct EventInspectorScreen: View {
                     .onChange(of: filter, initial: true) { memo.setQuery(filter, journal: journal) }
             } else {
                 ContentUnavailableView("No events for this chat", systemImage: "list.bullet.rectangle",
-                                       description: Text("This chat's records don't come from a Mac."))
+                                       description: Text("This chat's records don't come from a Mac.", bundle: .module))
             }
         }
         .searchable(text: $filter, prompt: "Filter")
@@ -310,7 +310,7 @@ struct EventInspectorList: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(event.title).font(.subheadline.monospaced()).lineLimit(2)
-                                Text("\(event.dir) · \(event.kind) · \(event.at.formatted(.dateTime.hour().minute().second()))")
+                                Text("\(event.dir) · \(event.kind) · \(event.at.formatted(.dateTime.hour().minute().second()))", bundle: .module)
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -324,7 +324,7 @@ struct EventInspectorList: View {
             .overlay {
                 if total == 0 {
                     ContentUnavailableView("No events yet", systemImage: "list.bullet.rectangle",
-                                           description: Text("Records from the Mac show here as they arrive."))
+                                           description: Text("Records from the Mac show here as they arrive.", bundle: .module))
                 }
             }
             // Away from the top the list holds still: new records wait behind the pill (a
@@ -390,8 +390,8 @@ private struct EventInspectorCount: View {
     }
 
     private var summary: String {
-        var text = shown == total ? String(localized: "\(total) events") : String(localized: "\(shown) of \(total) events")
-        if dropped > 0 { text += " · " + String(localized: "\(dropped) older dropped") }
+        var text = shown == total ? String(localized: "\(total) events", bundle: .module) : String(localized: "\(shown) of \(total) events", bundle: .module)
+        if dropped > 0 { text += " · " + String(localized: "\(dropped) older dropped", bundle: .module) }
         if memo.isFiltering { text += " · " + String(localized: "mobile.agentChat.inspector.filtering", defaultValue: "Filtering…", bundle: .module) }
         return text
     }
@@ -416,7 +416,7 @@ struct EventInspectorDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if let total = json.total {
-                    Text("Cut at \(json.text.count) of \(total) characters").font(.footnote).foregroundStyle(.secondary)
+                    Text("Cut at \(json.text.count) of \(total) characters", bundle: .module).font(.footnote).foregroundStyle(.secondary)
                 }
                 // Range-selectable (CMUX-33): `.textSelection` grabbed the whole document.
                 SelectableTextView(json.text, textStyle: .footnote, monospaced: true, scrolls: false, identifier: "chat.inspector.json")
@@ -448,7 +448,7 @@ struct ReplayConversationScreen: View {
         Group {
             switch player.state {
             case .loading:
-                CmuxSpinner(label: Text("Loading this chat's history…")).frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner(label: Text("Loading this chat's history…", bundle: .module)).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .failed(let message):
                 ContentUnavailableView {
                     Label("Couldn't load this chat's history.", systemImage: "exclamationmark.triangle")
@@ -675,7 +675,7 @@ struct ChatReplayControls: View {
                     }
                 }
                     .accessibilityLabel("Replay position")
-                    .accessibilityValue(Text("\(AgentReplayRecording.clock(player.time)) of \(AgentReplayRecording.clock(player.duration))"))
+                    .accessibilityValue(Text("\(AgentReplayRecording.clock(player.time)) of \(AgentReplayRecording.clock(player.duration))", bundle: .module))
                     .accessibilityIdentifier("chat.replay.position")
                 // Tool-call ticks under the track.
                 ChatReplayTicks(times: player.toolCallTimes, duration: player.duration)
@@ -684,7 +684,7 @@ struct ChatReplayControls: View {
                     .accessibilityHidden(true)
             }
             HStack(spacing: 20) {
-                Text("\(AgentReplayRecording.clock(player.scrubTime ?? player.time)) / \(AgentReplayRecording.clock(player.duration))")
+                Text("\(AgentReplayRecording.clock(player.scrubTime ?? player.time)) / \(AgentReplayRecording.clock(player.duration))", bundle: .module)
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("chat.replay.clock")
@@ -708,7 +708,7 @@ struct ChatReplayControls: View {
                 .accessibilityIdentifier("chat.replay.speed")
             }
             if player.recording.truncated {
-                Text("Showing the first \(player.recording.steps.count) records of this chat.")
+                Text("Showing the first \(player.recording.steps.count) records of this chat.", bundle: .module)
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

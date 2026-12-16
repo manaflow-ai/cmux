@@ -67,7 +67,7 @@ struct ChiefContextRow: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.tertiary)
                             .rotationEffect(.degrees(open ? 90 : 0))
-                        Text("Context from the Chief (\(lines) lines)")
+                        Text("Context from the Chief (\(lines) lines)", bundle: .module)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

@@ -191,18 +191,18 @@ public enum CmuxMobileMenuCustomization {
 
     /// The menus Settings lists, with every item that can be hidden.
     public static let menus: [Menu] = [
-        Menu(id: "workspaceRow", title: String(localized: "Workspace rows"), items: [
-            Item(id: "workspaceRow.tabs", title: String(localized: "Tabs"), systemImage: "square.on.square"),
-            Item(id: "workspaceRow.sendMessage", title: String(localized: "Mention in Chief…"), systemImage: "paperplane"),
-            Item(id: "workspaceRow.arrange", title: String(localized: "Pin, Appearance, Options, Group and Move"), systemImage: "pin"),
-            Item(id: "workspaceRow.rename", title: String(localized: "Rename"), systemImage: "pencil"),
-            Item(id: "workspaceRow.duplicate", title: String(localized: "Duplicate Workspace"), systemImage: "plus.square.on.square"),
-            Item(id: "workspaceRow.bulkClose", title: String(localized: "Close Other Workspaces and Others"), systemImage: "xmark.square"),
+        Menu(id: "workspaceRow", title: String(localized: "Workspace rows", bundle: .module), items: [
+            Item(id: "workspaceRow.tabs", title: String(localized: "Tabs", bundle: .module), systemImage: "square.on.square"),
+            Item(id: "workspaceRow.sendMessage", title: String(localized: "Mention in Chief…", bundle: .module), systemImage: "paperplane"),
+            Item(id: "workspaceRow.arrange", title: String(localized: "Pin, Appearance, Options, Group and Move", bundle: .module), systemImage: "pin"),
+            Item(id: "workspaceRow.rename", title: String(localized: "Rename", bundle: .module), systemImage: "pencil"),
+            Item(id: "workspaceRow.duplicate", title: String(localized: "Duplicate Workspace", bundle: .module), systemImage: "plus.square.on.square"),
+            Item(id: "workspaceRow.bulkClose", title: String(localized: "Close Other Workspaces and Others", bundle: .module), systemImage: "xmark.square"),
         ]),
-        Menu(id: "homeRow", title: String(localized: "Home conversations"), items: [
-            Item(id: "homeRow.pin", title: String(localized: "Pin"), systemImage: "pin"),
-            Item(id: "homeRow.read", title: String(localized: "Mark as Read or Unread"), systemImage: "message.badge"),
-            Item(id: "homeRow.delete", title: String(localized: "Delete Conversation from List"), systemImage: "trash"),
+        Menu(id: "homeRow", title: String(localized: "Home conversations", bundle: .module), items: [
+            Item(id: "homeRow.pin", title: String(localized: "Pin", bundle: .module), systemImage: "pin"),
+            Item(id: "homeRow.read", title: String(localized: "Mark as Read or Unread", bundle: .module), systemImage: "message.badge"),
+            Item(id: "homeRow.delete", title: String(localized: "Delete Conversation from List", bundle: .module), systemImage: "trash"),
         ]),
     ]
 

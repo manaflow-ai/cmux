@@ -81,7 +81,7 @@ struct SubagentNewRowsPill: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "arrow.down")
-                        Text("\(count) new")
+                        Text("\(count) new", bundle: .module)
                             .contentTransition(.numericText())
                     }
                     .font(.footnote.weight(.semibold))

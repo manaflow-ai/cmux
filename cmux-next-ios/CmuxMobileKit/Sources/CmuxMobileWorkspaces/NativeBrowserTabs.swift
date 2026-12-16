@@ -80,7 +80,7 @@ public final class NativeBrowserTabs {
     /// ``macHandsSiteData``, the switch is off on that Mac, and the page says so once.
     @ObservationIgnored public var macHasSiteDataSwitch: @MainActor (_ macID: String?) -> Bool = { _ in false }
     /// The Mac's name for the switch-off line.
-    @ObservationIgnored public var macName: @MainActor (_ macID: String) -> String = { _ in String(localized: "the Mac") }
+    @ObservationIgnored public var macName: @MainActor (_ macID: String) -> String = { _ in String(localized: "the Mac", bundle: .module) }
     /// Macs whose switch-off line this launch already said.
     @ObservationIgnored private var saidSwitchOff: Set<String> = []
     public static let siteDataCapability = "site-data-handoff-v1"
@@ -261,7 +261,7 @@ public final class NativeBrowserTabs {
         // Not known yet (a page restored at launch, before the Mac's link answered): it tries,
         // and the Mac's host answers for itself.
         guard macForwardsLocalhost(macID) != false else {
-            return .macOnly(detail: String(localized: "Update cmux on the Mac to open its localhost pages on this \(CmuxMobileDevice.name). The mirrored page can show it now."))
+            return .macOnly(detail: String(localized: "Update cmux on the Mac to open its localhost pages on this \(CmuxMobileDevice.name). The mirrored page can show it now.", bundle: .module))
         }
         // One port, one Mac: the port forwards to another Mac whose tab on this iPhone
         // still shows it (a tab that was refused the port never holds it).
@@ -271,7 +271,7 @@ public final class NativeBrowserTabs {
                 && entries[other]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) == port
         }
         if owner && shownThere {
-            return .macOnly(detail: String(localized: "Another Mac's tab on this \(CmuxMobileDevice.name) shows localhost:\(port). Mirror this one, or close that tab first."))
+            return .macOnly(detail: String(localized: "Another Mac's tab on this \(CmuxMobileDevice.name) shows localhost:\(port). Mirror this one, or close that tab first.", bundle: .module))
         }
         return .forwarded
     }
@@ -291,7 +291,7 @@ public final class NativeBrowserTabs {
             tabPorts[key, default: []].insert(port)
             return .forwarded
         } catch .portInUse {
-            return .macOnly(detail: String(localized: "Another app on this \(CmuxMobileDevice.name) uses port \(port), so the mirrored page has to show it."))
+            return .macOnly(detail: String(localized: "Another app on this \(CmuxMobileDevice.name) uses port \(port), so the mirrored page has to show it.", bundle: .module))
         } catch {
             return .macOnly(detail: nil)
         }
@@ -388,7 +388,7 @@ public final class NativeBrowserTabs {
 
     /// The line for a Mac whose Share Cookies and Site Data on iPhone switch is off.
     static func switchOffNotice(macName: String) -> String {
-        String(localized: "Sign-ins stay on \(macName). To bring them here, turn on Share Cookies and Site Data on iPhone in cmux Settings > Mobile on that Mac.")
+        String(localized: "Sign-ins stay on \(macName). To bring them here, turn on Share Cookies and Site Data on iPhone in cmux Settings > Mobile on that Mac.", bundle: .module)
     }
 
     /// Asks the person when the Mac's choice is Ask, then sets the Mac's sign-in in the tab's

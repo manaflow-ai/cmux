@@ -303,12 +303,12 @@ public final class AgentChatStore {
     /// (`TurnFailureCopy`), never the agent's raw message: it read "Paused after an error: API
     /// Error: 529 {"type":"error",…" (I35 audit).
     public var queuePausedNote: String {
-        if queuePauseReason == "stop" { return String(localized: "Paused after Stop") }
+        if queuePauseReason == "stop" { return String(localized: "Paused after Stop", bundle: .module) }
         guard let error = turns.last(where: { $0.status == .failed })?.errorText?.trimmingCharacters(in: .whitespacesAndNewlines),
               !error.isEmpty,
               let reason = TurnFailureCopy(message: error, harness: summary.harness, harnessName: summary.agentName).reason
-        else { return String(localized: "Paused after an error") }
-        return String(localized: "Paused after an error: \(reason)")
+        else { return String(localized: "Paused after an error", bundle: .module) }
+        return String(localized: "Paused after an error: \(reason)", bundle: .module)
     }
 
     /// The chat's title: the agent's session title, else the session's name, else (a new

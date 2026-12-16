@@ -178,9 +178,9 @@ enum ChatNativeRowActions {
 
 /// The titles of a message's menu rows (the native menu's and the SwiftUI bubble's).
 enum PromptMenuText {
-    static let copy = String(localized: "Copy")
-    static let selectText = String(localized: "Select Text")
-    static let share = String(localized: "Share")
+    static let copy = String(localized: "Copy", bundle: .module)
+    static let selectText = String(localized: "Select Text", bundle: .module)
+    static let share = String(localized: "Share", bundle: .module)
     static let editAndResend = "Edit and Resend"
 }
 
@@ -192,7 +192,7 @@ enum ChatPolishMenus {
         var items: [UIMenuElement] = []
         if let turn = store.turns.first(where: { $0.id == turnID }), store.canBookmark(turn) {
             let marked = store.isBookmarked(turn)
-            items.append(UIAction(title: marked ? String(localized: "Remove Bookmark") : String(localized: "Bookmark"),
+            items.append(UIAction(title: marked ? String(localized: "Remove Bookmark", bundle: .module) : String(localized: "Bookmark", bundle: .module),
                                   image: UIImage(systemName: marked ? "bookmark.slash" : "bookmark")) { _ in store.toggleBookmark(turn) })
         }
         items.append(readAloud(ChatReadAloud.id(chat: store.summary.id, turn: turnID, prompt: true), markdown: text))
@@ -203,7 +203,7 @@ enum ChatPolishMenus {
         var items: [UIMenuElement] = []
         if store.canPin(turn) {
             let pinned = store.isPinned(turn)
-            items.append(UIAction(title: pinned ? String(localized: "Unpin") : String(localized: "Pin"),
+            items.append(UIAction(title: pinned ? String(localized: "Unpin", bundle: .module) : String(localized: "Pin", bundle: .module),
                                   image: UIImage(systemName: pinned ? "pin.slash" : "pin")) { _ in store.togglePin(turn) })
         }
         if !turn.answerMarkdown.isEmpty {
@@ -214,7 +214,7 @@ enum ChatPolishMenus {
 
     private static func readAloud(_ id: String, markdown: String) -> UIAction {
         let reading = ChatReadAloud.shared.isReading(id)
-        return UIAction(title: reading ? String(localized: "Stop Reading") : String(localized: "Read Aloud"),
+        return UIAction(title: reading ? String(localized: "Stop Reading", bundle: .module) : String(localized: "Read Aloud", bundle: .module),
                         image: UIImage(systemName: reading ? "stop.circle" : "speaker.wave.2")) { _ in
             ChatReadAloud.shared.toggle(id, markdown: markdown)
         }

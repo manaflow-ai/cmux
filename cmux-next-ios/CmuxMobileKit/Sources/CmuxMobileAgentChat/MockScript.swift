@@ -207,8 +207,8 @@ struct MockScript {
         var body: some View {
             Section("Connection") {
                 Picker(selection: .constant(0)) {
-                    Text("WebRTC").tag(0)
-                    Text("WireGuard").tag(1)
+                    Text("WebRTC", bundle: .module).tag(0)
+                    Text("WireGuard", bundle: .module).tag(1)
                 } label: {
                     Label("Transport", systemImage: "point.3.connected.trianglepath.dotted")
                 }

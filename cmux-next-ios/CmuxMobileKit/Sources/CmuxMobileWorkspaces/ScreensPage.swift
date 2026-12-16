@@ -63,7 +63,7 @@ struct ScreensPage: View {
                     Section {
                         let tabs = source.tabs(on: screen)
                         if tabs.isEmpty {
-                            Text("No tabs the \(CmuxMobileDevice.name) shows").foregroundStyle(theme.colors.label2.color)
+                            Text("No tabs the \(CmuxMobileDevice.name) shows", bundle: .module).foregroundStyle(theme.colors.label2.color)
                         }
                         ForEach(tabs) { tab in row(tab) }
                     } header: {
@@ -71,19 +71,19 @@ struct ScreensPage: View {
                     }
                 }
                 Section {} footer: {
-                    Text("New tabs from this \(CmuxMobileDevice.name) open on the current screen.")
+                    Text("New tabs from this \(CmuxMobileDevice.name) open on the current screen.", bundle: .module)
                 }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
         } else if source.awaitsMacList {
             // The Mac's list is on its way: loading, never "No Screens Yet".
-            CmuxSpinner(label: Text("Loading screens from \(source.macName)…"))
+            CmuxSpinner(label: Text("Loading screens from \(source.macName)…", bundle: .module))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("screens.loading")
         } else {
             ContentUnavailableView("No Screens Yet", systemImage: "rectangle.stack",
-                                   description: Text("\(source.macName) hasn't listed this workspace's screens."))
+                                   description: Text("\(source.macName) hasn't listed this workspace's screens.", bundle: .module))
         }
     }
 
@@ -91,7 +91,7 @@ struct ScreensPage: View {
         HStack(spacing: 6) {
             Text(screen.title(at: index)).textCase(nil)
             if screen.isActive {
-                Text("Current")
+                Text("Current", bundle: .module)
                     .textCase(nil)
                     .font(theme.type.meta.weight(.semibold))
                     .padding(.horizontal, 6)

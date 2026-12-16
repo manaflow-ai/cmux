@@ -38,7 +38,7 @@ struct PanesScreen: View {
                 Button("Rename") { Task { await source.renamePane(pane, to: paneName) } }
                     .keyboardShortcut(.defaultAction)
             } message: { _ in
-                Text("Leave the name empty to clear it.")
+                Text("Leave the name empty to clear it.", bundle: .module)
             }
             .alert("Undo Layout Change?", isPresented: Binding(
                 get: { source.pendingLayoutUndo != nil },
@@ -80,7 +80,7 @@ struct PanesScreen: View {
                         Section {
                             let tabs = source.tabs(of: pane)
                             if tabs.isEmpty {
-                                Text("No tabs the \(CmuxMobileDevice.name) shows").foregroundStyle(theme.colors.label2.color)
+                                Text("No tabs the \(CmuxMobileDevice.name) shows", bundle: .module).foregroundStyle(theme.colors.label2.color)
                             }
                             ForEach(tabs) { tab in row(tab, in: pane, layout: layout) }
                         } header: {
@@ -93,12 +93,12 @@ struct PanesScreen: View {
             .scrollContentBackground(.hidden)
         } else if source.awaitsMacList {
             // The Mac's list is on its way: loading, never "No Panes Yet".
-            CmuxSpinner(label: Text("Loading panes from \(source.macName)…"))
+            CmuxSpinner(label: Text("Loading panes from \(source.macName)…", bundle: .module))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("panes.loading")
         } else {
             ContentUnavailableView("No Panes Yet", systemImage: "rectangle.split.2x1",
-                                   description: Text("\(source.macName) hasn't listed this workspace's panes."))
+                                   description: Text("\(source.macName) hasn't listed this workspace's panes.", bundle: .module))
         }
     }
 
@@ -124,9 +124,9 @@ struct PanesScreen: View {
                 .accessibilityValue("\(split.percent) percent")
             }
         } header: {
-            Text("Resize Pane").textCase(nil)
+            Text("Resize Pane", bundle: .module).textCase(nil)
         } footer: {
-            Text("Each step moves the divider on \(source.macName) by 5%.")
+            Text("Each step moves the divider on \(source.macName) by 5%.", bundle: .module)
         }
     }
 
@@ -217,7 +217,7 @@ struct PanesScreen: View {
                 }
                 Spacer()
                 if pane.activeTabID == tab.id {
-                    Text("Shown").font(theme.type.meta).foregroundStyle(theme.colors.label2.color)
+                    Text("Shown", bundle: .module).font(theme.type.meta).foregroundStyle(theme.colors.label2.color)
                 }
             }
             .contentShape(.rect)

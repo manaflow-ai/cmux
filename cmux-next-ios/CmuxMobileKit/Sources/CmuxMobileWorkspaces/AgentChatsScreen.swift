@@ -459,7 +459,7 @@ struct AgentChatsScreen: View {
                 Button("Stop All Agents", role: .destructive) { Task { await model.stopAll() } }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Each agent stops its current turn. Its chat stays.")
+                Text("Each agent stops its current turn. Its chat stays.", bundle: .module)
             }
             .alert(model.stopResult?.summary ?? "", isPresented: Binding(get: { model.stopResult != nil }, set: { if !$0 { model.stopResult = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -527,11 +527,11 @@ struct AgentChatsList: View {
     private var statusToast: ConnectionBannerState? {
         guard model.refreshing || model.reconnecting else { return nil }
         if model.stale {
-            return .page(String(localized: "Can't reach your Mac. Showing chats from earlier."),
+            return .page(String(localized: "Can't reach your Mac. Showing chats from earlier.", bundle: .module),
                          symbol: ToastSymbol.warning, id: "agentChats.stale")
         }
         if model.reconnecting {
-            return .page(String(localized: "Reconnecting to your Mac…"), spinner: true, id: "agentChats.reconnecting")
+            return .page(String(localized: "Reconnecting to your Mac…", bundle: .module), spinner: true, id: "agentChats.reconnecting")
         }
         return updatingGate.isShown ? .updating(id: "agentChats.updating") : nil
     }
@@ -558,7 +558,7 @@ struct AgentChatsList: View {
                         Task { await model.loadMore() }
                     } label: {
                         HStack {
-                            Text("Show Older Chats")
+                            Text("Show Older Chats", bundle: .module)
                             Spacer()
                             if model.loadingMore { CmuxSpinner() }
                         }
@@ -566,7 +566,7 @@ struct AgentChatsList: View {
                     .disabled(model.loadingMore)
                     .accessibilityIdentifier("agentChats.more")
                 } footer: {
-                    if !model.query.isEmpty { Text("Search covers the chats shown so far.") }
+                    if !model.query.isEmpty { Text("Search covers the chats shown so far.", bundle: .module) }
                 }
             }
         }
@@ -594,10 +594,10 @@ struct AgentChatsList: View {
             ContentUnavailableView.search(text: model.query)
         } else if model.scope == .archived {
             ContentUnavailableView("No Archived Chats", systemImage: "archivebox",
-                                   description: Text("Chats you archive show here."))
+                                   description: Text("Chats you archive show here.", bundle: .module))
         } else {
             ContentUnavailableView("No Agent Chats", systemImage: "bubble.left.and.text.bubble.right",
-                                   description: Text("Chats you start on \(macName) show here."))
+                                   description: Text("Chats you start on \(macName) show here.", bundle: .module))
         }
     }
 
