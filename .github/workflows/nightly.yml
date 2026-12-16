@@ -4995,6 +4995,7 @@ jobs:
             /*
             !/cmux-next-ios/verify/
             /scripts/ci/
+            /.github/scripts/publish-shipped-ledger.py
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
       - name: Put .publish-tooling back
         run: rm -rf "$GITHUB_WORKSPACE/.publish-tooling" && mv "$RUNNER_TEMP/publish-tooling" "$GITHUB_WORKSPACE/.publish-tooling"
@@ -5277,6 +5278,20 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-upload-appcasts.sh
+      - name: Record shipped NIGHTLY build
+        if: ${{ !cancelled() && steps.upload_appcasts.outcome == 'success' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: >-
+          python3 .github/scripts/publish-shipped-ledger.py
+          --surface mac-nightly
+          --commit "${{ steps.source.outputs.build_sha }}"
+          --build "${{ steps.source.outputs.build }}"
+          --source nightly.yml
+          --endpoint-url "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          --bucket cmux-binaries
       - &x89
         name: Keep the live feed's newest Nightly item beside the new build
         if: &shared-if-5 needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && !env.LEFT_SLOT
@@ -5357,6 +5372,20 @@ jobs:
           NIGHTLY_NEXT_CONTENT_PUBLIC_KEY: AnrDI4vqN4lFGX2IpzeWPZsa/Hk7yQMkVIKppFwAst4=
           RELEASE_POKE_URL: https://presence.cmux.dev/releases/v1/poke?feed=nightly-next-legacy
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-upload-next-appcasts.sh
+      - name: Record shipped NIGHTLY NEXT build
+        if: ${{ !cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: >-
+          python3 .github/scripts/publish-shipped-ledger.py
+          --surface mac-nightly
+          --commit "${{ steps.source.outputs.build_sha }}"
+          --build "${{ steps.source.outputs.build }}"
+          --source nightly.yml
+          --endpoint-url "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          --bucket cmux-binaries
       - &x95
         name: Hand the published feed to the GitHub release job
         if: &same-if-13 needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && steps.upload_next_appcasts.outputs.feed_current == 'true' && !env.LEFT_SLOT
