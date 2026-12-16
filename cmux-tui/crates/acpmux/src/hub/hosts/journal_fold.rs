@@ -216,7 +216,7 @@ impl Hub {
             session,
             incarnation,
             Fold::Resume { settled: Some(settled) },
-            || stop(),
+            stop,
         );
         if checkpoint.is_none() && should_stop() {
             return (None, 0);

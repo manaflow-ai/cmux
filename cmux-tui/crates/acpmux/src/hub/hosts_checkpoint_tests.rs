@@ -1,10 +1,7 @@
 #![cfg(acpmux_tests_hub)]
 
 use super::*;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::{Arc, atomic::Ordering};
 
 /// A long background checkpoint fold stops at a bounded interval when its shutdown signal fires,
 /// rather than holding the daemon's handoff persistence open until the whole chat is read.
