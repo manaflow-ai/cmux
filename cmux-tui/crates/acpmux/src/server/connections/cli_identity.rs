@@ -138,6 +138,22 @@ pub(super) fn muse_store(cli: &Cli) -> PathBuf {
         .join("muse")
 }
 
+/// How this daemon runs Muse Code's CLI for its logout: the `muse` program of the `muse-code`
+/// harness when it names one, else `muse` on the login PATH. Its own env, as for its sign-in row
+/// ([`muse_store`] with no profile env): the logout clears the store that row reads.
+pub(crate) fn muse_cli(config: &crate::config::Config) -> Option<Cli> {
+    let own = ["muse-code", "muse"].into_iter().filter_map(|id| config.harnesses.get(id)).find_map(
+        |profile| {
+            let program = profile.argv.first()?;
+            (!program.contains("${")
+                && Path::new(program).file_name().and_then(|f| f.to_str()) == Some("muse"))
+            .then(|| program.clone())
+        },
+    );
+    let program = own.or_else(|| crate::config::which("muse"))?;
+    Some(Cli { program, ..Cli::default() })
+}
+
 /// Muse Code's own sign-in in `store`: `None` when there is none, else the person's name if it
 /// kept one.
 pub(super) fn muse_sign_in(store: &Path) -> Option<Option<String>> {
