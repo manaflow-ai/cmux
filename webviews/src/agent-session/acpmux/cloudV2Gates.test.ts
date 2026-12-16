@@ -133,7 +133,7 @@ test("a size the plan lacks: the card names the size and the plan with it, and R
   });
 });
 
-test("a limit of the plan is said in Cloud's words, with Retry for after a machine is paused or deleted", async () => {
+test("a limit of the plan is retryable at the bridge, and the start card says it as a limit card", async () => {
   const words = "This plan runs 1 Cloud machine at once and 1 is running. Pause or delete one first.";
   const refused = start({ code: "cloud_machine_limit", message: words, details: { active: 1, max_active: 1 } });
   const answer = (await refused.run({ task: "fix it", home: true }))!;
@@ -145,7 +145,15 @@ test("a limit of the plan is said in Cloud's words, with Retry for after a machi
     retryable: true,
   });
   const card = cloudStartEnded(cloudStartBegun("k", "fix it", undefined), "k", answer)!;
-  expect(card).toMatchObject({ state: "failed", code: "cloud_machine_limit", message: words, retryable: true });
+  // The card says the limit in its own words, in the person's language (cloudLimitWords, #75292), and the limit
+  // card draws the ways past it (CloudLimitActions), not the generic Retry.
+  expect(card).toMatchObject({
+    state: "failed",
+    code: "cloud_machine_limit",
+    message: "All of your plan's Cloud machines are running. Pause one, or upgrade for more.",
+    limit: { kind: "machines", unit: "machines" },
+  });
+  expect(card.retryable).toBeUndefined();
   // Hours used up are not lifted by a retry: the card offers This Mac.
   const hours = cloudV2RefusalAnswer({
     code: "cloud_hours_exhausted",
