@@ -5687,6 +5687,7 @@
   },
   "ios": {
     "ctaAppStore": "Pobierz w App Store",
+    "macRequirement": "Na Macu wymagana jest wersja cmux 2.0.0 lub nowsza. Jeśli do pobrania na Maca jest nadal wersja 0.x, poczekaj z parowaniem do wydania wersji 2.0.0.",
     "chiefAlt": "Rozmowa z Chiefem o projektach na Macu",
     "workspacesAlt": "Lista obszarów roboczych z Maca w cmux na iPhonie",
     "galleryTitle": "Zobacz cmux na iPhonie",
