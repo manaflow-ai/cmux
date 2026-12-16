@@ -561,12 +561,15 @@ class RcPreparation(unittest.TestCase):
 
     def test_bundle_keeps_exact_reads_and_local_builds_but_fails_on_missing_inputs(self):
         for pin in (self.PIN, ""):
-            jobs, _, _, lookup = analyse(self.REF, "prepare:" + pin if pin else "", "all")
+            jobs, _, _, _ = analyse(self.REF, "prepare:" + pin if pin else "", "all")
             name = "build-nightly-app"
             steps = jobs[name]["steps"]
             bundle = next(s for s in steps if s.get("id") == "install_client")
-            evaluate = Evaluator(lambda path: "off" if path == "env.NIGHTLY_TREE_MATCH" else lookup(name)(path)).evaluate
+            context = {"env.NIGHTLY_TREE_MATCH": "on", "needs.decide.outputs.rc_prepare": pin}
+            evaluate = Evaluator(context.__getitem__).evaluate
             env = bundle["env"]
+            self.assertEqual(evaluate(strip_expr(env["CMUX_TUI_TREE_CLIENT_FALLBACK"])), "off")
+            context["env.NIGHTLY_TREE_MATCH"] = "off"
             self.assertIn("app-bundle-cmux-tui-client.sh", bundle["run"])
             self.assertFalse(bundle.get("continue-on-error", False))
             for key, default in (("SELF_REQUEST_WAIT_SECONDS", ""), ("BUNDLE_WAIT_BUDGET_SECONDS", ""),
