@@ -230,13 +230,59 @@ final class RemoteLayerInput {
                      caretY: content.bounds.height - local.maxY, caretWidth: local.width, caretHeight: local.height)
     }
 
+    /// An Edit action (cmux sends Command-C, X, V, A, Z and Shift-Command-Z as these, a helper having no menu bar), as
+    /// an app's Edit menu would do it: the first responder up the chain, then the window's delegate, the application
+    /// and its delegate, the first that implements the action and does not disable it for now. When none takes it the
+    /// helper gets the shortcut as a key, as an app does when its Edit item is disabled or missing: a grid, canvas or
+    /// game that reads Command-C or Command-Z in `keyDown` or `performKeyEquivalent` gets it there.
     func edit(_ e: RemoteLayerMessage.Edit) {
         let action = e.action.hasSuffix(":") ? e.action : e.action + ":"
-        // crash-allow: an edit action (copy:, paste:...): tryToPerform ignores one no responder implements
+        // crash-allow: an edit action (copy:, paste:...): only a responder that implements it is sent it
         let selector = NSSelectorFromString(action)
-        // The responder chain from the first responder up to the window, as NSApp.sendAction walks it for a key window.
-        if window.firstResponder?.tryToPerform(selector, with: nil) == true { return }
-        _ = (window.delegate as? NSResponder)?.tryToPerform(selector, with: nil)
+        if let target = editTarget(for: selector) {
+            _ = target.perform(selector, with: nil)
+            return
+        }
+        guard let shortcut = Self.shortcut(for: action) else { return }
+        let modifiers: NSEvent.ModifierFlags = shortcut.shift ? [.command, .shift] : .command
+        key(.init(seq: e.seq, kind: .down, keyCode: shortcut.keyCode, characters: shortcut.character,
+                  charactersIgnoringModifiers: shortcut.character, modifiers: modifiers.rawValue))
+    }
+
+    /// What an Edit menu item for `selector` would send to now: the first object along the chain that implements it,
+    /// if its validation (`validateMenuItem`, else `validateUserInterfaceItem`) leaves the item enabled. NSWindow
+    /// implements `undo:` and `redo:` for its undo manager, so without the validation Command-Z would always stop
+    /// there, with nothing to undo, and never reach a view that keeps its own undo.
+    func editTarget(for selector: Selector) -> NSObject? {
+        var chain: [NSObject] = []
+        var responder = window.firstResponder
+        while let next = responder {
+            chain.append(next)
+            responder = next.nextResponder
+        }
+        if let delegate = window.delegate as? NSObject { chain.append(delegate) }
+        if let app = NSApp as NSApplication? {
+            chain.append(app)
+            if let delegate = app.delegate as? NSObject { chain.append(delegate) }
+        }
+        let item = NSMenuItem(title: "", action: selector, keyEquivalent: "")
+        guard let target = chain.first(where: { $0.responds(to: selector) }) else { return nil }
+        if let validating = target as? any NSMenuItemValidation { return validating.validateMenuItem(item) ? target : nil }
+        if let validating = target as? any NSUserInterfaceValidations { return validating.validateUserInterfaceItem(item) ? target : nil }
+        return target
+    }
+
+    /// The shortcut every Mac app gives an Edit action (ANSI key code, its character, Shift held).
+    static func shortcut(for action: String) -> (keyCode: UInt16, character: String, shift: Bool)? {
+        switch action {
+        case "copy:": (8, "c", false)
+        case "cut:": (7, "x", false)
+        case "paste:": (9, "v", false)
+        case "selectAll:": (0, "a", false)
+        case "undo:": (6, "z", false)
+        case "redo:": (6, "Z", true)
+        default: nil
+        }
     }
 }
 
