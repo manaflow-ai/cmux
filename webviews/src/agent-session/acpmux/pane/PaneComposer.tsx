@@ -235,7 +235,6 @@ export type PaneComposerDeps = {
   notices: PaneToasts;
   /// A started chat's Local, Cloud, Auto chips (undefined in the floating chat or before a session): one element per
   /// chat and toast sink, so unchanged pane renders pass the same one.
-  placeControl: React.ReactNode | undefined;
   worktreeCreatingHere: boolean;
   /// The prompt the chat shows with its clone step (LocalCloneStart): the line above the composer would say it twice.
   heldGitHubDraft: HeldCloneDraft | undefined;
@@ -404,7 +403,6 @@ export type PaneComposerDeps = {
   offloads: ("move" | "bringBack")[];
   offloadReasons: Readonly<Partial<Record<OffloadKind, string>>>;
   moveTargets: readonly HeaderMoveTarget[];
-  moveChatToMachine: (machine: string, session: string | undefined) => void;
   refreshTabState: () => undefined;
   canMove: boolean;
   newTabProjects: Project[];
@@ -491,7 +489,6 @@ export function drawPaneComposer({
   switchFailedByItself,
   switchStillTrying,
   composerHandle,
-  placeControl,
   healthStale,
   connectMachine,
   chooseWorkspaceFolder,
@@ -650,7 +647,6 @@ export function drawPaneComposer({
   offloads,
   offloadReasons,
   moveTargets,
-  moveChatToMachine,
   refreshTabState,
   canMove,
   newTabProjects,
@@ -838,7 +834,9 @@ export function drawPaneComposer({
                     if (action === "signIn") {
                       if (switchLoginCommand && !startsElsewhere) {
                         healthStale.current = true;
-                        void callNative("tab.open", loginTerminal(switchLoginCommand, snapshot.summary?.cwd)).catch(() => undefined);
+                        void callNative("tab.open", loginTerminal(switchLoginCommand, snapshot.summary?.cwd)).catch(
+                          () => undefined,
+                        );
                       }
                       return;
                     }
@@ -1868,10 +1866,6 @@ export function drawPaneComposer({
                 }
               : {})}
             onConnect={connectMachine}
-            // A started chat's Local, Cloud, Auto (beside the picker's move row); the floating chat has none.
-            // Built once per chat by the pane (App.tsx `placeControl`): an inline element was a new prop each
-            // render, redrawing the composer on every streamed chunk while keys waited.
-            {...(placeControl ? { placeControl } : {})}
             // The floating chat has no tab to move.
             {...(quick
               ? {}
@@ -1880,8 +1874,6 @@ export function drawPaneComposer({
                   offloads,
                   offloadReasons,
                   moveTargets,
-                  onMoveTo: (id: string) => moveChatToMachine(id, snapshot.sessionId),
-                  onMachineNotice: notices.transient,
                 })}
             // The list opened: machine status and the chat's moves are read again.
             onRefreshMachines={() => {

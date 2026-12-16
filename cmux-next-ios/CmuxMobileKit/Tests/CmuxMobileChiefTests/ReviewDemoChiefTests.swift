@@ -1,4 +1,5 @@
 import CmuxConversationCore
+import CmuxMobileDesign
 import Foundation
 import Testing
 @testable import CmuxMobileChief
@@ -19,7 +20,7 @@ import Testing
         #expect(first.count == 1)
         #expect(first.first?.senderID == identity.chiefID)
         #expect(first.first?.text.contains("demonstration") == true)
-        #expect(first.first?.text.contains("nothing you send leaves this iPhone") == true)
+        #expect(first.first?.text.contains("nothing you send leaves this \(CmuxMobileDevice.name)") == true)
 
         let sent = try await backend.send(ConversationOutgoingDraft(clientMessageID: "c-1", text: "How do I use the terminal?",
                                                                     replyToID: nil, attachmentIDs: []))

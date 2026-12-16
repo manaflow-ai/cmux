@@ -44,6 +44,11 @@ path = "tests/test_nightly_chief_cache_repair.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_chromium_engine_fetch_retry.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_chromium_engine_fetch_retry.py"
+
+[[test]]
 path = "tests/test_nightly_ci_scripts_fetch_fallback.py"
 lane = "linux-guard"
 
@@ -132,6 +137,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_helpers_joined_before_stray_fence.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_inline_helper_lookup_budget.py"
 lane = "linux-guard"
 
 [[test]]
@@ -316,6 +325,11 @@ path = "tests/test_nightly_next_retry_guard.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_next_retry_same_commit.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_next_retry_same_commit.py"
+
+[[test]]
 path = "tests/test_nightly_next_ring.py"
 lane = "linux-guard"
 
@@ -431,6 +445,11 @@ path = "tests/test_nightly_prebuild.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_prebuild_quota.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_prebuild_quota.py"
+
+[[test]]
 path = "tests/test_nightly_promotion_admission.py"
 lane = "linux-guard"
 
@@ -452,6 +471,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_rc_dry_publishes_nothing.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_rc_resume_selector.py"
 lane = "linux-guard"
 
 [[test]]
@@ -491,7 +514,16 @@ path = "tests/test_nightly_sign_admit.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_sign_admit_runner_pool.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_sign_admit_runner_pool.py"
+
+[[test]]
 path = "tests/test_nightly_sign_runner.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_sealed_checkpoint_rerun.py"
 lane = "linux-guard"
 
 [[test]]
@@ -539,6 +571,11 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 [[test]]
 path = "tests/test_nightly_step_coverage.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_step_script_paths.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_step_script_paths.py"
 
 [[test]]
 path = "tests/test_nightly_stop_if_publish_doomed.py"

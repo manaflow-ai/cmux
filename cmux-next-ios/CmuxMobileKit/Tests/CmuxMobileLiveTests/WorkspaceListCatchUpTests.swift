@@ -497,6 +497,7 @@ final class CatchUpMac: @unchecked Sendable {
     private var nextID: Int
     private var revision = 1
     private var epoch = "run-1"
+    private var runs = 1
     private var seq = 1
     private var floor = 1
     private var ring: [(seq: Int, id: Int)] = []
@@ -514,10 +515,25 @@ final class CatchUpMac: @unchecked Sendable {
     /// An older build runs: no snapshots, no catch-ups (`downgrade`).
     private var old = false
 
-    init(workspaces: Int) {
+    /// Rows carry their digest and `have` is answered (`list-workspaces-row-digest-v1`,
+    /// `list-workspaces-have-v1`; `WorkspaceListHeldTests`).
+    let digests: Bool
+    /// Added to a row's id for its slot numbers: a restart that numbers the slots again moves it.
+    private var slotBase = 0
+    private var haves = 0
+    private var havesSize = 0
+    private var lastHaveCounts: (changed: Int, renumbered: Int, removed: Int) = (0, 0, 0)
+
+    init(workspaces: Int, digests: Bool = false) {
         order = Array(0..<workspaces)
         nextID = workspaces
+        self.digests = digests
     }
+
+    var haveRequests: Int { lock.withLock { haves } }
+    var haveBytes: Int { lock.withLock { havesSize } }
+    /// What the last `have` was answered with.
+    var lastHave: (changed: Int, renumbered: Int, removed: Int) { lock.withLock { lastHaveCounts } }
 
     static func key(_ id: Int) -> String { "cu-ws-\(id)" }
 
@@ -571,10 +587,13 @@ final class CatchUpMac: @unchecked Sendable {
         }
     }
 
-    /// Another daemon run: every place given before is unknown to it.
-    func restart() {
+    /// Another daemon run: every place given before is unknown to it. `renumbering`: every
+    /// screen, pane and tab has another number, as after the daemon's restore.
+    func restart(renumbering: Bool = false) {
         lock.withLock {
-            epoch = "run-2"
+            if renumbering { slotBase += 10_000 }
+            runs += 1
+            epoch = "run-\(runs)"
             seq = 1
             floor = 1
             ring = []
@@ -602,7 +621,7 @@ final class CatchUpMac: @unchecked Sendable {
 
     /// Whether this Mac refuses `params` (a field its build does not know).
     func refuses(_ params: [String: Any]) -> Bool {
-        lock.withLock { old && (params["snapshot"] != nil || params["since"] != nil) }
+        lock.withLock { old && (params["snapshot"] != nil || params["since"] != nil || params["have"] != nil) }
     }
 
     /// The ring moved on: no place given so far can be answered.
@@ -615,10 +634,73 @@ final class CatchUpMac: @unchecked Sendable {
     }
 
     private func row(_ id: Int) -> [String: Any] {
-        let tab: [String: Any] = ["surface": id, "kind": "pty", "title": "zsh \(id)", "cwd": "/Users/dev/projects/repo-\(id)",
+        let slot: Int = id + slotBase
+        let tab: [String: Any] = ["surface": slot, "kind": "pty", "title": "zsh \(id)", "cwd": "/Users/dev/projects/repo-\(id)",
                                   "git_branch": "feature/a-branch-with-a-long-name-\(id)"]
-        return ["id": id, "key": Self.key(id), "name": names[id] ?? "Workspace \(id)",
-                "screens": [["id": id, "active": true, "panes": [["id": id, "tabs": [tab]]]]]]
+        var row: [String: Any] = ["id": id, "key": Self.key(id), "name": names[id] ?? "Workspace \(id)",
+                                  "screens": [["id": slot, "active": true, "panes": [["id": slot, "tabs": [tab]]]]]]
+        if digests { row["h"] = digest(id) }
+        return row
+    }
+
+    /// A row's digest as the daemon cuts it: 12 characters of the row without its slot numbers,
+    /// 8 of the numbers.
+    private func digest(_ id: Int) -> String {
+        let name: String = names[id] ?? "Workspace \(id)"
+        let sum: UInt64 = name.utf8.reduce(UInt64(id) &+ 1_469_598_103_934_665_603) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
+        let row = String(("000000000000" + String(sum, radix: 16)).suffix(12))
+        return row + String(("00000000" + String((id + slotBase) % 65_536, radix: 16)).suffix(8))
+    }
+
+    /// The row the Mac has for `id` now, as a fresh read gives it.
+    func rowNow(_ id: Int) -> [String: Any] { lock.withLock { row(id) } }
+
+    /// `have`: the rows that differ from the ones the phone says it holds, the ids that are gone,
+    /// the slot numbers of the rows a restart only numbered again (cmux-tui `list_workspaces_have.rs`).
+    private func held(_ have: [String: Any], into data: [String: Any]) -> [String: Any] {
+        haves += 1
+        guard digests, let ids = have["ids"] as? [Int], let text = have["digests"] as? String, text.count == ids.count * 20 else {
+            stale += 1
+            return ["since_stale": true, "workspaces": [] as [Any], "epoch": epoch, "seq": seq]
+        }
+        var said: [Int: Substring] = [:]
+        var rest = Substring(text)
+        for id in ids {
+            said[id] = rest.prefix(20)
+            rest = rest.dropFirst(20)
+        }
+        var changed: [[String: Any]] = []
+        var renumbered: [[Int]] = []
+        var ends = ""
+        for id in order {
+            let now: String = digest(id)
+            guard let was = said[id], was.prefix(12) == now.prefix(12) else {
+                changed.append(row(id))
+                continue
+            }
+            // Its numbers, always: the daemon never takes them on the digest's word.
+            let slot: Int = id + slotBase
+            renumbered.append([id, slot, slot, slot])
+            ends += now.suffix(8)
+        }
+        let present = Set(order)
+        let removed: [Int] = ids.filter { !present.contains($0) }
+        lastHaveCounts = (changed.count, renumbered.count, removed.count)
+        var reply = data
+        reply["delta"] = true
+        reply["held"] = true
+        reply["epoch"] = epoch
+        reply["seq"] = seq
+        reply["changed"] = changed
+        reply["removed"] = removed
+        reply["renumbered"] = renumbered
+        reply["renumbered_h"] = ends
+        reply["order"] = order
+        reply["groups"] = [] as [Any]
+        reply["workspaces"] = [] as [Any]
+        reply["tree_revision"] = "cu-\(revision)"
+        havesSize += (try? JSONSerialization.data(withJSONObject: reply))?.count ?? 0
+        return reply
     }
 
     /// `list-workspaces` with `params`: the reply's `data`.
@@ -626,6 +708,7 @@ final class CatchUpMac: @unchecked Sendable {
         lock.withLock { () -> [String: Any] in
             var data: [String: Any] = ["registry_id": "cu-registry", "generation": "cu-gen", "workspace_revision": revision,
                                        "pane_revision": 1, "terminal_revision": 1]
+            if let have = params["have"] as? [String: Any] { return held(have, into: data) }
             if let since = params["since"] as? [String: Any] {
                 asks += 1
                 let reply = catchUp(since, into: data)
@@ -732,6 +815,7 @@ final class CatchUpChannel: LinkChannel, @unchecked Sendable {
             case "identify":
                 var capabilities = ["list-workspaces-known-v1", "list-workspaces-page-v1"]
                 if !mac.isOld { capabilities += ["list-workspaces-snapshot-v1", "workspace-list-delta-v1"] }
+                if !mac.isOld, mac.digests { capabilities.append("list-workspaces-have-v1") }
                 push(["id": id, "ok": true, "data": ["app": "cmux-tui", "version": "test", "protocol": 12, "capabilities": capabilities]])
             case "list-agents":
                 push(["id": id, "ok": true, "data": ["agents": [] as [Any]]])
