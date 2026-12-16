@@ -66,7 +66,7 @@ pub enum Kind {
     Notification,
     /// The daemon asks a client and gets a result (`session/request_permission`).
     ServerRequest,
-    /// Never on the wire: the client library puts it on its own stream.
+    /// Handled inside a client or its host relay, never sent to the daemon.
     ClientLocal,
 }
 
@@ -780,6 +780,9 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_ADMISSION_WAITING, Notification),
         untyped(method::MUX_ADOPT_SHOWN, Notification),
         untyped(method::MUX_DISCONNECTED, ClientLocal),
+        // The app relay checks the pinned route before forwarding a normal ACP start.
+        // An older relay must refuse this intent instead of stripping inferenceMode.
+        keyed::<params::SessionNewParams>("chat.inference.new", ClientLocal),
     ]
 }
 

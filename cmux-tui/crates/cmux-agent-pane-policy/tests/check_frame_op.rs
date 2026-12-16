@@ -185,6 +185,25 @@ fn a_hosted_start_keeps_its_mode_and_gets_the_same_checks_as_session_new() {
 }
 
 #[test]
+fn inference_retargets_keep_every_mode_on_the_checked_wire_frame() {
+    for mode in ["free", "free_zdr", "zdr"] {
+        for (method, mut params) in [
+            ("session/set_model", json!({"sessionId":"s1","modelId":"particle-ai/particle-1"})),
+            (
+                "acp.session.fork",
+                json!({"sessionId":"s1","live":true,"harness":"cloud-v2","model":"claude/particle-ai/particle-1"}),
+            ),
+        ] {
+            params["_meta"] = json!({"acpmux":{"inferenceMode":mode}});
+            let msg = json!({"jsonrpc":"2.0","id":8,"method":method,"params":params});
+            let got = check(&msg.to_string(), json!({}));
+            assert_eq!(got["frame"], msg, "{got}");
+            assert_eq!(got["facts"]["method"], method, "{got}");
+        }
+    }
+}
+
+#[test]
 fn a_hosted_start_requires_a_valid_route_and_cannot_bypass_the_start_rules() {
     for meta in [
         json!({}),
