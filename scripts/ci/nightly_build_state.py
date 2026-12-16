@@ -134,6 +134,7 @@ def outside_app_build(name: str) -> bool:
     return name.startswith(OUTSIDE_APP_BUILD) or PACKAGE_TESTS.match(name) is not None
 NOTICES_CACHE = 'notices-crates'
 NOTICES_CACHE_MAX_BYTES = 8 << 30
+NOTICES_CACHE_KEPT = ('registry', 'git', 'origin-tags')
 
 
 def owned(runner: str) -> bool:
@@ -699,14 +700,25 @@ def notices_cache(home: Path, runner: str, *, overlap: bool = False) -> Path:
     if cache.is_dir() and tree_bytes(cache) > NOTICES_CACHE_MAX_BYTES:
         remove(cache)
     # Keep only the crate sources fetch_crates.py writes (registry/ and git/),
-    # which the notices read as text. The cmux-tui
-    # checkouts are where generate-third-party-notices.sh runs cargo, so
-    # each job checks them out again: a file another job planted there
-    # (a .cargo/config.toml) never runs in this one.
+    # which the notices read as text, and origin-tags/, the stamps
+    # lib/origin-net.sh's origin_tag writes once origin answered that a source
+    # tag (cmux-rbh-src-*, cmux-tui-src-*, cmux-notices-src-*) exists. Those tags
+    # never move, and each stamp is one line the notices compare, never run.
+    # Emptied here, every nightly asked github.com again with `git ls-remote`,
+    # and with GitHub down the notices step failed the run (RFD 0265 game-day
+    # drill, 2026-12-16: that call was the warm build's one GitHub dependency).
+    # The cmux-tui checkouts are where generate-third-party-notices.sh runs
+    # cargo, so each job checks them out again: a file another job planted
+    # there (a .cargo/config.toml) never runs in this one.
     if cache.is_dir():
         for entry in sorted(cache.iterdir()):
-            if entry.name not in ('registry', 'git') or not entry.is_dir() or entry.is_symlink():
+            if entry.name not in NOTICES_CACHE_KEPT or not entry.is_dir() or entry.is_symlink():
                 remove(entry)
+        stamps = cache / 'origin-tags'
+        if stamps.is_dir():
+            for stamp in sorted(stamps.iterdir()):
+                if not stamp.is_file() or stamp.is_symlink():
+                    remove(stamp)
     # Directories an interrupted fetch left; fetch_crates.py starts them again.
     for pattern in ('registry/src/*/*.partial', 'git/checkouts/*/*.partial'):
         for partial in sorted(cache.glob(pattern)):

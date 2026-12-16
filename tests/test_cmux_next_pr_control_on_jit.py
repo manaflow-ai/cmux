@@ -33,7 +33,9 @@ ARM = ("github.event_name == 'pull_request' && github.event.pull_request.head.re
 FORK = "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 PUSH = ("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && "
         f"'{LABEL}' || ")
-HOPS = ("push-head-preflight", "path_route", "app-compile-placement", "macos-placement")
+# push-head-preflight is no hop now: it reads vars.CI_GATE_LINUX first on every event (cmux#83911: "go help improve
+# utilizations more!!!", Leo 2026-12-15), guarded by tests/test_ci_namespace_overflow_read.py NS_JOBS.
+HOPS = ("path_route", "app-compile-placement", "macos-placement")
 # A hop with no attempt-2 pool left: its fork arms, then cmux-linux on every attempt.
 ONE_LABEL_TAIL = f"|| '{LABEL}' }}}}"
 

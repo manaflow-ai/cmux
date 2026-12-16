@@ -26,13 +26,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next.yml"
+# dev-landing-place runs in cmux-next-dev-landing.yml, split out of cmux-next.yml for its size.
+LANDING = WORKFLOW.with_name("cmux-next-dev-landing.yml")
 JIT_LABEL = "cmux-need-gate-control"
 POOL_LABEL = "cmux-linux"
 PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && "
 ARM = f"{PUSH}'{JIT_LABEL}'"
 POOL_ARM = f"{PUSH}'{POOL_LABEL}'"
 FORK = "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-POOL_ROOTS = ("push-head-preflight", "macos-placement", "app-compile-placement",
+# push-head-preflight left the push arm for vars.CI_GATE_LINUX first (cmux#83911: "go help improve utilizations
+# more!!!", Leo 2026-12-15); tests/test_ci_namespace_overflow_read.py NS_JOBS guards its route now.
+POOL_ROOTS = ("macos-placement", "app-compile-placement",
               "release-compile-fast-admission", "dev-landing-place")
 EPHEMERAL_ROOTS = ("compile-status", "compile-status-handoff")
 
@@ -47,7 +51,7 @@ def routes(job) -> list[str]:
 
 class PushRootsOnControlJit(unittest.TestCase):
     def setUp(self) -> None:
-        self.jobs = workflow_jobs.jobs(WORKFLOW)
+        self.jobs = {**workflow_jobs.jobs(LANDING), **workflow_jobs.jobs(WORKFLOW)}
 
     def test_each_root_takes_its_label_first_on_a_push_attempt_1(self) -> None:
         for names, arm in ((POOL_ROOTS, POOL_ARM), (EPHEMERAL_ROOTS, ARM)):

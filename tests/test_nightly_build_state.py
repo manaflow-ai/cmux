@@ -396,6 +396,26 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertTrue((self.workspace / 'build-universal').is_symlink())
         self.assertIn('rc-ultra2-glaeda-nightly-only-xl-3', str((self.workspace / 'build-universal').resolve()))
 
+    def test_notices_cache_keeps_origin_tag_stamps(self):
+        """The notices' origin-tag stamps survive between jobs, so a warm nightly reads no github.com for a
+        source tag it verified before (RFD 0265 drill, 2026-12-16); checkouts and stray files still go."""
+        runner = 'rc-builder-nightly-only-2'
+        cache = self.home / state.STATE_ROOT / state.state_key(runner) / state.NOTICES_CACHE
+        (cache / 'origin-tags').mkdir(parents=True)
+        (cache / 'origin-tags/cmux-rbh-src-e03f9bf4b4b').write_text('e03f9bf4b4b4753351864ca5bb97e1c5c0adf074\n')
+        (cache / 'origin-tags/planted').mkdir()
+        (cache / 'registry/src').mkdir(parents=True)
+        (cache / 'cmux-src-0123').mkdir()
+        (cache / 'cmux-src-0123/.cargo').mkdir()
+        (cache / 'stray.txt').write_text('x')
+        self.assertEqual(state.notices_cache(self.home, runner), cache)
+        self.assertEqual((cache / 'origin-tags/cmux-rbh-src-e03f9bf4b4b').read_text(),
+                         'e03f9bf4b4b4753351864ca5bb97e1c5c0adf074\n')
+        self.assertFalse((cache / 'origin-tags/planted').exists())
+        self.assertTrue((cache / 'registry/src').is_dir())
+        self.assertFalse((cache / 'cmux-src-0123').exists())
+        self.assertFalse((cache / 'stray.txt').exists())
+
     def test_kept_package_state_is_not_sanitized_away(self):
         """The warm builder skips the R2 package restore, so its kept workspace-state.json names this
         workspace; deleting it made xcodebuild re-fetch every package (up to 222 s, run 41439348303)."""
