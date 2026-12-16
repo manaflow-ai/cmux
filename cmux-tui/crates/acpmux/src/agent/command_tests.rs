@@ -789,3 +789,50 @@ fn antigravity_acp_passes_gemini_dir_for_isolated_account_home() {
         cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
     assert_eq!(args, vec!["acp", "--gemini-dir", "/custom"]);
 }
+
+#[test]
+fn headless_gemini_and_probe_commands_suppress_browser_oauth() {
+    let id = "01a15d7d-b692-76b3-b8de-a9a71809de2b";
+    let cwd = std::env::temp_dir();
+
+    // Live Gemini ACP session (including reconnects) always passes NO_BROWSER=true.
+    let gemini: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["/opt/bin/gemini", "--experimental-acp"],
+        "family": "gemini",
+        "env": {"NO_BROWSER": ""},
+    }))
+    .unwrap();
+    let gemini_env =
+        command_env(&harness_command("gemini", &gemini, &cwd, None, Some((id, "chat"))).unwrap());
+    assert_eq!(var(&gemini_env, "NO_BROWSER").as_deref(), Some("true"));
+
+    // Live Cursor ACP session always passes NO_OPEN_BROWSER=1.
+    let cursor: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["/opt/bin/cursor-agent", "acp"],
+        "family": "cursor",
+    }))
+    .unwrap();
+    let cursor_env =
+        command_env(&harness_command("cursor", &cursor, &cwd, None, Some((id, "chat"))).unwrap());
+    assert_eq!(var(&cursor_env, "NO_OPEN_BROWSER").as_deref(), Some("1"));
+
+    // Non-session probes suppress every browser launcher regardless of harness family.
+    let probe: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["/usr/bin/true"],
+    }))
+    .unwrap();
+    let probe_env = command_env(&harness_command("custom", &probe, &cwd, None, None).unwrap());
+    for (key, value) in crate::unattended_credentials::NO_BROWSER_GUARD {
+        assert_eq!(var(&probe_env, key).as_deref(), Some(*value), "{key}");
+    }
+
+    // Live Claude stdio sessions are not forced into NO_BROWSER.
+    let claude: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["/usr/bin/true"],
+        "kind": "claude-stdio",
+        "family": "claude",
+    }))
+    .unwrap();
+    let claude_cmd = harness_command("claude", &claude, &cwd, None, Some((id, "chat"))).unwrap();
+    assert!(!explicit_env(claude_cmd.as_std()).contains_key("NO_BROWSER"));
+}

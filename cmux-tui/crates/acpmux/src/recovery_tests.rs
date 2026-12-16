@@ -446,3 +446,18 @@ fn each_agents_signed_out_refusal_is_its_own_sign_in() {
     assert!(probe_needs_person("Connect OpenRouter in Models"));
     assert!(!probe_wants_sign_in("Connect OpenRouter in Models"));
 }
+
+#[test]
+fn gemini_no_browser_and_code_assist_refusals_stop_probe_retries() {
+    let manual = "Manual authorization is required but the current session is non-interactive.         Please run the Gemini CLI in an interactive terminal to log in, provide a GEMINI_API_KEY,         or ensure Application Default Credentials are configured.";
+    assert_eq!(auth_kind(manual), Some(kind::AUTH_SIGNED_OUT));
+    assert!(probe_needs_person(manual));
+
+    let user_code = "Failed to authenticate with user code.";
+    assert_eq!(auth_kind(user_code), Some(kind::AUTH_SIGNED_OUT));
+    assert!(probe_needs_person(user_code));
+
+    let unsupported = "This client is no longer supported for Gemini Code Assist for individuals.         To continue using Gemini, please migrate to the Antigravity suite of products:         https://antigravity.google";
+    assert!(probe_needs_person(unsupported));
+    assert!(!probe_wants_sign_in(unsupported));
+}
