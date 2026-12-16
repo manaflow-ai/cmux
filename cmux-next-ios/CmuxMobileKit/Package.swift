@@ -141,7 +141,8 @@ let package = Package(
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
                 .product(name: "CmuxMobileBilling", package: "CmuxMobileBilling"),
                 .product(name: "StackAuth", package: "stack-auth-swift-sdk-prerelease"),
-            ]
+            ],
+            resources: [.process("Resources")]
         ),
         .target(
             name: "CmuxMobileOnboarding",
