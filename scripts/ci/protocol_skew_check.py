@@ -312,10 +312,17 @@ def judge_decoders(base: str, head: str) -> list[str]:
 def judge_equality(base: str, head: str) -> list[str]:
     """RFD 0246 rule 2: no new `==`/`!=` between a peer's version and a protocol constant."""
     fail = []
+    test_start: dict[str, int | None] = {}
     for path, number, text, above in added_lines(base, head, (".",), EQUALITY_PATHS):
         if COMMENT.match(text) or TEST_PATH.search(path) or "assert" in text:
             continue
-        if EQUALITY.search(text) and EQUALITY_ESCAPE not in text and EQUALITY_ESCAPE not in above:
+        if path.endswith(".rs"):
+            if CFG_TEST.match(text):
+                test_start[path] = number
+                continue
+            if number > (test_start.get(path) or 0):
+                continue
+        if is_gate(text) and EQUALITY_ESCAPE not in text and EQUALITY_ESCAPE not in above:
             fail.append(f"{path}:{number}: a new equality gate on a protocol version ({text.strip()[:80]}); "
                         f"an older or newer peer is refused outright. Accept a range and gate the feature on a "
                         f"capability (cmuxterm-hq RFD 0246 rule 2), or say `compat: same-build <why>` beside it")
