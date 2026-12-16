@@ -515,6 +515,33 @@ def main(out_dir: str | None = None) -> int:
     expect(not row["success"], "a wrong final state (name 'Ada') fails form-name-save")
     expect(row["fail_cause"] == "verify_mismatch", f"a wrong final state is a verify_mismatch ({row['fail_cause']})")
 
+    # Incremental: a second run with unchanged inputs carries every passing case and runs only the rest;
+    # a changed input (the trial count asked) runs them again. The scoreboard counts ran and carried apart.
+    from . import incremental, scoreboard
+    inc_out = os.path.join(out, "agent-incremental")
+    ledger = os.path.join(inc_out, "ledger.json")
+    runner.run(["fake"], "scripted", "none", trials=1, out_dir=inc_out, fake=True, incremental=ledger, rev="selftest")
+    first = incremental.load(ledger)["cases"]
+    passing = sum(c["verdict"] == "pass" for c in first.values())
+    expect(len(first) == len(SCRIPTS) and passing > 0, f"incremental ledger: {len(first)} cases, {passing} pass")
+    runner.run(["fake"], "scripted", "none", trials=1, out_dir=inc_out, fake=True, incremental=ledger, rev="selftest")
+    entry = scoreboard.entry_for_out(inc_out, "selftest", "selftest")
+    expect(entry["carried"] == passing and entry["ran"] == len(SCRIPTS) - passing
+           and entry["n"] == len(SCRIPTS) and entry["saved_s"] is not None,
+           f"incremental rerun: ran {entry['ran']} carried {entry['carried']} n {entry['n']} saved {entry['saved_s']}s")
+    with open(os.path.join(inc_out, "results.jsonl")) as f:
+        expect(all(isinstance(json.loads(line).get("partial"), (int, float)) for line in f), "every row has partial credit")
+    _, carried = incremental.plan([(k.split("/")[0], k.split("/")[1], c["hash"]) for k, c in first.items()],
+                                  incremental.load(ledger), trials=2)
+    expect(not carried, "asking for more trials than the ledger holds runs every case again")
+    board = os.path.join(out, "board")
+    scoreboard.append(entry, board)
+    jsonl, md = scoreboard.append(dict(entry, at="2000-01-01T00:00:00+00:00", note="older"), board)
+    with open(md) as f:
+        page_md = f.read()
+    expect(page_md.count("| selftest |") == 2 and page_md.index("older") > page_md.index(entry["at"][:10]),
+           "scoreboard page: two rows, newest first")
+
     page = report.render(os.path.join(out, "agent"))
     shutil.copy(os.path.join(out, "tool-clean", "tool-tier.jsonl"), os.path.join(out, "agent", "tool-tier.jsonl"))
     page = report.render(os.path.join(out, "agent"), title="cmux CU evals: harness self-test (fake server)")
