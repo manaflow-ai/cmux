@@ -56,10 +56,16 @@ def _file_digest(path: str) -> str:
 
 def fixture_files(task: dict, platform: str | None) -> list[str]:
     """The fixture programs a task starts (platform_env.start_fixture's choice)."""
-    names = set()
+    names, extra = set(), []
     for s in task.get("setup", []):
         kind = s.get("fixture")
-        if kind == "upload":
+        if kind == "site":
+            # the server and every page of the site: a changed page reruns only the tasks that serve it
+            from .tasks import site_root
+            names.add("web_site.py")
+            root = site_root(task, s["site"])
+            extra += sorted(os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs)
+        elif kind == "upload":
             names.add("web_upload.py")
         elif kind in ("catalog", "prefs") or (kind == "form" and platform == "macos"):
             names.add("web_app.py")
@@ -67,7 +73,7 @@ def fixture_files(task: dict, platform: str | None) -> list[str]:
             names.add("web_form.py")
         elif kind:
             names.add("fixture_app.py")
-    return [os.path.join(ROOT, "fixtures", n) for n in sorted(names)]
+    return [os.path.join(ROOT, "fixtures", n) for n in sorted(names)] + extra
 
 
 def driver_id(arm: dict) -> str:
