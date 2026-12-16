@@ -3,11 +3,15 @@
 //! (`harness_limits.rs`). Other harnesses have no switch for theirs (DeepSeek Harness's
 //! `todo_write`, Muse's and Gemini's `write_todos`, OpenCode's `todowrite`, Antigravity's
 //! `update_steps`), so their lists are dropped here, before they are logged or reach any client:
-//! every ACP `plan` update, and each to-do tool call with all of its updates.
+//! every ACP `plan` update, and each to-do tool call with all of its updates. One rule for every
+//! harness, so a harness added later whose checklist tool follows the same shape leaks no raw
+//! checklist call into its chat either (Leo, 2026-12-16: "we need them for ALL agents honestly").
 //!
-//! A to-do call is known by its tool name ([`TODO_TOOLS`], in any case and spelling), or by a
-//! name that says "todo" with an input of a `todos` list of steps that each have a status: a tool
-//! named for something else (an issue sync with its own `todos`) is never one. Its later updates name only its id, so
+//! A to-do call is known by its tool name ([`TODO_TOOLS`], in any case and spelling, also after a
+//! verb the harness puts before it in a title, as agy's "Run update_steps"), or by a name that
+//! says "todo", "step", "plan" or "checklist" with an input of a list of steps that each have a
+//! status (under `todos`, `steps`, `plan`, `checklist` or `items`): a tool named for something
+//! else (an issue sync with its own `todos`) is never one. Its later updates name only its id, so
 //! a chat's to-do call ids are held until its turn ends ([`forget`]), at most [`MAX_HELD`].
 
 use serde_json::Value;
@@ -24,6 +28,12 @@ const TODO_TOOLS: [&str; 7] = [
     "updateplan",
     "updatesteps",
 ];
+
+/// The `rawInput` keys a checklist tool holds its steps under, across harnesses.
+const LIST_KEYS: [&str; 5] = ["todos", "steps", "plan", "checklist", "items"];
+
+/// Words a checklist tool's own name says, so its input alone is enough to know it.
+const LIST_WORDS: [&str; 4] = ["todo", "step", "plan", "checklist"];
 
 /// Claude Code's own to-do tools (TaskCreate and its kin, 2.1), known only by the name Claude gives
 /// the call: a profile or Claude's own settings can still turn them on. Its `Task` (a subagent),
@@ -56,20 +66,28 @@ fn is_todo_call(update: &Value) -> bool {
                 .iter()
                 .filter_map(|at| update.pointer(at).and_then(Value::as_str)),
         )
-        .any(|name| TODO_TOOLS.contains(&plain(name).as_str()));
+        .any(|name| {
+            let name = plain(name);
+            TODO_TOOLS.iter().any(|tool| name == *tool || name.ends_with(&format!("run{tool}")))
+        });
     let claude_todo = ["/_meta/claude/tool", "/_meta/claudeCode/toolName"]
         .iter()
         .filter_map(|at| update.pointer(at).and_then(Value::as_str))
         .any(|name| CLAUDE_TODO_TOOLS.contains(&name));
-    // Not a plan to approve (plan mode's `rawInput.plan`, which Cursor sends with its todos).
+    // Not a plan to approve (plan mode's `rawInput.plan`, a text, which Cursor sends with its
+    // todos).
     let plan_ask = update.get("kind").and_then(Value::as_str) == Some("switch_mode")
-        || update.pointer("/rawInput/plan").is_some();
-    let todos = update.pointer("/rawInput/todos").and_then(Value::as_array).is_some_and(|todos| {
-        !todos.is_empty()
-            && todos.iter().all(|todo| todo.get("status").is_some_and(Value::is_string))
+        || update.pointer("/rawInput/plan").is_some_and(Value::is_string);
+    let todos = LIST_KEYS.iter().any(|key| {
+        update.pointer(&format!("/rawInput/{key}")).and_then(Value::as_array).is_some_and(|todos| {
+            !todos.is_empty()
+                && todos.iter().all(|todo| todo.get("status").is_some_and(Value::is_string))
+        })
     });
-    // The input alone names no tool: only a call whose own name says "todo" counts by it.
-    let says_todo = names(&["title", "name"]).any(|name| plain(name).contains("todo"));
+    // The input alone names no tool: only a call whose own name says it keeps a checklist
+    // counts by it.
+    let says_todo = names(&["title", "name"])
+        .any(|name| LIST_WORDS.iter().any(|word| plain(name).contains(word)));
     named || claude_todo || (todos && says_todo && !plan_ask)
 }
 

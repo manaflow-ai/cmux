@@ -245,11 +245,11 @@ final class OnboardingService {
         controller.keepsAppWindowFrame = hasExistingSetup // only a new person's first window takes the walk's own size
         immersiveHost = host; immersiveController = controller; immersiveFlagsUnsubscribe?()
         immersiveFlagsUnsubscribe = controller.state.bindRuntimeFeatureFlags(
-            read: { [weak self] in self.map { let flags = $0.services.featureFlags; return OnboardingFeatureFlags(pricingWall: flags.peekBool(.onboardingPricingWall) && flags.released(.pricing), mobileQR: true, mobileQRURL: flags.peekString(.onboardingMobileQRURL)) } ?? OnboardingFeatureFlags() }, // iOS App Store is live; keep mobileQRURL server-configurable and Pricing gated on release
+            read: { [weak self] in OnboardingFeatureFlags(mobileQRURL: self?.services.featureFlags.peekString(.onboardingMobileQRURL)) },
             isSignedIn: { [weak self] in self?.services.cloud.isSignedIn ?? false },
             refresh: { [weak self] in self?.services.featureFlags.refreshInBackground() },
             observe: { services.featureFlags.observeUpdates($0) },
-            recordExposure: { [weak self] s in if s == .mobileQR { _ = self?.services.featureFlags.string(.onboardingMobileQRURL) } else if s == .pricingWall { _ = self?.services.featureFlags.bool(.onboardingPricingWall) } },
+            recordExposure: { [weak self] s in if s == .mobileQR { _ = self?.services.featureFlags.string(.onboardingMobileQRURL) } },
             openBilling: { [weak self] plan, open in _ = await self?.services.paidPlanUpgrade(open: open).start(plan: PaidPlanUpgrade.plan(plan), source: .palette) },
             signIn: { [weak self] in _ = await self?.services.cloud.auth.signIn() },
             trackEvent: { [weak self] e, p in self?.services.featureFlags.trackEvent(e, properties: p) })

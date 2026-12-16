@@ -102,7 +102,6 @@ describe("make cmux yours", () => {
     expect(await checked(makeItYoursState("fresh", WALK))).toEqual({
       look: "house",
       workStyle: "gui",
-      chatsRunIn: "local",
       chatFeel: "instant",
       permission: "fullAccess",
       computerUse: "fullAccess",
@@ -119,7 +118,6 @@ describe("make cmux yours", () => {
       computerUse: "fullAccess",
       noise: "bannersSound",
       workStyle: "gui",
-      chatsRunIn: "cloud",
       chatFeel: "instant",
       density: "compact",
       background: "dahl-dresden-moonlight",
@@ -131,11 +129,11 @@ describe("make cmux yours", () => {
   test("both looks draw every choice; only cards name the background tiles", () => {
     const cards = render(makeItYoursState("fresh", WALK), "cards");
     const rows = render(makeItYoursState("fresh", WALK), "rows");
-    // Six looks, two ways to work, two places chats run, three chat feels, three permissions, five
+    // Six looks, two ways to work, three chat feels, three permissions, five
     // Computer Use modes, three noises, three densities (two more behind More), None and eleven
     // backgrounds, four materials.
     for (const html of [cards, rows])
-      expect(html.match(/type="radio"/g)?.length).toBe(6 + 2 + 2 + 3 + 3 + 5 + 3 + 3 + 12 + 4);
+      expect(html.match(/type="radio"/g)?.length).toBe(6 + 2 + 3 + 3 + 5 + 3 + 3 + 12 + 4);
     expect(cards).toContain("onb-make-tile-name");
     expect(rows).not.toContain("onb-make-tile-name");
   });

@@ -12,28 +12,37 @@ import java.util.Objects;
 
 /** Immutable resolve-terminal request. Protocol v9; authority: control. */
 public final class ResolveTerminalRequest implements WireValue {
-    private final String terminalId;
+    private final Field<String> tab;
+    private final Field<String> terminalId;
 
     private ResolveTerminalRequest(Builder builder) {
-        if (!builder.terminalIdSet) throw new IllegalArgumentException("terminal_id is required");
-        this.terminalId = Wire.nonNull(builder.terminalId, "terminal_id");
+        this.tab = builder.tab;
+        this.terminalId = builder.terminalId;
     }
 
     public static Builder builder() { return new Builder(); }
 
-    public String terminalId() { return terminalId; }
+    public Field<String> tab() { return tab; }
+    public Field<String> terminalId() { return terminalId; }
 
     public static ResolveTerminalRequest fromWire(Object value) {
         Map<String, Object> object = Wire.object(value, "ResolveTerminalRequest");
         Builder builder = builder();
-        Object rawTerminalId = Wire.required(object, "terminal_id");
-        builder.terminalId(Wire.string(rawTerminalId, "ResolveTerminalRequest.terminal_id"));
+        Object rawTab = Wire.optional(object, "tab");
+        if (!Wire.isMissing(rawTab)) {
+            builder.tab(rawTab == null ? null : Wire.string(rawTab, "ResolveTerminalRequest.tab"));
+        }
+        Object rawTerminalId = Wire.optional(object, "terminal_id");
+        if (!Wire.isMissing(rawTerminalId)) {
+            builder.terminalId(rawTerminalId == null ? null : Wire.string(rawTerminalId, "ResolveTerminalRequest.terminal_id"));
+        }
         return builder.build();
     }
 
     @Override
     public Map<String, Object> toWire() {
         LinkedHashMap<String, Object> object = new LinkedHashMap<>();
+        Wire.put(object, "tab", tab);
         Wire.put(object, "terminal_id", terminalId);
         return Collections.unmodifiableMap(object);
     }
@@ -41,22 +50,25 @@ public final class ResolveTerminalRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof ResolveTerminalRequest that)) return false;
-        return Objects.equals(terminalId, that.terminalId);
+        return Objects.equals(tab, that.tab) && Objects.equals(terminalId, that.terminalId);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(terminalId); }
+    public int hashCode() { return Objects.hash(tab, terminalId); }
 
     @Override
     public String toString() { return "ResolveTerminalRequest" + toWire(); }
 
     public static final class Builder {
-        private String terminalId;
-        private boolean terminalIdSet;
+        private Field<String> tab = Field.omitted();
+        private Field<String> terminalId = Field.omitted();
 
+        public Builder tab(String value) {
+            this.tab = Field.ofNullable(value);
+            return this;
+        }
         public Builder terminalId(String value) {
-            this.terminalId = value;
-            this.terminalIdSet = true;
+            this.terminalId = Field.ofNullable(value);
             return this;
         }
         public ResolveTerminalRequest build() { return new ResolveTerminalRequest(this); }

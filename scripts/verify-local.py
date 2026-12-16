@@ -594,7 +594,12 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
         print("Source changed during checks; rerun against the current checkout.", file=stream)
     if before["commit"] is None or result["source"]["after"]["commit"] is None:
         status = "unsupported"
-        print("Git source observations unavailable; run from a CMUX Git checkout.", file=stream)
+        if any(observation.get("reason") == "git_observation_timeout"
+               for observation in (before, result["source"]["after"])):
+            print(f"Git source observation exceeded its {receipt.SOURCE_OBSERVATION_TIMEOUT}s budget; "
+                  "check Git responsiveness in this checkout and rerun.", file=stream)
+        else:
+            print("Git source observations unavailable; run from a CMUX Git checkout.", file=stream)
     result["outcome"] = {"status": status, "scope": "selected preflight checks"}
     if status == "skipped" and not states:
         result["outcome"]["reason"] = "no_swift_inputs"

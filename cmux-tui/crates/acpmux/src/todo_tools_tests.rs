@@ -197,3 +197,47 @@ fn antigravity_update_steps_call_and_updates_are_dropped() {
     forget(s);
     assert!(!drops(s, &done_bare));
 }
+
+/// Every harness's checklist tool is dropped by one rule, Antigravity's `update_steps` among them
+/// (agy names the call `update_steps` and titles it "Run update_steps"), and a harness whose
+/// checklist tool has another name is known by its input of steps with a status.
+#[test]
+fn every_harness_checklist_call_is_dropped_by_name_or_by_its_steps() {
+    let s = "every-harness-chat";
+    let agy = json!({"sessionUpdate": "tool_call", "toolCallId": "agy", "name": "update_steps",
+                     "title": "Run update_steps", "kind": "other"});
+    assert!(drops(s, &agy));
+    let titled = json!({"sessionUpdate": "tool_call", "toolCallId": "agy2",
+                        "title": "Run update_steps", "kind": "other"});
+    assert!(drops(s, &titled), "agy's title alone names it");
+    assert!(drops(
+        s,
+        &json!({"sessionUpdate": "tool_call_update", "toolCallId": "agy",
+                             "status": "completed"})
+    ));
+    let codex_plan = json!({"sessionUpdate": "tool_call", "toolCallId": "cx", "title": "Plan",
+                            "rawInput": {"plan": [{"step": "x", "status": "in_progress"}]}});
+    assert!(drops(s, &codex_plan), "a plan list of steps with a status is a checklist");
+    let steps = json!({"sessionUpdate": "tool_call", "toolCallId": "st", "title": "set_steps",
+                       "rawInput": {"steps": [{"title": "x", "status": "done"}]}});
+    assert!(drops(s, &steps));
+    let checklist = json!({"sessionUpdate": "tool_call", "toolCallId": "ck",
+                           "title": "Update checklist",
+                           "rawInput": {"items": [{"text": "x", "status": "pending"}]}});
+    assert!(drops(s, &checklist));
+    // Kept: a plan to approve, a tool named for something else with a status list, a step
+    // runner, and a shell command.
+    let plan_ask = json!({"sessionUpdate": "tool_call", "toolCallId": "pa", "title": "Plan",
+                          "rawInput": {"plan": "1. x"}});
+    assert!(!drops(s, &plan_ask), "plan mode's text plan stays");
+    let deploy = json!({"sessionUpdate": "tool_call", "toolCallId": "dp", "title": "deploy",
+                        "rawInput": {"steps": [{"name": "x", "status": "ok"}]}});
+    assert!(!drops(s, &deploy));
+    let run_step = json!({"sessionUpdate": "tool_call", "toolCallId": "rs", "title": "run_step",
+                          "rawInput": {"command": "make"}});
+    assert!(!drops(s, &run_step), "a name alone that says step is no checklist");
+    let shell = json!({"sessionUpdate": "tool_call", "toolCallId": "sh", "kind": "execute",
+                       "title": "update_steps.sh", "rawInput": {"command": "./update_steps.sh"}});
+    assert!(!drops(s, &shell));
+    forget(s);
+}

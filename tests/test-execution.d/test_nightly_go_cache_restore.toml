@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_nightly_go_cache_restore.py"
+lane = "linux-guard"
