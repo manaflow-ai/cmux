@@ -9,6 +9,12 @@ This is an inventory of source paths and callers. The [parity matrix](ios-parity
 tracks behavior. A packaged symbol establishes availability. A caller, an executed test and a
 verified end-to-end flow each need separate evidence.
 
+The [Android build check](../../ci/verify_android_debug.py) reads the contract version
+and API checksums UniFFI generates for each language. It rejects a missing or changed
+method, a signature mismatch or a different binding version. Run it after building
+both debug APKs and the JVM tests with
+`python3 -IB ci/verify_android_debug.py cmux-next-android/app/build`.
+
 ## Which library ships where
 
 | Library | Swift | Kotlin |

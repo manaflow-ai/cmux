@@ -19,12 +19,33 @@ import android_route  # noqa: E402
 import verify_android_debug as check  # noqa: E402
 
 
+class MobileBindingsTests(unittest.TestCase):
+    swift = """let bindings_contract_version = 30
+        if (uniffi_cmux_mobile_link_ffi_checksum_func_connect() != 54962) {}"""
+    kotlin = """val bindings_contract_version = 30
+        if (lib.uniffi_cmux_mobile_link_ffi_checksum_func_connect() != 54962.toShort()) {}"""
+
+    def test_same_unsigned_checksum(self):
+        self.assertEqual(check.verify_link_contract(self.swift, self.kotlin), 1)
+
+    def test_missing_extra_renamed_or_changed_api_fails(self):
+        extra = "\n" + self.kotlin.splitlines()[-1].replace("connect", "subscribe")
+        for bad in ("", self.kotlin.replace("30", "29"), self.kotlin.replace("54962", "54961"),
+                    self.kotlin.replace("connect", "listen"), self.kotlin + extra,
+                    self.kotlin + extra + extra):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check.verify_link_contract(self.swift, bad)
+            with self.assertRaises(ValueError):
+                check.verify_link_contract(bad, self.swift)
+
+
 class AndroidRouteTests(unittest.TestCase):
     def test_native_inputs_reach_the_build(self):
         for path in ("cmux-next-android/app/src/main/MainActivity.kt",
                      "cmux-next-android/app/src/androidTest/java/dev/cmux/android/Capture.kt",
                      "cmux-next-android/gradle/wrapper/gradle-wrapper.properties",
                      "cmux-next-android/scripts/build-link-ffi.sh", "cmux-next-ios/rust/Cargo.lock",
+                     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift",
                      "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/Resources/Localizable.xcstrings",
                      "cmux-tui/crates/cmux-mobile-ffi/src/lib.rs", "cmux-tui/crates/cmux-mobile-core/src/lib.rs",
                      "cmux-tui/crates/cmux-rd-core/src/lib.rs", "cmux-tui/crates/cmux-cloud-wire/Cargo.toml",

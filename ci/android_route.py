@@ -21,6 +21,7 @@ DIRECTORIES = (
     ".github/actions/setup-cmux-tui-rust/", ".github/actions/runner-cargo-home/",
     ".cargo/", "cmux-tui/.cargo/", "cmux-tui/vendor/", "cmux-next-ios/rust/",
     "cmux-next-ios/App/Assets.xcassets/LaunchMark.imageset/",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Resources/",
     "schemas/deeplinks/",
 )

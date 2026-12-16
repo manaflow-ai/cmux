@@ -5,12 +5,38 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
 
 MACHINES = {"arm64-v8a": 183, "x86_64": 62}
 LIBRARIES = ("libcmux_mobile_ffi.so", "libcmux_mobile_link_ffi.so", "libjnidispatch.so")
+
+
+def link_contract(source: str) -> tuple[int, dict[str, int]]:
+    """Read UniFFI's own startup checks. Kotlin stores the same u16 as a Short."""
+    versions = re.findall(r"\bbindings_contract_version\s*=\s*(\d+)\s*$", source, re.M)
+    checks = re.findall(
+        r"\buniffi_cmux_mobile_link_ffi_checksum_(\w+)\(\)\s*!=\s*(\d+)(?:\.toShort\(\))?\s*\)", source,
+    )
+    if len(versions) != 1 or not checks:
+        raise ValueError("Missing generated mobile-link UniFFI version or API checksums")
+    apis = {name: int(value) for name, value in checks}
+    if len(apis) != len(checks):
+        raise ValueError("Duplicate mobile-link UniFFI checksum")
+    return int(versions[0]), apis
+
+
+def verify_link_contract(swift: str, kotlin: str) -> int:
+    swift_version, ios = link_contract(swift)
+    kotlin_version, android = link_contract(kotlin)
+    if swift_version != kotlin_version:
+        raise ValueError("Swift and Kotlin use different mobile-link UniFFI contract versions")
+    changed = sorted(name for name in ios.keys() | android.keys() if ios.get(name) != android.get(name))
+    if changed:
+        raise ValueError(f"Regenerate Swift and Kotlin from the same mobile-link crate. API drift: {changed}")
+    return len(ios)
 
 
 def verify_apk(apk: Path, *, instrumentation: bool = False) -> None:
@@ -57,6 +83,11 @@ def main() -> None:
     tests = apks / "androidTest/debug/app-debug-androidTest.apk"
     verify_apk(app)
     verify_apk(tests, instrumentation=True)
+    project = build.resolve().parents[1]
+    swift = project.parent / "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
+    kotlin = project / ".generated/link-ffi/kotlin/uniffi/cmux_mobile_link_ffi/cmux_mobile_link_ffi.kt"
+    matched = verify_link_contract(swift.read_text(), kotlin.read_text())
+    print(f"Swift and Kotlin match on the UniFFI contract version and {matched} mobile-link API checksums.")
     passed = tested_cases(build / "test-results/testDebugUnitTest")
     print(f"{passed} JVM tests passed. Both Rust libraries and JNA packaged for {', '.join(MACHINES)}.")
     print("Device tests compiled. Running them requires a separate emulator.")
