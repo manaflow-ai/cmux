@@ -2144,6 +2144,25 @@ def download_until_verified(run_id: str, workdir: Path, size: int | None = None,
         time.sleep(max(0.0, min(POLL_SECONDS, end - time.monotonic())))
 
 
+def take_direct(run_id: str, workdir: Path, direct: Path, r2: R2Handoff | None = None) -> tuple[str, str]:
+    """Take the LAN copy, each try capped at half the download budget. A try that stalls (a cold delta basis, a
+    reset connection) or fails outright is replaced by download_until_verified (a fresh LAN lookup, then R2, then
+    GitHub, each bounded, with its own whole budget) instead of going straight to a compile that a sign-only signer
+    refuses. Run 49839665616 (2026-12-16): the LAN hit, then 600 s of one basis download, then no app."""
+    import nightly_release_product_reuse as reuse
+
+    try:
+        stage_archive(run_id, workdir, download_bound(None) / 2, r2=r2, direct=direct)
+        return "ready", ""
+    except reuse.reuse.Miss as miss:
+        return "compile", str(miss)
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as error:
+        print(f"::warning title=nightly prebuild::direct LAN take failed ({type(error).__name__}: {error}); "
+              "taking the app again, bounded", file=sys.stderr, flush=True)
+    shutil.rmtree(STAGING, ignore_errors=True)
+    return download_until_verified(run_id, workdir, None, DOWNLOAD_WAIT_SECONDS, r2=r2)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="nightly_prebuild.py")
     parser.add_argument("command", choices=("gate", "pack", "publish", "take", "install"))
@@ -2235,16 +2254,7 @@ def main(argv: list[str] | None = None) -> int:
     direct = stage_direct_archive(Path(args.workdir), run_id)
     signer_only = None
     if direct is not None:
-        verdict, why = "ready", ""
-        size = None
-        try:
-            stage_archive(run_id, Path(args.workdir), download_bound(size), r2=r2, direct=direct)
-        except subprocess.TimeoutExpired as error:
-            verdict, why = "compile", f"downloading the archive timed out after {download_bound(size):.0f}s ({got(error, size)})"
-        except subprocess.CalledProcessError as error:
-            verdict, why = "compile", f"downloading the archive exited {error.returncode} ({got(error, size)})"
-        except (OSError, reuse.reuse.Miss) as miss:
-            verdict, why = "compile", str(miss)
+        verdict, why = take_direct(run_id, Path(args.workdir), direct, r2)
     else:
         verdict, why = take_wait(fetch, repo, run_id, r2=r2)
     if direct is None and verdict == "ready":

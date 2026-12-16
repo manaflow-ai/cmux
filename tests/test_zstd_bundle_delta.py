@@ -360,6 +360,23 @@ class NightlyPrebuildDeltaHandoffTests(unittest.TestCase):
         self.assertIsNotNone(got)
         self.assertEqual(got.read_bytes(), payload)
 
+    def test_a_stalled_direct_lan_take_is_taken_again_not_compiled(self) -> None:
+        """Run 49839665616: the LAN hit, one basis download stalled the whole budget, and the signer had no app."""
+        from unittest.mock import patch
+
+        calls = []
+
+        def fake_stage(run_id, workdir, timeout, r2=None, direct=None):
+            calls.append((timeout, direct))
+            if direct is not None:
+                raise subprocess.TimeoutExpired("basis", timeout)
+
+        with patch.object(self.pb, "stage_archive", side_effect=fake_stage):
+            verdict, why = self.pb.take_direct("1", self.dir / "work", self.dir / "peer")
+        self.assertEqual((verdict, why), ("ready", ""))
+        self.assertEqual(len(calls), 2)
+        self.assertLessEqual(calls[0][0], self.pb.DOWNLOAD_WAIT_SECONDS / 2)
+
     def test_builder_falls_back_to_full_on_unconfirmed_basis_high_ratio_or_opt_out(self) -> None:
         from unittest.mock import patch
 
