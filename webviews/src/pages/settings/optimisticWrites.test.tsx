@@ -108,17 +108,33 @@ test("every control on every Settings page shows its new value before the host a
         if (control.disabled || !control.isConnected || !once(control, "switch")) continue;
         const was = control.getAttribute("aria-checked");
         const ms = await timed(() => control.click());
-        samples.push({ pane: category.id, key: rowKey(control), kind: "switch", ms, shown: control.getAttribute("aria-checked") !== was });
+        samples.push({
+          pane: category.id,
+          key: rowKey(control),
+          kind: "switch",
+          ms,
+          shown: control.getAttribute("aria-checked") !== was,
+        });
       }
-      for (const control of [...container.querySelectorAll<HTMLSelectElement>("[data-row-key] select.ui-select-native")]) {
+      for (const control of [
+        ...container.querySelectorAll<HTMLSelectElement>("[data-row-key] select.ui-select-native"),
+      ]) {
         if (control.disabled || !control.isConnected || !once(control, "menu")) continue;
-        const pick = [...control.options].find((option) => !option.disabled && option.value !== control.value && option.value !== "__custom__");
+        const pick = [...control.options].find(
+          (option) => !option.disabled && option.value !== control.value && option.value !== "__custom__",
+        );
         if (!pick) continue;
         const ms = await timed(() => {
           setNative(control, pick.value);
           control.dispatchEvent(new window.Event("change", { bubbles: true }));
         });
-        samples.push({ pane: category.id, key: rowKey(control), kind: "menu", ms, shown: control.value === pick.value });
+        samples.push({
+          pane: category.id,
+          key: rowKey(control),
+          kind: "menu",
+          ms,
+          shown: control.value === pick.value,
+        });
       }
       for (const control of [...container.querySelectorAll<HTMLInputElement>("[data-row-key] input[type=range]")]) {
         if (control.disabled || !control.isConnected || !once(control, "slider")) continue;
@@ -132,7 +148,13 @@ test("every control on every Settings page shows its new value before the host a
         });
         const shownOnStep = Number(control.value) === Number(next);
         const ms = await timed(() => control.dispatchEvent(new window.Event("change", { bubbles: true })));
-        samples.push({ pane: category.id, key: rowKey(control), kind: "slider", ms: Math.max(step, ms), shown: shownOnStep && Number(control.value) === Number(next) });
+        samples.push({
+          pane: category.id,
+          key: rowKey(control),
+          kind: "slider",
+          ms: Math.max(step, ms),
+          shown: shownOnStep && Number(control.value) === Number(next),
+        });
       }
       const groups = new Set<string>();
       for (const control of [...container.querySelectorAll<HTMLInputElement>("[data-row-key] input[type=radio]")]) {
@@ -151,9 +173,15 @@ test("every control on every Settings page shows its new value before the host a
   for (const sample of samples) report(sample);
   // The sweep reached the page's controls (a page that stopped drawing them would pass vacuously).
   expect(samples.length).toBeGreaterThan(60);
-  for (const kind of ["switch", "menu", "slider", "radio"]) expect(samples.some((sample) => sample.kind === kind)).toBe(true);
+  for (const kind of ["switch", "menu", "slider", "radio"])
+    expect(samples.some((sample) => sample.kind === kind)).toBe(true);
   const late = samples.filter((sample) => !sample.shown || sample.ms > LATENCY_BUDGET_MS);
-  expect(late.map((sample) => `${sample.pane} ${sample.key} ${sample.kind} ${sample.shown ? `${sample.ms.toFixed(1)}ms` : "not shown"}`)).toEqual([]);
+  expect(
+    late.map(
+      (sample) =>
+        `${sample.pane} ${sample.key} ${sample.kind} ${sample.shown ? `${sample.ms.toFixed(1)}ms` : "not shown"}`,
+    ),
+  ).toEqual([]);
 });
 
 /** An owner in memory whose writes wait for `answer()`, in any order the test picks. */
@@ -319,7 +347,9 @@ test("a slider drag keeps one preview at a time on the host and ends on the last
   const client: SettingsClient = {
     call: (op, params) => {
       if (op === "cmux.settings.preview") {
-        return new Promise((resolve) => previews.push({ value: (params as { value: unknown }).value, answer: () => resolve({} as never) }));
+        return new Promise((resolve) =>
+          previews.push({ value: (params as { value: unknown }).value, answer: () => resolve({} as never) }),
+        );
       }
       return Promise.reject({ code: "cmux.protocol.unknown_op", message: "none" });
     },

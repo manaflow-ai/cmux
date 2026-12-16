@@ -1751,9 +1751,14 @@ export class SettingsStore {
   private commit(write: Exclude<Write, { kind: "resetAll" }>): Promise<WriteResult> {
     if (!tracksAppearance(write.key)) return this.write(write);
     let staged: Staged | null | undefined;
-    return this.trackAppearance([write.key], () => this.write(write, staged), {}, () => {
-      staged = this.stage(write);
-    });
+    return this.trackAppearance(
+      [write.key],
+      () => this.write(write, staged),
+      {},
+      () => {
+        staged = this.stage(write);
+      },
+    );
   }
 
   /**
