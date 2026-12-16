@@ -538,7 +538,7 @@ impl Hub {
 }
 
 /// Returns the `"model"` config option from a session's `config_options` array, if present.
-fn model_config_option(config_options: Option<&Value>) -> Option<&Value> {
+pub(in crate::hub) fn model_config_option(config_options: Option<&Value>) -> Option<&Value> {
     config_options
         .and_then(Value::as_array)
         .and_then(|opts| opts.iter().find(|o| o.get("id").and_then(Value::as_str) == Some("model")))

@@ -667,42 +667,78 @@ impl Hub {
         // stop meanwhile fails the step and starts nothing again (`REQUEST_STOPS`).
         let request = (session.id.clone(), created_stops);
         let applied: Result<(), RpcError> = REQUEST_STOPS.scope(request, async {
+            let mut model_changed = false;
             if let Some(m) = &model
-                && !spawn_model {
-                    // `opencode/big-pickle` was written as `-m opencode/big-pickle`:
-                    // the harness lacks `big-pickle` but lists `opencode/big-pickle`.
-                    let catalog = self.catalog_ids(agent).await;
-                    let full = format!("{head}/{m}");
-                    let m = if !catalog.is_empty() && !catalog.iter().any(|id| id == m) && catalog.contains(&full) { full } else { m.clone() };
-                    // A start value this session's harness does not list (its account
-                    // lacks it): the harness accepts set_model, then fails every prompt.
-                    if model_from_catalog && !self.harness_offers(agent, &profile, &m) {
-                        tracing::warn!(harness = agent, model = %m, "start model skipped: not offered by the harness");
-                        self.append(&session, "mux", "start_default_skipped", json!({"modelId": m, "error": "the harness does not offer this model"}));
-                    } else if let Err(e) = self.set_model(&session, &m).await {
-                        // A start value the harness refuses (start_defaults.rs): the
-                        // chat runs the harness's own default instead.
-                        if model_soft {
-                            tracing::warn!(harness = agent, model = %m, "start model skipped: {}", e.message);
-                            self.append(&session, "mux", "start_default_skipped", json!({"modelId": m, "error": e.message}));
-                        } else if e.message.contains("Method not found") {
-                            return Err(RpcError::invalid_params(format!(
-                                "harness {agent} takes no model over ACP (no session/set_model); choose it in the harness's own settings, or give its profile a `${{model}}` argv or env entry in config.json"
-                            )));
-                        } else {
-                            let hint = if catalog.is_empty() { String::new() } else { format!("; models: {}", catalog.join(", ")) };
-                            return Err(RpcError::invalid_params(format!("model {m:?} for {agent}: {}{hint}", e.message)));
+                && !spawn_model
+            {
+                // `opencode/big-pickle` was written as `-m opencode/big-pickle`:
+                // the harness lacks `big-pickle` but lists `opencode/big-pickle`.
+                let catalog = self.catalog_ids(agent).await;
+                let full = format!("{head}/{m}");
+                let m = if !catalog.is_empty()
+                    && !catalog.iter().any(|id| id == m)
+                    && catalog.contains(&full)
+                {
+                    full
+                } else {
+                    m.clone()
+                };
+                // A start value this session's harness does not list (its account
+                // lacks it): the harness accepts set_model, then fails every prompt.
+                if model_from_catalog && !self.harness_offers(agent, &profile, &m) {
+                    tracing::warn!(harness = agent, model = %m, "start model skipped: not offered by the harness");
+                    self.append(
+                        &session,
+                        "mux",
+                        "start_default_skipped",
+                        json!({"modelId": m, "error": "the harness does not offer this model"}),
+                    );
+                } else if already_on_start_model(&session.meta(), &m) {
+                    // The fresh session/new (or warm pooled entry) already reported this exact
+                    // model: enforce lockdown and record it without a redundant RPC round trip.
+                    crate::lockdown::check_model(&m)?;
+                    super::start_defaults::model_applied(&session, &m);
+                } else {
+                    match self.set_model(&session, &m).await {
+                        Ok(_) => model_changed = true,
+                        Err(e) => {
+                            // A start value the harness refuses (start_defaults.rs): the
+                            // chat runs the harness's own default instead.
+                            if model_soft {
+                                tracing::warn!(harness = agent, model = %m, "start model skipped: {}", e.message);
+                                self.append(
+                                    &session,
+                                    "mux",
+                                    "start_default_skipped",
+                                    json!({"modelId": m, "error": e.message}),
+                                );
+                            } else if e.message.contains("Method not found") {
+                                return Err(RpcError::invalid_params(format!(
+                                    "harness {agent} takes no model over ACP (no session/set_model); choose it in the harness's own settings, or give its profile a `${{model}}` argv or env entry in config.json"
+                                )));
+                            } else {
+                                let hint = if catalog.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!("; models: {}", catalog.join(", "))
+                                };
+                                return Err(RpcError::invalid_params(format!(
+                                    "model {m:?} for {agent}: {}{hint}",
+                                    e.message
+                                )));
+                            }
                         }
                     }
                 }
-            // A process spawned on this effort (`effort_request`), as it reported it, is not
-            // asked again; one that runs another (a pooled agent, which starts on the harness's
-            // own level) is switched live.
-            let spawned_on = |e: &str| {
-                let m = session.meta();
-                m.effort_request.as_deref() == Some(e) && current_effort(&m).as_deref() == Some(e)
-            };
-            if let Some(e) = effort.as_deref().filter(|e| spawned_on(e)) {
+            }
+            // A fresh session whose harness already reported this effort — whether spawned on it
+            // (`--effort`), claimed from the warm pool, or started on a matching default — skips
+            // a redundant `session/set_config_option` round trip unless `session/set_model` just
+            // ran (switching models can reset the harness's effort).
+            if let Some(e) = effort
+                .as_deref()
+                .filter(|e| already_on_start_effort(&session.meta(), e, model_changed))
+            {
                 session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner).effort =
                     Some(e.to_owned());
             } else if let Some(e) = &effort {
@@ -710,9 +746,19 @@ impl Hub {
                     Ok(_) => {}
                     Err(err) if effort_soft => {
                         tracing::warn!(harness = agent, effort = %e, "start effort skipped: {}", err.message);
-                        self.append(&session, "mux", "start_default_skipped", json!({"effort": e, "error": err.message}));
+                        self.append(
+                            &session,
+                            "mux",
+                            "start_default_skipped",
+                            json!({"effort": e, "error": err.message}),
+                        );
                     }
-                    Err(err) => return Err(RpcError::invalid_params(format!("effort {e:?} for {agent}: {}", err.message))),
+                    Err(err) => {
+                        return Err(RpcError::invalid_params(format!(
+                            "effort {e:?} for {agent}: {}",
+                            err.message
+                        )));
+                    }
                 }
             }
             // The person's level the model lacks: the chat names it where it starts, so the
@@ -1516,6 +1562,35 @@ mod probe_off_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "taken_name_tests.rs"]
 mod taken_name_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "start_config_fast_path_tests.rs"]
+mod start_config_fast_path_tests;
+
+/// Whether a freshly started (or warm-pooled) session already reports `model_id` as its active
+/// model, so `new_session` does not need a redundant `session/set_model` / `"model"` config RPC.
+/// Uses the harness's reported state (`configOptions` / `models`), never `model_request`.
+fn already_on_start_model(meta: &SessionMeta, model_id: &str) -> bool {
+    let reported_legacy =
+        meta.models.as_ref().and_then(|m| m.get("currentModelId")).and_then(Value::as_str);
+    if let Some(option) = super::turns::model_config_option(meta.config_options.as_deref()) {
+        let Ok(resolved) = crate::model_catalog::resolve(option, model_id) else {
+            return false;
+        };
+        let option_matches =
+            option.get("currentValue").and_then(Value::as_str) == Some(resolved.as_str());
+        let legacy_consistent = reported_legacy.is_none_or(|cur| cur == resolved);
+        return option_matches && legacy_consistent;
+    }
+    reported_legacy == Some(model_id)
+}
+
+/// Whether a freshly started (or warm-pooled) session already reports `effort` as its active
+/// reasoning/thinking level and no model switch just happened (a `session/set_model` call can
+/// reset the harness's effort, so effort must be re-asserted after a model switch).
+fn already_on_start_effort(meta: &SessionMeta, effort: &str, model_changed: bool) -> bool {
+    !model_changed && current_effort(meta).as_deref() == Some(effort)
+}
 
 /// The agent messages of a `session/load` (or a Claude fork's prime) never reach the session's
 /// preview, so its `lastMessage` stays the chat's own newest reply, as `wait --print` reads it
