@@ -340,7 +340,7 @@ public final class RemoteLayerPaneView: NSView {
         keepVisibleRectTrackingArea(&tracking, options: Self.trackingOptions, enabled: !isServedByPanePointerArea)
     }
 
-    static let trackingOptions: NSTrackingArea.Options = [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect]
+    static var trackingOptions: NSTrackingArea.Options { [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect] }
 
     /// The view's own pointer area, nil while none (tests).
     var pointerTrackingArea: NSTrackingArea? { tracking }
