@@ -2881,7 +2881,7 @@ struct TerminalStreamTests {
 }
 
 @MainActor
-@Test func rapidPullToRefreshesCoalesceOntoOneRoundTrip() async throws {
+@Test(.timeLimit(.minutes(1))) func rapidPullToRefreshesCoalesceOntoOneRoundTrip() async throws {
     let route = try CmxAttachRoute(
         id: "debug_loopback",
         kind: .debugLoopback,
@@ -2895,7 +2895,7 @@ struct TerminalStreamTests {
         routes: [route],
         expiresAt: Date().addingTimeInterval(60)
     )
-    let router = PullToRefreshWorkspaceListRouter(refreshResponseDelayNanoseconds: 50_000_000)
+    let router = PullToRefreshWorkspaceListRouter(holdsRefreshResponses: true)
     let runtime = testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: RequestAwareTransportFactory(router: router),
@@ -2907,12 +2907,17 @@ struct TerminalStreamTests {
     await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
     _ = try await waitForWorkspaceIDs(in: store, matching: ["before-workspace"])
 
-    // Two overlapping pulls (the second starts while the first is still in flight)
-    // must coalesce onto a single `mobile.workspace.list` round-trip, not stack
-    // two fetches.
-    async let first: Void = store.refreshWorkspaces()
-    async let second: Void = store.refreshWorkspaces()
-    _ = await (first, second)
+    // Two overlapping pulls (the second starts while the first is still in
+    // flight) must coalesce onto a single `mobile.workspace.list` round-trip,
+    // not stack two fetches. The router holds the first answer, so the first
+    // pull stays in flight however slow the machine is; the second pull is
+    // called inline on the main actor, so it makes its coalescing decision
+    // before the queued release can run.
+    let first = Task { @MainActor in await store.refreshWorkspaces() }
+    await router.waitForRefreshRequests(atLeast: 1)
+    Task { @MainActor in await router.releaseRefreshResponses() }
+    await store.refreshWorkspaces()
+    await first.value
 
     #expect(store.workspaces.map(\.id.rawValue) == ["after-workspace"])
     let refreshRequests = await router.sentRequests().filter { $0.method == "mobile.workspace.list" }
@@ -3861,15 +3866,43 @@ private actor ColdAttachFirstPaintRouter: RequestAwareTransportRouter {
 /// overlapping pull start while the first is still in flight, exercising the
 /// in-flight coalescing guard.
 private actor PullToRefreshWorkspaceListRouter: RequestAwareTransportRouter {
-    private let refreshResponseDelayNanoseconds: UInt64
+    private var holdsRefreshResponses: Bool
     private var requests: [RecordedRPCRequest] = []
+    private var heldRefreshResponses: [CheckedContinuation<Void, Never>] = []
+    private var refreshRequestWaiters: [(atLeast: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
-    init(refreshResponseDelayNanoseconds: UInt64 = 0) {
-        self.refreshResponseDelayNanoseconds = refreshResponseDelayNanoseconds
+    init(holdsRefreshResponses: Bool = false) {
+        self.holdsRefreshResponses = holdsRefreshResponses
     }
 
     func record(_ request: RecordedRPCRequest) {
         requests.append(request)
+        let refreshCount = refreshRequestCount()
+        let ready = refreshRequestWaiters.filter { refreshCount >= $0.atLeast }
+        refreshRequestWaiters.removeAll { refreshCount >= $0.atLeast }
+        for waiter in ready {
+            waiter.continuation.resume()
+        }
+    }
+
+    func waitForRefreshRequests(atLeast count: Int) async {
+        if refreshRequestCount() >= count { return }
+        await withCheckedContinuation { continuation in
+            refreshRequestWaiters.append((atLeast: count, continuation: continuation))
+        }
+    }
+
+    func releaseRefreshResponses() {
+        holdsRefreshResponses = false
+        let held = heldRefreshResponses
+        heldRefreshResponses.removeAll()
+        for continuation in held {
+            continuation.resume()
+        }
+    }
+
+    private func refreshRequestCount() -> Int {
+        requests.filter { $0.method == "mobile.workspace.list" }.count
     }
 
     func sentRequests() -> [RecordedRPCRequest] {
@@ -3881,8 +3914,10 @@ private actor PullToRefreshWorkspaceListRouter: RequestAwareTransportRouter {
         case "workspace.list":
             return try rpcWorkspaceListFrame(workspaceID: "before-workspace", title: "Before Workspace")
         case "mobile.workspace.list":
-            if refreshResponseDelayNanoseconds > 0 {
-                try await Task.sleep(nanoseconds: refreshResponseDelayNanoseconds)
+            if holdsRefreshResponses {
+                await withCheckedContinuation { continuation in
+                    heldRefreshResponses.append(continuation)
+                }
             }
             return try rpcWorkspaceListFrame(workspaceID: "after-workspace", title: "After Workspace")
         case "mobile.host.status":
@@ -3891,6 +3926,12 @@ private actor PullToRefreshWorkspaceListRouter: RequestAwareTransportRouter {
             return try rpcResultFrame(result: ["stream_id": "events"])
         case "mobile.terminal.replay":
             return try rpcResultFrame(result: [:])
+        case "mobile.sync.fetch":
+            // Answer as a legacy Mac. A generic error here is a transient
+            // state-sync failure, whose legacy fallback sends its own
+            // `mobile.workspace.list` at whatever moment negotiation lands,
+            // which is not a pull and must not be counted as one.
+            return try rpcErrorFrame(code: "method_not_found", message: "Unknown mobile method")
         default:
             return try rpcErrorFrame(message: "Unexpected method \(request.method ?? "nil")")
         }

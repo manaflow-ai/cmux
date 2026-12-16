@@ -20,6 +20,8 @@ IFS=: read -ra dirs <<<"$PATH"
 for d in "${dirs[@]}"; do
   [[ -n "$d" ]] || continue
   [[ "$(cd "$d" 2>/dev/null && pwd -P)" == "$self_dir" ]] && continue
+  # The fast-checks test-exit witness precedes this shim on PATH. Calling it again loops back here.
+  [[ -n "${FAST_CHECKS_TEST_EXITS:-}" && "$d" -ef "${FAST_CHECKS_TEST_EXITS%/*}/bin" ]] && continue
   if [[ -x "$d/cargo" ]]; then real="$d/cargo"; break; fi
 done
 [[ -n "$real" ]] || { echo "cargo-mem-clamp: no real cargo on PATH" >&2; exit 127; }

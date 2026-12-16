@@ -54,7 +54,13 @@
 
   "default_fleet": "hosted",
 
-  "hosted_light_jobs": {},
+  "hosted_light_jobs": {
+    "nightly-next-release-follow.yml:check": {
+      "runner": "ubuntu-24.04",
+      "why": "Read-only comparison of the nightly-next feed with its tag and release body (curl and gh api GETs, contents: read, no environment); on the fleet it queued behind builds and left the release note behind the published nightly."
+    }
+  },
+  "portable_light_jobs": {},
   "pools": {
     "$comment": [
       "The one routing source (scripts/ci/runner_pools.py, docs/ci-runners.md \"Runner pools\").",

@@ -68,6 +68,8 @@ class PublicationOutcomeTest(unittest.TestCase):
         self.assertIn("    if: \"!cancelled()\"\n", final)
         self.assertIn("needs: [decide, build-nightly-app", final)
         self.assertGreaterEqual(workflow.count("      skip_reason:"), 2)
+        self.assertIn("'cmux-need-secret-nightly'", final)
+        self.assertNotIn("'cmux-linux'", final)
 
 
 if __name__ == "__main__":

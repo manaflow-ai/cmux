@@ -16,6 +16,7 @@ import yaml
 from test_ci_change_areas import (
     linux_preflight_needs,
     module,
+    run_detect_step_for_paths,
     run_guard_status,
     run_linux_preflight,
     run_platform_gate,
@@ -70,6 +71,32 @@ def route(paths, event="pull_request", macos="false"):
 
 
 class LinuxGuardRoutingTests(unittest.TestCase):
+    def test_candidate_registrations_keep_release_guards_without_a_mac(self):
+        registry = "tests/test-execution.toml"
+        guards = ".github/workflows/ci-guards.yml"
+        head = (ROOT / registry).read_text(encoding="utf-8")
+        for name, extra, group in (
+            ("stable_candidate_preview", ".github/workflows/stable-candidate-preview.yml", "release-notary"),
+            ("prepare_candidate_plan", "docs/ci/prepare-candidate.md", "release-tooling"),
+        ):
+            with self.subTest(name=name):
+                test = f"tests/test_{name}.py"
+                registration = f'[[test]]\npath = "{test}"\nlane = "linux-guard"\n'
+                self.assertIn(registration, head)
+                self.assertIn(group, groups_for_path(test))
+                paths = [guards, extra, f"scripts/{name}.py", registry, test]
+                files = {path: (ROOT / path).read_text(encoding="utf-8") for path in paths}
+                _, outputs = run_detect_step_for_paths(
+                    paths,
+                    base_files={registry: head.replace(registration, ""), guards: files[guards].replace(test, "old.py")},
+                    head_files=files,
+                )
+                for area in ("macos", "release_build", "cli", "swift_packages"):
+                    self.assertIn(f"{area}=false", outputs)
+                routes, groups = route_decision(paths, macos="false")
+                self.assertEqual(routes["linux_guard_tests"], "true")
+                self.assertIn(group, groups)
+
     def test_guard_ownership_manifest_has_no_duplicate_literal_keys(self):
         source = (ROOT / "scripts/ci/workflow_guard_groups.py").read_text(encoding="utf-8")
         tree = ast.parse(source)

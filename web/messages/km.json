@@ -229,6 +229,7 @@
     "readTheDocs": "អានឯកសារ",
     "viewChangelog": "មើលកំណត់ត្រាផ្លាស់ប្ដូរ",
     "otherPlatforms": "វេទិកាផ្សេងទៀត",
+    "otherBuilds": "កំណែផ្សេងទៀត៖",
     "copyCode": "ចម្លងកូដ",
     "copied": "បានចម្លង"
   },
@@ -3542,7 +3543,6 @@
       "classicCallout": "ចាស់៖ <link>cmux classic</link>",
       "tagline": "Multiplexer ប្រភពកូដបើកចំហសម្រាប់ការងារជាមួយភ្នាក់ងារ។",
       "subtitle": "Terminal Ghostty ការជជែកជាមួយ agent និងកម្មវិធីរុករក Chromium ក្នុងកម្មវិធីតែមួយ ដោយមាន Chief សម្របសម្រួលទាំងអស់។ ផ្ទាំងបញ្ឈរ, រង្វង់ជូនដំណឹងពេល agent ត្រូវការការយកចិត្តទុកដាក់, បន្ទះបំបែក, និង CLI សម្រាប់ការសរសេរកម្មវិធី។",
-      "requirements": "Apple silicon · macOS 14 ឬថ្មីជាងនេះ",
       "heroAlt": "cmux: ជួរឈរ terminal Ghostty នៅក្នុងបន្ទះដែលរំកិលទៅចំហៀង ជាមួយក្រុម workspace ពណ៌ផ្សេងៗនៅក្នុងរបារចំហៀង",
       "docsLink": "អានឯកសារ",
       "showcases": {
@@ -5682,6 +5682,17 @@
     "successBody": "យើងនឹងផ្ញើអ៊ីមែលទៅអ្នក ពេលកំណែ {platform} រួចរាល់។",
     "successBodyAny": "យើងនឹងផ្ញើអ៊ីមែលទៅអ្នក ពេល cmux រួចរាល់សម្រាប់វេទិការបស់អ្នក។",
     "done": "រួចរាល់"
+  },
+  "ios": {
+    "ctaAppStore": "ទាញយកនៅលើ App Store",
+    "chiefAlt": "ការជជែកជាមួយ Chief អំពីគម្រោងនៅលើ Mac",
+    "workspacesAlt": "បញ្ជីកន្លែងធ្វើការរបស់ Mac ក្នុង cmux នៅលើ iPhone",
+    "galleryTitle": "ស្វែងយល់ពី cmux សម្រាប់ iPhone",
+    "terminalLabel": "{name} ក្នុងស្ថានីយបញ្ជា",
+    "chatLabel": "ជជែកជាមួយ {name}",
+    "browserLabel": "កម្មវិធីរុករកតាមអ៊ីនធឺណិត",
+    "tabsLabel": "ទិដ្ឋភាពទូទៅនៃផ្ទាំង",
+    "galleryItemAlt": "{name} ក្នុង cmux នៅលើ iPhone"
   },
   "browserDownloads": {
     "eyebrow": "កម្មវិធីរុករក cmux",
