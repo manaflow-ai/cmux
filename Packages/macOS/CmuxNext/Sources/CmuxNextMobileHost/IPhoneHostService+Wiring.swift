@@ -64,7 +64,8 @@ extension IPhoneHostService {
         let instanceLabel = BuildIdentity(bundle: .main).instanceLabel
         let executable = [override, bundled].compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
         // Each Worker accepts only its own sign-in project's tokens.
-        guard let base = auth.configuration.runtimeSelection?.mobileOrigin ?? serviceOverride ?? (auth.configuration.isProductionAuth ? Self.productionAPI : Self.developmentAPI) else { return }
+        guard let base = Self.mobileBase(override: serviceOverride, selected: auth.configuration.runtimeSelection?.mobileOrigin,
+                                         production: auth.configuration.isProductionAuth) else { return }
         let stateRoot = Self.stateRoot(applicationSupport: DaemonLauncher.applicationSupportDirectory(), bundleID: bundleID)
         let state = MobileHostStateDirectory(parent: auth.configuration.runtimeSelection?.storageNamespace.map {
             stateRoot.appendingPathComponent($0, isDirectory: true)
@@ -173,6 +174,12 @@ extension IPhoneHostService {
     /// hostd's state folder before the Cloud namespace: `<Application Support>/<folder>`, the bundle id's folder
     /// (``BuildIdentity/stateFolderName(for:)`` of `build`, this process's by default), so two DEV copies never
     /// share a phone pairing.
+    /// The mobile service this launch meets: a Debug launch's `CMUX_NEXT_MOBILE_API_URL` first (every launch has a
+    /// runtime selection, so an override behind it never took effect), then the selected backend's, then the default.
+    nonisolated static func mobileBase(override: URL?, selected: URL?, production: Bool) -> URL? {
+        override ?? selected ?? (production ? productionAPI : developmentAPI)
+    }
+
     public nonisolated static func stateRoot(applicationSupport: URL, bundleID: String?,
                                              build: BuildIdentity = BuildStatePaths.current.build) -> URL {
         applicationSupport.appendingPathComponent(build.stateFolderName(for: bundleID) ?? "com.cmuxterm.app.next", isDirectory: true)
