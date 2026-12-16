@@ -2,7 +2,7 @@
   "_doc": "Budgets for gate.py over the acpmux stress chat (run.sh defaults: iPhone 17 Pro simulator, 2,000 earlier turns). max: the hard line; regress: with --baseline, worse by pct percent and abs units together fails. Times are ms, distances pt, frames counts. 60 Hz simulator frames: over33 is a frame that took two or more.",
   "metrics": {
     "open.openWarmMs": {
-      "max": 400,
+      "max": 160,
       "regress": {
         "pct": 30,
         "abs": 60
@@ -30,39 +30,39 @@
       "max": 99
     },
     "open.over100": {
-      "max": 8,
+      "max": 0,
       "regress": {
         "pct": 0,
         "abs": 1
       },
-      "_why": "5 warm opens and 2 cold opens, one frame over 100 ms each: the push builds the workspace page in its first frame; target 0"
+      "_why": "0 since the pushed page builds its tabs screen a display frame after the push's first (PageAfterPushFrame); base 7-8, one frame of 100-157 ms per open"
     },
     "open.openWarmOver100": {
-      "max": 5,
+      "max": 0,
       "regress": {
         "pct": 0,
         "abs": 1
       },
-      "_why": "one per reopen (worst frame 114-133 ms with kept transcripts, 141-222 ms before); target 0"
+      "_why": "warm reopens' worst frame 58-86 ms with the page after the push's first frame (base 131-157 ms, one per reopen)"
     },
     "open.openColdOver100": {
-      "max": 2,
+      "max": 0,
       "regress": {
         "pct": 0,
         "abs": 1
       },
-      "_why": "a cold open builds the page and its transcript in one frame (113-142 ms); target 0"
+      "_why": "cold opens' worst frame 58-82 ms (base 100-127 ms, one per open)"
     },
     "open.leaveOver100": {
-      "max": 6,
+      "max": 7,
       "regress": {
         "pct": 0,
         "abs": 2
       },
-      "_why": "the pop back to the list: 1-6 per run on mini-cmux13s with and without kept pages (same build, CMUX_MOBILE_KEPT_PAGES=0); target 0"
+      "_why": "the pop back to the list: 4-7 per run on mini-cmux13s, base and head alike (this change does not touch the pop); target 0"
     },
     "open.leaveWorstMs": {
-      "max": 170,
+      "max": 180,
       "regress": {
         "pct": 30,
         "abs": 20
@@ -195,5 +195,5 @@
       }
     }
   },
-  "_ratchet": "2026-12-15: giantstream over100 2->0 and worstCpuMs 80->40, idle.tallestRowPt 2400->900, after the long-body fold and code pieces (verifier 002 on 06e92e49: 0, 21.8 ms, 593 pt). 2026-12-15 later: idle.tallestRowPt back to 12000: only acpmux notices fold now, and the stress chat's 16 KB agent messages draw whole by design (Aziz: a long, important agent message is kept). 2026-12-15 final (verifier 006-008 on 2bb46613, ca700fad, 2a1424fb, 17 Pro dark): the hard lines sit just over the worst of those three runs so this head passes and a regression fails; base 808aeebd still fails (open.over100 12, idle.over100 3, idle.worstCpuMs 121, stream.over100 6, giantstream.over100 61). Left over them, each the first time only: open's 7 frames are the navigation push, expand's one is the first Show more (the list reloads every row's turn), keyboard's are UIKit making the keyboard. Targets to ratchet back to: open.over100 0, expand.worstCpuMs 33, keyboard.worstCpuMs 120, idle.cpuOver16 40, giantstream.over100 0. 2026-12-16 (ios-chat-expand-native, 17 Pro dark): expand.worstCpuMs 95->55 and expand.over100 1->0: an opened notice draws natively, laid out ahead, and a capped code card's whole card is laid out ahead and drawn a piece a frame (base 5ea6ee07: 73.4 ms and 1 frame over 100; head: 40.2 ms and 0)."
+  "_ratchet": "2026-12-15: giantstream over100 2->0 and worstCpuMs 80->40, idle.tallestRowPt 2400->900, after the long-body fold and code pieces (verifier 002 on 06e92e49: 0, 21.8 ms, 593 pt). 2026-12-15 later: idle.tallestRowPt back to 12000: only acpmux notices fold now, and the stress chat's 16 KB agent messages draw whole by design (Aziz: a long, important agent message is kept). 2026-12-15 final (verifier 006-008 on 2bb46613, ca700fad, 2a1424fb, 17 Pro dark): the hard lines sit just over the worst of those three runs so this head passes and a regression fails; base 808aeebd still fails (open.over100 12, idle.over100 3, idle.worstCpuMs 121, stream.over100 6, giantstream.over100 61). Left over them, each the first time only: open's 7 frames are the navigation push, expand's one is the first Show more (the list reloads every row's turn), keyboard's are UIKit making the keyboard. Targets to ratchet back to: open.over100 0, expand.worstCpuMs 33, keyboard.worstCpuMs 120, idle.cpuOver16 40, giantstream.over100 0. 2026-12-16 (ios-chat-expand-native, 17 Pro dark): expand.worstCpuMs 95->55 and expand.over100 1->0: an opened notice draws natively, laid out ahead, and a capped code card's whole card is laid out ahead and drawn a piece a frame (base 5ea6ee07: 73.4 ms and 1 frame over 100; head: 40.2 ms and 0). 2026-12-16 (ios-open-first-frame, iPhone 17 Pro dark, open pass, base and head alternating on mini-cmux13s): open.over100 8->0, openWarmOver100 and openColdOver100 0 (base 5 and 2 every run): a pushed workspace page builds its tabs screen at the display frame after the push's first. openWarmMs 400->160 (both 139-152); leaveOver100 7 and leaveWorstMs 180, the measured worst of base and head; targets 0 and 100. The open's frames now count from the open asked, and its frames before the transcript shows count as blank (head: one per open)."
 }
