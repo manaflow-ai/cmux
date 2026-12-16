@@ -61,6 +61,14 @@ import SwiftUI
 ///   `attach-replay-history-window-v1`). The summary gets `history`: every attach and resize
 ///   the fake answered. `-CmuxMobileFloodBenchLinkMs 25`: each answer waits this long (a link's
 ///   round trip).
+/// - `-CmuxMobileFloodBenchAgentStyle wide` (agent): tool output as wide as a build log's (a
+///   path, timings, a list of steps): each line wraps to three rows at a phone's width, as the
+///   lines of a session a person reads on the phone do, and a replay of 2,000 rows is several
+///   hundred kilobytes, parsed over more than one display frame. The fake's history is counted
+///   in rows then, as the daemon counts it.
+/// - `-CmuxMobileFloodBenchThumb 1` (with `-CmuxMobileFloodBenchScroll touch`): the scroll
+///   indicator's thumb, as `x y width height` in screen points, in the label `flood-bench.thumb`,
+///   for a UI test that drags it.
 ///
 /// Phases: 3 s idle, the flood, 6 s after it. Each second it logs the main
 /// thread's CPU time (thread_info) and the whole app's (getrusage), main-queue latency (a ping from a
@@ -102,6 +110,16 @@ public struct TerminalFloodBenchRoot: View {
                 .accessibilityLabel(bench.phase)
                 .opacity(0.01)
                 .allowsHitTesting(false)
+        }
+        .overlay(alignment: .top) {
+            // Where the scroll indicator's thumb is, for a UI test that drags it (`-CmuxMobileFloodBenchThumb`).
+            if !bench.thumb.isEmpty {
+                Text(bench.thumb)
+                    .accessibilityIdentifier("flood-bench.thumb")
+                    .accessibilityLabel(bench.thumb)
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+            }
         }
         .overlay(alignment: .top) {
             // Only once the bench is done: the UI test (TerminalTypingWhileStreamingUITests) waits for it.
@@ -150,6 +168,8 @@ final class TerminalFloodBench {
     private(set) var result = ""
     /// `idle`, `flood` or `after`.
     private(set) var phase = "idle"
+    /// The scroll indicator's thumb, `x y width height` in screen points (`-CmuxMobileFloodBenchThumb`).
+    private(set) var thumb = ""
     let model: TerminalModel
     private let daemon: FloodDaemon
     private let probe = TerminalBenchProbe()
@@ -186,6 +206,7 @@ final class TerminalFloodBench {
             agentLines: defaults.integer(forKey: "CmuxMobileFloodBenchAgentLines"),
             agentHz: defaults.integer(forKey: "CmuxMobileFloodBenchAgentHz"),
             agentCodex: defaults.string(forKey: "CmuxMobileFloodBenchAgentStyle") == "codex",
+            agentWide: defaults.string(forKey: "CmuxMobileFloodBenchAgentStyle") == "wide",
             historyRows: isAgent ? defaults.integer(forKey: "CmuxMobileFloodBenchHistoryRows") : 0,
             linkDelay: defaults.double(forKey: "CmuxMobileFloodBenchLinkMs") / 1000
         )
@@ -259,6 +280,16 @@ final class TerminalFloodBench {
             scrollProbe.sample = { [weak model] in model?.benchScrollSample(readRows: readRows) }
             scrollProbe.start()
         }
+        let thumbs = scrollMode != nil && UserDefaults.standard.bool(forKey: "CmuxMobileFloodBenchThumb") ? Task { [weak self] in
+            while !Task.isCancelled, let self {
+                if let frame = self.model.benchScrollThumbFrame() {
+                    let text = String(format: "%.1f %.1f %.1f %.1f", frame.minX, frame.minY, frame.width, frame.height)
+                    if text != self.thumb { self.thumb = text }
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        } : nil
+        defer { thumbs?.cancel() }
         var rows: [[String: Any]] = []
         var phases: [String: [[String: Any]]] = [:]
         _ = probe.take()
@@ -587,7 +618,7 @@ final class FloodDaemon: @unchecked Sendable {
     var emittedTotal: Int { lock.withLock { emitted } }
 
     init(corpus: Data, bytesPerSecond: Double, chunk: Int, topline: Bool, agentLiveRows: Int = 0, agentLines: Int = 0,
-         agentHz: Int = 0, agentCodex: Bool = false, historyRows: Int = 0, linkDelay: Double = 0) {
+         agentHz: Int = 0, agentCodex: Bool = false, agentWide: Bool = false, historyRows: Int = 0, linkDelay: Double = 0) {
         self.historyRows = agentLiveRows > 0 ? max(0, historyRows) : 0
         self.linkDelay = max(0, linkDelay)
         self.agentLiveRows = agentLiveRows
@@ -603,6 +634,7 @@ final class FloodDaemon: @unchecked Sendable {
         lane.onSend = { [weak self] line in self?.request(line, on: self?.lane) }
         agentScreen.linesPerRender = max(0, agentLines)
         agentScreen.throughRegion = agentCodex
+        agentScreen.wide = agentWide
         if self.historyRows > 0 {
             // The session as it was before the phone opened it: its rows are the Mac's alone.
             agentScreen.keepsHistory = true
@@ -921,6 +953,31 @@ struct AgentScreen {
     var throughRegion = false
     /// The grid's rows.
     var gridRows = 40
+    /// A build log's lines (`-CmuxMobileFloodBenchAgentStyle wide`): each wraps to three rows at a
+    /// phone's width, and the history is counted in rows.
+    var wide = false
+    private static let steps = ["parse", "lint", "index", "write", "fetch", "render", "merge", "cache", "diff", "layout", "check", "build"]
+
+    /// The cells a line takes (its escape sequences take none).
+    private static func cells(_ line: String) -> Int {
+        var count = 0
+        var escape = false
+        for scalar in line.unicodeScalars {
+            if escape {
+                if scalar != "[", (0x40...0x7E).contains(scalar.value) { escape = false }
+            } else if scalar == "\u{1B}" {
+                escape = true
+            } else {
+                count += 1
+            }
+        }
+        return count
+    }
+
+    /// The rows a line takes at the grid's width.
+    private func rows(of line: String) -> Int {
+        max(1, (Self.cells(line) + max(1, columns) - 1) / max(1, columns))
+    }
     private var regionFrames = 0
     private var primed = false
 
@@ -933,14 +990,27 @@ struct AgentScreen {
         // page the screen did not fill).
         let live = throughRegion ? min(liveRows, screenRows - 1) : liveLines(rows: liveRows).lines.count
         let screen = max(0, screenRows - live - 1)
-        let kept = min(history.count, historyRows.map { $0 + screen } ?? history.count)
-        let omitted = history.count - kept
+        var kept = min(history.count, historyRows.map { $0 + screen } ?? history.count)
+        var omitted = history.count - kept
+        var sent = kept
+        if wide {
+            // In rows, as the daemon counts what it sends and what it leaves out: a line here is three.
+            let wanted = historyRows.map { $0 + screen } ?? Int.max
+            kept = 0
+            sent = 0
+            for line in history.reversed() {
+                guard sent < wanted else { break }
+                sent += rows(of: line)
+                kept += 1
+            }
+            omitted = history.prefix(history.count - kept).reduce(0) { $0 + rows(of: $1) }
+        }
         var out = history.suffix(kept).joined(separator: "\r\n")
         if kept > 0 { out += "\r\n" }
         // (Codex's live area is drawn on the screen's last rows: the history scrolls clear of them.)
         if throughRegion { out += String(repeating: "\r\n", count: max(0, min(liveRows, screenRows - 1) - 1)) }
         out += redraw(rows: liveRows)
-        return (out, kept, omitted)
+        return (out, sent, omitted)
     }
 
     /// Rows the cursor was left above the end of the last render (it waits in the input box,
@@ -1003,6 +1073,13 @@ struct AgentScreen {
             linesDue -= 1
             line += 1
             let mark = line % 5 == 0 ? "\u{1B}[31m-\u{1B}[39m" : "\u{1B}[32m+\u{1B}[39m"
+            if wide {
+                // The line's number every 15 cells or fewer, so each row it wraps to names its line.
+                let number = String(format: "%06d", line)
+                let tokens = (0..<9).map { "\u{1B}[2m#\(number)\u{1B}[22m \(Self.steps[(line + $0 * 7) % Self.steps.count])" }
+                above.append("\(mark) " + tokens.joined(separator: " "))
+                continue
+            }
             above.append("\(mark) \u{1B}[2m\(String(format: "%06d", line))\u{1B}[22m  let value\(line % 89) = compute(\(line &* 7919 % 10007), scale: \(line % 97))")
         }
         if keepsHistory { history += above }

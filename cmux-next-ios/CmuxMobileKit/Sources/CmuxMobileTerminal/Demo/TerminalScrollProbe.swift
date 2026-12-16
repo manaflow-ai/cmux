@@ -111,6 +111,8 @@ public final class TerminalScrollProbe {
         var leadingEmptyMax = 0
         var topGapFrames = 0
         var topGapMaxPt = 0.0
+        /// The most rows the page moved between two frames.
+        var pageRowsPerFrameMax = 0.0
         /// CPU time of the whole process and of the main thread over the bucket's frames.
         var processCPU = 0.0
         var mainCPU = 0.0
@@ -142,6 +144,8 @@ public final class TerminalScrollProbe {
     private var lastReading: (row: Int, y: CGFloat)?
     /// The absolute row at the page's top edge in the last frame, and that frame as text.
     private var lastTopRow: Double?
+    /// The page's offset in the last frame (nil across a renumbering of the rows).
+    private var lastOffsetY: CGFloat?
     private var lastFrame = ""
     private var followBackLog: [String] = []
     /// Frames in which a following page was more than 20 rows above the newest row.
@@ -207,6 +211,7 @@ public final class TerminalScrollProbe {
         bounds = bounds.map { $0 + rows }
         if let reading = lastReading { lastReading = (reading.row + rows, reading.y) }
         if let row = lastTopRow { lastTopRow = row + Double(rows) }
+        lastOffsetY = nil
     }
 
     /// The mirror was reset and replayed: no row is the one it was.
@@ -215,6 +220,7 @@ public final class TerminalScrollProbe {
         bounds.removeAll(keepingCapacity: true)
         lastReading = nil
         lastTopRow = nil
+        lastOffsetY = nil
     }
 
     private func tick(_ tick: FrameClock.Tick) {
@@ -252,6 +258,7 @@ public final class TerminalScrollProbe {
         guard let sample, !sample.skip, sample.cellHeight > 0 else {
             lastReading = nil
             lastTopRow = nil
+            lastOffsetY = nil
             lastCPU = nil
             return
         }
@@ -336,6 +343,8 @@ public final class TerminalScrollProbe {
         }
         lastTopRow = topRow
         lastFrame = frameText
+        if let lastOffsetY { bucket.pageRowsPerFrameMax = max(bucket.pageRowsPerFrameMax, Double(abs(sample.offsetY - lastOffsetY) / sample.cellHeight)) }
+        lastOffsetY = sample.offsetY
         // Rows that have been above the Mac's screen for a while: a frame rendered a moment
         // ago may still show a newer row as it was before its last write.
         bounds.append(sample.immutableBelow)
@@ -453,6 +462,7 @@ public final class TerminalScrollProbe {
                 "leadingEmptyRowsMax": bucket.leadingEmptyMax,
                 "topGapFrames": bucket.topGapFrames,
                 "topGapMaxPt": round1(bucket.topGapMaxPt),
+                "pageRowsPerFrameMax": round1(bucket.pageRowsPerFrameMax),
                 "processCPUmsPerS": bucket.seconds > 0 ? round1(bucket.processCPU * 1000 / bucket.seconds) : 0,
                 "mainCPUmsPerS": bucket.seconds > 0 ? round1(bucket.mainCPU * 1000 / bucket.seconds) : 0,
             ]

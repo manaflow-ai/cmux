@@ -414,6 +414,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         return sample
     }
+
+    /// The vertical scroll indicator's thumb, in the window's coordinates, for a UI test that
+    /// puts a finger on it (UIKit moves the page with the thumb then, however fast); nil
+    /// before UIKit has laid one out.
+    func scrollProbeThumbFrame() -> CGRect? {
+        let thumbs = scrollView.subviews.filter { String(describing: type(of: $0)).contains("ScrollIndicator") }
+        guard let thumb = thumbs.last(where: { $0.frame.height > $0.frame.width }) else { return nil }
+        return thumb.convert(thumb.bounds, to: nil)
+    }
     #else
     private func measured<T>(_ name: StaticString, _ body: () -> T) -> T { body() }
     private func probeCount(_ name: String) {}
@@ -3702,6 +3711,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let visible = requested && !following && glide == nil
         guard model.isScrolledUp != visible else { return }
         model.isScrolledUp = visible
+        probeNote("jump to bottom \(visible ? "shown" : "hidden") (state=\(scroll.state))")
         // The stack's top row shows Jump to bottom (`TerminalJumpToBottomRow`).
         // A hide is laid out now, in this transaction, so the frame that
         // shows the moved rows never still draws the row (round 11 N4: 4 of
