@@ -14,8 +14,7 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
     let open: @Sendable () async throws -> Int32
     private let control = Mutex<RemoteDeviceChannel?>(nil)
     /// One subscription channel's pushes, for this app's hub socket.
-    private let subscription = Mutex<RemoteDeviceChannel?>(nil)
-    private let subscriptionOwner = Mutex<UUID?>(nil)
+    private let subscription = Mutex(SubscriptionState())
     private let subscriptionHandshake = RemoteSubscriptionLock()
 
     init(open: @escaping @Sendable () async throws -> Int32) {
@@ -90,7 +89,13 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
 
     func beginSubscription() -> UUID {
         let owner = UUID()
-        subscriptionOwner.store(owner)
+        let previous = subscription.withLock { state -> RemoteDeviceChannel? in
+            let previous = state.channel
+            state.owner = owner
+            state.channel = nil
+            return previous
+        }
+        previous?.close()
         return owner
     }
 
@@ -173,26 +178,41 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
     func subscribe(owner: UUID) async throws -> any DeviceHubSocketConnection {
         await subscriptionHandshake.acquire()
         defer { subscriptionHandshake.release() }
-        guard subscriptionOwner.load() == owner else {
+        guard subscription.withLock({ $0.owner == owner }) else {
             throw DeviceHubError.transport("cmux Remote subscription was replaced")
         }
         let fresh = RemoteDeviceChannel(socket: try await open())
         do {
-            guard subscriptionOwner.load() == owner else { throw DeviceHubError.transport("cmux Remote subscription was replaced") }
+            guard subscription.withLock({ $0.owner == owner }) else { throw DeviceHubError.transport("cmux Remote subscription was replaced") }
             _ = try await fresh.call("host.mode", ["mode": "relay-only"])
-            guard subscriptionOwner.load() == owner else { throw DeviceHubError.transport("cmux Remote subscription was replaced") }
+            guard subscription.withLock({ $0.owner == owner }) else { throw DeviceHubError.transport("cmux Remote subscription was replaced") }
             _ = try await fresh.call("hub.subscribe")
-            guard subscriptionOwner.load() == owner else { throw DeviceHubError.transport("cmux Remote subscription was replaced") }
         } catch {
             fresh.close()
             throw error
         }
-        let previous = subscription.withLock { current in
-            defer { current = fresh }
-            return current
+        let result = subscription.withLock { state -> (accepted: Bool, previous: RemoteDeviceChannel?) in
+            guard state.owner == owner else { return (false, nil) }
+            let previous = state.channel
+            state.channel = fresh
+            return (true, previous)
         }
-        previous?.close()
+        guard result.accepted else {
+            fresh.close()
+            throw DeviceHubError.transport("cmux Remote subscription was replaced")
+        }
+        result.previous?.close()
         return RemotePushConnection(channel: fresh)
+    }
+}
+
+private struct SubscriptionState: Sendable {
+    var owner: UUID?
+    var channel: RemoteDeviceChannel?
+
+    init(owner: UUID? = nil, channel: RemoteDeviceChannel? = nil) {
+        self.owner = owner
+        self.channel = channel
     }
 }
 
