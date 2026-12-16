@@ -170,6 +170,7 @@
     "cloudflare-relay.yml:deploy-production": {"class": "linux-rust", "warm": ["actions-cache"]},
     "cloudflare-relay.yml:deploy-staging": {"class": "linux-rust", "warm": ["actions-cache"]},
     "cmux-actions.yml:check": {"class": "linux-js", "warm": [], "exempt": "cold: bun or npm install and TypeScript checks or tests with no dependency cache; no warm source wired yet"},
+    "cmux-android-parity.yml:build": {"class": "linux-rust", "warm": ["actions-cache"]},
     "cmux-browser-host-chromium.yml:chromium": {"class": "linux-rust", "warm": ["actions-cache"]},
     "cmux-browser-host-release.yml:build": {"class": "linux-rust", "warm": ["actions-cache"]},
     "cmux-rd-release.yml:build": {"class": "linux-rust", "warm": ["actions-cache"]},

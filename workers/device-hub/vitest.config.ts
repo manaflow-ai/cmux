@@ -43,5 +43,7 @@ export default defineConfig({
   ],
   test: {
     include: ["test/**/*.test.ts"],
+    // Parallel workerd instances can stall signed requests past Vitest's five-second deadline.
+    maxWorkers: 2,
   },
 });

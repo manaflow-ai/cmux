@@ -31,6 +31,7 @@ flate2.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 reqwest.workspace = true
+ring = "0.17"
 rcgen = { version = "0.13", optional = true }
 rustls.workspace = true
 # The OS trust store for the link's own TLS (signaling, `/v1/ice`, TURN over TLS): the Apple

@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Regression tests for the iOS-to-Android localization bridge."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import tempfile
+import unittest
+from xml.etree import ElementTree
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import import_ios_strings as importer
+
+
+def catalog(values: dict[str, dict[str, str]]) -> dict:
+    return {"sourceLanguage": "en", "strings": {
+        key: {"localizations": {locale: {"stringUnit": {"state": "translated", "value": value}}
+                                for locale, value in values_by_locale.items()}}
+        for key, values_by_locale in values.items()
+    }}
+
+
+def checkout_root() -> Path:
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "cmux-next-ios").is_dir() and (parent / "cmux-next-android").is_dir():
+            return parent
+    raise RuntimeError("cmux parity checkout not found")
+
+
+class ImportTests(unittest.TestCase):
+    def test_unambiguous_entry_generates_every_required_locale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "Sources" / "CmuxMobileChief" / "Resources"
+            root.mkdir(parents=True)
+            values = {locale: f"{locale} retry" for locale in importer.LOCALES}
+            (root / "Localizable.xcstrings").write_text(json.dumps(catalog({"retry": values})))
+            rows, skipped = importer.collect(root.parents[1])
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(skipped["ambiguous"], 0)
+            output = Path(tmp) / "res"
+            importer.write(rows, output)
+            self.assertIn("fr retry", (output / "values-fr" / "ios_strings.xml").read_text())
+
+    def test_ambiguous_english_is_omitted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "Sources"
+            for module in ("CmuxMobileChief", "CmuxMobileSettings"):
+                path = source / module / "Resources"
+                path.mkdir(parents=True)
+                values = {locale: "Retry" for locale in importer.LOCALES}
+                (path / "Localizable.xcstrings").write_text(json.dumps(catalog({"retry": values})))
+            rows, skipped = importer.collect(source)
+            self.assertFalse(rows)
+            self.assertEqual(skipped["ambiguous"], 2)
+
+    def test_placeholder_signatures_must_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "Sources" / "CmuxMobileChief" / "Resources"
+            root.mkdir(parents=True)
+            values = {locale: f"{locale} %d" for locale in importer.LOCALES}
+            values["ja"] = "ja %s"
+            (root / "Localizable.xcstrings").write_text(json.dumps(catalog({"count": values})))
+            rows, skipped = importer.collect(root.parents[1])
+            self.assertFalse(rows)
+            self.assertEqual(skipped["missing_or_incompatible_translation"], 1)
+
+
+    def test_reordered_positional_arguments_and_escaped_percent(self):
+        self.assertEqual(
+            importer._convert("%2$lld%% · %1$@"),
+            ("%2$d%% · %1$s", ((1, "s"), (2, "d"))),
+        )
+        self.assertEqual(importer._convert("%@ · %lld")[1], ((1, "s"), (2, "d")))
+        for bad in ("%@ %1$@", "%1$@ %1$@", "%9$s", "%0$s", "%", "%%", "%p", "%f"):
+            self.assertIsNone(importer._convert(bad), bad)
+
+    def test_aapt_escaping(self):
+        value = '  I\'m "ready" & <waiting>\n\\  '
+        self.assertEqual(importer._android_escape(value), '"  I\\\'m \\"ready\\" &amp; &lt;waiting&gt;\\n\\\\  "')
+
+    def test_report_lists_existing_resource_call_sites(self):
+        root = checkout_root()
+        rows, skipped = importer.collect(root / "cmux-next-ios/CmuxMobileKit/Sources")
+        android_root = root / "cmux-next-android/app/src/main/java"
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / "ios-strings-report.json"
+            importer.write_report(report_path, rows, skipped, android_root)
+            report = json.loads(report_path.read_text())
+        self.assertEqual(report["generated"], len(rows))
+        self.assertEqual(report["unresolved_android_resources"], [])
+        self.assertEqual(len(report["android_call_sites"]), 36)
+        self.assertGreaterEqual(report["android_call_site_count"], 100)
+        self.assertIn(
+            "ios_chief_mobile_chief_aiconsent_title",
+            report["android_call_sites"],
+        )
+        self.assertTrue(
+            any(site["file"].endswith("ChiefThreadSheets.kt")
+                for site in report["android_call_sites"]["ios_chief_mobile_chief_aiconsent_title"])
+        )
+
+    def test_build_resources_cover_compose_references(self):
+        root = checkout_root()
+        rows, _ = importer.collect(root / "cmux-next-ios/CmuxMobileKit/Sources")
+        resources = {row["name"] for row in rows}
+        source = root / "cmux-next-android/app/src/main/java/dev/cmux/android"
+        references = set()
+        for path in source.glob("*.kt"):
+            references.update(re.findall(r"R\.string\.(ios_\w+)", path.read_text()))
+        self.assertTrue(references)
+        self.assertEqual(references - resources, set())
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            importer.write(rows, output)
+            for locale in importer.LOCALES + importer.ADDITIONAL:
+                qualifier = importer.QUALIFIERS.get(locale, locale)
+                folder = "values" if locale == "en" else f"values-{qualifier}"
+                catalog = ElementTree.parse(output / folder / "ios_strings.xml")
+                names = {node.attrib["name"] for node in catalog.findall("string")}
+                if locale in importer.LOCALES:
+                    self.assertEqual(names, resources)
+                else:
+                    self.assertTrue(names and names <= resources)
+
+
+if __name__ == "__main__":
+    unittest.main()

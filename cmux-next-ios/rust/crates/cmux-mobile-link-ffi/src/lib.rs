@@ -1,7 +1,7 @@
-//! uniffi bindings of cmux-mobile-link for the cmux-next-ios app (Swift).
+//! UniFFI bindings of cmux-mobile-link for iOS (Swift) and Android (Kotlin).
 //!
 //! Every async function runs on one shared Tokio runtime owned by this
-//! library, so Swift may await them from any executor.
+//! library, so callers may await them from any executor.
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -14,6 +14,9 @@ use cmux_mobile_link::{
 };
 use tokio::runtime::Runtime;
 
+#[cfg(target_os = "android")]
+mod android;
+mod approval;
 mod browser;
 mod chat_split;
 mod chief_order;
@@ -29,6 +32,7 @@ mod terminal_prediction;
 mod vnc;
 mod workspaces_list;
 
+pub use approval::{approval_bytes, approval_digest};
 pub use browser::{BrowserFrame, BrowserObserver, BrowserStats, BrowserStream};
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
 pub use close_landing::{ClosedTabPlace, close_landing_tab};

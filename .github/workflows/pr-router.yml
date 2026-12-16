@@ -97,6 +97,7 @@ jobs:
       # The handoff queue's key (the callee jobs' `concurrency:`): the head on a land handoff, else this run.
       qkey: ${{ (github.event.action == 'ready_for_review' || github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && github.event.pull_request.head.sha || github.run_id }}
       start: ${{ steps.route.outputs.start }}
+      android: ${{ steps.android.outputs.android }}
       # The change's CI areas (docs/benches/relevance-map.toml, pr_router.py change_areas) as a JSON list, or `all`
       # when the router cannot tell: a callee reads them instead of a raw path filter.
       areas: ${{ steps.route.outputs.areas }}
@@ -187,6 +188,9 @@ jobs:
             scripts/cmux-next/cmux-tui-tree-inputs.txt
             ci/steps.toml
             ci/steps.d/
+            ci/android_route.py
+            cmux-tui/Cargo.lock
+            cmux-next-ios/rust/Cargo.lock
             scripts/ci/python_tests_reading_changes.py
             scripts/ci/shell_guards_reading_changes.py
             scripts/ci/focused_tests.py
@@ -327,6 +331,14 @@ jobs:
           POOL: ${{ steps.route-read-token-pool.outputs.token }}
           MINT: ${{ steps.route-read-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+      # Keep this product build under the registered PR pipeline. The CI overlay
+      # replaces the direct-callee manifest in scripts/ci on each run.
+      - name: Route the Android build
+        id: android
+        if: ${{ github.event.action != 'edited' && (!github.event.pull_request.draft || github.event.action == 'labeled') }}
+        working-directory: .ci-sparse/pr-router-route
+        run: python3 -I ci/android_route.py >> "$GITHUB_OUTPUT"
+
       - name: Route
         working-directory: .ci-sparse/pr-router-route
         id: route
@@ -1219,7 +1231,7 @@ jobs:
     # fast and loud". A skipped ratchet (a person's pull request) does not hold it.
     # Why: docs/ci/cmux-next-workflow-notes.md#note-cheap-gate
     needs: [route, fast-gates, swift-logic-ratchet]
-    if: ${{ !cancelled() && needs.route.result == 'success' && ((needs.fast-gates.result != 'failure' && needs.swift-logic-ratchet.result != 'failure') || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml') }}
+    if: ${{ !cancelled() && needs.route.result == 'success' && ((needs.fast-gates.result != 'failure' && needs.swift-logic-ratchet.result != 'failure') || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && (contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml') || needs.route.outputs.android == 'true') }}
     uses: ./.github/workflows/pr-pipeline.yml
     concurrency:
       group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-pipeline-${{ needs.route.outputs.qkey || github.run_id }}
@@ -1229,6 +1241,7 @@ jobs:
       jobs: ${{ needs.route.outputs.table || '' }}
       only: ${{ needs.route.outputs.only || '' }}
       ios_fast_skip: ${{ needs.route.outputs.ios_fast_skip == 'true' }}
+      android: ${{ needs.route.outputs.android == 'true' }}
       # The kit gate (pr_router.py kit_gate): a landing head that changes the kit tests' inputs runs `ios` and `ios macos`.
       kit: ${{ needs.route.outputs.kit == 'true' }}
     secrets:

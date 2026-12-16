@@ -449,7 +449,7 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
 
         /// Waits after the `attempt`th failure in a row: 1, 2, 4, 8, 16, then every 30 s.
         static func retryDelay(attempt: Int) -> Duration {
-            attempt >= 5 ? .seconds(30) : .seconds(1 << max(0, attempt))
+            attempt <= 0 ? .seconds(1) : chiefRetryDelay(afterFailures: UInt32(clamping: attempt))
         }
 
         private func loop() async {
