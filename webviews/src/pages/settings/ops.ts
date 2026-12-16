@@ -238,6 +238,9 @@ export type DevicesJoinState = {
 };
 
 /** Lists the host shows beside schema rows; `rooms` is null when spaces are unsupported. */
+/** One read grant acpmux keeps: `folder` null when the machine may read everything (`all`). */
+export type ReadGrantRow = { id: string; machine: string; folder: string | null; all: boolean };
+
 export type HostLists = {
   /** Existing Debug preference, forwarded unchanged for the picker placement fallback. */
   harness_placement?: string;
@@ -277,6 +280,8 @@ export type HostLists = {
   devices?: DevicesHostState | null;
   /** Settings > Devices: this joined Mac's Screen sharing and Control consent (labs.machineJoin); null unless joined. */
   devices_join?: DevicesJoinState | null;
+  /** Settings > Devices > Folder Access: folders (or all reads) each machine may read without asking. */
+  read_grants?: ReadGrantRow[] | null;
   /** Settings › Import suggestion cards, host-localized (ui/ImportCards.tsx parses it). */
   import_suggestions?: unknown;
   /** Updates > Web UI: web UI served between app updates; null unless the bundle takes them (NIGHTLY). */
@@ -2922,6 +2927,7 @@ export type SettingsOps = {
   "cmux.settings.devices.full_access": [{ id: string; on: boolean }, { error?: string }];
   /** Native: Settings > Machines' "Dedicated agent machine" switch on a Cloud machine (on: person's gesture only). */
   "cmux.settings.machines.vm_host": [{ id: string; on: boolean }, { error?: string }];
+  "cmux.settings.read_grants.revoke": [{ id: string }, { error?: string }];
   /** Native: Settings > Devices' consent switch of this joined Mac (Screen sharing, Control, Your other Macs); on: person's gesture only. */
   "cmux.settings.devices.join_consent": [{ surface: JoinConsentSurface; on: boolean }, { error?: string }];
   /** Native: allow iPhone connections again after the owner removed this Mac (person's gesture only). */

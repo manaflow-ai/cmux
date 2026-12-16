@@ -10,7 +10,16 @@
 //! - Default deny: an unreadable grants file grants nothing, and a call no live grant covers is
 //!   refused. The hand's own policy still runs after this (`machine_files.rs`): credentials and
 //!   startup files stay refused inside a granted folder.
-//! - A grant never covers the home folder itself or the root: a folder inside them, only.
+//! - A folder grant never covers the home folder itself or the root: a folder inside them, only.
+//!   The person's "Allow All Reads" makes an all-reads grant ([`ReadGrant::all`]) for that one
+//!   machine instead: every path here, with the hand's policy (credentials, startup files) still
+//!   asking the owner per call. Leo, 2026-12-13: "there should be a \"these are whitelisted
+//!   files/folders and you dont have to keep asking\"".
+//! - One grant covers its whole subtree, and the folder a read asks for is the project the path
+//!   is in (the nearest folder holding `.git`, inside the home folder), not the path's own folder:
+//!   an agent reading `src/a/x.rs`, then `src/b/y.rs`, asks once, not once per folder.
+//! - Not Now on a read ask keeps that machine's asks for that folder quiet for [`QUIET_TTL`]: an
+//!   agent retrying the same read does not raise the same card again at once.
 //! - Each grant is read again for every call, so a revoked or expired grant stops the next call.
 //! - A read no grant covers records an ask ([`Ask`]) naming the folder it would need; the app
 //!   here shows it as a card, and only the person's Allow there (Touch ID or the login password)
@@ -42,11 +51,20 @@ pub struct ReadGrant {
     /// The machine's name when the grant was made, for the list and the card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Every read on this machine, not one folder ([`grant_all`]); `folder` is then the root, so a
+    /// daemon from before this field reads the same grant the same way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all: bool,
 }
 
 impl ReadGrant {
     fn live(&self, now: u64) -> bool {
         self.expires_at.is_none_or(|at| now < at)
+    }
+
+    /// Whether this grant covers the resolved `path` (its whole subtree; every path when `all`).
+    pub fn covers(&self, path: &Path) -> bool {
+        self.all || path.starts_with(&self.folder)
     }
 
     /// Whether this grant holds at least until a grant ending at `until` would.
@@ -69,6 +87,40 @@ pub struct Store {
     pub asks: Vec<Ask>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approvals: Vec<Approval>,
+    /// Folders the person answered Not Now for, kept quiet a while ([`QUIET_TTL`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quiet: Vec<Quiet>,
+}
+
+/// One machine's read asks for one folder (and inside it) the person answered Not Now for: no new
+/// card for them until `until`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quiet {
+    pub machine: String,
+    pub folder: PathBuf,
+    pub until: u64,
+}
+
+/// What Allow on a read ask grants.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    /// The ask's folder and everything inside it ("Always Allow This Folder").
+    #[default]
+    Folder,
+    /// Every read from the asking machine ("Allow All Reads").
+    All,
+}
+
+impl Scope {
+    /// `scope` as the card sends it; folder when absent, none when it is something else.
+    pub fn parse(scope: Option<&str>) -> Option<Self> {
+        match scope {
+            None | Some("folder") => Some(Self::Folder),
+            Some("all") => Some(Self::All),
+            Some(_) => None,
+        }
+    }
 }
 
 /// The store in `path`: empty when it is missing or unreadable (default deny).
@@ -114,7 +166,23 @@ pub fn grant(
             folder.display()
         ));
     }
-    Ok(ReadGrant { id, machine: machine.to_owned(), folder, expires_at, name: None })
+    Ok(ReadGrant { id, machine: machine.to_owned(), folder, expires_at, name: None, all: false })
+}
+
+/// A new all-reads grant to `machine`: every path on this machine, the hand's policy still asking
+/// the owner for credentials and startup files.
+pub fn grant_all(machine: &str, expires_at: Option<u64>, id: String) -> Result<ReadGrant, String> {
+    if machine.trim().is_empty() {
+        return Err("a grant names the machine it is for".to_owned());
+    }
+    Ok(ReadGrant {
+        id,
+        machine: machine.to_owned(),
+        folder: PathBuf::from("/"),
+        expires_at,
+        name: None,
+        all: true,
+    })
 }
 
 /// `grants` less the one whose id is `id`; whether one was there.
@@ -178,9 +246,7 @@ pub fn admit(
     let resolved = raw
         .canonicalize()
         .map_err(|e| refused(format!("cannot resolve {}: {e}", raw.display())))?;
-    let covered = grants
-        .iter()
-        .any(|g| g.machine == machine && g.live(now) && resolved.starts_with(&g.folder));
+    let covered = grants.iter().any(|g| g.machine == machine && g.live(now) && g.covers(&resolved));
     if !covered {
         return Err(refused(format!(
             "no read grant covers {} for this machine: the person can grant a folder on that \
@@ -261,6 +327,8 @@ pub const ASK_TTL: u64 = 24 * 60 * 60;
 pub const MAX_ASKS: usize = 16;
 /// How long a one-call approval waits for its call to come again.
 pub const APPROVAL_TTL: u64 = 10 * 60;
+/// How long Not Now keeps one machine's read asks for one folder quiet.
+pub const QUIET_TTL: u64 = 15 * 60;
 
 /// The digest an owner ask and its approval name a call by: its action and params, hashed.
 pub fn call_digest(action: &str, params: &Value) -> String {
@@ -269,8 +337,10 @@ pub fn call_digest(action: &str, params: &Value) -> String {
     sha2::Sha256::digest(body).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The nearest folder of `path` a read grant could name: the path's own folder (or the path, when
-/// it is one), resolved; none when that is the home folder, holds it, or is the root.
+/// The folder a read of `path` asks for: the project it is in (the nearest folder at or above the
+/// path's own folder holding `.git`, strictly inside the home folder), else the path's own folder
+/// (or the path, when it is one), resolved; none when that is the home folder, holds it, or is the
+/// root. One grant of the project then covers every later read in it.
 pub fn suggest_folder(path: &Path, home: &Path) -> Option<PathBuf> {
     let mut at = path;
     let resolved = loop {
@@ -281,7 +351,12 @@ pub fn suggest_folder(path: &Path, home: &Path) -> Option<PathBuf> {
     };
     let folder = if resolved.is_dir() { resolved } else { resolved.parent()?.to_owned() };
     let home = home.canonicalize().unwrap_or_else(|_| home.to_owned());
-    (folder.parent().is_some() && !home.starts_with(&folder)).then_some(folder)
+    let grantable = |f: &Path| f.parent().is_some() && !home.starts_with(f);
+    let project = folder
+        .ancestors()
+        .take_while(|f| grantable(f) && f.starts_with(&home))
+        .find(|f| f.join(".git").exists());
+    project.map(Path::to_owned).or_else(|| grantable(&folder).then_some(folder))
 }
 
 /// The absolute path a read `action` names in `params`, as asked (not yet resolved).
@@ -307,13 +382,20 @@ impl Store {
     fn prune(&mut self, now: u64) {
         self.asks.retain(|a| now < a.at.saturating_add(ASK_TTL));
         self.approvals.retain(|a| now < a.until);
+        self.quiet.retain(|q| now < q.until);
     }
 
     /// The live grant of `machine`'s that covers `folder` at `now`, if any.
     pub fn covering(&self, machine: &str, folder: &Path, now: u64) -> Option<&ReadGrant> {
-        self.grants
+        self.grants.iter().find(|g| g.machine == machine && g.live(now) && g.covers(folder))
+    }
+
+    /// Whether the person answered Not Now for `machine`'s read of `folder` (or a folder holding
+    /// it) less than [`QUIET_TTL`] ago.
+    pub fn quieted(&self, machine: &str, folder: &Path, now: u64) -> bool {
+        self.quiet
             .iter()
-            .find(|g| g.machine == machine && g.live(now) && folder.starts_with(&g.folder))
+            .any(|q| q.machine == machine && now < q.until && folder.starts_with(&q.folder))
     }
 
     /// Adds `made`; when a live grant of the same machine already covers its folder for at least
@@ -322,11 +404,16 @@ impl Store {
         if let Some(held) = self.grants.iter().find(|g| {
             g.machine == made.machine
                 && g.live(now)
-                && made.folder.starts_with(&g.folder)
+                && (g.all || (!made.all && made.folder.starts_with(&g.folder)))
                 && g.outlasts(made.expires_at)
         }) {
             return held.clone();
         }
+        // The machine's pending read asks and Not Now quiets this grant covers are settled by it.
+        self.asks.retain(|a| {
+            !(a.kind == AskKind::Read && a.machine == made.machine && made.covers(&a.folder))
+        });
+        self.quiet.retain(|q| !(q.machine == made.machine && made.covers(&q.folder)));
         self.grants.push(made.clone());
         made
     }
@@ -342,6 +429,26 @@ impl Store {
             && let Some(held) = self.covering(&ask.machine, &ask.folder, now)
         {
             return held.id.clone();
+        }
+        // A read ask for a folder inside one already pending for that machine is that ask: the
+        // card's Allow of the outer folder covers it.
+        if ask.kind == AskKind::Read
+            && let Some(outer) = self.asks.iter_mut().find(|a| {
+                a.kind == AskKind::Read
+                    && a.machine == ask.machine
+                    && ask.folder.starts_with(&a.folder)
+            })
+        {
+            outer.at = outer.at.max(ask.at);
+            return outer.id.clone();
+        }
+        // A read ask for a folder holding ones already pending for that machine replaces them.
+        if ask.kind == AskKind::Read {
+            self.asks.retain(|a| {
+                !(a.kind == AskKind::Read
+                    && a.machine == ask.machine
+                    && a.folder.starts_with(&ask.folder))
+            });
         }
         if let Some(same) = self.asks.iter_mut().find(|a| {
             a.kind == ask.kind
@@ -368,12 +475,16 @@ impl Store {
     }
 
     /// The person's answer to ask `id`. Allow on a read ask makes its grant (`new_id`, until
-    /// `expires_at`) and drops the machine's read asks it covers; Allow on an owner ask lets that
-    /// one call run once within [`APPROVAL_TTL`]. Either answer drops the ask.
+    /// `expires_at`): of the ask's folder, or of every read from that machine for [`Scope::All`],
+    /// and drops the machine's read asks it covers; Allow on an owner ask lets that one call run
+    /// once within [`APPROVAL_TTL`]. Not Now on a read ask keeps its folder quiet for
+    /// [`QUIET_TTL`]. Either answer drops the ask.
+    #[allow(clippy::too_many_arguments)]
     pub fn answer(
         &mut self,
         id: &str,
         allow: bool,
+        scope: Scope,
         home: &Path,
         now: u64,
         expires_at: Option<u64>,
@@ -382,19 +493,25 @@ impl Store {
         self.prune(now);
         let at = self.asks.iter().position(|a| a.id == id).ok_or("no such ask")?;
         if !allow {
-            self.asks.remove(at);
+            let ask = self.asks.remove(at);
+            if ask.kind == AskKind::Read {
+                self.quiet.push(Quiet {
+                    machine: ask.machine,
+                    folder: ask.folder,
+                    until: now.saturating_add(QUIET_TTL),
+                });
+            }
             return Ok(None);
         }
         let ask = self.asks.get(at).cloned().ok_or("no such ask")?;
         match ask.kind {
             AskKind::Read => {
-                let mut made = grant(&ask.machine, &ask.folder, home, expires_at, new_id)?;
+                let mut made = match scope {
+                    Scope::Folder => grant(&ask.machine, &ask.folder, home, expires_at, new_id)?,
+                    Scope::All => grant_all(&ask.machine, expires_at, new_id)?,
+                };
                 made.name = ask.name.clone();
-                self.asks.retain(|a| {
-                    !(a.kind == AskKind::Read
-                        && a.machine == made.machine
-                        && a.folder.starts_with(&made.folder))
-                });
+                self.asks.retain(|a| a.id != ask.id);
                 Ok(Some(self.add_grant(made, now)))
             }
             AskKind::Owner => {

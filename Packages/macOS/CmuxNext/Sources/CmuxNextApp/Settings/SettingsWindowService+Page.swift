@@ -86,6 +86,7 @@ extension SettingsWindowService {
             },
             // Computer Use Setup (Agents): the helper's grants, the same state as the palette action.
             section("computer_use") { ["computer_use": $0.services.onboarding.computerUseSetup.pageJSON] },
+            section("read_grants") { ["read_grants": $0.services.readGrantAsk.settingsJSON] }, // Devices > Folder Access
             section("iphone") { ["iphone": $0.services.iphone.pageJSON] },
             // Settings > Server: status, version line, Restart Recommended, socket and tailnet address.
             section("server") { ["server": $0.services.serverUpdates.settingsPageJSON] },

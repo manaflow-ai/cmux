@@ -364,6 +364,9 @@ pub const CAPABILITIES: &[Capability] = &[
             method::MUX_READ_GRANT_REVOKE,
         ],
     },
+    // `_acpmux/read_grant_answer`'s `scope` ("folder" or "all"): the card offers Allow All Reads
+    // only to a daemon that makes an all-reads grant of it, never a folder grant in its place.
+    Capability { id: "read-grants-scope-v1", wire: &[] },
     // Control and Screen switched from the owner's app on another machine, by a grant a key
     // pinned here signed (`cli/consent_grant.rs`).
     Capability {
