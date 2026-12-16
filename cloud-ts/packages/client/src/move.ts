@@ -309,7 +309,7 @@ export async function handoff(
       const s = a.sessions.find((x) => x.chatId === action.chatId);
       if (action.action === "stop_local") await a.stopLocal(action.chatId);
       else if (action.action === "move_to_cloud" && s) {
-        await a.stopLocal(action.chatId);
+        // moveToCloud probes the target before freezing this local harness.
         await moveToCloud(client, { ...s, hostId: a.hostId }, { home: a.home, prompt: s.working ? "Continue." : undefined });
       } else if (action.action === "bring_back") await bringBack(client, action.chatId, { home: a.home });
       out.push({ action });
