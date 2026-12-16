@@ -456,7 +456,8 @@ public final class MacHomeFeed {
             let identity = ChiefIdentity(chiefID: agent ?? "agent_unknown", title: route.title,
                                          avatar: homeInitials(route.title))
             // An agent's recording on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
-            let files = LinkFileArtifactSource(macName: String(localized: "your Mac", bundle: .module), baseDirectory: nil) { link }
+            // English, as LinkFileArtifactSource's messages it goes into ("Connect to your Mac to open …") still are.
+            let files = LinkFileArtifactSource(macName: "your Mac", baseDirectory: nil) { link }
             // Its photo and file bytes go over a channel of their own, as the Mac Chief's do.
             let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID,
                                              movies: .over(files),

@@ -1652,6 +1652,2504 @@
           }
         }
       }
+    },
+    "Main": {
+      "comment": "HomeChiefs.swift: tag after a Chief's name in Home marking the main (default) Chief conversation.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Main"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Haupt"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Principal"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Principal"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الرئيسي"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "メイン"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "기본"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "主要"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "主要"}}
+      }
+    },
+    "Cloud": {
+      "comment": "HomeChiefs.swift, ChiefHome.swift, HomeMacLabels.swift: tag naming where a Chief runs: in cmux Cloud rather than on a Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cloud"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Cloud"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Cloud"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Nube"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "السحابة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "クラウド"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "클라우드"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "云端"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "雲端"}}
+      }
+    },
+    "Paired server": {
+      "comment": "HomeChiefs.swift: tag for a Chief running on a paired server that has no name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Paired server"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gekoppelter Server"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Serveur jumelé"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Servidor enlazado"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "خادم مقترن"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ペアリング済みサーバ"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "페어링된 서버"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已配对的服务器"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已配對的伺服器"}}
+      }
+    },
+    "Awake": {
+      "comment": "ChiefComputer.swift: state row of Chief's Computer card: the computer is awake.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Awake"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Aktiv"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Actif"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Activo"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "نشط"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "起動中"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "활성"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已唤醒"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已喚醒"}}
+      }
+    },
+    "Asleep": {
+      "comment": "ChiefComputer.swift: state row of Chief's Computer card: the computer is asleep.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Asleep"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Im Ruhezustand"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En veille"}},
+        "es": {"stringUnit": {"state": "translated", "value": "En reposo"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "في وضع السكون"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "スリープ中"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "잠자기"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "睡眠中"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "睡眠中"}}
+      }
+    },
+    "Waking up": {
+      "comment": "ChiefComputer.swift: state row of Chief's Computer card: the computer is waking up.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Waking up"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird aktiviert"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Sortie de veille"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Activándose"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ التنشيط"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "スリープ解除中"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "깨우는 중"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在唤醒"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在喚醒"}}
+      }
+    },
+    "Unavailable": {
+      "comment": "ChiefComputer.swift: state row of Chief's Computer card: the computer is unavailable.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Unavailable"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht verfügbar"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Indisponible"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No disponible"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "غير متوفر"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "利用不可"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "사용할 수 없음"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不可用"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法使用"}}
+      }
+    },
+    "Done": {
+      "comment": "ChiefChatColorsSheet.swift: toolbar button that closes the chat colors sheet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Done"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Fertig"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "OK"}},
+        "es": {"stringUnit": {"state": "translated", "value": "OK"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "完了"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "완료"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "完成"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "完成"}}
+      }
+    },
+    "Chief": {
+      "comment": "ChiefConversationScreen.swift, ChiefHome.swift, ChiefSources.swift: the product name Chief, used as the tab and screen title and the avatar spoken label; not translated.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief"}}
+      },
+      "shouldTranslate": false
+    },
+    "Sign in to see this conversation.": {
+      "comment": "ChiefHome.swift: empty state shown in place of a Cloud conversation when signed out.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign in to see this conversation."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Melde dich an, um diese Unterhaltung zu sehen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connectez-vous pour voir cette conversation."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Inicia sesión para ver esta conversación."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سجّل الدخول لرؤية هذه المحادثة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この会話を表示するにはサインインしてください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 대화를 보려면 로그인하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "登录以查看此对话。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "登入以檢視此對話。"}}
+      }
+    },
+    "A new Cloud Chief with its own conversation and memory.": {
+      "comment": "ChiefHome.swift: message of the New Chief confirmation alert.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "A new Cloud Chief with its own conversation and memory."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ein neuer Cloud Chief mit eigener Unterhaltung und eigenem Gedächtnis."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Un nouveau Cloud Chief avec sa propre conversation et sa propre mémoire."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Un nuevo Cloud Chief con su propia conversación y memoria."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Cloud Chief جديد بمحادثته وذاكرته الخاصة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "独自の会話とメモリを持つ新しい Cloud Chief。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "자체 대화와 메모리를 가진 새 Cloud Chief입니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "拥有独立对话和记忆的新 Cloud Chief。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "擁有獨立對話和記憶的新 Cloud Chief。"}}
+      }
+    },
+    "Try Again": {
+      "comment": "ChiefHome.swift, ChiefConversationScreen.swift, ChiefSettingsView.swift: button that retries connecting to Chief or loading its settings.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Try Again"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Erneut versuchen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Réessayer"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Reintentar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إعادة المحاولة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "もう一度試す"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "다시 시도"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "重试"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "再試一次"}}
+      }
+    },
+    "New Message": {
+      "comment": "ChiefHome.swift: Chief tab header menu item that starts a new message.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "New Message"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Neue Nachricht"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Nouveau message"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Nuevo mensaje"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "رسالة جديدة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "新規メッセージ"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "새로운 메시지"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "新消息"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "新訊息"}}
+      }
+    },
+    "Agent": {
+      "comment": "ChiefHome.swift: subtitle of an agent chat tab in the Chief switcher when its harness is unknown; followed by \" · \" and the workspace name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Agent"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Agent"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Agent"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Agente"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "وكيل"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "エージェント"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "에이전트"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "代理"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "代理程式"}}
+      }
+    },
+    "Message": {
+      "comment": "ChiefConversationScreen.swift, ChiefSettingsView.swift: compose field placeholder in a conversation with people, and the Message quick action in Chief's info.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Message"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nachricht"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Message"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Mensaje"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "رسالة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "メッセージ"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "메시지"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "消息"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "訊息"}}
+      }
+    },
+    "Message Chief": {
+      "comment": "ChiefConversationScreen.swift: compose field placeholder in the Chief conversation.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Message Chief"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nachricht an Chief"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Message à Chief"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Mensaje a Chief"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مراسلة Chief"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief にメッセージ"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief에게 메시지 보내기"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "给 Chief 发消息"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "傳訊息給 Chief"}}
+      }
+    },
+    "Opens Chief's settings": {
+      "comment": "ChiefConversationScreen.swift: VoiceOver hint on the Chief avatar in the conversation header.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Opens Chief's settings"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Öffnet die Einstellungen von Chief"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ouvre les réglages de Chief"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Abre los ajustes de Chief"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يفتح إعدادات Chief"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief の設定を開きます"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief 설정을 엽니다"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "打开 Chief 的设置"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "打開 Chief 的設定"}}
+      }
+    },
+    "OK": {
+      "comment": "ChiefConversationScreen.swift: button that dismisses an alert.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "OK"}},
+        "de": {"stringUnit": {"state": "translated", "value": "OK"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "OK"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Aceptar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "حسنًا"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "OK"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "확인"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "好"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "好"}}
+      }
+    },
+    "Sent to Cloud Chief": {
+      "comment": "ChiefConversationScreen.swift: alert title after a message was sent to Cloud Chief instead of the offline Mac Chief.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sent to Cloud Chief"}},
+        "de": {"stringUnit": {"state": "translated", "value": "An Cloud Chief gesendet"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Envoyé à Cloud Chief"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Enviado a Cloud Chief"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم الإرسال إلى Cloud Chief"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Cloud Chief に送信しました"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Cloud Chief에게 보냄"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已发送给 Cloud Chief"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已傳送給 Cloud Chief"}}
+      }
+    },
+    "Untitled": {
+      "comment": "MacHome.swift: title of a Mac Chief conversation that has no name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Untitled"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ohne Titel"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Sans titre"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Sin título"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "بلا عنوان"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "名称未設定"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "제목 없음"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "未命名"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "未命名"}}
+      }
+    },
+    "Your Mac isn't connected.": {
+      "comment": "MacHome.swift: error when opening a Mac conversation while the phone has no link to the Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your Mac isn't connected."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Mac ist nicht verbunden."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre Mac n’est pas connecté."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu Mac no está conectado."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Mac الخاص بك غير متصل."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac が接続されていません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac이 연결되어 있지 않습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的 Mac 未连接。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的 Mac 未連線。"}}
+      }
+    },
+    "The Mac's link changed.": {
+      "comment": "MacHome.swift: error when the link to the Mac changed while a conversation was opening.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The Mac's link changed."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Die Verbindung zum Mac hat sich geändert."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "La connexion au Mac a changé."}},
+        "es": {"stringUnit": {"state": "translated", "value": "La conexión con el Mac ha cambiado."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تغيّر اتصال Mac."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac との接続が変わりました。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac 연결이 변경되었습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "与 Mac 的连接已更改。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "與 Mac 的連線已變更。"}}
+      }
+    },
+    "your Mac": {
+      "comment": "MacHome.swift, ChiefSettingsView.swift: name used for the person's Mac when its own name is unknown, inside other text (e.g. where a file is read from).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "your Mac"}},
+        "de": {"stringUnit": {"state": "translated", "value": "deinem Mac"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "votre Mac"}},
+        "es": {"stringUnit": {"state": "translated", "value": "tu Mac"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Mac الخاص بك"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "お使いの Mac"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "사용자의 Mac"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的 Mac"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的 Mac"}}
+      }
+    },
+    "Connecting to your Mac…": {
+      "comment": "MacHome.swift: bar title over a conversation shown from saved messages while the link to the Mac opens.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Connecting to your Mac…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbindung mit deinem Mac wird hergestellt…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connexion à votre Mac…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Conectando con tu Mac…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ الاتصال بـMac الخاص بك…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac に接続中…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac에 연결하는 중…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在连接你的 Mac…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在連線你的 Mac…"}}
+      }
+    },
+    "Showing the last messages. New ones load when it connects.": {
+      "comment": "MacHome.swift: bar line under \"Connecting to your Mac…\" explaining saved messages are shown.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Showing the last messages. New ones load when it connects."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Die letzten Nachrichten werden angezeigt. Neue werden geladen, sobald die Verbindung steht."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Affichage des derniers messages. Les nouveaux se chargeront à la connexion."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Se muestran los últimos mensajes. Los nuevos se cargarán al conectarse."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يتم عرض آخر الرسائل. ستُحمَّل الرسائل الجديدة عند الاتصال."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最後のメッセージを表示しています。接続すると新しいメッセージが読み込まれます。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "마지막 메시지를 표시하는 중입니다. 연결되면 새 메시지를 불러옵니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在显示最近的消息。连接后将加载新消息。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在顯示最近的訊息。連線後將載入新訊息。"}}
+      }
+    },
+    "Not connected to your Mac": {
+      "comment": "MacConversationScreen.swift, ChiefSettingsView.swift: bar title over a conversation whose link to the Mac dropped; also Chief's status line.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Not connected to your Mac"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht mit deinem Mac verbunden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Non connecté à votre Mac"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Sin conexión con tu Mac"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "غير متصل بـMac الخاص بك"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac に接続されていません"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac에 연결되지 않음"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "未连接到你的 Mac"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "未連線至你的 Mac"}}
+      }
+    },
+    "What you send waits until it reconnects.": {
+      "comment": "MacConversationScreen.swift: bar line under \"Not connected to your Mac\": sent messages wait.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "What you send waits until it reconnects."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Was du sendest, wartet, bis die Verbindung wieder besteht."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ce que vous envoyez attendra la reconnexion."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Lo que envíes esperará hasta que se vuelva a conectar."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ما ترسله ينتظر حتى تتم إعادة الاتصال."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "送信した内容は再接続されるまで待機します。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "보내는 내용은 다시 연결될 때까지 대기합니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你发送的内容会等待重新连接。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你傳送的內容會等待重新連線。"}}
+      }
+    },
+    "Computer": {
+      "comment": "ChiefComputerCard.swift: section header of the card showing Chief's computer screen.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Computer"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Computer"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ordinateur"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ordenador"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الكمبيوتر"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "コンピュータ"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "컴퓨터"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "电脑"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "電腦"}}
+      }
+    },
+    "Computer isn't available": {
+      "comment": "ChiefComputerCard.swift: message in the Computer card when Chief's computer can't be shown.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Computer isn't available"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Computer ist nicht verfügbar"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "L’ordinateur n’est pas disponible"}},
+        "es": {"stringUnit": {"state": "translated", "value": "El ordenador no está disponible"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الكمبيوتر غير متوفر"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "コンピュータを利用できません"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "컴퓨터를 사용할 수 없음"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "电脑不可用"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "電腦無法使用"}}
+      }
+    },
+    "Computer is asleep": {
+      "comment": "ChiefComputerCard.swift: message in the Computer card when Chief's computer is asleep.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Computer is asleep"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Computer ist im Ruhezustand"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "L’ordinateur est en veille"}},
+        "es": {"stringUnit": {"state": "translated", "value": "El ordenador está en reposo"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الكمبيوتر في وضع السكون"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "コンピュータはスリープ中です"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "컴퓨터가 잠자기 상태임"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "电脑处于睡眠状态"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "電腦處於睡眠狀態"}}
+      }
+    },
+    "Waking up…": {
+      "comment": "ChiefComputerCard.swift: label under a spinner while Chief's computer wakes up.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Waking up…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird aktiviert…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Sortie de veille…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Activándose…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ التنشيط…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "スリープ解除中…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "깨우는 중…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在唤醒…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在喚醒…"}}
+      }
+    },
+    "Message unsent": {
+      "comment": "ChiefAlerts.swift, ChiefSession.swift: notification body and conversation list preview for a message its sender unsent.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Message unsent"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nachricht widerrufen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Message annulé"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Mensaje anulado"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم إلغاء إرسال الرسالة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "メッセージの送信を取り消しました"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "메시지 전송 취소됨"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "消息已撤回"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "訊息已收回"}}
+      }
+    },
+    "Attachment": {
+      "comment": "ChiefAlerts.swift, ChiefSession.swift: notification body and list preview for a message that is only an attachment.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Attachment"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Anhang"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Pièce jointe"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Archivo adjunto"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مرفق"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "添付ファイル"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "첨부 파일"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "附件"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "附件"}}
+      }
+    },
+    "Runs your agents": {
+      "comment": "ChiefCompose.swift: line under Chief's name in the New Message recipient list.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Runs your agents"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Führt deine Agents aus"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Exécute vos agents"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ejecuta tus agentes"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يشغّل وكلاءك"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "エージェントを実行します"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "에이전트를 실행합니다"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "运行你的代理"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "執行你的代理程式"}}
+      }
+    },
+    "Invite to %@": {
+      "comment": "HomeNewMessage.swift: alert title asking to invite someone to a team; %@ is the team name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Invite to %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zu %@ einladen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Inviter dans %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Invitar a %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "دعوة إلى %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ に招待"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에 초대"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "邀请加入 %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "邀請加入 %@"}}
+      }
+    },
+    "%1$@ gets an email with a link to join %2$@.": {
+      "comment": "HomeNewMessage.swift: message of the invite alert; %1$@ is the email address, %2$@ the team name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%1$@ gets an email with a link to join %2$@."}},
+        "de": {"stringUnit": {"state": "translated", "value": "%1$@ erhält eine E-Mail mit einem Link, um %2$@ beizutreten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%1$@ recevra un e-mail avec un lien pour rejoindre %2$@."}},
+        "es": {"stringUnit": {"state": "translated", "value": "%1$@ recibirá un correo con un enlace para unirse a %2$@."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سيتلقى %1$@ بريدًا إلكترونيًا يحتوي على رابط للانضمام إلى %2$@."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%1$@ に %2$@ への参加リンクを記載したメールが届きます。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%1$@에게 %2$@에 참여할 수 있는 링크가 포함된 이메일이 전송됩니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%1$@ 将收到一封包含加入 %2$@ 链接的电子邮件。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%1$@ 將收到一封包含加入 %2$@ 連結的電子郵件。"}}
+      }
+    },
+    "Cancel": {
+      "comment": "HomeNewMessage.swift: cancel button of the invite alert.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cancel"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abbrechen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Annuler"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cancelar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إلغاء"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "キャンセル"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "취소"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "取消"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "取消"}}
+      }
+    },
+    "Send Invite": {
+      "comment": "HomeNewMessage.swift: button of the invite alert that sends the team invitation.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Send Invite"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Einladung senden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Envoyer l’invitation"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Enviar invitación"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إرسال الدعوة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "招待を送信"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "초대 보내기"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "发送邀请"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "傳送邀請"}}
+      }
+    },
+    "New Chief…": {
+      "comment": "HomeNewMessageDirectory.swift: action row in New Message's recipient list that creates a new Cloud Chief.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "New Chief…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Neuer Chief…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Nouveau Chief…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Nuevo Chief…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Chief جديد…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "新規 Chief…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "새로운 Chief…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "新建 Chief…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "新增 Chief…"}}
+      }
+    },
+    "Invite to cmux…": {
+      "comment": "HomeNewMessageDirectory.swift: action row in New Message's recipient list that invites someone to cmux.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Invite to cmux…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zu cmux einladen…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Inviter sur cmux…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Invitar a cmux…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "دعوة إلى cmux…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux に招待…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux에 초대…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "邀请加入 cmux…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "邀請加入 cmux…"}}
+      }
+    },
+    "Chiefs": {
+      "comment": "HomeNewMessageDirectory.swift: section header in New Message's recipient list listing Chiefs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chiefs"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chiefs"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chiefs"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chiefs"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Chiefs"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief"}}
+      }
+    },
+    "Team": {
+      "comment": "HomeNewMessageDirectory.swift: section header in New Message's recipient list listing teammates.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Team"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Team"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Équipe"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Equipo"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الفريق"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "チーム"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "팀"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "团队"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "團隊"}}
+      }
+    },
+    "Invite %1$@ to %2$@": {
+      "comment": "HomeNewMessageDirectory.swift: action row inviting a typed address to the team; %1$@ is the email address, %2$@ the team name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Invite %1$@ to %2$@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%1$@ zu %2$@ einladen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Inviter %1$@ dans %2$@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Invitar a %1$@ a %2$@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "دعوة %1$@ إلى %2$@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%1$@ を %2$@ に招待"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%1$@을(를) %2$@에 초대"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "邀请 %1$@ 加入 %2$@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "邀請 %1$@ 加入 %2$@"}}
+      }
+    },
+    "Add someone in To: first.": {
+      "comment": "HomeNewMessageDirectory.swift: error when sending a new message with no recipient; \"To:\" is the recipient field's label.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Add someone in To: first."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Füge zuerst jemanden unter „An:“ hinzu."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ajoutez d’abord quelqu’un dans « À : »."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Primero añade a alguien en «Para:»."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أضف شخصًا في «إلى:» أولًا."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "先に「宛先:」に誰かを追加してください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "먼저 '받는 사람:'에 사람을 추가하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请先在“收件人：”中添加联系人。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "請先在「收件人：」中加入聯絡人。"}}
+      }
+    },
+    "A Chief or agent chat on your Mac can't join a group. Start the group with Cloud Chiefs and teammates.": {
+      "comment": "HomeNewMessageDirectory.swift: error when a group message includes a Mac Chief or agent chat.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "A Chief or agent chat on your Mac can't join a group. Start the group with Cloud Chiefs and teammates."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ein Chief oder Agent-Chat auf deinem Mac kann keiner Gruppe beitreten. Starte die Gruppe mit Cloud Chiefs und Teammitgliedern."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Un Chief ou une discussion d’agent sur votre Mac ne peut pas rejoindre un groupe. Créez le groupe avec des Cloud Chiefs et des membres de l’équipe."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Un Chief o un chat de agente en tu Mac no puede unirse a un grupo. Empieza el grupo con Cloud Chiefs y compañeros de equipo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا يمكن لـChief أو دردشة وكيل على Mac الخاص بك الانضمام إلى مجموعة. ابدأ المجموعة مع Cloud Chiefs وزملاء الفريق."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac 上の Chief やエージェントチャットはグループに参加できません。Cloud Chief とチームメンバーでグループを始めてください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac의 Chief나 에이전트 채팅은 그룹에 참여할 수 없습니다. Cloud Chief와 팀원으로 그룹을 시작하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你 Mac 上的 Chief 或代理聊天无法加入群组。请使用 Cloud Chief 和团队成员发起群组。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你 Mac 上的 Chief 或代理程式聊天無法加入群組。請使用 Cloud Chief 和團隊成員發起群組。"}}
+      }
+    },
+    "cmux Cloud answered something the phone can't read.": {
+      "comment": "HomeNewMessageDirectory.swift, AccountCloud.swift: error when cmux Cloud's reply can't be parsed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "cmux Cloud answered something the phone can't read."}},
+        "de": {"stringUnit": {"state": "translated", "value": "cmux Cloud hat etwas geantwortet, das das Telefon nicht lesen kann."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "cmux Cloud a renvoyé une réponse que le téléphone ne peut pas lire."}},
+        "es": {"stringUnit": {"state": "translated", "value": "cmux Cloud ha respondido algo que el teléfono no puede leer."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أرسلت cmux Cloud ردًا لا يمكن للهاتف قراءته."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux Cloud から電話で読み取れない応答が返されました。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux Cloud가 휴대폰에서 읽을 수 없는 응답을 보냈습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "cmux Cloud 返回了手机无法读取的内容。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "cmux Cloud 回傳了手機無法讀取的內容。"}}
+      }
+    },
+    "You can't message them yet. They may need to join your team first.": {
+      "comment": "HomeNewMessageDirectory.swift: New Message error when the recipient isn't reachable yet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You can't message them yet. They may need to join your team first."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Du kannst ihnen noch keine Nachricht senden. Möglicherweise müssen sie zuerst deinem Team beitreten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vous ne pouvez pas encore leur envoyer de message. Ils doivent peut-être d’abord rejoindre votre équipe."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Aún no puedes enviarles mensajes. Puede que primero tengan que unirse a tu equipo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا يمكنك مراسلتهم بعد. قد يلزمهم الانضمام إلى فريقك أولًا."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "まだメッセージを送信できません。先にチームへの参加が必要な可能性があります。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "아직 메시지를 보낼 수 없습니다. 먼저 팀에 참여해야 할 수 있습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你还不能给对方发消息。对方可能需要先加入你的团队。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你還不能傳訊息給對方。對方可能需要先加入你的團隊。"}}
+      }
+    },
+    "Too many new conversations. Try again in a minute.": {
+      "comment": "HomeNewMessageDirectory.swift: New Message error when rate limited.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Too many new conversations. Try again in a minute."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zu viele neue Unterhaltungen. Versuche es in einer Minute erneut."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Trop de nouvelles conversations. Réessayez dans une minute."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Demasiadas conversaciones nuevas. Vuelve a intentarlo en un minuto."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "محادثات جديدة كثيرة جدًا. أعد المحاولة بعد دقيقة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "新しい会話が多すぎます。1 分後にもう一度お試しください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "새 대화가 너무 많습니다. 1분 후에 다시 시도하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "新对话过多。请一分钟后重试。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "新對話過多。請一分鐘後再試一次。"}}
+      }
+    },
+    "That isn't a valid email address or phone number.": {
+      "comment": "HomeNewMessageDirectory.swift: New Message error for an invalid invite address.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "That isn't a valid email address or phone number."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Das ist keine gültige E-Mail-Adresse oder Telefonnummer."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ce n’est pas une adresse e-mail ni un numéro de téléphone valide."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No es una dirección de correo ni un número de teléfono válidos."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "هذا ليس عنوان بريد إلكتروني أو رقم هاتف صالحًا."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "有効なメールアドレスまたは電話番号ではありません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "유효한 이메일 주소 또는 전화번호가 아닙니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这不是有效的电子邮件地址或电话号码。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這不是有效的電子郵件地址或電話號碼。"}}
+      }
+    },
+    "Email": {
+      "comment": "HomeNewMessageDirectory.swift: detail line under a typed recipient that is an email address.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Email"}},
+        "de": {"stringUnit": {"state": "translated", "value": "E-Mail"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "E-mail"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Correo"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "البريد الإلكتروني"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "メール"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이메일"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "电子邮件"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "電子郵件"}}
+      }
+    },
+    "Phone": {
+      "comment": "HomeNewMessageDirectory.swift: detail line under a typed recipient that is a phone number.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Phone"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Telefon"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Téléphone"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Teléfono"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الهاتف"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "電話"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "전화"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "电话"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "電話"}}
+      }
+    },
+    "Active %@": {
+      "comment": "HomeNewMessageDirectory.swift: recipient detail telling apart same-named contacts; %@ is a relative time such as \"2 hours ago\".",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Active %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Aktiv %@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Actif %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Activo %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "نشط %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "アクティブ：%@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "활동: %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "活跃于 %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "活躍於 %@"}}
+      }
+    },
+    "No messages yet": {
+      "comment": "HomeNewMessageDirectory.swift: recipient detail for a same-named contact with no conversation yet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No messages yet"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Noch keine Nachrichten"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aucun message pour l’instant"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Aún no hay mensajes"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا توجد رسائل بعد"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "メッセージはまだありません"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "아직 메시지 없음"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "暂无消息"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "尚無訊息"}}
+      }
+    },
+    "Your Mac is offline. Only text can wait for it.": {
+      "comment": "ChiefReplicaBackend.swift: error when sending an attachment or action while the Mac is offline and Chief runs on its cloud copy.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your Mac is offline. Only text can wait for it."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Mac ist offline. Nur Text kann auf ihn warten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre Mac est hors ligne. Seul le texte peut l’attendre."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu Mac está sin conexión. Solo el texto puede esperar a que vuelva."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Mac الخاص بك غير متصل. يمكن للنص فقط انتظاره."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac がオフラインです。待機できるのはテキストのみです。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac이 오프라인입니다. 텍스트만 대기할 수 있습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的 Mac 已离线。只有文本可以等待它上线。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的 Mac 已離線。只有文字可以等待它上線。"}}
+      }
+    },
+    "The connection dropped; try again.": {
+      "comment": "ChiefReplicaBackend.swift: error when the connection to Chief's cloud copy dropped before a reply.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The connection dropped; try again."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Die Verbindung wurde getrennt. Versuche es erneut."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "La connexion a été interrompue ; réessayez."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Se ha perdido la conexión; vuelve a intentarlo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "انقطع الاتصال؛ أعد المحاولة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "接続が切断されました。もう一度お試しください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "연결이 끊어졌습니다. 다시 시도하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "连接已断开，请重试。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "連線已中斷，請再試一次。"}}
+      }
+    },
+    "Chief hasn't started on this Mac yet. Open Home in cmux on the Mac to start it.": {
+      "comment": "ChiefDaemonBackend.swift: reason shown when the Mac has no Chief conversation yet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief hasn't started on this Mac yet. Open Home in cmux on the Mac to start it."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief wurde auf diesem Mac noch nicht gestartet. Öffne „Home“ in cmux auf dem Mac, um ihn zu starten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chief n’a pas encore démarré sur ce Mac. Ouvrez Home dans cmux sur le Mac pour le lancer."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chief aún no se ha iniciado en este Mac. Abre Home en cmux en el Mac para iniciarlo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم يبدأ Chief على جهاز Mac هذا بعد. افتح Home في cmux على Mac لتشغيله."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この Mac ではまだ Chief が起動していません。Mac の cmux で Home を開いて起動してください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 Mac에서 Chief가 아직 시작되지 않았습니다. Mac의 cmux에서 Home을 열어 시작하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 尚未在这台 Mac 上启动。在 Mac 上的 cmux 中打开 Home 以启动它。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 尚未在這部 Mac 上啟動。在 Mac 上的 cmux 中打開 Home 以啟動它。"}}
+      }
+    },
+    "Not sent: your Mac doesn't have this answer. Try again.": {
+      "comment": "ChiefQuestions.swift: status under a question card when the answer never reached the Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Not sent: your Mac doesn't have this answer. Try again."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht gesendet: Dein Mac hat diese Antwort nicht. Versuche es erneut."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Non envoyé : votre Mac n’a pas reçu cette réponse. Réessayez."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No enviado: tu Mac no tiene esta respuesta. Vuelve a intentarlo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم يتم الإرسال: لا يملك Mac الخاص بك هذه الإجابة. أعد المحاولة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "未送信：Mac にこの回答が届いていません。もう一度お試しください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "전송되지 않음: Mac에 이 답변이 없습니다. 다시 시도하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "未发送：你的 Mac 没有收到此回答。请重试。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "未傳送：你的 Mac 沒有收到此回答。請再試一次。"}}
+      }
+    },
+    "Chief no longer needs this answer.": {
+      "comment": "ChiefQuestions.swift: status under a question card when the question was already closed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief no longer needs this answer."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief benötigt diese Antwort nicht mehr."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chief n’a plus besoin de cette réponse."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chief ya no necesita esta respuesta."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم يعد Chief بحاجة إلى هذه الإجابة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief はこの回答を必要としなくなりました。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief에게 더 이상 이 답변이 필요하지 않습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 不再需要此回答。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 不再需要此回答。"}}
+      }
+    },
+    "Not sent: the answer doesn't fit the question.": {
+      "comment": "ChiefQuestions.swift: status under a question card when the Mac rejected the answer as invalid.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Not sent: the answer doesn't fit the question."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht gesendet: Die Antwort passt nicht zur Frage."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Non envoyé : la réponse ne correspond pas à la question."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No enviado: la respuesta no corresponde a la pregunta."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم يتم الإرسال: الإجابة لا تناسب السؤال."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "未送信：回答が質問に合っていません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "전송되지 않음: 답변이 질문에 맞지 않습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "未发送：回答与问题不符。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "未傳送：回答與問題不符。"}}
+      }
+    },
+    "Not sent: Chief on your Mac didn't take the answer. Try again.": {
+      "comment": "ChiefQuestions.swift: status under a question card when the Mac refused the answer for another reason.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Not sent: Chief on your Mac didn't take the answer. Try again."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht gesendet: Chief auf deinem Mac hat die Antwort nicht angenommen. Versuche es erneut."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Non envoyé : Chief sur votre Mac n’a pas accepté la réponse. Réessayez."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No enviado: Chief en tu Mac no ha aceptado la respuesta. Vuelve a intentarlo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم يتم الإرسال: لم يقبل Chief على Mac الخاص بك الإجابة. أعد المحاولة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "未送信：Mac の Chief が回答を受け付けませんでした。もう一度お試しください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "전송되지 않음: Mac의 Chief가 답변을 받지 않았습니다. 다시 시도하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "未发送：你 Mac 上的 Chief 未接受此回答。请重试。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "未傳送：你 Mac 上的 Chief 未接受此回答。請再試一次。"}}
+      }
+    },
+    "Sending…": {
+      "comment": "ChiefQuestions.swift: status under a question card while the answer is being sent.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sending…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird gesendet…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Envoi…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Enviando…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ الإرسال…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "送信中…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "보내는 중…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在发送…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在傳送…"}}
+      }
+    },
+    "Sent": {
+      "comment": "ChiefQuestions.swift: status under a question card after the answer was sent.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sent"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gesendet"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Envoyé"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Enviado"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم الإرسال"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "送信済み"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "보냄"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已发送"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已傳送"}}
+      }
+    },
+    "Couldn't confirm. Chief may have it.": {
+      "comment": "ChiefQuestions.swift: status under a question card when delivery of the answer couldn't be confirmed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't confirm. Chief may have it."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht bestätigt. Chief hat sie möglicherweise erhalten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Confirmation impossible. Chief l’a peut-être reçue."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se ha podido confirmar. Puede que Chief la tenga."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر التأكيد. ربما تلقّاها Chief."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "確認できませんでした。Chief に届いている可能性があります。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "확인할 수 없습니다. Chief가 받았을 수 있습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法确认。Chief 可能已收到。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法確認。Chief 可能已收到。"}}
+      }
+    },
+    "Checking with your Mac…": {
+      "comment": "ChiefQuestions.swift: status under a question card while the phone asks the Mac whether the answer arrived.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Checking with your Mac…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird mit deinem Mac abgeglichen…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vérification auprès de votre Mac…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Comprobando con tu Mac…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ التحقق مع Mac الخاص بك…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac に確認中…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac에 확인하는 중…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在向你的 Mac 确认…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在向你的 Mac 確認…"}}
+      }
+    },
+    "The attachment couldn't upload. Try again.": {
+      "comment": "ChiefCloudBackend.swift: error when an attachment upload to cmux Cloud failed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The attachment couldn't upload. Try again."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Der Anhang konnte nicht hochgeladen werden. Versuche es erneut."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de téléverser la pièce jointe. Réessayez."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se ha podido subir el archivo adjunto. Vuelve a intentarlo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر تحميل المرفق. أعد المحاولة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "添付ファイルをアップロードできませんでした。もう一度お試しください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "첨부 파일을 업로드할 수 없습니다. 다시 시도하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法上传附件。请重试。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法上傳附件。請再試一次。"}}
+      }
+    },
+    "The photo didn't finish uploading. Try again.": {
+      "comment": "ChiefCloudBackend.swift: error when a message names a photo that never finished uploading.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The photo didn't finish uploading. Try again."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Das Foto wurde nicht vollständig hochgeladen. Versuche es erneut."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Le téléversement de la photo n’est pas terminé. Réessayez."}},
+        "es": {"stringUnit": {"state": "translated", "value": "La foto no ha terminado de subirse. Vuelve a intentarlo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم يكتمل تحميل الصورة. أعد المحاولة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "写真のアップロードが完了しませんでした。もう一度お試しください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "사진 업로드가 완료되지 않았습니다. 다시 시도하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "照片未完成上传。请重试。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "照片未完成上傳。請再試一次。"}}
+      }
+    },
+    "I'm using cmux to run my coding agents from my phone. Try it:": {
+      "comment": "ChiefInvite.swift: note shared above the invite link in the share sheet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "I'm using cmux to run my coding agents from my phone. Try it:"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ich steuere meine Coding-Agents mit cmux vom Telefon aus. Probier es aus:"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "J’utilise cmux pour piloter mes agents de code depuis mon téléphone. Essayez :"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Uso cmux para ejecutar mis agentes de programación desde el móvil. Pruébalo:"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أستخدم cmux لتشغيل وكلاء البرمجة من هاتفي. جرّبه:"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux を使ってスマートフォンからコーディングエージェントを動かしています。試してみてください："}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux로 휴대폰에서 코딩 에이전트를 실행하고 있어요. 사용해 보세요:"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "我在用 cmux 从手机上运行我的编程代理。试试看："}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "我在用 cmux 從手機上執行我的程式設計代理程式。試試看："}}
+      }
+    },
+    "Invite to cmux": {
+      "comment": "ChiefInvite.swift: share button title and its spoken label for inviting someone to cmux.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Invite to cmux"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zu cmux einladen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Inviter sur cmux"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Invitar a cmux"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "دعوة إلى cmux"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux に招待"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux에 초대"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "邀请加入 cmux"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "邀請加入 cmux"}}
+      }
+    },
+    "Try cmux": {
+      "comment": "ChiefInvite.swift: subject line of the shared invite (e.g. in Mail).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Try cmux"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Probier cmux aus"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Essayez cmux"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Prueba cmux"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جرّب cmux"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux を試そう"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux 사용해 보기"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "试试 cmux"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "試試 cmux"}}
+      }
+    },
+    "Chief isn't running on this Mac. Open Home in cmux on the Mac to start it.": {
+      "comment": "ChiefControl.swift: error when Chief isn't configured on the Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief isn't running on this Mac. Open Home in cmux on the Mac to start it."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief läuft nicht auf diesem Mac. Öffne „Home“ in cmux auf dem Mac, um ihn zu starten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chief ne s’exécute pas sur ce Mac. Ouvrez Home dans cmux sur le Mac pour le lancer."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chief no se está ejecutando en este Mac. Abre Home en cmux en el Mac para iniciarlo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Chief لا يعمل على جهاز Mac هذا. افتح Home في cmux على Mac لتشغيله."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この Mac では Chief が実行されていません。Mac の cmux で Home を開いて起動してください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 Mac에서 Chief가 실행 중이지 않습니다. Mac의 cmux에서 Home을 열어 시작하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 未在这台 Mac 上运行。在 Mac 上的 cmux 中打开 Home 以启动它。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 未在這部 Mac 上執行。在 Mac 上的 cmux 中打開 Home 以啟動它。"}}
+      }
+    },
+    "Chief isn't answering on this Mac.": {
+      "comment": "ChiefControl.swift: error when Chief on the Mac doesn't respond.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief isn't answering on this Mac."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief antwortet auf diesem Mac nicht."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chief ne répond pas sur ce Mac."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chief no responde en este Mac."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Chief لا يستجيب على جهاز Mac هذا."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この Mac の Chief が応答していません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 Mac의 Chief가 응답하지 않습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这台 Mac 上的 Chief 没有响应。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這部 Mac 上的 Chief 沒有回應。"}}
+      }
+    },
+    "Yesterday": {
+      "comment": "MessagesStamp.swift: conversation timestamp for a message from yesterday.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Yesterday"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gestern"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Hier"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ayer"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أمس"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "昨日"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "어제"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "昨天"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "昨天"}}
+      }
+    },
+    "Chief isn't connected to a Mac": {
+      "comment": "ChiefSession.swift, ChiefSettingsView.swift: error when renaming or changing Chief without a Mac link.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief isn't connected to a Mac"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief ist mit keinem Mac verbunden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chief n’est connecté à aucun Mac"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chief no está conectado a un Mac"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Chief غير متصل بجهاز Mac"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief は Mac に接続されていません"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief가 Mac에 연결되어 있지 않음"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 未连接到 Mac"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 未連線至 Mac"}}
+      }
+    },
+    "Ask Chief to run agents on your Macs.": {
+      "comment": "ChiefSession.swift: conversation list preview for a Chief with no messages yet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Ask Chief to run agents on your Macs."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Bitte Chief, Agents auf deinen Macs auszuführen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Demandez à Chief d’exécuter des agents sur vos Mac."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Pide a Chief que ejecute agentes en tus Mac."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اطلب من Chief تشغيل الوكلاء على أجهزة Mac الخاصة بك."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac でエージェントを実行するよう Chief に頼みましょう。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief에게 Mac에서 에이전트를 실행하도록 요청하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "让 Chief 在你的 Mac 上运行代理。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "讓 Chief 在你的 Mac 上執行代理程式。"}}
+      }
+    },
+    "Loading automations…": {
+      "comment": "CloudAutomationsScreen.swift: spinner label while Cloud automations load.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Loading automations…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Automationen werden geladen…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chargement des automatisations…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cargando automatizaciones…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ تحميل الأتمتة…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "オートメーションを読み込み中…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "자동화를 불러오는 중…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在载入自动化…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在載入自動化…"}}
+      }
+    },
+    "Ask your Chief (\"every weekday at 9, summarize my PRs\") to make one.": {
+      "comment": "CloudAutomationsScreen.swift: description of the empty No Automations state; the quoted text is an example request.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Ask your Chief (\"every weekday at 9, summarize my PRs\") to make one."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Bitte deinen Chief („jeden Werktag um 9 meine PRs zusammenfassen“), eine zu erstellen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Demandez à votre Chief (« chaque jour de semaine à 9 h, résume mes PR ») d’en créer une."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Pide a tu Chief («cada día laborable a las 9, resume mis PR») que cree una."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اطلب من Chief الخاص بك («كل يوم عمل الساعة 9، لخّص طلبات PR الخاصة بي») إنشاء واحدة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief に（「平日の毎朝 9 時に PR を要約して」など）作成を頼みましょう。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief에게 (\"평일 오전 9시마다 내 PR 요약해 줘\") 만들어 달라고 요청하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "让你的 Chief（“每个工作日 9 点总结我的 PR”）创建一个。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "讓你的 Chief（「每個工作日 9 點總結我的 PR」）建立一個。"}}
+      }
+    },
+    "Paused": {
+      "comment": "CloudAutomationsScreen.swift, CloudMachinesScreen.swift, CloudAutomations.swift: status of a paused automation or Cloud machine, and the Paused section header.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Paused"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Pausiert"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En pause"}},
+        "es": {"stringUnit": {"state": "translated", "value": "En pausa"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "متوقف مؤقتًا"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "一時停止中"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "일시 정지됨"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已暂停"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已暫停"}}
+      }
+    },
+    "Last run failed": {
+      "comment": "CloudAutomationsScreen.swift: part of an automation row's subtitle when its last run failed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Last run failed"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Letzte Ausführung fehlgeschlagen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Échec de la dernière exécution"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Falló la última ejecución"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "فشل التشغيل الأخير"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "前回の実行に失敗"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "마지막 실행 실패"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "上次运行失败"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "上次執行失敗"}}
+      }
+    },
+    "It stops running. Its run history stays.": {
+      "comment": "CloudAutomationsScreen.swift: message of the delete automation confirmation.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "It stops running. Its run history stays."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Sie wird nicht mehr ausgeführt. Ihr Verlauf bleibt erhalten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Elle cesse de s’exécuter. Son historique est conservé."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Dejará de ejecutarse. Su historial se conserva."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سيتوقف تشغيلها. ويبقى سجل تشغيلها."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "実行は停止します。実行履歴は残ります。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "더 이상 실행되지 않습니다. 실행 기록은 유지됩니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "它将停止运行。运行记录会保留。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "它將停止執行。執行記錄會保留。"}}
+      }
+    },
+    "On": {
+      "comment": "CloudAutomationsScreen.swift: Status value of an enabled automation.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "On"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ein"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Activée"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Activada"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "قيد التشغيل"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "オン"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "켬"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "开启"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "開啟"}}
+      }
+    },
+    "No runs yet.": {
+      "comment": "CloudAutomationsScreen.swift: automation History section when it has never run.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No runs yet."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Noch keine Ausführungen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aucune exécution pour l’instant."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Aún no hay ejecuciones."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا توجد عمليات تشغيل بعد."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "まだ実行されていません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "아직 실행 기록이 없습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "尚未运行。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "尚未執行。"}}
+      }
+    },
+    "Paused at the team's spending cap.": {
+      "comment": "CloudMachines.swift: note on a Cloud machine paused because the team hit its spending cap.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Paused at the team's spending cap."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Pausiert, weil das Ausgabenlimit des Teams erreicht ist."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En pause : plafond de dépenses de l’équipe atteint."}},
+        "es": {"stringUnit": {"state": "translated", "value": "En pausa por alcanzar el límite de gasto del equipo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "متوقف مؤقتًا عند حد إنفاق الفريق."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "チームの支出上限に達したため一時停止しました。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "팀 지출 한도에 도달하여 일시 정지되었습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "因达到团队支出上限而暂停。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "因達到團隊支出上限而暫停。"}}
+      }
+    },
+    "Paused after it sat idle.": {
+      "comment": "CloudMachines.swift: note on a Cloud machine paused after being idle.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Paused after it sat idle."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nach Inaktivität pausiert."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Mise en pause après une période d’inactivité."}},
+        "es": {"stringUnit": {"state": "translated", "value": "En pausa tras estar inactiva."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "توقف مؤقتًا بعد أن ظل خاملًا."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "アイドル状態が続いたため一時停止しました。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "유휴 상태가 지속되어 일시 정지되었습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "闲置后已暂停。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "閒置後已暫停。"}}
+      }
+    },
+    "Paused: it stopped reporting.": {
+      "comment": "CloudMachines.swift: note on a Cloud machine paused because it stopped reporting.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Paused: it stopped reporting."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Pausiert: Sie hat keine Meldungen mehr gesendet."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En pause : elle ne communique plus."}},
+        "es": {"stringUnit": {"state": "translated", "value": "En pausa: ha dejado de informar."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "متوقف مؤقتًا: توقف عن الإبلاغ."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "一時停止：応答がなくなりました。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "일시 정지됨: 보고가 중단되었습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已暂停：它停止了报告。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已暫停：它停止了回報。"}}
+      }
+    },
+    "Paused from inside the machine.": {
+      "comment": "CloudMachines.swift: note on a Cloud machine paused from inside itself.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Paused from inside the machine."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Von der Maschine selbst pausiert."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Mise en pause depuis la machine."}},
+        "es": {"stringUnit": {"state": "translated", "value": "En pausa desde dentro de la máquina."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم الإيقاف المؤقت من داخل الجهاز."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "マシン内から一時停止されました。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "머신 내부에서 일시 정지되었습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已从机器内部暂停。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已從機器內部暫停。"}}
+      }
+    },
+    "Sign in to cmux to see your Cloud machines.": {
+      "comment": "CloudMachines.swift: Cloud machines error when signed out.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign in to cmux to see your Cloud machines."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Melde dich bei cmux an, um deine Cloud-Maschinen zu sehen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connectez-vous à cmux pour voir vos machines cloud."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Inicia sesión en cmux para ver tus máquinas en la nube."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سجّل الدخول إلى cmux لرؤية أجهزة السحابة الخاصة بك."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "クラウドマシンを表示するには cmux にサインインしてください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "클라우드 머신을 보려면 cmux에 로그인하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "登录 cmux 以查看你的云端机器。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "登入 cmux 以檢視你的雲端機器。"}}
+      }
+    },
+    "Approve it in your Feed to finish.": {
+      "comment": "CloudMachines.swift: notice after a Cloud machine change that waits for approval in the Feed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Approve it in your Feed to finish."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Bestätige es in deinem Feed, um abzuschließen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Approuvez-le dans votre fil pour terminer."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Apruébalo en tu feed para terminar."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "وافق عليه في موجزك للإنهاء."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "完了するにはフィードで承認してください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "완료하려면 피드에서 승인하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在你的动态中批准以完成。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "在你的動態中核准以完成。"}}
+      }
+    },
+    "Approve it in cmux on your Mac to finish.": {
+      "comment": "CloudMachines.swift: notice after a Cloud machine change that waits for approval in cmux on the Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Approve it in cmux on your Mac to finish."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Bestätige es in cmux auf deinem Mac, um abzuschließen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Approuvez-le dans cmux sur votre Mac pour terminer."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Apruébalo en cmux en tu Mac para terminar."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "وافق عليه في cmux على Mac الخاص بك للإنهاء."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "完了するには Mac の cmux で承認してください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "완료하려면 Mac의 cmux에서 승인하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在你 Mac 上的 cmux 中批准以完成。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "在你 Mac 上的 cmux 中核准以完成。"}}
+      }
+    },
+    "Couldn't reach cmux Cloud. Check your connection.": {
+      "comment": "CloudMachines.swift, CloudAutomations.swift, AccountCloud.swift: error when cmux Cloud can't be reached.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't reach cmux Cloud. Check your connection."}},
+        "de": {"stringUnit": {"state": "translated", "value": "cmux Cloud ist nicht erreichbar. Überprüfe deine Verbindung."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de joindre cmux Cloud. Vérifiez votre connexion."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se ha podido conectar con cmux Cloud. Comprueba tu conexión."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر الوصول إلى cmux Cloud. تحقق من اتصالك."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux Cloud に接続できませんでした。接続を確認してください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux Cloud에 연결할 수 없습니다. 연결 상태를 확인하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法连接 cmux Cloud。请检查你的网络连接。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法連線至 cmux Cloud。請檢查你的網路連線。"}}
+      }
+    },
+    "Your administrator turned off cmux Cloud, so Cloud machines are not shown.": {
+      "comment": "CloudMachines.swift: Cloud machines error when an administrator disabled cmux Cloud.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your administrator turned off cmux Cloud, so Cloud machines are not shown."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Administrator hat cmux Cloud deaktiviert, daher werden keine Cloud-Maschinen angezeigt."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre administrateur a désactivé cmux Cloud ; les machines cloud ne sont donc pas affichées."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu administrador ha desactivado cmux Cloud, por lo que no se muestran las máquinas en la nube."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أوقف المسؤول cmux Cloud، لذا لا تظهر أجهزة السحابة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "管理者が cmux Cloud をオフにしたため、クラウドマシンは表示されません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "관리자가 cmux Cloud를 꺼서 클라우드 머신이 표시되지 않습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的管理员已关闭 cmux Cloud，因此不显示云端机器。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的管理員已關閉 cmux Cloud，因此不顯示雲端機器。"}}
+      }
+    },
+    "Your plan doesn't include Cloud machines.": {
+      "comment": "CloudMachines.swift: error when the plan has no Cloud machines.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your plan doesn't include Cloud machines."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Tarif umfasst keine Cloud-Maschinen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre forfait n’inclut pas de machines cloud."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu plan no incluye máquinas en la nube."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا تتضمن خطتك أجهزة السحابة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "お使いのプランにはクラウドマシンが含まれていません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "요금제에 클라우드 머신이 포함되어 있지 않습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的方案不包含云端机器。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的方案不包含雲端機器。"}}
+      }
+    },
+    "You're at your plan's machine limit. Pause or delete one first.": {
+      "comment": "CloudMachines.swift: error when creating a Cloud machine beyond the plan's limit.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You're at your plan's machine limit. Pause or delete one first."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Du hast das Maschinenlimit deines Tarifs erreicht. Pausiere oder lösche zuerst eine."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vous avez atteint la limite de machines de votre forfait. Mettez-en une en pause ou supprimez-en une d’abord."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Has alcanzado el límite de máquinas de tu plan. Pausa o elimina una primero."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "وصلت إلى حد الأجهزة في خطتك. أوقف أحدها مؤقتًا أو احذفه أولًا."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "プランのマシン数の上限に達しています。先にいずれかを一時停止または削除してください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "요금제의 머신 한도에 도달했습니다. 먼저 하나를 일시 정지하거나 삭제하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你已达到方案的机器数量上限。请先暂停或删除一台。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你已達到方案的機器數量上限。請先暫停或刪除一台。"}}
+      }
+    },
+    "Your plan doesn't allow that size.": {
+      "comment": "CloudMachines.swift: error when choosing a Cloud machine size the plan doesn't allow.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your plan doesn't allow that size."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Tarif erlaubt diese Größe nicht."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre forfait n’autorise pas cette taille."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu plan no permite ese tamaño."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا تسمح خطتك بهذا الحجم."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "お使いのプランではそのサイズを選択できません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "요금제에서 해당 크기를 허용하지 않습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的方案不允许该规格。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的方案不允許該規格。"}}
+      }
+    },
+    "A machine can only grow.": {
+      "comment": "CloudMachines.swift: error when trying to shrink a Cloud machine.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "A machine can only grow."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Eine Maschine kann nur vergrößert werden."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Une machine ne peut qu’être agrandie."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Una máquina solo puede ampliarse."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا يمكن للجهاز إلا أن يكبر."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "マシンは拡張のみ可能です。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "머신은 확장만 가능합니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "机器只能升级规格。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "機器只能升級規格。"}}
+      }
+    },
+    "Your team reached its spending cap.": {
+      "comment": "CloudMachines.swift: error when the team hit its spending cap.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your team reached its spending cap."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Team hat sein Ausgabenlimit erreicht."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre équipe a atteint son plafond de dépenses."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu equipo ha alcanzado su límite de gasto."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "وصل فريقك إلى حد الإنفاق."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "チームの支出上限に達しました。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "팀이 지출 한도에 도달했습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的团队已达到支出上限。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的團隊已達到支出上限。"}}
+      }
+    },
+    "You reached your monthly Cloud budget.": {
+      "comment": "CloudMachines.swift: error when the member hit their monthly Cloud budget.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You reached your monthly Cloud budget."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Du hast dein monatliches Cloud-Budget erreicht."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vous avez atteint votre budget cloud mensuel."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Has alcanzado tu presupuesto mensual de la nube."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "وصلت إلى ميزانيتك الشهرية للسحابة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "月間のクラウド予算に達しました。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "월간 클라우드 예산에 도달했습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你已达到每月云端预算。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你已達到每月雲端預算。"}}
+      }
+    },
+    "Too many changes at once. Try again in a minute.": {
+      "comment": "CloudMachines.swift: error when Cloud machine changes are rate limited.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Too many changes at once. Try again in a minute."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zu viele Änderungen auf einmal. Versuche es in einer Minute erneut."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Trop de modifications à la fois. Réessayez dans une minute."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Demasiados cambios a la vez. Vuelve a intentarlo en un minuto."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تغييرات كثيرة جدًا في آن واحد. أعد المحاولة بعد دقيقة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "一度に変更が多すぎます。1 分後にもう一度お試しください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "한 번에 너무 많이 변경했습니다. 1분 후에 다시 시도하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "同时进行的更改过多。请一分钟后重试。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "同時進行的變更過多。請一分鐘後再試一次。"}}
+      }
+    },
+    "The request was denied.": {
+      "comment": "CloudMachines.swift: error when the approval for a Cloud machine change was denied.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The request was denied."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Die Anfrage wurde abgelehnt."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "La demande a été refusée."}},
+        "es": {"stringUnit": {"state": "translated", "value": "La solicitud ha sido denegada."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم رفض الطلب."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "リクエストは拒否されました。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "요청이 거부되었습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请求被拒绝。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "請求被拒絕。"}}
+      }
+    },
+    "The approval expired. Try again.": {
+      "comment": "CloudMachines.swift: error when the approval for a Cloud machine change expired.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The approval expired. Try again."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Die Bestätigung ist abgelaufen. Versuche es erneut."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "L’approbation a expiré. Réessayez."}},
+        "es": {"stringUnit": {"state": "translated", "value": "La aprobación ha caducado. Vuelve a intentarlo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "انتهت صلاحية الموافقة. أعد المحاولة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "承認の期限が切れました。もう一度お試しください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "승인이 만료되었습니다. 다시 시도하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "批准已过期。请重试。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "核准已過期。請再試一次。"}}
+      }
+    },
+    "Messages wait for your Mac.": {
+      "comment": "ChiefQuestionViews.swift: second line of the offline Mac banner, under the reason.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Messages wait for your Mac."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nachrichten warten auf deinen Mac."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Les messages attendent votre Mac."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Los mensajes esperan a tu Mac."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تنتظر الرسائل Mac الخاص بك."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "メッセージは Mac を待機します。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "메시지가 Mac을 기다립니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "消息会等待你的 Mac。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "訊息會等待你的 Mac。"}}
+      }
+    },
+    "Ask Cloud Chief": {
+      "comment": "ChiefQuestionViews.swift: button on the offline Mac banner that switches to Cloud Chief.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Ask Cloud Chief"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Cloud Chief fragen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Demander à Cloud Chief"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Preguntar a Cloud Chief"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اسأل Cloud Chief"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Cloud Chief に聞く"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Cloud Chief에게 묻기"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "询问 Cloud Chief"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "詢問 Cloud Chief"}}
+      }
+    },
+    "Loading Cloud machines…": {
+      "comment": "CloudMachinesScreen.swift: spinner label while Cloud machines load.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Loading Cloud machines…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Cloud-Maschinen werden geladen…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chargement des machines cloud…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cargando máquinas en la nube…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ تحميل أجهزة السحابة…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "クラウドマシンを読み込み中…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "클라우드 머신을 불러오는 중…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在载入云端机器…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在載入雲端機器…"}}
+      }
+    },
+    "Archives": {
+      "comment": "CloudMachinesScreen.swift: section header listing archives of deleted Cloud machines.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Archives"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Archive"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Archives"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Archivos"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الأرشيفات"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "アーカイブ"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "아카이브"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "归档"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "封存"}}
+      }
+    },
+    "A deleted machine's disk, kept for a while. Restore makes a new machine from it.": {
+      "comment": "CloudMachinesScreen.swift: footer of the Archives section.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "A deleted machine's disk, kept for a while. Restore makes a new machine from it."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Die Festplatte einer gelöschten Maschine, eine Zeit lang aufbewahrt. Wiederherstellen erstellt daraus eine neue Maschine."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Le disque d’une machine supprimée, conservé un certain temps. La restauration en crée une nouvelle machine."}},
+        "es": {"stringUnit": {"state": "translated", "value": "El disco de una máquina eliminada, conservado durante un tiempo. Al restaurarlo se crea una máquina nueva."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "قرص جهاز محذوف، يُحتفَظ به لفترة. تؤدي الاستعادة إلى إنشاء جهاز جديد منه."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "削除したマシンのディスクで、一定期間保持されます。復元すると、そこから新しいマシンが作成されます。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "삭제된 머신의 디스크로, 일정 기간 보관됩니다. 복원하면 이 디스크로 새 머신을 만듭니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已删除机器的磁盘，会保留一段时间。恢复会用它创建一台新机器。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已刪除機器的磁碟，會保留一段時間。還原會用它建立一台新機器。"}}
+      }
+    },
+    "A Cloud machine runs your agents while your Mac sleeps.": {
+      "comment": "CloudMachinesScreen.swift: description of the empty No Cloud Machines state.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "A Cloud machine runs your agents while your Mac sleeps."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Eine Cloud-Maschine führt deine Agents aus, während dein Mac schläft."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Une machine cloud exécute vos agents pendant que votre Mac est en veille."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Una máquina en la nube ejecuta tus agentes mientras tu Mac está en reposo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يشغّل جهاز السحابة وكلاءك أثناء سكون Mac الخاص بك."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "クラウドマシンは、Mac がスリープ中でもエージェントを実行します。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "클라우드 머신은 Mac이 잠자기 상태일 때 에이전트를 실행합니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "云端机器会在你的 Mac 睡眠时运行你的代理。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "雲端機器會在你的 Mac 睡眠時執行你的代理程式。"}}
+      }
+    },
+    "Setting up": {
+      "comment": "CloudMachinesScreen.swift: Cloud machine status while it is being provisioned.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Setting up"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird eingerichtet"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Configuration"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Configurando"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ الإعداد"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "セットアップ中"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "설정 중"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在设置"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在設定"}}
+      }
+    },
+    "Starting": {
+      "comment": "CloudMachinesScreen.swift: Cloud machine status while it starts.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Starting"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird gestartet"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Démarrage"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Iniciando"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ البدء"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "起動中"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "시작하는 중"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在启动"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在啟動"}}
+      }
+    },
+    "Running": {
+      "comment": "CloudMachinesScreen.swift, ChiefSettingsView.swift: status of a running Cloud machine or of a Chief turn still running.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Running"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Aktiv"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En cours"}},
+        "es": {"stringUnit": {"state": "translated", "value": "En ejecución"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "قيد التشغيل"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "実行中"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "실행 중"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在运行"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "執行中"}}
+      }
+    },
+    "Pausing": {
+      "comment": "CloudMachinesScreen.swift: Cloud machine status while it pauses.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Pausing"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird pausiert"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Mise en pause"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Pausando"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ الإيقاف المؤقت"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "一時停止処理中"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "일시 정지하는 중"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在暂停"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在暫停"}}
+      }
+    },
+    "Deleting": {
+      "comment": "CloudMachinesScreen.swift: Cloud machine status while it is being deleted.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Deleting"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird gelöscht"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Suppression"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eliminando"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ الحذف"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "削除中"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "삭제하는 중"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在删除"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在刪除"}}
+      }
+    },
+    "Failed": {
+      "comment": "CloudMachinesScreen.swift, ChiefSettingsView.swift: status of a failed Cloud machine or a failed Chief turn.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Failed"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Fehlgeschlagen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Échec"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Error"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "فشل"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "失敗"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "실패"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "失败"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "失敗"}}
+      }
+    },
+    "Off": {
+      "comment": "CloudMachinesScreen.swift: idle pause picker choice: never pause when idle.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Off"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Aus"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Désactivé"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Desactivado"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إيقاف"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "オフ"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "끔"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "关闭"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "關閉"}}
+      }
+    },
+    "1 hour": {
+      "comment": "CloudMachinesScreen.swift: idle pause picker choice: pause after 1 hour idle.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "1 hour"}},
+        "de": {"stringUnit": {"state": "translated", "value": "1 Stunde"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "1 heure"}},
+        "es": {"stringUnit": {"state": "translated", "value": "1 hora"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ساعة واحدة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "1 時間"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "1시간"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "1 小时"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "1 小時"}}
+      }
+    },
+    "2 hours": {
+      "comment": "CloudMachinesScreen.swift: idle pause picker choice: pause after 2 hours idle.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "2 hours"}},
+        "de": {"stringUnit": {"state": "translated", "value": "2 Stunden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "2 heures"}},
+        "es": {"stringUnit": {"state": "translated", "value": "2 horas"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ساعتان"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "2 時間"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "2시간"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "2 小时"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "2 小時"}}
+      }
+    },
+    "It can't be restored after this.": {
+      "comment": "CloudMachinesScreen.swift: message of the Delete Snapshot confirmation.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "It can't be restored after this."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Danach kann er nicht wiederhergestellt werden."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Il ne pourra plus être restauré ensuite."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Después no se podrá restaurar."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا يمكن استعادتها بعد ذلك."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この操作の後は復元できません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이후에는 복원할 수 없습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此后将无法恢复。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "此後將無法還原。"}}
+      }
+    },
+    "2 vCPU and a 16 GB disk. You pay while it runs; it pauses when idle.": {
+      "comment": "CloudMachinesScreen.swift: footer under the new Cloud machine's memory size picker.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "2 vCPU and a 16 GB disk. You pay while it runs; it pauses when idle."}},
+        "de": {"stringUnit": {"state": "translated", "value": "2 vCPU und eine 16-GB-Festplatte. Du zahlst, solange sie läuft; bei Inaktivität wird sie pausiert."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "2 vCPU et un disque de 16 Go. Vous payez tant qu’elle tourne ; elle se met en pause en cas d’inactivité."}},
+        "es": {"stringUnit": {"state": "translated", "value": "2 vCPU y un disco de 16 GB. Pagas mientras se ejecuta; se pausa cuando está inactiva."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "2 vCPU وقرص بسعة 16 غ.ب. تدفع أثناء تشغيله؛ ويتوقف مؤقتًا عند الخمول."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "2 vCPU と 16 GB のディスク。実行中は課金され、アイドル時は一時停止します。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "2 vCPU 및 16GB 디스크. 실행 중에만 요금이 부과되며 유휴 상태일 때 일시 정지됩니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "2 个 vCPU 和 16 GB 磁盘。运行时计费；闲置时会暂停。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "2 個 vCPU 和 16 GB 磁碟。執行時計費；閒置時會暫停。"}}
+      }
+    },
+    "Open and start agent chats on it through your Mac.": {
+      "comment": "CloudMachinesScreen.swift: footer under a Cloud machine's Agent Chats button.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Open and start agent chats on it through your Mac."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Öffne und starte Agent-Chats darauf über deinen Mac."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ouvrez et lancez des discussions d’agent dessus via votre Mac."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Abre e inicia chats de agente en ella a través de tu Mac."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "افتح دردشات الوكلاء عليه وابدأها عبر Mac الخاص بك."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac を通じて、このマシン上でエージェントチャットを開いたり開始したりできます。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac을 통해 이 머신에서 에이전트 채팅을 열고 시작하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "通过你的 Mac 在其上打开和开始代理聊天。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "透過你的 Mac 在其上打開和開始代理程式聊天。"}}
+      }
+    },
+    "Keep stops cmux from deleting it automatically. A machine can grow but not shrink.": {
+      "comment": "CloudMachinesScreen.swift: footer under a Cloud machine's Keep toggle and size controls; \"Keep\" names the toggle.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Keep stops cmux from deleting it automatically. A machine can grow but not shrink."}},
+        "de": {"stringUnit": {"state": "translated", "value": "„Behalten“ verhindert, dass cmux sie automatisch löscht. Eine Maschine kann vergrößert, aber nicht verkleinert werden."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "« Conserver » empêche cmux de la supprimer automatiquement. Une machine peut être agrandie, mais pas réduite."}},
+        "es": {"stringUnit": {"state": "translated", "value": "«Conservar» impide que cmux la elimine automáticamente. Una máquina puede ampliarse, pero no reducirse."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يمنع «الاحتفاظ» cmux من حذفه تلقائيًا. يمكن تكبير الجهاز ولكن لا يمكن تصغيره."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "「保持」をオンにすると cmux による自動削除を防げます。マシンは拡張できますが、縮小はできません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "'유지'를 켜면 cmux가 자동으로 삭제하지 않습니다. 머신은 확장할 수 있지만 축소할 수는 없습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "“保留”可防止 cmux 自动删除它。机器只能升级规格，不能降级。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "「保留」可防止 cmux 自動刪除它。機器只能升級規格，不能降級。"}}
+      }
+    },
+    "Snapshots": {
+      "comment": "CloudMachinesScreen.swift: section header listing a Cloud machine's snapshots.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Snapshots"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Snapshots"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Instantanés"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Instantáneas"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اللقطات"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "スナップショット"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "스냅샷"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "快照"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "快照"}}
+      }
+    },
+    "Saves the machine's disk so you can restore it as a new machine.": {
+      "comment": "CloudMachinesScreen.swift: message of the Take Snapshot prompt.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Saves the machine's disk so you can restore it as a new machine."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Speichert die Festplatte der Maschine, damit du sie als neue Maschine wiederherstellen kannst."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Enregistre le disque de la machine pour pouvoir le restaurer en tant que nouvelle machine."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Guarda el disco de la máquina para que puedas restaurarlo como una máquina nueva."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يحفظ قرص الجهاز لتتمكن من استعادته كجهاز جديد."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "マシンのディスクを保存し、新しいマシンとして復元できるようにします。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "머신의 디스크를 저장하여 새 머신으로 복원할 수 있습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "保存机器的磁盘，以便你将其恢复为新机器。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "儲存機器的磁碟，以便你將其還原為新機器。"}}
+      }
+    },
+    "Its disk and everything on it are gone for good.": {
+      "comment": "CloudMachinesScreen.swift: message of the permanent delete Cloud machine confirmation.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Its disk and everything on it are gone for good."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ihre Festplatte und alles darauf sind endgültig verloren."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Son disque et tout son contenu seront définitivement supprimés."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Su disco y todo su contenido se eliminarán para siempre."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سيُحذف قرصه وكل ما عليه نهائيًا."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ディスクとその内容はすべて完全に削除されます。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "디스크와 디스크의 모든 내용이 영구적으로 삭제됩니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "其磁盘及上面的所有内容都将永久删除。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "其磁碟及上面的所有內容都將永久刪除。"}}
+      }
+    },
+    "cmux keeps its disk as an archive you can restore for a while, then deletes the machine.": {
+      "comment": "CloudMachinesScreen.swift: message of the delete Cloud machine confirmation that keeps an archive.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "cmux keeps its disk as an archive you can restore for a while, then deletes the machine."}},
+        "de": {"stringUnit": {"state": "translated", "value": "cmux bewahrt ihre Festplatte eine Zeit lang als wiederherstellbares Archiv auf und löscht dann die Maschine."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "cmux conserve son disque sous forme d’archive restaurable pendant un certain temps, puis supprime la machine."}},
+        "es": {"stringUnit": {"state": "translated", "value": "cmux conserva su disco como un archivo que puedes restaurar durante un tiempo y luego elimina la máquina."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يحتفظ cmux بقرصه كأرشيف يمكنك استعادته لفترة، ثم يحذف الجهاز."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux はディスクを一定期間復元可能なアーカイブとして保持し、その後マシンを削除します。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux는 디스크를 일정 기간 복원할 수 있는 아카이브로 보관한 후 머신을 삭제합니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "cmux 会将其磁盘保留为可在一段时间内恢复的归档，然后删除这台机器。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "cmux 會將其磁碟保留為可在一段時間內還原的封存，然後刪除這台機器。"}}
+      }
+    },
+    "Sign in to use Cloud Chief.": {
+      "comment": "ChiefSources.swift: reason shown when Cloud Chief is unavailable because the person is signed out.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign in to use Cloud Chief."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Melde dich an, um Cloud Chief zu nutzen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connectez-vous pour utiliser Cloud Chief."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Inicia sesión para usar Cloud Chief."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سجّل الدخول لاستخدام Cloud Chief."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Cloud Chief を使用するにはサインインしてください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Cloud Chief를 사용하려면 로그인하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "登录以使用 Cloud Chief。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "登入以使用 Cloud Chief。"}}
+      }
+    },
+    "This Chief is no longer on your account.": {
+      "comment": "ChiefSources.swift: error when editing a Cloud Chief that was removed from the account.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "This Chief is no longer on your account."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dieser Chief ist nicht mehr in deinem Account."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ce Chief n’est plus associé à votre compte."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Este Chief ya no está en tu cuenta."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم يعد Chief هذا ضمن حسابك."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この Chief はアカウントにもう存在しません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 Chief는 더 이상 계정에 없습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此 Chief 已不在你的账户中。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "此 Chief 已不在你的帳號中。"}}
+      }
+    },
+    "This Chief changed on another device. Try again.": {
+      "comment": "ChiefSources.swift: error when a Cloud Chief edit conflicts with a change from another device.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "This Chief changed on another device. Try again."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dieser Chief wurde auf einem anderen Gerät geändert. Versuche es erneut."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ce Chief a été modifié sur un autre appareil. Réessayez."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Este Chief ha cambiado en otro dispositivo. Vuelve a intentarlo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تغيّر Chief هذا على جهاز آخر. أعد المحاولة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この Chief は別のデバイスで変更されました。もう一度お試しください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 Chief가 다른 기기에서 변경되었습니다. 다시 시도하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此 Chief 已在其他设备上更改。请重试。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "此 Chief 已在其他裝置上變更。請再試一次。"}}
+      }
+    },
+    "Cloud Chief couldn't open your conversation.": {
+      "comment": "ChiefSources.swift: reason shown when Cloud Chief refused to open the conversation.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cloud Chief couldn't open your conversation."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Cloud Chief konnte deine Unterhaltung nicht öffnen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Cloud Chief n’a pas pu ouvrir votre conversation."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cloud Chief no ha podido abrir tu conversación."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر على Cloud Chief فتح محادثتك."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Cloud Chief で会話を開けませんでした。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Cloud Chief가 대화를 열 수 없습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Cloud Chief 无法打开你的对话。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Cloud Chief 無法打開你的對話。"}}
+      }
+    },
+    "Cloud Chief is not available on this server.": {
+      "comment": "ChiefSources.swift: reason shown when the paired server doesn't offer Cloud Chief.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cloud Chief is not available on this server."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Cloud Chief ist auf diesem Server nicht verfügbar."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Cloud Chief n’est pas disponible sur ce serveur."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cloud Chief no está disponible en este servidor."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Cloud Chief غير متوفر على هذا الخادم."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "このサーバでは Cloud Chief を利用できません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 서버에서는 Cloud Chief를 사용할 수 없습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此服务器上无法使用 Cloud Chief。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "此伺服器上無法使用 Cloud Chief。"}}
+      }
+    },
+    "Cloud Chief isn't available right now. Try again in a moment.": {
+      "comment": "ChiefSources.swift: reason shown when the Cloud Chief service failed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cloud Chief isn't available right now. Try again in a moment."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Cloud Chief ist gerade nicht verfügbar. Versuche es gleich noch einmal."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Cloud Chief n’est pas disponible pour le moment. Réessayez dans un instant."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cloud Chief no está disponible ahora mismo. Vuelve a intentarlo en un momento."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Cloud Chief غير متوفر الآن. أعد المحاولة بعد قليل."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "現在 Cloud Chief を利用できません。しばらくしてからもう一度お試しください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "지금은 Cloud Chief를 사용할 수 없습니다. 잠시 후 다시 시도하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Cloud Chief 目前不可用。请稍后重试。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Cloud Chief 目前無法使用。請稍後再試一次。"}}
+      }
+    },
+    "You don't have a Cloud Chief yet.": {
+      "comment": "ChiefSources.swift: reason shown when the account has no Cloud Chief, with an action to create one.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You don't have a Cloud Chief yet."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Du hast noch keinen Cloud Chief."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vous n’avez pas encore de Cloud Chief."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Aún no tienes un Cloud Chief."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ليس لديك Cloud Chief بعد."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "まだ Cloud Chief がありません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "아직 Cloud Chief가 없습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你还没有 Cloud Chief。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你還沒有 Cloud Chief。"}}
+      }
+    },
+    "Cloud Chief is turned off.": {
+      "comment": "ChiefSources.swift: reason shown when the Cloud Chief's brain is disabled.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cloud Chief is turned off."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Cloud Chief ist ausgeschaltet."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Cloud Chief est désactivé."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cloud Chief está desactivado."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Cloud Chief متوقف."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Cloud Chief はオフになっています。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Cloud Chief가 꺼져 있습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Cloud Chief 已关闭。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Cloud Chief 已關閉。"}}
+      }
+    },
+    "The service made no chief.": {
+      "comment": "ChiefSources.swift: error when creating a Cloud Chief returned no Chief.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The service made no chief."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Der Dienst hat keinen Chief erstellt."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Le service n’a créé aucun Chief."}},
+        "es": {"stringUnit": {"state": "translated", "value": "El servicio no ha creado ningún Chief."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم تُنشئ الخدمة أي Chief."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "サービスで Chief が作成されませんでした。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "서비스에서 Chief를 만들지 않았습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "服务未创建 Chief。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "服務未建立 Chief。"}}
+      }
+    },
+    "GitHub isn't set up on this cmux Cloud.": {
+      "comment": "GitHubConnect.swift: error when connecting GitHub on a cmux Cloud without GitHub configured.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "GitHub isn't set up on this cmux Cloud."}},
+        "de": {"stringUnit": {"state": "translated", "value": "GitHub ist in dieser cmux Cloud nicht eingerichtet."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "GitHub n’est pas configuré sur ce cmux Cloud."}},
+        "es": {"stringUnit": {"state": "translated", "value": "GitHub no está configurado en este cmux Cloud."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم يتم إعداد GitHub على cmux Cloud هذه."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この cmux Cloud では GitHub が設定されていません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 cmux Cloud에는 GitHub가 설정되어 있지 않습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此 cmux Cloud 未设置 GitHub。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "此 cmux Cloud 未設定 GitHub。"}}
+      }
+    },
+    "Not available": {
+      "comment": "GitHubConnect.swift: GitHub row value when GitHub can't be connected here.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Not available"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht verfügbar"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Non disponible"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No disponible"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "غير متوفر"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "利用不可"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "사용할 수 없음"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不可用"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法使用"}}
+      }
+    },
+    "Not connected": {
+      "comment": "GitHubConnect.swift: GitHub row value when GitHub isn't connected.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Not connected"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht verbunden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Non connecté"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No conectado"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "غير متصل"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "未接続"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "연결 안 됨"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "未连接"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "未連線"}}
+      }
+    },
+    "Finish on GitHub": {
+      "comment": "GitHubConnect.swift: GitHub row value while the connection waits to be finished on GitHub.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Finish on GitHub"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Auf GitHub abschließen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Terminer sur GitHub"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Terminar en GitHub"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الإنهاء على GitHub"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "GitHub で完了してください"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "GitHub에서 완료"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在 GitHub 上完成"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "在 GitHub 上完成"}}
+      }
+    },
+    "Connected": {
+      "comment": "GitHubConnect.swift: GitHub row value when connected but no login names are known.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Connected"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbunden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connecté"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Conectado"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "متصل"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "接続済み"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "연결됨"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已连接"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已連線"}}
+      }
+    },
+    "Needs you": {
+      "comment": "CloudAutomations.swift: section header for automations that need the person's attention.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Needs you"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Braucht dich"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Action requise"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Requiere tu atención"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "بحاجة إليك"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "要対応"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "확인 필요"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "需要你处理"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "需要你處理"}}
+      }
+    },
+    "Today": {
+      "comment": "CloudAutomations.swift: section header for automations that run today.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Today"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Heute"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aujourd’hui"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Hoy"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اليوم"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "今日"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "오늘"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "今天"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "今天"}}
+      }
+    },
+    "Later": {
+      "comment": "CloudAutomations.swift: section header for automations that run later.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Later"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Später"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Plus tard"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Más tarde"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لاحقًا"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "後で"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "나중에"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "稍后"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "稍後"}}
+      }
+    },
+    "Sign in to cmux to see your Cloud automations.": {
+      "comment": "CloudAutomations.swift: Cloud automations error when signed out.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign in to cmux to see your Cloud automations."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Melde dich bei cmux an, um deine Cloud-Automationen zu sehen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connectez-vous à cmux pour voir vos automatisations cloud."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Inicia sesión en cmux para ver tus automatizaciones en la nube."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سجّل الدخول إلى cmux لرؤية أتمتة السحابة الخاصة بك."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "クラウドオートメーションを表示するには cmux にサインインしてください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "클라우드 자동화를 보려면 cmux에 로그인하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "登录 cmux 以查看你的云端自动化。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "登入 cmux 以檢視你的雲端自動化。"}}
+      }
+    },
+    "Your administrator turned off cmux Cloud, so Cloud automations are not shown.": {
+      "comment": "CloudAutomations.swift: Cloud automations error when an administrator disabled cmux Cloud.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your administrator turned off cmux Cloud, so Cloud automations are not shown."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Administrator hat cmux Cloud deaktiviert, daher werden keine Cloud-Automationen angezeigt."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre administrateur a désactivé cmux Cloud ; les automatisations cloud ne sont donc pas affichées."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu administrador ha desactivado cmux Cloud, por lo que no se muestran las automatizaciones en la nube."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أوقف المسؤول cmux Cloud، لذا لا تظهر أتمتة السحابة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "管理者が cmux Cloud をオフにしたため、クラウドオートメーションは表示されません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "관리자가 cmux Cloud를 꺼서 클라우드 자동화가 표시되지 않습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的管理员已关闭 cmux Cloud，因此不显示云端自动化。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的管理員已關閉 cmux Cloud，因此不顯示雲端自動化。"}}
+      }
+    },
+    "Your Mac is offline. Messages wait in the cloud and reach Chief when your Mac is back.": {
+      "comment": "ChiefSources+MacReplica.swift: reason on Chief's bar when the Mac is offline and Chief runs on its cloud copy.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your Mac is offline. Messages wait in the cloud and reach Chief when your Mac is back."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Mac ist offline. Nachrichten warten in der Cloud und erreichen Chief, sobald dein Mac wieder da ist."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre Mac est hors ligne. Les messages attendent dans le cloud et parviendront à Chief au retour de votre Mac."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu Mac está sin conexión. Los mensajes esperan en la nube y llegarán a Chief cuando vuelva tu Mac."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Mac الخاص بك غير متصل. تنتظر الرسائل في السحابة وتصل إلى Chief عند عودة Mac."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac がオフラインです。メッセージはクラウドで待機し、Mac が戻ると Chief に届きます。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac이 오프라인입니다. 메시지는 클라우드에서 대기하다가 Mac이 다시 연결되면 Chief에게 전달됩니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的 Mac 已离线。消息会在云端等待，并在你的 Mac 恢复后送达 Chief。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的 Mac 已離線。訊息會在雲端等待，並在你的 Mac 恢復後送達 Chief。"}}
+      }
+    },
+    "Chief's memory and traces open on the Mac.": {
+      "comment": "ChiefSettingsView.swift: footer in Chief's info noting memory and traces are viewed on the Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief's memory and traces open on the Mac."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chiefs Gedächtnis und Traces werden auf dem Mac geöffnet."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "La mémoire et les traces de Chief s’ouvrent sur le Mac."}},
+        "es": {"stringUnit": {"state": "translated", "value": "La memoria y los registros de Chief se abren en el Mac."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تُفتح ذاكرة Chief وتتبعاته على Mac."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief のメモリとトレースは Mac で開きます。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief의 메모리와 추적은 Mac에서 열립니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 的记忆和追踪记录在 Mac 上打开。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 的記憶和追蹤記錄在 Mac 上打開。"}}
+      }
+    },
+    "Edit": {
+      "comment": "ChiefSettingsView.swift: link in Chief's info that opens the name and avatar editor.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Edit"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Bearbeiten"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Modifier"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Editar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعديل"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "編集"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "편집"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "编辑"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "編輯"}}
+      }
+    },
+    "Call": {
+      "comment": "ChiefSettingsView.swift: quick action button in Chief's info that calls Chief.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Call"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Anrufen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Appeler"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Llamar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اتصال"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "発信"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "통화"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "通话"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "通話"}}
+      }
+    },
+    "Stop": {
+      "comment": "ChiefSettingsView.swift: quick action button in Chief's info that stops what Chief is doing.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Stop"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Stoppen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Arrêter"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Detener"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إيقاف"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "停止"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "중단"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "停止"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "停止"}}
+      }
+    },
+    "Connecting to cmux Cloud": {
+      "comment": "ChiefSettingsView.swift: status line under a Cloud Chief's name while it connects.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Connecting to cmux Cloud"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbindung mit cmux Cloud wird hergestellt"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connexion à cmux Cloud"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Conectando con cmux Cloud"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ الاتصال بـcmux Cloud"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux Cloud に接続中"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux Cloud에 연결하는 중"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在连接 cmux Cloud"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在連線至 cmux Cloud"}}
+      }
+    },
+    "Working in cmux Cloud": {
+      "comment": "ChiefSettingsView.swift: status line under a Cloud Chief's name while it works.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Working in cmux Cloud"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Arbeitet in cmux Cloud"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Travaille dans cmux Cloud"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Trabajando en cmux Cloud"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يعمل في cmux Cloud"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux Cloud で作業中"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux Cloud에서 작업 중"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在 cmux Cloud 中工作"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在 cmux Cloud 中工作"}}
+      }
+    },
+    "Runs in cmux Cloud": {
+      "comment": "ChiefSettingsView.swift: status line under an idle Cloud Chief's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Runs in cmux Cloud"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Läuft in cmux Cloud"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "S’exécute dans cmux Cloud"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Se ejecuta en cmux Cloud"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يعمل في cmux Cloud"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux Cloud で実行"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux Cloud에서 실행"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在 cmux Cloud 中运行"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "在 cmux Cloud 中執行"}}
+      }
+    },
+    "This Chief runs in cmux Cloud.": {
+      "comment": "ChiefSettingsView.swift: text in the model section of a Cloud Chief's info.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "This Chief runs in cmux Cloud."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dieser Chief läuft in cmux Cloud."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ce Chief s’exécute dans cmux Cloud."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Este Chief se ejecuta en cmux Cloud."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يعمل Chief هذا في cmux Cloud."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この Chief は cmux Cloud で実行されます。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 Chief는 cmux Cloud에서 실행됩니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此 Chief 在 cmux Cloud 中运行。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "此 Chief 在 cmux Cloud 中執行。"}}
+      }
+    },
+    "Connect to your Mac to choose Chief's model.": {
+      "comment": "ChiefSettingsView.swift: text in the model section when the phone has no control link to the Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Connect to your Mac to choose Chief's model."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbinde dich mit deinem Mac, um das Modell von Chief auszuwählen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connectez-vous à votre Mac pour choisir le modèle de Chief."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Conéctate a tu Mac para elegir el modelo de Chief."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اتصل بـMac الخاص بك لاختيار نموذج Chief."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief のモデルを選択するには Mac に接続してください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief의 모델을 선택하려면 Mac에 연결하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "连接到你的 Mac 以选择 Chief 的模型。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "連線至你的 Mac 以選擇 Chief 的模型。"}}
+      }
+    },
+    "Asking Chief on the Mac…": {
+      "comment": "ChiefSettingsView.swift: row with a spinner while Chief's model settings load from the Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Asking Chief on the Mac…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief auf dem Mac wird gefragt…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Interrogation de Chief sur le Mac…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Consultando a Chief en el Mac…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ سؤال Chief على Mac…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac の Chief に問い合わせ中…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac의 Chief에게 묻는 중…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在询问 Mac 上的 Chief…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在詢問 Mac 上的 Chief…"}}
+      }
+    },
+    "Changes apply to Chief's next turn, on every device.": {
+      "comment": "ChiefSettingsView.swift: footer of the model section in Chief's info.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Changes apply to Chief's next turn, on every device."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Änderungen gelten ab Chiefs nächstem Durchgang, auf allen Geräten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Les modifications s’appliquent au prochain tour de Chief, sur tous les appareils."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Los cambios se aplican al siguiente turno de Chief, en todos los dispositivos."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تُطبَّق التغييرات على دور Chief التالي، على كل الأجهزة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "変更は Chief の次のターンから、すべてのデバイスに適用されます。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "변경 사항은 모든 기기에서 Chief의 다음 차례부터 적용됩니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "更改将在 Chief 的下一轮生效，适用于所有设备。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "變更將在 Chief 的下一輪生效，適用於所有裝置。"}}
+      }
+    },
+    "Chief stopped.": {
+      "comment": "ChiefSettingsView.swift: note after the Stop quick action stopped Chief.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief stopped."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief wurde gestoppt."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chief s’est arrêté."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chief se ha detenido."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "توقف Chief."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief を停止しました。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief가 중단되었습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 已停止。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 已停止。"}}
+      }
+    },
+    "Chief had nothing running.": {
+      "comment": "ChiefSettingsView.swift: note after the Stop quick action when Chief had nothing running.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief had nothing running."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Bei Chief lief nichts."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chief n’avait rien en cours."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chief no tenía nada en ejecución."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم يكن لدى Chief شيء قيد التشغيل."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief で実行中の処理はありませんでした。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief에서 실행 중인 작업이 없었습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 没有正在运行的任务。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 沒有正在執行的工作。"}}
+      }
+    },
+    "Default": {
+      "comment": "ChiefSettingsView.swift: model or effort picker choice that leaves Chief on its default.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Default"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Standard"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Par défaut"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Por omisión"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "افتراضي"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "デフォルト"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "기본값"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "默认"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "預設"}}
+      }
+    },
+    "Use an emoji or one or two letters.": {
+      "comment": "ChiefSettingsView.swift: error when Chief's avatar isn't an emoji or one or two letters.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Use an emoji or one or two letters."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verwende ein Emoji oder ein bis zwei Buchstaben."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Utilisez un emoji ou une ou deux lettres."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Usa un emoji o una o dos letras."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "استخدم رمزًا تعبيريًا أو حرفًا أو حرفين."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "絵文字または 1～2 文字を使用してください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이모티콘이나 한두 글자를 사용하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "请使用一个表情符号或一到两个字母。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "請使用一個表情符號或一到兩個字母。"}}
+      }
+    },
+    "This Mac can't run Chief on that harness.": {
+      "comment": "ChiefSettingsView.swift: error when the chosen agent harness (e.g. Claude or Codex) can't run Chief on this Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "This Mac can't run Chief on that harness."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dieser Mac kann Chief nicht mit diesem Harness ausführen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ce Mac ne peut pas exécuter Chief avec ce harnais."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Este Mac no puede ejecutar Chief con ese entorno."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا يمكن لجهاز Mac هذا تشغيل Chief بهذه البيئة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この Mac ではそのハーネスで Chief を実行できません。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 Mac에서는 해당 하네스로 Chief를 실행할 수 없습니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这台 Mac 无法使用该运行框架运行 Chief。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這部 Mac 無法使用該執行框架執行 Chief。"}}
+      }
+    },
+    "Can't reach your Mac. Make sure it's awake and connected, then try again.": {
+      "comment": "ChiefSettingsView.swift: error when the Mac didn't answer a Chief settings change.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Can't reach your Mac. Make sure it's awake and connected, then try again."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Mac ist nicht erreichbar. Stelle sicher, dass er aktiv und verbunden ist, und versuche es dann erneut."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de joindre votre Mac. Assurez-vous qu’il est allumé et connecté, puis réessayez."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se puede conectar con tu Mac. Asegúrate de que esté activo y conectado y vuelve a intentarlo."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يتعذّر الوصول إلى Mac الخاص بك. تأكد من أنه نشط ومتصل، ثم أعد المحاولة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac に接続できません。スリープ解除されて接続されていることを確認してから、もう一度お試しください。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac에 연결할 수 없습니다. Mac이 깨어 있고 연결되어 있는지 확인한 후 다시 시도하십시오."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法连接你的 Mac。请确保它已唤醒并已连接，然后重试。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法連線至你的 Mac。請確認它已喚醒並已連線，然後再試一次。"}}
+      }
+    },
+    "Turn": {
+      "comment": "ChiefSettingsView.swift: title of a Chief turn in the engine report when its model and harness are unknown.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Turn"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Durchgang"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Tour"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Turno"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "دور"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ターン"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "차례"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "轮次"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "輪次"}}
+      }
+    },
+    "1 tool": {
+      "comment": "ChiefSettingsView.swift: part of a Chief turn's summary: it used one tool.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "1 tool"}},
+        "de": {"stringUnit": {"state": "translated", "value": "1 Tool"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "1 outil"}},
+        "es": {"stringUnit": {"state": "translated", "value": "1 herramienta"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أداة واحدة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "1 ツール"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "도구 1개"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "1 个工具"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "1 個工具"}}
+      }
+    },
+    "Completed": {
+      "comment": "ChiefSettingsView.swift: status of a Chief turn that completed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Completed"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abgeschlossen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Terminé"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Completado"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مكتمل"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "完了"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "완료됨"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已完成"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已完成"}}
+      }
+    },
+    "Stopped": {
+      "comment": "ChiefSettingsView.swift: status of a Chief turn that was stopped.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Stopped"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gestoppt"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Arrêté"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Detenido"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "متوقف"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "停止済み"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "중단됨"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已停止"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已停止"}}
+      }
+    },
+    "In progress": {
+      "comment": "ChiefSettingsView.swift: VoiceOver value of a Chief info quick action while it is busy.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "In progress"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird ausgeführt"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "En cours"}},
+        "es": {"stringUnit": {"state": "translated", "value": "En curso"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "قيد التنفيذ"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "処理中"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "진행 중"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "进行中"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "進行中"}}
+      }
+    },
+    "Name": {
+      "comment": "ChiefSettingsView.swift: row and editor title for Chief's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Name"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Name"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Nom"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Nombre"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الاسم"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "名前"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이름"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "名称"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "名稱"}}
+      }
+    },
+    "Avatar": {
+      "comment": "ChiefSettingsView.swift: row and editor title for Chief's avatar.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Avatar"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Avatar"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Avatar"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Avatar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الصورة الرمزية"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "アバター"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "아바타"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "头像"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "頭像"}}
+      }
+    },
+    "Changes apply on your Mac and every device.": {
+      "comment": "ChiefSettingsView.swift: footer of Chief's name and avatar editor.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Changes apply on your Mac and every device."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Änderungen gelten auf deinem Mac und allen Geräten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Les modifications s’appliquent sur votre Mac et tous les appareils."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Los cambios se aplican en tu Mac y en todos los dispositivos."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تُطبَّق التغييرات على Mac الخاص بك وكل الأجهزة."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "変更は Mac とすべてのデバイスに適用されます。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "변경 사항은 Mac과 모든 기기에 적용됩니다."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "更改将应用于你的 Mac 和所有设备。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "變更將套用至你的 Mac 和所有裝置。"}}
+      }
     }
   },
   "version": "1.0"
