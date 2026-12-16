@@ -336,7 +336,9 @@ struct TerminalCellRow: Sendable {
             return true
         }
         let tail = next.reversed().drop(while: { ".,;:!?'\"".contains($0) })
-        let closes = tail.first == ")" && text.filter({ $0 == "(" }).count > text.filter({ $0 == ")" }).count
+        // The `(` may open its own word on the row (`(in /Users/…/`): count the row up to the word.
+        let before = characters[..<word.characters.upperBound]
+        let closes = tail.first == ")" && before.filter({ $0 == "(" }).count > before.filter({ $0 == ")" }).count
         let body = tail.drop(while: { $0 == ")" })
         return !body.isEmpty && (closes || body.allSatisfy(\.isNumber))
     }
