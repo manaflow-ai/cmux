@@ -34,7 +34,7 @@ final class OnDeviceLinuxSpace {
                 WorkspaceTab(id: Self.terminalTabID, kind: .terminal, title: "sh", subtitle: "/root"),
                 // No harness: the chat names it "Agent", never an agent the phone does not run.
                 WorkspaceTab(id: Self.agentTabID, kind: .agent, title: String(localized: "Agent"),
-                             subtitle: String(localized: "Linux on this iPhone"), harness: ""),
+                             subtitle: String(localized: "Agent"), harness: ""),
             ],
             lastActivityAt: Date(), colorHex: "#30D158", icon: "terminal", activeTabID: Self.terminalTabID
         )

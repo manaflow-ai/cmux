@@ -73,12 +73,16 @@ final class OnDeviceLinuxUITests: XCTestCase {
             openTab(app, "ondevice-linux-agent")
             XCTAssertTrue(app.staticTexts["What should Agent do?"].waitForExistence(timeout: 20))
             sendToAgent(app, "Look around, then write and run a Fibonacci script in Lua.")
-            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'uname -sr'")).firstMatch
-                .waitForExistence(timeout: 60), "\(look): the first command's card\n\(app.debugDescription)")
-            capture("agent-running", look)
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'first ten Fibonacci'")).firstMatch
                 .waitForExistence(timeout: 120), "\(look): the turn ends\n\(app.debugDescription)")
             capture("agent-done", look)
+            // The chat folds a finished turn's tool calls into "Worked for…"; open it to see each card.
+            let worked = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Worked for'")).firstMatch
+            XCTAssertTrue(worked.waitForExistence(timeout: 10), "\(look): the turn's tool calls\n\(app.debugDescription)")
+            worked.tap()
+            let firstCommand = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'uname -sr'")).firstMatch
+            XCTAssertTrue(firstCommand.waitForExistence(timeout: 10), "\(look): the first command's card\n\(app.debugDescription)")
+            capture("agent-tools", look)
             // The person's shell sees the agent's file: the same machine.
             openTab(app, "ondevice-linux-sh")
             let composer = app.textViews["terminal.composer.field"].firstMatch
