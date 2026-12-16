@@ -31,11 +31,22 @@ jobs:
           script: |
             const jobEnd = Number(process.env.JOB_END_EPOCH) * 1000 - 90 * 1000;
             const deadline = Math.min(Date.now() + 10 * 60 * 1000, Number.isFinite(jobEnd) && jobEnd > 0 ? jobEnd : Infinity);
+            // A dropped connection or a 5xx is transient: run 49608189814 (2026-12-15) turned a published NEXT nightly red
+            // on one "HttpError: Connect Timeout Error" (octokit's status 500, no response). Retry it 4 times, 5-40 s apart.
             github.hook.wrap('request', async (request, options) => {
+              let transient = 0;
               for (let attempt = 1; ; attempt += 1) {
                 try { return await request(options); } catch (error) {
                   const h = (error.response && error.response.headers) || {};
-                  if (!((error.status === 403 || error.status === 429) && (h['x-ratelimit-remaining'] === '0' || h['retry-after'] !== undefined || /rate limit/i.test(String(error.message)))) || Date.now() >= deadline) throw error;
+                  const limited = (error.status === 403 || error.status === 429) && (h['x-ratelimit-remaining'] === '0' || h['retry-after'] !== undefined || /rate limit/i.test(String(error.message)));
+                  const backoff = 5000 * 2 ** transient;
+                  if (!limited && (!error.status || error.status >= 500) && transient < 4 && Date.now() + backoff < deadline) {
+                    transient += 1;
+                    core.warning(`GitHub API ${error.status || 'error'} (${String(error.message).slice(0, 120)}) on ${options.method} ${options.url}; retry ${transient}/4 in ${backoff / 1000} s`);
+                    await new Promise((resolve) => setTimeout(resolve, backoff));
+                    continue;
+                  }
+                  if (!limited || Date.now() >= deadline) throw error;
                   const want = Number(h['retry-after']) * 1000 || Number(h['x-ratelimit-reset']) * 1000 - Date.now() + 2000 || 60000 * attempt;
                   if (want > deadline - Date.now()) {
                     error.rateLimitedUntil = new Date(Date.now() + want).toISOString().slice(11, 16) + 'Z';
@@ -56,6 +67,8 @@ jobs:
                 await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed' });
               }
             } catch (error) {
-              if (!error.rateLimitedUntil) throw error;
-              core.warning(`Failure issue left open: rate-limited (${error.status}) until ${error.rateLimitedUntil}. The build is published; the next published run closes it.`, {title: 'GitHub rate limit'});
+              // Closing a tracking issue never turns a published build red: a warning and a notice say what is left open.
+              const why = error.rateLimitedUntil ? `rate-limited (${error.status}) until ${error.rateLimitedUntil}` : `GitHub API ${error.status || 'error'}: ${String(error.message).slice(0, 200)}`;
+              core.warning(`Failure issue left open: ${why}. The build is published; the next published run closes it.`, {title: error.rateLimitedUntil ? 'GitHub rate limit' : 'GitHub API error'});
+              core.notice(`The ${process.env.CHANNEL_RELEASE_TAG}-failure issue was not closed (${why}); the next published run closes it, or close it by hand.`, {title: 'Failure issue left open'});
             }

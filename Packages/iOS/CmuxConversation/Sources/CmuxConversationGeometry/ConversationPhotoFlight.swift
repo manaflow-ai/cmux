@@ -2,7 +2,10 @@ import CoreGraphics
 import Foundation
 
 /// Geometry of the photo and video zoom between a bubble and the full-screen
-/// viewer on iOS 26, where Messages hands media to Quick Look.
+/// viewer on iOS 26, where Messages hands media to Quick Look. The viewer
+/// flies media on these springs on every iOS: only the media moves, never
+/// the viewer's page. iOS 26 fades the media as below; on iOS 27 it stays
+/// opaque the whole way (`openOpacity(progress:style:)`).
 ///
 /// Measured at 60 fps, first in the iOS 26.5 simulator's Messages and again
 /// from a recording of Messages on an iPhone (iOS 26, 440 pt wide):
@@ -152,6 +155,30 @@ public enum ConversationPhotoFlight {
         min(1, max(0, 1 - veil))
     }
 
+    /// The opening media's opacity on each OS. iOS 26 fades it in as it grows
+    /// (Quick Look). On iOS 27 it leaves its bubble opaque, as the system's
+    /// zoom showed it there.
+    public static func openOpacity(progress p: CGFloat, style: ConversationPhotoViewerLayout.Style) -> CGFloat {
+        style == .topBar27 ? 1 : openOpacity(progress: p)
+    }
+
+    /// The closing media's opacity on each OS. iOS 26 fades the bubble's
+    /// content in with the transcript. On iOS 27 the picture on screen flies
+    /// back opaque: faded, Close blanked the screen for its first frames
+    /// (the veil is whole there) and the picture only showed again at its
+    /// bubble.
+    public static func closeOpacity(veil: CGFloat, style: ConversationPhotoViewerLayout.Style) -> CGFloat {
+        style == .topBar27 ? 1 : closeOpacity(veil: veil)
+    }
+
+    /// How much of the bubble's own content (a video's play button, its
+    /// poster over the frame that was playing) an opaque flight shows at
+    /// spring progress `p`: all of it at the bubble, none of it full screen.
+    public static func bubbleContentOpacity(progress p: CGFloat, opening: Bool) -> CGFloat {
+        let share = min(1, max(0, p))
+        return opening ? 1 - share : share
+    }
+
     public static func interpolate(_ a: CGRect, _ b: CGRect, _ p: CGFloat) -> CGRect {
         CGRect(
             x: a.minX + (b.minX - a.minX) * p,
@@ -182,9 +209,13 @@ public enum ConversationPhotoViewerLayout {
         /// trailing edge, Reply bottom leading, Share bottom trailing.
         case quickLook26
         /// iOS 27 (a real iPhone): close at the leading edge and Share at the
-        /// trailing edge of the top bar, nothing else.
-        case zoom27
+        /// trailing edge of the top bar, nothing else. The photo flies on
+        /// iOS 26's springs, opaque.
+        case topBar27
     }
+
+    /// iOS 26 fades the flying media (Quick Look); iOS 27 keeps it opaque.
+    public static func flightFades(_ style: Style) -> Bool { style == .quickLook26 }
 
     /// iOS 26 opens on black with the chrome hidden; a tap shows it.
     public static func opensWithChromeHidden(_ style: Style) -> Bool { style == .quickLook26 }
@@ -202,7 +233,7 @@ public enum ConversationPhotoViewerLayout {
         switch style {
         case .quickLook26:
             return CGRect(x: width - sides.right - sideInset - buttonSize, y: safeTop, width: buttonSize, height: buttonSize)
-        case .zoom27:
+        case .topBar27:
             return CGRect(x: sides.left + sideInset, y: safeTop + 4, width: buttonSize, height: buttonSize)
         }
     }
@@ -212,7 +243,7 @@ public enum ConversationPhotoViewerLayout {
         case .quickLook26:
             // 48 pt, centered 52 pt above the bottom edge, 28 pt in.
             return CGRect(x: width - sides.right - 28 - 48, y: bottom - 52 - 24, width: 48, height: 48)
-        case .zoom27:
+        case .topBar27:
             return CGRect(x: width - sides.right - sideInset - buttonSize, y: safeTop + 4, width: buttonSize, height: buttonSize)
         }
     }

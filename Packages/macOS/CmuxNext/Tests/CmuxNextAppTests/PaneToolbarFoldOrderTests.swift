@@ -25,8 +25,10 @@ import Testing
         return (view, ids)
     }
 
+    /// A page tool is the web header's pill square (``PaneToolbarHeaderGlyph/side``), not the tab row's
+    /// ``Metrics/tabBarControlSide``: the room for `slots` of them.
     private func room(_ slots: Int) -> CGFloat {
-        PaneToolbarView.trailingGap + CGFloat(slots) * Metrics.tabBarControlSide + CGFloat(max(0, slots - 1)) * PaneToolbarView.toolGap
+        PaneToolbarView.trailingGap + CGFloat(slots) * PaneToolbarHeaderGlyph.side + CGFloat(max(0, slots - 1)) * PaneToolbarView.toolGap
     }
 
     @Test func toolsFoldBrowserThenTerminalThenChangesThenSessionInfoNeverMore() {
@@ -35,7 +37,8 @@ import Testing
         #expect(shown(at: room(3)).ids == ["inspector", "changes", "chat-menu"])
         #expect(shown(at: room(2)).ids == ["inspector", "chat-menu"])
         #expect(shown(at: room(1)).ids == ["chat-menu"])
-        #expect(shown(at: 1).ids == ["chat-menu"], "More stays even with no room")
+        // With no room at all (a 1 pt bar) More hides rather than draw over the tabs (`PaneToolbarView.layout()`).
+        #expect(shown(at: 1).ids == [], "More draws outside a bar with no room")
     }
 
     /// The folded tools are the ones the chat's "..." lists, in the row's order.
@@ -47,13 +50,15 @@ import Testing
     /// Between whole slots the next button in the fold narrows by exactly the overflow, so the row fills its room at
     /// every width and the last button stays on the pane's edge.
     @Test func theEdgeButtonNarrowsPointByPoint() {
-        let side = Metrics.tabBarControlSide, gap = PaneToolbarView.toolGap
+        let side = PaneToolbarHeaderGlyph.side, gap = PaneToolbarView.toolGap
+        // More keeps its center on the pane's trailing control column, the tab row's square's center.
+        let edge = PaneToolbarView.trailingGap - max(0, (Metrics.tabBarControlSide - side) / 2)
         var lastBrowser = side
         for step in stride(from: CGFloat(1), to: side + gap, by: 3) {
             let width = room(5) - step
             let (view, _) = shown(at: width)
             let browser = view.nativeButtons[3], more = view.nativeButtons[4]
-            #expect(abs(more.frame.maxX - (width - PaneToolbarView.trailingGap)) < 0.01, "More keeps the trailing slot")
+            #expect(abs(more.frame.maxX - (width - edge)) < 0.01, "More keeps the trailing slot")
             if !browser.isHidden {
                 #expect(browser.frame.width <= lastBrowser)
                 lastBrowser = browser.frame.width

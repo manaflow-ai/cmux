@@ -10,7 +10,7 @@ summary="$work/summary.md"
 mkdir -p "$work/fake/scripts/ci" "$work/fake/cmux-tui" "$work/tmp"
 cp "$repo/scripts/ci/cmux-tui-test-target.sh" "$work/fake/scripts/ci/"
 status=0
-GITHUB_ACTIONS=true GITHUB_REPOSITORY=manaflow-ai/cmux RUNNER_NAME=test-runner-7 GITHUB_STEP_SUMMARY="$summary" \
+env -u CARGO_TARGET_DIR GITHUB_ACTIONS=true GITHUB_REPOSITORY=manaflow-ai/cmux RUNNER_NAME=test-runner-7 GITHUB_STEP_SUMMARY="$summary" \
   CMUX_TUI_TEST_TARGET_BUILD_FLOOR_GIB=999999999 CMUX_TUI_TEST_TARGET_HARD_FLOOR_GIB=999999999 TMPDIR="$work/tmp" \
   bash "$work/fake/scripts/ci/cmux-tui-test-target.sh" floor >"$work/out" 2>"$work/err" || status=$?
 fail() { echo "FAIL: $*"; echo "--- stderr"; cat "$work/err"; exit 1; }
@@ -20,3 +20,59 @@ grep -q '^::error title=runner disk under the floor on test-runner-7::runner tes
 grep -q 'retry lands elsewhere' "$work/err" && fail "the error still claims a retry lands elsewhere"
 grep -q 'runner test-runner-7 refused' "$summary" || fail "the step summary does not name the runner"
 echo "PASS: floor refusal names runner and free GiB"
+
+# Elastic runners mount /tmp as a 20 GiB tmpfs while RUNNER_TEMP sits on the large workspace disk.
+# When TMPDIR is unset, restore must pick RUNNER_TEMP if it has more free space than /tmp and pass it as TMPDIR.
+mkdir -p "$work/bin" "$work/runner_temp" "$work/small_tmp" "$work/fake/cmux-tui"
+printf '[toolchain]\nchannel = "1.95.0"\n' > "$work/fake/cmux-tui/rust-toolchain.toml"
+: > "$work/fake/scripts/ci/zig-tarballs.sha256"
+cat > "$work/bin/df" <<'DFEOF'
+#!/usr/bin/env bash
+last=""
+for arg in "$@"; do last="$arg"; done
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+case "$last" in
+  /tmp|/tmp/|"$SMALL_TMP"|"$SMALL_TMP"/*)
+    echo "tmpfs 20971520 0 20971520 0% /tmp" ;;
+  *)
+    echo "/dev/nvme0 524288000 0 419430400 0% /cache" ;;
+esac
+DFEOF
+cat > "$work/fake/scripts/ci/timeout.sh" <<'TEOF'
+#!/usr/bin/env bash
+shift
+exec "$@"
+TEOF
+cat > "$work/fake/scripts/ci/r2-cache.sh" <<'REOF'
+#!/usr/bin/env bash
+printf '%s\n' "${TMPDIR:-}" > "$R2_SEEN_TMPDIR"
+mkdir -p "$2/debug"
+REOF
+chmod +x "$work/bin/df" "$work/fake/scripts/ci/timeout.sh" "$work/fake/scripts/ci/r2-cache.sh"
+
+seen_file="$work/seen-tmpdir"
+env -u TMPDIR -u CARGO_TARGET_DIR -u CMUX_TUI_TEST_TARGET_MIN_FREE_GIB \
+  PATH="$work/bin:$PATH" SMALL_TMP="$work/small_tmp" \
+  GITHUB_ACTIONS=true GITHUB_REPOSITORY=manaflow-ai/cmux \
+  RUNNER_TEMP="$work/runner_temp" R2_SEEN_TMPDIR="$seen_file" \
+  bash "$work/fake/scripts/ci/cmux-tui-test-target.sh" restore >"$work/out2" 2>"$work/err2"
+[[ "$(cat "$seen_file" 2>/dev/null || true)" == "$work/runner_temp" ]] || {
+  echo "FAIL: restore did not pass RUNNER_TEMP as TMPDIR (got: $(cat "$seen_file" 2>/dev/null || true))"
+  cat "$work/out2" "$work/err2"
+  exit 1
+}
+
+# Explicit TMPDIR must still be honored even when RUNNER_TEMP has more space.
+rm -rf "$work/fake/cmux-tui/target" "$seen_file"
+env -u CARGO_TARGET_DIR -u CMUX_TUI_TEST_TARGET_MIN_FREE_GIB \
+  PATH="$work/bin:$PATH" SMALL_TMP="$work/small_tmp" \
+  GITHUB_ACTIONS=true GITHUB_REPOSITORY=manaflow-ai/cmux \
+  TMPDIR="$work/small_tmp" RUNNER_TEMP="$work/runner_temp" R2_SEEN_TMPDIR="$seen_file" \
+  bash "$work/fake/scripts/ci/cmux-tui-test-target.sh" restore >"$work/out3" 2>"$work/err3"
+grep -Fq "400 GiB free here, 20 GiB in $work/small_tmp; under 30" "$work/out3" || {
+  echo "FAIL: explicit TMPDIR was not honored"
+  cat "$work/out3" "$work/err3"
+  exit 1
+}
+[[ ! -e "$seen_file" ]] || { echo "FAIL: r2-cache.sh should not have run when explicit TMPDIR is under 30 GiB"; exit 1; }
+echo "PASS: restore picks RUNNER_TEMP over small /tmp and honors explicit TMPDIR"

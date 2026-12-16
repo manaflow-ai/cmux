@@ -145,7 +145,7 @@ struct PageMenu: View {
             select(item)
         } label: {
             HStack(spacing: 0) {
-                Image(systemName: item.systemImage)
+                Image(tabsSymbol: item.systemImage)
                     .font(.system(size: back ? 16 : 18, weight: back ? .semibold : .regular))
                     .frame(width: 30)
                     .padding(.leading, 25)
