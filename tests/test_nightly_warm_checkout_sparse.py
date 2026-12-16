@@ -71,6 +71,9 @@ OLD_TREE = {
     ".xcode-version": "26.6\n",
     "scripts/select-ci-xcode.sh": "#!/usr/bin/env bash\n",
     "scripts/ci/git_fetch_retry.py": (ROOT / "scripts/ci/git_fetch_retry.py").read_text(),
+    # ci-infra/stable's git_fetch_retry.py imports run_bounded from its sibling ci_process_tree.py.
+    **({"scripts/ci/ci_process_tree.py": (ROOT / "scripts/ci/ci_process_tree.py").read_text()}
+       if (ROOT / "scripts/ci/ci_process_tree.py").is_file() else {}),
     "Sources/App.swift": "let build = 1\n",
     "webviews/scripts/build.mjs": "export {}\n",
     "cmux-next-ios/verify/evidence.txt": "evidence\n",
