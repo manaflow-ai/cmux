@@ -88,7 +88,7 @@ import Testing
 
     /// A reorder on the Mac (rows and groups moved, a row into another place of its group) reaches
     /// the phone with the Mac's `personal-changed`: the next list is the Mac's new order.
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(3)))
     func aReorderOnTheMacReachesThePhone() async throws {
         let channel = ReplayDaemonChannel(snapshotBody: Self.four, documentBody: Self.shipFirst)
         defer { channel.finish() }

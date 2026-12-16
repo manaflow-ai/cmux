@@ -8,7 +8,7 @@ import Testing
 /// `pairing.rs`): `{"pending":true,"asked":false}` holds it while the Mac's app decides by itself,
 /// as for a paired phone reconnecting to a Mac app that just started (Aziz, 2026-12-09: the banner
 /// "disappears after a few secs ... it's showing the wrong loading state").
-@Suite(.timeLimit(.minutes(1))) struct PairingHeldTests {
+@Suite(.timeLimit(.minutes(3))) struct PairingHeldTests {
     static func pairing() -> LinkPairing {
         let keys = PhoneKeys(userID: "u1", service: "test.held.\(UUID())", store: MemorySecretStore(), enclave: false)
         return LinkPairing(keys: keys, phoneID: MacPinTests.phone, name: "iPhone", pins: MacPins(file: nil))

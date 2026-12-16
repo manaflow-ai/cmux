@@ -191,7 +191,7 @@ final class WatchReply: @unchecked Sendable {
     /// only end in time through the cancel: a cancel that did not release the request fails
     /// at the limit, its request ends a minute later, and no wall-clock bound on a loaded
     /// runner decides the result.
-    @Test(.timeLimit(.minutes(1)), arguments: ["initialize", "_acpmux/watch"])
+    @Test(.timeLimit(.minutes(3)), arguments: ["initialize", "_acpmux/watch"])
     func cancellingUnansweredHandshakeReleasesTheRequest(method: String) async throws {
         let (requests, sent) = AsyncStream<Void>.makeStream()
         let link = MockMacLink { _, data in

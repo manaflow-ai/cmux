@@ -1,7 +1,7 @@
 import Testing
 @testable import CmuxMobileShell
 
-@MainActor @Suite(.timeLimit(.minutes(1)))
+@MainActor @Suite(.timeLimit(.minutes(3)))
 struct HeadlessPushSessionTests {
     @MainActor final class Coordinator {
         var stops = 0

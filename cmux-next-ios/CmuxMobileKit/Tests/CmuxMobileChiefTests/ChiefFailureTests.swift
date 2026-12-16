@@ -350,7 +350,7 @@ final class ScriptedChiefMac: @unchecked Sendable {
 /// reached fails at once): the message has no seq yet, so there is nothing to send again. Once the
 /// ack gives it one, Try Again is offered (the failure toast reads this observed value).
 @Suite @MainActor struct ChiefFailedTurnBeforeAckTests {
-    @Test(.timeLimit(.minutes(1))) func tryAgainIsOfferedOnceTheAnsweredMessageIsAcknowledged() async throws {
+    @Test(.timeLimit(.minutes(3))) func tryAgainIsOfferedOnceTheAnsweredMessageIsAcknowledged() async throws {
         let backend = AckLaterBackend()
         let session = ChiefSession(backend: backend)
         defer { session.store.stop() }

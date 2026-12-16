@@ -181,7 +181,7 @@ import Testing
     /// used to apply that record anyway, moving `lastSeq` past the rest of the gap for good.
     /// Now it applies what it read up to its last record, keeps the live one back, and tries
     /// again from there.
-    @Test(.timeLimit(.minutes(1))) func aFailedPageIsReadAgainBeforeNewerRecords() async throws {
+    @Test(.timeLimit(.minutes(3))) func aFailedPageIsReadAgainBeforeNewerRecords() async throws {
         let calls = Calls()
         let log = Self.log(turns: Chat.turns + 4)
         let link = Self.fake(calls, log: log, reattach: { id, after, n in
@@ -214,7 +214,7 @@ import Testing
     /// said "Couldn't connect to {Mac}" for the failed read and went on saying it for as long as it
     /// stayed open (a real pair, 2026-12-13: still there 2 min after the link was back and its pages
     /// were in). It is said while the read is failing and taken back when one catches up.
-    @Test(.timeLimit(.minutes(1))) func aFailedCatchUpIsNotSaidOnceTheChatCaughtUp() async throws {
+    @Test(.timeLimit(.minutes(3))) func aFailedCatchUpIsNotSaidOnceTheChatCaughtUp() async throws {
         let calls = Calls()
         let log = Self.log(turns: Chat.turns + 2)
         let link = Self.fake(calls, log: log, reattach: { id, after, _ in

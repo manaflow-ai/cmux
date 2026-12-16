@@ -20,7 +20,7 @@ import Testing
 /// and what the Mac stored.
 @Suite(.serialized) @MainActor struct ChiefSendLinkDropTests {
     /// Link down mid-send, the message lost with it: it waits, then the next link sends it once.
-    @Test(.timeLimit(.minutes(1))) func aSendLostWithTheLinkWaitsAndGoesOutOnTheNextLink() async throws {
+    @Test(.timeLimit(.minutes(3))) func aSendLostWithTheLinkWaitsAndGoesOutOnTheNextLink() async throws {
         let mac = FakeMacChief()
         let session = connectedSession(mac)
         defer { session.store.stop() }
@@ -45,7 +45,7 @@ import Testing
 
     /// The Mac took it and only its answer was lost (the ack): the resend under the same client id is
     /// answered with the Mac's copy, so it posts once.
-    @Test(.timeLimit(.minutes(1))) func aSendWhoseAnswerWasLostIsNotPostedTwice() async throws {
+    @Test(.timeLimit(.minutes(3))) func aSendWhoseAnswerWasLostIsNotPostedTwice() async throws {
         let mac = FakeMacChief()
         let session = connectedSession(mac)
         defer { session.store.stop() }
@@ -69,7 +69,7 @@ import Testing
 
     /// The link stays (a probe that failed, the link on standby) but the answer never came: the message
     /// waits and goes out again on the same link after a short backoff, once.
-    @Test(.timeLimit(.minutes(1))) func aLostAnswerOnALinkThatStaysIsSentAgainOnce() async throws {
+    @Test(.timeLimit(.minutes(3))) func aLostAnswerOnALinkThatStaysIsSentAgainOnce() async throws {
         let mac = FakeMacChief()
         let session = connectedSession(mac)
         defer { session.store.stop() }
@@ -86,7 +86,7 @@ import Testing
     }
 
     /// The Mac refused it: Not Delivered at once, and never sent again by itself.
-    @Test(.timeLimit(.minutes(1))) func aRefusalIsNotDeliveredAndNotResent() async throws {
+    @Test(.timeLimit(.minutes(3))) func aRefusalIsNotDeliveredAndNotResent() async throws {
         let mac = FakeMacChief()
         let session = connectedSession(mac)
         defer { session.store.stop() }

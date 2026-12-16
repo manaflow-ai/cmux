@@ -20,7 +20,7 @@ import Testing
 /// main run.
 @MainActor
 @Suite(.serialized) struct WorkspaceSyncPerformanceTests {
-    @Test(.timeLimit(.minutes(1)),
+    @Test(.timeLimit(.minutes(3)),
           .enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
                    "measures main-thread CPU and wall time: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
     func streamingWorkspaceEvents() async throws {

@@ -896,6 +896,9 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             if shown === client { shown = nil }
         }
 
+        /// Whether sends go on the shown channel now (tests: wait for it rather than for its `subscribe`).
+        var showing: Bool { shown != nil }
+
         private func dropShown() async {
             let old = shown
             shown = nil

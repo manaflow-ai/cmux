@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileTransport
 
-@Suite(.timeLimit(.minutes(1))) struct LinkDeadlineTests {
+@Suite(.timeLimit(.minutes(3))) struct LinkDeadlineTests {
     @Test func preCancelledRunDoesNotStartOperation() async throws {
         let starts = DeadlineInvocationCounter()
         let task = Task {

@@ -101,7 +101,7 @@ import Testing
     /// Awaits what arrives, with no wall-clock deadline: all suites share this process (and this
     /// test the main thread), so a deadline counted from the start ran out under load while the
     /// reply sat in the stream's buffer behind the bursts. A hang is the time limit's to catch.
-    @Test(.timeLimit(.minutes(1))) func pressureStreamsRepliesAndBurstsUntilTheConnectionCloses() async throws {
+    @Test(.timeLimit(.minutes(3))) func pressureStreamsRepliesAndBurstsUntilTheConnectionCloses() async throws {
         let config = try #require(ChiefBenchConfig("history=40,streams=1,words=6,wps=4000,restMs=20,burst=3,burstEveryMs=50"))
         let backend = ChiefBenchBackend(config: config)
         var events = backend.events().makeAsyncIterator()

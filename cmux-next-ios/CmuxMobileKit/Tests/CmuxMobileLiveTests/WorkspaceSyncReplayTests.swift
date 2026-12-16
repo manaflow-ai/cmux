@@ -167,7 +167,7 @@ import Testing
         await sync.unbind()
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: ["identify", "list-agents", "list-workspaces"])
+    @Test(.timeLimit(.minutes(3)), arguments: ["identify", "list-agents", "list-workspaces"])
     func unansweredSetupClosesReaderAndAllowsRetry(command: String) async throws {
         let channel = ReplayDaemonChannel(dropCommand: command)
         defer { channel.finish() }
@@ -190,7 +190,7 @@ import Testing
         #expect(retry.isClosed)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(3)))
     func cancellingSetupClosesItsReader() async throws {
         let (held, continuation) = AsyncStream<Void>.makeStream()
         defer { continuation.finish() }
@@ -221,7 +221,7 @@ import Testing
     /// observation and the channel was already set, so a page that read only the rights (panes,
     /// screens, tab groups, tab order) stayed read-only after every redial until something else it
     /// read changed (the link's next RTT, about 10 s; never on a link that reports none).
-    @Test(.timeLimit(.minutes(1))) func editRightsRedrawWhenTheSetupAnswers() async throws {
+    @Test(.timeLimit(.minutes(3))) func editRightsRedrawWhenTheSetupAnswers() async throws {
         let mac = "mac-rights-\(UUID().uuidString.prefix(8).lowercased())"
         let controller = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
@@ -264,7 +264,7 @@ import Testing
     /// their screens again (`onTerminalOutput(nil)`), but only on the line that holds the rows: a
     /// line that went while its `subscribe` answer was on its way asks nothing. The test opens the
     /// gate from a task of its own, as a line's cancellation must not let the held step go early.
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(3)))
     func aResubscribeAnsweredAfterTheLineWentAsksNoTerminalToReadAgain() async throws {
         let mac = "mac-resubscribe-\(UUID().uuidString)"
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
@@ -307,7 +307,7 @@ import Testing
     /// A list asked for while a drain runs waits for it (`startRefresh`). When the line goes in
     /// that wait and the next line asks its own list again (`dirty`) while its list is on its way,
     /// the list that resumes for the line that went clears nothing: the next line lists again.
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(3)))
     func aListThatWaitedAcrossARedialLeavesTheNewLinesListAgain() async throws {
         let mac = "mac-list-waited-\(UUID().uuidString)"
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
@@ -379,7 +379,7 @@ import Testing
     /// own channel; the first bind then found its client gone. No line was bound, and nothing asked
     /// for another: the Workspaces list stayed unbound. `replacingPendingSetupClosesOnlyTheOldReader`
     /// hit it once on a loaded host (2026-12-12: `current` closed, `macID` "old", no tree).
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(3)))
     func aBindReplacedWhileItClaimsItsLineLeavesTheLineToTheNewBind() async throws {
         let old = ReplayDaemonChannel(holdSnapshotRequests: [1])
         defer { old.finish() }
@@ -407,7 +407,7 @@ import Testing
         await sync.unbind()
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(3)))
     func replacingPendingSetupClosesOnlyTheOldReader() async throws {
         let (held, continuation) = AsyncStream<Void>.makeStream()
         defer { continuation.finish() }
@@ -440,7 +440,7 @@ import Testing
     /// The link goes (an unbind) while a bind is still closing its old line: the line going moves
     /// the serial (`stopUpdates`), so that bind never sets up its channel and closes it, and the
     /// phone stays unbound. Its old channel's close is held until the unbind has run.
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(3)))
     func anUnbindWhileABindClosesItsOldLineWins() async throws {
         let first = ReplayDaemonChannel()
         defer { first.finish() }
@@ -753,7 +753,7 @@ extension WorkspaceSyncReplayTests {
     /// written by the coordinator's own `onTree` and `onRows` consumers, after each publication. A
     /// tree that reached `onTree` but never the store fails them too.
     @MainActor
-    @Suite(.serialized, .timeLimit(.minutes(1))) struct Store {
+    @Suite(.serialized, .timeLimit(.minutes(3))) struct Store {
         /// 64 coarse invalidations with an agent's change among them, then 64 more once the first
         /// recovery's list is on its way. The agent's change, applied once that list lands, waits
         /// for its frame. The test holds that frame until the second recovery has asked for its

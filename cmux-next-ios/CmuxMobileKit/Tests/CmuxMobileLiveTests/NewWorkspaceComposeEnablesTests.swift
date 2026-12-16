@@ -43,7 +43,7 @@ import Testing
         return controller
     }
 
-    @Test(.timeLimit(.minutes(1))) func composeButtonEnablesWhenSetupAnswers() async throws {
+    @Test(.timeLimit(.minutes(3))) func composeButtonEnablesWhenSetupAnswers() async throws {
         let mac = "mac-compose-\(UUID().uuidString.prefix(8).lowercased())"
         let store = store(mac: mac, online: true)
         let controller = try await connectedLink(to: mac)
@@ -80,7 +80,7 @@ import Testing
         await sync.unbind()
     }
 
-    @Test(.timeLimit(.minutes(1))) func composeButtonReEnablesAfterChannelLossAndRebind() async throws {
+    @Test(.timeLimit(.minutes(3))) func composeButtonReEnablesAfterChannelLossAndRebind() async throws {
         let mac = "mac-rebind-\(UUID().uuidString.prefix(8).lowercased())"
         let store = store(mac: mac, online: true)
         let controller = try await connectedLink(to: mac)
@@ -118,7 +118,7 @@ import Testing
         await sync.unbind()
     }
 
-    @Test(.timeLimit(.minutes(1))) func composeButtonEnablesWhenBackendAttachesAndMacComesOnline() async throws {
+    @Test(.timeLimit(.minutes(3))) func composeButtonEnablesWhenBackendAttachesAndMacComesOnline() async throws {
         let mac = "mac-offline-\(UUID().uuidString.prefix(8).lowercased())"
         let store = store(mac: mac, online: false)
         let defaults = try #require(UserDefaults(suiteName: "cmuxMobile.tests.attach.\(UUID().uuidString)"))

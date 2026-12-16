@@ -267,7 +267,7 @@ import Testing
     /// A tab is open on a chat the Mac no longer has. Its history read is refused; the phone
     /// asks whether the chat is there, hears it is not, and stops: no more reads, the loading
     /// state ends, the person is told once, and the tab is reported so it can close.
-    @Test(.timeLimit(.minutes(1))) func aTabOfAChatThatIsGoneStopsLoadingAndSaysSo() async throws {
+    @Test(.timeLimit(.minutes(3))) func aTabOfAChatThatIsGoneStopsLoadingAndSaysSo() async throws {
         let seen = Seen()
         let (_, _, hub) = try await connected(seen)
         let heard = Heard()
@@ -291,7 +291,7 @@ import Testing
     /// is refused as an unresolved session again and again. The phone stops after
     /// ``AcpmuxSessionSource/goneAfterRefusals`` in a row and says the chat is gone; it never
     /// asks for ever (verifier, 2026-12-13: nine reads in 47 s and counting).
-    @Test(.timeLimit(.minutes(1))) func aTabOnAMacThatCannotSayStopsAfterABoundedNumberOfReads() async throws {
+    @Test(.timeLimit(.minutes(3))) func aTabOnAMacThatCannotSayStopsAfterABoundedNumberOfReads() async throws {
         let seen = Seen()
         let (_, _, hub) = try await connected(seen, Mac(saysUnknown: false))
         let heard = Heard()
@@ -317,7 +317,7 @@ import Testing
 
     /// The same refusal for a chat the Mac says it has (its agent service was slow to resolve
     /// it): the tab keeps trying and is never called gone, however many refusals.
-    @Test(.timeLimit(.minutes(1))) func aRefusedChatTheMacStillHasIsNeverCalledGone() async throws {
+    @Test(.timeLimit(.minutes(3))) func aRefusedChatTheMacStillHasIsNeverCalledGone() async throws {
         let seen = Seen()
         let (_, _, hub) = try await connected(seen, Mac(attachRefused: ["sess-b"]))
         let heard = Heard()

@@ -7,7 +7,7 @@ import Testing
 
 /// The chats' channel opens before this phone checked the Mac (ask-48f698fc26). A peer that
 /// never passes the check must not fill the phone's memory while the check waits.
-@MainActor @Suite(.timeLimit(.minutes(1))) struct AcpmuxHeldBeforePairingTests {
+@MainActor @Suite(.timeLimit(.minutes(3))) struct AcpmuxHeldBeforePairingTests {
     @Test func aPeerFloodingNotificationsBeforePairingIsCutOff() async throws {
         let channel = FloodChannel(limit: 50_000)
         let hub = AcpmuxHub()

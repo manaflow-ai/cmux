@@ -107,13 +107,26 @@ import Testing
         }
     }
 
-    /// Waits for `condition`, at most two seconds.
-    private func eventually(_ condition: @Sendable () -> Bool) async -> Bool {
-        for _ in 0..<200 {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(10))
+    /// Waits for `condition`. `hangGuard` only catches a change that never comes: two seconds of wall clock ran
+    /// out in the whole kit's run on a loaded Mac (pr pipeline / ios, 2026-12-16).
+    private func eventually(hangGuard: Duration = .seconds(60), _ condition: @Sendable () -> Bool) async -> Bool {
+        let end = ContinuousClock.now + hangGuard // test: a hang guard, not a time the change is expected to take
+        while !condition(), ContinuousClock.now < end {
+            try? await Task.sleep(for: .milliseconds(10)) // test: the poll interval of a hang-guarded wait
         }
         return condition()
+    }
+
+    /// Until the backend has taken the shown channel as its own: its `subscribe` went out before its
+    /// answer came back and the channel became the one sends go on, so a send right after seeing the
+    /// `subscribe` could still go on the kept channel (jobs 153721774605, 153653478660, 153550348853).
+    private func showing(_ rig: Rig, hangGuard: Duration = .seconds(60)) async -> Bool {
+        let end = ContinuousClock.now + hangGuard // test: a hang guard, not a time the answer is expected to take
+        while ContinuousClock.now < end {
+            if await rig.backend.core.showing { return true }
+            await Task.yield()
+        }
+        return await rig.backend.core.showing
     }
 
     /// The next `count` messages' texts, and whether the store was told to read again meanwhile.
@@ -189,6 +202,7 @@ import Testing
 
         rig.backend.setOnScreen(true)
         #expect(await eventually { rig.shown.commands == ["subscribe"] })
+        #expect(await showing(rig), "the shown channel became the one sends go on")
         _ = try await rig.backend.send(ConversationOutgoingDraft(clientMessageID: "c-2", text: "shown", replyToID: nil, attachmentIDs: []))
         #expect(rig.shown.commands == ["subscribe", "conversation-op"])
         #expect(rig.kept.commands.filter { $0 == "conversation-op" }.count == 1)

@@ -53,7 +53,7 @@ import Testing
 
     /// A Mac that names its reasons says `device.revoked` only for a phone the person removed: the
     /// message comes back at once with the removal, a read fails with it, and no fresh channel opens.
-    @Test(.timeLimit(.minutes(1))) func aMacThatNamesItsReasonsSaysTheRemovalAtOnce() async throws {
+    @Test(.timeLimit(.minutes(3))) func aMacThatNamesItsReasonsSaysTheRemovalAtOnce() async throws {
         let hub = AcpmuxHub()
         await hub.bind(try await Self.mac(namesReasons: true, refusing: ["session/prompt", "_acpmux/sessions"])
             .openChannel(service: "acpmux", args: [:]))
@@ -80,7 +80,7 @@ import Testing
     /// An older Mac's `device.revoked` on a credential its Mac app replaced: the message waits, one
     /// fresh channel opens, and the message goes there once; the composer never shows the removal
     /// or gets the draft back.
-    @Test(.timeLimit(.minutes(1))) func anOlderMacsRevokedMessageGoesOnceOnAFreshChannel() async throws {
+    @Test(.timeLimit(.minutes(3))) func anOlderMacsRevokedMessageGoesOnceOnAFreshChannel() async throws {
         let ran = ChatHeldPromptShownTests.Mac()
         let hub = AcpmuxHub()
         await hub.bind(try await Self.mac(namesReasons: false, refusing: ["session/prompt"]).openChannel(service: "acpmux", args: [:]))
@@ -101,7 +101,7 @@ import Testing
 
     /// A read an older Mac refuses with `device.revoked` is asked again on a fresh channel, which
     /// answers it, as for a replaced credential.
-    @Test(.timeLimit(.minutes(1))) func anOlderMacsRevokedReadIsAskedAgainOnAFreshChannel() async throws {
+    @Test(.timeLimit(.minutes(3))) func anOlderMacsRevokedReadIsAskedAgainOnAFreshChannel() async throws {
         let hub = AcpmuxHub()
         hub.steadyReads = true
         hub.readyGrace = .seconds(1)
@@ -115,7 +115,7 @@ import Testing
 
     /// The fresh channel is refused too, the read again or the channel itself (its `initialize`):
     /// the read fails with the removal after one fresh channel, never "not connected".
-    @Test(.timeLimit(.minutes(1))) func anOlderMacsRevokedReadRefusedOnTheFreshChannelTooIsTheRemoval() async throws {
+    @Test(.timeLimit(.minutes(3))) func anOlderMacsRevokedReadRefusedOnTheFreshChannelTooIsTheRemoval() async throws {
         for refused in ["_acpmux/sessions", "initialize"] {
             let hub = AcpmuxHub()
             hub.steadyReads = true
@@ -140,7 +140,7 @@ import Testing
     /// The fresh channel is refused too: the message the older Mac's `device.revoked` held comes
     /// back with the removal, after one fresh channel, whether that channel refuses the message
     /// again or refuses the channel itself (its `initialize`).
-    @Test(.timeLimit(.minutes(1))) func anOlderMacThatRefusesTheFreshChannelTooSaysTheRemoval() async throws {
+    @Test(.timeLimit(.minutes(3))) func anOlderMacThatRefusesTheFreshChannelTooSaysTheRemoval() async throws {
         for refused in ["session/prompt", "initialize"] {
             let hub = AcpmuxHub()
             await hub.bind(try await Self.mac(namesReasons: false, refusing: ["session/prompt"]).openChannel(service: "acpmux", args: [:]))

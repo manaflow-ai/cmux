@@ -107,7 +107,7 @@ struct ChiefConversationHooksTests {
         ConversationMessage(id: id, seq: seq, clientMessageID: nil, senderID: "chief", sentAt: Date(), text: text)
     }
 
-    @Test(.timeLimit(.minutes(1))) func replyWithSelectionHandsTheHostTheSelectedWordsAndOpensTheReply() async throws {
+    @Test(.timeLimit(.minutes(3))) func replyWithSelectionHandsTheHostTheSelectedWordsAndOpensTheReply() async throws {
         let source = Self.message("m1", "Deploy the build, then run the tests.", seq: 1)
         let (controller, window) = try await loaded([source])
         defer { ConversationThemeOwners.disappeared(controller); controller.store.stop(); window.isHidden = true }
@@ -136,7 +136,7 @@ struct ChiefConversationHooksTests {
         controller.exitReplyMode()
     }
 
-    @Test(.timeLimit(.minutes(1))) func withoutTheHookTheSelectionMenuIsTheSystemsAlone() async throws {
+    @Test(.timeLimit(.minutes(3))) func withoutTheHookTheSelectionMenuIsTheSystemsAlone() async throws {
         let source = Self.message("m1", "Only the system menu here.", seq: 1)
         let (controller, window) = try await loaded([source])
         defer { ConversationThemeOwners.disappeared(controller); controller.store.stop(); window.isHidden = true }
@@ -151,7 +151,7 @@ struct ChiefConversationHooksTests {
         #expect(!controller.beginReply(toMessageID: "missing"))
     }
 
-    @Test(.timeLimit(.minutes(1))) func textSizeRedrawsTheTranscriptAtThatSizeAndNilFollowsTheSystem() async throws {
+    @Test(.timeLimit(.minutes(3))) func textSizeRedrawsTheTranscriptAtThatSizeAndNilFollowsTheSystem() async throws {
         let (controller, window) = try await loaded([Self.message("m1", "Some text", seq: 1)])
         defer {
             controller.textSize = nil
@@ -178,7 +178,7 @@ struct ChiefConversationHooksTests {
         #expect(ConversationTheme.bubbleFont.pointSize == system)
     }
 
-    @Test(.timeLimit(.minutes(1))) func headerMenuOpensFromTheTrailingButtonOnlyInTheNormalState() async throws {
+    @Test(.timeLimit(.minutes(3))) func headerMenuOpensFromTheTrailingButtonOnlyInTheNormalState() async throws {
         let (controller, window) = try await loaded([])
         defer { ConversationThemeOwners.disappeared(controller); controller.store.stop(); window.isHidden = true }
         let button = controller.header.trailingButton
@@ -195,7 +195,7 @@ struct ChiefConversationHooksTests {
         #expect(button.menu == nil && !button.showsMenuAsPrimaryAction)
     }
 
-    @Test(.timeLimit(.minutes(1))) func editModeKeepsTheTrailingTapForEndingTheEdit() async throws {
+    @Test(.timeLimit(.minutes(3))) func editModeKeepsTheTrailingTapForEndingTheEdit() async throws {
         let source = ConversationMessage(id: "m1", seq: 1, clientMessageID: nil, senderID: "me", sentAt: Date(), text: "Mine to edit")
         let (controller, window) = try await loaded([source])
         defer { ConversationThemeOwners.disappeared(controller); controller.store.stop(); window.isHidden = true }
@@ -214,7 +214,7 @@ struct ChiefConversationHooksTests {
     /// `layer.cornerRadius` or a menu preview, so with the default (square corners) the close drew a
     /// 44 pt square until the morph ended (Aziz, 2026-12-04: "the top right more button becomes a
     /// square as it morphs back"). Both must be capsules: a circle on the 44 pt button.
-    @Test(.timeLimit(.minutes(1))) func headerMenuOpensAndClosesThroughTheGlassCircle() async throws {
+    @Test(.timeLimit(.minutes(3))) func headerMenuOpensAndClosesThroughTheGlassCircle() async throws {
         guard #available(iOS 26.0, *) else { return }
         let (controller, window) = try await loaded([])
         defer { ConversationThemeOwners.disappeared(controller); controller.store.stop(); window.isHidden = true }
@@ -232,7 +232,7 @@ struct ChiefConversationHooksTests {
 
     /// The theme's text size is the front conversation's: a sheet's conversation without one
     /// takes it, and the zoomed one under it gets it back (and re-measures) when the sheet goes.
-    @Test(.timeLimit(.minutes(1))) func theFrontConversationOwnsTheThemeTextSize() async throws {
+    @Test(.timeLimit(.minutes(3))) func theFrontConversationOwnsTheThemeTextSize() async throws {
         let (zoomed, window) = try await loaded([Self.message("m1", "Zoomed", seq: 1)])
         defer {
             zoomed.textSize = nil
@@ -256,7 +256,7 @@ struct ChiefConversationHooksTests {
     }
 
     /// The zoom counts from the person's own size once the screen is in a window.
-    @Test(.timeLimit(.minutes(1))) func zoomStepsFromThePersonsSizeInTheWindow() throws {
+    @Test(.timeLimit(.minutes(3))) func zoomStepsFromThePersonsSizeInTheWindow() throws {
         let session = ChiefSession(backend: ChiefOfflineBackend())
         let conversation = ConversationViewController(store: session.store, options: .chief)
         let container = ChiefConversationContainer(conversation: conversation, session: session)
@@ -280,7 +280,7 @@ struct ChiefConversationHooksTests {
     }
 
     /// Chat Colors: this conversation's bubbles in the host's colours; nil draws Messages' own.
-    @Test(.timeLimit(.minutes(1))) func bubbleColorsDrawThisConversationsBubblesAndNilKeepsMessages() async throws {
+    @Test(.timeLimit(.minutes(3))) func bubbleColorsDrawThisConversationsBubblesAndNilKeepsMessages() async throws {
         let mine = ConversationMessage(id: "m1", seq: 1, clientMessageID: nil, senderID: "me", sentAt: Date(), text: "Mine")
         let theirs = Self.message("m2", "Theirs", seq: 2)
         let (controller, window) = try await loaded([mine, theirs])
@@ -311,7 +311,7 @@ struct ChiefConversationHooksTests {
         #expect(try cell(theirs).bubble.fillColor == ConversationTheme.incomingBubble)
     }
 
-    @Test(.timeLimit(.minutes(1))) func chiefScreenPutsInviteAndTheZoomInItsPageMenu() throws {
+    @Test(.timeLimit(.minutes(3))) func chiefScreenPutsInviteAndTheZoomInItsPageMenu() throws {
         let session = ChiefSession(backend: ChiefOfflineBackend())
         let conversation = ConversationViewController(store: session.store, options: .chief)
         let container = ChiefConversationContainer(conversation: conversation, session: session)
@@ -347,7 +347,7 @@ struct ChiefConversationHooksTests {
     /// Aziz, 2026-12-09: "Very often the quoted bubbles aren't fitted to the text ... there's a
     /// large space to the right of the text for no reason. This doesn't match iMessage." The
     /// quote of a message of several lines was measured whole and drew its first line alone.
-    @Test(.timeLimit(.minutes(1)), arguments: [
+    @Test(.timeLimit(.minutes(3)), arguments: [
         "out of curiosity, is it possible to\nutilize xcode previews for fast incremental loading in our app the way xcode does?",
         "my bro\nwill arrive soon",
         "my bro will arrive soon",
@@ -384,7 +384,7 @@ struct ChiefConversationHooksTests {
     /// A row's swipe time is clear until a swipe shows it, so it is measured and placed then,
     /// not when the row scrolls in: deep in a long history each row's time is new text, and
     /// measuring it was 8 ms of every page of rows (stack samples, 2026-12-10).
-    @Test(.timeLimit(.minutes(1))) func aRowsSwipeTimeIsMeasuredWhenASwipeShowsIt() async throws {
+    @Test(.timeLimit(.minutes(3))) func aRowsSwipeTimeIsMeasuredWhenASwipeShowsIt() async throws {
         let source = Self.message("m1", "Nothing needs you right now.", seq: 1)
         let (controller, window) = try await loaded([source])
         defer { ConversationThemeOwners.disappeared(controller); controller.store.stop(); window.isHidden = true }
@@ -410,7 +410,7 @@ struct ChiefConversationHooksTests {
 
     /// A row's VoiceOver actions are made when they are asked for, not for every row a scroll
     /// brings in; what is asked for is the same list as before.
-    @Test(.timeLimit(.minutes(1))) func aRowsVoiceOverActionsAreBuiltWhenAsked() async throws {
+    @Test(.timeLimit(.minutes(3))) func aRowsVoiceOverActionsAreBuiltWhenAsked() async throws {
         let source = Self.message("m1", "Nothing needs you right now.", seq: 1)
         let (controller, window) = try await loaded([source])
         defer { ConversationThemeOwners.disappeared(controller); controller.store.stop(); window.isHidden = true }

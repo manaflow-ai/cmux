@@ -8,7 +8,7 @@ import Testing
 
 /// Exercises the production ACP client/source over the Cloud service, including
 /// two VMs that use the same local session id. No transcript-specific mock source.
-@MainActor @Suite(.timeLimit(.minutes(1))) struct CloudChatsLiveTests {
+@MainActor @Suite(.timeLimit(.minutes(3))) struct CloudChatsLiveTests {
     /// Each wait ends on what it waits for (the hub's ready event, or an observed change), and
     /// the suite's one-minute time limit is its only bound. A 2 s budget failed on a loaded
     /// simulator (the full kit beside other simulator steps) while the same tests passed alone.

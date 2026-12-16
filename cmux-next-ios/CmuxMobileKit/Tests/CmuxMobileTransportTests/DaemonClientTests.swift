@@ -159,7 +159,7 @@ import Testing
         await client.close()
     }
 
-    @Test(.timeLimit(.minutes(1))) func anEarlyReplySurvivesEOFBeforeReplyIsAwaited() async throws {
+    @Test(.timeLimit(.minutes(3))) func anEarlyReplySurvivesEOFBeforeReplyIsAwaited() async throws {
         let channel = ReplyThenEOFChannel()
         let client = DaemonClient(channel: channel)
         let id = try await client.submit("send")

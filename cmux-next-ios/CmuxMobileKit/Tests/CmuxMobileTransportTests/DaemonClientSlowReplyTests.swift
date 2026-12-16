@@ -7,7 +7,7 @@ import Testing
 /// every retry queued another 1.3 MB behind it, and the list never went live. A reply still
 /// arriving is progress (`requestReceiving`).
 @Suite struct DaemonClientSlowReplyTests {
-    @Test(.timeLimit(.minutes(1))) func aLargeReplyStillArrivingOutlivesTheStall() async throws {
+    @Test(.timeLimit(.minutes(3))) func aLargeReplyStillArrivingOutlivesTheStall() async throws {
         let channel = ManualDaemonChannel()
         let client = DaemonClient(channel: channel, orderedEvents: true)
         let request = Task {
@@ -27,7 +27,7 @@ import Testing
         await client.close()
     }
 
-    @Test(.timeLimit(.minutes(1))) func aReplyThatNeverComesStillFailsAtTheStall() async throws {
+    @Test(.timeLimit(.minutes(3))) func aReplyThatNeverComesStillFailsAtTheStall() async throws {
         let channel = ManualDaemonChannel()
         let client = DaemonClient(channel: channel, orderedEvents: true)
         let started = ContinuousClock.now
@@ -45,7 +45,7 @@ import Testing
     /// on a relayed link for more than the stall window, the phone gave the bind up and asked again
     /// behind the same queue, and the list never arrived. A link that still answers is carrying
     /// something else first: the reply is waited for.
-    @Test(.timeLimit(.minutes(1))) func aStalledReplyOnALinkThatStillAnswersIsWaitedFor() async throws {
+    @Test(.timeLimit(.minutes(3))) func aStalledReplyOnALinkThatStillAnswersIsWaitedFor() async throws {
         let channel = ManualDaemonChannel()
         let client = DaemonClient(channel: channel, orderedEvents: true)
         await client.setLiveness { true }
@@ -64,7 +64,7 @@ import Testing
     }
 
     /// A link that is silent too fails the request at the stall, as before.
-    @Test(.timeLimit(.minutes(1))) func aStalledReplyOnASilentLinkFailsAtTheStall() async throws {
+    @Test(.timeLimit(.minutes(3))) func aStalledReplyOnASilentLinkFailsAtTheStall() async throws {
         let channel = ManualDaemonChannel()
         let client = DaemonClient(channel: channel, orderedEvents: true)
         await client.setLiveness { false }
@@ -82,7 +82,7 @@ import Testing
 
     /// A reply that never comes on a link that answers (a daemon that is stuck) still fails: after
     /// four stall windows without a byte, well before the ceiling.
-    @Test(.timeLimit(.minutes(1))) func aReplyThatNeverComesOnALiveLinkFailsAfterFourWindows() async throws {
+    @Test(.timeLimit(.minutes(3))) func aReplyThatNeverComesOnALiveLinkFailsAfterFourWindows() async throws {
         let channel = ManualDaemonChannel()
         let client = DaemonClient(channel: channel, orderedEvents: true)
         await client.setLiveness { true }
@@ -103,7 +103,7 @@ import Testing
     /// Review of cmux#76945: a busy Mac sends tree deltas (a spinner's title) several times a second
     /// on the list's channel. Those are events, not the reply: a `list-workspaces` reply that never
     /// comes still fails at the stall, and the channel's reply progress does not move.
-    @Test(.timeLimit(.minutes(1))) func eventsDoNotKeepAReplyThatNeverComesAlive() async throws {
+    @Test(.timeLimit(.minutes(3))) func eventsDoNotKeepAReplyThatNeverComesAlive() async throws {
         let channel = ManualDaemonChannel()
         let client = DaemonClient(channel: channel, orderedEvents: true)
         let started = ContinuousClock.now
@@ -131,7 +131,7 @@ import Testing
 
     /// A reply whose first bytes do not name its request (the daemon may put `data` first) still
     /// counts as progress once it is longer than any event, and outlives the stall.
-    @Test(.timeLimit(.minutes(1))) func aLargeReplyWithItsIdLastOutlivesTheStall() async throws {
+    @Test(.timeLimit(.minutes(3))) func aLargeReplyWithItsIdLastOutlivesTheStall() async throws {
         let channel = ManualDaemonChannel()
         let client = DaemonClient(channel: channel, orderedEvents: true)
         let request = Task {

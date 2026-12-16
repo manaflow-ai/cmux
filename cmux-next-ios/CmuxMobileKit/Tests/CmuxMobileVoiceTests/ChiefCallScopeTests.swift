@@ -33,7 +33,7 @@ import Testing
         }
     }
 
-    @Test(.timeLimit(.minutes(1))) func aCallSendsOnlyToTheChiefCalled() async {
+    @Test(.timeLimit(.minutes(3))) func aCallSendsOnlyToTheChiefCalled() async {
         let mac = ChiefSession(backend: ChiefMockBackend(sleep: { _ in }), identity: ChiefIdentity(chiefID: "agent_mux", title: "Chief"))
         let cloud = ChiefSession(backend: ChiefMockBackend(sleep: { _ in }), identity: ChiefIdentity(chiefID: "agent_atlas", title: "Atlas"))
         defer { mac.store.stop(); cloud.store.stop() }

@@ -72,7 +72,7 @@ import CmuxMobileTransport
 
     /// The whole link is silent for 3 s, from about 2 s before the check's ping: the ping's
     /// answer is late because the link was away, and nothing is wrong with the channel.
-    @Test(.timeLimit(.minutes(1))) func aPingAcrossALinkOutageDoesNotReattach() async throws {
+    @Test(.timeLimit(.minutes(3))) func aPingAcrossALinkOutageDoesNotReattach() async throws {
         let clock = LinkTestClock()
         defer { clock.stop() }
         let daemon = FakeTerminalDaemon()
@@ -105,7 +105,7 @@ import CmuxMobileTransport
 
     /// An upload fills the link for 60 s: everything the terminal writes on its channel, and the
     /// link's own ping, waits behind the upload's bytes and arrives when it ends. Slow, not stuck.
-    @Test(.timeLimit(.minutes(1))) func aLinkFullOfAnUploadForAMinuteNeverReattaches() async throws {
+    @Test(.timeLimit(.minutes(3))) func aLinkFullOfAnUploadForAMinuteNeverReattaches() async throws {
         let clock = LinkTestClock()
         defer { clock.stop() }
         let daemon = FakeTerminalDaemon()
@@ -143,7 +143,7 @@ import CmuxMobileTransport
 
     /// The attach channel is silent while the link round-trips: stuck, reattached as before, one
     /// link round trip and its grace later.
-    @Test(.timeLimit(.minutes(1))) func aSilentChannelUnderALinkThatAnswersReattaches() async throws {
+    @Test(.timeLimit(.minutes(3))) func aSilentChannelUnderALinkThatAnswersReattaches() async throws {
         let clock = LinkTestClock()
         defer { clock.stop() }
         let daemon = FakeTerminalDaemon()

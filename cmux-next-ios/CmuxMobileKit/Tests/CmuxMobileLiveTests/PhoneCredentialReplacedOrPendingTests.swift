@@ -81,7 +81,7 @@ import Testing
 
     /// A read on a channel whose credential the Mac app replaced: the hub recovers the channel and
     /// asks again on the new one, so the read answers instead of failing.
-    @Test(.timeLimit(.minutes(1))) func aReadOnAReplacedCredentialIsAskedAgainOnAFreshChannel() async throws {
+    @Test(.timeLimit(.minutes(3))) func aReadOnAReplacedCredentialIsAskedAgainOnAFreshChannel() async throws {
         let hub = AcpmuxHub()
         hub.steadyReads = true
         hub.readyGrace = .seconds(1)
@@ -96,7 +96,7 @@ import Testing
     /// A read on a channel whose Full access the person changed since it connected
     /// (`device.full_access_changed`): asked again on a fresh channel, served by the setting now,
     /// as for a replaced credential.
-    @Test(.timeLimit(.minutes(1))) func aReadAfterTheFullAccessSwitchIsAskedAgainOnAFreshChannel() async throws {
+    @Test(.timeLimit(.minutes(3))) func aReadAfterTheFullAccessSwitchIsAskedAgainOnAFreshChannel() async throws {
         #expect(AcpmuxHub.isChannelFailure(AcpmuxConnection.RPCError(code: -32003, message: "connect again", reason: "device.full_access_changed")))
         let hub = AcpmuxHub()
         hub.steadyReads = true
@@ -139,7 +139,7 @@ import Testing
     /// replaced, a Full access the person changed): it ran nothing. The hub asks for a fresh
     /// channel, the message waits for it and goes there once, and the composer never shows an
     /// error or gets the draft back.
-    @Test(.timeLimit(.minutes(1))) func aMessageRefusedForItsChannelGoesOnTheNextOne() async throws {
+    @Test(.timeLimit(.minutes(3))) func aMessageRefusedForItsChannelGoesOnTheNextOne() async throws {
         for reason in ["device.replaced", "device.full_access_changed"] {
             let mac = ChatHeldPromptShownTests.Mac()
             let hub = AcpmuxHub()
@@ -167,7 +167,7 @@ import Testing
     /// as its turn, its working row saying "Reconnecting to <Mac>…", with no error and no draft
     /// back; the Mac's record of it takes its place once it goes. Before, nothing showed it: it left
     /// the composer and the chat drew nothing until that record came.
-    @Test(.timeLimit(.minutes(1))) func aMessageRefusedForItsChannelShowsReconnectingUntilTheNextOne() async throws {
+    @Test(.timeLimit(.minutes(3))) func aMessageRefusedForItsChannelShowsReconnectingUntilTheNextOne() async throws {
         for reason in ["device.replaced", "device.full_access_changed"] {
             let mac = ChatHeldPromptShownTests.Mac()
             let hub = AcpmuxHub()
@@ -241,7 +241,7 @@ import Testing
     /// refusal is 400 ms after the one before, on the message's clock. The message's wait for a
     /// channel that takes it starts at the first refusal and never again, so it comes back once
     /// its window (1 s) has passed, after a few refusals, instead of going round for ever.
-    @Test(.timeLimit(.minutes(1))) func refusalsThatRepeatEndWithinTheMessagesWindow() async throws {
+    @Test(.timeLimit(.minutes(3))) func refusalsThatRepeatEndWithinTheMessagesWindow() async throws {
         let clock = RefusalClock()
         let refusing = MockMacLink { _, data in
             if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

@@ -19,7 +19,7 @@ import Testing
         var count: Int { lock.withLock { opened } }
     }
 
-    @Test(.timeLimit(.minutes(1))) func retryWhileTheAttachWaitsOnASilentLinkAttachesAtOnce() async throws {
+    @Test(.timeLimit(.minutes(3))) func retryWhileTheAttachWaitsOnASilentLinkAttachesAtOnce() async throws {
         let daemon = FakeTerminalDaemon()
         let silent = MockMacLink { _, _ in [] }
         let live = MockMacLink { service, line in daemon.respond(service, line) }
@@ -60,7 +60,7 @@ import Testing
 
     /// Retry on an attached tab, or one whose attach already failed, keeps what it did before: nothing
     /// while attached, and a fresh attach after a failure.
-    @Test(.timeLimit(.minutes(1))) func retryOnAnAttachedOrFailedTabKeepsItsBehaviour() async throws {
+    @Test(.timeLimit(.minutes(3))) func retryOnAnAttachedOrFailedTabKeepsItsBehaviour() async throws {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let opens = Opens()

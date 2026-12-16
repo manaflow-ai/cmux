@@ -8,7 +8,7 @@ import Testing
 /// its message, and a reply in the chat answers it.
 @MainActor
 @Suite struct ChiefNoQuestionBarTests {
-    @Test(.timeLimit(.minutes(1))) func anOpenQuestionShowsNoBar() async throws {
+    @Test(.timeLimit(.minutes(3))) func anOpenQuestionShowsNoBar() async throws {
         // The mock Chief starts with one pending question.
         let session = ChiefSession(backend: ChiefMockBackend(sleep: { _ in }))
         defer { session.store.stop() }

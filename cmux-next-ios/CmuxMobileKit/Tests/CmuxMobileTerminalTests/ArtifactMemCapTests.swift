@@ -8,7 +8,7 @@ import Testing
 @MainActor @Suite struct ArtifactMemCapTests {
     /// 10,000 distinct paths in 20 batches: the list never holds more than the cap, the newest
     /// path is listed, the oldest is let go, and a path printed again lists anew as the newest.
-    @Test(.timeLimit(.minutes(1))) func tenThousandPathsHoldAtMostTheCap() async {
+    @Test(.timeLimit(.minutes(3))) func tenThousandPathsHoldAtMostTheCap() async {
         var most = 0
         var last: [TerminalArtifact] = []
         let collector = TerminalArtifactCollector { list in

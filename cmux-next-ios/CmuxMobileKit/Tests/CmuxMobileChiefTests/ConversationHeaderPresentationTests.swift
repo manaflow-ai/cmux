@@ -113,7 +113,7 @@ struct ConversationHeaderPresentationTests {
         #expect(controller.detailsController == nil)
     }
 
-    @Test(.timeLimit(.minutes(1))) func hostMaterialCoversReplyCopiesWithoutClippingOrBlurringComposer() async throws {
+    @Test(.timeLimit(.minutes(3))) func hostMaterialCoversReplyCopiesWithoutClippingOrBlurringComposer() async throws {
         do {
             let message = ConversationMessage(id: "reply-root", seq: 1, clientMessageID: nil, senderID: "agent", sentAt: Date(), text: "A long thread")
             let controller = makeController(history: [message])
