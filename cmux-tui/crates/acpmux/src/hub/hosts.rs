@@ -1065,8 +1065,18 @@ impl Hub {
                 // it): nothing can answer it any more.
                 (None, _) => {
                     let error = "the agent host never received this turn's prompt";
-                    self.append_unknown_outcome(session, json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "error": error, "errorText": error, "trigger": work.turn_trigger}));
+                    let failed = json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "error": error, "errorText": error, "trigger": work.turn_trigger});
+                    // The agent may be running the turn still (a heard one the fold lost the
+                    // prompt of): its answer, when it comes, settles the turn as it ended.
+                    let late = child.await_unclaimed_prompt_answer().await;
+                    self.append_unknown_outcome(session, failed.clone());
                     self.save_meta(session);
+                    let (hub, session) = (self.clone(), session.clone());
+                    tokio::spawn(async move {
+                        if let Ok(answer) = late.await {
+                            hub.settle_late_answer(&session, &failed, &answer);
+                        }
+                    });
                 }
                 (Some(request_id), answer) => {
                     let outcome = super::prompt_ledger::recover(session, &prompt_id);

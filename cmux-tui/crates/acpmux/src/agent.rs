@@ -347,12 +347,31 @@ struct Pending {
     /// Answers that arrived with nobody waiting (a replayed answer to a
     /// request of the previous daemon); `await_response` takes them.
     orphans: std::collections::VecDeque<(String, Result<Value, RpcError>)>,
+    /// Claimer of the next unwaited prompt answer (one with a `stopReason`): a turn settled
+    /// `outcome_unknown` while its agent still ran it (`await_unclaimed_prompt_answer`).
+    unclaimed: Option<oneshot::Sender<Value>>,
     /// Requests whose client cancelled them (`request_cancel.rs`): their answers, which may
     /// still come, are dropped on purpose and logged, never taken as orphans.
     cancelled: crate::request_cancel::Cancelled,
 }
 
 impl Pending {
+    /// An answer nobody waits for: a prompt's answer goes to the claimer of one, any other is
+    /// kept for `await_response`.
+    fn orphan(&mut self, id: &Id, answer: Result<Value, RpcError>) {
+        if let Ok(v) = &answer
+            && v.get("stopReason").is_some()
+            && let Some(tx) = self.unclaimed.take()
+        {
+            let _ = tx.send(v.clone());
+            return;
+        }
+        if self.orphans.len() >= ORPHAN_ANSWERS {
+            self.orphans.pop_front();
+        }
+        self.orphans.push_back((key(id), answer));
+    }
+
     /// The waiter of answer `id`; None when nobody waits, and a cancelled request's late answer
     /// is then dropped and logged.
     fn take(&mut self, id: &Id) -> Option<oneshot::Sender<Result<Value, RpcError>>> {
@@ -997,6 +1016,7 @@ impl ChildAgent {
         let pending = Arc::new(Mutex::new(Pending {
             map: HashMap::new(),
             orphans: Default::default(),
+            unclaimed: None,
             cancelled: Default::default(),
         }));
         let agent = Arc::new(Self {

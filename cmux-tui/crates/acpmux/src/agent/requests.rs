@@ -221,6 +221,22 @@ impl ChildAgent {
         rx
     }
 
+    /// The next prompt answer nobody waits for (one with a `stopReason`), taken from those that
+    /// came already or as it comes. A turn settled `outcome_unknown` whose agent runs on claims
+    /// it: the agent's own end of the turn is its real outcome.
+    pub async fn await_unclaimed_prompt_answer(&self) -> oneshot::Receiver<Value> {
+        let (tx, rx) = oneshot::channel();
+        let mut p = self.pending.lock().await;
+        let at =
+            p.orphans.iter().position(|(_, a)| matches!(a, Ok(v) if v.get("stopReason").is_some()));
+        if let Some((_, Ok(answer))) = at.and_then(|i| p.orphans.remove(i)) {
+            let _ = tx.send(answer);
+        } else {
+            p.unclaimed = Some(tx);
+        }
+        rx
+    }
+
     /// Wait until the entries through `h` are in the session log, as long as
     /// they keep coming: it gives up when no entry is logged for `stall` (a
     /// stalled, broken or closed link), and in any case after `ceiling`, so

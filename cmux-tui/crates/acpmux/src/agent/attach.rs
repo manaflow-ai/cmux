@@ -51,6 +51,7 @@ impl ChildAgent {
         let pending = Arc::new(Mutex::new(Pending {
             map,
             orphans: Default::default(),
+            unclaimed: None,
             cancelled: Default::default(),
         }));
         let agent = Arc::new(Self {

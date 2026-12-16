@@ -1675,3 +1675,34 @@ async fn adoption_of_the_real_heard_turn_log_keeps_its_prompt() {
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The agent's own answer to a turn settled `outcome_unknown` ("never received this turn's
+/// prompt") came after all: the turn ends as the agent ended it, not as a failure.
+#[tokio::test]
+async fn a_late_answer_settles_an_outcome_unknown_turn_as_done() {
+    let log = Log { records: Vec::new(), host_seq: 0 };
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    hub.append(
+        &session,
+        "mux",
+        "turn_started",
+        json!({"turnId": "t", "promptId": "p", "prompt": "go", "client": "cli"}),
+    );
+    let failed = json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": 1, "turnId": "t", "promptId": "p", "error": "never received", "errorText": "never received", "trigger": false});
+    hub.append_unknown_outcome(&session, failed.clone());
+    assert_eq!(session.read_meta(|m| m.last_turn.clone()).unwrap()["status"], "failed");
+    hub.settle_late_answer(&session, &failed, &json!({"stopReason": "end_turn"}));
+    let last = hub
+        .events("chat0", 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .rfind(|e| e.kind == "turn_result")
+        .expect("a turn_result");
+    assert_eq!(last.msg["status"], "completed", "{:?}", last.msg);
+    assert_eq!(last.msg["stopReason"], "end_turn");
+    assert_eq!(last.msg["turnId"], "t");
+    assert_eq!(session.read_meta(|m| m.last_turn.clone()).unwrap()["status"], "completed");
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
