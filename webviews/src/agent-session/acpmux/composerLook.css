@@ -20,7 +20,7 @@
 .acpmux-composer[data-composer-look="codex"],
 .acpmux-dock > .acpmux-asks-stack:has(~ .acpmux-composer[data-composer-grid][data-composer-look="codex"]) {
   /* Leo's 22 is Instrument's corner.composer: its source of truth is this fallback (instrument.json). */
-  --grid-composer-radius: calc(var(--instrument-corner-composer, 22px) * var(--acpmux-density));
+  --acpmux-composer-radius: calc(var(--instrument-corner-composer, 22px) * var(--acpmux-density));
 }
 :where(:root:not([data-top-strip="plain"])) .acpmux-composer[data-composer-look="codex"] > .acpmux-composer-strip {
   position: relative;
@@ -218,7 +218,7 @@
 }
 .acpmux-composer[data-composer-look="codex"][data-composer-variant="studio"],
 .acpmux-dock > .acpmux-asks-stack:has(~ .acpmux-composer[data-composer-grid][data-composer-variant="studio"]) {
-  --grid-composer-radius: calc(20px * var(--acpmux-density));
+  --acpmux-composer-radius: calc(20px * var(--acpmux-density));
 }
 /* A fourth column: the chips span the first two, the paperclip takes the third, Send the fourth. */
 .acpmux-composer[data-composer-look="codex"][data-composer-variant="studio"] > .acpmux-composer-box[data-composer-grid] {

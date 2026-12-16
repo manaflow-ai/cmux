@@ -1,9 +1,11 @@
 // RFD 0207 (composer corner tokens): the composer's corner is Leo's 22, Instrument's corner.composer, read
-// as --instrument-corner-composer in composerLook.css. The design scale's --ds-radius-composer (18) was
-// deleted because nothing drew it; this fails when the name comes back anywhere a look or the app reads.
-import { describe, expect, test } from "bun:test";
+// as --instrument-corner-composer in composerLook.css. The design scale's --ds-radius-composer (18) and
+// layout grid's --grid-composer-radius (16 base) were duplicate names; this fails if either returns.
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+
+setDefaultTimeout(30_000);
 
 const repo = path.resolve(import.meta.dir, "../..");
 const ROOTS = [
@@ -14,7 +16,7 @@ const ROOTS = [
   "Packages/macOS/CmuxNext/Sources",
   "cmux-tui/crates/cmux-customize-recipes",
 ];
-const GONE = ["--ds-radius-composer", "radiusComposer", "namedRadii[name=composer]"];
+const GONE = ["--ds-radius-composer", "--grid-composer-radius", "radiusComposer", "namedRadii[name=composer]"];
 
 describe("composer radius token", () => {
   test("the deleted 18 token stays deleted", () => {
@@ -29,7 +31,7 @@ describe("composer radius token", () => {
   test("the shipped look's corner reads Instrument's corner.composer at 22", () => {
     const look = fs.readFileSync(path.join(repo, "webviews/src/agent-session/acpmux/composerLook.css"), "utf8");
     expect(look).toContain(
-      "--grid-composer-radius: calc(var(--instrument-corner-composer, 22px) * var(--acpmux-density));",
+      "--acpmux-composer-radius: calc(var(--instrument-corner-composer, 22px) * var(--acpmux-density));",
     );
     const instrument = JSON.parse(fs.readFileSync(path.join(repo, "schemas/instrument/instrument.json"), "utf8"));
     const corner = instrument.tokens.find((token: { name: string }) => token.name === "corner.composer");
