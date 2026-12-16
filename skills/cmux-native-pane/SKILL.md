@@ -233,14 +233,14 @@ if [ -n "$PANE" ]; then
   "$CMUX" --json helper open "$APP" --pane "$PANE" --focus > "$DIR/tab.json"
 else
   "$CMUX" --json helper open "$APP" > "$DIR/tab.json"
-fi
-cat "$DIR/tab.json"
+fi && cat "$DIR/tab.json"
 ```
 
 With no column beside the chat, the tab opens after the selected tab of the
 focused pane, without taking the view: tell the person the new tab's name. It
 prints the tab's key (`{"tab":"..."}`, kept in `tab.json` for step 4) once they
-click Add. A failure prints a `code`:
+click Add. A failure exits non-zero, leaves `tab.json` empty (step 4 needs the
+tab) and prints a `code`:
 
 - `declined`: they clicked Not Now. No tab opened. Ask before trying again: for
   two minutes cmux answers `declined` again without showing a card.
