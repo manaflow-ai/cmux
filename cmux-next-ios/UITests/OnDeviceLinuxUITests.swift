@@ -1,0 +1,104 @@
+import UIKit
+import XCTest
+
+/// Linux on this iPhone (DevSwitch `onboarding.ondeviceLinux`): the workspace page opens over the app with a
+/// terminal tab on the guest's console. Linux boots in it (v86 in WebKit), a command typed in the composer
+/// runs in it, and the agent tab opens as a chat. Runs on the DEBUG mock account (the agent's model is
+/// then out of reach, which is its error state); each state is captured in light and dark.
+final class OnDeviceLinuxUITests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    override func tearDown() {
+        XCUIDevice.shared.appearance = .light
+        super.tearDown()
+    }
+
+    @MainActor
+    func testLinuxBootsInATerminalTabAndRunsACommand() throws {
+        for look in ["dark", "light"] {
+            let app = launch(look)
+            defer { app.terminate() }
+            XCTAssertTrue(app.descendants(matching: .any)["ondevice-linux.screen"].waitForExistence(timeout: 30),
+                          "\(look): Linux on this iPhone opens\n\(app.debugDescription)")
+            capture("loading", look)
+            // The tab strip names the terminal's program; the composer sends to the guest's shell.
+            let composer = app.textViews["Message"].exists ? app.textViews["Message"] : app.textFields["Message"]
+            XCTAssertTrue(composer.waitForExistence(timeout: 30), "\(look): the terminal's composer\n\(app.debugDescription)")
+            // Booting: the kernel's log streams in, then the bootstrap clears it for the welcome and prompt.
+            if waitForScreen(app, containing: "Linux version", timeout: 60) { capture("booting", look) }
+            XCTAssertTrue(waitForScreen(app, containing: "Linux on this iPhone", timeout: 180),
+                          "\(look): the shell's welcome (screen: \(screen(app)))")
+            capture("ready", look)
+            composer.tap()
+            composer.typeText("uname -sr; echo \"answer: $((6*7))\"; ls /bin | wc -l")
+            app.buttons["terminal.composer.send"].tap()
+            XCTAssertTrue(waitForScreen(app, containing: "answer: 42", timeout: 60),
+                          "\(look): the command ran in the guest (screen: \(screen(app)))")
+            XCTAssertTrue(screen(app).contains("Linux 6.8"), "\(look): uname names the guest's kernel")
+            capture("command", look)
+        }
+    }
+
+    @MainActor
+    func testTheAgentTabIsAChatThatSaysWhyItCannotReachAModel() throws {
+        for look in ["dark", "light"] {
+            let app = launch(look)
+            defer { app.terminate() }
+            XCTAssertTrue(app.descendants(matching: .any)["ondevice-linux.screen"].waitForExistence(timeout: 30))
+            let agentTab = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Linux on this'")).firstMatch
+            if agentTab.waitForExistence(timeout: 10) { agentTab.tap() } else { app.swipeLeft() }
+            XCTAssertTrue(app.staticTexts["What should Agent do?"].waitForExistence(timeout: 20),
+                          "\(look): the agent tab opens as a new chat\n\(app.debugDescription)")
+            capture("agent-empty", look)
+            let field = app.textViews.firstMatch
+            field.tap()
+            field.typeText("List the files in my home folder.")
+            app.buttons["Send"].firstMatch.tap()
+            // The mock account has no Cloud session: the chat's failed card says so, with Retry.
+            XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 60), "\(look): the failed turn offers Retry\n\(app.debugDescription)")
+            capture("agent-error", look)
+        }
+    }
+
+    /// The terminal's rows as text (DEBUG `-cmux-mobile-terminal-text-probe`, TerminalTextProbe).
+    @MainActor
+    private func screen(_ app: XCUIApplication) -> String {
+        let probe = app.descendants(matching: .any)["debug.terminal.screenText"]
+        return probe.exists ? (probe.value as? String ?? probe.label) : ""
+    }
+
+    @MainActor
+    private func waitForScreen(_ app: XCUIApplication, containing text: String, timeout: TimeInterval) -> Bool {
+        let probe = app.descendants(matching: .any)["debug.terminal.screenText"]
+        let shows = NSPredicate { _, _ in
+            guard probe.exists else { return false }
+            return ((probe.value as? String) ?? probe.label).contains(text)
+        }
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: shows, object: nil)], timeout: timeout) == .completed
+    }
+
+    @MainActor
+    private func launch(_ look: String) -> XCUIApplication {
+        XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.setupComplete", "YES",
+                                "-cmuxMobile.settings.appearance", look,
+                                "-devswitch.onboarding.ondeviceLinux", "on",
+                                "-cmux-mobile-ondevice-linux-open", "-cmux-mobile-terminal-text-probe"]
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    private func capture(_ name: String, _ look: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "ondevice-linux-\(look)-\(name)"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}
