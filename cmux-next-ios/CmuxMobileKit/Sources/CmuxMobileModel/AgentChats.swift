@@ -284,8 +284,9 @@ public enum AgentTeamsLaunch: String, CaseIterable, Hashable, Sendable {
 
     public var systemImage: String {
         switch self {
-        case .claude: "person.3"
-        case .codex: "person.3.fill"
+        // The agent's own logo (`WorkspaceTab.agentMark`), as its tabs show.
+        case .claude: "cmux.agent.claude"
+        case .codex: "cmux.agent.codex"
         }
     }
 
