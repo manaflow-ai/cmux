@@ -305,6 +305,15 @@ class ReleaseWorkflowGhosttyFastPathTests(unittest.TestCase):
     def setUp(self):
         self.jobs = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 
+    def test_probe_checkout_accepts_individual_helper_files(self):
+        probe = self.jobs["resolve-release-ghostty-cli-helper"]
+        checkout = next(step for step in probe["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+        options = checkout["with"]
+        # Git rejects file paths in a cone-mode sparse checkout on a populated runner.
+        self.assertIs(options.get("sparse-checkout-cone-mode"), False)
+        paths = {path.strip("/") for path in options["sparse-checkout"].splitlines()}
+        self.assertTrue({"scripts/cmux-next", *_load_module().INPUT_FILES}.issubset(paths))
+
     def test_probe_job_runs_on_fast_linux_and_is_secretless(self):
         probe = self.jobs["resolve-release-ghostty-cli-helper"]
         self.assertEqual(probe["permissions"], {"contents": "read"})
@@ -315,11 +324,25 @@ class ReleaseWorkflowGhosttyFastPathTests(unittest.TestCase):
         ctx = {
             "github.repository_owner": "manaflow-ai",
             "github.repository": "manaflow-ai/cmux",
+            "github.repository_id": "1144115288",
             "github.event_name": "workflow_dispatch",
-            "vars.CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404",
+            "github.run_attempt": 1,
+            "vars.CI_OVERFLOW_LINUX": "",
         }
-        self.assertEqual(evaluate(probe["runs-on"], ctx), "blacksmith-4vcpu-ubuntu-2404")
-        self.assertEqual(evaluate(probe["runs-on"], {**ctx, "vars.CI_OVERFLOW_LINUX": ""}), "cmux-linux")
+        self.assertEqual(evaluate(probe["runs-on"], ctx), "cmux-need-secret-deploy")
+        self.assertEqual(
+            evaluate(probe["runs-on"], {**ctx, "vars.CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404"}),
+            "cmux-need-secret-deploy",
+        )
+        self.assertEqual(
+            evaluate(
+                probe["runs-on"],
+                {**ctx, "github.run_attempt": 2, "vars.CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404"},
+            ),
+            "blacksmith-4vcpu-ubuntu-2404",
+        )
+        self.assertEqual(evaluate(probe["runs-on"], {**ctx, "github.run_attempt": 2}), "cmux-linux")
+        self.assertEqual(evaluate(probe["runs-on"], {**ctx, "github.repository_id": "12345"}), "cmux-linux")
         self.assertEqual(
             evaluate(probe["runs-on"], {**ctx, "github.repository_owner": "fork", "github.repository": "fork/cmux"}),
             "ubuntu-24.04",
