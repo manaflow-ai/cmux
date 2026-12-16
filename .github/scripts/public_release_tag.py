@@ -14,9 +14,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from public_release_prepare import REPO, get, require  # noqa: E402
 
 FEEDS = ("appcast-arm64.xml", "appcast-x86_64.xml", "appcast.xml")
-TITLE = re.compile(r"Prepare public (v[0-9]+(?:\.[0-9]+){2,3}) draft ([1-9][0-9]*) (all|universal)")
+_PREPARED_TITLE_PREFIXES = ("Prepare ONLY (unpublished)", "Prepare public")
+TITLE = re.compile(
+    r"^(?:"
+    r"Prepare ONLY \(unpublished\) (?P<tag_new>v[0-9]+(?:\.[0-9]+){2,3}) draft (?P<draft_new>[1-9][0-9]*) \((?P<mode_new>all|universal)\)"
+    r"|Prepare public (?P<tag_old>v[0-9]+(?:\.[0-9]+){2,3}) draft (?P<draft_old>[1-9][0-9]*) (?P<mode_old>all|universal)"
+    r")$"
+)
 WORKFLOW = ".github/workflows/release.yml"
-TITLE_ANY = re.compile(r"Prepare public (v[0-9]+(?:\.[0-9]+){2,3}) draft ([1-9][0-9]*) (all|split|arm64|x86_64|universal)")
+TITLE_ANY = re.compile(
+    r"^(?:"
+    r"Prepare ONLY \(unpublished\) (?P<tag_new>v[0-9]+(?:\.[0-9]+){2,3}) draft (?P<draft_new>[1-9][0-9]*) \((?P<mode_new>all|split|arm64|x86_64|universal)\)"
+    r"|Prepare public (?P<tag_old>v[0-9]+(?:\.[0-9]+){2,3}) draft (?P<draft_old>[1-9][0-9]*) (?P<mode_old>all|split|arm64|x86_64|universal)"
+    r")$"
+)
+
+
+def _match_prepared_title(pattern, title):
+    match = pattern.fullmatch(title)
+    if not match:
+        return None
+    if match.group("tag_new") is not None:
+        return match.group("tag_new"), match.group("draft_new"), match.group("mode_new")
+    return match.group("tag_old"), match.group("draft_old"), match.group("mode_old")
+
+
+def _is_staged_title(title, tag):
+    return any(title.startswith(f"{prefix} {tag} draft ") for prefix in _PREPARED_TITLE_PREFIXES)
 ALL_VARIANTS = ("arm64", "x86_64", "universal")
 DMG_FOR_ARCH = {"arm64": "cmux-macos-arm64.dmg", "x86_64": "cmux-macos-x86_64.dmg", "universal": "cmux-macos.dmg"}
 
@@ -46,12 +70,12 @@ def previous_pins(read):
 
 def candidate(run, read, download):
     """Turn one completed set of staged receipts into input for the independent main verifier."""
-    match = TITLE.fullmatch(run["display_title"])
-    require(match and run["event"] == "workflow_dispatch" and run["workflow_id"] == 227907677
+    parsed = _match_prepared_title(TITLE, run["display_title"])
+    require(parsed and run["event"] == "workflow_dispatch" and run["workflow_id"] == 227907677
             and run["path"] == WORKFLOW and run["head_repository"]["id"] == 1144115288
             and (run["head_branch"] == "main" or run["head_branch"].startswith("rc/"))
             and re.fullmatch("[0-9a-f]{40}", run["head_sha"]), "unexpected preparation")
-    tag, draft, mode = match.groups()
+    tag, draft, mode = parsed
     rid, attempt = run["id"], run["run_attempt"]
     base = f"actions/runs/{rid}"
     jobs = listing(read(f"{base}/attempts/{attempt}/jobs?per_page=100"), "jobs")
@@ -112,7 +136,7 @@ def select(env, event, read=get, download=receipt_zip):
             and read("commits/" + ref)["sha"] == sha, "tag moved")
     page = read(f"actions/workflows/227907677/runs?event=workflow_dispatch&head_sha={sha}&per_page=100")
     staged = [r for r in listing(page, "workflow_runs")
-              if r["display_title"].startswith(f"Prepare public {tag} draft ")]
+              if _is_staged_title(r["display_title"], tag)]
     if not staged:
         return None
     require(len(staged) == 1 and staged[0]["head_sha"] == sha, "ambiguous or mismatched staging")
@@ -259,14 +283,14 @@ def plan_tag_reuse(env, event, read=None, download=None, required_variants=ALL_V
     )
     page = read(f"actions/workflows/227907677/runs?event=workflow_dispatch&head_sha={sha}&per_page=100")
     all_runs = listing(page, "workflow_runs")
-    staged = [r for r in all_runs if r["display_title"].startswith(f"Prepare public {tag} draft ")]
+    staged = [r for r in all_runs if _is_staged_title(r["display_title"], tag)]
     if not staged:
         return {"route": "build", "prepared_variants": [], "missing_variants": list(required_variants)}
     require(len(staged) == 1 and staged[0]["head_sha"] == sha, "ambiguous or mismatched staging")
     run = staged[0]
-    match = TITLE_ANY.fullmatch(run["display_title"])
+    parsed = _match_prepared_title(TITLE_ANY, run["display_title"])
     require(
-        match
+        parsed
         and run["event"] == "workflow_dispatch"
         and run["workflow_id"] == 227907677
         and run["path"] == WORKFLOW
@@ -276,7 +300,7 @@ def plan_tag_reuse(env, event, read=None, download=None, required_variants=ALL_V
         and run["head_sha"] == sha,
         "unexpected preparation",
     )
-    run_tag, draft, mode = match.groups()
+    run_tag, draft, mode = parsed
     require(run_tag == tag, "version tag mismatch")
     rid, attempt = run["id"], run["run_attempt"]
     draft_assets = _verify_draft_release(draft, tag, sha, read)
