@@ -14,9 +14,20 @@ extension BrowserToolbarButtonsSetting {
     public static let joinedDefaults = ["profile"]
 
     /// A stored list (`stored`, as in the file) with `ids` pinned: known buttons in toolbar order, then anything
-    /// unknown the file held, kept as it was (its diagnostic stays the person's to read).
+    /// unknown the file held, kept as it was (its diagnostic stays the person's to read). A retired id
+    /// (``retiredValues``: zoom, design mode, the page theme, #77190) is not kept: the parser drops it quietly,
+    /// so writing it back would only keep a list that equals the default from following it.
     static func adding(_ ids: [String], to stored: [String]) -> [String] {
-        values.filter { stored.contains($0) || ids.contains($0) } + stored.filter { !values.contains($0) }
+        values.filter { stored.contains($0) || ids.contains($0) }
+            + stored.filter { !values.contains($0) && !retiredValues.contains($0) }
+    }
+
+    /// Whether `stored` is a copy of the first default list (``firstDefaults``), retired ids aside: a list
+    /// written while that was the default. Since #77190 the default is the profile alone and an unpinned media
+    /// hub or Downloads still shows while it has something to show, which is how the first default's buttons
+    /// showed, so such a copy follows today's default.
+    static func isFirstDefaultCopy(_ stored: [String]) -> Bool {
+        stored.filter { !retiredValues.contains($0) } == firstDefaults.filter { !retiredValues.contains($0) }
     }
 }
 
@@ -40,7 +51,7 @@ extension SettingsController {
             added = pending.filter { !stored.contains($0) }
             if !added.isEmpty {
                 let next = BrowserToolbarButtonsSetting.adding(added, to: stored)
-                if next == BrowserToolbarButtonsSetting.fallback {
+                if next == BrowserToolbarButtonsSetting.fallback || BrowserToolbarButtonsSetting.isFirstDefaultCopy(stored) {
                     try await removePruning(path)
                 } else {
                     try await file.set(.array(next.map(JSONValue.string)), at: path)
