@@ -50,6 +50,63 @@ struct ChiefTitlebarHistoryTests {
         try await Task.sleep(for: .milliseconds(400))
     }
 
+    /// Clicks the titlebar arrow as the mouse does: the window's hit test at the arrow's center must find the
+    /// arrow (nothing over it takes the click), then its own `mouseDown` runs with the release already queued,
+    /// the path a real click takes through `TitlebarBandButton` (its long-press menu loop reads the release).
+    private static func mouseClick(_ direction: LocationTrailDirection, in window: WindowController, expect expected: String,
+                                   _ services: AppServices, _ label: String) async throws {
+        let button = window.root.toolbarBand.historyButton(direction)
+        let nsWindow = try #require(window.window, "no window")
+        #expect(button.isEnabled, "\(label): the \(direction) arrow is disabled: \(Self.steps(services))")
+        let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        let frameView = try #require(nsWindow.contentView?.superview, "no frame view")
+        let hit = frameView.hitTest(frameView.convert(center, from: nil))
+        #expect(hit === button, "\(label): a click at the \(direction) arrow's center lands on \(String(describing: hit))")
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: center, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: nsWindow.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                            pressure: type == .leftMouseUp ? 0 : 1))
+        }
+        let down = try event(.leftMouseDown)
+        NSApp.postEvent(try event(.leftMouseUp), atStart: false)
+        (hit ?? button).mouseDown(with: down)
+        try await PasswordManagerRouteTests.until({ window.state.workspaceID == expected }, report: {
+            "\(label) by mouse shows \(String(describing: window.state.workspaceID)), not \(expected): \(Self.steps(services))"
+        })
+        try await Task.sleep(for: .milliseconds(400))
+    }
+
+    /// Leo, 2026-12-15: Back "didn't work" from the Chief in a recording. The same walk as below, each arrow
+    /// clicked through the mouse path instead of its action.
+    @Test func titlebarArrowsTakeAMouseClickAfterTheChiefClickedInTheSidebar() async throws {
+        try await PasswordManagerRouteTests.withApp { services, connection in
+            let keyWindow = services.keyWindowSource
+            defer { services.keyWindowSource = keyWindow }
+            let (window, home) = try await HomeSplitKeysTests.showHome(services, connection)
+            services.keyWindowSource = { [weak window] in window?.window }
+            window.focus.send(.windowKey(true))
+            try await PasswordManagerRouteTests.until({ window.focus.state.windowKey }, report: { "the window's focus never took the key" })
+
+            let a = try await MoveToNewWindowTests.newWorkspace(services)
+            let b = try await MoveToNewWindowTests.newWorkspace(services)
+            try await Self.click(a, in: window, services)
+            try await Self.click(b, in: window, services)
+            let chief = try #require(SidebarNavigation.selectedItem(page: nil, workspace: home.id, layout: window.sidebar.model.layout,
+                                                                    room: window.state.profileID.rawValue, home: home.id),
+                                     "the sidebar has no Chief row")
+            SidebarNavigation.activate(chief, in: window, services)
+            try await PasswordManagerRouteTests.until({
+                window.state.workspaceID == home.id && services.locationTrail.trail.current?.location.workspace == home.id
+            }, report: { "the Chief's row click is not a trail step: \(Self.steps(services))" })
+            try await Task.sleep(for: .milliseconds(400))
+
+            try await Self.mouseClick(.back, in: window, expect: b.id, services, "Back from the Chief")
+            try await Self.mouseClick(.back, in: window, expect: a.id, services, "Back again")
+            try await Self.mouseClick(.forward, in: window, expect: b.id, services, "Forward")
+            try await Self.mouseClick(.forward, in: window, expect: home.id, services, "Forward to the Chief")
+        }
+    }
+
     @Test func titlebarArrowsWalkWorkspacesAndTheChiefClickedInTheSidebar() async throws {
         try await PasswordManagerRouteTests.withApp { services, connection in
             let keyWindow = services.keyWindowSource
