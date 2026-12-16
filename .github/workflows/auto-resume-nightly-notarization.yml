@@ -531,6 +531,45 @@ jobs:
         if: always() && steps.mirror.outputs.served == 'true'
         run: rm -rf "$GITHUB_WORKSPACE/.git"
 
+  rerun-sealed-nightly-next:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'nightly-next' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+      SOURCE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      SOURCE_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      SOURCE_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      SOURCE_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+    steps:
+      - name: Checkout rerun helper at the workflow commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/nightly
+          sparse-checkout-cone-mode: false
+      - name: Rerun failed nightly-next jobs from sealed checkpoint
+        id: rerun
+        run: >-
+          python3 scripts/nightly/sealed-checkpoint-rerun.py rerun
+          --repo "$GITHUB_REPOSITORY"
+          --run-id "$SOURCE_RUN_ID"
+          --attempt "$SOURCE_RUN_ATTEMPT"
+          --sha "$SOURCE_HEAD_SHA"
+          --branch "$SOURCE_BRANCH"
+          --source-repo "$SOURCE_REPOSITORY"
+
   wait-and-staple:
     needs: [preflight, poll]
     if: needs.preflight.outputs.ready == 'true' && needs.poll.outputs.all_accepted == 'true'
