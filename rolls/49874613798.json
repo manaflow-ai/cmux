@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49874613798",
+  "recorded_at": "2026-12-16T18:54:03Z",
+  "reason": "cmux-tui 910968f31aa8 changes the image's cmux-tui (pinned 85b3203695b0)",
+  "dry_run": false,
+  "cmux_tui": "910968f31aa81de8fc50f71a259114a3d1ba4894",
+  "fixes": [
+    {
+      "sha": "709d539d27b68f100a41e0bf4399471404cc32d3",
+      "mergedAt": "2026-12-16T17:48:48Z",
+      "subject": "Computer Use: type into a clicked web field in a non-key window of a multi-window app (#85807)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T18:54:03Z",
+    "snapshot_id": "sh-b3cebd4f72914b68971a2b6ba455aa25",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49874613798): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a9d0ec72086fe8530d21c0ccefc5b19ca3b89374",
+    "image": "cloud-native-auto-910968f3-49874613798-1",
+    "revision": "ci-49874613798-1",
+    "at": "2026-12-16T18:54:03Z"
+  },
+  "rolled_back": false
+}
