@@ -723,7 +723,7 @@ impl Mux {
             }
             Some("browser") => {
                 let url = tab["url"].as_str().unwrap_or("about:blank").to_string();
-                match frontend_browser_record(tab) {
+                match super::closed_frontend_browser::frontend_browser_record(tab) {
                     Some(record) => {
                         let surface = same_id(&mut || {
                             Ok(self
@@ -1190,24 +1190,6 @@ impl Mux {
             eprintln!("cmux-tui: a reopened workspace lost its color, icon or title: {error:#}");
         }
     }
-}
-
-/// The strip index a closed tab member recorded in its pane.
-/// The frontend browser a closed browser tab record names (its `engine`):
-/// None for a page the daemon renders.
-pub(super) fn frontend_browser_record(
-    tab: &Value,
-) -> Option<crate::workspace_registry::FrontendBrowserRecord> {
-    Some(crate::workspace_registry::FrontendBrowserRecord {
-        engine: tab["engine"].as_str()?.to_string(),
-        url: tab["url"].as_str().unwrap_or("about:blank").to_string(),
-        title: None,
-        favicon_url: None,
-        profile_id: tab["browser_profile_id"].as_str().map(str::to_string),
-        // The app that shows the reopened tab claims it.
-        owner: None,
-        machine: tab["machine"].as_str().map(str::to_string),
-    })
 }
 
 fn recorded_index(record: &Value) -> Option<usize> {
