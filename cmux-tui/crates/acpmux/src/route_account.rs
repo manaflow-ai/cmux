@@ -36,6 +36,11 @@ pub(crate) fn login_command(
     let home = home.display().to_string();
     let safe = home.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~".contains(c));
     let home = if safe { home } else { format!("'{}'", home.replace('\'', r"'\''")) };
+    // agy ignores the environment setting alone. The built-in terminal sign-in must
+    // use the same store as account/sign_in and the chat launch.
+    if var == "GEMINI_HOME" && command == "agy acp --login" {
+        return Some(format!("{var}={home} {command} --gemini-dir {home}"));
+    }
     Some(format!("{var}={home} {command}"))
 }
 
