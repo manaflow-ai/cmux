@@ -898,10 +898,6 @@ path = "tests/test_ci_next_macos_cascade.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_owned_job_wait_rescue.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_nightly_cmux_tui_client_download.py"
 lane = "manual"
 reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_ci_nightly_cmux_tui_client_download.py"
@@ -1031,6 +1027,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_catch_up.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_owned_job_wait_rescue.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1305,6 +1305,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_prune_xcode_compilation_cache.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_public_release_preparation.py"
 lane = "linux-guard"
 
 [[test]]
@@ -2031,12 +2035,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
-lane = "linux-guard"
-
-
-[[test]]
-path = "tests/test_ci_scripts_from_overlay.py"
-lane = "linux-guard"
-[[test]]
-path = "tests/test_ci_public_release_preparation.py"
 lane = "linux-guard"
