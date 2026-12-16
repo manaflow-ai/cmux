@@ -124,6 +124,13 @@ public extension AgentPaneBrowserApps {
 
     func app(_ id: String) -> URL? { apps[id] }
 
+    /// `browser.list`'s answer: the entries, and this app's own icon for the menu's first item.
+    func reply(from source: any AgentPaneBrowserApps) -> [String: Any] {
+        var reply: [String: Any] = ["browsers": list(from: source)]
+        if let icon = ownIcon(from: source) { reply["cmuxIcon"] = icon }
+        return reply
+    }
+
     /// This app's own icon as a `data:` URL, for the menu's first item (cmux's browser pane): the
     /// running build's icon, so NIGHTLY shows NIGHTLY's. The source caches it like every other icon.
     func ownIcon(from source: any AgentPaneBrowserApps) -> String? {

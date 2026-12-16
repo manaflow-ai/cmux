@@ -23,6 +23,9 @@ import Testing
         choices.ownBundle = own
         #expect(choices.list(from: apps).map { $0["name"] } == ["Safari"])
         #expect(choices.ownIcon(from: apps) == "data:image/png;base64," + Data([1, 2, 3]).base64EncodedString())
+        let reply = choices.reply(from: apps)
+        #expect((reply["browsers"] as? [[String: String]])?.map { $0["name"] } == ["Safari"])
+        #expect(reply["cmuxIcon"] as? String == choices.ownIcon(from: apps))
     }
 
     @Test func noOwnIconWithoutABundleOrPNG() {
@@ -31,5 +34,6 @@ import Testing
         #expect(choices.ownIcon(from: Apps([:])) == nil)
         choices.ownBundle = URL(fileURLWithPath: "/Applications/cmux.app")
         #expect(choices.ownIcon(from: Apps([:])) == nil)
+        #expect(choices.reply(from: Apps([:]))["cmuxIcon"] == nil)
     }
 }

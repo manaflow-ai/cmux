@@ -141,9 +141,7 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
                         openInCmux: (@MainActor (URL) -> Bool)?) -> [String: Any] {
         switch request {
         case .listBrowsers:
-            var reply: [String: Any] = ["browsers": choices.list(from: browsers)]
-            if let icon = choices.ownIcon(from: browsers) { reply["cmuxIcon"] = icon }
-            return AgentPaneReply.success(reply)
+            return AgentPaneReply.success(choices.reply(from: browsers))
         case .inspectPullRequest(let url, let cached):
             return respondToPullRequest(url, cached: cached)
         case .openIn(let url, let browserId):
