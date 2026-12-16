@@ -185,9 +185,9 @@ public final class TerminalScrollProbe {
     /// the numbered lines), that frame's move and how long it took, the time since, the way
     /// the page goes (+1: toward newer rows), how far it has been past an edge and how far it
     /// has come back.
-    private var flingNow: (at: Double, move: Double, seconds: Double, since: Double, way: Double, past: Double, back: Double)?
+    private var flingNow: (at: Double, move: Double, seconds: Double, since: Double, way: Double, past: Double, back: Double, suspect: Bool)?
     /// Where the last deceleration left the page, until the page is seen at rest.
-    private var flingEnded: (at: Double, frames: Int, step: Double)?
+    private var flingEnded: (at: Double, frames: Int, step: Double, suspect: Bool)?
     private var flingMoved: CGFloat = 0
     /// Callers waiting for the gesture in progress to end (`settled`).
     private var settleWaiters: [CheckedContinuation<Void, Never>] = []
@@ -450,6 +450,12 @@ public final class TerminalScrollProbe {
             // (The deceleration's last step is made in the frame that finds it over: at most the
             // step before it.)
             let moved = abs(at - ended.at)
+            // (Read again in the next frame before it counts, as an odd frame mid-fling is.)
+            if moved > 1.6 * ended.step + 1, !ended.suspect {
+                ended.suspect = true
+                flingEnded = ended
+                return
+            }
             if moved > 1.6 * ended.step + 1 {
                 fling.endJumps += 1
                 fling.endJumpMaxPt = max(fling.endJumpMaxPt, moved)
@@ -462,7 +468,7 @@ public final class TerminalScrollProbe {
         // Past an edge the page is on its rubber band: it comes back by as much as it went out.
         let past = max(0, Double(-sample.legibleTop), Double(sample.offsetY - sample.bottomY))
         guard var now = flingNow else {
-            if let at { flingNow = (at, 0, 0, 0, 0, past, 0) }
+            if let at { flingNow = (at, 0, 0, 0, 0, past, 0, false) }
             return
         }
         now.since += seconds
@@ -475,25 +481,44 @@ public final class TerminalScrollProbe {
         }
         let move = at - now.at
         if now.way == 0, abs(move) > 2 { now.way = move > 0 ? 1 : -1 }
+        // What this frame did that a decelerating page does not: gone back the way it came by more
+        // than it had been past an edge, or moved further than it could (1.6 times the last
+        // frame's speed, a late frame being timed by the display link and the move by UIKit's own
+        // clock, and three rows).
+        var odd: (back: Bool, over: Double, text: String)?
         if now.way != 0, move * now.way < -1 {
-            now.back += abs(move)
-            if now.back > now.past + 1 {
-                fling.backFrames += 1
-                fling.backMaxPt = max(fling.backMaxPt, now.back - now.past)
-                if flingLog.count < 24 { flingLog.append(String(format: "[%@] back %.1f pt mid-fling (off=%.1f, %.1f past an edge before)", step, abs(move), sample.offsetY, now.past)) }
+            if now.back + abs(move) > now.past + 1 {
+                odd = (true, now.back + abs(move) - now.past,
+                       String(format: "[%@] back %.1f pt mid-fling (off=%.1f, %.1f past an edge before)", step, abs(move), sample.offsetY, now.past))
             }
         } else if now.seconds > 0, now.past == 0 {
-            // A decelerating page moves no faster than it did: 1.6 times the last frame's speed
-            // (a late frame is timed by the display link, the move by UIKit's own clock) and three rows.
             let most = 1.6 * abs(now.move) / now.seconds * now.since + 3 * height
             if abs(move) > most {
-                fling.jumpFrames += 1
-                fling.jumpMaxPt = max(fling.jumpMaxPt, abs(move) - most)
-                if flingLog.count < 24 { flingLog.append(String(format: "[%@] moved %.1f pt in %.0f ms mid-fling, %.1f at most (off=%.1f)", step, move, now.since * 1000, most, sample.offsetY)) }
+                odd = (false, abs(move) - most,
+                       String(format: "[%@] moved %.1f pt in %.0f ms mid-fling, %.1f at most (off=%.1f)", step, move, now.since * 1000, most, sample.offsetY))
             }
         }
-        flingNow = (at, move, now.since, 0, now.way, now.past, now.back)
-        flingEnded = (at, 0, abs(move))
+        // One odd frame is not counted until the next one agrees with it: the line at the top is
+        // read through Ghostty's viewport as last reported, which is a row or two behind for a
+        // frame while output arrives near the newest rows. A page that jumped is still there.
+        if odd != nil, !now.suspect {
+            now.suspect = true
+            flingNow = now
+            return
+        }
+        if let odd {
+            if odd.back {
+                fling.backFrames += 1
+                fling.backMaxPt = max(fling.backMaxPt, odd.over)
+            } else {
+                fling.jumpFrames += 1
+                fling.jumpMaxPt = max(fling.jumpMaxPt, odd.over)
+            }
+            if flingLog.count < 24 { flingLog.append(odd.text) }
+        }
+        if now.way != 0, move * now.way < -1 { now.back += abs(move) }
+        flingNow = (at, move, now.since, 0, now.way, now.past, now.back, false)
+        flingEnded = (at, 0, abs(move), false)
     }
 
     /// Of the legible rows inside the document: how many, how many show only background, and the
