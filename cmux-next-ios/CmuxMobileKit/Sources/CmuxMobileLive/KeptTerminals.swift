@@ -86,6 +86,9 @@ public final class KeptTerminals: @unchecked Sendable {
         /// From what the phone kept, before the list: the session has the Mac confirm it
         /// (`DaemonTerminalSession.fromKept`).
         public var kept: Bool
+        /// The run of the Mac's daemon the list that gave `surface` is from (`DaemonTree.generation`);
+        /// nil for a kept place and for a list that names none (an older Mac).
+        public var generation: String? = nil
     }
 
     /// Where the tab `tabID` of a Mac is. With the Mac's list (`tree`), only what the list says:
@@ -95,7 +98,7 @@ public final class KeptTerminals: @unchecked Sendable {
         if let tree {
             guard let surface = tree.surfaces[tabID] else { return nil }
             return Place(surface: surface, terminalID: tree.terminals[tabID].map { $0.resourceID ?? $0.id },
-                         tabResourceID: tree.terminalTabs[tabID], kept: false)
+                         tabResourceID: tree.terminalTabs[tabID], kept: false, generation: tree.generation)
         }
         guard let kept = entry(account: account, macID: macID, tabID: tabID),
               let surface = DaemonTree.surface(tabID: tabID) else { return nil }
@@ -121,11 +124,11 @@ public final class KeptTerminals: @unchecked Sendable {
             let tab = listed == nil ? tree.terminalTabs[tabID] : nil
             guard tree.surfaces[tabID] != nil, listed != nil || tab != nil else {
                 forget(account: account, macID: macID, tabID: tabID)
-                if tree.surfaces[tabID] != nil { session.listed(terminalID: nil) }
+                if tree.surfaces[tabID] != nil { session.listed(terminalID: nil, generation: tree.generation) }
                 continue
             }
             note(account: account, macID: macID, tabID: tabID, terminalID: listed, tabResourceID: tab, directory: tree.directories[tabID])
-            session.listed(terminalID: listed, tabResourceID: tab)
+            session.listed(terminalID: listed, tabResourceID: tab, generation: tree.generation)
         }
     }
 

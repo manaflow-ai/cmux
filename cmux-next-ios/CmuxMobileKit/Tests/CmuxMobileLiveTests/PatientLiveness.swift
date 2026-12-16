@@ -29,11 +29,13 @@ extension DaemonTerminalSession {
         clock: any Clock<Duration> = ContinuousClock(),
         open: @escaping @Sendable () async throws -> DaemonClient,
         openInput: (@Sendable () async throws -> DaemonClient)? = nil,
-        fromKept: Bool = false
+        fromKept: Bool = false,
+        generation: String? = nil
     ) -> DaemonTerminalSession {
         let session = DaemonTerminalSession(
             surface: surface, terminalID: terminalID, tabResourceID: tabResourceID, programName: programName,
-            clientInfo: clientInfo, clock: clock, open: open, openInput: openInput, fromKept: fromKept)
+            clientInfo: clientInfo, clock: clock, open: open, openInput: openInput, fromKept: fromKept,
+            generation: generation)
         session.livenessSendWait = patientLiveness
         session.livenessQuietWait = patientLiveness
         session.livenessPingTimeout = patientLiveness

@@ -62,6 +62,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// The tab's durable id (`tab_resource_id`) when the Mac's list names no terminal for it (the
     /// second slim row, `list-workspaces-slim-v2`): a reattach asks where the tab is by it.
     public private(set) var tabResourceID: String?
+    /// The run of the Mac's daemon in which ``surface`` named ``terminalID`` (`generation`: of the
+    /// list the tab was opened from, or of the Mac's last `resolve-terminal` answer). A daemon
+    /// that restarted numbers its surfaces again, so the number alone may name another terminal:
+    /// every attach sends the two (`expected_generation`, `expected_terminal_id`), and the Mac
+    /// refuses a number from another run instead of attaching whatever holds it now.
+    public private(set) var generation: String?
     /// Made from what the phone kept of this tab (`KeptTerminals`), before its Mac's list was read
     /// in this run: the surface and the terminal id are a guess until the Mac confirms them. The
     /// first attach asks where the terminal is and goes on only when it is on this surface; any
@@ -334,6 +340,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     var isAttaching: Bool { attaching }
     /// Has been attached once (a later attach is a reattach).
     private var everAttached = false
+    /// Attaches in a row the Mac refused for their place (``placeRefused(_:)``).
+    private var placeRefusals = 0
     /// The Mac's name, for the connecting placeholder.
     public var macName: String?
 
@@ -384,11 +392,13 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         clock: any Clock<Duration> = ContinuousClock(),
         open: @escaping @Sendable () async throws -> DaemonClient,
         openInput: (@Sendable () async throws -> DaemonClient)? = nil,
-        fromKept: Bool = false
+        fromKept: Bool = false,
+        generation: String? = nil
     ) {
         self.surface = surface
         self.terminalID = terminalID
         self.tabResourceID = terminalID == nil ? tabResourceID : nil
+        self.generation = generation
         self.fromKept = fromKept && (terminalID != nil || self.tabResourceID != nil)
         self.clock = clock
         instants = ClockInstants(clock)
@@ -741,11 +751,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
 
     /// The Mac's list named this tab: `terminalID` is the terminal it shows there (nil: the list
     /// gives none, and names the tab by `tabResourceID` when it has one). The end of ``fromKept``.
-    public func listed(terminalID listed: String?, tabResourceID tab: String? = nil) {
+    public func listed(terminalID listed: String?, tabResourceID tab: String? = nil, generation run: String? = nil) {
         guard fromKept else { return }
         fromKept = false
         terminalID = listed
         tabResourceID = listed == nil ? tab : nil
+        generation = run
         guard waitsForList else { return }
         waitsForList = false
         log.notice("surface \(self.surface, privacy: .public): the list names the tab: attaching")
@@ -775,7 +786,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         /// Known but on no surface yet (a daemon still adopting its terminal
         /// hosts after a restart): try again later.
         case notYet
-        /// The daemon cannot say (an older one): attach by number.
+        /// The daemon cannot say (an older one, or a failed request). A Mac that checks the place
+        /// of an attach (`attach-identity-v1`) is sent it and refuses a stale number; only a Mac
+        /// older than that is attached by number.
         case unknown
     }
 
@@ -797,6 +810,76 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             return .exited(code: (data["exit"] as? [String: Any])?["code"] as? Int)
         }
         return data.keys.contains("surface") ? .notYet : .unknown
+    }
+
+    /// The daemon run a `resolve-terminal` answer is from (`generation`), when it says.
+    static func generation(in reply: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return nil }
+        return (object["data"] as? [String: Any] ?? object)["generation"] as? String
+    }
+
+    /// `attach-surface` refused the place it was sent with: the number is from another run of the
+    /// Mac's daemon, or it names another terminal now (cmux-tui `server/cmd_attach.rs`).
+    nonisolated static func placeRefused(_ error: String) -> Bool {
+        error.contains("attachment_generation_mismatch") || error.contains("attachment_terminal_mismatch")
+    }
+
+    /// What the Mac said of where the terminal is (``place(of:on:)``).
+    private enum Placed {
+        /// On ``surface`` (adopted, with its run, when it moved).
+        case confirmed
+        /// The Mac cannot say.
+        case cannotSay
+        /// This attach is over: the terminal is gone, or the channel is no longer this session's.
+        case ended
+    }
+
+    /// Asks the Mac where the terminal is by its durable id and follows it: a daemon that
+    /// restarted numbers its surfaces again, and the old number may now name another terminal.
+    private func place(of terminalID: String, on client: DaemonClient) async throws -> Placed {
+        try await place(of: ["terminal_id": terminalID], on: client)
+    }
+
+    /// ``place(of:on:)`` by what `named` says (``resolveParams(terminalID:tabResourceID:)``): the
+    /// terminal's id, or the tab's when the Mac's list names no terminal for it.
+    private func place(of named: [String: Any], on client: DaemonClient) async throws -> Placed {
+        let reply = try await client.request("resolve-terminal", params: named)
+        guard self.client === client else { return .ended }
+        switch Self.resolved(reply) {
+        case .surface(let now):
+            if now != surface {
+                log.notice("surface \(self.surface, privacy: .public): terminal \(self.terminalID ?? self.tabResourceID ?? "-", privacy: .public) is now surface \(now, privacy: .public)")
+                surface = now
+                lineParser = DaemonTerminalEventParser(surface: now)
+            }
+            if let run = Self.generation(in: reply) { generation = run }
+            return .confirmed
+        case .exited(let code):
+            terminalGone(exitCode: code, exited: true)
+            return .ended
+        case .gone where attachRetries + 1 >= reattachBackoff.count:
+            terminalGone()
+            return .ended
+        case .gone:
+            // Right after the Mac app or its daemon restarts, a terminal
+            // can be missing from the registry for a moment: only a
+            // terminal still missing after the retries is gone.
+            throw LinkError(code: "attach", message: "terminal_not_found")
+        case .notYet:
+            // Into the reattach backoff, keeping the last frame.
+            throw LinkError(code: "attach", message: "the terminal is not on a surface yet")
+        case .unknown:
+            return .cannotSay
+        }
+    }
+
+    /// This attach's channel closes and the next attach starts as it ends (the `defer` of
+    /// ``attach()``), with no backoff: the place it attaches is one the Mac just named.
+    private func attachAgainNow(_ client: DaemonClient, reason: String) {
+        heldEvents = nil
+        self.client = nil
+        Task { await client.close(code: DaemonClient.reattachCloseCode, reason: reason) }
+        attachSuperseded = true
     }
 
     /// The terminal is no longer on the Mac: say so and stop, never wait
@@ -938,6 +1021,10 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             TerminalLatencyTrace.shared.attached(session: self, channel: client)
             #endif
             await client.start()
+            // The Mac named this surface for the terminal on this channel (`resolve-terminal`).
+            var confirmed = false
+            // It was asked, whatever it said.
+            var asked = false
             // A reattach (or a retry) first asks where the terminal is: a Mac
             // daemon that restarted numbers its surfaces again, and the old
             // number may now name another terminal (defect 2 of
@@ -956,33 +1043,17 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                         keptNotConfirmed(client, answer)
                         return
                     }
+                    if let run = Self.generation(in: reply) { generation = run }
+                    confirmed = true
                 }
             } else if let named = Self.resolveParams(terminalID: terminalID, tabResourceID: tabResourceID), everAttached || attachRetries > 0 {
                 // By the terminal's id, else by the tab (a list that names no terminal; a daemon
-                // without `terminal-by-tab-v1` refuses the field: `.unknown`, attach by number).
-                let reply = try await client.request("resolve-terminal", params: named)
-                guard self.client === client else { return }
-                switch Self.resolved(reply) {
-                case .surface(let moved) where moved != surface:
-                    log.notice("surface \(self.surface, privacy: .public): terminal \(self.terminalID ?? self.tabResourceID ?? "-", privacy: .public) is now surface \(moved, privacy: .public)")
-                    surface = moved
-                    lineParser = DaemonTerminalEventParser(surface: moved)
-                case .exited(let code):
-                    terminalGone(exitCode: code, exited: true)
-                    return
-                case .gone where attachRetries + 1 >= reattachBackoff.count:
-                    terminalGone()
-                    return
-                case .gone:
-                    // Right after the Mac app or its daemon restarts, a terminal
-                    // can be missing from the registry for a moment: only a
-                    // terminal still missing after the retries is gone.
-                    throw LinkError(code: "attach", message: "terminal_not_found")
-                case .notYet:
-                    // Into the reattach backoff, keeping the last frame.
-                    throw LinkError(code: "attach", message: "the terminal is not on a surface yet")
-                case .surface, .unknown:
-                    break
+                // without `terminal-by-tab-v1` refuses the field: the Mac cannot say, attach by number).
+                asked = true
+                switch try await place(of: named, on: client) {
+                case .ended: return
+                case .confirmed: confirmed = true
+                case .cannotSay: break
                 }
             }
             let events = client.events
@@ -1047,6 +1118,28 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             let hybridResumable = identify.map { Self.lists(Self.agentCLIHybridCapability, $0) } ?? false
             tailReplay = identify.map { Self.lists(Self.replayHistoryRowsCapability, $0) } ?? false
             pasteSubmit = identify.map { Self.lists(Self.pasteSubmitCapability, $0) } ?? false
+            // A Mac that checks the place of an attach (`attach-identity-v1`) is sent it with every
+            // attach: the run of its daemon the number is from, and the terminal the number named.
+            // A number from before a daemon restart is then refused, never attached to whatever
+            // holds it now. `term_…` is the id the Mac compares; a host id is not sent.
+            let fences = (identify.map { Self.lists(Self.attachIdentityCapability, $0) } ?? false)
+                && (terminalID?.hasPrefix("term_") ?? false)
+            if fences, let terminalID, generation == nil, !confirmed {
+                // Nothing says which run this number is from (a list that named none): the Mac
+                // says where the terminal is, by its id. Never the bare number.
+                let opened = self.surface
+                let said: Placed
+                if asked { said = .cannotSay } else { said = try await place(of: terminalID, on: client) }
+                switch said {
+                case .ended: return
+                case .confirmed: break
+                case .cannotSay: throw LinkError(code: "attach", message: "the Mac did not say where the terminal is")
+                }
+                // The channel's reader was made for the old number: attach on a new one.
+                if self.surface != opened { attachAgainNow(client, reason: "the terminal moved"); return }
+            }
+            let fence: (generation: String, terminal: String)? = fences
+                ? generation.flatMap { run in terminalID.map { (run, $0) } } : nil
             // `attach-surface` with this view's size (if any) and history
             // allowance. A lane that refuses the allowance (a Mac app older
             // than its daemon) gets the same attach without it.
@@ -1056,25 +1149,21 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 func send(historyRows: Int?) async throws -> Data {
                     // Settings → Transport → Agent CLI Screen Changes: a reattach resumes
                     // the hybrid stream from the frame this mirror drew.
+                    var params: [String: Any] = ["surface": surface]
                     if hybridWanted, hybridResumable, let resume = hybridResume {
-                        var params: [String: Any] = ["surface": surface, "hybrid_stream": resume.stream, "hybrid_frame": resume.frame]
-                        if let size {
-                            params["cols"] = size.columns
-                            params["rows"] = size.rows
-                        }
-                        if let historyRows { params["replay_history_rows"] = historyRows }
-                        return try await client.request("attach-surface", params: params)
+                        params["hybrid_stream"] = resume.stream
+                        params["hybrid_frame"] = resume.frame
                     }
-                    switch (size, historyRows) {
-                    case let (size?, rows?):
-                        return try await client.request("attach-surface", params: ["surface": surface, "cols": size.columns, "rows": size.rows, "replay_history_rows": rows])
-                    case let (size?, nil):
-                        return try await client.request("attach-surface", params: ["surface": surface, "cols": size.columns, "rows": size.rows])
-                    case let (nil, rows?):
-                        return try await client.request("attach-surface", params: ["surface": surface, "replay_history_rows": rows])
-                    case (nil, nil):
-                        return try await client.request("attach-surface", params: ["surface": surface])
+                    if let size {
+                        params["cols"] = size.columns
+                        params["rows"] = size.rows
                     }
+                    if let historyRows { params["replay_history_rows"] = historyRows }
+                    if let fence {
+                        params["expected_generation"] = fence.generation
+                        params["expected_terminal_id"] = fence.terminal
+                    }
+                    return try await client.request("attach-surface", params: params)
                 }
                 guard tailReplay, let rows = historyAllowance else { return try await send(historyRows: nil) }
                 let reply = try await send(historyRows: rows)
@@ -1105,7 +1194,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 // and cut every row, 2026-10-23).
                 log.notice("surface \(self.surface, privacy: .public): reattach at the Mac's \(overruled.mac.columns, privacy: .public)x\(overruled.mac.rows, privacy: .public) (asked \(size.columns, privacy: .public)x\(size.rows, privacy: .public) was overruled)")
                 reply = try await attachSurface((overruled.mac.columns, overruled.mac.rows))
-                if Self.error(in: reply) != nil {
+                if let error = Self.error(in: reply), !Self.placeRefused(error) {
                     reply = try await attachSurface(nil)
                 } else {
                     attachedWithSize = size
@@ -1113,7 +1202,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 }
             } else if initialSize, let size = lastSize ?? pendingSize {
                 reply = try await attachSurface(size)
-                if Self.error(in: reply) != nil {
+                if let error = Self.error(in: reply), !Self.placeRefused(error) {
                     // A policy that does not pass the size: attach without it.
                     reply = try await attachSurface(nil)
                 } else {
@@ -1129,7 +1218,26 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             } else {
                 reply = try await attachSurface(nil)
             }
-            if let error = Self.error(in: reply) { throw LinkError(code: "attach", message: error) }
+            if let error = Self.error(in: reply) {
+                guard Self.placeRefused(error), let terminalID else { throw LinkError(code: "attach", message: error) }
+                guard self.client === client else { heldEvents = nil; return }
+                // The Mac's daemon restarted since the list this tab was opened from (or the
+                // number names another terminal now): nothing was attached. The number is never
+                // tried bare; the Mac says where the terminal is, by its id, and that is attached.
+                log.notice("surface \(self.surface, privacy: .public): the Mac refused the place of terminal \(terminalID, privacy: .public) (\(error, privacy: .public)): asking where it is")
+                placeRefusals += 1
+                generation = nil
+                heldEvents = nil
+                switch try await place(of: terminalID, on: client) {
+                case .ended: return
+                case .cannotSay: throw LinkError(code: "attach", message: error)
+                case .confirmed:
+                    // Refused again at the place it just named: into the backoff, never a spin.
+                    guard placeRefusals < 2 else { throw LinkError(code: "attach", message: error) }
+                    attachAgainNow(client, reason: "the terminal moved")
+                    return
+                }
+            }
             guard self.client === client else { heldEvents = nil; return }
             let (sizeState, participant) = Self.attachSizing(reply)
             sizing.apply(sizeState, selfParticipant: participant)
@@ -1167,6 +1275,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             heldEvents = nil
             for event in held { apply(event) }
             attachRetries = 0
+            placeRefusals = 0
             // Keys held past the limit (the app was suspended) are dropped and said before
             // the screen hears `.attached`, which forgets a held composer send.
             expireInput()
@@ -2291,6 +2400,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     static let sendKeyCapability = "send-key-v1"
     /// `send` takes `submit` (with `paste`): Return in the same request as the paste.
     static let pasteSubmitCapability = "send-expect-agent-v1"
+    /// `attach-surface` takes `expected_generation` and `expected_terminal_id` and refuses a
+    /// surface number that is from another run of the daemon or names another terminal.
+    static let attachIdentityCapability = "attach-identity-v1"
     /// What the attach channel lists in `set-client-info`.
     static let clientCapabilities = [shortSizeLeaseCapability, sizeLeaseCapability, sharedSizingCapability, hostGridViewCapability]
 
