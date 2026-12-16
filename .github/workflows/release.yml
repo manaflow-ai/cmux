@@ -121,7 +121,12 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
-          sparse-checkout: "scripts/cmux-next\nscripts/build-ghostty-cli-helper.sh\nscripts/ghostty-zig-version.sh\n.github/actions/ci-infra-lay"
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/cmux-next/
+            /scripts/build-ghostty-cli-helper.sh
+            /scripts/ghostty-zig-version.sh
+            /.github/actions/ci-infra-lay
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
