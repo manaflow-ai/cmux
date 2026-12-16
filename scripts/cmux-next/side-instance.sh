@@ -261,6 +261,11 @@ cli_env() {
   local tag
   tag="$("$buddy" -c "Print :LSEnvironment:CMUX_TAG" "$copy/Contents/Info.plist" 2>/dev/null || true)"
   if [[ -n "$tag" ]]; then printf 'export CMUX_TAG=%q\n' "$tag"; else echo "unset CMUX_TAG"; fi
+  # A --neutral-shell copy is under capture (a look, a readback): its CLI says so too, so a prompt it sends names no
+  # machine (acpmux cli/sender.rs under_capture) and the transcript shows no "via CLI on <worker>" in the shots.
+  local capture
+  capture="$("$buddy" -c "Print :LSEnvironment:CMUX_CAPTURE_SHELL_HOME" "$copy/Contents/Info.plist" 2>/dev/null || true)"
+  if [[ -n "$capture" ]]; then printf 'export CMUX_CAPTURE_SHELL_HOME=%q\n' "$capture"; else echo "unset CMUX_CAPTURE_SHELL_HOME"; fi
   # --fresh: the copy's daemons run with HOME=NAME/home (their sockets are scoped by it), while the app keeps its
   # acpmux home under the account's (Swift reads the account's home, never HOME): the CLI gets both.
   if grep -qx 'fresh=1' "$marker"; then
@@ -1320,6 +1325,13 @@ PY
         [[ -n "$new" ]] && break
         /bin/sleep 0.5
       done
+      if [[ -z "$new" && "$cmd" == open-settings ]]; then
+        # Settings opens as a tab of the main window by default ("Open Settings in: Tab"), so no window appears: the
+        # old fallback shot whatever other window it found (a hidden or half-drawn one) and the PNG came out blank
+        # (2026-12-16, a leased slot). Settings is then the main window's.
+        sleep 1
+        new="$(python3 -I "$sw" "$sock" list | awk '$2 == "main" && $3 == "visible" && $1 > 0 {id=$1} END {print id}')"
+      fi
       if [[ -z "$new" ]]; then
         # Already open (a second run): the action raised it again, so shoot the newest visible window that is not main.
         new="$(python3 -I "$sw" "$sock" list | awk -v pal="$([[ "$cmd" == open-palette ]] && echo 1 || echo 0)" '$3 == "visible" && $2 != "main" && $1 > 0 && ($2 == "panel") == (pal == 1) {id=$1} END {print id}')"

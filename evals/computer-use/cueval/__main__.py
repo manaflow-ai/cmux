@@ -36,7 +36,8 @@ def main(argv=None) -> int:
     for name in ("run", "prereg", "plan"):
         r = sub.add_parser(name, help=helps[name])
         r.add_argument("--arms", default="cmux-cu,cua-driver-0.38.0")
-        r.add_argument("--agent", choices=["claude", "codex"], default="claude")
+        # plan takes any agent name: an agent that does the tasks itself has its trials folded by `ledger`
+        r.add_argument("--agent", choices=None if name == "plan" else ["claude", "codex"], default="claude")
         r.add_argument("--model", required=True)
         r.add_argument("--trials", type=int, default=5)
         r.add_argument("--tasks", help="comma list of task ids (default: every task of the split on this platform)")
@@ -67,11 +68,26 @@ def main(argv=None) -> int:
     sb.add_argument("--run", help="the agent run id (default: the newest in --out)")
     sb.add_argument("--note")
 
+    lg = sub.add_parser("ledger", help="fold OUT's newest run (trials done outside `cueval run`) into an incremental ledger")
+    lg.add_argument("--out", default="out")
+    lg.add_argument("--ledger", required=True, help="the ledger file, kept across runs (outside OUT, which a run may start fresh)")
+    lg.add_argument("--run", help="the agent run id (default: the newest in --out)")
+    lg.add_argument("--rev", help="the build under test, recorded in the ledger")
+    lg.add_argument("--max-turns-cap", type=int)
+
     a = p.parse_args(argv)
     if a.cmd == "scoreboard":
         entry = scoreboard.entry_for_out(a.out, a.suite, a.rev, a.run, a.note)
         jsonl, md = scoreboard.append(entry, a.board)
         print(f"{entry['ok']}/{entry['n']} ran {entry['ran']} carried {entry['carried']}: appended to {jsonl}, {md}")
+        return 0
+    if a.cmd == "ledger":
+        import os
+        run_id, n = incremental.record_results(os.path.join(a.out, "results.jsonl"), a.ledger, a.run, a.rev,
+                                               a.max_turns_cap)
+        cases = incremental.load(a.ledger)["cases"]
+        retired = sum(int(c.get("streak", 0)) >= incremental.retire_n() for c in cases.values())
+        print(f"ledger: run {run_id}: {n} cases recorded into {a.ledger} ({retired} of {len(cases)} retired)")
         return 0
     if a.cmd == "selftest":
         return selftest.main(a.out)
