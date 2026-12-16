@@ -333,16 +333,17 @@ public final class RemoteLayerPaneView: NSView {
         if pointerInside { cursor.set() }
     }
 
+    /// The pointer area: kept across calls (AppKit keeps an `.inVisibleRect` area's rect in step itself, and calls this
+    /// each frame of a resize), and none while the pane's pointer area serves the view.
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        tracking = nil
-        guard !isServedByPanePointerArea else { return }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(&tracking, options: Self.trackingOptions, enabled: !isServedByPanePointerArea)
     }
+
+    static let trackingOptions: NSTrackingArea.Options = [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect]
+
+    /// The view's own pointer area, nil while none (tests).
+    var pointerTrackingArea: NSTrackingArea? { tracking }
 
     public override func cursorUpdate(with event: NSEvent) {
         cursor.set()
