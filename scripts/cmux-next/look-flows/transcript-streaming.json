@@ -1,5 +1,6 @@
 {
   "name": "transcript-streaming",
+  "fakeHarness": {"id": "claude"},
   "why": "A change to the chat transcript (its rows, their height estimates, the model it renders): a chat with history, then a scripted reply that streams a word every 80 ms for about 19 s (the fake agent's ticking), shot twice while it streams and once it is in. The reply grows line by line under the history, so a row whose estimate is off moves the transcript while it streams; the clip's back-and-forth and the shots show it, the same on NIGHTLY's copy and with the change.",
   "paths": [
     "webviews/src/agent-session/acpmux/conversation/**",

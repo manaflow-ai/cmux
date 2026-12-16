@@ -1781,6 +1781,7 @@ dependencies = [
 name = "cmux-chat-markdown"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "serde_json",
  "unicode-general-category",
  "unicode-normalization",
