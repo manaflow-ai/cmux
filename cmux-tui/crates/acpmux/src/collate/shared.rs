@@ -327,6 +327,32 @@ pub(super) fn ls_remote(
     replay(&kept)
 }
 
+/// A history walk keyed by the repository's ref tips. The key is stable while the refs are
+/// stable, so this uses an effectively unbounded successful TTL. Failures are never cached by
+/// `single_read`, which keeps a transient local failure fail-open on the next poll.
+#[allow(clippy::too_many_arguments)]
+pub fn history(
+    dir: &Path,
+    git: &str,
+    args: &[String],
+    cwd: &Path,
+    path_env: &str,
+    common: &Path,
+    key: &str,
+) -> i32 {
+    let h = hex32(key);
+    let scope = hex32(&common.to_string_lossy());
+    let lock_path = dir.join(format!("history-{scope}-{h}.lock"));
+    let kept_path = dir.join(format!("history-{h}.json"));
+    let run = || {
+        let (slot, _) = take_slot(dir, scan_slots(), SLOT_WAIT);
+        run_kept_with_slot(git, args, cwd, path_env, slot)
+    };
+    let (kept, _) =
+        single_read(dir, "history", &lock_path, &kept_path, key, u64::MAX, &run, &|| None);
+    replay(&kept)
+}
+
 /// The number of scan slots on this machine.
 pub fn scan_slots() -> usize {
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
@@ -417,6 +443,36 @@ pub fn run_scan(program: &str, args: &[String], path_env: &str, slot: Option<Fil
     };
     drop(slot);
     code
+}
+
+/// Runs a history walk with captured output while holding its scan slot. The captured result is
+/// replayed to every caller that has the same ref-tip key.
+fn run_kept_with_slot(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+    path_env: &str,
+    slot: Option<FileLock>,
+) -> (i32, Vec<u8>, Vec<u8>) {
+    #[cfg(unix)]
+    limit_cpu(env_u64(SCAN_CPU_ENV, DEFAULT_SCAN_CPU_S));
+    let mut cmd = Command::new(program);
+    cmd.args(args).current_dir(cwd).env("PATH", path_env).env(DONE_ENV, "1");
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        // SAFETY: getpgrp has no preconditions.
+        cmd.process_group(unsafe { libc::getpgrp() });
+        if let Some(held) = &slot {
+            let _ = cmd.inherit_fd(held.file().as_fd(), SLOT_FD);
+        }
+    }
+    let result = cmd.output();
+    drop(slot);
+    match result {
+        Ok(out) => (exit_code(out.status), out.stdout, out.stderr),
+        Err(e) => (127, Vec::new(), format!("collate: {program}: {e}\n").into_bytes()),
+    }
 }
 
 /// Counts by kind over `rows`: requested, executed (ran or unshared), shared, cached, and the
