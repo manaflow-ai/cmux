@@ -349,13 +349,15 @@ let prompt_id = params .get("prompt_id") .and_then(Value::as_str) .filter(|id| !
 .ok_or_else(|| RpcError::invalid_params("prompt_id is required"))?; let generation = params .get("generation") .and_then(Value::as_u64)
 .ok_or_else(|| RpcError::invalid_params("generation is required"))?; params .get("attempt_id") .and_then(Value::as_str)
 .ok_or_else(|| RpcError::invalid_params("attempt_id is required"))?; let _ = (s, prompt_id, generation); Ok(json!({"abandoned":false})) }
+// The app's own pane (`person_asks`) is the person too: it never sends `_acpmux/person_prove`, so a gate on `is_person` alone refused the pane's held messages panel ("Couldn't read the held messages", Leo 2026-11-22).
 method::MUX_INBOX_SUBSCRIPTION_SET | method::MUX_INBOX_SUBSCRIPTION_REMOVE | method::MUX_INBOX_SUBSCRIPTIONS => { let s = hub.resolve(session_key(&params)?)?;
 let person = person_asks(conn) || (conn.origin == Origin::Local && !conn.agent_side()); if !person && conn.caller() != Some(s.id.as_str()) { let other=RpcError::invalid_params("inbox_subscription.other_session: only the person or the chat's own agent manages its bindings",).with_data(json!({"reason":"inbox_subscription.other_session"})); return Err(conn.refusal("managing another chat's inbox subscription", other));
 } hub.session_log(&s).await; let thread = || { params
 .get("threadId") .and_then(Value::as_str) .filter(|v| !v.is_empty()) .ok_or_else(|| RpcError::invalid_params("threadId is required"))
 }; match m { method::MUX_INBOX_SUBSCRIPTION_SET => hub.set_inbox_subscription(&s, thread()?), method::MUX_INBOX_SUBSCRIPTION_REMOVE => {
 hub.remove_inbox_subscription(&s, thread()?) } _ => hub.inbox_subscriptions(&s), }
-} method::MUX_INBOX_THREADS | method::MUX_INBOX_THREAD | method::MUX_INBOX_REPLY => { let s = hub.resolve(session_key(&params)?)?; let person = person_asks(conn) || (conn.origin == Origin::Local && !conn.agent_side());
+} // The app's own pane (`person_asks`) is the person too: it never sends `_acpmux/person_prove`, so a gate on `is_person` alone refused the pane's held messages panel ("Couldn't read the held messages", Leo 2026-11-22).
+method::MUX_INBOX_THREADS | method::MUX_INBOX_THREAD | method::MUX_INBOX_REPLY => { let s = hub.resolve(session_key(&params)?)?; let person = person_asks(conn) || (conn.origin == Origin::Local && !conn.agent_side());
 if !person && conn.caller() != Some(s.id.as_str()) { let other = RpcError::invalid_params( "inbox.other_session: only the person or the chat's own agent reads its inbox", )
 .with_data(json!({"reason":"inbox.other_session"})); return Err(conn.refusal("reading another chat's inbox", other)); } hub.session_log(&s).await;
 let text_of = |k: &str| params.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()); let thread = || { text_of("threadId").ok_or_else(|| RpcError::invalid_params("threadId is required")) };
