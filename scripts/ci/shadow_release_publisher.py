@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import functools
 import importlib.util
 import json
 import os
@@ -148,6 +149,36 @@ def compare(shadow: dict | None, real: dict, head: str, run_id: str, at: str) ->
             "shadow_build": shadow_build, "match": match, "match_by": match_by}
 
 
+def release_plan(head: str, digest: str | None, candidate: dict | None, real: dict) -> dict:
+    """Reconcile the requested source, manifest and publication receipt without authorizing work.
+
+    This runs after publication. A missing write-once manifest can mean a dropped
+    observation, and both sides can read the same manifest. Neither a miss nor
+    agreement here authorizes a build, a skip or a feed update.
+    """
+    build = bundle_build(candidate)
+    if not digest or not DIGEST.fullmatch(digest):
+        action = "resolve_inputs"
+    elif not candidate or candidate["commit"] != head or candidate["digest"] != digest:
+        action = "locate_head_artifact"
+    elif not build or not real["build"]:
+        action = "resolve_build"
+    elif build != real["build"]:
+        action = "compare_rebuild" if real["digest"] == digest else "compare_sources"
+    elif real["digest"] is None:
+        action = "resolve_published_inputs"
+    elif real["digest"] != digest:
+        action = "compare_sources"
+    elif candidate["bundle_sha256"] != real["bundle_sha256"]:
+        action = "reconcile_manifest"
+    elif not candidate.get("notarization_submission_id"):
+        action = "locate_notarization"
+    else:
+        action = "verify_artifact"
+    return {"schema": 1, "mode": "observe", "head": head, "app_input_digest": digest,
+            "next": action, "candidate_build": build, "published_build": real["build"]}
+
+
 def shadow_feed(shadow: dict, real_feed: bytes | None) -> bytes:
     """The real feed's own (signed) item for the picked build's commit if it is still listed; else a stub."""
     build = bundle_build(shadow)
@@ -219,19 +250,22 @@ def run(environ, dry_run: bool) -> dict:
     prefix = environ.get("NIGHTLY_NEXT_R2_PREFIX", "nightly-next/")
     if not prefix.startswith("nightly-next/"):
         raise ValueError(f"refusing prefix {prefix!r}")
-    fetch = store_fetch(environ)
+    # Keep one observation per key per run, including misses on adjacent commits.
+    fetch = functools.lru_cache(maxsize=128)(store_fetch(environ))
+    digest = functools.lru_cache(maxsize=128)(digest_or_none)
     head = app_input_digest.git("rev-parse", environ.get("SHADOW_HEAD", "HEAD")).strip()
     commits = first_parent(head, int(environ.get("SHADOW_DEPTH", "40")))
-    shadow = pick(commits, lambda c: digest_or_none(c) or "", fetch, prefix)
+    shadow = pick(commits, lambda c: digest(c) or "", fetch, prefix)
     published = publication(environ)
     feeds = environ.get("NIGHTLY_FEEDS", "").split()
     feed_name = next((name for name in feeds if name == "appcast-arm64.xml"),
                      feeds[0] if feeds else "appcast-arm64.xml")
     real_feed = fetch(prefix + feed_name)
-    real = real_side(real_feed, digest_or_none, fetch, prefix, published=published)
+    real = real_side(real_feed, digest, fetch, prefix, published=published)
     run_id = environ.get("RUN_ID", "") or "local"
     row = compare(shadow, real, head, run_id, dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     row["comparison_target"] = "publication" if published else "current_feed"
+    row["plan"] = release_plan(head, digest(head), shadow, real)
     log(json.dumps(row, sort_keys=True))
     if dry_run:
         return row
