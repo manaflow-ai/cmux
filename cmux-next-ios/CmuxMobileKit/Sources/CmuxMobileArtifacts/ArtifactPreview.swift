@@ -743,7 +743,7 @@ struct CodeView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(lines.indices, id: \.self) { index in
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
-                            Text("\(index + 1)")
+                            Text(verbatim: "\(index + 1)")
                                 .foregroundStyle(.tertiary)
                                 .frame(width: gutterWidth, alignment: .trailing)
                                 .padding(.trailing, 12)
