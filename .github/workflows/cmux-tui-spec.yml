@@ -687,8 +687,9 @@ jobs:
     # acpmux tests 27.1 GiB p95 (4 OOM kills in 65 runs), both class l. The bare cmux-lane-host-linux label named no
     # size, so a slot was sized from that host's own rows: on 2026-12-12 job 150557965434 (base 179cc826973e) got a
     # unit where cargo-mem-jobs.sh chose CARGO_BUILD_JOBS=2 and the acpmux rustc was SIGKILLed at 11.9 GiB RSS (exit
-    # -9), a red NOW blamed on that Swift-only commit. While the overflow switch is on it takes the l overflow pool.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l || 'cmux-need-l' }}
+    # -9), a red NOW blamed on that Swift-only commit. It reads no variable,
+    # like acpmux simulation: frozen to its owned l label (tests/test_ci_linux_compile_runners.py FROZEN_LITERAL).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-l' }}
     # A cold build of acpmux's lib test target does not fit 25 min, and a cold build is this job's usual case, not a
     # rare one. 2026-12-06: no GitHub cache entry named cmux-tui-acpmux-* existed (the store sat at 11.9 GB, over its
     # 10 GB cap, so saves are evicted), and the R2 target key is per workspace path, which differs per elastic slot
