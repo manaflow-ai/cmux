@@ -3,7 +3,6 @@
 # SECONDS-long synthetic clip (default 60) at the look's 50 fps and 720 px (look_flow.py GIF_FPS, GIF_WIDTH).
 # Prints make-gif-peak-footprint-bytes, the GIF's size, and a read-back of the GIF (frames, delay, loop), and writes
 # the same lines to one report: .build/make-gif-mem/report.txt (cmux-ci run --artifact .build/make-gif-mem/report.txt).
-# Why: looks spiked to 7-26 GiB footprint at their GIF step while holding 0.25-0.5 GiB (cmuxterm-hq#59870).
 #   scripts/measure/make-gif-mem.sh [SECONDS]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"

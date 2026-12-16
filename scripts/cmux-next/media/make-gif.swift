@@ -5,8 +5,7 @@
 //
 // Frames stream to OUT one at a time: each is encoded alone by ImageIO and its blocks are appended to the file, so the
 // process holds one frame, not the clip. One CGImageDestination for the whole clip kept every frame until Finalize,
-// and a 60 s look at 50 fps spiked the fleet worker to 7-26 GiB footprint for a GIF of a few MB (cmuxterm-hq#59870);
-// scripts/measure/make-gif-mem.sh (`cmux-bench make-gif-mem`) measures it.
+// so the footprint grew with the clip; scripts/measure/make-gif-mem.sh (`cmux-bench make-gif-mem`) measures it.
 import AVFoundation
 import CoreGraphics
 import Foundation

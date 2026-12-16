@@ -2,8 +2,7 @@
 
 Wraps scripts/measure/make-gif-mem.sh: it builds a synthetic clip of SECONDS (default 60) at 1440x900, turns it
 into a GIF at the look's 50 fps and 720 px (look_flow.py GIF_FPS, GIF_WIDTH) under `/usr/bin/time -l`, and reads
-the GIF back. Looks spiked to 7-26 GiB footprint at this step while holding 0.25-0.5 GiB (cmuxterm-hq#59870), so
-the build fleet booked them 10-15 GiB each. Lines it prints:
+the GIF back. Lines it prints:
 
   make-gif-peak-footprint-bytes N
   make-gif-max-rss-bytes N
@@ -31,7 +30,7 @@ class MakeGifMem(Bench):
     name = "make-gif-mem"
     summary = "Peak footprint of the look's MP4-to-GIF step (media/make-gif.swift) on a synthetic clip"
     units = "MB, s, count"
-    owner = "build fleet looks (cmuxterm-hq#59870)"
+    owner = "looks (media/make-gif.swift)"
     hosts = ("fleet",)
     harness = HARNESS
     version = "1"
