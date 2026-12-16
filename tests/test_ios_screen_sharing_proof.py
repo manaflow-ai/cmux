@@ -334,14 +334,15 @@ class HostTests(unittest.TestCase):
 
     def test_artifact_requires_completed_verified_exact_source(self):
         source, digest = "a" * 40, "b" * 64
-        job = dict(kind="cmux", state="done", source_digest=source,
-                   source_tree_verified=True, artifact="sha256:" + digest, tag="capabc123")
-        self.host.validate_job(job, source, digest)
+        # a host build record (kind, state, artifact), not a workflow job
+        record = dict(kind="cmux", state="done", source_digest=source,
+                      source_tree_verified=True, artifact="sha256:" + digest, tag="capabc123")
+        self.host.validate_job(record, source, digest)
         for field, value in (("state", "running"), ("source_digest", "c" * 40),
                              ("source_tree_verified", False), ("artifact", "sha256:" + "d" * 64),
                              ("tag", "next")):
             with self.subTest(field=field), self.assertRaises(self.host.HostFailure):
-                self.host.validate_job({**job, field: value}, source, digest)
+                self.host.validate_job({**record, field: value}, source, digest)
 
     def test_secure_enclave_failure_prevents_further_host_setup(self):
         with patch.object(self.host, "command", return_value="unavailable") as command:

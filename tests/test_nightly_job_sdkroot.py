@@ -176,15 +176,19 @@ class NightlyJobSdkroot(unittest.TestCase):
 
     def test_the_compiling_jobs_are_the_known_ones(self) -> None:
         # A new job that selects an Xcode joins the walk by itself; this keeps the set from shrinking unseen.
-        # LEAVING_THE_SIGNER: signer jobs that stop compiling (RFD 0217, "signer only signs, compile anywhere"), so they
-        # may leave the set; one that still selects an Xcode is still walked above.
-        self.assertEqual(sorted(set(compiling_jobs()) - LEAVING_THE_SIGNER), sorted([
+        # Signer jobs may leave the set as compilation moves off the signer (RFD 0217).
+        # Keep their names out of the required inventory, but still exercise every
+        # actual compiling job in the SDK and link tests below.
+        required = {
             "refresh-compilation-cache", "refresh-test-compilation-cache", "build-nightly-ghostty-cli-helper",
-            "build-nightly-app", "build-sign-notarize-nightly", "verify-signed-nightly",
-            "verify-final-dmg-nightly", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
-            "visual-gate-nightly", "build-nightly-deltas", "generate-nightly-deltas", "nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild", "nightly-next-deltas",
-            "build-live-code-variant", "nightly-next-build",
-        ]))
+            "build-nightly-app", "verify-signed-nightly", "verify-final-dmg-nightly",
+            "verify-recovered-nightly-next", "visual-gate-nightly", "build-nightly-deltas",
+            "nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild",
+            "nightly-next-deltas-prebuild", "nightly-next-deltas", "build-live-code-variant",
+            "prepare-live-code-variant", "nightly-next-build",
+        }
+        self.assertFalse(required & LEAVING_THE_SIGNER, "required and optional job inventories overlap")
+        self.assertEqual(sorted(set(compiling_jobs()) - LEAVING_THE_SIGNER), sorted(required))
 
     def test_a_link_in_each_compiling_job_takes_the_selected_xcodes_sdk(self) -> None:
         for job in compiling_jobs():

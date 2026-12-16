@@ -3,6 +3,7 @@ import importlib.util
 import io
 import os
 import re
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -11,6 +12,8 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 SPEC = importlib.util.spec_from_file_location("overmac_shell", ROOT / "scripts/ci/overmac-shell.py")
 assert SPEC and SPEC.loader
 overmac_shell = importlib.util.module_from_spec(SPEC)
@@ -219,7 +222,7 @@ class OvermacShell(unittest.TestCase):
                 run_defaults = ((job or {}).get("defaults") or {}).get("run") or {}
                 shell = str(run_defaults.get("shell") or "")
                 # An expression such as ${{ github.workspace }} anchors what follows it.
-                anchored = re.sub(r"\$\{\{.*?\}\}", "/", shell)
+                anchored = gh_expressions.EXPRESSION.sub("/", shell)
                 relative = [
                     token for token in anchored.split()
                     if re.search(r"\.(py|sh|rb|js)$", token)

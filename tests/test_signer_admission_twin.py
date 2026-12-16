@@ -23,11 +23,12 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import signing_runner  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 HOOK_URL = "https://raw.githubusercontent.com/teamleaderleo/glaeda/main/scripts/glaeda-cmux-runner-hook"
 SIGNER_LABEL = "glaeda-trusted-next-signing"
@@ -65,9 +66,9 @@ def admitted_jobs(source: str) -> set[tuple[str, str]]:
 
 def routed_to_signer(workflow: str) -> set[str]:
     """Job ids of a workflow whose runs-on expression names the signer label."""
-    data = yaml.safe_load((ROOT / ".github" / "workflows" / workflow).read_text())
-    return {job for job, body in (data.get("jobs") or {}).items()
-            if any(lbl in str(body.get("runs-on", "")) for lbl in SIGNER_LABELS)}
+    found = workflow_jobs.jobs(ROOT / ".github" / "workflows" / workflow)
+    return {job for job, body in found.items()
+            if any(lbl in workflow_jobs.runs_on(body) for lbl in SIGNER_LABELS)}
 
 
 def missing(admitted: set[tuple[str, str]]) -> list[tuple[str, str]]:

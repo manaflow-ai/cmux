@@ -45,6 +45,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent  # scripts/ci (cmux-infra cmux/scripts/ci, laid over a cmux checkout)
+sys.path.insert(0, str(HERE))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 REPO = HERE.parents[1]
 HISTORY = HERE / "nightly_timing_history.json"
 BASELINE = HERE / "nightly_timing_baseline.json"
@@ -250,7 +252,7 @@ def graph(path: Path) -> dict:
 
 def base_name(name: str) -> str:
     """A matrix leg's display name ("build (arm64)") is recorded per leg; its job's name may carry ${{ }}."""
-    return re.sub(r"\s*\(.*\)$", "", re.sub(r"\$\{\{.*?\}\}", "", name)).strip()
+    return re.sub(r"\s*\(.*\)$", "", gh_expressions.EXPRESSION.sub("", name)).strip()
 
 
 PHASE_LINE = re.compile(r"nightly build phase: (.+?) took (\d+) s \(at (\d+) s\)")

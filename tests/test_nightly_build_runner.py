@@ -773,7 +773,7 @@ class Workflow(unittest.TestCase):
             "needs.pick-nightly-build-runner.outputs.owned": "glaeda-side-std-xcode-27.2",
         }
         app_if = parse_nightly_expression(job["if"])
-        route = parse_nightly_expression(job["runs-on"].removeprefix("${{").removesuffix("}}"))
+        route = parse_nightly_expression(workflow_jobs.single_runs_on(job).removeprefix("${{").removesuffix("}}"))
         self.assertTrue(evaluate(app_if, context))
         self.assertEqual(evaluate(route, context), context["needs.pick-nightly-build-runner.outputs.owned"])
         for stale in (

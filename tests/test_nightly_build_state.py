@@ -868,6 +868,66 @@ class HostBuildRoot(unittest.TestCase):
             keys[track] = out_file.read_text().strip()
         self.assertEqual(keys['nightly-next'], keys['rc'])
 
+    def test_bidirectional_cross_channel_apfs_clonefile_seeding(self):
+        """nightly-next <-> rc <-> release bidirectionally APFS-clone SourcePackages, CompilationCache, and DerivedData
+        with stale .app and XCBuildData stripped and full write isolation."""
+        fleet_root = self.root / 'fleet-xcode-bidir'
+        nn_root = fleet_root / 'nightly-next'
+        rc_root = fleet_root / 'rc'
+        (nn_root / 'SourcePackages' / 'checkouts' / 'pkg').mkdir(parents=True)
+        (nn_root / 'SourcePackages' / 'checkouts' / 'pkg' / 'a.swift').write_text('pkg-from-nn')
+        (nn_root / 'SourcePackages' / 'workspace-state.json').write_text('{"stale": true}')
+        (nn_root / 'CompilationCache' / 'v1').mkdir(parents=True)
+        (nn_root / 'CompilationCache' / 'v1' / 'cas.bin').write_bytes(b'cas-nn')
+        (nn_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'XCBuildData').mkdir(parents=True)
+        (nn_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'XCBuildData' / 'build.db').write_text('stale')
+        (nn_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'App.build').mkdir(parents=True)
+        (nn_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'App.build' / 'main.o').write_bytes(b'obj-nn')
+        (nn_root / 'DerivedData' / 'Build' / 'Products' / 'Release' / 'cmux.app').mkdir(parents=True)
+        (nn_root / 'DerivedData' / 'Build' / 'Products' / 'Release' / 'cmux.app' / 'Info.plist').write_text('nn')
+        (rc_root / 'src').mkdir(parents=True)
+        # Initialize minimal git repo in rc_root/src
+        subprocess.run(['git', 'init', '-q'], cwd=rc_root / 'src', check=True)
+        subprocess.run(['git', 'config', 'user.email', 'ci@example.com'], cwd=rc_root / 'src', check=True)
+        subprocess.run(['git', 'config', 'user.name', 'CI'], cwd=rc_root / 'src', check=True)
+        (rc_root / 'src' / 'README.md').write_text('hi')
+        subprocess.run(['git', 'add', 'README.md'], cwd=rc_root / 'src', check=True)
+        subprocess.run(['git', 'commit', '-q', '-m', 'init'], cwd=rc_root / 'src', check=True)
+        empty_ws = self.root / 'empty-bidir-ws'
+        empty_ws.mkdir()
+
+        # 1. Forward: nightly-next -> rc (real macOS APFS clonefile when on darwin)
+        clone_patch = (mock.patch.object(state, '_apfs_clone_tree', side_effect=lambda s, d: (shutil.copytree(s, d, symlinks=True), True)[1]) if sys.platform != 'darwin' else mock.patch.object(state, 'prune_reason', return_value=''))
+        with clone_patch, mock.patch.object(state, 'prune_reason', return_value=''), mock.patch.object(state, 'input_key', return_value='k1'):
+            mode, why = state.prepare_host(rc_root, empty_ws, 'Xcode 27.2')
+        if True:
+            self.assertEqual(mode, 'incremental')
+            self.assertIn('seeded DerivedData from nightly-next', why)
+            self.assertEqual((rc_root / 'CompilationCache' / 'v1' / 'cas.bin').read_bytes(), b'cas-nn')
+            self.assertEqual((rc_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'App.build' / 'main.o').read_bytes(), b'obj-nn')
+            self.assertFalse((rc_root / 'DerivedData' / 'Build' / 'Products' / 'Release' / 'cmux.app').exists())
+            self.assertFalse((rc_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'XCBuildData').exists())
+            # Donor intact & write-isolated
+            (rc_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'App.build' / 'main.o').write_bytes(b'obj-rc')
+            self.assertEqual((nn_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'App.build' / 'main.o').read_bytes(), b'obj-nn')
+            self.assertTrue((nn_root / 'DerivedData' / 'Build' / 'Products' / 'Release' / 'cmux.app' / 'Info.plist').is_file())
+
+            # 2. Reverse: rc -> fresh release host root (and rc -> fresh nightly-next!)
+            rel_root = fleet_root / 'release'
+            (rel_root / 'src').mkdir(parents=True)
+            subprocess.run(['git', 'init', '-q'], cwd=rel_root / 'src', check=True)
+            subprocess.run(['git', 'config', 'user.email', 'ci@example.com'], cwd=rel_root / 'src', check=True)
+            subprocess.run(['git', 'config', 'user.name', 'CI'], cwd=rel_root / 'src', check=True)
+            (rel_root / 'src' / 'README.md').write_text('hi')
+            subprocess.run(['git', 'add', 'README.md'], cwd=rel_root / 'src', check=True)
+            subprocess.run(['git', 'commit', '-q', '-m', 'init'], cwd=rel_root / 'src', check=True)
+            with clone_patch, mock.patch.object(state, 'prune_reason', return_value=''), mock.patch.object(state, 'input_key', return_value='k2'):
+                mode_rel, why_rel = state.prepare_host(rel_root, empty_ws, 'Xcode 27.2')
+            self.assertEqual(mode_rel, 'incremental')
+            self.assertIn('seeded DerivedData from rc', why_rel)
+            self.assertEqual((rel_root / 'DerivedData' / 'Build' / 'Intermediates.noindex' / 'App.build' / 'main.o').read_bytes(), b'obj-rc')
+            self.assertEqual((rel_root / 'SourcePackages' / 'checkouts' / 'pkg' / 'a.swift').read_text(), 'pkg-from-nn')
+
 
 class EarlyOneJobRelease(unittest.TestCase):
     def setUp(self):

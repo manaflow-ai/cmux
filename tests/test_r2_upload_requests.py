@@ -850,5 +850,286 @@ class R2UploadRequestsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
 
 
+
+    def start_multipart_endpoint(self, *, fail_part_once=None,
+                                 fail_part_fatal=None,
+                                 complete_412_stored=None,
+                                 throttle_mbps=0.0):
+        import urllib.parse as _up
+        import xml.etree.ElementTree as _ET
+
+        state = {
+            "uploads": {},
+            "stored": {},
+            "aborted": [],
+            "requests": [],
+            "part_attempts": {},
+            "lock": threading.Lock(),
+            "upload_seq": 0,
+        }
+        if complete_412_stored is not None:
+            state["complete_412_stored"] = complete_412_stored
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def _read_body(self) -> bytes:
+                length = int(self.headers.get("Content-Length") or "0")
+                if not length:
+                    return b""
+                if throttle_mbps > 0:
+                    chunks = []
+                    rem = length
+                    while rem > 0:
+                        chunk = self.rfile.read(min(65536, rem))
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        rem -= len(chunk)
+                        time.sleep(len(chunk) / (throttle_mbps * 1024 * 1024))
+                    return b"".join(chunks)
+                return self.rfile.read(length)
+
+            def _send(self, code, body=b"", headers=None):
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                for k, v in (headers or {}).items():
+                    self.send_header(k, v)
+                self.end_headers()
+                if body:
+                    if throttle_mbps > 0 and self.command == "GET":
+                        off = 0
+                        while off < len(body):
+                            piece = body[off:off + 65536]
+                            self.wfile.write(piece)
+                            self.wfile.flush()
+                            off += len(piece)
+                            time.sleep(len(piece) / (throttle_mbps * 1024 * 1024))
+                    else:
+                        try:
+                            self.wfile.write(body)
+                        except (BrokenPipeError, ConnectionResetError):
+                            pass
+
+            def do_HEAD(self):
+                parsed = _up.urlsplit(self.path)
+                with state["lock"]:
+                    state["requests"].append(("HEAD", self.path, dict(self.headers.items())))
+                    obj = state["stored"].get(parsed.path)
+                if obj is None:
+                    self._send(404)
+                    return
+                self._send(200, b"", {
+                    "Content-Length": str(len(obj)),
+                    "Accept-Ranges": "bytes",
+                    "ETag": f'"{hashlib.md5(obj).hexdigest()}"',
+                })
+
+            def do_GET(self):
+                parsed = _up.urlsplit(self.path)
+                with state["lock"]:
+                    state["requests"].append(("GET", self.path, dict(self.headers.items())))
+                    obj = state["stored"].get(parsed.path)
+                if obj is None:
+                    self._send(404)
+                    return
+                etag = f'"{hashlib.md5(obj).hexdigest()}"'
+                rng = self.headers.get("Range")
+                if rng and rng.startswith("bytes="):
+                    s_str, e_str = rng[6:].split("-", 1)
+                    start, end = int(s_str), int(e_str)
+                    with state["lock"]:
+                        cnt = state["part_attempts"].get(rng, 0) + 1
+                        state["part_attempts"][rng] = cnt
+                    if fail_part_once is not None and start > 0 and cnt == 1 and fail_part_once == -1:
+                        self._send(503, b"retry range")
+                        return
+                    piece = obj[start:end + 1]
+                    self._send(206, piece, {
+                        "Accept-Ranges": "bytes",
+                        "Content-Range": f"bytes {start}-{end}/{len(obj)}",
+                        "ETag": etag,
+                    })
+                    return
+                self._send(200, obj, {"Accept-Ranges": "bytes", "ETag": etag})
+
+            def do_POST(self):
+                parsed = _up.urlsplit(self.path)
+                qs = _up.parse_qs(parsed.query, keep_blank_values=True)
+                body = self._read_body()
+                with state["lock"]:
+                    state["requests"].append(("POST", self.path, dict(self.headers.items())))
+                if "uploads" in qs:
+                    with state["lock"]:
+                        state["upload_seq"] += 1
+                        uid = f"upload-{state['upload_seq']}"
+                        state["uploads"][uid] = {"path": parsed.path, "parts": {}, "headers": dict(self.headers.items())}
+                    xml = f"<InitiateMultipartUploadResult><UploadId>{uid}</UploadId></InitiateMultipartUploadResult>".encode()
+                    self._send(200, xml, {"Content-Type": "application/xml"})
+                    return
+                if "uploadId" in qs:
+                    uid = qs["uploadId"][0]
+                    if "complete_412_stored" in state:
+                        with state["lock"]:
+                            state["stored"][parsed.path] = state["complete_412_stored"]
+                            state["uploads"].pop(uid, None)
+                        self._send(412, b"<Error><Code>PreconditionFailed</Code></Error>")
+                        return
+                    root = _ET.fromstring(body)
+                    assembled = bytearray()
+                    with state["lock"]:
+                        up = state["uploads"].pop(uid)
+                        for part_el in root.findall("Part"):
+                            num = int(part_el.find("PartNumber").text)
+                            etag = part_el.find("ETag").text
+                            p_bytes, p_etag = up["parts"][num]
+                            if p_etag != etag:
+                                self._send(400, b"etag mismatch")
+                                return
+                            assembled.extend(p_bytes)
+                        state["stored"][parsed.path] = bytes(assembled)
+                    self._send(200, b"<CompleteMultipartUploadResult/>", {"Content-Type": "application/xml"})
+                    return
+                self._send(400)
+
+            def do_PUT(self):
+                parsed = _up.urlsplit(self.path)
+                qs = _up.parse_qs(parsed.query, keep_blank_values=True)
+                body = self._read_body()
+                with state["lock"]:
+                    state["requests"].append(("PUT", self.path, dict(self.headers.items())))
+                if "uploadId" in qs and "partNumber" in qs:
+                    uid = qs["uploadId"][0]
+                    num = int(qs["partNumber"][0])
+                    with state["lock"]:
+                        cnt = state["part_attempts"].get(num, 0) + 1
+                        state["part_attempts"][num] = cnt
+                    if fail_part_fatal == num:
+                        self._send(403, b"forbidden")
+                        return
+                    if fail_part_once == num and cnt == 1:
+                        self._send(503, b"transient")
+                        return
+                    etag = f'"{hashlib.md5(body).hexdigest()}"'
+                    with state["lock"]:
+                        state["uploads"][uid]["parts"][num] = (body, etag)
+                    self._send(200, b"", {"ETag": etag})
+                    return
+                with state["lock"]:
+                    state["stored"][parsed.path] = body
+                self._send(200, b"", {"ETag": f'"{hashlib.md5(body).hexdigest()}"'})
+
+            def do_DELETE(self):
+                parsed = _up.urlsplit(self.path)
+                qs = _up.parse_qs(parsed.query, keep_blank_values=True)
+                with state["lock"]:
+                    state["requests"].append(("DELETE", self.path, dict(self.headers.items())))
+                    if "uploadId" in qs:
+                        uid = qs["uploadId"][0]
+                        state["aborted"].append(uid)
+                        state["uploads"].pop(uid, None)
+                self._send(204)
+
+            def log_message(self, *_args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.daemon_threads = True
+        server.socket = self.tls_context.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), thread.join(), server.server_close()))
+        return f"https://127.0.0.1:{server.server_port}", state
+
+    def test_multipart_upload_reassembles_and_signs_write_once_condition(self):
+        payload = bytes((i * 31) % 256 for i in range(600 * 1024))
+        endpoint, state = self.start_multipart_endpoint()
+        self.env.update(
+            CMUX_R2_MULTIPART_MIN_BYTES=str(128 * 1024),
+            CMUX_R2_MULTIPART_PART_BYTES=str(128 * 1024),
+            CMUX_R2_MULTIPART_WORKERS="4",
+            CMUX_R2_UPLOAD_RETRY_DELAY="0",
+        )
+        result = self.upload("cmux-nightly-next-macos-arm64-1.dmg", "--write-once", endpoint=endpoint, body=payload)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        key_path = "/cmux-binaries/nightly/cmux-nightly-next-macos-arm64-1.dmg"
+        self.assertEqual(state["stored"].get(key_path), payload)
+        posts = [r for r in state["requests"] if r[0] == "POST"]
+        self.assertEqual(len(posts), 2, "expected CreateMultipartUpload and CompleteMultipartUpload")
+        self.assertIn("uploads=", posts[0][1])
+        self.assertIn("uploadId=", posts[1][1])
+        complete_headers = {k.lower(): v for k, v in posts[1][2].items()}
+        self.assertEqual(complete_headers.get("if-none-match"), "*")
+        self.assertIn("if-none-match", complete_headers.get("authorization", ""))
+        puts = [r for r in state["requests"] if r[0] == "PUT"]
+        self.assertEqual(len(puts), 5, "600 KiB / 128 KiB = 5 parts")
+        self.assertEqual(state["aborted"], [])
+
+    def test_multipart_upload_retries_transient_part_without_restarting(self):
+        payload = bytes((i * 17) % 256 for i in range(400 * 1024))
+        endpoint, state = self.start_multipart_endpoint(fail_part_once=2)
+        self.env.update(
+            CMUX_R2_MULTIPART_MIN_BYTES=str(100 * 1024),
+            CMUX_R2_MULTIPART_PART_BYTES=str(100 * 1024),
+            CMUX_R2_MULTIPART_WORKERS="3",
+            CMUX_R2_UPLOAD_RETRY_DELAY="0",
+        )
+        result = self.upload("cmux-nightly.dmg", endpoint=endpoint, body=payload)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(state["stored"]["/cmux-binaries/nightly/cmux-nightly.dmg"], payload)
+        self.assertEqual(state["part_attempts"][2], 2, "part 2 should retry once")
+        self.assertEqual(state["upload_seq"], 1, "should complete in one multipart session")
+
+    def test_multipart_upload_aborts_on_fatal_part_failure(self):
+        payload = b"z" * (300 * 1024)
+        endpoint, state = self.start_multipart_endpoint(fail_part_fatal=2)
+        self.env.update(
+            CMUX_R2_MULTIPART_MIN_BYTES=str(100 * 1024),
+            CMUX_R2_MULTIPART_PART_BYTES=str(100 * 1024),
+            CMUX_R2_MULTIPART_WORKERS="3",
+            CMUX_R2_UPLOAD_RETRY_DELAY="0",
+            CMUX_R2_UPLOAD_ATTEMPTS="1",
+        )
+        result = self.upload("cmux-nightly.dmg", endpoint=endpoint, body=payload)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(state["aborted"], ["upload-1"], "failed multipart must send AbortMultipartUpload")
+
+    def test_multipart_write_once_412_race_accepts_identical_and_rejects_conflict(self):
+        payload = bytes((i * 29) % 256 for i in range(300 * 1024))
+        self.env.update(
+            CMUX_R2_MULTIPART_MIN_BYTES=str(100 * 1024),
+            CMUX_R2_MULTIPART_PART_BYTES=str(100 * 1024),
+            CMUX_R2_MULTIPART_WORKERS="3",
+            CMUX_R2_UPLOAD_RETRY_DELAY="0",
+        )
+        endpoint_same, _ = self.start_multipart_endpoint(complete_412_stored=payload)
+        res_same = self.upload("race.dmg", "--write-once", endpoint=endpoint_same, body=payload)
+        self.assertEqual(res_same.returncode, 0, res_same.stderr)
+        self.assertIn("Already present with matching digest", res_same.stdout)
+
+        endpoint_diff, _ = self.start_multipart_endpoint(complete_412_stored=b"other" * (60 * 1024))
+        res_diff = self.upload("race.dmg", "--write-once", endpoint=endpoint_diff, body=payload)
+        self.assertEqual(res_diff.returncode, 1)
+        self.assertIn("immutable-r2-conflict", res_diff.stdout)
+
+    def test_parallel_range_download_reassembles_and_retries_transient_range(self):
+        payload = bytes((i * 41) % 256 for i in range(600 * 1024))
+        endpoint, state = self.start_multipart_endpoint(fail_part_once=-1)
+        state["stored"]["/cmux-binaries/nightly/large.dmg"] = payload
+        self.env.update(
+            CMUX_R2_DOWNLOAD_MIN_BYTES=str(128 * 1024),
+            CMUX_R2_DOWNLOAD_PART_BYTES=str(128 * 1024),
+            CMUX_R2_DOWNLOAD_WORKERS="4",
+            CMUX_R2_UPLOAD_RETRY_DELAY="0",
+        )
+        result, target = self.download(endpoint, key="nightly/large.dmg")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_bytes(), payload)
+        gets = [r for r in state["requests"] if r[0] == "GET"]
+        range_gets = [r for r in gets if "Range" in r[2] or "range" in {k.lower() for k in r[2]}]
+        self.assertGreaterEqual(len(range_gets), 4, "expected parallel Range GETs for parts 1..N-1")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

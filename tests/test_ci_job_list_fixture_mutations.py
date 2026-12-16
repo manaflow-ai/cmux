@@ -741,7 +741,14 @@ class PreFixMutation(unittest.TestCase):
                 self.assertIs(type(_documents()[path.name]["jobs"]["a"]), dict)
             self.assertIsInstance(_documents()[path.name]["jobs"]["a"], workflow_jobs.Job)
 
+    def _cold_pre_fix_reader(self) -> None:
+        # These two tests count misses, including when a worker repeats the suite.
+        for reader in (_prefixed_job_map, _prefixed_yaml):
+            reader.cache_clear()
+            self.addCleanup(reader.cache_clear)
+
     def test_pre_fix_reader_reuses_exact_text_and_isolates_mutations(self) -> None:
+        self._cold_pre_fix_reader()
         text = ("jobs:\n  a:\n    runs-on: cache-fixture\n"
                 "    steps:\n      - run: echo cache-fixture\n")
         expected = yaml.safe_load(text)
@@ -762,6 +769,7 @@ class PreFixMutation(unittest.TestCase):
             self.assertEqual(load.call_count, 4)
 
     def test_pre_fix_reader_reuses_complete_job_maps_and_preserves_aliases(self) -> None:
+        self._cold_pre_fix_reader()
         body = ("    steps: &shared\n      - run: echo full-map-fixture\n"
                 "    other: *shared\n")
         text = "name: full-map-fixture\njobs:\n  first:\n" + body + "  second:\n" + body

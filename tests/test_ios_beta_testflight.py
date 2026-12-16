@@ -31,6 +31,9 @@ from unittest import mock
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("ios_beta_testflight", ROOT / "scripts/ci/ios_beta_testflight.py")
 b = importlib.util.module_from_spec(SPEC)
@@ -44,7 +47,7 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 def load(path: Path) -> dict:
-    doc = yaml.safe_load(path.read_text())
+    doc = workflow_jobs.document(path)
     doc["on"] = doc.pop(True, doc.get("on"))  # YAML 1.1 reads the bare key `on` as true
     return doc
 
@@ -69,7 +72,8 @@ ROUTING_ONLY = tuple("${{ !contains(fromJSON('[" + events + "]'), github.event_n
 
 
 def holds_only_the_routing_environment(job: dict) -> bool:
-    return "environment" not in job or job["environment"] in ROUTING_ONLY
+    environment = workflow_jobs.environment_spec(job)
+    return environment is None or environment in [{"name": routing} for routing in ROUTING_ONLY]
 
 
 def steps_text(job: dict) -> str:
@@ -139,10 +143,10 @@ class Workflows(unittest.TestCase):
                 steps = job["steps"]
                 secret_steps = [i for i, step in enumerate(steps)
                                 if "secrets." in str(step) and not is_mint(step) and not is_pool_mint(step)]
-                if "environment" not in job:
+                if workflow_jobs.environment_spec(job) is None:
                     self.assertFalse(secret_steps, f"{path.name}:{name} reads a secret outside an environment")
                     continue
-                if not secret_steps and job["environment"] in ROUTING_ONLY:
+                if not secret_steps and holds_only_the_routing_environment(job):
                     # Only the read-only mint (its permissions are all read: the quota test below), in an
                     # environment that holds nothing: no secret to order the people check before.
                     mints = [step for step in steps if is_mint(step)]
@@ -153,7 +157,7 @@ class Workflows(unittest.TestCase):
                 people = [i for i, step in enumerate(steps) if "ios_beta_testflight.py people" in str(step.get("run", ""))]
                 self.assertTrue(people, f"{path.name}:{name} never checks the people")
                 self.assertLess(people[0], secret_steps[0], f"{path.name}:{name} reads a secret before the people check")
-                self.assertNotIn("secrets.", str(job.get("env", {})).replace("secrets.ASC_API_KEY_ID", "")
+                self.assertNotIn("secrets.", str(workflow_jobs.effective_env(None, job)).replace("secrets.ASC_API_KEY_ID", "")
                                  .replace("secrets.ASC_API_ISSUER_ID", ""), f"{path.name}:{name}")
                 env = steps[people[0]]["env"]
                 self.assertEqual(env["TRIGGERING_ACTOR"], "${{ github.triggering_actor }}", f"{path.name}:{name}")
@@ -225,7 +229,7 @@ class Workflows(unittest.TestCase):
                      "upload-artifact", "download-artifact", "codesign"):
             self.assertNotIn(word, text)
         promote = doc["jobs"]["promote"]
-        self.assertEqual(promote["environment"], "release")
+        self.assertEqual(workflow_jobs.environment_spec(promote), {"name": "release"})
         step = next(s for s in promote["steps"] if "promote" in str(s.get("run", "")))
         self.assertEqual(step["env"]["TEAM_GROUP"], "${{ vars.IOS_BETA_TEAM_GROUP || 'cmux team' }}")
         self.assertEqual(step["env"]["PUBLIC_GROUP"], "${{ vars.IOS_BETA_PUBLIC_GROUP || 'Public Beta' }}")

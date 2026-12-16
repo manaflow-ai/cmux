@@ -229,6 +229,16 @@ host_drop() { # <relative object path>: an archive that would not unpack is neve
   return 0
 }
 
+# rename(2) and nothing else. Where the kernel cannot rename a directory in place (one in an image's lower
+# overlayfs layer, such as a one-job runner container's /opt/cargo, answers EXDEV), mv copies the tree and then
+# deletes the source where it stands: the "swap" becomes a minutes-long delete under the live path that outlives
+# the step's timeout. cmux-tui headless debug job 153199264209: the /opt/cargo/registry restore timed out and
+# ~40 s into the next step's cargo build, files cargo was unpacking under registry/src vanished ("failed to
+# unpack zerocopy-derive-0.8.62/.cargo_vcs_info.json ... No such file or directory").
+rename_dir() { # <from> <to>; fails, changing nothing, where rename(2) fails
+  python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2" 2>/dev/null
+}
+
 unpack() { # <extension> <archive> <into>
   if [[ "$1" == "tar.zst" ]]; then
     # Consume padding through EOF, otherwise bsdtar exits early and zstd
@@ -262,6 +272,15 @@ PY2
     fi
     dir="$target"
   fi
+  # A directory that cannot be renamed in place is never replaced: say so before downloading anything.
+  if [[ -e "$dir" ]]; then
+    local probe="${dir%/}.r2-restoring.probe.$$"
+    if ! rename_dir "$dir" "$probe"; then
+      echo "r2-cache: $dir cannot be renamed in place (an image layer?); left as it was"
+      return 1
+    fi
+    rename_dir "$probe" "$dir" || { echo "r2-cache: could not rename $probe back to $dir" >&2; return 1; }
+  fi
   work="$(mktemp -d)"
   for extension in tar.zst tar.gz; do
     if [[ "$extension" == "tar.zst" ]] && ! command -v zstd >/dev/null 2>&1; then
@@ -287,8 +306,17 @@ PY2
         # Rename the old directory aside before the new one goes in, so a delete that outlives this step
         # only ever removes the set-aside copy, never the directory a later step builds in.
         local aside="${dir%/}.r2-restoring.old.$$"
-        if [[ -e "$dir" ]]; then mv "$dir" "$aside"; fi
-        mv "$staging" "$dir"
+        if [[ -e "$dir" ]] && ! rename_dir "$dir" "$aside"; then
+          rm -rf "$staging" "$work"
+          echo "r2-cache: $dir cannot be renamed in place; left it as it was"
+          return 1
+        fi
+        if ! rename_dir "$staging" "$dir"; then
+          if [[ -e "$aside" ]]; then rename_dir "$aside" "$dir" || true; fi
+          rm -rf "$staging" "$work"
+          echo "r2-cache: could not rename $candidate.$extension into $dir; left it as it was"
+          return 1
+        fi
         rm -rf "$aside" "$work"
         return 0
       fi

@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import os
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -76,6 +78,43 @@ class ParseDeps(unittest.TestCase):
                         "arocc-d0c8/src/a.zig": ""})
         self.assertIn("N-x", zpm.archive_zon(data))
         self.assertIsNone(zpm.archive_zon(tarball({"pkg/README": "no manifest"})))
+
+
+class ZonDiscovery(unittest.TestCase):
+    def test_prunes_ignored_subtrees_before_scanning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kept = ["build.zig.zon", "nested/build.zig.zon", "zig-outside/build.zig.zon"]
+            ignored = [f"{prefix}/{part}/deep/build.zig.zon"
+                       for prefix in (".", "nested") for part in zpm.SKIP_PARTS]
+            for name in kept + ignored:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(".{}")
+            with mock.patch("os.scandir", wraps=os.scandir) as scan:
+                actual = list(zpm.zons(root))
+            self.assertEqual(actual, sorted(root / name for name in kept))
+            visited = [Path(call.args[0]).relative_to(root) for call in scan.call_args_list]
+            self.assertTrue(visited)
+            self.assertFalse([p for p in visited if zpm.SKIP_PARTS.intersection(p.parts)])
+
+    def test_matches_previous_glob_semantics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "nested").mkdir()
+            (root / "nested/build.zig.zon").write_text(".{}")
+            (root / "BUILD.ZIG.ZON").write_text(".{}")
+            (root / "directory/build.zig.zon").mkdir(parents=True)
+            # Match leaf symlinks, but never follow directory symlinks recursively.
+            try:
+                (root / "build.zig.zon").symlink_to(root / "missing")
+                (root / "alias").symlink_to(root / "nested", target_is_directory=True)
+            except OSError:
+                pass  # Windows may not allow unprivileged symlink creation.
+            expected = [p for p in sorted(root.rglob("build.zig.zon"))
+                        if not zpm.SKIP_PARTS.intersection(p.relative_to(root).parts)]
+            self.assertEqual(list(zpm.zons(root)), expected)
+            self.assertEqual(list(zpm.zons(root / "missing")), [])
 
 
 class Detector(unittest.TestCase):

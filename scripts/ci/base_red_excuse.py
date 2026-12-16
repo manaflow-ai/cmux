@@ -1995,7 +1995,8 @@ ROUTE_IF = re.compile(r"\$\{\{ *inputs\.(\w+) *== *'true' *\}\}")
 STEP_TABLE_SKIP_IF = "${{ github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' }}"
 # A route report the Guard status prints: always read, even for a job the contract does not name (refused as unknown).
 ROUTE_REPORT = r"workflow-guard-[\w-]+|linux_guard_\w+"
-HOOK_REFUSAL = "glaeda-cmux-runner-hook: refused"
+HOOK_REFUSAL = "cmux-runner-hook: refused"
+HOOK_REFUSALS = (HOOK_REFUSAL, "glaeda-cmux-runner-hook: refused")
 # A step that finds its machine unfit says so in a live annotation tagged `[cmux-ci machine: KIND]` (select-ci-xcode.sh's
 # xcode-pin-missing, apt-ensure.sh's apt-provision): the host lacks what the job pins, so the red is the machine's,
 # never the PR's. cmux#62929's 'cmux-next Release compile (Xcode 26)' (run 46070277122, 2026-11-27) went to
@@ -5460,7 +5461,7 @@ def refused_at_setup(job: dict, log: str | None = None) -> bool:
     if any(step.get("name") in SETUP_STEPS  # step-name: classify
            and step.get("conclusion") == "failure" for step in steps):
         return True
-    if log is not None and HOOK_REFUSAL in log:
+    if log is not None and any(marker in log for marker in HOOK_REFUSALS):
         return True
     return not steps and not (log is not None and RAN_STEP.search(log))
 

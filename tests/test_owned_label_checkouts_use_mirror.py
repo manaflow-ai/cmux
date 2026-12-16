@@ -14,6 +14,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = re.compile(r"cmux-need-(?:secret-nightly|xl)|glaeda-")
 # Not converted yet: name each with its reason. An entry here is a known github.com fetch on an owned label.
@@ -82,7 +85,7 @@ def main() -> int:
             continue
         doc = yaml.load(wf.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         for name, job in (doc.get("jobs") or {}).items():
-            if not isinstance(job, dict) or not LABEL.search(str(job.get("runs-on", ""))):
+            if not isinstance(job, dict) or not LABEL.search(workflow_jobs.runs_on(job)):
                 continue
             steps = job.get("steps") or []
             # A checkout gated on a GitHub-hosted runner (a top-level `runner.environment != 'self-hosted'`) never runs on an owned label.

@@ -785,5 +785,120 @@ class ReplayOutputTests(unittest.TestCase):
             self.assertEqual(step.head_failed_paths(head_out), {"tests/test_gate.py"})
 
 
+
+class CoveredSiblingDedupTests(unittest.TestCase):
+    def test_covered_python_tests_extracts_unconditional_blocking_steps_only(self) -> None:
+        import ci_steps
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            slow = root / "scripts" / "ci" / "cmux-next-slow-checks.txt"
+            slow.parent.mkdir(parents=True)
+            slow.write_text(
+                "[checks-structure]\n"
+                "python3 tests/test_cmux_next_checks_workflow.py\n"
+                "python3 tests/test_dev_landing_place.py\n"
+                "[other-group]\n"
+                "python3 tests/test_other_group.py\n",
+                encoding="utf-8",
+            )
+            steps = [
+                ci_steps.Step(
+                    name="ci-step-table-land",
+                    job="linux",
+                    run="scripts/ci/new_red_only.sh land -- python3 tests/test_ci_step_table.py",
+                ),
+                ci_steps.Step(
+                    name="ci-workflow-shape-guards",
+                    job="linux",
+                    run=(
+                        "for t in workflows_have_no_repeated_keys \\\n"
+                        "         runs_on_values; do\n"
+                        "  python3 \"tests/test_ci_$t.py\" &\n"
+                        "done\n"
+                    ),
+                ),
+                ci_steps.Step(
+                    name="workflow-runner-guards",
+                    job="linux",
+                    run=(
+                        "for t in tests/test_ci_owned_pool_sources.py tests/test_ci_runner_set.py; do\n"
+                        "  python3 \"$t\"\n"
+                        "done\n"
+                    ),
+                ),
+                ci_steps.Step(
+                    name="next-checks-structure",
+                    job="linux",
+                    run="group() { awk -v g=checks-structure '/^\\[/ { on = ($0 == \"[\" g \"]\"); next } on' scripts/ci/cmux-next-slow-checks.txt; }\n",
+                ),
+                # Must NOT be considered covered: advisory, alone, remote, tooling-tests conditional, self, or inside if
+                ci_steps.Step(name="advisory-step", job="linux", blocks=False, run="python3 tests/test_advisory.py"),
+                ci_steps.Step(name="alone-step", job="linux", alone=True, run="python3 tests/test_alone.py"),
+                ci_steps.Step(name="remote-step", job="linux", remote=True, run="python3 tests/test_remote.py"),
+                ci_steps.Step(
+                    name="tooling-tests-1",
+                    job="linux",
+                    run="if want tt-a; then python3 tests/test_conditional_tooling.py; fi",
+                ),
+                ci_steps.Step(
+                    name="conditional-if",
+                    job="linux",
+                    run="if [ -f foo ]; then\n  python3 tests/test_inside_if.py\nfi\npython3 tests/test_after_if.py\n",
+                ),
+                ci_steps.Step(
+                    name="python-tests-reading-changes-1",
+                    job="linux",
+                    run="python3 scripts/ci/python_tests_reading_changes.py --shard 1/4",
+                ),
+            ]
+            covered = ci_steps.covered_python_tests(steps, root=root)
+            self.assertEqual(
+                covered,
+                {
+                    "tests/test_ci_step_table.py",
+                    "tests/test_ci_workflows_have_no_repeated_keys.py",
+                    "tests/test_ci_runs_on_values.py",
+                    "tests/test_ci_owned_pool_sources.py",
+                    "tests/test_ci_runner_set.py",
+                    "tests/test_cmux_next_checks_workflow.py",
+                    "tests/test_dev_landing_place.py",
+                    "tests/test_after_if.py",
+                },
+            )
+
+    def test_step_key_changes_when_covered_set_changes_for_reading_changes_only(self) -> None:
+        import ci_steps
+
+        table = ci_steps.Table(jobs={}, steps={}, setup={}, tools={})
+        ptrc = ci_steps.Step(name="python-tests-reading-changes-1", job="linux", run="echo ok")
+        other = ci_steps.Step(name="other-step", job="linux", run="echo ok")
+        k_none = ci_steps.step_key(ptrc, table, [], "tree", ["a"], {}, covered=None)
+        k_cov = ci_steps.step_key(ptrc, table, [], "tree", ["a"], {}, covered=["tests/test_ci_step_table.py"])
+        self.assertNotEqual(k_none, k_cov)
+        # Non-reading-changes step keys are unaffected.
+        self.assertEqual(
+            ci_steps.step_key(other, table, [], "tree", ["a"], {}, covered=None),
+            ci_steps.step_key(other, table, [], "tree", ["a"], {}, covered=["tests/test_ci_step_table.py"]),
+        )
+
+    def test_python_tests_reading_changes_excludes_covered_and_respects_opt_out(self) -> None:
+        import python_tests_reading_changes as step
+
+        tests = [
+            {"path": "tests/test_ci_step_table.py", "why": "reads .github/workflows"},
+            {"path": "tests/test_unique_guard.py", "why": "reads .github/workflows"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            cov = Path(tmp) / "covered.txt"
+            cov.write_text("tests/test_ci_step_table.py\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("CMUX_DEDUP_COVERED_TESTS", None)
+                kept, skipped = step.exclude_covered(tests, step.covered_paths(str(cov)))
+                self.assertEqual([t["path"] for t in kept], ["tests/test_unique_guard.py"])
+                self.assertEqual(skipped, 1)
+            with mock.patch.dict(os.environ, {"CMUX_DEDUP_COVERED_TESTS": "0"}):
+                self.assertEqual(step.covered_paths(str(cov)), set())
+
 if __name__ == "__main__":
     unittest.main()

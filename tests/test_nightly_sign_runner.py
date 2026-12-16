@@ -219,7 +219,7 @@ def routing_key_failures(jobs: dict) -> dict[str, str]:
             continue
         steps = job.get("steps") or []
         readers = [step for step in steps if workflow_jobs.reads_secret({"steps": [step]}, ROUTING_KEY)]
-        outside = {**job, "steps": [step for step in steps if step not in readers]}
+        outside = workflow_jobs.copy_job(job, {"steps": [step for step in steps if step not in readers]})
         if workflow_jobs.reads_secret(outside, ROUTING_KEY):
             failures[name] = "reads the key outside its steps"
             continue

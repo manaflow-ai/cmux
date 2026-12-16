@@ -46,6 +46,16 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+import os
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = Path(__file__).resolve().parent
 CAPABILITIES = "plans/cmux-next/daemon-capabilities.json"
@@ -173,7 +183,7 @@ def main() -> int:
         try:
             started = start_app_references(args.app_references)
         except OSError as error:
-            print(f"nightly_fallback_covers: could not run check-app-capability-references.py: {error}", file=sys.stderr)
+            safe_print(f"nightly_fallback_covers: could not run check-app-capability-references.py: {error}", file=sys.stderr)
     try:
         refs = checker()
         app = json.loads(git(args.repo, "show", f"{args.app_commit}:{CAPABILITIES}"))
@@ -183,24 +193,24 @@ def main() -> int:
     # Any read failure (rust_capabilities exits when it finds none) is "could not tell", never "lacks".
     except (Exception, SystemExit) as error:
         detail = error.stderr.decode(errors="replace").strip() if isinstance(error, subprocess.CalledProcessError) else error
-        print(f"nightly_fallback_covers: could not read the sources: {detail}", file=sys.stderr)
-        print("missing=")
+        safe_print(f"nightly_fallback_covers: could not read the sources: {detail}", file=sys.stderr)
+        safe_print("missing=")
         return 3 if references_refuse(args, started) else 2
     missing = sorted((needed & at_app) - at_client)
-    print("missing=" + ",".join(missing))
+    safe_print("missing=" + ",".join(missing))
     if missing:
         if started is not None:
             started.kill()
             started.communicate()
-        print(f"nightly_fallback_covers: the client at {args.client_commit[:12]} does not define "
-              f"{', '.join(missing)}, which the app at {args.app_commit[:12]} needs", file=sys.stderr)
+        safe_print(f"nightly_fallback_covers: the client at {args.client_commit[:12]} does not define "
+                   f"{', '.join(missing)}, which the app at {args.app_commit[:12]} needs", file=sys.stderr)
         return 1
     # The references check comes after the manifest so a tree that lacks a capability is named with it
     # (exit 1, skip it); the app's own tree lacks none, so the bundle step's own-tree probe still gets 3.
     if references_refuse(args, started):
         return 3
-    print(f"nightly_fallback_covers: the client at {args.client_commit[:12]} defines every one of the "
-          f"{len(needed & at_app)} listed capabilities the app's daemon source defines", file=sys.stderr)
+    safe_print(f"nightly_fallback_covers: the client at {args.client_commit[:12]} defines every one of the "
+               f"{len(needed & at_app)} listed capabilities the app's daemon source defines", file=sys.stderr)
     return 0
 
 

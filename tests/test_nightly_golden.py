@@ -650,9 +650,10 @@ class WatchPrimaryTest(unittest.TestCase):
 
 class WorkflowWiringTest(unittest.TestCase):
     def workflow(self):
-        import yaml  # noqa: PLC0415
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import workflow_jobs  # noqa: PLC0415  (imports yaml, which this file loads only where it reads a workflow)
 
-        return yaml.safe_load((ROOT / ".github/workflows/nightly-golden-compile.yml").read_text())
+        return workflow_jobs.document(ROOT / ".github/workflows/nightly-golden-compile.yml")
 
     def test_promote_reads_the_golden_status_the_workflow_records(self):
         request = (ROOT / "scripts/cmux-next/request-nightly-next.sh").read_text()
@@ -693,12 +694,14 @@ class WorkflowWiringTest(unittest.TestCase):
 
     def test_verdict_only_reuses_outputs_and_leaves_the_compile_job_complete(self):
         workflow = self.workflow()
+        import workflow_jobs  # noqa: PLC0415  (self.workflow() put tests/ on sys.path)
+
         compile_job = workflow["jobs"]["compile"]
         verdict = workflow["jobs"]["verdict"]
         self.assertEqual(verdict["needs"], "compile")
         # The compile job waits on nothing, never on another verdict.
         self.assertIsNone(compile_job.get("needs"))
-        self.assertEqual(verdict["runs-on"], "cmux-need-secret-nightly")
+        self.assertEqual(workflow_jobs.single_runs_on(verdict), "cmux-need-secret-nightly")
         self.assertIs(workflow["concurrency"]["cancel-in-progress"], False)
         # actions: write only for the golden wake: one dispatch of main's nightly-next tick with this commit.
         self.assertEqual(compile_job["permissions"], {"actions": "write", "contents": "read", "statuses": "write"})
@@ -715,8 +718,9 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertEqual(compile_job["outputs"]["result"], "${{ steps.compile.outcome }}")
         self.assertEqual(compile_job["outputs"]["sha"], "${{ steps.compile.outputs.sha }}")
         self.assertEqual(compile_job["outputs"]["diagnostic"], "${{ steps.diagnostic.outputs.line }}")
-        self.assertEqual(verdict["env"]["BUILD_SHA"], "${{ needs.compile.outputs.sha }}")
-        self.assertEqual(verdict["env"]["RESULT"], "${{ needs.compile.outputs.result }}")
+        verdict_env = workflow_jobs.effective_env(None, verdict)
+        self.assertEqual(verdict_env["BUILD_SHA"], "${{ needs.compile.outputs.sha }}")
+        self.assertEqual(verdict_env["RESULT"], "${{ needs.compile.outputs.result }}")
         checkout = next(step for step in verdict["steps"] if "actions/checkout" in step.get("uses", ""))
         self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
         record = next(step for step in verdict["steps"] if "nightly_golden.py record" in step.get("run", ""))

@@ -263,7 +263,7 @@ def is_overlay(item: dict) -> bool:
 def release_secret_names(job: dict) -> set[str]:
     """The secrets JOB's steps and job-level fields read, its cmux-infra overlay step's read token left out (only
     there: a job that reads it anywhere else keeps it)."""
-    rest = {key: value for key, value in job.items() if key != "steps"}
+    rest = workflow_jobs.copy_job(job, {"steps": workflow_jobs.DROP})  # keeps the workflow env it inherits
     names = workflow_jobs.secret_names(rest)
     for item in job.get("steps") or []:
         if not is_overlay(item):
@@ -351,7 +351,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(credential_indices, "publication must have a credentialed step to guard")
         tooling_index = job["steps"].index(step(job, "Checkout publication tooling at the workflow commit"))
         jit_route = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
-        if job["runs-on"] == jit_route:
+        if workflow_jobs.runs_on(job) == jit_route:
             # cmux#80769: the one-job secret VM publishes without using the signer.
             for claim in ("Hold the whole Mac before any credential", "Hold the signing slot before any credential",
                           "claim-gate", "signing-runner-claim.sh"):

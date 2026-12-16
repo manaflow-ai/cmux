@@ -613,5 +613,44 @@ class TheReportParsesItsInput(unittest.TestCase):
         self.assertIn("unreadable", self.lines("MACOS_RUNNER_15\n")[0])
 
 
+
+
+class CanonicalCleanLabelsAccepted(unittest.TestCase):
+    def test_clean_mac_and_cmux_runner_labels_accepted_by_variable_policies(self) -> None:
+        from runner_label_policy import (
+            dev_compile_reason,
+            fast_lane_reason,
+            nightly_next_build_reason,
+            nightly_runner_reason,
+            pool_order_reason,
+            session_lane_reason,
+            side_lane_reason,
+            trusted_pool_reason,
+        )
+        for label in ("mac-std", "mac-light", "cmux-mac"):
+            self.assertIsNone(side_lane_reason(label), label)
+        for label in ("mac-nightly", "mac-nightly-xl", "mac-dev", "mac-std", "mac-light"):
+            self.assertIsNone(nightly_next_build_reason(label), label)
+        for label in ("mac-fast", "mac-fast-light", "mac-fast-xl"):
+            self.assertIsNone(fast_lane_reason(label), label)
+        self.assertIsNone(session_lane_reason("mac-gui"))
+        for label in ("mac-dev", "mac-dev-xl"):
+            self.assertIsNone(dev_compile_reason(label), label)
+        for label in ("mac-trusted-std", "mac-trusted-light", "mac-trusted-xl", "mac-trusted-gui", "mac-trusted-nightly"):
+            self.assertIsNone(trusted_pool_reason(label), label)
+        self.assertIsNone(nightly_runner_reason("cmux-runner-host72-trusted-main"))
+        self.assertIsNone(pool_order_reason("mac-root-std,mac-std,mac-light,mac-ios-sim"))
+        self.assertEqual(
+            drifted_runner_variables({
+                "CI_NIGHTLY_MINI": "mac-nightly-only",
+                "CI_NIGHTLY_MINI_BUILDER": "mac-nightly-only-builder",
+                "CI_NIGHTLY_TRUSTED_RUNNER": "cmux-runner-host72-trusted-main",
+                "CI_SEED_TRUSTED_POOL": "mac-trusted-std",
+                "CI_SIDE_LANE_RUNNER": "mac-std",
+            }),
+            [],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

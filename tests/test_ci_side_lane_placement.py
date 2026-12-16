@@ -108,7 +108,7 @@ def overflow(name: str, placed: bool = True) -> str:
     return CARRIED
 
 sys.path.insert(0, str(ROOT / "tests"))
-from test_seed_derived_data import evaluate, github_context as seed_github_context  # noqa: E402
+from gha_expr_eval import evaluate, github_context as seed_github_context  # noqa: E402
 
 
 def github_context(event_name, ref="refs/heads/main", **variables):

@@ -104,6 +104,12 @@ class WrapperTest(unittest.TestCase):
         self.assertIn("adds failures the base lacks", out)
         self.assertIn("test_new", out.split("adds failures the base lacks", 1)[1])
 
+    def test_the_base_tier_fails_a_red_the_parent_shares(self):
+        # On a feat-cmux-next tip HEAD^1 is the previous tip: excusing its red hid base reds after their first run.
+        rc, out = self.run_pair("FAIL: test_a (m.C)\n", "FAIL: test_a (m.C)\n", {"NEW_RED_ONLY_BASE_TIER": "1"})
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("red on this feat-cmux-next tip", out)
+
     def test_new_test_id_fails(self):
         rc, out = self.run_pair("FAIL: test_a (m.C)\n", "FAIL: test_a (m.C)\nFAIL: test_b (m.C)\n")
         self.assertNotEqual(rc, 0)

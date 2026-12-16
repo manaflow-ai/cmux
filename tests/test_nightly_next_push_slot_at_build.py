@@ -43,7 +43,7 @@ import gh_expressions  # noqa: E402
 import workflow_jobs  # noqa: E402
 from fork_runner_routing import parse_expression  # noqa: E402
 from nightly_workflow_text import inline_scripts  # noqa: E402
-from test_nightly_trusted_routing import evaluate  # noqa: E402
+from nightly_expr_eval import evaluate  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
 # inline_scripts(): decide's github-script lives in scripts/ci/nightly-steps/decide.cjs since cmux#73996 (the step

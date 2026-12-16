@@ -14,7 +14,9 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -27,8 +29,7 @@ spec.loader.exec_module(key_mod)
 
 
 def load(path: Path) -> dict:
-    with path.open() as f:
-        return yaml.safe_load(f)
+    return workflow_jobs.document(path)
 
 
 def by_name(steps: list[dict], name: str) -> dict:
@@ -56,7 +57,7 @@ class IosFastVerdictSeed(unittest.TestCase):
         self.assertFalse(job["concurrency"]["cancel-in-progress"])
         # The pool the verdict overflows to: #68244 retired the blacksmith-6vcpu-macos-26 label, and the seed reads the
         # macos_26 pool from vars.RUNNER_POOLS (#64547) like every hosted macOS 26 job.
-        self.assertIn("fromJSON(vars.RUNNER_POOLS).macos_26", job["runs-on"])
+        self.assertIn("fromJSON(vars.RUNNER_POOLS).macos_26", workflow_jobs.single_runs_on(job))
         save = by_name(self.seed_steps, "Save the seed")
         self.assertIn("refs/heads/feat-cmux-next", save["if"])
         self.assertEqual(save["with"]["backend"], "r2")

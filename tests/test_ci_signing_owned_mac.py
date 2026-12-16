@@ -60,6 +60,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -251,10 +252,18 @@ def runs_on_text(job: dict) -> str | None:
     return None if cells is None else dotted("\n".join(cells))
 
 
+@lru_cache(maxsize=512)
+def _parsed_workflow(text: str) -> dict:
+    return workflow_jobs.document(text)
+
+
 def workflows() -> dict[str, dict]:
+    # The signing fixtures mutate documents and jobs (including inherited env).
+    # Reuse the exact-text parse, but return an independent graph every time.
+    # Reading the bytes on each call also detects edits with unchanged metadata.
     out = {}
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        out[path.name] = workflow_jobs.document(path)
+        out[path.name] = copy.deepcopy(_parsed_workflow(path.read_text(encoding="utf-8")))
     return out
 
 
@@ -681,6 +690,52 @@ MODEL = {"job_seconds": {"shell-regressions": {"p50": 300, "p90": 800}}}
 def started(job: str, seconds_ago: float) -> dict:
     """A pool snapshot `running` entry: the job a runner runs and since when."""
     return {"job": job, "started_at": (NOW - dt.timedelta(seconds=seconds_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+class WorkflowParseCacheTests(unittest.TestCase):
+    def test_repeated_workflow_reads_reuse_parses_but_keep_jobs_independent(self) -> None:
+        from unittest import mock
+
+        text = ("env: &shared\n  TOKEN: ${{ secrets.REGRESSION_CACHE }}\n"
+                "jobs:\n  example:\n    env: *shared\n    steps: [{run: echo one}]\n")
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "test.yml"
+            path.write_text(text, encoding="utf-8")
+            with mock.patch(f"{__name__}.WORKFLOWS", path.parent), \
+                    mock.patch.object(workflow_jobs, "document", wraps=workflow_jobs.document) as parse:
+                first = workflows()["test.yml"]
+                job = first["jobs"]["example"]
+                self.assertIs(job.document, first)
+                self.assertIs(job.inherited_env, first["env"])
+                self.assertIs(job["env"], first["env"])
+                job["steps"][0]["run"] = "changed by a fixture"
+                first["env"]["TOKEN"] = "changed by a fixture"
+                second = workflows()["test.yml"]
+                self.assertEqual(second["jobs"]["example"]["steps"][0]["run"], "echo one")
+                self.assertEqual(second["env"]["TOKEN"], "${{ secrets.REGRESSION_CACHE }}")
+                self.assertIs(second["jobs"]["example"].document, second)
+                self.assertIs(second["jobs"]["example"].inherited_env, second["env"])
+                self.assertIs(second["jobs"]["example"]["env"], second["env"])
+                self.assertEqual(parse.call_count, 1)
+
+    def test_workflow_changes_are_detected_even_with_the_same_size_and_mtime(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "test.yml"
+            path.write_text("jobs: {before: {runs-on: macos}}\n", encoding="utf-8")
+            stamp = path.stat()
+            with mock.patch(f"{__name__}.WORKFLOWS", path.parent):
+                self.assertEqual(list(workflows()["test.yml"]["jobs"]), ["before"])
+                path.write_text("jobs: {after_: {runs-on: macos}}\n", encoding="utf-8")
+                os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                self.assertEqual(path.stat().st_size, stamp.st_size)
+                self.assertEqual(list(workflows()["test.yml"]["jobs"]), ["after_"])
+                path.write_text("jobs: {bad: {}, bad: {}}\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "repeated key"):
+                    workflows()
+                path.unlink()
+                self.assertEqual(workflows(), {})
 
 
 class SigningOwnedMacTests(unittest.TestCase):
@@ -1193,6 +1248,7 @@ class SigningOwnedMacTests(unittest.TestCase):
             return {"total_count": 3, "jobs": []}
 
         self.assertTrue(signing_runner.owned_pick(env, read, lagging)[0], "total_count is never trusted")
+
         pinned = {"name": "build-sign-notarize-nightly", "status": "in_progress",
                   "labels": [SIDE, "glaeda-runner-host73-glaeda-3"]}
 
@@ -1280,6 +1336,48 @@ class SigningOwnedMacTests(unittest.TestCase):
                 self.assertEqual(len(reads), 1 if result else signing_runner.blacksmith_picker.SNAPSHOT_READS,
                                  "one bounded read for the owned and the Blacksmith pick")
 
+    def test_owned_signing_cap_scales_with_online_dedicated_signers(self) -> None:
+        """Multiple online trusted signing minis allow concurrent signing jobs up to their count, while shared PR
+        minis without SIGNER_LABELS stay capped at MAX_OWNED_SIGNING (1)."""
+        shared_only = [runner("host72-glaeda", [SIDE, "glaeda-runner-host72-glaeda"])]
+        self.assertEqual(signing_runner.owned_signing_cap(shared_only), signing_runner.MAX_OWNED_SIGNING)
+
+        signer_label = signing_runner.SIGNER_LABEL
+        alt_signer_label = next(lbl for lbl in signing_runner.SIGNER_LABELS if lbl != signer_label)
+        runners = [
+            runner("host72-glaeda", [signer_label, "glaeda-runner-host72-glaeda"], busy=True),
+            runner("host72-glaeda-1", [signer_label, "glaeda-runner-host72-glaeda-1"], busy=False),
+            runner("host73-glaeda", [signer_label, "glaeda-runner-host73-glaeda"], busy=True),
+            runner("host74-glaeda", [alt_signer_label, "glaeda-runner-host74-glaeda"], busy=False),
+            runner("host75-glaeda", [signer_label, alt_signer_label, "glaeda-runner-host75-glaeda"], busy=False),
+            runner("host76-glaeda", [signer_label, "glaeda-runner-host76-glaeda"], status="offline"),
+        ]
+        self.assertEqual(signing_runner.owned_signing_cap(runners), 4)
+
+        env = {"ENABLED": "1", "ROUTE_TOKEN": "t", "SNAPSHOT_TOKEN": "s", "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+               "OWNED_LABELS": f"{signer_label} {alt_signer_label}", "GITHUB_RUN_ATTEMPT": "1"}
+        read = lambda token, repo: runners  # noqa: E731
+        held = [
+            {"name": "nightly-next-one", "status": "in_progress", "labels": [signer_label, "glaeda-runner-host72-glaeda"]},
+            {"name": "nightly-next-pkg", "status": "in_progress", "labels": [signer_label, "glaeda-runner-host73-glaeda"]},
+            {"name": "sign-live-code-variant", "status": "in_progress", "labels": [alt_signer_label, "glaeda-runner-host74-glaeda"]},
+        ]
+
+        def jobs(path: str) -> dict:
+            if not path.endswith("&page=1"):
+                return {}
+            if "/runs?" in path:
+                return {"workflow_runs": [{"id": 9}] if "nightly.yml" in path and "status=in_progress&" in path else []}
+            return {"jobs": held}
+
+        owned, why = signing_runner.owned_pick(env, read, jobs, signer_only=True)
+        self.assertTrue(owned, f"3 held across 4 online signers should still admit the 4th: {why}")
+        self.assertIn("host74-glaeda", owned)
+
+        held.append({"name": "nightly-next-deltas", "status": "in_progress", "labels": [signer_label, "glaeda-runner-host75-glaeda"]})
+        owned, why = signing_runner.owned_pick(env, read, jobs, signer_only=True)
+        self.assertEqual(owned, "", why)
+        self.assertIn("4 signing job(s) already hold an owned Mac (at most 4 at once)", why)
 
     def test_the_cap_counts_every_signing_job_glaeda_holds_the_mini_for(self) -> None:
         """signing_runner.SIGNING_JOBS names the jobs by display name; each names exactly one job (or, for a
@@ -1727,7 +1825,7 @@ class PresenceConditionTests(unittest.TestCase):
 
     def test_the_nightly_signing_jobs_keep_the_trusted_label_with_a_mini(self) -> None:
         """A configured mini may narrow the trusted signer pool, never replace its label."""
-        from test_nightly_trusted_routing import evaluate, parse_expression
+        from nightly_expr_eval import evaluate, parse_expression
 
         jobs = workflows()["nightly.yml"]["jobs"]
         seen = 0

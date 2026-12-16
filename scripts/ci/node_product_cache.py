@@ -40,6 +40,13 @@ REUSE_RECEIPT = "Build/Products/cmux-product-reuse.json"
 PRODUCT_RECEIPT = "Build/Products/cmux-test-products.json"
 DEFAULT_BUDGET_BYTES = 24 * 1024**3
 DEFAULT_OWNED_NEED_BYTES = 100 * 1024**3
+# A nightly seed keeps the newest few objects of its own product contract within the delta basis window
+# (nightly_prebuild.py BASIS_MAX_AGE_SECONDS, BASIS_MAX_ENTRIES): a zstd-patch handoff names one of them as its
+# basis, and a cold signer fetches that basis from this store over the LAN. On 2026-12-16 05:30Z a builder's seed of
+# run 49723895131 ran under owned-runner pressure (about 89 GiB free against the 100 GiB need) and evicted run
+# 49719056966's 654 MB full basis, so the next signer (job 153191233743) fetched it from GitHub in 276 s instead.
+NIGHTLY_BASIS_KEEP = 4
+NIGHTLY_BASIS_MAX_AGE_SECONDS = 12 * 60 * 60
 DEFAULT_WAIT_SECONDS = 180.0
 # How long a consumer in CI waits for another job's fill on the same node
 # unless CMUX_NODE_PRODUCT_CACHE_WAIT_SECONDS says otherwise. A filler only
@@ -1227,10 +1234,43 @@ def seed_nightly(
                 None,
                 validate_receipts=False,
             )
-        reclaim_result = reclaim(store, _pressure_budget(store, budget), protected_key=key)
+        reclaim_result = reclaim(
+            store, _pressure_budget(store, budget), protected_key=key,
+            protected_keys=_recent_nightly_bases(store, identity),
+        )
         return {"status": "seeded", "archive_bytes": metadata["size"], **reclaim_result}
     except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as error:
         return {"status": "cache-error", "error": type(error).__name__}
+
+
+def _recent_nightly_bases(
+    store: Store,
+    identity: Identity,
+    *,
+    keep: int = NIGHTLY_BASIS_KEEP,
+    max_age: float = NIGHTLY_BASIS_MAX_AGE_SECONDS,
+    now: float | None = None,
+) -> frozenset[str]:
+    """The newest *keep* objects of this seed's repository and product contract published within *max_age*:
+    the bases the next zstd-patch handoffs name, which reclaim must leave for cold signers' LAN fetch."""
+    now = time.time() if now is None else now
+    found = []
+    for metadata_path in (store.root / "objects").glob("[0-9a-f][0-9a-f]/*/" + METADATA_NAME):
+        if metadata_path.is_symlink():
+            continue
+        metadata = _read_json(metadata_path)
+        other = metadata.get("identity") if metadata else None
+        created = metadata.get("created_epoch") if metadata else None
+        if (
+            not isinstance(other, dict)
+            or other.get("repository") != identity.repository
+            or other.get("product_contract") != identity.product_contract
+            or not isinstance(created, (int, float))
+            or now - created > max_age
+        ):
+            continue
+        found.append((created, metadata_path.parent.name))
+    return frozenset(key for _, key in sorted(found, reverse=True)[:max(0, keep)])
 
 
 def _reclaim_abandoned_staging(store: Store) -> tuple[int, int]:
@@ -1296,6 +1336,7 @@ def reclaim(
     budget: int,
     *,
     protected_key: str | None = None,
+    protected_keys: frozenset[str] = frozenset(),
     dry_run: bool = False,
     strict_state: bool = False,
 ) -> dict:
@@ -1365,7 +1406,7 @@ def reclaim(
     for _, key, size in sorted(candidates):
         if total <= budget:
             break
-        if key == protected_key:
+        if key == protected_key or key in protected_keys:
             protected += 1
             continue
         if dry_run:

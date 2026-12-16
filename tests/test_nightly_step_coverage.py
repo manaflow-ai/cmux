@@ -28,7 +28,9 @@ from __future__ import annotations
 import json
 import re
 import sys
+import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import yaml
@@ -68,7 +70,10 @@ GUARDS_SCRIPT_ROUTE = ("cmux-next-guards.yml", "ci-guard-group", "ci-guards.yml"
 
 
 def load_workflows(directory: Path = WORKFLOWS) -> dict:
-    return {path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+    # The guard reads the entire workflow inventory twice. Use LibYAML's safe
+    # loader when installed, with the identical pure-Python safe-loader fallback.
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    return {path.name: yaml.load(path.read_text(encoding="utf-8"), Loader=loader)
             for path in sorted(directory.glob("*.y*ml"))}
 
 
@@ -490,6 +495,46 @@ def coverage_problems(workflows: dict, registry: dict, table=None) -> list:
         if why:
             problems.append(f"{label(key)}: {why}")
     return problems + table_problems(steps, entries, table) + gate_problems(workflows, registry, entries)
+
+
+class WorkflowLoadingTests(unittest.TestCase):
+    def test_workflow_reads_use_compiled_safe_loader_when_available(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw)
+            (directory / "test.yml").write_text("jobs: {check: {runs-on: ubuntu}}\n", encoding="utf-8")
+            with mock.patch.object(yaml, "load", wraps=yaml.load) as load:
+                documents = load_workflows(directory)
+            self.assertEqual(documents, {"test.yml": {"jobs": {"check": {"runs-on": "ubuntu"}}}})
+            load.assert_called_once()
+            loader = load.call_args.kwargs.get("Loader") or load.call_args.args[1]
+            self.assertIs(loader, getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
+    def test_workflow_reads_fall_back_without_libyaml(self) -> None:
+        from types import SimpleNamespace
+
+        pure = SimpleNamespace(SafeLoader=yaml.SafeLoader, load=yaml.load, safe_load=yaml.safe_load)
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw)
+            text = "jobs: {check: {runs-on: ubuntu}}\n"
+            (directory / "test.yml").write_text(text, encoding="utf-8")
+            with mock.patch(f"{__name__}.yaml", pure):
+                self.assertEqual(load_workflows(directory)["test.yml"], yaml.safe_load(text))
+
+    def test_workflow_reads_preserve_safe_yaml_values_and_refuse_unsafe_tags(self) -> None:
+        text = ("on: [push, pull_request]\n"
+                "defaults: &defaults {runs-on: ubuntu, timeout-minutes: 5}\n"
+                "jobs:\n  one: {<<: *defaults, if: false, env: {X: 'yes'}}\n"
+                "  two: {<<: *defaults, steps: [{run: 'echo hello'}]}\n")
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw)
+            path = directory / "test.yml"
+            path.write_text(text, encoding="utf-8")
+            self.assertEqual(load_workflows(directory)["test.yml"], yaml.safe_load(text))
+            # Do not allow arbitrary Python tags or silently accept malformed YAML.
+            for invalid in ("jobs: [", "jobs: !!python/object:builtins.object {}"):
+                path.write_text(invalid, encoding="utf-8")
+                with self.assertRaises(yaml.YAMLError):
+                    load_workflows(directory)
 
 
 class NightlyStepCoverageTests(unittest.TestCase):

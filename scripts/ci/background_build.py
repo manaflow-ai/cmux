@@ -151,7 +151,7 @@ def stop_process_group(files: dict[str, Path], name: str) -> bool:
                 time.sleep(0.05)
         raise Timeout("process group is still active")
     except (ImportError, OSError, ValueError, subprocess.SubprocessError, Timeout) as error:
-        print(f"::error::could not confirm {name} stopped: {error}")
+        safe_print(f"::error::could not confirm {name} stopped: {error}")
         return False
 
 

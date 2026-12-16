@@ -70,7 +70,7 @@ import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in
 
 
 # glaeda-cmux-runner's runner_label(): the static label only the runner registered under that name carries.
-RUNNER_NAME_LABEL = re.compile(r"glaeda-runner-[a-z0-9][a-z0-9._-]*")
+RUNNER_NAME_LABEL = re.compile(r"(?:glaeda|cmux)-runner-[a-z0-9][a-z0-9._-]*")
 # A mini or perf host's name (tests/test_ci_runs_on_fallback.py on feat-cmux-next keeps the same list).
 HOST_NAME = re.compile(r"cmux\d+s?(?:-perf)?|cmux-austin-mini-\d+|cmux\d*s?-mac-mini(?:-\d+)?")
 # The variables runner_label_policy.py lets hold a runner's own name label (nightly_runner_reason()).
@@ -279,9 +279,14 @@ def single_host_sets(trees: Iterable[tuple[str, Path]], values: Mapping[str, str
                      runners: Sequence[Mapping[str, Any]]) -> list[str]:
     """A line per variable-derived label set that the runners of exactly one host carry, and per variable
     read in a shape this cannot resolve to labels."""
+    return _single_host_sets(jobs(trees), values, runners)
+
+
+def _single_host_sets(rows: Iterable[tuple[str, str, str]], values: Mapping[str, str],
+                      runners: Sequence[Mapping[str, Any]]) -> list[str]:
     served: dict[tuple[tuple[str, ...], frozenset[str]], list[str]] = {}
     unresolved: dict[str, list[str]] = {}
-    for where, job_id, text in jobs(trees):
+    for where, job_id, text in rows:
         for expression in runs_on_expressions(text):
             for names, labels in label_sets(expression, values):
                 if labels is None:
@@ -342,7 +347,11 @@ def jobs(trees: Iterable[tuple[str, Path]]) -> list[tuple[str, str, str]]:
 
 def read_variables(trees: Iterable[tuple[str, Path]]) -> set[str]:
     """Every variable a runs-on in `trees` reads."""
-    return {name for _, _, text in jobs(trees) for name in VARIABLE.findall(text)}
+    return _variables_of(jobs(trees))
+
+
+def _variables_of(rows: Iterable[tuple[str, str, str]]) -> set[str]:
+    return {name for _, _, text in rows for name in VARIABLE.findall(text)}
 
 
 def problems(trees: Iterable[tuple[str, Path]], values: Mapping[str, str],
@@ -351,20 +360,22 @@ def problems(trees: Iterable[tuple[str, Path]], values: Mapping[str, str],
 
     With `runners` (the live half), also a line per variable-derived label set only one host serves.
     """
-    trees = list(trees)
+    # Keep one per-invocation snapshot of immutable job text. All checks see the
+    # same workflow revision, and a later invocation reads the files afresh.
+    rows = jobs(trees)
     found = []
-    for where, job_id, text in jobs(trees):
+    for where, job_id, text in rows:
         for expression in runs_on_expressions(text):
             for name in dict.fromkeys(unguarded(expression, values)):
                 found.append(f"{where} {job_id}: runs-on reads vars.{name}={values[name].strip()!r}, one machine, "
                              "with no live pick before it, so every run waits on that machine while it is busy or "
                              "offline. Fix: put a picker's output and a later pool label in front of it "
                              "(nightly.yml's build-nightly-app), or point the variable at a pool")
-    for name in sorted(read_variables(trees) - set(values)):
+    for name in sorted(_variables_of(rows) - set(values)):
         found.append(f"a runs-on reads vars.{name}, which ci-repo-variables.yml does not pass to this check. "
                      "Fix: add it to CMUX_CI_RUNS_ON_VARIABLES there")
     if runners is not None:
-        found += single_host_sets(trees, values, runners)
+        found += _single_host_sets(rows, values, runners)
     return found
 
 

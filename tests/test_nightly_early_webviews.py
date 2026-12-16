@@ -10,7 +10,10 @@ import re
 import unittest
 from pathlib import Path
 
-import yaml
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
@@ -29,7 +32,7 @@ def one_line(value) -> str:
 class EarlyNightlyWebviewsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        cls.jobs = workflow_jobs.jobs(WORKFLOW)
 
     def needs(self, job: str) -> list[str]:
         value = self.jobs[job].get("needs") or []
@@ -57,7 +60,8 @@ class EarlyNightlyWebviewsTests(unittest.TestCase):
         self.assertEqual(job["permissions"], {"contents": "read"})
         self.assertNotIn("secrets.", WORKFLOW.read_text(encoding="utf-8").split(f"  {EARLY}:\n", 1)[1]
                          .split("\n  prepare-nightly-variant-primary:", 1)[0])
-        self.assertEqual(one_line(job["runs-on"]), one_line(self.jobs["check-nightly-webviews"]["runs-on"]),
+        self.assertEqual(one_line(workflow_jobs.single_runs_on(job)),
+                         one_line(workflow_jobs.single_runs_on(self.jobs["check-nightly-webviews"])),
                          "check-nightly-webviews' Linux route")
 
     def test_the_signer_skips_only_the_red_commit(self) -> None:

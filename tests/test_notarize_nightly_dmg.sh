@@ -260,8 +260,14 @@ run_helper() {
 # The mounted app must be readable even on a runner with a private umask.
 (
   umask 077
-  run_helper
+  run_helper >"$TMP_DIR/one-round.out"
 )
+cat "$TMP_DIR/one-round.out"
+# The one-round receipt: the workflow keeps this submission for the signed checkpoint.
+if ! grep -Eq '^Apple accepted the final DMG \(submission [A-Za-z0-9-]+\)$' "$TMP_DIR/one-round.out"; then
+  echo "FAIL: one-round mode did not name its accepted submission" >&2
+  exit 1
+fi
 
 if ! grep -q '^notary-key ' "$LOG"; then
   echo "FAIL: notarytool did not authenticate with the team API key" >&2

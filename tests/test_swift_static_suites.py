@@ -53,6 +53,35 @@ class PlannerEmitsOnlyCompiledSuites(unittest.TestCase):
 
 
 class Scanner(unittest.TestCase):
+    def test_files_without_either_marker_skip_the_regex(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp)
+            path = pkg / "Helper.swift"
+            path.write_text("struct Helper { func render() {} }\n")
+            with mock.patch.object(sss, "TEST_MARK", wraps=sss.TEST_MARK) as pattern:
+                self.assertEqual(sss.suites(pkg), {})
+                self.assertEqual(sss.runnable(["Helper"], [path], set()), ([], ["Helper"]))
+                pattern.search.assert_not_called()
+
+    def test_both_marker_spellings_reach_the_scanner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp)
+            paths = [pkg / f"{name}.swift" for name in ("Modern", "Classic", "Helper")]
+            paths[0].write_text("extension Modern { @Test func works() {} }")
+            paths[1].write_text("class Classic: XCTestCase { func\n  testIt() {} }")
+            paths[2].write_text("struct Helper { static func testOnly() {} } // @Test")
+            self.assertEqual(set(sss.suites(pkg)), {"Modern", "Classic"})
+            self.assertEqual(sss.runnable(["Classic", "Helper", "Modern"], paths, set()),
+                             (["Classic", "Modern"], ["Helper"]))
+
+    def test_method_modifiers_and_word_boundaries(self):
+        source = "static func testA() {} class func testB() {} nonfunc testC() {} func testD() {}"
+        self.assertEqual(sss.TEST_MARK.findall(source), ["func testD()"])
+        self.assertEqual(self.holding("class Suite { " + source + " }"), {"Suite"})
+        self.assertEqual(self.holding("class Helper { class func testX() {} }"), set())
+
     def holding(self, code: str, defines=frozenset()) -> set[str]:
         return sss.scan(textwrap.dedent(code), set(defines))[1]
 
@@ -89,6 +118,44 @@ class Scanner(unittest.TestCase):
             final class LegacyTests: XCTestCase { func testIt() {} }
             """
         self.assertEqual(self.holding(code), {"Outer", "InnerTests", "LegacyTests"})
+
+    def test_ordinary_source_skips_character_by_character_token_probes(self):
+        class CountedText(str):
+            probes = 0
+
+            def startswith(self, *args, **kwargs):
+                self.probes += 1
+                return super().startswith(*args, **kwargs)
+
+        ordinary = "let ratio = numerator / denominator; struct Source {}\n" * 1000
+        text = CountedText(ordinary + "// ignored\n")
+        self.assertEqual(sss.blank_comments_and_strings(text), ordinary + " " * 10 + "\n")
+        # Two ordinary-source startswith probes per byte before the skip.
+        self.assertLess(text.probes, 20)
+
+    def test_comment_and_string_boundaries_preserve_lines_and_suites(self):
+        code = textwrap.dedent(r'''
+            let ratio = 4 / 2
+            // struct HiddenLine { @Test func a() {} }
+            /* struct HiddenBlock { @Test func a() {} }
+               second line */
+            let ordinary = "struct HiddenEscaped { @Test func a() {} } \" text"
+            let raw = #"struct HiddenRaw { @Test func a() {} }"#
+            let multiline = """
+                struct HiddenMultiline { @Test func a() {} }
+            """
+            struct RealTests { @Test func a() {} }
+            #if NEVER
+            struct HiddenConditional { @Test func a() {} }
+            #endif
+        ''')
+        masked = sss.blank_comments_and_strings(code)
+        self.assertEqual(len(masked), len(code))
+        self.assertEqual([i for i, ch in enumerate(masked) if ch == "\n"],
+                         [i for i, ch in enumerate(code) if ch == "\n"])
+        for name in ("Line", "Block", "Escaped", "Raw", "Multiline"):
+            self.assertNotIn("Hidden" + name, masked)
+        self.assertEqual(sss.scan(code, set())[1], {"RealTests"})
 
     def test_unreadable_condition_counts_as_compiled(self):
         self.assertTrue(sss.condition_holds("SOMETHING >= 3", set()))
@@ -128,6 +195,38 @@ class StepRefusesBeforeItsBuild(unittest.TestCase):
                 "#if ON\nstruct OnTests { @Test func a() {} }\n#endif\n#if REL\nstruct RelTests { @Test func a() {} }\n#endif\n")
             self.assertEqual(set(sss.suites(pkg, "debug")), {"OnTests"})
             self.assertEqual(set(sss.suites(pkg, "release")), {"OnTests", "RelTests"})
+
+
+class PackageDiscovery(unittest.TestCase):
+    def test_excluded_trees_are_pruned_before_enumeration(self):
+        import os
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as raw:
+            pkg = Path(raw)
+            expected = ["Package.swift", "Tests/T/B.swift", "Tests/T/.swiftpm-other/C.swift",
+                        "Tests/T/Directory.swift", "Tests/T/link.swift"]
+            for name in ("Package.swift", "Tests/T/B.swift", "Tests/T/.swiftpm-other/C.swift",
+                         ".build/checkouts/Hidden.swift", "Tests/T/.build-release/Hidden.swift",
+                         "Tests/T/.swiftpm/cache/Hidden.swift", "Tests/T/.build-ignore.swift"):
+                path = pkg / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("struct T {}")
+            (pkg / "Tests/T/Directory.swift").mkdir()
+            (pkg / "Tests/T/link.swift").symlink_to(pkg / ".build", target_is_directory=True)
+            seen = []
+            real = os.scandir
+
+            def observe(path):
+                seen.append(Path(path).relative_to(pkg).parts)
+                return real(path)
+
+            with mock.patch("os.scandir", side_effect=observe):
+                result = sss.package_files(pkg)
+            self.assertEqual(result, sorted(pkg / name for name in expected))
+            self.assertFalse(any(any(part.startswith(".build") or part == ".swiftpm" for part in parts)
+                                 for parts in seen), seen)
+            self.assertFalse(any("link.swift" in parts for parts in seen), seen)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ import json
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
@@ -31,6 +32,7 @@ DEFAULT_CONFIG = ROOT / ".github/release-thanks.json"
 SQUASH_PR = re.compile(r"\(#(\d+)\)\s*$")
 MERGE_PR = re.compile(r"^Merge pull request #(\d+)\b")
 BATCH = 50
+BATCH_READERS = 2
 COMPANY_LIMIT = 60
 GH_TIMEOUT_S = 120
 
@@ -59,34 +61,48 @@ def range_subjects(since, head):
     return [subject for subject in out.split("\0") if subject.strip()]
 
 
-def fetch_authors(repo, numbers):
-    """[{"login", "company", "bot"}] for each merged PR, from batched GraphQL queries through gh."""
-    owner, name = repo.split("/", 1)
+def fetch_author_batch(owner, name, numbers):
     authors = []
-    for start in range(0, len(numbers), BATCH):
-        fields = " ".join(
-            f"p{n}: pullRequest(number: {n}) {{ merged author {{ __typename login ... on User {{ company }} }} }}"
-            for n in numbers[start:start + BATCH])
-        query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {fields} }} }}'
-        try:
-            result = run_bounded(["gh", "api", "graphql", "-f", f"query={query}"],
-                                    capture_output=True, text=True, timeout=GH_TIMEOUT_S)
-        except subprocess.TimeoutExpired as error:
-            raise RuntimeError(f"gh api graphql timed out after {GH_TIMEOUT_S} s") from error
-        # A number from a subject can name an issue or another repo's PR: GraphQL then answers that
-        # field with null and an error, and the rest of the batch still holds.
-        try:
-            data = json.loads(result.stdout or "{}")
-        except json.JSONDecodeError:
-            data = {}
-        repository = (data.get("data") or {}).get("repository")
-        if repository is None:
-            raise RuntimeError(f"gh api graphql failed: {result.stderr.strip() or result.stdout.strip()}")
-        for pr in repository.values():
-            author = (pr or {}).get("author")
-            if pr and pr.get("merged") and author:
-                authors.append({"login": author["login"], "company": author.get("company") or "",
-                                "bot": author.get("__typename") == "Bot"})
+    fields = " ".join(
+        f"p{n}: pullRequest(number: {n}) {{ merged author {{ __typename login ... on User {{ company }} }} }}"
+        for n in numbers)
+    query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {fields} }} }}'
+    try:
+        result = run_bounded(["gh", "api", "graphql", "-f", f"query={query}"],
+                                capture_output=True, text=True, timeout=GH_TIMEOUT_S)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f"gh api graphql timed out after {GH_TIMEOUT_S} s") from error
+    # A number from a subject can name an issue or another repo's PR: GraphQL then answers that
+    # field with null and an error, and the rest of the batch still holds.
+    try:
+        data = json.loads(result.stdout or "{}")
+    except json.JSONDecodeError:
+        data = {}
+    repository = (data.get("data") or {}).get("repository")
+    if repository is None:
+        raise RuntimeError(f"gh api graphql failed: {result.stderr.strip() or result.stdout.strip()}")
+    for pr in repository.values():
+        author = (pr or {}).get("author")
+        if pr and pr.get("merged") and author:
+            authors.append({"login": author["login"], "company": author.get("company") or "",
+                            "bot": author.get("__typename") == "Bot"})
+    return authors
+
+
+def fetch_authors(repo, numbers):
+    """Authors of merged PRs, from bounded overlapping GraphQL batches."""
+    owner, name = repo.split("/", 1)
+    batches = [numbers[start:start + BATCH] for start in range(0, len(numbers), BATCH)]
+    if len(batches) <= 1:
+        return fetch_author_batch(owner, name, batches[0]) if batches else []
+    authors = []
+    # Overlap at most two queries without changing the batch size or request count.
+    # Process one wave at a time so a failed wave does not launch later requests.
+    with ThreadPoolExecutor(max_workers=BATCH_READERS) as pool:
+        for start in range(0, len(batches), BATCH_READERS):
+            for batch in pool.map(lambda ns: fetch_author_batch(owner, name, ns),
+                                  batches[start:start + BATCH_READERS]):
+                authors.extend(batch)
     return authors
 
 

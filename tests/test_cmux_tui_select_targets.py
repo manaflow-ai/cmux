@@ -23,6 +23,7 @@ CHANNEL = ROOT / ".github/workflows/cmux-machine-channel.yml"
 BENCH = ROOT / ".github/workflows/cmux-tui-linux-bench.yml"
 sys.path.insert(0, str(SCRIPT.parent))
 import cmux_tui_select_targets as sel  # noqa: E402
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
 # plan-build's expressions, as linux_runners() reproduces them. Edit one, edit the other and this.
 LINUX_RUNNER_EXPR = (
@@ -166,7 +167,9 @@ class SelectTargets(unittest.TestCase):
         # script plans on that runner: a key the script adds or changes fails here, not in a bench run that silently
         # builds another shape.
         text = BENCH.read_text()
-        found = re.search(r"\n      targets_matrix: \$\{\{ format\('(.*)', inputs\.runner\) \}\}\n", text)
+        values = [gh_expressions.STRIPPED.fullmatch(line[len("      targets_matrix: "):])
+                  for line in text.splitlines() if line.startswith("      targets_matrix: ")]
+        found = next((re.fullmatch(r"format\('(.*)', inputs\.runner\)", value.group(1)) for value in values if value), None)
         self.assertIsNotNone(found, "the bench passes its one leg as format('...', inputs.runner)")
         runner = "bench-runner-label"
         given = json.loads(found.group(1).replace("{{", "{").replace("}}", "}").replace("{0}", runner))

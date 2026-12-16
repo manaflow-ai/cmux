@@ -7,6 +7,7 @@ scripts/ci/oops/test_retry.py
 scripts/ci/test_fresh_home_holder_pids.py
 scripts/ci/test_launch_tti_binders.py
 scripts/ci/test_launch_tti_check.py
+scripts/ci/test_relaunch_artifact_identity.py
 scripts/ci/test_step_owners_ordered_steps.py
 scripts/ci/test_step_owners_container_hook.py
 scripts/ci/test_step_owners_container_steps.py
@@ -30,6 +31,7 @@ scripts/ci/tests/test_launch_tti_control.py
 scripts/ci/tests/test_launch_tti_percentiles.py
 scripts/ci/tests/test_pr_router_head_facts.py
 scripts/ci/tests/test_pr_router_kit_gate.py
+scripts/ci/tests/test_pr_router_body_line_edit.py
 scripts/ci/tests/test_nightly_interaction_latency_infra_fault.py
 scripts/ci/tests/test_relaunch_daemon_diag.py
 scripts/ci/tests/test_relaunch_launch_stalls.py
@@ -422,6 +424,7 @@ tests/test_cmux_next_swift_suites_only.py
 tests/test_cmux_next_warm_toolchain.py
 tests/test_cmux_next_web_bundle_cache.py
 tests/test_cmux_now_epoch.py
+tests/test_cmux_repo_sync.py
 tests/test_cmux_scheme_compile_fleet.py
 tests/test_cmux_tui_artifacts_linux_runner_set.py
 tests/test_cmux_tui_artifacts_retry.py

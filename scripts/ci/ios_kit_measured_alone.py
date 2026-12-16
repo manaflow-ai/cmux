@@ -38,6 +38,15 @@ import sys
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import terminate as terminate_tree  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 ROOT = Path(__file__).resolve().parents[2]
 TESTS = ROOT / "cmux-next-ios" / "CmuxMobileKit" / "Tests"
@@ -191,7 +200,7 @@ def report(tree: dict | None) -> tuple[dict, list[str], set[str]]:
 
 def run(argv: list[str]) -> int:
     if "--" not in argv:
-        print("ios_kit_measured_alone.py run: give the xcodebuild command after --", file=sys.stderr)
+        safe_print("ios_kit_measured_alone.py run: give the xcodebuild command after --", file=sys.stderr)
         return 2
     split = argv.index("--")
     opts, command = argv[:split], argv[split + 1 :]
@@ -216,15 +225,15 @@ def run(argv: list[str]) -> int:
         if opt.startswith((ONLY, SKIP)):
             filters.append(opt)
         else:
-            print(f"ios_kit_measured_alone.py run: unknown option {opt}", file=sys.stderr)
+            safe_print(f"ios_kit_measured_alone.py run: unknown option {opt}", file=sys.stderr)
             return 2
         i += 1
     if not result or not command:
-        print("ios_kit_measured_alone.py run: --result BUNDLE and an xcodebuild command are required", file=sys.stderr)
+        safe_print("ios_kit_measured_alone.py run: --result BUNDLE and an xcodebuild command are required", file=sys.stderr)
         return 2
     if any(arg.startswith((ONLY, SKIP)) for arg in command):
-        print("ios_kit_measured_alone.py run: the command takes no filter of its own (the measured ids are added)",
-              file=sys.stderr)
+        safe_print("ios_kit_measured_alone.py run: the command takes no filter of its own (the measured ids are added)",
+                   file=sys.stderr)
         return 2
 
     def say(line: str) -> None:

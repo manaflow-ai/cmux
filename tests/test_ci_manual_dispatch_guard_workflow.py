@@ -6,8 +6,9 @@ import sys
 import unittest
 
 import yaml
-from test_seed_derived_data import evaluate, github_context
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gha_expr_eval import evaluate, github_context  # noqa: E402  (beside this file: on sys.path first)
 import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -120,6 +120,11 @@ ALLOWED = {
     ("scripts/ci/owned_catch_up.sh", 'root="/private/tmp/cmux-ci-$root_number"'):
         "the canonical build root: the compile cache keys on this exact path (canonical-build-root.sh), and on an "
         "owned Mac glaeda-canonical-root holds it for the job",
+    ("scripts/dev-build-dedup.py", 'Path(f"/tmp/cmux-{tag}"),'):
+        "a name housekeep() only removes: reload.sh's DerivedData compatibility link of a tag whose build is reaped "
+        "(reload.sh makes it; #41021 kept it)",
+    ("scripts/dev-build-dedup.py", 'Path(f"/tmp/cmux-{tag}.tar"),'):
+        "a name housekeep() only removes: the tar left beside a reaped tag's compatibility link",
     ("scripts/reload.sh", 'local own="" link="/tmp/cmux-${tag}"'):
         "the tag's DerivedData compatibility link, a name other tools follow (#41021 kept it); read with readlink",
     ("scripts/reload.sh", 'local own="" link="/tmp/cmux-${tag}" root=""'):

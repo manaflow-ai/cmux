@@ -151,6 +151,40 @@ class SplitNightlySpeed(unittest.TestCase):
             self.assertNotIn("queue:" + name, stages)
         self.phases(row, {"b_pre_build": 19, "c_build": 5, "f_pre_sign": 1, "j_one_job": 11})
 
+    def test_runner_hook_is_visible_even_with_immediate_assignment(self):
+        row = record([
+            job("decide", 1, 14, "mac-a", [step(ns.HOOK_STEP, 2, 12)]),
+            job("decide", 2, 6, "mac-b", [step(ns.HOOK_STEP, 2, 5)]),
+            job("nightly-next-one", 26, 39, "sign-host", publish_steps(35, 37)),
+        ])
+        self.assertEqual(row["stages"]["queue:decide"], 0)
+        self.assertEqual(row["merge_to_feed"], 37)
+        result = ns.check([row], ".", pr_data={})
+        self.assertEqual(result["hook_waits"], [("decide", 10), ("decide #2", 3)])
+        self.assertIn("Runner setup before feed upload", ns.render_verdict(result))
+        self.assertIn("`decide` 10.0 min", ns.render_verdict(result))
+        self.assertNotIn("hook:decide", result["slow"])
+
+    def test_runner_hook_requires_a_real_interval_inside_the_job_before_feed(self):
+        row = record([
+            job("skipped", 1, 10, "mac-a", [step(ns.HOOK_STEP, 2, 7, "skipped")]),
+            job("unknown", 1, 10, "mac-a", [dict(step(ns.HOOK_STEP, 2, 7), completed_at=None)]),
+            job("reversed", 1, 10, "mac-a", [step(ns.HOOK_STEP, 7, 2)]),
+            job("early", 3, 10, "mac-a", [step(ns.HOOK_STEP, 2, 7)]),
+            job("overrun", 1, 6, "mac-a", [step(ns.HOOK_STEP, 2, 7)]),
+            job("late", 31, 42, "mac-a", [step(ns.HOOK_STEP, 32, 40)]),
+            job("nightly-next-one", 26, 39, "sign-host", publish_steps(35, 37)),
+        ])
+        self.assertFalse(any(k.startswith("hook:") for k in row["stages"]))
+        self.assertNotIn("Runner setup before feed upload", ns.render_verdict(ns.check([row], ".", pr_data={})))
+
+    def test_runner_hook_regression_is_distinct_from_queue_and_job_wall(self):
+        history = [record([
+            job("decide", 1, 14, "mac-a", [step(ns.HOOK_STEP, 2, end)]),
+            job("nightly-next-one", 26, 39, "sign-host", publish_steps(35, 37)),
+        ]) for end in (3, 3, 3, 3, 3, 12)]
+        self.assertEqual(ns.judge(history)[-1]["slow"], {"hook:decide": [10, 1]})
+
     def test_queue_regression_is_visible_when_execution_wall_is_unchanged(self):
         history = []
         for n in range(6):

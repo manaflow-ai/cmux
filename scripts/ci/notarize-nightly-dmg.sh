@@ -719,6 +719,12 @@ if [ -f "$APP_PATH/Contents/CodeResources" ]; then chmod 0644 "$APP_PATH/Content
 # The DMG that ships carries the stapled app. In one-round mode FINAL_DMG stays
 # at DMG_RELEASE, so the app and DMG staples below use the same final-DMG ticket.
 FINAL_DMG="$DMG_RELEASE"
+# One round: this is the only Apple submission, so it is the receipt the
+# workflow keeps (signed-checkpoint.cjs reads it), as the line below names the
+# stapled-app submission in the two-round mode.
+if [ "$STAPLE_APP_IN_DMG" = false ]; then
+  echo "Apple accepted the final DMG (submission $DMG_SUBMIT_ID)"
+fi
 if [ "$STAPLE_APP_IN_DMG" = true ] && [ "$STAPLED_APP_FALLBACK" = true ]; then
   # Stage-2 fallback (above): the first DMG ships.
   FINAL_DMG="$FIRST_DMG"

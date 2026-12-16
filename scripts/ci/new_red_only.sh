@@ -175,6 +175,17 @@ else
 fi
 (( rc == 0 )) && exit 0
 
+# NEW_RED_ONLY_BASE_TIER=1 (cmux-next-base-linux.yml sets it): the tree is a feat-cmux-next tip, not a pull request's
+# merge, so a red is the base's own and no parent excuses it. Why: on the base tier HEAD^1 is the previous tip, so
+# the first tip a change broke failed once, every later tip was "red on the base too" and passed, recorded itself
+# as the last green tip, and the red stayed unseen. python-tests-reading-changes was red on 20+ guard test files
+# (checkout bounds, a stale label baseline, RFD 0284 lay steps, upload retention) at f5e68c88 and every tip after,
+# seen only when cmux#84923 touched ci-guards.yml.
+if [[ "${NEW_RED_ONLY_BASE_TIER:-}" == "1" ]]; then
+  echo "::error title=$name::red on this feat-cmux-next tip (exit $rc); the base tier judges the tip itself, so a red its parent shares still fails here: fix it forward on feat-cmux-next"
+  exit "$rc"
+fi
+
 base="${base:-$(git rev-parse -q --verify 'HEAD^1^{commit}' 2>/dev/null || true)}"
 if [[ -z "$base" ]]; then
   echo "::error title=$name::red (exit $rc), and no base commit (HEAD^1) to tell whether the base is red too"

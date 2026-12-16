@@ -1281,6 +1281,7 @@ run_compile_tests() {
   echo "Xcode: $DEVELOPER_DIR"
   local words target log status started failed=0 rows=() builds submodules submodule refused
   local debug_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
+  local testability_args=(-Xswiftc -enable-testing)
   log="$(mktemp -t swift-compile-tests.XXXXXX)"
   # The plan on fd 9: nothing a build step reads from stdin can eat its lines.
   while read -r -a words <&9; do
@@ -1314,10 +1315,10 @@ run_compile_tests() {
       refused=0
       if [ "$target" = --build-tests ]; then
         echo "::group::swift build --build-tests $compile_pkgdir"
-        compile_one "$log" --build-tests ${debug_args[@]+"${debug_args[@]}"} --package-path "$compile_pkgdir" || status=$?
+        compile_one "$log" --build-tests ${debug_args[@]+"${debug_args[@]}"} "${testability_args[@]}" --package-path "$compile_pkgdir" || status=$?
       else
         echo "::group::swift build --target $target ($compile_pkgdir)"
-        compile_one "$log" ${debug_args[@]+"${debug_args[@]}"} --package-path "$compile_pkgdir" --target "$target" || status=$?
+        compile_one "$log" ${debug_args[@]+"${debug_args[@]}"} "${testability_args[@]}" --package-path "$compile_pkgdir" --target "$target" || status=$?
         # A SwiftPM that will not build one test target on its own: build them
         # all, once, in place of this package's remaining targets.
         if [ "$status" -ne 0 ] && grep -qiE "no (target|module) named|unknown target" "$log"; then
@@ -1325,7 +1326,7 @@ run_compile_tests() {
           refused=1
           target=--build-tests
           status=0
-          compile_one "$log" --build-tests ${debug_args[@]+"${debug_args[@]}"} --package-path "$compile_pkgdir" || status=$?
+          compile_one "$log" --build-tests ${debug_args[@]+"${debug_args[@]}"} "${testability_args[@]}" --package-path "$compile_pkgdir" || status=$?
         fi
       fi
       echo "::endgroup::"

@@ -52,7 +52,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fork_runner_routing import parse_expression  # noqa: E402
-from test_nightly_trusted_routing import evaluate  # noqa: E402
+from nightly_expr_eval import evaluate  # noqa: E402
 import test_nightly_never_blacksmith as never_blacksmith  # noqa: E402
 from test_nightly_never_blacksmith import JOBS, ROOT  # noqa: E402
 import workflow_jobs  # noqa: E402
@@ -60,6 +60,8 @@ from test_nightly_never_blacksmith import manaflow_route as fork_free_route  # n
 from test_ci_signing_owned_mac import CLAIM, CLAIM_GATE_ID, claim_gate_for, picker_ref_failures  # noqa: E402
 
 import yaml  # noqa: E402
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
 WORKFLOW_TEXT = (ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
 RAW = yaml.safe_load(WORKFLOW_TEXT)
@@ -142,7 +144,7 @@ HOSTED_LOOP_JOBS = {
 # on our minis and needs no hosted listing.
 HOSTED_PREFLIGHT_JOBS = (
     {} if RAW["jobs"]["decide"].get("needs") == "runner-preflight"
-    or "vars.CI_NIGHTLY_ONLY_RUNNER" in str(RAW["jobs"]["runner-preflight"].get("runs-on", ""))
+    or "vars.CI_NIGHTLY_ONLY_RUNNER" in workflow_jobs.runs_on(RAW["jobs"]["runner-preflight"])
     else {"runner-preflight": "checks runner availability in parallel with decide"}
 )
 # Secret-free Linux controls on our own persistent Linux pool, cmux-linux: one label for every own-branch Linux job.
@@ -231,11 +233,21 @@ RC_DRY_CLAUSE = re.compile(r"^\$\{\{ (?:startsWith\(github\.ref, 'refs/heads/rc-
                            r"|\(needs\.decide\.outputs\.rc_dry_run == 'true'\))"
                            r" && github\.repository_owner == 'manaflow-ai' && 'mac-std' \|\| ")
 RC_DRY_POOL = "mac-std"
+# RC_DRY_CLAUSE's body, read inside the one whole expression gh_expressions finds (a regex over the text cuts at a }}).
+RC_DRY_LEAD = re.compile(r" (?:startsWith\(github\.ref, 'refs/heads/rc-dry/'\)"
+                         r"|\(startsWith\(github\.ref, 'refs/heads/rc-dry/'\) \|\| "
+                         r"(?:startsWith\(github\.ref, 'refs/heads/rc/'\) \|\| )?inputs\.rc_dry == 'intel'\)"
+                         r"|\(needs\.decide\.outputs\.rc_dry_run == 'true'\))"
+                         r" && github\.repository_owner == 'manaflow-ai' && 'mac-std' \|\| ")
 
 
 def without_rc_dry(runs_on: str) -> str:
     """runs-on past its leading rc-dry clause (exactly RC_DRY_CLAUSE, which names only RC_DRY_POOL); unchanged without one."""
-    return RC_DRY_CLAUSE.sub("${{ ", runs_on, count=1)
+    def past_clause(expression: gh_expressions.Match) -> str:
+        body = expression.group(1)
+        lead = RC_DRY_LEAD.match(body) if expression.start() == 0 else None
+        return expression.group(0) if lead is None else "${{ " + body[lead.end():] + "}}"
+    return gh_expressions.EXPRESSION.sub(past_clause, runs_on)
 
 
 NIGHTLY_PINNED_CREDENTIALED_RUNS_ON_VARIANTS = tuple(
@@ -393,7 +405,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                     failures[name] = "a release control takes the reserved Linux label and holds only its release App keys"
                 continue
             if name in VM_HOST_JOBS:
-                if job.get("runs-on") != VM_HOST_RUNS_ON[name] or credential_names(job):
+                if workflow_jobs.runs_on(job) != VM_HOST_RUNS_ON[name] or credential_names(job):
                     failures[name] = "a matrix cell runs only on the preflight's picked VM host and holds no secret"
                 continue
             if name in NIGHTLY_PINNED_CREDENTIALED_JOBS or name in MATRIX_CONTROL_JOBS:
@@ -448,7 +460,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
         self.assertEqual(sorted(failures), [], "\n".join(f"{k}: {v}" for k, v in sorted(failures.items())))
 
     def test_client_resolver_uses_the_secret_lane_for_fresh_one_job_next_runs(self) -> None:
-        route = JOBS[CLIENT_RESOLVER]["runs-on"].removeprefix("${{").removesuffix("}}")
+        route = workflow_jobs.single_runs_on(JOBS[CLIENT_RESOLVER]).removeprefix("${{").removesuffix("}}")
         expression = parse_expression(route)
         context = {
             "github.repository_owner": "manaflow-ai",
@@ -489,7 +501,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
     def test_the_hosted_signing_switch_is_only_on_the_signing_jobs(self) -> None:
         for name in JOBS:
             with self.subTest(job=name):
-                cells = [JOBS[name]["runs-on"]] if name in VM_HOST_JOBS else workflow_jobs.runs_on_cells(JOBS[name])
+                cells = [workflow_jobs.runs_on(JOBS[name])] if name in VM_HOST_JOBS else workflow_jobs.runs_on_cells(JOBS[name])
                 self.assertIsNotNone(cells, "a runs-on matrix nothing resolves")
                 route = "\n".join(cells)
                 switches = route.count("CI_NIGHTLY_MINI_SIGNER") + route.count("CI_NIGHTLY_MINI_PUBLISHER")
@@ -681,13 +693,13 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
                 self.assertRegex(str(clean.get("run", "")), r'find "\$ws" -mindepth 1 -maxdepth 1 -exec rm -rf')
                 self.assertIsNotNone(claim)
                 self.assertLess(claim, first_secret)
-                self.assertEqual(credential_names(JOBS[name].get("env") or {}), set())
+                self.assertEqual(credential_names(workflow_jobs.effective_env(None, JOBS[name])), set())
 
     def test_the_linux_publisher_takes_only_the_secret_vm_and_wipes_its_credentials(self) -> None:
         job = JOBS[LINUX_PUBLISHER]
         self.assertEqual(workflow_jobs.runs_on_cells(job), [LINUX_PUBLISHER_RUNS_ON])
-        self.assertNotIn(SIGNER, json.dumps(job.get("runs-on")))
-        self.assertEqual(credential_names(job.get("env") or {}), set())
+        self.assertNotIn(SIGNER, workflow_jobs.runs_on(job))
+        self.assertEqual(credential_names(workflow_jobs.effective_env(None, job)), set())
         last = steps(LINUX_PUBLISHER)[-1]
         self.assertEqual(last.get("id"), "wipe-credentials")
         self.assertEqual(str(last.get("if", "")), "always()")

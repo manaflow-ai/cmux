@@ -12,8 +12,8 @@
 #
 # restore: unpack the bucket's copy into a scratch directory and move each archive the cache lacks into
 #   CACHE_DIR/p/<hash>.tar.gz, only when its sha256 is the one the lock pins (Zig checks the package hash
-#   again when it unpacks). Every error is a miss and exits 0. seed-zig-package-archives.sh runs it when
-#   its mirror round left packages missing.
+#   again when it unpacks). Every error is a miss and exits 0. seed-zig-package-archives.sh tries it
+#   before the release mirror. The archive step gives its sequential restores a private scratch directory.
 # seed: when the bucket has no copy of this lock, download every locked package from the mirror (each
 #   checked against its sha256) into WORK_DIR and save it with the bucket's write credentials.
 #
@@ -55,24 +55,49 @@ packages() {
   ' "$lock"
 }
 
+# Preserve occupied non-regular paths and existing nonempty archives. Only a
+# zero-byte regular archive is newly treated as missing; replacement still
+# goes through the normal verified temporary download and atomic rename.
+archive_present() {
+  [[ -e "$1" && ( ! -f "$1" || -L "$1" || -s "$1" ) ]]
+}
+
 if [[ "$mode" == restore ]]; then
   mkdir -p "$dir/p" 2>/dev/null || { echo "zig-packages-r2: cannot write $dir/p; a miss"; exit 0; }
   missing=0
   while read -r hash _sha; do
-    [[ -e "$dir/p/$hash.tar.gz" || -e "$dir/p/$hash" ]] || missing=$((missing + 1))
+    { [[ -e "$dir/p/$hash" ]] || archive_present "$dir/p/$hash.tar.gz"; } || missing=$((missing + 1))
   done < <(packages)
   (( missing > 0 )) || { echo "zig-packages-r2: $dir/p already holds every locked package"; exit 0; }
-  work="$(mktemp -d "${TMPDIR:-/tmp}/zig-packages-r2.XXXXXX")"
-  trap 'rm -rf "$work"' EXIT
+  if [[ -n "${ZIG_PACKAGES_R2_SESSION:-}" ]]; then
+    work="$ZIG_PACKAGES_R2_SESSION/$key"
+  else
+    work="$(mktemp -d "${TMPDIR:-/tmp}/zig-packages-r2.XXXXXX")"
+    trap 'rm -rf "$work"' EXIT
+  fi
   t0=$SECONDS
-  out="$(r2 restore "$work/copy" "$key" 2>&1)" || true
+  # r2-cache publishes the directory by rename after a complete unpack. A
+  # miss leaves no directory, so the next tree can still try the bucket.
+  out=""
+  if [[ -d "$work/copy" ]]; then
+    echo "zig-packages-r2: reusing unpacked $key for this archive step"
+  else
+    out="$(r2 restore "$work/copy" "$key" 2>&1)" || true
+  fi
   put=0
   while read -r hash sha; do
-    [[ -e "$dir/p/$hash.tar.gz" || -e "$dir/p/$hash" ]] && continue
+    { [[ -e "$dir/p/$hash" ]] || archive_present "$dir/p/$hash.tar.gz"; } && continue
     copy="$work/copy/$hash.tar.gz"
     [[ -f "$copy" && ! -L "$copy" ]] || continue
     [[ "$(sha256_of "$copy")" == "$sha" ]] || { echo "zig-packages-r2: $hash in the bucket is not the locked sha256; skipped" >&2; continue; }
-    mv -f "$copy" "$dir/p/.r2-$hash-$$" && mv -f "$dir/p/.r2-$hash-$$" "$dir/p/$hash.tar.gz" && put=$((put + 1))
+    # Keep shared members available if Zig consumes an archive between trees.
+    stage="$dir/p/.r2-$hash-$$"
+    if [[ -n "${ZIG_PACKAGES_R2_SESSION:-}" ]]; then
+      cp "$copy" "$stage" || { rm -f "$stage"; continue; }
+    else
+      mv -f "$copy" "$stage" || continue
+    fi
+    mv -f "$stage" "$dir/p/$hash.tar.gz" && put=$((put + 1))
   done < <(packages)
   if [[ ! -d "$work/copy" ]]; then
     echo "zig-packages-r2: no cached $key ($(tail -1 < <(printf '%s\n' "$out"))); $missing package(s) left to the mirror"

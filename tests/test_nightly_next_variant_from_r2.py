@@ -25,13 +25,14 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nightly_workflow_text  # noqa: E402
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/nightly-steps/variant-from-r2.sh"
 
 
 def jobs() -> dict:
-    return yaml.safe_load(nightly_workflow_text.nightly_text())["jobs"]
+    return workflow_jobs.jobs(nightly_workflow_text.nightly_text())
 
 
 def step(job: dict, name: str) -> dict:
@@ -54,7 +55,8 @@ def test_linux_job_rebuilds_the_variant_from_r2() -> None:
     assert job["needs"] == ["decide", "nightly-next-one"]
     assert "needs.nightly-next-one.outputs.feed_written == 'true'" in job["if"]
     assert "needs.nightly-next-one.outputs.left != 'true'" in job["if"]
-    assert "macos" not in str(job["runs-on"]) and "self-hosted" not in str(job["runs-on"])
+    runs_on = workflow_jobs.runs_on(job)
+    assert "macos" not in runs_on and "self-hosted" not in runs_on
     names = [s.get("with", {}).get("name") for s in job["steps"] if "artifact" in s.get("uses", "")]
     assert names == ["cmux-nightly-feed-files-arm64", "cmux-nightly-tested-arm64", "cmux-nightly-variant-arm64", "cmux-nightly-variant-arm64"]  # first try, retry
     upload = job["steps"][-1]["with"]
@@ -81,8 +83,9 @@ def test_github_publisher_checks_the_tested_digest_on_both_download_paths() -> N
         assert "Download the immutable DMG from R2" not in names
         return
     assert "nightly-next-variant-from-r2" not in job["needs"]
-    assert "needs.nightly-next-one.outputs.feed_written == 'true'" in job["env"]["R2_DMG"]
-    assert "needs.published-build.outputs.publish_source == 'own'" in job["env"]["R2_DMG"]
+    r2_dmg = workflow_jobs.effective_env(None, job)["R2_DMG"]
+    assert "needs.nightly-next-one.outputs.feed_written == 'true'" in r2_dmg
+    assert "needs.published-build.outputs.publish_source == 'own'" in r2_dmg
     assert step(job, "Download the immutable DMG from R2")["if"] == "env.R2_DMG == 'true'"
     assert step(job, "Download nightly variant artifacts")["if"] == "env.R2_DMG != 'true'"
 

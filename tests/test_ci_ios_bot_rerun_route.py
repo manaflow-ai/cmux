@@ -19,7 +19,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 
-from test_seed_derived_data import evaluate  # noqa: E402
+from gha_expr_eval import evaluate  # noqa: E402
 
 WORKFLOW = ROOT / ".github/workflows/test-ios.yml"
 OWNED = json.dumps(["glaeda-std-xcode-26.6", "glaeda-ios-sim"])

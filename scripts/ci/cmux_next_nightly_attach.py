@@ -39,6 +39,15 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 import cmux_next_pair_e2e as e2e  # noqa: E402  (the token store, the workspace, the log stream)
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 _spec = importlib.util.spec_from_file_location("lkr", ROOT / "scripts" / "measure" / "look-keys-readback.py")
 lkr = importlib.util.module_from_spec(_spec)
@@ -155,7 +164,7 @@ def main() -> int:
     p.add_argument("--build", default="latest")
     a = p.parse_args()
     if not re.fullmatch(r"latest|[0-9]{1,16}", a.build):
-        print("nightly= takes latest or a NIGHTLY build number", file=sys.stderr)
+        safe_print("nightly= takes latest or a NIGHTLY build number", file=sys.stderr)
         return 2
     out = Path(a.out)
     shots = out / "nightly-attach"
@@ -291,7 +300,7 @@ def main() -> int:
         receipt["videos"] = {"phone": "nightly-attach.mp4" if (out / "nightly-attach.mp4").is_file() else None,
                              "mac": [str(v.relative_to(out)) for v in video]}
         (out / "nightly-attach.json").write_text(json.dumps(receipt, indent=2) + "\n")
-        print("NIGHTLY_ATTACH " + json.dumps(receipt), flush=True)
+        safe_print("NIGHTLY_ATTACH " + json.dumps(receipt), flush=True)
     return status
 
 

@@ -21,6 +21,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -61,7 +64,7 @@ def workflow() -> dict:
     # inline_scripts(): decide's github-script is read back from scripts/ci/nightly-steps/decide.cjs.
     sys.path.insert(0, str(ROOT / "tests"))
     from nightly_workflow_text import inline_scripts
-    return yaml.safe_load(inline_scripts(nightly_source()))
+    return workflow_jobs.document(inline_scripts(nightly_source()))
 
 
 # The nightly-steps checkouts a step may call a moved inline body from: the build checkout, the workflow commit's
@@ -122,7 +125,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertNotIn("const pipeline", script)
 
     def test_it_runs_on_the_one_job_label(self) -> None:
-        runs_on = one_line(self.job.get("runs-on"))
+        runs_on = one_line(workflow_jobs.runs_on(self.job))
         # A current-attempt pin must retain the trusted signer label. A stale or missing pin leaves the
         # job eligible for any trusted signer.
         self.assertIn("pick-nightly-next-signer", self.job.get("needs") or [])
@@ -136,7 +139,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
                 for lbl in ("glaeda-trusted-next-signing", "mac-trusted-signing")
             },
         )
-        self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
+        self.assertEqual(workflow_jobs.environment_spec(self.job), {"name": "${{ needs.decide.outputs.environment }}"})
 
     def test_signer_shadow_compare_waits_in_its_own_job_not_on_the_signer(self) -> None:
         # The shadow notarizes, so it finishes minutes after the live job reaches this point (run 49545050424: the
@@ -154,7 +157,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertTrue(later["continue-on-error"])
         self.assertIn(JOB, later["needs"])
         self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", later["if"])
-        self.assertNotIn("glaeda-trusted-next-signing", str(later["runs-on"]))
+        self.assertNotIn("glaeda-trusted-next-signing", workflow_jobs.runs_on(later))
         self.assertEqual(later["permissions"], {"contents": "read", "id-token": "write"})
         self.assertNotIn("secrets.", str(later))
         compare = later["steps"][-1]
@@ -633,9 +636,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertIn("needs.nightly-next-one.outputs.left != 'true'", one_line(job.get("if")))
         self.assertIs(job.get("continue-on-error"), True)
         self.assertNotIn("concurrency", job, "never cancelled")
-        runs_on = str(job.get("runs-on"))
-        self.assertEqual(runs_on, str(jobs["nightly-next-one"].get("runs-on")))
-        env = job.get("env") or {}
+        runs_on = workflow_jobs.runs_on(job)
+        self.assertEqual(runs_on, workflow_jobs.runs_on(jobs["nightly-next-one"]))
+        env = workflow_jobs.effective_env(None, job)
         self.assertEqual(env.get("CMUX_CI_XCODE_APP"), "${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}")
         # The SDK major follows the pinned Xcode, so a 27.2 pin requires SDK 27.
         self.assertEqual(
@@ -713,7 +716,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
 
     def test_delta_artifact_cannot_replace_signing_code_or_shell_startup(self) -> None:
         job = workflow()["jobs"]["nightly-next-deltas"]
-        self.assertEqual(job["env"].get("BASH_ENV"), "/dev/null")
+        self.assertEqual(workflow_jobs.effective_env(None, job).get("BASH_ENV"), "/dev/null")
         steps = job["steps"]
         download = next(s for s in steps if s.get("name") == "Download the build's DMG")
         self.assertEqual(download["with"]["path"], "${{ steps.delta-input.outputs.path }}")
@@ -909,7 +912,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
             install = run_body(next(s for s in install_steps if s.get("name") == "Install Zig"))
             cache = 'export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"'
             self.assertLess(install.index(cache), install.index("./scripts/install-zig-ci.sh"))
-        self.assertGreater(int(self.job["env"]["ZIG_DOWNLOAD_BUDGET_SECONDS"]), 480)
+        self.assertGreater(int(workflow_jobs.effective_env(None, self.job)["ZIG_DOWNLOAD_BUDGET_SECONDS"]), 480)
         split_restore = next(s for s in split if s.get("name") == "Cache Zig packages")
         self.assertEqual(split_restore["with"], steps[restore]["with"])
         self.assertEqual(one_line(split_restore["if"]), "inputs.nightly_next_unsigned_run == ''")

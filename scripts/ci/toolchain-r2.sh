@@ -121,7 +121,7 @@ if [[ "$mode" == restore && "$kind" == bun ]]; then
 fi
 
 if [[ "$mode" == restore ]]; then
-  if [[ -z "$url" ]]; then say "no cache URL; nothing to restore"; exit 0; fi
+  if [[ -z "$url" && "$kind" != go ]]; then say "no cache URL; nothing to restore"; exit 0; fi
   # Self-hosted runners (the glaeda Macs) restore too: their setup-node reads the node manifest through the
   # GitHub App installation's shared API quota, and run 46245088990 failed Setup Node on "API rate limit
   # exceeded for installation" when the direct nodejs.org fallback failed as well.
@@ -234,6 +234,7 @@ restore_node() {
   expected="$(pin_of "$name")"
   [[ -n "$expected" ]] || { say "no pin for $name; setup-node downloads it"; return 0; }
   work="$(mktemp -d)"; scratch+=("$work")
+  [[ -n "$url" ]] || { say "no cache URL; nothing to restore"; return 0; }
   restore_archive "$name" "$work" || return 0
   mkdir -p "$(dirname "$tool")"
   stage="$(mktemp -d "$tool.XXXXXX")"; scratch+=("$stage")
@@ -246,14 +247,73 @@ restore_node() {
   rm -rf "$stage"
 }
 
+go_store_dir="${TOOLCHAIN_GO_STORE:-$HOME/.cache/cmux-toolchains/go}"
+go_resident_dir="${TOOLCHAIN_RESIDENT_GO_ROOT:-/Users/Shared/cmux-toolchain-store/tools}"
+
+go_modcache_env() {
+  [[ -z "${GOMODCACHE:-}" && -n "${HOME:-}" && -n "${GITHUB_ENV:-}" ]] || return 0
+  local modcache="${TOOLCHAIN_GO_MODCACHE:-$HOME/.cache/cmux-toolchains/gomodcache}"
+  mkdir -p "$modcache" 2>/dev/null && [[ -w "$modcache" ]] || return 0
+  echo "GOMODCACHE=$modcache" >> "$GITHUB_ENV"
+  say "GOMODCACHE=$modcache for Go module reuse"
+}
+
+clone_or_copy_tree() { # SRC DEST (DEST must not exist)
+  local src="$1" dest="$2"
+  if [[ -f "$root/scripts/ci/apfs_clone.py" ]] && python3 -I "$root/scripts/ci/apfs_clone.py" "$src" "$dest" 2>/dev/null; then
+    return 0
+  fi
+  cp -R "$src" "$dest"
+}
+
+install_go_stage() { # STAGE DEST VER
+  local stage="$1" dest="$2" ver="$3"
+  if python3 -I - "$stage" "$dest" <<'PYINSTALL'
+import os, sys
+stage, dest = sys.argv[1:]
+if os.path.lexists(dest):
+    raise SystemExit(1)
+os.rename(stage, dest)
+PYINSTALL
+  then
+    touch "$dest.complete" && return 0
+  fi
+  return 1
+}
+
 restore_go() {
-  local ver="$version" name tool stage work
+  local ver="$version" name tool stage work cand store_entry expected
+  # Allow passing a go.mod path directly (reads exact `toolchain goX.Y.Z` or `go X.Y.Z`).
+  if [[ -f "$ver" ]]; then
+    ver="$(awk '/^toolchain go/{sub(/^toolchain go/, ""); t=$0} /^go [0-9]/{g=$2} END{print (t != "" ? t : g)}' "$ver")"
+  fi
   # setup-go accepts version ranges; the cache accepts only an exact checked-in archive pin.
   [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { say "Go version is not an exact pin; setup-go downloads it"; return 0; }
+  go_modcache_env
   [[ -n "${RUNNER_TOOL_CACHE:-}" ]] || { say "no RUNNER_TOOL_CACHE"; return 0; }
   tool="$RUNNER_TOOL_CACHE/go/$ver/$node_arch"
   if [[ -f "$tool.complete" ]]; then say "Go $ver is in the tool cache"; return 0; fi
   if [[ -e "$tool" || -L "$tool" ]]; then say "Go $ver has an incomplete cache entry; leaving it to setup-go"; return 0; fi
+  expected="go version go$ver $plat/$go_arch"
+  # Fast path: reuse a verified resident or persistent host-local Go store via APFS clonefile (0 network I/O).
+  store_entry="$go_store_dir/$ver/$node_arch"
+  for cand in "$store_entry" "$go_resident_dir/go-$ver"; do
+    [[ -x "$cand/bin/go" ]] || continue
+    if [[ "$(GOTOOLCHAIN=local GOROOT="$cand" "$cand/bin/go" version 2>/dev/null)" == "$expected" ]]; then
+      mkdir -p "$(dirname "$tool")" || return 0
+      stage="$tool.local.$$"
+      rm -rf "$stage"
+      scratch+=("$stage")
+      if clone_or_copy_tree "$cand" "$stage"; then
+        if install_go_stage "$stage" "$tool" "$ver"; then
+          say "Go $ver restored into $tool from local store $cand"
+          return 0
+        fi
+        say "Go cache entry appeared during local restoration; leaving it to setup-go"
+        return 0
+      fi
+    fi
+  done
   name="$(archive_name go "$ver")"
   [[ -n "$(pin_of "$name")" ]] || { say "no pin for $name; setup-go downloads it"; return 0; }
   work="$(mktemp -d)"; scratch+=("$work")
@@ -261,18 +321,21 @@ restore_go() {
   mkdir -p "$(dirname "$tool")" || return 0
   stage="$(mktemp -d "$tool.XXXXXX")"; scratch+=("$stage")
   if tar -xzf "$work/$name" -C "$stage" --strip-components=1 &&
-      [[ "$(GOTOOLCHAIN=local GOROOT="$stage" "$stage/bin/go" version 2>/dev/null)" == "go version go$ver $plat/$go_arch" ]]; then
+      [[ "$(GOTOOLCHAIN=local GOROOT="$stage" "$stage/bin/go" version 2>/dev/null)" == "$expected" ]]; then
     # Each runner's tool cache is local to that runner. If an installer filled the path meanwhile,
     # leave it in place; a checked archive should never overwrite the other install.
-    if python3 -I - "$stage" "$tool" <<'PYINSTALL'
-import os, sys
-stage, dest = sys.argv[1:]
-if os.path.lexists(dest):
-    raise SystemExit(1)
-os.rename(stage, dest)
-PYINSTALL
-    then
-      touch "$tool.complete" && say "Go $ver restored into $tool"
+    if install_go_stage "$stage" "$tool" "$ver"; then
+      say "Go $ver restored into $tool"
+      # Persist into the host-local store so subsequent jobs on this runner skip R2/network entirely.
+      if [[ ! -e "$store_entry" ]]; then
+        mkdir -p "$(dirname "$store_entry")" 2>/dev/null || true
+        local persist_stage="$store_entry.stage.$$"
+        rm -rf "$persist_stage"
+        if clone_or_copy_tree "$tool" "$persist_stage" 2>/dev/null; then
+          mv -n "$persist_stage" "$store_entry" 2>/dev/null || true
+        fi
+        rm -rf "$persist_stage" 2>/dev/null || true
+      fi
     else
       say "Go cache entry appeared during restoration; leaving it to setup-go"
     fi

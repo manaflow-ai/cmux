@@ -286,6 +286,45 @@ class DarwinRestore(unittest.TestCase):
             self.assertIn(f"already holds toolchain-{name}-", out.stdout, out.stdout + out.stderr)
 
 
+    def test_restore_go_reuses_persistent_local_store_without_network_and_exports_gomodcache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tc1 = root / "tc1"
+            go_store = root / "go-store"
+            gh_env = root / "github_env"
+            gh_env.write_text("")
+            go_mod = root / "go.mod"
+            go_mod.write_text("module example.com/test\n\ngo 1.25.0\ntoolchain go1.26.10\n")
+            resident = root / "resident-tools" / "go-1.26.10" / "bin"
+            resident.mkdir(parents=True)
+            go_bin = resident / "go"
+            go_bin.write_text("#!/bin/sh\necho 'go version go1.26.10 darwin/arm64'\n")
+            go_bin.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{self.tmp / 'fakebin'}:{os.environ.get('PATH', '')}",
+                "RUNNER_OS": "macOS",
+                "RUNNER_ARCH": "ARM64",
+                "RUNNER_TOOL_CACHE": str(tc1),
+                "TOOLCHAIN_R2_ALL": "1",
+                "TOOLCHAIN_R2_URL": "",
+                "TOOLCHAIN_GO_STORE": str(go_store),
+                "TOOLCHAIN_RESIDENT_GO_ROOT": str(root / "resident-tools"),
+                "GITHUB_ENV": str(gh_env),
+                "HOME": str(root / "home"),
+            }
+            env.pop("GOMODCACHE", None)
+            (root / "home").mkdir()
+            res = subprocess.run(
+                ["bash", str(SCRIPT), "restore", "go", str(go_mod)],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            self.assertIn("from local store", res.stdout)
+            self.assertTrue((tc1 / "go/1.26.10/arm64.complete").is_file())
+            self.assertTrue((tc1 / "go/1.26.10/arm64/bin/go").is_file())
+            self.assertIn("GOMODCACHE=", gh_env.read_text())
+
+
 class RealPinsAndNightlyWiring(unittest.TestCase):
     def test_pins_hold_the_darwin_bun_archives(self):
         pins = {}
@@ -329,6 +368,9 @@ class RealPinsAndNightlyWiring(unittest.TestCase):
                 self.assertEqual(m.group(2).strip("'\""), version, f"{job}: restore and setup-bun disagree on the version")
                 self.assertEqual(prev.get("if"), step.get("if"), f"{job}: the restore runs under another condition")
         self.assertGreaterEqual(seen, 5)
+
+
+
 
 
 if __name__ == "__main__":

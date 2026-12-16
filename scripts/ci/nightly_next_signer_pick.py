@@ -65,6 +65,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -273,7 +274,11 @@ def live_runners(repo: str, token: str) -> list[Mapping[str, Any]]:
     """The runners as the runner API lists them now (the census's sources, no census): raises when unreadable."""
     if not token:
         raise LookupError("no LIVE_RUNNERS_TOKEN to read which signer runners are online now")
-    return list(pool.GitHub(token, repo).runners(use_state=False))
+    # Repository and group pages share one read budget. Leave the rest of the pick step for job listings.
+    started = time.monotonic()
+    left = gh_http.deadline_left()
+    budget = READ_TIMEOUT if left is None else min(READ_TIMEOUT, left)
+    return list(pool.GitHub(token, repo, deadline=started + budget).runners(use_state=False))
 
 
 def with_live(runners: Sequence[Mapping[str, Any]], live: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:

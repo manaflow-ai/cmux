@@ -74,6 +74,15 @@ from cmux_next_pair_start_on_send import start_on_send_leg  # noqa: E402
 from cmux_next_pair_move import move_leg  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
 from ci_process_tree import terminate as terminate_tree  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 # Settings, whose `iphone` card (`cmux.settings.host.lists`) lists the Mac's device id, its phones and
 # their waiting requests (cmux-next-ios/scripts/review_mac.py status).
@@ -1305,7 +1314,7 @@ def main():
                 _forget_tag_files(b_app, b_bundle, b_tag, b_ls_env)
                 shutil.rmtree(os.path.dirname(b_app), ignore_errors=True)
             except Exception as error:  # noqa: BLE001  A's teardown below still runs
-                print(f"move: B's teardown: {type(error).__name__}: {error}", flush=True)
+                safe_print(f"move: B's teardown: {type(error).__name__}: {error}", flush=True)
         if app and app.poll() is None and (a.hold or signin_is_shared()):
             # A held pair keeps its session: the next hold signs in with it again. So does a run on an
             # ios-live slot: its session is the host's one agent session, which every slot's phone and the
@@ -1850,7 +1859,7 @@ def terminal_bench_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot
                 report = terminal_bench_report(json.load(f))
             report.update({"profile": profile, "run": run, "seconds": round(took, 1)})
             reports.append(report)
-            print("TERMBENCH " + json.dumps(report), flush=True)
+            safe_print("TERMBENCH " + json.dumps(report), flush=True)
             note(f"- terminal bench {profile} run {run}: {report['path']} -> {report['path_after']}; "
                  f"{report['events']} events in {took:.0f} s; phone {shot}"
                  f"{'; video ' + os.path.basename(clip) if clip and os.path.exists(clip) else ''}")

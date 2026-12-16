@@ -103,6 +103,41 @@ A, B = "a" * 40, "b" * 40
 
 
 class BuildStepTests(unittest.TestCase):
+    def test_source_archive_uses_managed_zig_cache(self):
+        step = ROOT / "scripts/ci/nightly-steps/helper-source-archive.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            script = workspace / "scripts/cmux-next/build-ghostty-source-archive.sh"
+            script.parent.mkdir(parents=True)
+            script.write_text(
+                '#!/bin/bash\nprintf "%s\\n" "$ZIG_GLOBAL_CACHE_DIR" "$1" > "$TRACE"\nexit "$ARCHIVE_STATUS"\n',
+                encoding="utf-8",
+            )
+            script.chmod(0o755)
+            home = workspace / "home"
+            managed = workspace / "managed cache"
+            runner_temp = workspace / "temp"
+            trace = workspace / "trace"
+            for configured, status, expected in (
+                (str(managed), "0", managed),
+                (None, "0", home / ".cache/zig"),
+                ("", "0", home / ".cache/zig"),
+                (str(managed), "23", managed),
+            ):
+                with self.subTest(configured=configured, status=status):
+                    env = dict(os.environ, HOME=str(home), RUNNER_TEMP=str(runner_temp),
+                               TRACE=str(trace), ARCHIVE_STATUS=status)
+                    env.pop("ZIG_GLOBAL_CACHE_DIR", None)
+                    if configured is not None:
+                        env["ZIG_GLOBAL_CACHE_DIR"] = configured
+                    result = subprocess.run(["bash", str(step)], cwd=workspace, env=env,
+                                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                    self.assertEqual(trace.read_text().splitlines(),
+                                     [str(expected), str(runner_temp / "source-archive")])
+                    self.assertEqual(result.returncode, 0 if status == "0" else 1)
+                    if status != "0":
+                        self.assertIn("::error title=cmux-next source archive failed::", result.stdout)
+
     def test_outer_seed_defers_only_to_a_helper_with_miss_prefetch(self):
         step = ROOT / "scripts/ci/nightly-steps/helper-build.sh"
         for supported, prefetch, hit, seed, expected in (

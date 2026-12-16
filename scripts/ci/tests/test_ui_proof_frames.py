@@ -31,6 +31,7 @@ class FrameProofTest(unittest.TestCase):
             (out / "steps/settings.png").write_bytes(png(120))
             (out / "receipt.json").write_text(json.dumps({"plan": {"layers": ["web"]},
                                                           "steps": [{"name": "settings", "ok": True}]}))
+            (out / "video.mp4").write_bytes(b"\0\0\0\x18ftypmp42")
             return u.build_record(out, repo="o/r", pr=81349, head="1" * 40)
 
     def refused(self, record, reason):
@@ -82,6 +83,7 @@ class FrameProofTest(unittest.TestCase):
             for name, (before, after) in pairs.items():
                 (out / "flow" / f"before-{name}.png").write_bytes(png(before))
                 (out / "flow" / f"after-{name}.png").write_bytes(png(after))
+            (out / "flow" / "after.mp4").write_bytes(b"\0\0\0\x18ftypmp42")  # a flow's video is its own
             (out / "receipt.json").write_text(json.dumps({
                 "plan": {"layers": ["web"]},
                 "flow": {"name": "chat-snapshot", "steps_source": "look-flows/chat-snapshot.json"}}))
@@ -101,6 +103,32 @@ class FrameProofTest(unittest.TestCase):
         record = self.flow_record({"chat-live": (90, 90), "snapshot-copy": (95, 95)}, home=(230, 20))
         self.refused(record, "look flow: every before/after flow shot unchanged")
         self.assertNotIn("before/after light.png unchanged", u.summary(record))
+
+    def test_a_look_with_no_video_does_not_pass(self):
+        # Leo, 2026-12-14: "83132 doesn't have any vids/gifs! also, id like to have 120hz vids/gifs".
+        record = self.record()
+        record["visual"]["video"], record["video"] = False, None
+        state, description = u.verdict("web", "", {"web-flows": record}, [])
+        self.assertEqual(state, "failure")
+        self.assertTrue(description.startswith(u.NO_VIDEO), description)
+        self.assertEqual(u.verdict("web", "https://x.test/after.mp4", {"web-flows": record}, [])[0], "success")
+        self.assertEqual(u.verdict("web", "Visual: none (logging)", {"web-flows": record}, [])[0], "success")
+        flow = self.flow_record({"chat-live": (90, 90), "snapshot-copy": (90, 160)})
+        self.assertEqual(flow["video"], "flow/after.mp4")
+        # A video in the body: a file link or a GitHub upload alone on its line; an image upload is a still.
+        upload = "https://github.com/user-attachments/assets/0f8c2b1e-1111-4a2b-9c3d-123456789abc"
+        for body in ("![after](https://x.test/a/after.mp4)", f"Before:\n\n{upload}\n", '<video src="v.webm">'):
+            self.assertEqual(u.verdict("web", body, {"web-flows": record}, [])[0], "success", body)
+        for body in (f"![shot]({upload})", "see after.png", "https://x.test/notes.gifts"):
+            self.assertEqual(u.verdict("web", body, {"web-flows": record}, [])[0], "failure", body)
+
+    def test_a_fix_with_no_look_waits_for_a_video(self):
+        state, description = u.verdict("app", "", {}, [], 7, title="fix: row gap")
+        self.assertEqual(state, "pending")
+        self.assertTrue(description.startswith(u.NO_VIDEO), description)
+        clip = "https://github.com/user-attachments/assets/0f8c2b1e-1111-4a2b-9c3d-123456789abc"
+        self.assertEqual(u.verdict("app", clip, {}, [], 7, title="fix: row gap"), ("success", u.FIX_NO_LOOK))
+        self.assertEqual(u.verdict("app", "Visual: none (logging)", {}, [], 7, title="fix: row gap")[0], "success")
 
     def test_different_frames_pass(self):
         record = self.record()

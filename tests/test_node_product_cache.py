@@ -219,7 +219,9 @@ class NodeProductCacheTests(unittest.TestCase):
             ({"CMUX_NODE_PRODUCT_CACHE_ROOT": "off"}, "disabled"),
             ({"EXPECTED_SHA256": "0" * 64}, "cache-error"),
             ({}, f"seeded ({self.archive.stat().st_size} bytes, evictions=0)"),
-            ({"CMUX_PRODUCT_PRODUCER_RUN_ID": "457", "CMUX_NODE_PRODUCT_CACHE_MAX_BYTES": "1"},
+            # Another contract: a seed keeps its own contract's recent objects as delta bases.
+            ({"CMUX_PRODUCT_PRODUCER_RUN_ID": "457", "CMUX_PRODUCT_CONTRACT": "c" * 64,
+              "CMUX_NODE_PRODUCT_CACHE_MAX_BYTES": "1"},
              f"seeded ({self.archive.stat().st_size} bytes, evictions=1)"),
         ):
             out = io.StringIO()
@@ -251,6 +253,34 @@ class NodeProductCacheTests(unittest.TestCase):
         metadata = json.loads((self.store.entry(identity.key()) / cache.METADATA_NAME).read_text())
         self.assertEqual(metadata["source_class"], "producer-local")
         self.assertEqual((self.store.entry(identity.key()) / cache.OBJECT_NAME).read_bytes(), archive.read_bytes())
+
+    def test_nightly_seed_under_pressure_keeps_the_recent_bases_of_its_contract(self):
+        """2026-12-16 05:30Z: a nightly builder's seed of run 49723895131 evicted run 49719056966's full basis under owned-runner
+        pressure, and the next cold signer fetched it from GitHub (276 s) instead of over the LAN."""
+        def nightly(name: str, contract: str, run: int, created: float | None = None, pressure: bool = False):
+            archive = Path(self.temp.name) / f"{name}.tar.gz"
+            archive.write_bytes(name.encode() * 64)
+            identity = cache.Identity(
+                repository="manaflow-ai/cmux", artifact_id=1,
+                provider_digest=hashlib.sha256(archive.read_bytes()).hexdigest(),
+                archive_digest=hashlib.sha256(archive.read_bytes()).hexdigest(),
+                product_contract=contract, source_revision="f" * 40, producer_run_id=run,
+            )
+            budget = (lambda store, budget, env=None: 0) if pressure else (lambda store, budget, env=None: budget)
+            with mock.patch.object(cache.time, "time", return_value=created or time.time()), \
+                    mock.patch.object(cache, "_pressure_budget", budget):
+                self.assertEqual(cache.seed_nightly(self.store, identity, archive)["status"], "seeded")
+            return identity
+
+        basis = nightly("basis", "e" * 64, 1)
+        stale = nightly("stale", "e" * 64, 2, created=time.time() - cache.NIGHTLY_BASIS_MAX_AGE_SECONDS - 60)
+        other = nightly("other", "a" * 64, 3)
+        delta = nightly("delta", "e" * 64, 4, pressure=True)
+        for identity, kept in ((basis, True), (delta, True), (stale, False), (other, False)):
+            with self.subTest(run=identity.producer_run_id):
+                self.assertEqual(self.store.entry(identity.key()).exists(), kept)
+        newest = cache._recent_nightly_bases(self.store, delta, keep=1)
+        self.assertEqual(newest, frozenset({delta.key()}))
 
     def test_nightly_seed_rejects_bad_digest_or_empty_archive_without_publishing(self):
         archive = Path(self.temp.name) / "bad-nightly-prebuilt.tar.gz"

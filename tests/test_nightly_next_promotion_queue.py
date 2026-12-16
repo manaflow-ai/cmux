@@ -32,7 +32,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
-from test_nightly_trusted_routing import evaluate, parse_expression
+from nightly_expr_eval import evaluate, parse_expression
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"

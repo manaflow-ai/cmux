@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import nightly_build_runner as picker
 import runner_label_policy as policy
-from test_nightly_trusted_routing import evaluate, parse_expression
+from nightly_expr_eval import evaluate, parse_expression
 import workflow_jobs
 from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 

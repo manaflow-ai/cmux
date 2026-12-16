@@ -32,7 +32,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / "tests"))
-from test_seed_derived_data import evaluate, github_context  # noqa: E402
+from gha_expr_eval import evaluate, github_context  # noqa: E402
 import workflow_jobs  # noqa: E402
 
 PR_XCODE = "/Applications/Xcode_26.6.app"

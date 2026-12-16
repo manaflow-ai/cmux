@@ -55,7 +55,7 @@ NOW = dt.datetime(2026, 10, 19, 22, 0, tzinfo=dt.timezone.utc)
 BOT = "github-actions[bot]"
 
 sys.path.insert(0, str(ROOT / "tests"))
-from test_seed_derived_data import evaluate, github_context as seed_github_context  # noqa: E402
+from gha_expr_eval import evaluate, github_context as seed_github_context  # noqa: E402
 
 
 def github_context(event_name, ref="refs/heads/main", **variables):

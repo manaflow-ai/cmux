@@ -85,7 +85,11 @@ def gh(args, *, token=None, run=subprocess.run, sleep=time.sleep):
             result = run(["gh", "api", *args], check=True, capture_output=True, text=True, timeout=30, env=env)
             return json.loads(result.stdout) if result.stdout.strip() else None
         except subprocess.CalledProcessError as error:
-            said = " ".join(str(error.stderr or error.stdout or "").split())[:200]
+            # GitHub's own message line ("... (HTTP 403)"), through scripts/ci/github_refusal.py as every run reader
+            # names it (tests/test_ci_no_github_token_own_run_reads.py RefusalNamed): the first 200 characters of
+            # stderr could end before it.
+            from github_refusal import gh_reason  # noqa: PLC0415 - only a failure needs it
+            said = gh_reason(str(error.stderr or error.stdout or ""))
             failure = GhError(f"gh api exited {error.returncode}: {said}")
         except subprocess.TimeoutExpired:
             failure = GhError("gh api timed out after 30 s")

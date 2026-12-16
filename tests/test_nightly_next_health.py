@@ -19,6 +19,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "nightly_next_health.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly-next-health.yml"
@@ -247,7 +250,7 @@ class Cli(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def setUp(self):
-        self.wf = yaml.safe_load(WORKFLOW.read_text())
+        self.wf = workflow_jobs.document(WORKFLOW)
         self.drill = yaml.safe_load(DRILL.read_text())
 
     def test_every_15_minutes(self):
@@ -263,7 +266,7 @@ class Workflow(unittest.TestCase):
 
     def test_judge_holds_the_token_only_on_nightly_next(self):
         job = self.wf["jobs"]["judge"]
-        self.assertEqual(job["environment"], "release-next")
+        self.assertEqual(workflow_jobs.environment_spec(job), {"name": "release-next"})
         self.assertIn("github.ref == 'refs/heads/nightly-next'", job["if"])
 
     def test_drill_step_health_calls_the_gate_on_the_drill_folder(self):

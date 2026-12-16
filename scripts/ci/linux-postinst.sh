@@ -12,9 +12,15 @@ case "$1" in
   configure) [ -n "$2" ] && upgrade=1 ;;   # deb: configure <old version> on upgrade
   2) upgrade=1 ;;                          # rpm %post: 2 = upgrade
 esac
-[ -n "$upgrade" ] || exit 0
+[ -n "$upgrade" ] || {
+  command -v systemctl >/dev/null 2>&1 || exit 0
+  [ -d "${CMUX_PKG_SYSTEMD_DIR:-/run/systemd/system}" ] || exit 0
+  systemctl enable cmux-repo-sync.timer >/dev/null 2>&1 || true
+  exit 0
+}
 command -v systemd-run >/dev/null 2>&1 || exit 0
 [ -d "${CMUX_PKG_SYSTEMD_DIR:-/run/systemd/system}" ] || exit 0
+systemctl enable cmux-repo-sync.timer >/dev/null 2>&1 || true
 systemd-run --no-block --quiet --collect --unit=cmux-package-upgraded \
   --description="cmux: drain sessions, then restart on the upgraded package" \
   /usr/bin/cmux host package-upgraded --version '@VERSION@' >/dev/null 2>&1 || true

@@ -28,6 +28,11 @@ The state, for a head:
            nightly's publish waited on a look that could not happen
   success  the body says `Visual: none (WHY)`: a refactor or logging change under a visual path with no output
            change. Counted as a bypass by `report`
+  pending  a fix with no look (above) and no video in its body: every visual change carries a video (NO_VIDEO)
+  failure  a passing record at this head with no video.mp4, and no video in the body (NO_VIDEO). Leo, 2026-12-14,
+           on cmux#83132 reaching him with stills only: "83132 doesn't have any vids/gifs! also, id like to have
+           120hz vids/gifs". A video in the body is a link to an .mp4/.mov/.webm/.gif, a <video> tag, or a GitHub
+           upload alone on its line (how GitHub embeds a video) (BODY_VIDEO)
   pending  visual, and no passing record of an accepted suite at this head whose screens were diffed against
            NIGHTLY's (`visual.diffed`). A new push needs a new look
   pending  the head adds new visible UI (a new view or component file) and the body does not say
@@ -143,6 +148,16 @@ PREVIEW = "preview: cmux app try {pr} | cmux customize use pr:{pr} | try-pr.sh {
 # A look that could not run is a failure with its reason, never a pending that waits for ever.
 LOOK_FAILED = "UI look could not run"
 NO_LOOK = "Visual change, no look at this head"
+# Leo, 2026-12-14: "83132 doesn't have any vids/gifs! also, id like to have 120hz vids/gifs". A visual change shows
+# itself moving: the look's video.mp4 (the fleet look records one: hot_verify_look.go Video true) or one in the body.
+NO_VIDEO = "Visual change, no video"
+BODY_VIDEO = re.compile(r"https?://\S+?\.(?:mp4|mov|m4v|webm|gif)(?:[?#][^\s)\]\"'>]*)?(?=$|[\s)\]\"'>])|<video\b|"
+                        r"^\s*<?https://github\.com/user-attachments/assets/[0-9a-fA-F-]{8,}>?\s*$", re.I | re.M)
+
+
+def body_video(body: str | None) -> bool:
+    """Whether BODY carries a video or GIF (BODY_VIDEO)."""
+    return bool(BODY_VIDEO.search(body or ""))
 LOOK_WAIT = "Visual change, "
 # The failures a newer trusted record can answer: a look that could not run, and a record's own failure (verdict()).
 # The stale sweep reruns the gate over a record posted after any of them, so the newest record at the head decides.
@@ -200,7 +215,7 @@ STALE_HOURS = 6
 # "Visual change, no look" from 16:01Z on 2026-11-28 though FIX_NO_LOOK (18:26Z) passes it, and the sweep would only
 # have turned it a look failure at 6 h. The sweep reruns such a gate once (rerun_gate_rest's AFTER skips a gate job
 # that completed after RULES_AT), REJUDGE_MAX per pass, newest-updated PRs first.
-RULES_AT = "2026-12-09T18:00:00Z"  # a regenerated output a CI check verifies needs no look (CHECKED_OUTPUTS)
+RULES_AT = "2026-12-14T23:30:00Z"  # a visual change needs a video (NO_VIDEO)
 REJUDGE_MAX = 25
 
 
@@ -801,8 +816,13 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
         failed = [x["name"] for x in got[0].get("runs", []) if x.get("result") in ("fail", "error")]
         return "failure", f"UI proof at this head failed: {', '.join(failed) or 'see the record'}"[:140]
     diffed = [r for r in passing if (r.get("visual") or {}).get("diffed")]
+    video = body_video(body) or any((r.get("visual") or {}).get("video") for r in passing)
     if not diffed and not added_ui and FIX_TITLE.search(title or ""):
-        return "success", FIX_NO_LOOK
+        if video:
+            return "success", FIX_NO_LOOK
+        # The look (with its video) still comes; the sweep turns this into a look failure past STALE_HOURS.
+        return "pending", (f"{NO_VIDEO}: a fix lands without a look but not without a video (body or look); "
+                           f"{LOOK_CMD.format(pr=pr)}")[:140]
     if not diffed:
         what = "no screens diffed against NIGHTLY" if passing else "no look at this head"
         return "pending", f"Visual change, {what}: {LOOK_CMD.format(pr=pr)}; {preview}"[:140]
@@ -813,6 +833,9 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
                                f"say Visible-UI: complete. {preview}")[:140]
         if len(best.get("captures") or []) < MIN_GALLERY:
             return "pending", f"New visible UI needs {MIN_GALLERY}+ gallery captures at this head; {preview}"[:140]
+    if not video:
+        return "failure", (f"{NO_VIDEO}: the look at this head recorded none and the body has none; "
+                           f"{LOOK_CMD.format(pr=pr)} --video, or put one in the body")[:140]
     v = best.get("visual") or {}
     took = (best.get("timing") or {}).get("push_to_proof_s")
     return "success", (f"{best['suite']} at this head: {v.get('screens', 0)} screens, {v.get('changed', 0)} changed "
@@ -1115,7 +1138,10 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
             runs.append({"name": f"step {step['name']}", "result": "pass" if ok else "error" if fault else "fail",
                          **({"reason": INFRA_REASON + fault} if fault else {}),
                          **({"note": why[:200]} if why and not ok else {})})
-    video = (out / "video.mp4").is_file()
+    # The look's video.mp4, else a flow's own (flow/after.mp4, flow/before.mp4) or a steps clip (clips/NAME.mp4).
+    films = [p for p in [out / "video.mp4", *sorted((out / "flow").glob("*.mp4")), *sorted((out / "clips").glob("*.mp4"))]
+             if p.is_file() and p.stat().st_size > 0]
+    video = bool(films)
     now = time.time() if now is None else now
     timing = {"proof_at": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     if pushed_at:
@@ -1130,7 +1156,7 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
                      "version": (receipt.get("app") or {}).get("version") or ""},
         "visual": {"screens": len(captures), "baselined": baselined, "changed": changed, "video": video,
                    "diffed": baselined > 0},
-        "video": "video.mp4" if video else None,
+        "video": films[0].relative_to(out).as_posix() if films else None,
         "verdict": "pass" if all(r["result"] == "pass" for r in runs) else "fail",
         "timing": timing, "tool": "scripts/cmux-next/hot-verify.py look --record",
     }

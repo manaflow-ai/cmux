@@ -14,11 +14,14 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
-import lipo_merge_app_bundles as merge
-import nightly_release_product_reuse as products
-import universal_reuse_plan as replay
+# Its siblings are found from its own directory, so the file imports under `python3 -I` and tools/py-isolated too.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lipo_merge_app_bundles as merge  # noqa: E402
+import nightly_release_product_reuse as products  # noqa: E402
+import universal_reuse_plan as replay  # noqa: E402
 
 digest = products.reuse.sha256_file
 THIN = replay.ARCHS

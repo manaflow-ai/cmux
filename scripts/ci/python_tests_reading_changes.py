@@ -37,6 +37,7 @@ INPUTS = "ci/test-reads.txt"
 HEAD_OUT_ENV = "CMUX_NEW_RED_ONLY_HEAD_OUT"
 RECHECK_ENV = "CMUX_NEW_RED_ONLY_RECHECK_PATHS"
 SHARD_ENV = "CMUX_PYTHON_CHANGED_SHARD"
+COVERED_ENV = "CI_COVERED_PYTHON_TESTS"
 # Four duration-balanced shards (python-tests-reading-changes-1..4) run at once in one linux job, beside its other
 # steps, so each takes its share of the CPUs the job may use, at most MAX_JOBS. Each took min(8, os.cpu_count())
 # workers before: 32 test processes, plus unittest_shard fan-out, on a pool slot of 8 vCPUs. A pull request that edits a
@@ -275,6 +276,24 @@ def head_failed_paths(head_out: Path) -> set[str] | None:
     return None
 
 
+def covered_paths(path: str | None) -> set[str]:
+    """Return tests/test_*.py paths already covered by sibling blocking steps in the same job."""
+    if os.environ.get("CMUX_DEDUP_COVERED_TESTS", "1") == "0" or not path:
+        return set()
+    try:
+        return {line.strip() for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()}
+    except OSError:
+        return set()
+
+
+def exclude_covered(tests: list[dict], covered: set[str]) -> tuple[list[dict], int]:
+    """Drop tests already covered by sibling blocking steps in the same job."""
+    if not covered:
+        return tests, 0
+    kept = [t for t in tests if t["path"] not in covered]
+    return kept, len(tests) - len(kept)
+
+
 def narrow_base_tests(tests: list[dict], head_out: str | None) -> list[dict]:
     if not head_out:
         return tests
@@ -297,6 +316,12 @@ def main(argv: list[str]) -> int:
         return 0
     files = changed(args.paths_file)
     tests = select(files)
+    covered = covered_paths(os.environ.get(COVERED_ENV))
+    recheck = None if args.list else os.environ.get(RECHECK_ENV)
+    if covered and not recheck:
+        tests, skipped_covered = exclude_covered(tests, covered)
+        if skipped_covered:
+            print(f"dedup ({COVERED_ENV}): skipped {skipped_covered} test(s) already covered by sibling blocking steps in this job")
     head_out = os.environ.get(HEAD_OUT_ENV)
     if head_out and not args.list:
         narrowed = narrow_base_tests(tests, head_out)
@@ -304,7 +329,6 @@ def main(argv: list[str]) -> int:
             print(f"base comparison ({HEAD_OUT_ENV}): narrowing {len(tests)} selected {LANE} test(s) "
                   f"to {len(narrowed)} test(s) failing on head")
             tests = narrowed
-    recheck = None if args.list else os.environ.get(RECHECK_ENV)
     if recheck:
         # new_red_only.sh's second head run of the files that carry failures the base lacks (see recheck_alone).
         wanted = set(Path(recheck).read_text(encoding="utf-8").split())
@@ -317,6 +341,10 @@ def main(argv: list[str]) -> int:
             print(f"{len(files)} path(s) since the last green tip select {len(tests)} {LANE} tests, past the {CAP} "
                   f"a {event} run finishes in the step's time: selecting from this merge's own {len(own)} path(s)")
             files, tests = own, select(own)
+            if covered:
+                tests, skipped_own = exclude_covered(tests, covered)
+                if skipped_own:
+                    print(f"dedup ({COVERED_ENV}): skipped {skipped_own} test(s) already covered by sibling blocking steps in this job")
     # Base replay and head recheck already select by the head log. Rebalancing either selection can drop a
     # failed test the wrapper is trying to compare.
     if args.shard and (args.list or not (head_out or recheck)):
@@ -334,7 +362,7 @@ def main(argv: list[str]) -> int:
            "--jobs", str(jobs), "--budget", str(budget())]
     for t in tests:
         cmd += ["--path", t["path"]]
-    child_env = {k: v for k, v in os.environ.items() if k not in (HEAD_OUT_ENV, SHARD_ENV)}
+    child_env = {k: v for k, v in os.environ.items() if k not in (HEAD_OUT_ENV, SHARD_ENV, COVERED_ENV)}
     # Keep the selection list from splitting the first test header in a captured log.
     sys.stdout.flush()
     return subprocess.run(cmd, cwd=ROOT, env=child_env).returncode

@@ -42,6 +42,7 @@ CONFIG = {
     # (kind, path regex, suites): none here; the route hook and the pull-request workflows route the rest.
     "suites": [],
     "cwd": {},
+    "python_package_roots": {"evals/computer-use/cueval/": "evals/computer-use"},
     # A test file of a kind not run here routes when a pull-request workflow whose path filter admits it runs that
     # kind's runner.
     "runners": {
@@ -105,6 +106,13 @@ def _route(path: str, kind: str, read):
 
 
 def _command(path: str, root):
+    # A shell script named like a test that has its own test beside it (DIR/tests/NAME.test.sh) is the script under
+    # test, not a test: scripts/cef/test-embedder-step.sh is a cmux-ci step that exits 2 on no arguments, and
+    # scripts/cef/tests/test-embedder-step.test.sh is its test (cmux#85273). Its change runs that test.
+    if path.endswith(".sh"):
+        own = Path(path).parent / "tests" / (Path(path).stem + ".test.sh")
+        if (Path(root) / own).is_file():
+            return (["bash", str(own)], root)
     if path.startswith("tests/") and path.endswith(".py"):
         entry = _registry(disk(root)).get(path) or {}
         if entry.get("lane") == "linux-guard":
@@ -365,7 +373,20 @@ def command(path: str, root: Path = ROOT, config=None) -> tuple[list[str], Path]
     # A script-style test (top-level checks, no unittest and no pytest `def test_`) runs as a script: under
     # unittest discover it ran at import, found no TestCase and exited 5 "NO TESTS RAN" after printing PASS
     # (tests/test_nightly_next_delta_check.py in cmux#76341's run 47753758767).
-    if "__main__" in src or not (UNITTEST.search(src) or PYTEST_FUNCTION.search(src)):
+    script_style = "__main__" in src or not (UNITTEST.search(src) or PYTEST_FUNCTION.search(src))
+    # Opt-in package roots preserve relative imports for both entrypoint styles.
+    # Keep this outside command_hook so run_one still checks the executed test count.
+    for prefix, parent in config.get("python_package_roots", {}).items():
+        if path.startswith(prefix):
+            package_root = root / parent
+            parts = (root / path).relative_to(package_root).with_suffix("").parts
+            if not all(part.isidentifier() for part in parts):
+                raise ValueError(f"invalid Python test module path: {path}")
+            module = ".".join(parts)
+            if script_style:
+                return [sys.executable, "-m", module], package_root
+            return [sys.executable, "-m", "unittest", module, "-v"], package_root
+    if script_style:
         return [sys.executable, rel], cwd
     d = os.path.dirname(rel) or "."
     return [sys.executable, "-m", "unittest", "discover", "-s", d, "-t", d, "-p", os.path.basename(rel), "-v"], cwd

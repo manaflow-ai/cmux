@@ -32,6 +32,9 @@ import yaml
 
 import os
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+
 # The repository's base branches: a repo whose only base is main sets LINT_BASE_BRANCHES=main.
 BASE_BRANCHES = tuple(b for b in os.environ.get("LINT_BASE_BRANCHES", "main feat-cmux-next nightly-next").split() if b)
 TAG_REF = "refs/tags/v1.0.0"
@@ -279,7 +282,7 @@ RUN_ID = "987654321987"
 
 def interpolate(raw, ctx):
     """A string with ${{ }} pieces (a concurrency group) as GitHub renders it."""
-    return re.sub(r"\$\{\{(.*?)\}\}", lambda m: gstr(Parser(tokenize(m.group(1)), ctx).parse()), str(raw), flags=re.S)
+    return gh_expressions.EXPRESSION.sub(lambda m: gstr(Parser(tokenize(m.group(1)), ctx).parse()), str(raw))
 
 
 def evaluate(raw, ctx):
@@ -289,7 +292,7 @@ def evaluate(raw, ctx):
     if raw is None:
         return False
     s = str(raw).strip()
-    m = re.fullmatch(r"\$\{\{(.*)\}\}", s, re.S)
+    m = gh_expressions.STRIPPED.fullmatch(s)
     if not m:
         return truthy(s) and s.lower() != "false"
     return truthy(Parser(tokenize(m.group(1)), ctx).parse())

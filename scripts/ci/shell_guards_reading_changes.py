@@ -154,10 +154,12 @@ def render(root: Path = ROOT) -> str:
             + "".join(f"{p}\n" for p in derived_inputs(root)))
 
 
-def select(changed: list[str], root: Path = ROOT) -> list[tuple[str, list[str]]]:
+def select(changed: list[str], root: Path = ROOT, *,
+           closures: dict[str, set[str]] | None = None) -> list[tuple[str, list[str]]]:
     """(guard, the changed files it reads) for each guard a change reaches."""
     want = set(changed)
-    return [(g, sorted(r & want)) for g, r in sorted(reads(root).items()) if r & want]
+    closures = reads(root) if closures is None else closures
+    return [(g, sorted(r & want)) for g, r in sorted(closures.items()) if r & want]
 
 
 def changed_paths(paths_file: str | None) -> list[str]:
@@ -178,14 +180,16 @@ def main(argv: list[str]) -> int:
         (ROOT / INPUTS).write_text(render(), encoding="utf-8")
         return 0
     files = changed_paths(args.paths_file)
-    chosen = select(files)
+    # Selection and submodule discovery use the same read graph. Rebuilding it
+    # after selection re-lists the index and re-reads every guard and helper.
+    closures = reads(ROOT)
+    chosen = select(files, ROOT, closures=closures)
     for guard, why in chosen:
         print(f"{guard}  <- {', '.join(why[:3])}{' ...' if len(why) > 3 else ''}")
     print(f"{len(files)} changed path(s) select {len(chosen)} shell guard(s)")
     if args.list:
         return 0
     status = 0
-    closures = reads(ROOT) if chosen else {}
     for guard, _ in chosen:
         print(f"::group::{guard}", flush=True)
         code = 0

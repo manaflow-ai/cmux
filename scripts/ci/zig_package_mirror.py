@@ -49,6 +49,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import os
 import re
 import sys
 import tarfile
@@ -222,10 +223,24 @@ def write_lock(lock: Lock) -> str:
 
 
 def zons(tree: Path):
-    for path in sorted(tree.rglob("build.zig.zon")):
-        if SKIP_PARTS.intersection(path.relative_to(tree).parts):
-            continue
-        yield path
+    # Ignore the same cache and VCS subtrees as before, but prune them before
+    # walking them. Warm Zig caches can contain many unrelated packages.
+    if not tree.is_dir():
+        return
+
+    def onerror(error: OSError):
+        # Preserve pathlib's permission-denied skip; surface other I/O errors.
+        if not isinstance(error, PermissionError):
+            raise error
+
+    paths = []
+    manifest = os.path.normcase("build.zig.zon")
+    for parent, dirs, files in os.walk(tree, onerror=onerror, followlinks=False):
+        dirs[:] = [name for name in dirs if name not in SKIP_PARTS]
+        for name in (*dirs, *files):
+            if os.path.normcase(name) == manifest:
+                paths.append(Path(parent) / name)
+    yield from sorted(paths)
 
 
 def cmux_zons() -> list[Path]:

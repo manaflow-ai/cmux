@@ -37,6 +37,7 @@ import macos_matrix_gate as gate  # noqa: E402
 import nightly_runner_preflight as preflight  # noqa: E402
 from cmux_next_expr import evaluate  # noqa: E402
 import workflow_jobs  # noqa: E402
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
 TOOL = ROOT / "scripts/ci/macos_matrix_gate.py"
 GATE = ROOT / "scripts/ci/nightly-steps/macos-matrix-gate.sh"
@@ -881,7 +882,9 @@ class MatrixJobWiringTest(unittest.TestCase):
         # never the saturated xl pool (cmux#79668, tests/test_nightly_light_jobs_not_xl.py). The anchor is compared
         # where it is defined, whichever job carries it (runner-preflight until cmux#80773 moved it to
         # nightly-handoff-gate's runner_label), so a move of the anchor is no red and a different expression is.
-        defined = re.findall(r"&nightly-control-runner (\$\{\{.*\}\})\s*$", NIGHTLY.read_text(), re.M)
+        anchors = [line.split("&nightly-control-runner ", 1)[1].strip() for line in NIGHTLY.read_text().splitlines()
+                   if "&nightly-control-runner " in line]
+        defined = [value for value in anchors if gh_expressions.EXPRESSION.fullmatch(value)]
         self.assertEqual(len(defined), 1, "one *nightly-control-runner anchor")
         self.assertEqual(matrix["runs-on"], defined[0], "a cheap runner")
         self.assertIn("CI_NIGHTLY_ONLY_RUNNER", matrix["runs-on"])

@@ -48,11 +48,30 @@ class RunChecksConcurrently(unittest.TestCase):
         # The pool waited on its oldest command before starting the next: behind a 250 s check the other three
         # slots of a 4-wide pool sat idle, and job 150670283691's 2474 s of checks ran past its 1457 s deadline
         # (four checks "timed out at the pool deadline after 1s"). A slot frees when any command ends.
-        with busy_host.StallWatch() as watch:
-            result = run("sleep 6\n" + "sleep 1\n" * 6, "--jobs", "2")
+        #
+        # Proved by order, not by elapsed seconds: the long command cannot end until all six short commands
+        # queued behind it have ended. In a 2-wide pool they can only run in the second slot while the long one
+        # holds the first. A pool that waits on its oldest command never starts the second short command, so the
+        # long one gives up and fails. A 9 s wall-clock bound here read 9.23 s on a loaded runner with the code
+        # fine (cmux#84923, job 153133210027); a slow host now only makes this test take longer.
+        shorts = 6
+        with tempfile.TemporaryDirectory() as tmp:
+            events = Path(tmp, "events")
+            done = Path(tmp, "done")
+            done.mkdir()
+            # Its give-up bound is a hang bound for the broken pool only: 600 polls, at least 60 s of waiting.
+            long = (f'n=0; while [ "$(ls {done} | wc -l)" -lt {shorts} ]; do n=$((n+1)); '
+                    f'if [ "$n" -ge 600 ]; then echo "long gave up: the short commands never ran beside it"; '
+                    f'exit 1; fi; sleep 0.1; done; echo long-end >> {events}')
+            short = [f"echo short-end >> {events}; touch {done}/{i}" for i in range(shorts)]
+            env = {key: value for key, value in os.environ.items() if key != "CMUX_CI_CPU_BUDGET"}
+            result = busy_host.run(["bash", str(RUNNER), "--jobs", "2"], input="\n".join([long, *short]) + "\n",
+                                   capture_output=True, text=True, hang_guard=90, cwd=ROOT, env=env)
+            order = events.read_text(encoding="utf-8").split() if events.exists() else []
+        # A pool that holds the other slots fails here: the long command printed "long gave up" and exited 1.
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        # Any-slot: about 6 s (the 1 s sleeps run beside the 6 s one); oldest-first: about 11 s.
-        self.assertLess(watch.running(), 9, result.stdout)
+        # Every short command ended while the long one still held its slot.
+        self.assertEqual(order, ["short-end"] * shorts + ["long-end"], result.stdout)
 
     def test_command_files_are_read_without_spawning_cat(self):
         with tempfile.TemporaryDirectory() as tmp:

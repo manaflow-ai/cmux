@@ -232,7 +232,12 @@ def _is_main_guard(node: ast.If) -> bool:
 def supports_unittest_shard(path: Path) -> bool:
     """True when `path` invokes `unittest_shard.main()` inside its `if __name__ == '__main__':` body."""
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
+        # An ASCII source without this identifier cannot contain the call.
+        # Non-ASCII identifiers can normalize to unittest_shard in the AST.
+        if "unittest_shard" not in source and source.isascii():
+            return False
+        tree = ast.parse(source)
     except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
         return False
     for node in tree.body:

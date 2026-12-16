@@ -16,7 +16,7 @@ WORKFLOW = ROOT / ".github/workflows/fleet-replay-gate.yml"
 class FleetReplayGateTests(unittest.TestCase):
     def test_workflow_has_non_empty_runner_fallback(self):
         workflow = (ROOT / ".github/workflows/fleet-replay-gate.yml").read_text(encoding="utf-8")
-        self.assertIn("runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}", workflow)
+        self.assertIn("runs-on: ${{ vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}", workflow)
 
     def test_fixture_records_queue_and_label_starvation(self):
         result = subprocess.run(

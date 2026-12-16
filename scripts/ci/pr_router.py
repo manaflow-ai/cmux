@@ -60,6 +60,10 @@ pr_router.json lists each routed workflow ("callee") with what used to start it:
              on no pull request: a PR check over 5 min that the base-red watch can judge after the merge
              (.github/pr-slow-checks.json class post_merge). $CI_PR_POST_MERGE_ONLY=0 starts it on pull requests
              again (post_merge_only_on);
+  body_lines the description lines the workflow reads (`Swift-growth:`): an `edited` event whose description holds
+             one, before or after the edit, starts it when a changed file reaches it, whatever the head's tier
+             (body_line_edited), so a red that says "editing it re-runs this check" is true on a head not yet
+             handed off to land too. The workflow's own `if:` still skips every other edit;
   draft      true for a workflow that also runs on a draft head (scripts/ci/head_tier.py's cheap tier);
              any other callee starts on a draft only with full-ci, and runs when the PR is marked ready
              for review, so every callee must listen to `ready_for_review` (`check` says so).
@@ -371,6 +375,24 @@ def pipeline_tier(labels: set[str]) -> str:
     return "full" if FULL_CI in labels or os.environ.get("CI_PR_PIPELINE_TIER") == "full" else "pr"
 
 
+def body_line_edited(config: dict, event: dict) -> str:
+    """The `body_lines` entry of CONFIG an `edited` EVENT's description change may move (in the new description or
+    the old one, compared without case as GitHub's contains() does: the callee's own `if:` and pr-router.yml's route
+    `if:` take the same edits), or "" when neither holds one or the event is no description edit. cmux#85293 (2026-12-16): the Swift logic ratchet's red asked for a `Swift-growth:` line and said
+    editing the description re-runs it, but router run 49736513998 for that edit skipped the ratchet as "not handed
+    off to land yet", and the lane pushed an empty commit to get a run."""
+    changes = event.get("changes") or {}
+    if event.get("action") != "edited" or "body" not in changes:
+        return ""
+    new = str((event.get("pull_request") or {}).get("body") or "").lower()
+    old = str((changes.get("body") or {}).get("from") or "").lower()
+    for line in config.get("body_lines") or ():
+        needle = str(line).lower()
+        if needle and (needle in new or needle in old):
+            return str(line)
+    return ""
+
+
 def route_candidates(event: dict, callees: dict, files: list[str] | None,
                      draft_switch: str = "1", decided: tuple[str, str] | None = None,
                      land_update: bool = False, carried: set[str] | None = None,
@@ -462,6 +484,12 @@ def route_candidates(event: dict, callees: dict, files: list[str] | None,
         if carried and name in carried:
             why[name] = (f"{head_tier.RERUN_REASON}: this base merge's previous head ran it green; only what was "
                          f"red there runs again ({FULL_CI} or the land runs it)")
+            continue
+        edited_line = body_line_edited(config, event)
+        if edited_line and (files is None or (matches_filter(config, files) and reaches(config, files, areas))):
+            start.append(name)
+            required.add(name)
+            why[name] = f"the description's `{edited_line}` line changed: it reads that line"
             continue
         gates, gate_reason = landing_gates(config, files, snapshot) if landing_affected else ([], "")
         if (name == IOS_VERDICT_CALLEE and (head_tier.land_affected((tier, tier_reason))

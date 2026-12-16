@@ -57,6 +57,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_scratch  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 try:
     from ci_process_tree import usable_cpus  # noqa: E402  (the slot's CPUs, not the host's)
 except ImportError:  # a sparse checkout without it
@@ -618,7 +627,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = args.repo.resolve()
     webviews = repo / "webviews"
     if not args.no_install and bun_install(webviews) != 0:
-        print("webviews checks: bun install --frozen-lockfile failed", flush=True)
+        safe_print("webviews checks: bun install --frozen-lockfile failed", flush=True)
         return 1
     base = BaseTree(repo, args.base) if args.base else None
     failed = []
@@ -668,12 +677,12 @@ def main(argv: list[str] | None = None) -> int:
         for check in checks:
             orig_code, orig_output = done[check]
             code, output, killed, retry_output = merge_judged[check]
-            print(orig_output, end="", flush=True)
+            safe_print(orig_output, end="", flush=True)
             if retry_output:
-                print(retry_output, end="", flush=True)
+                safe_print(retry_output, end="", flush=True)
             if killed:
                 note = lint_module().crash_note(f"webviews {check} (on {'the merge' if base else 'this commit'})")
-                print(f"::error title=webviews {check} (infra)::{note}", flush=True)
+                safe_print(f"::error title=webviews {check} (infra)::{note}", flush=True)
                 infra.append(check)
                 failed.append(check)
                 continue
@@ -689,16 +698,16 @@ def main(argv: list[str] | None = None) -> int:
             # the base and are compared normally.
             script = NEW_CHECK_SCRIPTS.get(check)
             if script and not (base_webviews / script).is_file():
-                print(f"webviews checks: {check} is new; base has no command, so this transition is not charged", flush=True)
+                safe_print(f"webviews checks: {check} is new; base has no command, so this transition is not charged", flush=True)
                 continue
             if check == "check:refresh-exports" and not (base_webviews / "scripts/check-refresh-exports.mjs").is_file():
-                print("webviews checks: check:refresh-exports is new; base has no command, so this transition is not charged", flush=True)
+                safe_print("webviews checks: check:refresh-exports is new; base has no command, so this transition is not charged", flush=True)
                 continue
             base_code, base_output = base_done[check]
             base_code, base_output, base_killed = crash_retried(base_webviews, check, base_code, base_output)
             if base_killed:
                 note = lint_module().crash_note(f"webviews {check} (on the base {args.base[:12]})")
-                print(f"::error title=webviews {check} (infra)::{note}", flush=True)
+                safe_print(f"::error title=webviews {check} (infra)::{note}", flush=True)
                 infra.append(check)
                 failed.append(check)
                 continue
@@ -707,27 +716,27 @@ def main(argv: list[str] | None = None) -> int:
             if not new and not old:
                 new = [f"{check} failed (exit {code}) and printed no finding to compare with the base"]
             if old:
-                print(f"::warning title=webviews {check} (base)::{len(old)} error(s) the base {args.base[:12]} "
-                      "has too; not this change's", flush=True)
+                safe_print(f"::warning title=webviews {check} (base)::{len(old)} error(s) the base {args.base[:12]} "
+                           "has too; not this change's", flush=True)
                 for line in old:
-                    print(f"  base: {line}", flush=True)
+                    safe_print(f"  base: {line}", flush=True)
             if not new:
-                print(f"webviews checks: {check} fails on the base {args.base[:12]} too and this adds nothing to it",
-                      flush=True)
+                safe_print(f"webviews checks: {check} fails on the base {args.base[:12]} too and this adds nothing to it",
+                           flush=True)
                 continue
             if check == "typecheck" and (dropped := optional_only(new)):
-                print(f"webviews checks: typecheck adds errors only in optional units ({', '.join(dropped)}); "
-                      "they are left out of this pull request's build and need a follow-up", flush=True)
+                safe_print(f"webviews checks: typecheck adds errors only in optional units ({', '.join(dropped)}); "
+                           "they are left out of this pull request's build and need a follow-up", flush=True)
                 for line in new:
-                    print(f"  optional: {line}", flush=True)
+                    safe_print(f"  optional: {line}", flush=True)
                 continue
             failed.append(check)
             shown[check] = new
             advisory = args.advisory_out is not None and advisory_class(check, new)
-            print(f"webviews checks: {check} adds, over the base {args.base[:12]}:", flush=True)
+            safe_print(f"webviews checks: {check} adds, over the base {args.base[:12]}:", flush=True)
             for line in new:
-                print(f"  {line}", flush=True)
-                print(f"::{'warning' if advisory else 'error'} title=webviews {check}::{line}", flush=True)
+                safe_print(f"  {line}", flush=True)
+                safe_print(f"::{'warning' if advisory else 'error'} title=webviews {check}::{line}", flush=True)
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
         if base_pool is not None:
@@ -738,19 +747,19 @@ def main(argv: list[str] | None = None) -> int:
     advisory = ([c for c in failed if advisory_class(c, shown.get(c, []))] if args.advisory_out is not None else [])
     for check in failed:
         if check in infra:
-            print(f"::error title=webviews {check} (infra)::{check} was killed twice on {where}; an infra error, "
-                  "not a finding of this change")
+            safe_print(f"::error title=webviews {check} (infra)::{check} was killed twice on {where}; an infra error, "
+                       "not a finding of this change")
         elif check in advisory:
             kind = "lint-class" if CHECK_CLASSES[check][0] == "lint" else "only in files the app never ships"
-            print(f"::warning title=webviews {check} (fix forward)::{check} fails on {where}; {kind}, so it is "
-                  "reported and never fails the nightly")
+            safe_print(f"::warning title=webviews {check} (fix forward)::{check} fails on {where}; {kind}, so it is "
+                       "reported and never fails the nightly")
         else:
-            print(f"::error title=webviews {check}::{check} fails on {where}")
+            safe_print(f"::error title=webviews {check}::{check} fails on {where}")
     if args.advisory_out is not None:
         report = {"failed": [{"check": c, "findings": shown.get(c, [])[:ADVISORY_EXCERPT]} for c in advisory]}
         args.advisory_out.parent.mkdir(parents=True, exist_ok=True)
         args.advisory_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"webviews checks: {', '.join(failed) + ' failed' if failed else 'all passed'}", flush=True)
+    safe_print(f"webviews checks: {', '.join(failed) + ' failed' if failed else 'all passed'}", flush=True)
     return 1 if any(c not in advisory for c in failed) else 0
 
 

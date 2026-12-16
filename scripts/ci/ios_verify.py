@@ -64,6 +64,15 @@ import proof_record  # noqa: E402
 import select_flows  # noqa: E402
 import pr_head_ref  # noqa: E402  (a missing refs/pull/N/head falls back to the head commit)
 from ci_process_tree import run_bounded  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 # The loop runs from the PR's checkout, so a head older than a fix to the loop runs the old loop. Merging the base
 # into the head (merge_base_first) brings the fix, but only onto disk; the old code is still the one running and
@@ -1101,8 +1110,8 @@ def read_once(step_id: str, into: Path, timeout: int | None, stall: int | None) 
         for f in into.glob(".fleet-download-*"):
             f.unlink(missing_ok=True)
         z.unlink(missing_ok=True)
-        print(f"ios verify: artifact of step {step_id} not read ({why}); its screens are left out and the record "
-              "says so", file=sys.stderr, flush=True)
+        safe_print(f"ios verify: artifact of step {step_id} not read ({why}); its screens are left out and the record "
+                   "says so", file=sys.stderr, flush=True)
         return [], why
     return sorted(p for p in into.rglob("*") if p.suffix in (".png", ".mp4")), None
 

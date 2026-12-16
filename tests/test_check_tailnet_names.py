@@ -38,6 +38,18 @@ class TailnetNames(unittest.TestCase):
         self.assertEqual(check.counts(root, ["a/custom.md", "a/placeholders.rs"]), {"a/custom.md": 1})
         self.assertEqual(check.counts(root, []), {})
 
+    def test_reserved_spec_addresses_are_not_tailnet_addresses(self):
+        # Addresses Tailscale never gives a node (its service ranges 100.100.0.0/24 and 100.100.100.0/24, the
+        # ChromeOS range 100.115.92.0/23), the top edge of 100.64.0.0/10, and non-canonical (leading-zero) forms
+        # name no machine: tests of range checks need them verbatim.
+        root = repo({
+            "a/spec.ts": ('const A = ["100.127.255.255", "100.127.255.254", "100.100.100.200", "100.100.0.1",\n'
+                          '  "100.115.92.1", "100.115.93.7", "100.64.01.2", "100.100.100.53"];\n'),
+            "a/real.ts": ('const B = ["100.101.7.9", "100.100.5.7", "100.115.94.1", "100.127.255.253",\n'
+                          '  "100.127.254.255", "box.tail9f8e7d.ts.net"];\n'),
+        })
+        self.assertEqual(check.counts(root), {"a/real.ts": 6})
+
     def test_changed_reads_the_commit_against_its_parent(self):
         root = repo({"a/old.ts": "x\n"})
         git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com"]

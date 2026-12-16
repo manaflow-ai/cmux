@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import contextlib
 import datetime as dt
 import hashlib
@@ -13,10 +14,13 @@ import os
 import re
 import signal
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as _xml_escape
 
 
 class _RejectRedirects(urllib.request.HTTPRedirectHandler):
@@ -31,10 +35,53 @@ def _open_signed_request(request: urllib.request.Request, *, timeout: float):
 
 
 _UPLOAD_CHUNK = 1 << 20
+_DEFAULT_MULTIPART_MIN_BYTES = 48 * 1024 * 1024
+_DEFAULT_MULTIPART_PART_BYTES = 16 * 1024 * 1024
+_DEFAULT_MULTIPART_WORKERS = 6
+_DEFAULT_DOWNLOAD_MIN_BYTES = 48 * 1024 * 1024
+_DEFAULT_DOWNLOAD_PART_BYTES = 16 * 1024 * 1024
+_DEFAULT_DOWNLOAD_WORKERS = 6
 
 
 def _upload_idle_seconds() -> float:
     return float(os.environ.get("CMUX_R2_UPLOAD_IDLE_SECONDS", "30"))
+
+
+def _env_disabled(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _multipart_config(total_bytes: int) -> tuple[int, int] | None:
+    """Return (part_bytes, workers) when multipart upload should be used, else None."""
+    if _env_disabled("CMUX_R2_MULTIPART_DISABLE"):
+        return None
+    min_bytes = int(os.environ.get("CMUX_R2_MULTIPART_MIN_BYTES", str(_DEFAULT_MULTIPART_MIN_BYTES)))
+    if total_bytes < max(2, min_bytes):
+        return None
+    part_bytes = max(1, int(os.environ.get("CMUX_R2_MULTIPART_PART_BYTES", str(_DEFAULT_MULTIPART_PART_BYTES))))
+    # S3/R2 caps multipart uploads at 10,000 parts.
+    if (total_bytes + part_bytes - 1) // part_bytes > 10000:
+        part_bytes = (total_bytes + 9999) // 10000
+    if total_bytes <= part_bytes:
+        return None
+    workers = max(1, min(16, int(os.environ.get("CMUX_R2_MULTIPART_WORKERS", str(_DEFAULT_MULTIPART_WORKERS)))))
+    return part_bytes, workers
+
+
+def _parallel_download_config(total_bytes: int) -> tuple[int, int] | None:
+    """Return (part_bytes, workers) when parallel range download should be used, else None."""
+    if _env_disabled("CMUX_R2_PARALLEL_DOWNLOAD_DISABLE"):
+        return None
+    min_bytes = int(os.environ.get("CMUX_R2_DOWNLOAD_MIN_BYTES", str(_DEFAULT_DOWNLOAD_MIN_BYTES)))
+    if total_bytes < max(2, min_bytes):
+        return None
+    part_bytes = max(1, int(os.environ.get("CMUX_R2_DOWNLOAD_PART_BYTES", str(_DEFAULT_DOWNLOAD_PART_BYTES))))
+    if total_bytes <= part_bytes:
+        return None
+    workers = max(1, min(16, int(os.environ.get("CMUX_R2_DOWNLOAD_WORKERS", str(_DEFAULT_DOWNLOAD_WORKERS)))))
+    if workers <= 1:
+        return None
+    return part_bytes, workers
 
 
 class _DmgPutTiming:
@@ -94,6 +141,17 @@ def _canonical_path(bucket: str, key: str) -> str:
     return "/" + "/".join(urllib.parse.quote(part, safe="~") for part in parts)
 
 
+def _canonical_query(query_params: dict[str, str] | None) -> str:
+    if not query_params:
+        return ""
+    encoded = [
+        (urllib.parse.quote(str(k), safe="-_.~"), urllib.parse.quote(str(v), safe="-_.~"))
+        for k, v in query_params.items()
+    ]
+    encoded.sort()
+    return "&".join(f"{k}={v}" for k, v in encoded)
+
+
 def _get_signing_key(secret_key: str, date_stamp: str, region: str) -> bytes:
     date_key = _sign(("AWS4" + secret_key).encode("utf-8"), date_stamp)
     region_key = _sign(date_key, region)
@@ -103,12 +161,14 @@ def _get_signing_key(secret_key: str, date_stamp: str, region: str) -> bytes:
 
 def _build_signed_request(
     args: argparse.Namespace,
-    body: bytes,
+    body: bytes | memoryview,
     amz_date: str,
     *,
     method: str = "PUT",
     extra_headers: dict[str, str] | None = None,
     body_digest: str | None = None,
+    query_params: dict[str, str] | None = None,
+    include_object_metadata: bool = True,
 ) -> urllib.request.Request:
     access_key = os.environ.get("AWS_ACCESS_KEY_ID", "")
     secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
@@ -122,7 +182,8 @@ def _build_signed_request(
 
     date_stamp = amz_date[:8]
     canonical_uri = _canonical_path(args.bucket, args.key)
-    url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, canonical_uri, "", ""))
+    canonical_query = _canonical_query(query_params)
+    url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, canonical_uri, canonical_query, ""))
     # The CLI holds one immutable bytes object throughout its retries.
     # Reuse its digest instead of rehashing the same large DMG for every PUT.
     payload_hash = body_digest if body_digest is not None else hashlib.sha256(body).hexdigest()
@@ -132,7 +193,7 @@ def _build_signed_request(
         "x-amz-content-sha256": payload_hash,
         "x-amz-date": amz_date,
     }
-    if method == "PUT":
+    if method == "PUT" and include_object_metadata:
         headers["cache-control"] = args.cache_control
         headers["content-type"] = args.content_type
     if extra_headers:
@@ -147,7 +208,7 @@ def _build_signed_request(
         [
             method,
             canonical_uri,
-            "",
+            canonical_query,
             canonical_headers,
             signed_headers,
             payload_hash,
@@ -176,7 +237,7 @@ def _build_signed_request(
 
     request_headers = {name.title(): value for name, value in headers.items() if name != "host"}
     request_headers["Authorization"] = authorization
-    request_body = body if method not in {"GET", "HEAD"} else None
+    request_body = body if method not in {"GET", "HEAD", "DELETE"} else None
     # user-agent: R2's signed S3 API, no CDN
     return urllib.request.Request(url, data=request_body, headers=request_headers, method=method)
 
@@ -549,14 +610,34 @@ def _download_attempts(args: argparse.Namespace, attempts: int, retry_delay: flo
             signal.setitimer(signal.ITIMER_REAL, deadline)
             try:
                 get = _build_signed_request(args, b"", amz_date, method="GET")
-                with _open_signed_request(get, timeout=60) as response, open(partial, "wb") as out:
+                with _open_signed_request(get, timeout=60) as response:
                     expected = response.headers.get("Content-Length")
                     _size_deadline(started, deadline, expected)
-                    size = 0
-                    while chunk := response.read1(1 << 16):
-                        out.write(chunk)
-                        size += len(chunk)
-                        _PROGRESS["size"] = size
+                    accept_ranges = (response.headers.get("Accept-Ranges") or "").strip().lower()
+                    dl_cfg = (
+                        _parallel_download_config(int(expected))
+                        if expected is not None and expected.isdigit() and accept_ranges == "bytes"
+                        else None
+                    )
+                    if dl_cfg is not None:
+                        part_bytes, workers = dl_cfg
+                        size = _download_parallel_ranges(
+                            args,
+                            response,
+                            partial,
+                            total_size=int(expected),
+                            part_bytes=part_bytes,
+                            workers=workers,
+                            etag=response.headers.get("ETag"),
+                            retry_delay=retry_delay,
+                        )
+                    else:
+                        with open(partial, "wb") as out:
+                            size = 0
+                            while chunk := response.read1(1 << 16):
+                                out.write(chunk)
+                                size += len(chunk)
+                                _PROGRESS["size"] = size
             finally:
                 signal.setitimer(signal.ITIMER_REAL, 0)
             if expected is not None and size != int(expected):
@@ -588,6 +669,299 @@ def _transient(error: BaseException) -> bool:
     return isinstance(error, (OSError, http.client.HTTPException, DownloadDeadline))
 
 
+def _pwrite_all(fd: int, data: bytes, offset: int) -> None:
+    view = memoryview(data)
+    written = 0
+    while written < len(view):
+        n = os.pwrite(fd, view[written:], offset + written)
+        if n <= 0:
+            raise OSError("short pwrite")
+        written += n
+
+
+def _download_parallel_ranges(
+    args: argparse.Namespace,
+    initial_response,
+    partial: str,
+    *,
+    total_size: int,
+    part_bytes: int,
+    workers: int,
+    etag: str | None,
+    retry_delay: float,
+) -> int:
+    """Download a large R2 object using concurrent signed HTTP Range GETs.
+
+    Part 0 streams directly from the already-open initial GET (zero wasted round trip),
+    while parts 1..N-1 fetch concurrently via Range requests into preallocated offsets.
+    """
+    ranges = [
+        (start, min(start + part_bytes, total_size))
+        for start in range(0, total_size, part_bytes)
+    ]
+    progress_lock = threading.Lock()
+    total_written = 0
+    cancel_event = threading.Event()
+    part_attempts = max(1, int(os.environ.get("CMUX_R2_PART_ATTEMPTS", "3")))
+
+    def add_progress(n: int) -> None:
+        nonlocal total_written
+        with progress_lock:
+            total_written += n
+            _PROGRESS["size"] = total_written
+
+    fd = os.open(partial, os.O_CREAT | os.O_TRUNC | os.O_RDWR, 0o600)
+    try:
+        os.ftruncate(fd, total_size)
+
+        def fetch_range(start: int, end: int) -> int:
+            expected_len = end - start
+            extra = {"range": f"bytes={start}-{end - 1}"}
+            if etag:
+                extra["if-match"] = etag
+            for p_attempt in range(1, part_attempts + 1):
+                if cancel_event.is_set():
+                    return 0
+                req_date = os.environ.get("CMUX_R2_UPLOAD_AMZ_DATE") or dt.datetime.now(
+                    dt.timezone.utc
+                ).strftime("%Y%m%dT%H%M%SZ")
+                req = _build_signed_request(args, b"", req_date, method="GET", extra_headers=extra)
+                written_this = 0
+                try:
+                    with _open_signed_request(req, timeout=60) as resp:
+                        if resp.status != 206:
+                            raise ConnectionError(f"expected HTTP 206 for range {start}-{end - 1}, got {resp.status}")
+                        pos = start
+                        while written_this < expected_len:
+                            if cancel_event.is_set():
+                                return written_this
+                            want = min(1 << 16, expected_len - written_this)
+                            chunk = resp.read1(want)
+                            if not chunk:
+                                break
+                            _pwrite_all(fd, chunk, pos)
+                            pos += len(chunk)
+                            written_this += len(chunk)
+                            add_progress(len(chunk))
+                    if written_this != expected_len:
+                        raise ConnectionError(
+                            f"range {start}-{end - 1} read {written_this} of {expected_len} bytes"
+                        )
+                    return written_this
+                except (urllib.error.HTTPError, OSError, http.client.HTTPException) as error:
+                    if written_this:
+                        add_progress(-written_this)
+                    if p_attempt == part_attempts or not _transient(error) or cancel_event.is_set():
+                        raise
+                    time.sleep(min(retry_delay, 2.0) * p_attempt)
+            raise ConnectionError(f"range {start}-{end - 1} exhausted retries")
+
+        pool_workers = min(workers, max(1, len(ranges) - 1))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=pool_workers) as pool:
+            futures = [pool.submit(fetch_range, start, end) for start, end in ranges[1:]]
+            try:
+                # Stream part 0 from the initial GET while workers fetch parts 1..N-1.
+                first_end = ranges[0][1]
+                pos = 0
+                while pos < first_end:
+                    want = min(1 << 16, first_end - pos)
+                    chunk = initial_response.read1(want)
+                    if not chunk:
+                        break
+                    _pwrite_all(fd, chunk, pos)
+                    pos += len(chunk)
+                    add_progress(len(chunk))
+                if pos != first_end:
+                    raise ConnectionError(f"initial range 0-{first_end - 1} read {pos} of {first_end} bytes")
+                with contextlib.suppress(Exception):
+                    initial_response.close()
+                for fut in concurrent.futures.as_completed(futures):
+                    fut.result()
+            except BaseException:
+                cancel_event.set()
+                for fut in futures:
+                    fut.cancel()
+                raise
+        return total_written
+    finally:
+        os.close(fd)
+
+
+def _xml_find_local(root: ET.Element, local_name: str) -> str | None:
+    for elem in root.iter():
+        tag = elem.tag.rsplit("}", 1)[-1]
+        if tag == local_name and elem.text:
+            return elem.text.strip()
+    return None
+
+
+def _abort_multipart(args: argparse.Namespace, upload_id: str) -> None:
+    with contextlib.suppress(Exception):
+        amz_date = os.environ.get("CMUX_R2_UPLOAD_AMZ_DATE") or dt.datetime.now(
+            dt.timezone.utc
+        ).strftime("%Y%m%dT%H%M%SZ")
+        req = _build_signed_request(
+            args,
+            b"",
+            amz_date,
+            method="DELETE",
+            query_params={"uploadId": upload_id},
+            include_object_metadata=False,
+        )
+        with _open_signed_request(req, timeout=15) as resp:
+            resp.read()
+
+
+def _upload_multipart(
+    args: argparse.Namespace,
+    body: bytes,
+    amz_date: str,
+    part_bytes: int,
+    workers: int,
+    timing: _DmgPutTiming | None = None,
+) -> int:
+    idle_timeout = _upload_idle_seconds()
+    retry_delay = float(os.environ.get("CMUX_R2_UPLOAD_RETRY_DELAY", "5"))
+    part_attempts = max(1, int(os.environ.get("CMUX_R2_PART_ATTEMPTS", "3")))
+    if timing:
+        timing.phases.append(("setup", time.monotonic()))
+
+    create_headers = {
+        "cache-control": args.cache_control,
+        "content-type": args.content_type,
+    }
+    if args.write_once:
+        create_headers["if-none-match"] = "*"
+    create_req = _build_signed_request(
+        args,
+        b"",
+        amz_date,
+        method="POST",
+        extra_headers=create_headers,
+        query_params={"uploads": ""},
+        include_object_metadata=False,
+    )
+    try:
+        with _open_signed_request(create_req, timeout=idle_timeout) as resp:
+            create_xml = resp.read()
+    except urllib.error.HTTPError as error:
+        if error.code == 501:
+            return None
+        raise
+    upload_id = _xml_find_local(ET.fromstring(create_xml), "UploadId")
+    if not upload_id:
+        raise RuntimeError(f"R2 CreateMultipartUpload returned no UploadId for {args.key}")
+
+    ranges = [
+        (idx + 1, start, min(start + part_bytes, len(body)))
+        for idx, start in enumerate(range(0, len(body), part_bytes))
+    ]
+    view = memoryview(body)
+    sent_lock = threading.Lock()
+    cancel_event = threading.Event()
+    if timing:
+        timing.phases.append(("send", time.monotonic()))
+
+    def upload_part(part_number: int, start: int, end: int) -> tuple[int, str]:
+        part_slice = view[start:end]
+        part_digest = hashlib.sha256(part_slice).hexdigest()
+        for p_attempt in range(1, part_attempts + 1):
+            if cancel_event.is_set():
+                raise RuntimeError("multipart upload cancelled")
+            part_date = os.environ.get("CMUX_R2_UPLOAD_AMZ_DATE") or dt.datetime.now(
+                dt.timezone.utc
+            ).strftime("%Y%m%dT%H%M%SZ")
+            req = _stream_body(
+                _build_signed_request(
+                    args,
+                    part_slice,
+                    part_date,
+                    method="PUT",
+                    query_params={"partNumber": str(part_number), "uploadId": upload_id},
+                    body_digest=part_digest,
+                    include_object_metadata=False,
+                ),
+                part_slice,
+            )
+            part_started = time.monotonic()
+            try:
+                with _open_signed_request(req, timeout=idle_timeout) as resp:
+                    resp.read()
+                    etag = resp.headers.get("ETag")
+                if not etag:
+                    raise RuntimeError(f"R2 UploadPart {part_number} returned no ETag for {args.key}")
+                if timing:
+                    elapsed = time.monotonic() - part_started
+                    with sent_lock:
+                        timing.sent += end - start
+                        timing.slowest = max(timing.slowest, elapsed)
+                return part_number, etag
+            except (urllib.error.HTTPError, OSError, http.client.HTTPException) as error:
+                if p_attempt == part_attempts or not _transient(error) or cancel_event.is_set():
+                    raise
+                time.sleep(min(retry_delay, 2.0) * p_attempt)
+        raise RuntimeError(f"R2 UploadPart {part_number} exhausted retries")
+
+    completed = False
+    try:
+        pool_workers = min(workers, len(ranges))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=pool_workers) as pool:
+            futures = [pool.submit(upload_part, num, s, e) for num, s, e in ranges]
+            parts: list[tuple[int, str]] = []
+            try:
+                for fut in concurrent.futures.as_completed(futures):
+                    parts.append(fut.result())
+            except BaseException:
+                cancel_event.set()
+                for fut in futures:
+                    fut.cancel()
+                raise
+
+        if timing:
+            timing.phases.append(("response", time.monotonic()))
+        parts.sort(key=lambda item: item[0])
+        complete_xml = (
+            "<CompleteMultipartUpload>"
+            + "".join(
+                f"<Part><PartNumber>{num}</PartNumber><ETag>{_xml_escape(etag)}</ETag></Part>"
+                for num, etag in parts
+            )
+            + "</CompleteMultipartUpload>"
+        ).encode("utf-8")
+        complete_headers = {"content-type": "application/xml"}
+        if args.write_once:
+            # Cloudflare R2 enforces If-None-Match: * atomically at commit and auto-aborts on 412.
+            complete_headers["if-none-match"] = "*"
+        complete_date = os.environ.get("CMUX_R2_UPLOAD_AMZ_DATE") or dt.datetime.now(
+            dt.timezone.utc
+        ).strftime("%Y%m%dT%H%M%SZ")
+        complete_req = _build_signed_request(
+            args,
+            complete_xml,
+            complete_date,
+            method="POST",
+            extra_headers=complete_headers,
+            query_params={"uploadId": upload_id},
+            include_object_metadata=False,
+        )
+        with _open_signed_request(complete_req, timeout=max(60.0, idle_timeout)) as resp:
+            resp_body = resp.read()
+            status = resp.status
+        if resp_body:
+            with contextlib.suppress(ET.ParseError):
+                root = ET.fromstring(resp_body)
+                if root.tag.rsplit("}", 1)[-1] == "Error":
+                    code = _xml_find_local(root, "Code") or "Unknown"
+                    msg = _xml_find_local(root, "Message") or ""
+                    raise OSError(f"R2 CompleteMultipartUpload error: {code} {msg}".strip())
+        completed = True
+        print(f"Uploaded {args.file} to s3://{args.bucket}/{args.key} ({status})")
+        return 0
+    finally:
+        if not completed:
+            _abort_multipart(args, upload_id)
+
+
 def _upload_once(args: argparse.Namespace, body: bytes, amz_date: str, body_digest: str,
                  timing: _DmgPutTiming | None = None) -> int:
     if args.write_once and _read_existing_object(
@@ -597,6 +971,13 @@ def _upload_once(args: argparse.Namespace, body: bytes, amz_date: str, body_dige
     ):
         print(f"Already present with matching digest: s3://{args.bucket}/{args.key}")
         return 0
+
+    mp_cfg = _multipart_config(len(body))
+    if mp_cfg is not None:
+        part_bytes, workers = mp_cfg
+        mp_result = _upload_multipart(args, body, amz_date, part_bytes, workers, timing)
+        if mp_result is not None:
+            return mp_result
 
     if timing:
         timing.phases.append(("setup", time.monotonic()))

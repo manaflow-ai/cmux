@@ -819,8 +819,8 @@ def on_runner(job: Mapping[str, Any]) -> bool:
 
 
 def hosted_macos(label: str) -> bool:
-    """A Blacksmith (blacksmith-*-macos-*) or GitHub-hosted (macos-*) label: owned labels are glaeda-*."""
-    return not label.startswith("glaeda-") and "macos" in label
+    """A Blacksmith (blacksmith-*-macos-*) or GitHub-hosted (macos-*) label: owned labels are mac-*/cmux-*/glaeda-*."""
+    return not label.startswith(("glaeda-", "mac-", "cmux-")) and "macos" in label
 
 
 def picked_unmarked(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]]) -> bool:

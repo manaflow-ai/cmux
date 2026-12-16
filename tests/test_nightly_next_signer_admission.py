@@ -308,16 +308,17 @@ class GitHubTests(unittest.TestCase):
                     admission.exact_status(REPO, API, FIRST, read_api=api)
 
     def test_adopted_owner_uses_unique_check_url_on_exact_attempt(self):
-        job = {
+        # a GitHub REST API job record (id, run_id, check_run_url), not a workflow job
+        record = {
             "id": 9876, "run_id": 100, "check_run_url": f"{API}/{REPO}/check-runs/456",
             "status": "completed", "conclusion": "cancelled",
         }
-        api = Mock(return_value=[{"jobs": []}, {"jobs": [job]}])
+        api = Mock(return_value=[{"jobs": []}, {"jobs": [record]}])
         self.assertTrue(admission.exact_status(REPO, API, SIGNER, read_api=api))
         api.assert_called_once_with(f"{REPO}/actions/runs/100/attempts/1/jobs?per_page=100", paginate=True)
-        api.return_value = [{"jobs": [{**job, "status": "in_progress", "conclusion": None}]}]
+        api.return_value = [{"jobs": [{**record, "status": "in_progress", "conclusion": None}]}]
         self.assertFalse(admission.exact_status(REPO, API, SIGNER, read_api=api))
-        for jobs in ([], [job, job], [{**job, "run_id": 101}], [{**job, "check_run_url": ""}]):
+        for jobs in ([], [record, record], [{**record, "run_id": 101}], [{**record, "check_run_url": ""}]):
             api.return_value = [{"jobs": jobs}]
             with self.assertRaises(admission.AdmissionError):
                 admission.exact_status(REPO, API, SIGNER, read_api=api)

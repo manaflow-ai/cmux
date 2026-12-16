@@ -1327,6 +1327,37 @@ class RegistrySplitGitTests(unittest.TestCase):
 
 
 class LaneRunnerTests(unittest.TestCase):
+    def test_shard_detection_skips_parsing_only_proven_negative_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "test_sample.py"
+            path.write_text('if __name__ == "__main__":\n    unittest.main()\n', encoding="utf-8")
+            with mock.patch.object(runner.ast, "parse", wraps=runner.ast.parse) as parse:
+                self.assertFalse(runner.supports_unittest_shard(path))
+                parse.assert_not_called()
+                path.write_text('if __name__ == "__main__":\n    unittest_shard.main()\n', encoding="utf-8")
+                self.assertTrue(runner.supports_unittest_shard(path))
+                parse.assert_called_once()
+
+    def test_shard_detection_keeps_existing_ast_decisions(self) -> None:
+        cases = (
+            ('if "__main__" == __name__:\n    unittest_shard.main()\n', True),
+            ('# unittest_shard.main()\nif __name__ == "__main__":\n    pass\n', False),
+            ('if __name__ == "other":\n    unittest_shard.main()\n', False),
+            ('if __name__ == "__main__":\n    ｕｎｉｔｔｅｓｔ_ｓｈａｒｄ.ｍａｉｎ()\n', True),
+            ('if __name__ == "__ma\\x69n__":\n    unittest_shard.main()\n', True),
+            ('unittest_shard.main(\n', False),
+            ('# café\nprint("ok")\n', False),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "test_sample.py"
+            self.assertFalse(runner.supports_unittest_shard(path))
+            for source, expected in cases:
+                with self.subTest(source=source):
+                    path.write_text(source, encoding="utf-8")
+                    self.assertEqual(runner.supports_unittest_shard(path), expected)
+            path.write_bytes(b"\xff")
+            self.assertFalse(runner.supports_unittest_shard(path))
+
     def test_invalid_timeouts_are_rejected_before_listing_tests(self) -> None:
         for timeout in ("0", "-1", "nan", "inf", "-inf"):
             with self.subTest(timeout=timeout):

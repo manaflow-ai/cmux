@@ -1276,6 +1276,26 @@ class LiveRunnersForAPinTests(unittest.TestCase):
                     self.assertEqual(pin, LABEL_ONLY, why)
                     self.assertEqual(hedge[1], "", "no hedge on a census this old")
 
+    def test_live_runner_pages_share_one_read_budget_and_respect_the_job_deadline(self):
+        # A populated repository page has a signer, but the group read that follows must finish too.
+        for left, budget in ((None, pick_mod.READ_TIMEOUT), (4.0, 4.0), (0.0, 0.0)):
+            clock = mock.Mock(return_value=100.0)
+            timeouts = []
+
+            def request(request, timeout, **kwargs):
+                timeouts.append(timeout)
+                if len(timeouts) == 1:
+                    clock.return_value += 3.0
+                    return 200, json.dumps({"runners": fleet()}).encode(), {}
+                raise pick_mod.deadline_http.RequestTimeout("group listing timed out")
+
+            with self.subTest(left=left), mock.patch.object(pick_mod.gh_http, "deadline_left", return_value=left), \
+                    mock.patch("time.monotonic", clock), mock.patch.object(pick_mod.deadline_http, "request", request):
+                (host, pin, why), hedge = pick_mod.evaluate_all(self.stale_env("live"), get=Api([], {}), now=NOW)
+                self.assertEqual(timeouts, [budget, budget - 3.0] if budget else [])
+                self.assertEqual(pin, LABEL_ONLY, why)
+                self.assertEqual(hedge[1], "", why)
+
     def test_a_fresh_census_needs_no_live_read(self):
         with mock.patch.object(pick_mod.pool.GitHub, "runners", side_effect=AssertionError("no live read")):
             (host, pin, why), _ = pick_mod.evaluate_all(env(), get=Api([], {}), now=NOW)

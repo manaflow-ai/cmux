@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -37,6 +38,27 @@ WORKFLOW = "jobs:\n  g:\n    steps:\n      - run: bash tests/test_a.sh\n      - 
 
 
 class SelectTests(unittest.TestCase):
+    def test_execution_reuses_selection_read_graph(self) -> None:
+        root = tree({".github/workflows/ci-guards.yml": WORKFLOW,
+                     "tests/test_a.sh": "source tests/lib/helper.sh\n",
+                     "tests/lib/helper.sh": "cat docs/x.md\n",
+                     "tests/test_b.sh": "true\n", "docs/x.md": "x"})
+        expected = step.reads(root)["tests/test_a.sh"]
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.object(step, "changed_paths", return_value=["docs/x.md"]), \
+                mock.patch.object(step, "reads", wraps=step.reads) as reads, \
+                mock.patch.object(step, "needed_submodules", wraps=step.needed_submodules) as subs, \
+                mock.patch.object(step, "run_bounded",
+                                  return_value=subprocess.CompletedProcess([], 0)) as run:
+            self.assertEqual(step.main([]), 0)
+        reads.assert_called_once_with(root)
+        subs.assert_called_once_with("tests/test_a.sh", root, expected)
+        run.assert_called_once_with(["bash", "tests/test_a.sh"], cwd=root, timeout=step.GUARD_TIMEOUT)
+
+    def test_explicit_empty_read_graph_is_not_rebuilt(self) -> None:
+        with mock.patch.object(step, "reads", side_effect=AssertionError("unexpected scan")):
+            self.assertEqual(step.select(["docs/x.md"], closures={}), [])
+
     def test_a_path_behind_a_root_variable_selects_the_guard(self) -> None:
         root = tree({".github/workflows/ci-guards.yml": WORKFLOW, ".github/workflows/nightly.yml": "x",
                      "tests/test_a.sh": 'grep -q zig "$ROOT/.github/workflows/nightly.yml"\n',

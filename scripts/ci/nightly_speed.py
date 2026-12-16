@@ -28,6 +28,7 @@ publish-nightly, and the build number is <push run><attempt as 2 digits>. The st
                  also has is job:<name> (sign run), and a name repeated in one run is numbered #2, #3 by start
   queue:<name>   measured created-to-start wait for those jobs which started by feed upload; overlapping waits
                  are independent diagnostics, never added to the elapsed stage sum
+  hook:<name>    Set up runner inside that job, completed by feed upload. This time is part of the job wall.
 
 A single-run nightly uploads the feed in its push run and no sign run names it. It is found as a push
 run that succeeded with no sign run, and its record carries promote, a_push_wait, then:
@@ -867,6 +868,14 @@ def build_record(sign: Dict[str, Any], push: Dict[str, Any], sign_jobs: List[Dic
             created, began = ts(j.get("created_at")), ts(j.get("started_at"))
             if created is not None and began is not None and created <= began <= feed:
                 stages[f"queue:{key}"] = minutes(created, began)
+            # A runner can accept a job immediately and then wait for capacity
+            # in its start hook. Keep this separate from the Actions queue.
+            hook = find_step(j, HOOK_STEP)
+            if hook and hook.get("conclusion") != "skipped":
+                start, end = ts(hook.get("started_at")), ts(hook.get("completed_at"))
+                finished = ts(j.get("completed_at"))
+                if None not in (began, start, end, finished) and began <= start <= end <= min(finished, feed):
+                    stages[f"hook:{key}"] = minutes(start, end)
     lines = job_lines(push_jobs) + job_lines(sign_jobs)
     return {
         "build": f"{push_run}{push_attempt:02d}", "sha": push.get("head_sha"),
@@ -1394,18 +1403,20 @@ def check(records: List[Dict[str, Any]], git_dir: str, run: Callable = subproces
             for j, r in enumerate(records)][-TABLE_ROWS:]
     over_now = [r["merge_to_feed"] for r in records[-TRAILING:] if r.get("merge_to_feed") is not None]
     prs = pr_data if pr_data is not None else pr_attribution(records, git_dir, base_ref, run=run, now=pr_now)
-    # The first new-format record has no comparable queue baseline. Expose
-    # large absolute waits immediately, separately from slow-stage judgments.
-    queue_waits = sorted(
-        ((k[len("queue:"):], v) for k, v in comparable_stages(cur).items()
-         if k.startswith("queue:") and is_num(v) and v >= 1),
-        key=lambda pair: (-pair[1], pair[0]),
-    )[:5]
+    # Show long waits even before enough comparable runs exist for a median.
+    def longest_waits(prefix: str) -> List[Tuple[str, float]]:
+        return sorted(
+            ((k[len(prefix):], value) for k, value in comparable_stages(cur).items()
+             if k.startswith(prefix) and is_num(value) and value >= 1),
+            key=lambda pair: (-pair[1], pair[0]),
+        )[:5]
+
     return {"build": cur["build"], "sha": cur.get("sha"), "feed_at": cur.get("feed_at"), "verdict": verdict,
             "merge_to_feed": cur.get("merge_to_feed"), "budget_min": BUDGET_MIN, "over": v["over"], "slow": v["slow"],
             "ref_kind": ref_kind if ref_i is not None else None,
             "diff": diff(records[ref_i], cur, v["medians"], git_dir, run) if ref_i is not None else None,
-            "bisect": bisects, "rows": rows, "queue_waits": queue_waits,
+            "bisect": bisects, "rows": rows,
+            "queue_waits": longest_waits("queue:"), "hook_waits": longest_waits("hook:"),
             "p50": quantile(over_now, 0.5), "p95": quantile(over_now, 0.95), "window": len(over_now),
             "pr_attribution": prs}
 
@@ -1439,6 +1450,9 @@ def render_verdict(c: Dict[str, Any], repo: str = REPO) -> str:
     if c.get("queue_waits"):
         out += ["", "Longest observed pre-feed job queue waits (at least 1 min; overlapping waits, not additive): "
                 + ", ".join(f"`{name}` {wait:.1f} min" for name, wait in c["queue_waits"])]
+    if c.get("hook_waits"):
+        out += ["", "Runner setup before feed upload (at least 1 min, included in job time) "
+                + ", ".join(f"`{name}` {wait:.1f} min" for name, wait in c["hook_waits"])]
     if c["verdict"] == "in budget":
         out += ["", "In budget, no slow stage."]
     prs = c.get("pr_attribution")
@@ -1491,7 +1505,7 @@ def render_verdict(c: Dict[str, Any], repo: str = REPO) -> str:
                 "| Stage | Now | Then | Delta | Trailing median |", "| --- | --- | --- | --- | --- |"]
         for s in d["stages"]:
             # A job wall, queue wait or step is shown when slow or moved a minute; named stages always.
-            if s["stage"].startswith(("job:", "queue:", "step:")) and s["stage"] not in c["slow"] \
+            if s["stage"].startswith(("job:", "queue:", "hook:", "step:")) and s["stage"] not in c["slow"] \
                     and abs(s["delta"] or 0) < SLOW_FLOOR_MIN:
                 continue
             mark = " **slow**" if s["stage"] in c["slow"] else ""

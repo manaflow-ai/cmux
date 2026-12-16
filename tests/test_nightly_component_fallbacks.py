@@ -17,7 +17,10 @@ import time
 import unittest
 from pathlib import Path
 
-import yaml
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
@@ -32,7 +35,7 @@ def one_line(value) -> str:
 class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        cls.jobs = workflow_jobs.jobs(WORKFLOW)
 
     def step(self, job: str, **match) -> dict:
         for step in self.jobs[job]["steps"]:
@@ -55,7 +58,7 @@ class WorkflowTests(unittest.TestCase):
         # continue-on-error leaves failure() false, so the fixit hand-off reads the step's outcome.
         self.assertEqual(one_line(self.step("nightly-next-one", id="fixit-nofix")["if"]),
                          "${{ !cancelled() && steps.webview-checks.outcome == 'failure' }}")
-        self.assertEqual(job["env"].get("NIGHTLY_COMPONENT_GATES"), "${{ vars.NIGHTLY_COMPONENT_GATES }}")
+        self.assertEqual(workflow_jobs.effective_env(None, job).get("NIGHTLY_COMPONENT_GATES"), "${{ vars.NIGHTLY_COMPONENT_GATES }}")
 
     def test_both_publication_gates_read_the_switch(self) -> None:
         for job in ("publish-nightly", "nightly-next-one"):

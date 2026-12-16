@@ -65,8 +65,16 @@ class PkgInOne(unittest.TestCase):
         self.assertIn('echo "uploaded=true" >>"$GITHUB_OUTPUT"', text)
 
     def test_note_linked(self) -> None:
+        # cmux#83375 moved step-level notes to a job index. Check the actual
+        # two-hop reference, including the package step and its link target.
         self.assertTrue(NOTE.exists())
-        self.assertIn(NOTE.name, job_block("nightly-next-one"))
+        self.assertRegex(WORKFLOW.read_text(), r"(?m)^  # Why: jobs/nightly-next-one\.md\n  nightly-next-one:$")
+        index = NOTE.parent / "jobs/nightly-next-one.md"
+        step = "- step `Build, sign, notarize and upload the pre-warming .pkg`:"
+        lines = [line for line in index.read_text().splitlines() if line.startswith(step)]
+        self.assertTrue(lines, "package step is missing from the job notes index")
+        link = f"[{NOTE.name}](../{NOTE.name})"
+        self.assertTrue(any(link in line for line in lines), lines)
 
 
 if __name__ == "__main__":

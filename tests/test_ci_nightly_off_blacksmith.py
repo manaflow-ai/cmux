@@ -21,6 +21,8 @@ from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 from runs_on_labels import resolve_labels  # noqa: E402
 import workflow_jobs  # noqa: E402
 from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
@@ -61,11 +63,21 @@ RC_DRY_CLAUSE = re.compile(r"^\$\{\{ (?:startsWith\(github\.ref, 'refs/heads/rc-
                            r"|\(needs\.decide\.outputs\.rc_dry_run == 'true'\))"
                            r" && github\.repository_owner == 'manaflow-ai' && 'mac-std' \|\| ")
 RC_DRY_POOL = "mac-std"
+# RC_DRY_CLAUSE's body, read inside the one whole expression gh_expressions finds (a regex over the text cuts at a }}).
+RC_DRY_LEAD = re.compile(r" (?:startsWith\(github\.ref, 'refs/heads/rc-dry/'\)"
+                         r"|\(startsWith\(github\.ref, 'refs/heads/rc-dry/'\) \|\| "
+                         r"(?:startsWith\(github\.ref, 'refs/heads/rc/'\) \|\| )?inputs\.rc_dry == 'intel'\)"
+                         r"|\(needs\.decide\.outputs\.rc_dry_run == 'true'\))"
+                         r" && github\.repository_owner == 'manaflow-ai' && 'mac-std' \|\| ")
 
 
 def without_rc_dry(runs_on: str) -> str:
     """runs-on past its leading rc-dry clause (exactly RC_DRY_CLAUSE, which names only RC_DRY_POOL); unchanged without one."""
-    return RC_DRY_CLAUSE.sub("${{ ", runs_on, count=1)
+    def past_clause(expression: gh_expressions.Match) -> str:
+        body = expression.group(1)
+        lead = RC_DRY_LEAD.match(body) if expression.start() == 0 else None
+        return expression.group(0) if lead is None else "${{ " + body[lead.end():] + "}}"
+    return gh_expressions.EXPRESSION.sub(past_clause, runs_on)
 
 
 NIGHTLY_ONLY_LABELS = ("glaeda-nightly-only-m4pro", "mac-nightly-only")
@@ -141,7 +153,7 @@ def code_lines(path: Path):
 class NightlyPooledRoutingTests(unittest.TestCase):
     def test_resolver_and_recovery_use_overflow_without_current_placement(self) -> None:
         import yaml
-        from test_nightly_trusted_routing import evaluate, parse_expression
+        from nightly_expr_eval import evaluate, parse_expression
         jobs = yaml.safe_load(nightly_source())["jobs"]
         # The resolver holds the CI pool tokens as GH_TOKEN_SPARES and the recovery finder reads the routing App
         # key, so off its first attempt each takes the nightly-only minis. Never hosted Ubuntu or Blacksmith,
@@ -162,7 +174,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
 
     def test_loop_retries_use_the_same_linux_pool_as_reruns(self) -> None:
         import yaml
-        from test_nightly_trusted_routing import evaluate, parse_expression
+        from nightly_expr_eval import evaluate, parse_expression
         jobs = yaml.safe_load(nightly_source())["jobs"]
         for name in NIGHTLY_PINNED_JOBS:
             expression = parse_expression(runs_on_text(jobs[name], name).removeprefix("${{").removesuffix("}}"))

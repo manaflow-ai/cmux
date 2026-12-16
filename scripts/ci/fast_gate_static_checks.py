@@ -534,13 +534,33 @@ def added_findings(merge_out: str, base_out: str, roots: tuple[str, ...] = ()) -
     return added
 
 
+def sparse(repo: Path) -> bool:
+    """True when REPO's checkout leaves tracked files off disk (skip-worktree: a sparse checkout). A fleet placement
+    checks cmux out sparse (cmux-next-ios/verify/ and other heavy paths are left out), while the base side is a full
+    `git archive` export, so a guard that reads the whole tree saw two different trees."""
+    p = subprocess.run(["git", "-C", str(repo), "ls-files", "-t", "-z"], capture_output=True)
+    return p.returncode == 0 and any(e.startswith(b"S ") for e in p.stdout.split(b"\0"))
+
+
+# A guard's own word that it could not read the tree or its history (check-connection-notices.py exits 2 with "cannot
+# judge this tree" on a sparse checkout). That is no verdict on the change, so it is never the pull request's red.
+_CANNOT_JUDGE = re.compile(r"cannot judge", re.I)
+
+
+def cannot_judge(result: tuple[int, str, float]) -> bool:
+    rc, out, _ = result
+    return rc == 2 and _CANNOT_JUDGE.search(out) is not None
+
+
 def judge(results: dict[str, tuple[int, str, float]], base_results: dict[str, tuple[int, str, float]],
           roots: tuple[str, ...] = ()) -> list[str]:
     """The guards the pull request turned red: red on the merge, and green on the base or red there without a finding
-    line the merge prints (added_findings). A base that gave no result counts as green: the red is the merge's."""
+    line the merge prints (added_findings). A base that gave no result counts as green: the red is the merge's. A merge
+    result where the guard says it cannot judge the tree (cannot_judge) is no red: 2026-12-15 cmux#85114 changed two
+    symbol files and failed "Connection notices" twice on controller placement, the guard refusing the sparse checkout."""
     new = []
-    for name, (rc, out, _) in results.items():
-        if rc == 0:
+    for name, (rc, out, secs) in results.items():
+        if rc == 0 or cannot_judge((rc, out, secs)):
             continue
         base = base_results.get(name)
         if base is None or base[0] == 0 or added_findings(out, base[1], roots):
@@ -620,7 +640,26 @@ def main(argv: list[str] | None = None) -> int:
             base_root = ""
         else:
             exported.result()
-    roots = (str(repo), str(base_root))
+        # The merge's reds again on a full export of HEAD when the checkout is sparse: the base runs on a full tree, so
+        # the merge must too, or a guard that reads the whole tree judges two different trees (cmux#85114). Only the
+        # reds: a guard green on the sparse tree read nothing the sparse paths hold.
+        head_root = ""
+        if reds and sparse(repo):
+            head_tmp = tempfile.mkdtemp(prefix="static-checks-head-")
+            head_root = head_tmp
+            try:
+                export(repo, args.head, Path(head_tmp))
+                print(f"static checks: the checkout is sparse; {len(reds)} red guard(s) run again on a full export "
+                      f"of {args.head}")
+                again = {n: pool.submit(run, on_merge(cmd, merge_base), Path(head_tmp))
+                         for n, cmd, _ in guards if n in reds}
+                results.update({n: f.result() for n, f in again.items()})
+            except (OSError, subprocess.CalledProcessError) as error:
+                print(f"static checks: the checkout is sparse and {args.head} did not export ({error}); the sparse "
+                      "results stand")
+            finally:
+                shutil.rmtree(head_tmp, ignore_errors=True)
+    roots = (str(repo), str(base_root), head_root)
     new = judge(results, base_results, roots)
     lines = ["| check | merge | base | seconds |", "|---|---|---|---|"]
     for name, (rc, out, secs) in results.items():
@@ -632,7 +671,9 @@ def main(argv: list[str] | None = None) -> int:
             kind = "error" if name in new else "warning"
             base = base_results.get(name)
             added = added_findings(out, base[1], roots) if base and base[0] != 0 else []
-            what = ("this pull request turns it red" if name in new and not added
+            what = ("the guard cannot judge this tree, so it is no verdict on this pull request"
+                    if cannot_judge((rc, out, secs))
+                    else "this pull request turns it red" if name in new and not added
                     else f"this pull request adds {len(added)} finding(s) to a guard the base has red" if added
                     else "the base is red too with every finding here, so it is base debt")
             print(f"::group::{name}: {what}")

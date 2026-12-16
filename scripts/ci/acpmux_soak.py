@@ -64,6 +64,15 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
 from ci_process_tree import terminate as terminate_tree  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 # The harness: an ACP agent over stdio (JSON-RPC, one object per line) that answers every prompt with
 # its own text. Standard library only, so the soak needs nothing outside scripts/ci.
@@ -466,9 +475,9 @@ def reap_leftovers(root: Path, home: Path, grace: float = 5.0) -> list[dict]:
         with contextlib.suppress(OSError):
             os.kill(pid, signal.SIGKILL)
     if found:
-        print(f"::warning title=acpmux soak::{len(found)} process(es) the soak started outlived `daemon stop "
-              f"--end-agents`; ended ({len(left)} needed SIGKILL): "
-              + "; ".join(f"{pid}: {command[:200]}" for pid, command in sorted(found.items())))
+        safe_print(f"::warning title=acpmux soak::{len(found)} process(es) the soak started outlived `daemon stop "
+                   f"--end-agents`; ended ({len(left)} needed SIGKILL): "
+                   + "; ".join(f"{pid}: {command[:200]}" for pid, command in sorted(found.items())))
     return [{"pid": pid, "command": command[:400], "killed": pid in left} for pid, command in sorted(found.items())]
 
 
