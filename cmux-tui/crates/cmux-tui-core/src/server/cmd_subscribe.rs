@@ -26,6 +26,11 @@ mod sidebar_doc_follow;
 use sidebar_doc_follow::Follower as SidebarDocFollower;
 pub(crate) use sidebar_doc_follow::SIDEBAR_DOC_DELTAS_CAPABILITY;
 
+#[path = "personal_follow.rs"]
+mod personal_follow;
+use personal_follow::Follower as PersonalFollower;
+pub(crate) use personal_follow::PERSONAL_DELTAS_CAPABILITY;
+
 pub(super) fn subscribe_activity(
     mux: &Arc<Mux>,
     client: u64,
@@ -139,6 +144,12 @@ pub(super) fn subscribe_command(
         && page_events.is_none()
         && mux.control_clients().supports_capability(client, SIDEBAR_DOC_DELTAS_CAPABILITY))
     .then(|| SidebarDocFollower::start(mux));
+    // Read after the subscription exists, as the document above: a `list-personal` the client
+    // reads from here on is this state or a later one (server/personal_follow.rs).
+    let mut personal_rows = (surface.is_none()
+        && page_events.is_none()
+        && mux.control_clients().supports_capability(client, PERSONAL_DELTAS_CAPABILITY))
+    .then(|| PersonalFollower::start(mux, client));
     let writer = writer.clone();
     let outbound_stream = writer.start_stream(&subscription_overflow_json())?;
     std::thread::Builder::new().name("mux-events-out".into()).spawn(move || {
@@ -390,6 +401,14 @@ pub(super) fn subscribe_command(
                     ) =>
                 {
                     continue;
+                }
+                // With the rows that changed since this subscription was last told, for a
+                // subscriber that follows them (`personal-deltas-v1`).
+                MuxEvent::PersonalChanged { personal_revision } if personal_rows.is_some() => {
+                    match personal_rows.as_mut() {
+                        Some(follower) => follower.changed(&event_mux, *personal_revision),
+                        None => subscribed_event_json(&event),
+                    }
                 }
                 MuxEvent::PairingRequested(challenge) => json!({
                     "event": "pairing-requested",

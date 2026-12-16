@@ -122,6 +122,19 @@ public struct WorkspaceScreen: View {
 
     private var source: WorkspaceTabsSource { holder.source(makeSource) }
 
+    @Environment(\.colorScheme) private var appearance
+
+    // On iPadOS 26 the navigation bar changes its symbols, but keeps the window's
+    // glass. Put both controls beside the strip when the page needs different glass.
+    private var stripOwnsButtons: Bool {
+        if #available(iOS 27.0, *) { return false }
+        guard UIDevice.current.userInterfaceIdiom == .pad, splitDetail != nil, horizontalTabs, !showsGrid,
+              let id = source.activeTabID,
+              let tab = source.tabs.first(where: { $0.id == id }),
+              let scheme = tab.toolbarColorScheme(in: appearance) else { return false }
+        return scheme != appearance
+    }
+
     private var tabsTheme: TabsKitTheme {
         var theme = TabsKitTheme.mobile
         theme.metrics.controlsEdge = toolbarPlacement.controlsEdge
@@ -132,6 +145,9 @@ public struct WorkspaceScreen: View {
             theme.metrics.exitSymbol = WorkspaceSplitDetail.toggleSymbol
             theme.metrics.exitLabel = splitDetail.toggleLabel
             theme.metrics.exitHint = ""
+            if stripOwnsButtons {
+                theme.metrics.stripButtonIDs = (exit: "workspace.sidebarToggle", tabs: "workspace.tabs")
+            }
             // The list, on its own opaque ground, covers the page's leading inset while it shows:
             // the zoom and the dock's landing run from the page past it.
             theme.metrics.leadingInsetCovered = splitDetail.listShown.wrappedValue
@@ -139,18 +155,21 @@ public struct WorkspaceScreen: View {
         // A swipe on the page pages between tabs, never from the back swipe's strip (`WorkspaceBackSwipe`).
         theme.metrics.pageSwipeEdge = EdgeBackSwipe.stripWidth
         theme.metrics.hostBar = hostBar
+        if hostBar, UIDevice.current.userInterfaceIdiom == .pad {
+            // The native column may already start below the window's status and tab bars.
+            theme.metrics.minimumTopInset = 0
+        }
         return theme
     }
 
     /// A pushed page's Back and Tabs are the navigation bar's own items (`TabsKitTheme.Metrics.hostBar`),
     /// so a push or pop morphs the list's bar into the page's and back, as Mail's and Conductor's do
-    /// (Aziz, 2026-12-06). A split view's detail (iPhone Duo's inner display) has the same bar on iOS 27,
-    /// with the sidebar toggle where Back is: its items line up with the list's bar and, in landscape,
-    /// join the tab bar's side strip, as Safari's do. Before iOS 27 the detail keeps the kit's own row.
+    /// (Aziz, 2026-12-06). In a split the sidebar toggle takes Back's place. Native iPad details
+    /// share the list's system toolbar layout on iOS 26 too. Duo keeps the kit's row until iOS 27.
     private var hostBar: Bool { Self.usesHostBar(splitDetail: splitDetail != nil) }
 
-    static func usesHostBar(splitDetail: Bool) -> Bool {
-        guard splitDetail else { return true }
+    static func usesHostBar(splitDetail: Bool, idiom: UIUserInterfaceIdiom = UIDevice.current.userInterfaceIdiom) -> Bool {
+        guard splitDetail, idiom != .pad else { return true }
         if #available(iOS 27.0, *) { return true }
         return false
     }
@@ -183,7 +202,8 @@ public struct WorkspaceScreen: View {
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .navigationBarOwned(hostBar ? .visible : .hidden)
-            .modifier(WorkspaceHostBar(source: source, shown: hostBar, splitDetail: splitDetail, showsGrid: $showsGrid, requestsCloseAll: $requestsCloseAll))
+            .modifier(WorkspaceHostBar(source: source, shown: hostBar, splitDetail: splitDetail,
+                                       stripOwnsButtons: stripOwnsButtons, showsGrid: $showsGrid, requestsCloseAll: $requestsCloseAll))
             // The back swipe: from the leading edge only, ahead of the page's own drags there.
             .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
@@ -444,10 +464,17 @@ struct WorkspaceHostBar: ViewModifier {
     let shown: Bool
     /// Beside the list (iPhone Duo's inner display): no Back, the sidebar toggle in its place.
     var splitDetail: WorkspaceSplitDetail? = nil
+    var stripOwnsButtons = false
     @Binding var showsGrid: Bool
     @Binding var requestsCloseAll: Bool
 
+    /// Select Tabs supplies its own controls and selection count across the row.
+    func showsGridTitle(idiom: UIUserInterfaceIdiom) -> Bool {
+        showsGrid && (idiom != .pad || !source.isSelectingTabs)
+    }
+
     func body(content: Content) -> some View {
+        let showTitle = showsGridTitle(idiom: UIDevice.current.userInterfaceIdiom)
         if shown {
             content
                 // On the page the bar shows no title at all: the strip is in its place, and a title (or
@@ -456,7 +483,7 @@ struct WorkspaceHostBar: ViewModifier {
                 // the page for VoiceOver and the back menu.
                 .navigationTitle(source.workspace?.title ?? "")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar(removing: showsGrid ? nil : .title)
+                .toolbar(removing: showTitle ? nil : .title)
                 // The strip, and the grid's More, sit in the bar's row: the bar keeps only its own
                 // controls' touches while this page is on top (`NavigationBarPassThrough`).
                 .background(NavigationBarPassThroughMarker())
@@ -464,7 +491,7 @@ struct WorkspaceHostBar: ViewModifier {
                 .toolbar {
                     // The split's detail is its stack's root, so it has no Back: the list's toggle
                     // takes Back's place, on the page and in the grid, as Safari's sidebar button does.
-                    if let splitDetail, !(showsGrid && source.isSelectingTabs) {
+                    if let splitDetail, !stripOwnsButtons, !(showsGrid && source.isSelectingTabs) {
                         ToolbarItem(placement: .topBarLeading) {
                             Button {
                                 source.leaveForList(.toggle)
@@ -474,28 +501,28 @@ struct WorkspaceHostBar: ViewModifier {
                             .accessibilityIdentifier("workspace.sidebarToggle")
                         }
                     }
-                    if showsGrid {
+                    if showTitle {
                         ToolbarItem(placement: .principal) {
                             WorkspaceGridTitle(source: source, shown: true)
                         }
                         .sharedBackgroundVisibility(.hidden)
+                    }
+                    if showsGrid && !source.isSelectingTabs {
                         // The grid's More is the bar's own item, so a pop from the grid morphs it into
                         // the list's filter and compose, as Back morphs into its sidebar button (Aziz,
                         // 2026-12-08). Select Tabs draws its own Close | More and Done.
-                        if !source.isSelectingTabs {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Menu {
-                                    Button("Close All Tabs", systemImage: "xmark", role: .destructive) { requestsCloseAll = true }
-                                    // The workspace's own actions (Rename, Pin, its group,
-                                    // Duplicate, Close Workspace), under the rows about every tab.
-                                    WorkspaceGridMenuRows(source: source)
-                                } label: {
-                                    Label("More", systemImage: "ellipsis")
-                                }
-                                .accessibilityIdentifier("tabs.overview.more")
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Menu {
+                                Button("Close All Tabs", systemImage: "xmark", role: .destructive) { requestsCloseAll = true }
+                                // The workspace's own actions (Rename, Pin, its group,
+                                // Duplicate, Close Workspace), under the rows about every tab.
+                                WorkspaceGridMenuRows(source: source)
+                            } label: {
+                                Label("More", systemImage: "ellipsis")
                             }
+                            .accessibilityIdentifier("tabs.overview.more")
                         }
-                    } else {
+                    } else if !showsGrid && !stripOwnsButtons {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
                                 // The page's field gives up the keyboard before the zoom turns the

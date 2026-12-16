@@ -215,7 +215,13 @@ export function AddAccountPanel({
   const [error, setError] = useState<string>();
   const copilot = family === "copilot" || family === "github-copilot-cli";
   const muse = family === "muse" || family === "muse-code";
-  const brand = known ? t(known.brand) : copilot ? agentDisplayName("copilot") : muse ? agentDisplayName("muse") : (harnessName ?? family);
+  const brand = known
+    ? t(known.brand)
+    : copilot
+      ? agentDisplayName("copilot")
+      : muse
+        ? agentDisplayName("muse")
+        : (harnessName ?? family);
   // The family's own name for a CLI cmux has no product name for ("gemini login"), never the
   // generic "CLI login", which the sentences around it would double ("the CLI login login").
   const cli = known ? t(known.cli) : brand;

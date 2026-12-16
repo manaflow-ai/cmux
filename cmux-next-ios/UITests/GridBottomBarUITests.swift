@@ -23,10 +23,10 @@ final class GridBottomBarUITests: XCTestCase {
     @MainActor func testBottomLight() { walk(placement: "bottom", appearance: "light") }
     @MainActor func testBottomDark() { walk(placement: "bottom", appearance: "dark") }
 
-    /// The mock workspaces: `release 0.64` (one zsh tab), `cmux.com` (an agent and a terminal) and
-    /// `strip` with 47 generated tabs in its first pane beside its other three (`CMUX_MOBILE_MOCK_STRIP_TABS`).
-    static let cases: [(count: Int, workspace: String, stripTabs: Int?)] = [
-        (1, "ws-release", nil), (2, "ws-web", nil), (50, "ws-strip", 47),
+    /// The release and web workspaces have fixed tabs. The strip fixture generates
+    /// a single pane containing exactly the requested number of tabs.
+    static let cases: [(count: Int, workspace: String)] = [
+        (1, "ws-release"), (2, "ws-web"), (50, "ws-strip"),
     ]
 
     @MainActor
@@ -37,7 +37,7 @@ final class GridBottomBarUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
-            if let n = c.stripTabs { app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP_TABS"] = "\(n)" }
+            if c.workspace == "ws-strip" { app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP_TABS"] = "\(c.count)" }
             app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                     "-cmuxMobile.settings.appearance", appearance,
                                     "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light",
