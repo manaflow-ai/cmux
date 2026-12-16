@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49820098398",
+  "recorded_at": "2026-12-16T14:43:42Z",
+  "reason": "cmux-tui e7a3d3842cf0 changes the image's cmux-tui (pinned 49bc7da6ea0a)",
+  "dry_run": false,
+  "cmux_tui": "e7a3d3842cf0cbaade0750e4b78fddf23256d240",
+  "fixes": [
+    {
+      "sha": "f4eee850a535f5a34b6649ba68b636c7f4e09c93",
+      "mergedAt": "2026-12-16T05:57:59-08:00",
+      "subject": "fix(cmux-tui): map list_workspaces_delta::have::Have in SDK schema checker (#85722)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T14:43:42Z",
+    "snapshot_id": "sh-c2f6182e88564e4c9bf2709a056b269f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49820098398): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a42770361949578ee223799b185baaa33452e63c",
+    "image": "cloud-native-auto-e7a3d384-49820098398-1",
+    "revision": "ci-49820098398-1",
+    "at": "2026-12-16T14:43:42Z"
+  },
+  "rolled_back": false
+}
