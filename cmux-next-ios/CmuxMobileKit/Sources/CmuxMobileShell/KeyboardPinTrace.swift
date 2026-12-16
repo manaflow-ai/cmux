@@ -202,6 +202,8 @@ final class KeyboardPinTrace: NSObject {
             let drawnKeyboard = Self.keyboardRect(in: window)
             let keyboardTop = drawnKeyboard?.minY ?? window.bounds.maxY
             let placeholder = announcedEnds.contains { abs($0 - keyboardTop) <= 0.5 }
+            // A keyboard read at a notified end frame (ComposerPullDownFramesUITests skips it).
+            parts.append("kbp=\(placeholder ? 1 : 0)")
             fieldSteps.add(time: CACurrentMediaTime() - start, frame: link.targetTimestamp - start,
                            bottom: rect.maxY, keyboardTop: placeholder ? nil : keyboardTop)
             fieldRest.add(bottom: rect.maxY, keyboardDrawn: drawnKeyboard != nil,
