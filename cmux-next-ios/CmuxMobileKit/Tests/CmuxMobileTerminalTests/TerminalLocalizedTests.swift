@@ -21,7 +21,7 @@ import Testing
         #expect(german("Hide Keyboard") == "Tastatur ausblenden")
         #expect(german("Cursor joystick") == "Cursor-Joystick")
         #expect(german("Customize Keys") == "Tasten anpassen")
-        #expect(german("Control %@") == "Control %@")
+        #expect(german("mobile.terminal.key.controlLetter") == "Control %@")
     }
 
     @Test func composerAndSheetsAreGerman() {
