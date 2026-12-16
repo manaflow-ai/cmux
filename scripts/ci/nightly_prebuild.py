@@ -69,6 +69,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Callable
@@ -844,6 +845,88 @@ def check_handoff(download: Path, run_id: str, expected_source: str, expected_sh
     if problems:
         raise reuse.reuse.Miss("the hand-off does not match: " + "; ".join(problems))
     return manifest
+
+
+# Only the thin NIGHTLY NEXT job hands off its stripped helper. Keep it inside the
+# app for all archive codecs and remove the temporary copy before releasing the
+# builder's kept tree. The signer still runs its usual injection and signing.
+HELPER = Path("nightly-helper/ghostty")
+BUNDLED = PRODUCTS / "cmux.app/Contents/Resources/bin/ghostty"
+
+
+def helper_source() -> str:
+    source = os.environ.get("NIGHTLY_HELPER_SOURCE", "")
+    if (os.environ.get("GITHUB_REF") == "refs/heads/nightly-next"
+            and os.environ.get("NIGHTLY_COMPILE_ARCHS") == "arm64"
+            and re.fullmatch("[0-9a-f]{40}", source) and source == source_sha()):
+        return source
+    return ""
+
+
+def bundle_link() -> bool:
+    return any(p.is_symlink() for p in BUNDLED.parents if PRODUCTS in p.parents)
+
+
+def helper_digest(path: Path) -> str:
+    try:
+        if (path.is_symlink() or not path.is_file() or not os.access(path, os.X_OK)
+                or not 0 < path.stat().st_size <= 128 * 1024**2):
+            return ""
+        archs = run_bounded(["/usr/bin/lipo", "-archs", str(path)], check=True, capture_output=True,
+                            text=True, timeout=10).stdout.split()
+        return sha256_file(path) if archs == ["arm64"] else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+@contextmanager
+def pack_helper():
+    if (os.environ.get("GITHUB_JOB") not in PRODUCER_JOBS or not helper_source()
+            or HELPER.parent.is_symlink() or bundle_link()):
+        yield ""
+        return
+    digest = helper_digest(HELPER)
+    if not digest:
+        yield ""
+        return
+    try:
+        target = BUNDLED.open("xb")
+    except OSError:
+        # Never overwrite a kept product, or create a missing bundle directory.
+        yield ""
+        return
+    try:
+        with target, HELPER.open("rb") as source:
+            shutil.copyfileobj(source, target)
+        BUNDLED.chmod(0o755)
+        if sha256_file(BUNDLED) != digest:
+            raise RuntimeError("Ghostty helper changed while packing")
+        yield digest
+    finally:
+        BUNDLED.unlink()
+
+
+def install_helper() -> None:
+    # The handoff already passed take. Require the same run's independent
+    # producer outputs too, excluding legacy archives without a source or hash.
+    digest = os.environ.get("PREBUILT_HELPER_SHA256", "")
+    source = helper_source()
+    if (os.environ.get("GITHUB_JOB") != CONSUMER_JOB or not HEX64_RE.fullmatch(digest)
+            or not HEX64_RE.fullmatch(os.environ.get("PREBUILT_APP_SHA256", ""))
+            or not source or os.environ.get("PREBUILT_APP_SOURCE_SHA") != source
+            or bundle_link() or HELPER.parent.is_symlink() or helper_digest(BUNDLED) != digest):
+        return
+    HELPER.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=HELPER.parent) as tmp:
+        candidate = Path(tmp) / "ghostty"
+        shutil.copyfile(BUNDLED, candidate)
+        if sha256_file(candidate) != digest:
+            return
+        candidate.chmod(0o755)
+        candidate.replace(HELPER)
+    with open(os.environ["GITHUB_ENV"], "a") as env:
+        env.write("NIGHTLY_LOCAL_HELPER_HIT=true\n")
+    print(f"::notice title=nightly prebuild::verified the builder's arm64 Ghostty helper {digest}")
 
 
 def emit(name: str, value: str) -> None:
@@ -1908,12 +1991,16 @@ def main(argv: list[str] | None = None) -> int:
             # The staged app is already complete and verified, so copy it across the volume boundary.
             shutil.copytree(STAGING, PRODUCTS, symlinks=True)
             shutil.rmtree(STAGING)
+        install_helper()
         return 0
     import nightly_release_product_reuse as reuse
 
     if args.command == "pack":
         try:
-            manifest = pack_handoff(PRODUCTS, Path(args.out))
+            with pack_helper() as digest:
+                manifest = pack_handoff(PRODUCTS, Path(args.out))
+            if digest:
+                emit("helper_sha256", digest)
         except (OSError, RuntimeError) as error:
             print(f"::error title=nightly prebuild::{error}")
             return 1

@@ -966,6 +966,84 @@ class HandoffContract(unittest.TestCase):
             unpack.assert_not_called()
             service.assert_called_once()
 
+class GhosttyHandoff(unittest.TestCase):
+    def setUp(self):
+        cwd = os.getcwd()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(tmp.name)
+        env = patch.dict(os.environ, {
+            "GITHUB_REF": "refs/heads/nightly-next", "GITHUB_JOB": pb.BUILD_JOB,
+            "GITHUB_RUN_ID": RUN, "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": "outputs",
+            "GITHUB_ENV": "env", "NIGHTLY_HELPER_SOURCE": "a" * 40, "NIGHTLY_BUILD_SHA": "a" * 40,
+            "NIGHTLY_COMPILE_ARCHS": "arm64", "CMUX_BUILD_CLEAN_ENV": "trusted-only-runner",
+            "CMUX_CI_FLEET_CACHE_OFF": "1", "NIGHTLY_PREBUILD_CODEC": "gz", "HOME": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        lipo = patch.object(pb, "run_bounded", return_value=types.SimpleNamespace(stdout="arm64\n"))
+        self.lipo = lipo.start()
+        self.addCleanup(lipo.stop)
+        pb.HELPER.parent.mkdir()
+        pb.HELPER.write_bytes(b"stripped helper")
+        pb.HELPER.chmod(0o755)
+        pb.BUNDLED.parent.mkdir(parents=True)
+        app = pb.PRODUCTS / "cmux.app/Contents"
+        (app / "Info.plist").write_text("<plist/>")
+        (app / "Frameworks/Chromium Embedded Framework.framework").mkdir(parents=True)
+        (app / "Helpers/cmux-remote-browser-host.app").mkdir(parents=True)
+
+    def test_verified_archive_supplies_the_helper_and_preserves_the_kept_tree(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(pb.main(["pack"]), 0)
+        self.assertFalse(pb.BUNDLED.exists())
+        outputs = dict(line.split("=", 1) for line in Path("outputs").read_text().splitlines())
+        self.assertEqual(outputs["helper_sha256"], pb.sha256_file(pb.HELPER))
+        pb.HELPER.unlink()
+        os.environ.update(GITHUB_JOB=pb.CONSUMER_JOB, PREBUILT_HELPER_SHA256=outputs["helper_sha256"],
+                          PREBUILT_APP_SOURCE_SHA=outputs["source_sha"], PREBUILT_APP_SHA256=outputs["sha256"])
+        folder = Path("prebuilt-app-handoff")
+        manifest = pb.check_handoff(folder, RUN, "a" * 40, outputs["sha256"])
+        pb.unpack_verified_handoff(folder / pb.ARCHIVE_NAME, manifest, pb.STAGING)
+        self.assertEqual(pb.main(["install"]), 0)
+        self.assertEqual(pb.HELPER.read_bytes(), b"stripped helper")
+        self.assertTrue(os.access(pb.HELPER, os.X_OK))
+        self.assertEqual(Path("env").read_text(), "NIGHTLY_LOCAL_HELPER_HIT=true\n")
+
+    def test_cold_legacy_corrupt_wrong_source_and_wrong_arch_keep_the_fallback(self):
+        os.environ.update(GITHUB_JOB=pb.CONSUMER_JOB, PREBUILT_HELPER_SHA256=pb.sha256_file(pb.HELPER),
+                          PREBUILT_APP_SOURCE_SHA="a" * 40, PREBUILT_APP_SHA256="b" * 64)
+        pb.install_helper()
+        self.assertFalse(Path("env").exists())
+        pb.BUNDLED.write_bytes(b"stripped helper")
+        pb.BUNDLED.chmod(0o755)
+        pb.HELPER.write_bytes(b"untouched")
+        for key, value in (("PREBUILT_HELPER_SHA256", ""), ("PREBUILT_APP_SOURCE_SHA", "c" * 40),
+                           ("PREBUILT_APP_SHA256", ""), ("NIGHTLY_COMPILE_ARCHS", "x86_64"),
+                           ("GITHUB_REF", "refs/heads/rc/test"), ("NIGHTLY_BUILD_SHA", "d" * 40)):
+            with self.subTest(key=key), patch.dict(os.environ, {key: value}):
+                pb.install_helper()
+                self.assertFalse(Path("env").exists())
+        self.lipo.return_value.stdout = "x86_64 arm64"
+        pb.install_helper()
+        self.assertFalse(Path("env").exists())
+        self.lipo.return_value.stdout = "arm64"
+        pb.BUNDLED.write_bytes(b"damaged")
+        pb.install_helper()
+        self.assertFalse(Path("env").exists())
+        self.assertEqual(pb.HELPER.read_bytes(), b"untouched")
+
+    def test_pack_failure_cleans_up_and_never_replaces_a_kept_helper(self):
+        with self.assertRaises(RuntimeError), pb.pack_helper() as digest:
+            self.assertTrue(digest)
+            raise RuntimeError("pack failed")
+        self.assertFalse(pb.BUNDLED.exists())
+        pb.BUNDLED.write_bytes(b"kept")
+        with pb.pack_helper() as digest:
+            self.assertFalse(digest)
+        self.assertEqual(pb.BUNDLED.read_bytes(), b"kept")
+
+
 class Install(unittest.TestCase):
     def test_install_replaces_a_kept_build_tree_that_is_not_empty(self):
         """A kept DerivedData leaves dSYMs and package products in Release; install must not fail on them."""
