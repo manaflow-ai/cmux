@@ -1377,10 +1377,12 @@ jobs:
     needs: [window]
     if: >-
       ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
-    # Why: needs Docker (the Swift 6.2 container); overflow VMs have Docker, and with overflow off a one-job Namespace
-    # VM (Docker, no secrets) takes it. cmux-has-docker had no live runner on 2026-12-14: run 49399740606 sat queued
-    # there 2 h and held this workflow's concurrency group, so every later base autofix was cancelled behind it.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'nscloud-ubuntu-24.04-amd64-4x16' }}
+    # Why: needs Docker (the Swift 6.2 container); overflow VMs have Docker, and with overflow off our own pool takes it
+    # as the owned set [cmux-linux, cmux-has-docker] (a Docker-carrying owned slot, .github/runner-vocabulary.json
+    # carriers.owned). The bare cmux-has-docker label had no live runner on 2026-12-14: run 49399740606 sat queued
+    # there 2 h and held this workflow's concurrency group, so every later base autofix was cancelled behind it. A
+    # Namespace label is reached only through the overflow switch (tests/test_ci_namespace_overflow_read.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-docker"]') }}
     timeout-minutes: 15
     permissions:
       contents: read
