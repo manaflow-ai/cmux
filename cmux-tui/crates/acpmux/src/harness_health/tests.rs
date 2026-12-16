@@ -95,6 +95,13 @@ fn log_in_signs_in_the_account_home_the_check_reads() {
         )),
         Some("CLAUDE_CONFIG_DIR='/Users/me/claude two' claude auth login".into())
     );
+    assert_eq!(
+        login(subject("agy-work", "antigravity", &[("GEMINI_HOME", "/Users/me/agy work")], None)),
+        Some(
+            "GEMINI_HOME='/Users/me/agy work' agy acp --login --gemini-dir '/Users/me/agy work'"
+                .into()
+        )
+    );
     // A profile's own login, in the same home.
     assert_eq!(
         login(subject("codex-sr", "codex", &[("CODEX_HOME", "~/.codex-sr")], Some("sr login"))),
