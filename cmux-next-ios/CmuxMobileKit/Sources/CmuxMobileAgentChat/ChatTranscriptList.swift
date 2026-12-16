@@ -877,11 +877,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// Steady: rows a reload gives their exact height on the main thread at most, and for how long.
     static let steadySyncRows = 96
     static let steadySyncSeconds: Double = 0.045
-    /// Steady: behind a moving list, a changed row of a turn in the list is measured in its reload only this far
-    /// (in screens) from what the reader sees; farther, with the waiting rows (`steadyCommit`).
+    /// Steady: a changed row of a turn in the list is measured in its reload only this far (in screens) from
+    /// what the reader sees; farther, with the waiting rows.
     static let changedNowMargin: CGFloat = 0.5
-    /// Steady: the list's top at the last commit (which way it moves).
-    private var lastCommitTop: CGFloat?
     /// Steady: rows above the list measured ahead.
     static let steadyAhead = 600
     /// Steady: rows each side of the reader that keep their native layouts.
@@ -2645,14 +2643,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Exact heights for the rows in the list that lack one.
         let start = CACurrentMediaTime()
         let visible = collectionView.bounds
-        // Where a changed row of a turn in the list is measured now: two screens either side at rest, and half a
-        // screen behind a moving list (`changedNowMargin`), whose rows there only move away.
-        let moved = visible.minY - (lastCommitTop ?? visible.minY)
-        lastCommitTop = visible.minY
-        let aheadMargin = 2 * screen, behindMargin = Self.changedNowMargin * screen
-        let above = moved > 0.5 ? behindMargin : aheadMargin
-        let below = moved < -0.5 ? behindMargin : aheadMargin
-        let nearForChanged = CGRect(x: visible.minX, y: visible.minY - above, width: visible.width, height: visible.height + above + below)
         let cellWidth = layout.columnWidth
         var budget = Self.steadySyncRows
         var late: [String] = []
@@ -2686,14 +2676,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     continue
                 }
                 // A row of a turn already in the list that changed (a turn ending under a streaming chat) keeps the
-                // height it shows and is measured with the waiting rows when it is screens away from the reader, or
-                // behind a moving list (its height lands off screen, where the held rows keep what they see), or when
-                // its long agent message is laid out off the main thread from now. Measured here, two or three such
-                // SwiftUI rows took 16 to 23 ms of one frame of a fling (the chat bench's stream pass), and a long
-                // message's layout 13 to 18 ms. Ahead of the motion it is measured now: deferred there, it came into
-                // view at its old height and grew on screen (25 pt, a bench run with half a screen either way).
+                // height it shows and is measured with the waiting rows, first among them, when the reader does not see
+                // it (its height lands off screen, where the held rows keep what they see), or when its long agent
+                // message is laid out off the main thread from now. Measured here, two or three such SwiftUI rows took
+                // 16 to 23 ms of one frame of a fling (the chat bench's stream pass), and a long message's layout 13 to 18 ms.
                 if committedTurns.contains(turnID), let shown = layout.height(of: id), let top = layout.top(of: id),
-                   !nearForChanged.intersects(CGRect(x: 0, y: top, width: 1, height: max(shown, 1)))
+                   !visible.insetBy(dx: 0, dy: -Self.changedNowMargin * screen).intersects(CGRect(x: 0, y: top, width: 1, height: max(shown, 1)))
                    || !steady.bodyIsReady(row, width: cellWidth) {
                     turn.items[position].estimate = shown
                     late.append(id)
