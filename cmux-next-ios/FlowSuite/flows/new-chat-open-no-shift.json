@@ -1,0 +1,14 @@
+{
+  "id": "new-chat-open-no-shift",
+  "title": "Opening a workspace whose agent tab is a new chat draws the new-chat prompt where it rests from its first frame: the push slides the page in sideways and nothing moves the prompt up or down on the way or when the push lands",
+  "source": ["regression:new-chat-open-no-shift"],
+  "kit": [],
+  "ui": ["NewChatOpenShiftUITests"],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatEmptyStateFit.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/UITests/NewChatOpenShiftUITests.swift"
+  ]
+}
