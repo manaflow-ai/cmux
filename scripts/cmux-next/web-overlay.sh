@@ -943,7 +943,8 @@ PY
       echo "web-overlay.sh status: no answer in ${deadline}s; it was waiting on: $(cat "$step_file" 2>/dev/null)" >&2
       # The stuck step's processes first, then the signal: bash runs the USR1 trap once its
       # foreground child is gone, and that trap's exit stops this watchdog.
-      for child in $(ps -A -o pid=,ppid= 2>/dev/null | awk -v p="$main" -v me="$BASHPID" '$2 == p && $1 != me { print $1 }'); do
+      me=$BASHPID  # this watchdog's pid; inside the $(...) below BASHPID would be that subshell's
+      for child in $(ps -A -o pid=,ppid= 2>/dev/null | awk -v p="$main" -v me="$me" '$2 == p && $1 != me { print $1 }'); do
         stop_tree "$child"
       done
       kill -USR1 "$main" 2>/dev/null || true
