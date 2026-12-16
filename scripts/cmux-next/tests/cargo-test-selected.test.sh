@@ -68,12 +68,13 @@ native_step=$(awk '
   step { print }
 ' "$ROOT/.github/workflows/cmux-tui.yml")
 [[ -n "$native_step" ]] || fail "full hosted macOS Computer Use step is missing"
-grep -Fq "inputs.mode == 'full'" <<< "$native_step" || fail "native test step must be full-mode only"
-grep -Fq "steps.clippy.outcome != 'skipped'" <<< "$native_step" || fail "native test step must require setup"
-grep -Fq -- 'cargo-test-selected.sh --locked -p cmux-computer-use --lib platform::macos:: -- --test-threads=1' \
-  <<< "$native_step" || fail "native Computer Use selection is missing or does not reject zero tests"
-! grep -Fq -- '--ignored' <<< "$native_step" || fail "live desktop tests must remain opt-in"
-! grep -Fq 'continue-on-error' <<< "$native_step" || fail "native regression failures must stay red"
+step_has() { [[ "$native_step" == *"$1"* ]]; }
+step_has "inputs.mode == 'full'" || fail "native test step must be full-mode only"
+step_has "steps.clippy.outcome != 'skipped'" || fail "native test step must require setup"
+step_has 'cargo-test-selected.sh --locked -p cmux-computer-use --lib platform::macos:: -- --test-threads=1' \
+  || fail "native Computer Use selection is missing or does not reject zero tests"
+! step_has '--ignored' || fail "live desktop tests must remain opt-in"
+! step_has 'continue-on-error' || fail "native regression failures must stay red"
 
 # No selection at all is a usage error, not a silent run.
 run 2 0 "$three" --
