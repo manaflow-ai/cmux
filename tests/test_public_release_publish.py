@@ -58,7 +58,7 @@ class Handoff(unittest.TestCase):
         raw = output.getvalue()
         path = f"actions/artifacts/{ident}"
         self.api[path] = dict(id=ident, name=name, digest=pin(raw)["digest"], expired=False, size_in_bytes=len(raw),
-                              workflow_run=dict(head_sha="a"*40, head_branch="rc/v2.0.1", id=24,
+                              workflow_run=dict(head_sha=self.run_data["head_sha"], head_branch=self.run_data["head_branch"], id=24,
                                                 repository_id=1144115288, head_repository_id=1144115288))
         self.api[path + "/zip"] = raw
         return dict(id=str(ident), digest=pin(raw)["digest"])
@@ -77,18 +77,20 @@ class Handoff(unittest.TestCase):
             cpu = "arm64 x86_64" if arch == "universal" else arch
             name = "build-sign-notarize" + (f" ({arch}, {cpu})" if len(arches) > 1 else "")
             job = dict(name=name, status="completed", conclusion="success",
-                       run_id=24, run_attempt=2, head_sha="a"*40, steps=[dict(name=s, conclusion="success") for s in steps])
+                       run_id=24, run_attempt=2, head_sha=self.run_data["head_sha"],
+                       steps=[dict(name=s, conclusion="success") for s in steps])
             self.jobs.append(job)
             assets = {k: pin(v) for k, v in entries.items()}
             self.files.update({k: dict(**v, state="uploaded") for k, v in assets.items()})
             package = self.archive(100+i, "cmux-release-variant-" + arch, entries)
             mark = "<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>" if arch == "arm64" else ""
             xml = f"""<rss xmlns:sparkle="{p.feeds.SPARKLE[1:-1]}"><channel>
-  <item><sparkle:version>118</sparkle:version>{mark}
-    <enclosure url="{p.feeds.RELEASES}download/v2.0.1/{dmg}" length="6" sparkle:edSignature="fixture"/>
+  <item><sparkle:version>{self.c['build']}</sparkle:version>{mark}
+    <enclosure url="{p.feeds.RELEASES}download/{self.c['tag']}/{dmg}" length="6" sparkle:edSignature="fixture"/>
   </item>
 </channel></rss>"""
-            receipt = dict(arch=arch, source="a"*40, tag="v2.0.1", run="24", attempt="2", build="118", draft="19",
+            receipt = dict(arch=arch, source=self.c["source"], tag=self.c["tag"], run="24", attempt="2",
+                           build=self.c["build"], draft="19",
                            manifest=("f" if conflict and i else "a")*64, artifact_id=package["id"], feed=xml,
                            artifact_digest=package["digest"][7:], assets=assets, verified_at=int(time.time())-12, stage_seconds=2)
             self.c["receipts"][arch] = self.archive(200+i, "cmux-release-receipt-" + arch + "-2",
@@ -186,6 +188,45 @@ class Handoff(unittest.TestCase):
         self.api[selector]["sha"] = "f"*40
         with self.assertRaisesRegex(ValueError, "unreviewed producer"):
             self.promote()
+        self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+
+    def test_public_rc_200_exact_handoff(self):
+        source = "66d4e8493906b7abc2a573e16bca38f3abdc9fbd"
+        self.c.update(source=source, tag="v2.0.0", build="117")
+        self.run_data.update(head_branch="rc/v2.0.0", head_sha=source)
+        self.release.update(tag_name=self.c["tag"], target_commitish=source)
+        self.latest["tag_name"] = "v0.65.2.2"
+        self.api["commits/refs/tags/v2.0.0"] = self.tag = dict(sha=source)
+        selector = ".github/scripts/public_release_tag.py"
+        blobs = {p.PRODUCER: "29ae5fbb5170f605acc69a6a6d4f844c2a1651e3",
+                 selector: "c337460cf7ada749617a33b9848f89e56b760ccc",
+                 ".github/scripts/public_release_prepare.py": "a4d2604cd1c071804f9038ab1edb4bf49e106961",
+                 "scripts/cmux-next/appcast-require-arm64.py": "b6bf0af078175b9f1e257ce20780935b4a4e7ebd"}
+        for sha in (source, "b"*40):
+            self.api.update({f"contents/{file}?ref={sha}": {"sha": blob} for file, blob in blobs.items()})
+        for arches in (["universal"], ["arm64", "x86_64", "universal"]):
+            self.lanes(arches)
+            self.assertFalse(self.promote(False)["fallback_packages"])
+        self.assertEqual(self.preflight.call_count, 2)
+
+        # Even a previously accepted producer must never stand in for these files.
+        for changes in (p.BLOBS, p.TAG_ROUTE, {selector: p.TAG_ROUTE[selector]},
+                        {p.PRODUCER: p.TAG_ROUTE[p.PRODUCER]}, *({file: "f"*40} for file in blobs)):
+            changed = {f"contents/{file}?ref={source}": {"sha": blob} for file, blob in changes.items()}
+            with self.subTest(changes=changes), patch.dict(self.api, changed), self.assertRaisesRegex(
+                    ValueError, "unreviewed producer"):
+                self.promote(False)
+        for obj, key, value in ((self.run_data, "head_branch", "rc/other"), (self.run_data, "head_branch", "main"),
+                                (self.c, "tag", "v1.0.0"), (self.c, "build", "116")):
+            with self.subTest(key=key, value=value), patch.dict(obj, {key: value}), self.assertRaises(ValueError):
+                p.producer(self.c, self.read)
+        with patch.dict(self.run_data, head_sha="b"*40), self.assertRaisesRegex(ValueError, "unreviewed producer"):
+            p.producer(dict(self.c, source="b"*40), self.read)
+        # A pinned preparation still cannot pass check mode under a different live tag.
+        self.tag["sha"] = "09baa46f99f8751460f547a368f83f0301f62c48"
+        with self.assertRaisesRegex(ValueError, "different tag target"):
+            self.promote(False)
         self.assertFalse(self.writes)
         self.publish.assert_not_called()
 
