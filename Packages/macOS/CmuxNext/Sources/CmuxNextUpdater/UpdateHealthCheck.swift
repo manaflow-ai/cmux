@@ -20,7 +20,6 @@ nonisolated public struct UpdateHealthCheck: Sendable {
         public var ok: Bool
         public var commit: String?
         public var checks: [Check]
-        public var failed: [Check] { checks.filter { !$0.ok && $0.reason != "skipped" } }
     }
 
     public struct Decision: Equatable, Sendable {

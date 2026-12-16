@@ -70,13 +70,14 @@ extension UpdaterService {
             log.append("health check: no report (no app answered, or the check timed out)")
             return
         }
-        guard !report.ok else {
-            log.append("health check: passed (\(report.checks.map(\.name).joined(separator: ", ")))")
-            return
+        let kept: (KeptVersion, String?)?
+        if report.ok {
+            kept = nil
+        } else {
+            kept = await Task.detached(priority: .utility) { [keptVersions] in
+                keptVersions.list().first { $0.build == previous }.map { ($0, UpdateHealthCheck.commit(of: $0.bundle)) }
+            }.value
         }
-        let kept = await Task.detached(priority: .utility) { [keptVersions] in
-            keptVersions.list().first { $0.build == previous }.map { ($0, UpdateHealthCheck.commit(of: $0.bundle)) }
-        }.value
         guard let decision = UpdateHealthCheck.decide(report, previousKept: kept != nil,
                                                       runsPickedBuild: runsPickedBuild) else {
             log.append("health check: no verdict")
