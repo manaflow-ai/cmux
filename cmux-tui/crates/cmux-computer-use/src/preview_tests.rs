@@ -391,10 +391,7 @@ fn obsolete_preview_frames_skip_base64_encoding() {
         for i in 0..count {
             let session = format!("s{i}");
             hub.frame_for_generation(&format!("w{i}"), current, b"live");
-            assert_eq!(
-                hub.card(&session).unwrap()["frame"],
-                "data:image/jpeg;base64,bGl2ZQ=="
-            );
+            assert_eq!(hub.card(&session).unwrap()["frame"], "data:image/jpeg;base64,bGl2ZQ==");
         }
         assert_eq!(lines.lock().unwrap().len(), count);
 

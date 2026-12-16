@@ -267,8 +267,9 @@ public actor WorkspaceProjection {
             case .notification:
                 // The event carries text, but unread markers live in the snapshot.
                 throw ProjectionError.needsSnapshot
-            case .other, .surfaceOutput, .macStarting, .sidebarDocument:
-                // (The document's rows change the arrangement, not a row: `WorkspaceSync` rearranges.)
+            case .other, .surfaceOutput, .macStarting, .sidebarDocument, .personalRows:
+                // (The document's rows and the personal order change the arrangement, not a row:
+                // `WorkspaceSync` rearranges.)
                 return nil
             case .treeChanged, .resubscribe:
                 throw ProjectionError.needsSnapshot
