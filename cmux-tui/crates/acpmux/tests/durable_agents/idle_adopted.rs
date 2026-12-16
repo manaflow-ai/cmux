@@ -107,7 +107,7 @@ async fn an_adopted_harness_whose_servers_were_never_kept_hibernates_and_wakes()
     assert!(alive(servers[0]), "the server exited at its start");
     daemon.sigterm();
     // What a build before `StoredLaunch` left: a session that kept none of its servers.
-    let meta_path = daemon.home.join("sessions").join(&session).join("session.json");
+    let meta_path = daemon.saved_meta_path(&session);
     let mut meta: Value = serde_json::from_slice(&std::fs::read(&meta_path).unwrap()).unwrap();
     assert!(!meta["idleLaunch"].is_null(), "this build kept no servers to drop");
     meta.as_object_mut().unwrap().remove("idleLaunch");

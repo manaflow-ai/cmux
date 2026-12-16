@@ -207,7 +207,9 @@ fn unknown_help_topics_suggest_visible_scope_names() {
         let value: Value = serde_json::from_str(&stderr).unwrap();
         assert_eq!(value["code"], "usage.invalid", "{typo}: {stderr}");
         assert!(
-            value["message"].as_str().is_some_and(|message| message.contains(&format!("`{expected}`"))),
+            value["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(&format!("`{expected}`"))),
             "{typo}: {stderr}"
         );
     }
@@ -216,16 +218,19 @@ fn unknown_help_topics_suggest_visible_scope_names() {
 #[test]
 fn prefix_help_matches_suffix_help_for_resource_verbs() {
     let cli = Cli::new();
-    for words in [
-        &["daemon", "stats"][..],
-        &["workspace", "rename"][..],
-        &["tab", "current", "rename"][..],
-    ] {
+    for words in
+        [&["daemon", "stats"][..], &["workspace", "rename"][..], &["tab", "current", "rename"][..]]
+    {
         let prefix: Vec<&str> = std::iter::once("help").chain(words.iter().copied()).collect();
         let suffix: Vec<&str> = words.iter().copied().chain(std::iter::once("--help")).collect();
         let a = cli.run(&prefix);
         let b = cli.run(&suffix);
-        assert!(a.status.success() && b.status.success(), "{words:?}: {:?} {:?}", a.status, b.status);
+        assert!(
+            a.status.success() && b.status.success(),
+            "{words:?}: {:?} {:?}",
+            a.status,
+            b.status
+        );
         assert!(!a.stdout.is_empty(), "{words:?}");
         assert_eq!(a.stdout, b.stdout, "{words:?}");
     }
@@ -550,6 +555,19 @@ fn completion_lists_every_scope() {
         assert!(
             verbs.lines().any(|line| line == verb),
             "`cmux {scope} <Tab>` lacks `{verb}`: {verbs}"
+        );
+    }
+    for (args, expected) in [
+        (&["__complete", "--", "workspace", "--json", "li"][..], "list"),
+        (&["__complete", "--", "--json", "workspace", "li"][..], "list"),
+        (&["__complete", "--", "help", "work"][..], "workspace"),
+        (&["__complete", "--", "help", "star"][..], "start"),
+    ] {
+        let out = cli.run(args);
+        assert!(
+            out.status.success() && text(&out.stdout).lines().any(|line| line == expected),
+            "cmux {args:?}: expected {expected}, got {}",
+            text(&out.stdout)
         );
     }
     for shell in ["zsh", "bash", "fish"] {

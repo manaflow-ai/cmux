@@ -118,7 +118,7 @@ impl PreviewHub {
         self.update(true, f);
     }
 
-    /// A frame or pointer event cannot change stream membership or generation.
+    /// Publish card updates that leave stream membership and generation unchanged.
     fn publish(&self, f: impl FnOnce(&mut State, &mut Out)) {
         self.update(false, f);
     }
@@ -227,7 +227,9 @@ impl PreviewHub {
 
     /// The session's Computer Use is active (its cursor shows): its card runs.
     pub fn activate(&self, session: &str, label: &str) {
-        self.change(|state, out| {
+        // A newly activated card starts without a window. Reactivating an
+        // existing card retains its window; both leave the stream set intact.
+        self.publish(|state, out| {
             state.tick += 1;
             let tick = state.tick;
             let card = state.cards.entry(session.to_string()).or_default();
@@ -350,13 +352,34 @@ impl PreviewHub {
     /// A frame from a particular source generation. Frames arriving after a
     /// handoff are ignored when their source has already been replaced.
     pub fn frame_for_generation(&self, window: &str, generation: u64, jpeg: &[u8]) {
+        self.frame_with_encoder(window, generation, jpeg, |bytes| {
+            Arc::from(format!(
+                "data:image/jpeg;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            ))
+        });
+    }
+
+    fn frame_with_encoder(
+        &self,
+        window: &str,
+        generation: u64,
+        jpeg: &[u8],
+        encode: impl FnOnce(&[u8]) -> Arc<str>,
+    ) {
         if jpeg.is_empty() {
             return;
         }
-        let url: Arc<str> = Arc::from(format!(
-            "data:image/jpeg;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(jpeg)
-        ));
+        // Reject frames already known to be obsolete before doing the
+        // expensive conversion. Never hold the shared mutex while encoding.
+        {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if !state.enabled || generation != state.streaming_generation {
+                return;
+            }
+        }
+        let url = encode(jpeg);
+        // The stream can change during encoding; retain the publication fence.
         self.publish(|state, out| {
             if !state.enabled {
                 return;

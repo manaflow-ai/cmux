@@ -68,15 +68,23 @@ fn reply_classification_is_lazy_and_invalidated_only_by_text_changes() {
     assert!(transcript.message(&chunk("agent_message_chunk", Some("a"), "Let me check the logs.")));
     assert_eq!(transcript.rows.back().and_then(|row| row.reply_style), None);
 
-    assert!(transcript.layout(&view(1000.0, 100.0), &advance)
-        .iter().all(|line| line.style == Style::Quiet));
+    assert!(
+        transcript
+            .layout(&view(1000.0, 100.0), &advance)
+            .iter()
+            .all(|line| line.style == Style::Quiet)
+    );
     assert_eq!(transcript.rows.back().and_then(|row| row.reply_style), Some(Style::Quiet));
 
     // Resizing only changes wrapping. An empty chunk changes neither cache.
     assert!(!transcript.message(&chunk("agent_message_chunk", Some("a"), "")));
     assert_eq!(transcript.rows.back().and_then(|row| row.reply_style), Some(Style::Quiet));
-    assert!(transcript.layout(&view(800.0, 100.0), &advance)
-        .iter().all(|line| line.style == Style::Quiet));
+    assert!(
+        transcript
+            .layout(&view(800.0, 100.0), &advance)
+            .iter()
+            .all(|line| line.style == Style::Quiet)
+    );
 
     assert!(transcript.message(&chunk("agent_message_chunk", Some("a"), " The cache is stale.")));
     assert_eq!(transcript.rows.back().and_then(|row| row.reply_style), None);
@@ -123,6 +131,33 @@ fn layout_wraps_to_the_width_and_stops_at_the_top() {
     let lines = transcript.layout(&view(7.0, 30.0), &Advance::fixed(1.0));
     let texts: Vec<_> = lines.iter().map(|line| line.text).collect();
     assert_eq!(texts, ["ccc", "aaa bbb", "ccc"]);
+}
+
+#[test]
+fn new_glyph_metrics_invalidate_hidden_row_wraps_at_the_same_width() {
+    let mut transcript = Transcript::new();
+    transcript.message(&chunk("agent_message_chunk", Some("a"), "aa bb cc"));
+    transcript.message(&chunk("agent_message_chunk", Some("b"), "d"));
+    let lines = transcript.layout(&view(10.0, 100.0), &Advance::fixed(1.0));
+    assert_eq!(lines.iter().map(|line| line.text).collect::<Vec<_>>(), ["aa bb cc", "d"]);
+
+    // The older row is outside the viewport when the metrics change.
+    let lines = transcript.layout(&view(10.0, 10.0), &Advance::fixed(2.0));
+    assert_eq!(lines.iter().map(|line| line.text).collect::<Vec<_>>(), ["d"]);
+    let lines = transcript.layout(&view(10.0, 100.0), &Advance::fixed(2.0));
+    assert_eq!(lines.iter().map(|line| line.text).collect::<Vec<_>>(), ["aa bb", "cc", "d"]);
+}
+
+#[test]
+fn non_ascii_advance_changes_rewrap_the_same_viewport() {
+    let mut transcript = Transcript::new();
+    transcript.message(&chunk("agent_message_chunk", Some("a"), "éé éé"));
+    let narrow = Advance::new(&[1.0; 95], 1.0);
+    let wide = Advance::new(&[1.0; 95], 3.0);
+    let lines = transcript.layout(&view(10.0, 100.0), &narrow);
+    assert_eq!(lines.iter().map(|line| line.text).collect::<Vec<_>>(), ["éé éé"]);
+    let lines = transcript.layout(&view(10.0, 100.0), &wide);
+    assert_eq!(lines.iter().map(|line| line.text).collect::<Vec<_>>(), ["éé", "éé"]);
 }
 
 #[test]
