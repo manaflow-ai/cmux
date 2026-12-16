@@ -102,7 +102,6 @@ cmux-tui/crates/acpmux/src/hub/pool/spare.rs	2
 cmux-tui/crates/acpmux/src/hub/presence.rs	1
 cmux-tui/crates/acpmux/src/hub/process_preview.rs	1
 cmux-tui/crates/acpmux/src/hub/profile_respawn.rs	1
-cmux-tui/crates/acpmux/src/hub/question_replies.rs	1
 cmux-tui/crates/acpmux/src/hub/queue.rs	2
 cmux-tui/crates/acpmux/src/hub/races.rs	1
 cmux-tui/crates/acpmux/src/hub/route_switch.rs	1
@@ -113,7 +112,7 @@ cmux-tui/crates/acpmux/src/hub/stalled_turn.rs	1
 cmux-tui/crates/acpmux/src/hub/startup.rs	3
 cmux-tui/crates/acpmux/src/hub/subagent_retry.rs	2
 cmux-tui/crates/acpmux/src/hub/subagent_retry_manual.rs	1
-cmux-tui/crates/acpmux/src/hub/subsessions.rs	2
+cmux-tui/crates/acpmux/src/hub/subsessions.rs	1
 cmux-tui/crates/acpmux/src/hub/tasks.rs	1
 cmux-tui/crates/acpmux/src/hub/titles.rs	2
 cmux-tui/crates/acpmux/src/hub/touched.rs	1
