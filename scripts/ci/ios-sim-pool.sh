@@ -194,11 +194,12 @@ submit)
     # The route fixes the repository, the commit (the token's), the script, the artifact and timeout=1800.
     args=()
     for s in "${skips[@]}"; do args+=(--skip "$s"); done
-    nohup bash -c '
+    ( trap '' HUP; exec bash -c '
       public="$1" dir="$2"; shift 2
       python3 -I "$public" run --products "$PRODUCTS" "$@" --out "$dir/result.tgz" --timeout 2400 --queue-timeout 900
       echo $? > "$dir/exit"; date +%s > "$dir/finished"
-    ' _ "$public" "$dir" "${args[@]}" > "$dir/step.log" 2>&1 < /dev/null &
+    ' _ "$public" "$dir" "${args[@]}" ) > "$dir/step.log" 2>&1 < /dev/null &
+    echo $! > "$dir/pid"
     echo "submitted by OIDC to the controller's public route in the background (pid $!)"
     touch "$dir/submitted"
     exit 0
@@ -208,13 +209,18 @@ submit)
   client="$dir/fleet-client"
   args=()
   for s in "${skips[@]}"; do args+=(--arg "skip=$s"); done
-  CMUX_CI_CONTROLLER="$CONTROLLER" nohup bash -c '
+  # Never nohup here: on a fleet Mac's runner, which has no console session, macOS nohup exits 127 with "can't
+  # detach from console" and never runs the command (cmux run 49876601405, job 153703519395, 2026-12-16: no pool
+  # step reached the controller, and collect waited 25 minutes for an exit file nothing would write). An ignored
+  # SIGHUP stays ignored across exec, which is all nohup was for.
+  ( export CMUX_CI_CONTROLLER="$CONTROLLER"; trap '' HUP; exec bash -c '
     client="$1" dir="$2"; shift 2
     python3 "$client/ci-client.py" run --class simulator --os linux --script scripts/ci/ios-sim-linux-test.sh \
       --ref "$HEAD_SHA" --repo manaflow-ai/cmux --env "CMUX_IOS_PRODUCTS=$PRODUCTS" --arg suite=kit "$@" \
       --arg timeout=1800 --artifact artifacts/ios-sim-linux/result.tgz --timeout 2400 --queue-timeout 900
     echo $? > "$dir/exit"; date +%s > "$dir/finished"
-  ' _ "$client" "$dir" "${args[@]}" > "$dir/step.log" 2>&1 < /dev/null &
+  ' _ "$client" "$dir" "${args[@]}" ) > "$dir/step.log" 2>&1 < /dev/null &
+  echo $! > "$dir/pid"
   echo "submitted in the background (pid $!)"
   touch "$dir/submitted"
   ;;
@@ -226,8 +232,17 @@ collect)
   else
     wait_s="${CMUX_IOS_SIM_POOL_WAIT:-1500}"
     end=$(( $(date +%s) + wait_s ))
-    while [[ ! -f "$dir/exit" && $(date +%s) -lt $end ]]; do sleep 2; done
+    pid="$(cat "$dir/pid" 2>/dev/null || true)"
+    gone=""
+    while [[ ! -f "$dir/exit" && $(date +%s) -lt $end ]]; do
+      # A submitter that ended without writing exit never will: stop waiting for it.
+      if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then
+        sleep 1; [[ -f "$dir/exit" ]] || { gone=1; break; }
+      fi
+      sleep 2
+    done
     status="$(cat "$dir/exit" 2>/dev/null || echo unfinished)"
+    [[ -n "$gone" && "$status" == unfinished ]] && status="gone: the submitter ended with no exit status"
     step="$(grep -o -E 'step [0-9a-f]{24}' "$dir/step.log" 2>/dev/null | head -1 | cut -d' ' -f2)"
     if [[ -n "$step" && "$(cat "$dir/route" 2>/dev/null)" != public ]]; then
       python3 "$dir/fleet-client/ci-client.py" artifact "$step" "$dir/result.tgz" >&2 \
