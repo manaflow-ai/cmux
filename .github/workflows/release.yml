@@ -1383,6 +1383,10 @@ jobs:
           phase="assess app with Gatekeeper"
           spctl -a -vv --type execute "$APP_PATH"
           rm -f "$ZIP_SUBMIT"
+          # create-dmg keeps the app's modes. Every user on the Mac must be able to read it (verify-dmg-artifact.sh
+          # refuses owner-only entries; release run 49676786085 failed on a 0600 embedded.provisionprofile), as
+          # notarize-nightly-dmg.sh makes nightly's. Modes are not part of the signature, so this keeps the seal.
+          chmod -R u+rwX,go+rX,go-w "$APP_PATH"
           # create-dmg generates a styled drag-to-install DMG
           phase="create DMG"
           create-dmg \
