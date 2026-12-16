@@ -76,15 +76,15 @@ pub(crate) async fn probe(socket: &Path, delay: Duration) -> Probe {
     }
 }
 
-/// Probe this daemon's `socket` every [`PROBE_EVERY`]; on two drops in a row, remove its entry so
-/// the home watch binds it again. Ends when it removed it (the next start of this task is the
-/// next daemon's).
+/// Probe this daemon's handed-over `socket` every [`PROBE_EVERY`] until it answers a slow sender
+/// once (proving the handed-over listener is healthy) or drops two probes in a row (removing its
+/// entry so the home watch binds a fresh listener).
 pub(super) async fn watch(socket: PathBuf) {
     let mut dropped = 0u32;
     loop {
         tokio::time::sleep(PROBE_EVERY).await;
         match probe(&socket, SLOW_SENDER).await {
-            Probe::Answered => dropped = 0,
+            Probe::Answered => return,
             Probe::Unknown(why) => tracing::debug!("socket probe: no verdict: {why}"),
             Probe::Dropped(why) => {
                 dropped += 1;

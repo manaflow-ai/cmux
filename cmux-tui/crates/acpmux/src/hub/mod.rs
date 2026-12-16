@@ -1099,6 +1099,8 @@ pub struct Hub {
     /// Session ids whose metadata is still live. Closed records remain in `sessions` and on
     /// disk for history, search, export and restore, but list/peer hot paths never walk them.
     pub(super) live_session_ids: StdMutex<std::collections::HashSet<String>>,
+    /// Wakes parked sweepers (e.g. `mcp_swap`) when a live session is added.
+    pub(super) live_session_wake: Arc<Notify>,
     /// Session ids whose agent is running or waiting for a permission (ready, running or waiting).
     /// This is the bounded count peer health reports; closed and idle records stay in `sessions`
     /// for history and are never walked for it.

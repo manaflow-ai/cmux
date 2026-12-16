@@ -105,7 +105,7 @@ fn daemon_run_without_turn_scope(args: &[OsString]) {
     let mut argv = std::env::args_os();
     let (Some(argv0), Ok(exe)) = (argv.next(), std::env::current_exe()) else { return };
     let mut command = std::process::Command::new(exe);
-    command.arg0(argv0).args(argv);
+    command.arg0(argv0).args(argv).envs(cmux_tui_platform::malloc_space::child_env());
     for key in &drop {
         command.env_remove(key);
     }
@@ -352,13 +352,29 @@ fn runtime_workers(args: &[OsString]) -> Option<usize> {
     (bridge_mcp || STDIO_MCP_SERVERS.iter().any(|name| command == name)).then_some(MCP_WORKERS)
 }
 
-/// Each runtime worker's stack: the main thread's default on Linux and macOS, not tokio's 2 MiB.
-/// The daemon's request futures (`server/requests.rs` `dispatch_request` above all) are large in a
-/// debug build, and a worker that polled one deep in adoption overflowed its stack and aborted the
-/// daemon (`tests/durable_agents.rs`, about one run in three on Linux CI). The test processes give
-/// their threads the same stack (`tests/support/daemon_env.rs`), so a hub they run in process polls
-/// these futures on the stack the daemon gives them.
+/// Each runtime worker's stack: 8 MiB in debug builds (the daemon's request futures such as
+/// `dispatch_request` are large unoptimized and overflowed 2 MiB in `tests/durable_agents.rs`),
+/// and 2 MiB in release builds where async state machines are optimized.
+#[cfg(debug_assertions)]
 pub const WORKER_STACK_BYTES: usize = 8 << 20;
+#[cfg(not(debug_assertions))]
+pub const WORKER_STACK_BYTES: usize = 2 << 20;
+
+/// Worker threads for `daemon run`: capped at 2–4 by default so an idle daemon does not keep a
+/// Tokio worker thread per CPU core alive; overridable via `ACPMUX_WORKERS`.
+fn daemon_workers() -> usize {
+    daemon_workers_from(
+        std::env::var("ACPMUX_WORKERS").ok().as_deref(),
+        std::thread::available_parallelism().ok().map(std::num::NonZeroUsize::get),
+    )
+}
+
+fn daemon_workers_from(override_val: Option<&str>, parallelism: Option<usize>) -> usize {
+    if let Some(n) = override_val.and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n > 0) {
+        return n;
+    }
+    parallelism.map(|n| n.clamp(2, 4)).unwrap_or(2)
+}
 
 #[cfg(test)]
 fn runtime(args: &[OsString]) -> std::io::Result<tokio::runtime::Runtime> {
@@ -381,6 +397,7 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
             crate::gauges::runtime_unparked();
         });
     }
+    let workers = workers.or_else(|| daemon.then(daemon_workers));
     if let Some(workers) = workers {
         builder.worker_threads(workers);
     }

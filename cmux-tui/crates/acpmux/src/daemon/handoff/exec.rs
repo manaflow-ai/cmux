@@ -28,7 +28,11 @@ pub(super) fn exec_with(
     for fd in fds {
         super::set_cloexec(*fd, false);
     }
-    let error = std::process::Command::new(program).arg0(arg0).args(args).exec();
+    let error = std::process::Command::new(program)
+        .arg0(arg0)
+        .args(args)
+        .envs(cmux_tui_platform::malloc_space::child_env())
+        .exec();
     for fd in fds {
         super::set_cloexec(*fd, true);
     }

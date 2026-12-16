@@ -29,9 +29,15 @@ pub(crate) struct PeerTable {
     /// One writer at a time; also the ordering fence for a change of the registry.
     writer: Mutex<()>,
     current: arc_swap::ArcSwap<Map>,
+    /// Wakes parked peer sweepers (e.g. `peer_cold`) when a peer is inserted.
+    added: Arc<tokio::sync::Notify>,
 }
 
 impl PeerTable {
+    /// Handle notified whenever a peer is inserted into the table.
+    pub(crate) fn added_notify(&self) -> Arc<tokio::sync::Notify> {
+        self.added.clone()
+    }
     /// The peer registered under `name` now, with no lock.
     pub(crate) fn get(&self, name: &str) -> Option<Arc<Peer>> {
         self.current.load().get(name).cloned()
@@ -81,7 +87,9 @@ impl PeerGuard<'_> {
     }
 
     pub(crate) fn insert(&mut self, name: String, peer: Arc<Peer>) -> Option<Arc<Peer>> {
-        self.change(|m| m.insert(name, peer))
+        let prev = self.change(|m| m.insert(name, peer));
+        self.table.added.notify_one();
+        prev
     }
 
     pub(crate) fn remove(&mut self, name: &str) -> Option<Arc<Peer>> {

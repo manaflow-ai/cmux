@@ -650,6 +650,8 @@ impl Swap for ExeSwap {
         }
         // The unmanaged path must not inherit a launchd marker from the daemon that spawned it.
         successor.env_remove("XPC_SERVICE_NAME");
+        // macOS: malloc_space::forget() cleared the launch var at startup; re-enable it for the successor.
+        successor.envs(cmux_tui_platform::malloc_space::child_env());
         let mut child = successor
             .args(handover_args(&self.args))
             .stdin(cmux_process::Stdio::null())

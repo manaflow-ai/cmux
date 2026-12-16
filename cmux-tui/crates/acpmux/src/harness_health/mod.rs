@@ -564,7 +564,7 @@ impl HealthService {
         let saved = settings
             .cache
             .as_deref()
-            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|p| crate::store::write_if_changed::read_noted(p, |p| std::fs::read(p).ok()))
             .and_then(|b| serde_json::from_slice::<Vec<HarnessHealth>>(&b).ok());
         if let Some(mut rows) = saved {
             // A saved plan predates this binary's target binding. Keep its
@@ -621,6 +621,7 @@ impl HealthService {
         }
         let detail = detail.into();
         let cache = self.settings.lock().unwrap_or_else(PoisonError::into_inner).cache.clone();
+        let mut to_save: Option<Vec<HarnessHealth>> = None;
         self.update_rows(|rows| {
             let row = rows.iter_mut().find(|row| row.id == id);
             self.acp_auth
@@ -634,10 +635,13 @@ impl HealthService {
             row.auth = Auth::SignedIn;
             row.auth_detail = Some(detail);
             row.checked_at = now_ms();
-            if let Some(path) = cache.as_deref() {
-                save(path, rows);
+            if cache.is_some() {
+                to_save = Some(rows.clone());
             }
         });
+        if let (Some(path), Some(rows)) = (cache.as_deref(), to_save.as_deref()) {
+            save(path, rows);
+        }
     }
 
     /// The first check: callers that ask before any check ended share one (the
@@ -813,10 +817,10 @@ fn rebind_cached_logins(rows: &mut [HarnessHealth], subjects: &[Subject]) {
 
 fn save(path: &Path, rows: &[HarnessHealth]) {
     let Ok(body) = serde_json::to_vec_pretty(rows) else { return };
-    // Owner-only whatever the umask, through a new temporary file each time.
-    // The disk writer (`disk_writer.rs`) writes it and logs a failure; the next check saves
-    // again.
-    crate::config::write_atomic_later(path, body);
+    // Owner-only whatever the umask, through a new temporary file only when the bytes changed.
+    if let Err(e) = crate::store::write_if_changed::write_atomic_if_changed(path, &body) {
+        tracing::warn!(path = %path.display(), "harness health could not be stored: {e:#}");
+    }
 }
 
 /// How many subjects a check probes at once. Every subject starts its agent CLI, and the

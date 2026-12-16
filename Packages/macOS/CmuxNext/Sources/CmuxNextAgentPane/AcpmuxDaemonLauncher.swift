@@ -81,6 +81,13 @@ nonisolated enum AcpmuxDaemonLauncher {
         // The owning app (acpmux `daemon/owner_exit.rs`): after this app exits, the daemon stops
         // once no client, agent, turn or task keeps it, instead of running on with nothing to do.
         variables[ownerAppPidKey] = String(ProcessInfo.processInfo.processIdentifier)
+        // macOS's malloc keeps freed pages dirty unless MallocSpaceEfficient=1 is set at exec
+        // (`cmux-tui-platform/src/malloc_space.rs`). acpmux clears both on startup so its own
+        // children inherit the system default.
+        if variables["MallocSpaceEfficient"] == nil && inherited["MallocSpaceEfficient"] == nil {
+            variables["MallocSpaceEfficient"] = "1"
+            variables["CMUX_MALLOC_SPACE_EFFICIENT"] = "1"
+        }
         return variables
     }
 

@@ -78,17 +78,26 @@ pub(crate) struct SwapPlan {
 }
 
 impl Hub {
-    /// Every [`SWEEP_EVERY`] from now, move live Claude Code chats onto their user servers' new
-    /// registrations.
+    /// Every [`SWEEP_EVERY`] while live chats exist, move live Claude Code chats onto their user
+    /// servers' new registrations. Parks with no timer when no live chats exist.
     pub(super) fn sweep_mcp_swaps(self: &Arc<Self>) {
         let hub = Arc::downgrade(self);
         self.scope.spawn_until_cancelled("mcp-swap-sweep", async move {
-            let mut every = tokio::time::interval(SWEEP_EVERY);
-            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut seen = HashMap::new();
             loop {
-                every.tick().await;
                 let Some(hub) = hub.upgrade() else { return };
+                if hub.live_session_handles().is_empty() {
+                    seen.clear();
+                    let wake = hub.live_session_wake.clone();
+                    let notified = wake.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    if hub.live_session_handles().is_empty() {
+                        drop(hub);
+                        notified.await;
+                        continue;
+                    }
+                }
                 let pass = hub.swap_moved_servers(&mut seen).await;
                 if pass != SwapPass::default() {
                     tracing::info!(
@@ -99,6 +108,8 @@ impl Hub {
                         "live chats moved onto their MCP servers' new registrations"
                     );
                 }
+                drop(hub);
+                tokio::time::sleep(SWEEP_EVERY).await;
             }
         });
     }

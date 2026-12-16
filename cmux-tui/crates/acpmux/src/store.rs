@@ -27,7 +27,7 @@ pub(crate) mod cold_segments;
 pub use cold::{COLD_FILE, ColdStats, RehydrateHook, StagedCold};
 pub use cold_segments::{ColdMoved, ColdWarmed, SealHook, StagedColdSegments};
 mod superseded;
-mod write_if_changed;
+pub(crate) mod write_if_changed;
 pub use superseded::{Superseded, starts_prompt};
 mod forward_scan;
 mod kind_heads;

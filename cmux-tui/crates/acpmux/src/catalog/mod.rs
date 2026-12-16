@@ -263,16 +263,20 @@ impl CatalogService {
     fn accept(&self, body: &[u8], etag: Option<String>) -> Result<bool, CatalogError> {
         let catalog = schema::parse(body)?;
         let fetched_at = now_ms();
-        let changed = {
+        let (changed, etag_changed) = {
             let mut state = self.state();
             let before = state.catalog.clone();
+            let etag_changed = state.etag != etag;
             state.set_base(catalog);
             let changed = *before != *state.catalog;
             state.source = Source::Fetched;
             state.etag = etag.clone();
             state.fetched_at_ms = Some(fetched_at);
-            changed
+            (changed, etag_changed)
         };
+        if !changed && !etag_changed {
+            return Ok(false);
+        }
         let dir = self.dir.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(dir) = dir {
             let raw: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
