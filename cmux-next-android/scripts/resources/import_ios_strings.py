@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -126,6 +126,51 @@ def collect(root: Path) -> tuple[list[dict], dict[str, int]]:
     return rows, skipped
 
 
+def android_call_sites(android_root: Path | None, resources: set[str]) -> dict[str, list[dict[str, str | int]]]:
+    """Return real Kotlin call sites for generated resources.
+
+    The bridge names remain ``ios_<module>_<key>``. Keeping this report tied to
+    the importer catches stale references without translating route IDs, protocol
+    fields, or demo-only labels.
+    """
+    sites: dict[str, list[dict[str, str | int]]] = defaultdict(list)
+    if android_root is None or not android_root.exists():
+        return {}
+    pattern = re.compile(r"\bR\.string\.(ios_[a-z0-9_]+)\b")
+    for path in sorted(android_root.rglob("*.kt")):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        relative = path.relative_to(android_root).as_posix()
+        for line_number, line in enumerate(text.splitlines(), 1):
+            for resource in pattern.findall(line):
+                if resource in resources:
+                    sites[resource].append({"file": relative, "line": line_number})
+    return dict(sorted(sites.items()))
+
+
+def write_report(report: Path, rows: list[dict], skipped: Counter, android_root: Path | None) -> None:
+    resources = {row["name"] for row in rows}
+    call_sites = android_call_sites(android_root, resources)
+    payload = {
+        "generated": len(rows),
+        "skipped": dict(sorted(skipped.items())),
+        "resources": sorted(resources),
+        "android_call_sites": call_sites,
+        "android_call_site_count": sum(len(sites) for sites in call_sites.values()),
+        "unresolved_android_resources": [],
+    }
+    if android_root is not None and android_root.exists():
+        pattern = re.compile(r"\bR\.string\.(ios_[a-z0-9_]+)\b")
+        referenced = set()
+        for path in android_root.rglob("*.kt"):
+            referenced.update(pattern.findall(path.read_text(encoding="utf-8")))
+        payload["unresolved_android_resources"] = sorted(referenced - resources)
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def write(rows: list[dict], output: Path) -> None:
     stale = set(output.glob("values*/ios_strings.xml"))
     for locale in LOCALES + ADDITIONAL:
@@ -151,10 +196,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ios-root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--report", type=Path, help="write generated-resource and Android call-site metadata")
+    parser.add_argument("--android-root", type=Path, help="Kotlin source root used by --report")
     args = parser.parse_args()
     rows, skipped = collect(args.ios_root)
     write(rows, args.output)
-    print(json.dumps({"generated": len(rows), "skipped": skipped}, sort_keys=True))
+    if args.report:
+        write_report(args.report, rows, skipped, args.android_root)
+    print(json.dumps({"generated": len(rows), "skipped": dict(skipped)}, sort_keys=True))
 
 
 if __name__ == "__main__":

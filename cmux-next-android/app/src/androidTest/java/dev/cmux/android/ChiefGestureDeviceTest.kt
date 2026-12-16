@@ -93,6 +93,9 @@ class ChiefGestureDeviceTest {
         }
         try {
             ui.onNodeWithText("5:55 AM").assertIsDisplayed()
+            // The first leftward direction owns this touch. A reversal on
+            // the same finger must never re-enter reply recognition.
+            ui.onNodeWithContentDescription("Cancel reply").assertDoesNotExist()
             bubble.performTouchInput { moveBy(Offset(160.dp.toPx(), 0f)) }
         } finally {
             bubble.performTouchInput { up() }

@@ -34,6 +34,8 @@ class WorkspaceTabsOverviewDeviceTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val prefs get() = app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
 
+    // The standalone Agent fixture intentionally omits the workspace toolbar.
+    // "tabs" opens the same Agent thread inside a workspace with its real chip.
     private fun launch(scene: String, theme: String = "dark", test: (ActivityScenario<MainActivity>) -> Unit) {
         check(BuildConfig.DEBUG)
         val tab = prefs.getString("tab", null)
@@ -68,7 +70,7 @@ class WorkspaceTabsOverviewDeviceTest {
         try {
             for (placement in listOf("top", "bottom")) {
                 prefs.edit().putString(key, placement).apply()
-                launch("agent") {
+                launch("tabs") {
                     openOverview()
                     val grid = frame("workspace.tabs.grid")
                     val add = frame("workspace.grid.new")
@@ -135,7 +137,7 @@ class WorkspaceTabsOverviewDeviceTest {
 
     @Test fun agentPicturesUseTheLiveTranscriptWidthInBothThemes() {
         for (theme in listOf("light", "dark")) {
-            for (scene in listOf("agent", "agent-tools", "agent-markdown", "agent-error", "agent-incoming")) {
+            for (scene in listOf("tabs", "agent-tools", "agent-markdown", "agent-error", "agent-incoming")) {
                 launch(scene, theme) {
                     compose.waitForIdle()
                     val page = node("workspace.tabs.page").captureToImage()
@@ -169,7 +171,7 @@ class WorkspaceTabsOverviewDeviceTest {
         }
     }
 
-    @Test fun shortPinchKeepsEditorFocusAndCommittedPinchReleasesIt() = launch("agent") {
+    @Test fun shortPinchKeepsEditorFocusAndCommittedPinchReleasesIt() = launch("tabs") {
         compose.onNodeWithText("Reply to Refactor transport layer").performClick()
         compose.onNode(hasSetTextAction()).assertIsFocused()
         fun pinchTo(factor: Float) = node("workspace.tabs.page").performTouchInput {

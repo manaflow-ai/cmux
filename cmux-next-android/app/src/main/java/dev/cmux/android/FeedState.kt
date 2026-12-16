@@ -28,6 +28,28 @@ internal class FeedMarks(private val prefs: SharedPreferences, private val prefi
         return kept.toSet()
     }
 
+    // A menu read has its own per-Mac snapshot. It must never become an
+    // individual, surface-wide write after reconnecting or reopening the app.
+    private var bulkRead by mutableStateOf(load("bulkRead"))
+    val individualReads: Set<String> get() = if (bulkRead.isEmpty()) read else read - bulkRead
+
+    private fun saveReads(ids: Set<String>, bulk: Set<String>) {
+        val kept = ids.toList().takeLast(500)
+        val stored = kept.toSet()
+        prefs.edit().putString("$prefix.read", JSONArray(kept).toString())
+            .putString("$prefix.bulkRead", JSONArray(kept.filter { it in bulk }).toString()).apply()
+        bulkRead = bulk
+        // Preserve active requests older than the on-disk history window.
+        read = ids.filterTo(linkedSetOf()) { it in stored || it in bulk }
+    }
+
+    fun markAll(posts: List<FeedPost>) {
+        if (posts.isEmpty()) return
+        val ids = posts.asReversed().mapTo(linkedSetOf()) { it.id }
+        val all = (read - ids) + ids
+        saveReads(all, bulkRead.intersect(all.toList().takeLast(500).toSet()) + ids)
+    }
+
     private var fromMac = load("acknowledged")
 
     fun importRead(ids: Set<String>) {
@@ -37,8 +59,8 @@ internal class FeedMarks(private val prefs: SharedPreferences, private val prefi
         fromMac = write("acknowledged", fromMac + fresh)
     }
 
-    fun mark(ids: Set<String>) { read = write("read", read + ids) }
-    fun unread(id: String) { read = write("read", read - id) }
+    fun mark(ids: Set<String>) = saveReads((read - ids) + ids, bulkRead)
+    fun unread(id: String) = saveReads(read - id, bulkRead - id)
     fun archive(id: String) {
         mark(setOf(id))
         done = write("done", done + id)

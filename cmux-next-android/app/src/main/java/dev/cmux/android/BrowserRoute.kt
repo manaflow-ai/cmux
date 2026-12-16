@@ -31,6 +31,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import java.util.WeakHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 internal val LocalBrowserOverview = staticCompositionLocalOf<() -> Unit> { {} }
 
@@ -132,6 +133,7 @@ private fun NativeBrowserRoute(
         mutableStateOf(initialUrl.takeIf { demo && scene == "browser-localhost-consent" })
     }
     var stopped by remember { mutableStateOf(false) }
+    val browserUiScope = rememberCoroutineScope()
     val mirror: () -> Unit = { showMirror(state.url) }
     var restored by remember { mutableStateOf(false) }
     val tab by rememberUpdatedState(LocalWorkspaceTab.current)
@@ -441,7 +443,20 @@ private fun NativeBrowserRoute(
         BrowserPreviewConsent(
             target = previewPending,
             macName = macName,
-            cancel = { previewPending = null; state.error = BrowserProblem.MacOnly },
+            cancel = {
+                // Dismiss Material3's dialog composition in its own frame before
+                // replacing it with the unavailable-page surface. Updating both
+                // branches in one click callback can dispose a SubcomposeLayout
+                // while ActivityScenario is tearing down the dialog.
+                previewPending = null
+                val declined = page
+                browserUiScope.launch {
+                    withFrameNanos { }
+                    if (page == declined && previewPending == null && previewApproved != declined) {
+                        state.error = BrowserProblem.MacOnly
+                    }
+                }
+            },
             allow = { target -> previewPending = null; previewApproved = target },
             mirror = { previewPending = null; mirror() },
         )

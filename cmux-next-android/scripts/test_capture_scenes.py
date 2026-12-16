@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import base64
+import json
 import runpy
 import subprocess
 import tempfile
@@ -104,6 +106,18 @@ class CaptureIsolationTests(unittest.TestCase):
                     self.assertEqual(command[:3], ("shell", "am", "instrument"))
                     self.assertEqual(command[command.index("class") + 1], f"dev.cmux.android.SceneCaptureTest#{method}")
                     self.assertEqual(command[-1], capture["RUNNER"])
+
+    def test_multistep_arguments_survive_the_device_shell(self):
+        emulator = Emulator(SERIAL, ADB)
+        steps = [{"op": "tap_text", "value": "Files & Artifacts"}, {"op": "type_tag", "text": "'🧪' $(ignored)"}]
+        item = dict(id="interaction-actions", steps=steps, scene="agent")
+        with tempfile.TemporaryDirectory() as directory, patch.object(emulator, "run", return_value=b"") as invoke:
+            with self.assertRaises(RuntimeError):
+                emulator.interaction(item, "dark", Path(directory))
+            command = invoke.call_args_list[0].args
+            encoded = command[command.index("steps") + 1]
+            self.assertRegex(encoded, "^[A-Za-z0-9+/]+=*$")
+            self.assertEqual(json.loads(base64.b64decode(encoded)), steps)
 
     def test_failed_capture_restores_original_overrides_and_absent_settings(self):
         before = self.device.copy()

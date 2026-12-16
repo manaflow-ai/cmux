@@ -24,26 +24,34 @@ internal suspend fun retryWorkspaceRead(
     unread: Boolean,
     stands: () -> Boolean,
     pause: suspend (Long) -> Unit = { delay(it) },
+    untilAnswered: Boolean = false,
     send: suspend (retry: Boolean) -> Unit,
 ) {
-    withTimeoutOrNull(60_000L) {
+    // A menu read belongs to the linked Mac rather than a single workspace screen.
+    // Wait out daemon restarts until a reply, a refusal or the owner's cancellation.
+    val sticky = untilAnswered && !unread
+    suspend fun attempt() {
         var spacing = 250L
-        for (attempt in 0..7) {
+        var retry = 0
+        while (true) {
             currentCoroutineContext().ensureActive()
-            if (!stands()) return@withTimeoutOrNull
+            if (!stands()) return
             try {
-                send(attempt > 0)
-                return@withTimeoutOrNull
+                send(retry > 0)
+                return
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (unread || !unanswered(e) || attempt == 7) throw e
-                if (!stands()) return@withTimeoutOrNull
+                if (unread || !unanswered(e) || (!sticky && retry == 7)) throw e
+                if (!stands()) return
+                retry++
                 pause(spacing)
                 spacing = (spacing * 2).coerceAtMost(5_000L)
             }
         }
-    } ?: throw LiveError("reply_timeout")
+    }
+    if (sticky) attempt()
+    else withTimeoutOrNull(60_000L) { attempt() } ?: throw LiveError("reply_timeout")
 }
 
 /** Re-list on the connection that will issue the write, then again after

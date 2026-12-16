@@ -13,7 +13,8 @@ private const val CLEAR = "${CSI}H${CSI}2J"
 private const val LEAVE = "${CSI}?1049l"
 private const val ENTER = "${CSI}?1049h$CLEAR"
 private const val CRLF = "\r\n"
-private const val INTRO_TEXT = "git log --on"
+private const val LOG_COMMAND = "git log --oneline --graph -n 18"
+private const val BUILD_COMMAND = "cargo build --release -p cmux-mobile-host"
 private fun color(code: String, text: String) = "$CSI${code}m$text${CSI}0m"
 private fun StringBuilder.line(value: String) = append(value).append(CRLF)
 
@@ -33,7 +34,10 @@ internal class TerminalDemo(private val nowMillis: () -> Long = { System.nanoTim
     private var draft = ""
     private val buffer = StringBuilder()
     private var cursor = 0
-    private var suggestion = false
+    private data class IntroStep(val after: Long, val bytes: String, val command: String? = null, val typed: Int = 0)
+    private val introQueue = ArrayDeque<IntroStep>()
+    private var lastIntro: IntroStep? = null
+    val playingIntro get() = introQueue.isNotEmpty()
     private var escape = ""
     private var lastCR = false
     private var vim: DemoVim? = null
@@ -56,6 +60,10 @@ internal class TerminalDemo(private val nowMillis: () -> Long = { System.nanoTim
     fun intro(scene: String): ByteArray = buildString {
         line("Last login: Mon Oct 12 09:41:07 on ttys004")
         prompt()
+        if (scene == "terminal" || scene.startsWith("terminal-theme-")) {
+            stageIntro()
+            return@buildString
+        }
         line("ls -la")
         listDirectory(null, true)
         prompt()
@@ -65,20 +73,37 @@ internal class TerminalDemo(private val nowMillis: () -> Long = { System.nanoTim
             "terminal-claude" -> "claude"
             "terminal-claude-stream" -> "claude --stream"
             "terminal-links" -> "links"
-            "terminal-long", "terminal-scrollback" -> "cargo build --release -p cmux-mobile-host"
+            "terminal-long", "terminal-scrollback" -> BUILD_COMMAND
             "terminal-streaming" -> "stream 3000 16"
             else -> null
         }
         if (command != null) {
             line(command)
             execute(command)
-        } else {
-            // The iOS screenshot catches the typed intro partway through its second command.
-            // A real key replaces the suggestion, so the first command is never lost.
-            append(INTRO_TEXT)
-            suggestion = true
         }
     }.toByteArray()
+
+    // Match MockTerminalSession's three commands, 500 ms pauses, typing and output
+    // batches. Use the midpoint of its 25–70 ms key interval for repeatable demos.
+    private fun stageIntro() {
+        var due = nowMillis()
+        for (command in listOf("ls -la", LOG_COMMAND, BUILD_COMMAND)) {
+            due += 500
+            for ((index, character) in command.withIndex()) {
+                introQueue.addLast(IntroStep(due, character.toString(), command, index + 1))
+                due += 48
+            }
+            due += 250
+            introQueue.addLast(IntroStep(due, CRLF))
+            val output = buildString { execute(command, staging = true) }.removeSuffix(CRLF).split(CRLF)
+            val build = command == BUILD_COMMAND
+            for (batch in output.chunked(if (build) 3 else 1)) {
+                introQueue.addLast(IntroStep(due, batch.joinToString(CRLF, postfix = CRLF)))
+                due += if (build) 4 else 12
+            }
+            introQueue.addLast(IntroStep(due, buildString { prompt() }))
+        }
+    }
 
     fun resize(cols: Int, rows: Int): ByteArray {
         if (cols <= 0 || rows <= 0 || (cols == this.cols && rows == this.rows)) return byteArrayOf()
@@ -88,6 +113,17 @@ internal class TerminalDemo(private val nowMillis: () -> Long = { System.nanoTim
     }
 
     fun tick(): ByteArray {
+        if (playingIntro) return buildString {
+            val now = nowMillis()
+            // A slow paint can span several output batches. Submit a single PTY
+            // write for all due bytes, bounded by the fixed intro transcript.
+            while (playingIntro && introQueue.first().after <= now) {
+                val step = introQueue.removeFirst()
+                lastIntro = step
+                append(step.bytes)
+            }
+            if (!playingIntro) lastIntro = null
+        }.toByteArray()
         if (streamRow < streamEnd) return buildString {
             repeat(minOf(6, streamEnd - streamRow)) {
                 val n = ++streamRow
@@ -170,14 +206,21 @@ internal class TerminalDemo(private val nowMillis: () -> Long = { System.nanoTim
             return
         }
         if (streamRow < streamEnd && action != "interrupt") return
-        if (suggestion) {
-            suggestion = false
-            if (action == "enter") {
-                line("eline --graph -n 18")
-                execute("git log --oneline --graph -n 18")
+        if (playingIntro) {
+            val step = lastIntro
+            introQueue.clear()
+            lastIntro = null
+            // Return accepts the command being typed. User input takes priority
+            // over demo playback, even when a composer submission arrives mid-run.
+            if (step?.command != null && action == "enter") {
+                line(step.command.drop(step.typed))
+                execute(step.command)
                 return
             }
-            append("${CSI}${INTRO_TEXT.length}D${CSI}K")
+            if (step != null && action != "interrupt") {
+                append("^C")
+                prompt()
+            }
         }
         when (action) {
             "enter" -> {
@@ -251,8 +294,8 @@ internal class TerminalDemo(private val nowMillis: () -> Long = { System.nanoTim
         if (tail > 0) append("${CSI}${tail}D")
     }
 
-    private fun StringBuilder.execute(command: String) {
-        if (command.isNotBlank()) {
+    private fun StringBuilder.execute(command: String, staging: Boolean = false) {
+        if (!staging && command.isNotBlank()) {
             if (history.size == 100) history.removeAt(0)
             history.add(command)
             index = history.size
@@ -324,7 +367,7 @@ internal class TerminalDemo(private val nowMillis: () -> Long = { System.nanoTim
             }
             else -> line("zsh: command not found: $name")
         }
-        prompt()
+        if (!staging) prompt()
     }
 
     private fun draw() = when (program) {

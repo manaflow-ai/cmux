@@ -55,6 +55,50 @@ class FeedTimelineUiTest {
         }
     }
 
+    @Test fun filterMenuUsesTheWorkspaceListAndMarksEvenFilteredOutItems() = launch("feed") {
+        fun filter() = compose.onNodeWithTag("feed.filter").performClick()
+        filter()
+        compose.onNodeWithTag("feed.clearAllNotifications").assertDoesNotExist()
+        compose.onNodeWithText("Notifications").assertDoesNotExist()
+        compose.onNodeWithText("Files").assertDoesNotExist()
+        compose.onNodeWithText("Review changes").assertDoesNotExist()
+        compose.onNodeWithTag("feed.workspace.fleet").assertIsOn()
+        compose.onNodeWithTag("feed.workspace.cmux").assertIsOn().performClick()
+        compose.onNodeWithTag("feed.row.f-question").assertDoesNotExist()
+        filter()
+        compose.onNodeWithTag("feed.workspace.cmux").assertIsOff()
+        compose.onNodeWithTag("feed.markAllRead").assertIsEnabled().performClick()
+        filter()
+        compose.onNodeWithTag("feed.markAllRead").assertIsNotEnabled()
+        compose.onNodeWithTag("feed.workspace.cmux").performClick()
+        compose.onNodeWithTag("feed.row.f-question").assertIsDisplayed()
+        compose.onNodeWithText("Nightly", useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun bulkReadsStayLocalWhenTheStoreIsReopened() = launch("feed") { activity ->
+        val prefs = activity.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
+        val root = feedScope(prefs)
+        val sample = FeedSamples.posts(0L).first()
+        val rows = (1..510).map { sample.copy(id = "row-$it") }
+        val marks = FeedMarks(prefs, root)
+        marks.markAll(rows)
+        assertEquals(510, marks.read.size)
+        assertTrue(marks.individualReads.isEmpty())
+        val reopened = FeedMarks(prefs, root)
+        assertEquals(500, reopened.read.size)
+        assertTrue(reopened.individualReads.isEmpty())
+        reopened.unread("row-1")
+        reopened.mark(setOf("row-1"))
+        assertEquals(setOf("row-1"), FeedMarks(prefs, root).individualReads)
+    }
+
+    @Test fun emptyFeedKeepsWorkspaceTogglesAndDisablesLocalMarkAll() = launch("feed-empty") {
+        compose.onNodeWithTag("feed.filter").performClick()
+        compose.onNodeWithTag("feed.markAllRead").assertIsNotEnabled()
+        compose.onNodeWithTag("feed.workspace.cmux").assertIsOn()
+        compose.onNodeWithTag("feed.clearAllNotifications").assertDoesNotExist()
+    }
+
     @Test fun arrivalsPreserveVisibleReader() = launch("feed") { activity ->
         // Drive an actual arrival while the list is scrolled, between the two measurements.
         lateinit var model: FeedModel

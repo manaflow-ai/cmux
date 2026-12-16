@@ -220,6 +220,16 @@ internal class LiveSession(
     internal fun folderAllowedUpFront(macId: String): Boolean =
         !prefs.contains("folderAccess.$macId") && prefs.getBoolean("folderAllowAll", false)
 
+    /** An active-team, approved link may be reconnecting. A stale menu
+     * cannot confer authority on a new team or login. */
+    internal fun ownsFeedMac(team: String, mac: String): Boolean =
+        !demo && team.isNotBlank() && team == activeTeam.value &&
+            (prefs as? AccountPreferenceLease)?.current == true && !identity.sessionExpired.value &&
+            mac in approved && devices.value.any { it.id == mac && it.teamId == team }
+
+    internal fun linkedForFeed(team: String, mac: String): Boolean =
+        visible.value && ownsFeedMac(team, mac) && devices.value.any { it.id == mac && it.online }
+
     private fun target(requested: String?): String {
         val mac = requested ?: activeMac.value ?: throw LiveError("offline")
         if (!visible.value || demo) throw LiveError("closed")

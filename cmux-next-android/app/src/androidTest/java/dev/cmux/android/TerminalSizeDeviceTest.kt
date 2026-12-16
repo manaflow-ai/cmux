@@ -211,7 +211,9 @@ private val measureGrid = """
   return {
     cols:c, rows:r, changes:window.gridProbe.changes, light, alt, height:innerHeight,
     viewport:Math.max(2,Math.floor((innerHeight-8)/rowHeight)), history:historyRows, continuous, fills,
-    shell:!alt && lines.some(line => line.includes("git log --on")),
+    // Playback continues through git and cargo. The git command may have
+    // scrolled into history by the final keyboard cycle.
+    shell:!alt && Array.from(main.children).some(el => el.textContent.includes("git log --on")),
     output:Math.max(...lines.map(line => Number((line.match(/^#(\d{7}) /)||[])[1]||0))),
     vim:alt && lines[0].includes("# cmux-next") && lines[r-1].includes("README.md"),
     htop:alt && lines[0].includes("0[") && lines[r-1].startsWith("F1") &&

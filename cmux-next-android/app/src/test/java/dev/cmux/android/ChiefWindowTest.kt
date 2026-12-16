@@ -89,6 +89,13 @@ class ChiefWindowTest {
         }
     }
 
+    @Test fun horizontalBubbleGestureLocksItsFirstDirectionAfterSlop() {
+        assertEquals(ChiefHorizontalOwner.UNDECIDED, chiefHorizontalOwner(8f, 0f, 12f))
+        assertEquals(ChiefHorizontalOwner.LEFT, chiefHorizontalOwner(-13f, 0f, 12f))
+        assertEquals(ChiefHorizontalOwner.RIGHT, chiefHorizontalOwner(13f, 0f, 12f))
+        assertEquals(ChiefHorizontalOwner.UNDECIDED, chiefHorizontalOwner(20f, 21f, 12f))
+    }
+
     @Test fun replyMotionOnlyCrossesTheCommitThresholdForDeliveredMessages() {
         assertEquals(0f, chiefReplyOffset(-40f, true), .001f)
         assertEquals(22f, chiefReplyOffset(22f, true), .001f)

@@ -125,6 +125,7 @@ class BrowserDeviceTest {
         compose.onNodeWithText("Mirror from Mac").assertIsDisplayed()
         compose.onNode(hasText("Preview") and hasAnyAncestor(isDialog())).assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("localhost is on the Mac"), timeoutMillis = 10_000)
         compose.onNodeWithText("localhost is on the Mac").assertIsDisplayed()
     }
 

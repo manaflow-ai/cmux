@@ -11,6 +11,8 @@ import android.os.FileObserver
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Choreographer
+import android.webkit.WebView
+import androidx.core.view.allViews
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.view.ViewCompat
@@ -32,6 +34,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -176,7 +181,9 @@ class SceneCaptureTest {
             ActivityScenario.launch<MainActivity>(intent).use { scenario ->
                 compose.waitForIdle()
                 compose.onNodeWithTag("demo.entry.$route", useUnmergedTree = true).assertExists()
-                performInteraction(requireNotNull(args.getString("action")))
+                val steps = args.getString("steps")
+                if (steps != null) performSteps(steps)
+                else performInteraction(requireNotNull(args.getString("action")))
                 compose.waitForIdle()
                 val frame = capture(scenario, route, "default", afterInteraction = true)
                 try {
@@ -198,6 +205,86 @@ class SceneCaptureTest {
                 }
             }
             restore.apply()
+        }
+    }
+
+    /** A toolbar can become enabled before Ghostty paints the first PTY bytes. */
+    private fun awaitTerminalPaint(scenario: ActivityScenario<MainActivity>, intro: Boolean) {
+        val expression = if (intro) {
+            // The first ls or git row may already be in scrollback on a short display.
+            "Array.from(main.children).some(row => row.textContent.includes('git log --on'))"
+        } else "lines().some(row => row.trim().length > 0)"
+        compose.waitUntil(30_000) {
+            val done = CountDownLatch(1)
+            val painted = AtomicBoolean(false)
+            scenario.onActivity { activity ->
+                val web = activity.window.decorView.allViews.filterIsInstance<WebView>().firstOrNull { it.isShown }
+                if (web == null) done.countDown()
+                else web.evaluateJavascript(expression) { result ->
+                    if (result != "true") done.countDown()
+                    else web.postVisualStateCallback(1L, object : WebView.VisualStateCallback() {
+                        override fun onComplete(requestId: Long) {
+                            painted.set(true)
+                            done.countDown()
+                        }
+                    })
+                }
+            }
+            done.await(5, TimeUnit.SECONDS) && painted.get()
+        }
+    }
+
+    private fun performSteps(raw: String) {
+        val steps = org.json.JSONArray(java.util.Base64.getDecoder().decode(raw).decodeToString())
+        require(steps.length() in 1..20)
+        fun nodeText(value: String) = compose.onNodeWithText(value, useUnmergedTree = true)
+        fun nodeTag(value: String) = compose.onNodeWithTag(value, useUnmergedTree = true)
+        fun tapText(value: String) {
+            val node = nodeText(value)
+            runCatching { node.performScrollTo() }
+            node.performClick()
+        }
+        fun tapTag(value: String) {
+            val node = nodeTag(value)
+            runCatching { node.performScrollTo() }
+            node.performClick()
+        }
+        fun input(selector: org.json.JSONObject, value: String) {
+            when {
+                selector.optString("testTag").isNotEmpty() -> nodeTag(selector.getString("testTag")).performTextInput(value)
+                selector.optString("text").isNotEmpty() -> nodeText(selector.getString("text")).performTextInput(value)
+                selector.optString("contentDescription").isNotEmpty() -> compose.onNodeWithContentDescription(selector.getString("contentDescription"), useUnmergedTree = true).performTextInput(value)
+                selector.optBoolean("hasSetTextAction") -> compose.onNode(hasSetTextAction()).performTextInput(value)
+                else -> error("Unsupported input selector")
+            }
+        }
+        for (index in 0 until steps.length()) {
+            val step = steps.getJSONObject(index)
+            when (step.getString("op")) {
+                "tap_text" -> tapText(step.getString("value"))
+                "tap_tag" -> tapTag(step.getString("value"))
+                "tap_content_description" -> compose.onNodeWithContentDescription(step.getString("value"), useUnmergedTree = true).performClick()
+                "swipe_left_tag" -> nodeTag(step.getString("value")).performTouchInput { swipeLeft() }
+                "swipe_right_tag" -> nodeTag(step.getString("value")).performTouchInput { swipeRight() }
+                "pull_down" -> {
+                    val selector = step.optJSONObject("selector")
+                    val node = selector?.optString("testTag")?.takeIf { it.isNotEmpty() }?.let(::nodeTag)
+                        ?: error("pull_down requires a testTag selector")
+                    node.performTouchInput { swipeDown() }
+                }
+                "replace_text_tag" -> nodeTag(step.getString("value")).performTextReplacement(step.getString("text"))
+                "type_tag" -> nodeTag(step.getString("value")).performTextInput(step.getString("text"))
+                "input_text" -> input(step.getJSONObject("selector"), step.getString("text"))
+                "scroll_to_tag" -> {
+                    val value = step.getString("value")
+                    runCatching { nodeTag(value).performScrollTo() }.getOrElse {
+                        compose.onNodeWithTag("feed.list", useUnmergedTree = true)
+                            .performScrollToNode(hasTestTag(value))
+                    }
+                }
+                else -> error("Unknown interaction step ${step.getString("op")}")
+            }
+            compose.waitForIdle()
         }
     }
 
@@ -248,7 +335,14 @@ class SceneCaptureTest {
                 compose.waitUntilAtLeastOneExists(androidx.compose.ui.test.hasText("Show less"), 10_000)
             }
             "feed-reply-draft" -> compose.onNode(hasContentDescription("Reply")).performTextInput("A review reply")
-            "feed-artifacts-menu" -> { compose.onNodeWithContentDescription("Filter").performClick(); text("Files").performClick() }
+            "feed-artifacts-menu" -> {
+                val more = hasContentDescription("More") and hasAnyAncestor(hasTestTag("agent.standalone.header"))
+                compose.waitUntilAtLeastOneExists(more, 15_000)
+                compose.onNode(more).performClick()
+                compose.waitUntilAtLeastOneExists(androidx.compose.ui.test.hasText("Files and Artifacts"), 10_000)
+                text("Files and Artifacts").performClick()
+                compose.waitUntilAtLeastOneExists(hasTestTag("artifacts.layout"), 10_000)
+            }
             "feed-new-events" -> compose.onNodeWithTag("feed.newPill").performClick()
             else -> error("Unknown interaction $action")
         }
@@ -394,6 +488,7 @@ class SceneCaptureTest {
                 compose.onAllNodes(hasContentDescription("Keyboard") and isEnabled() and
                     hasAnyAncestor(hasTestTag("terminal-keybar"))).fetchSemanticsNodes().isNotEmpty()
             }
+            awaitTerminalPaint(scenario, scene == "terminal" || scene.startsWith("terminal-theme-"))
         }
         val expectedLabel = if (afterInteraction) null else when (scene) {
             "agent-incoming" -> "Rebasing now"

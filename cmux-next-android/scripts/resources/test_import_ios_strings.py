@@ -23,6 +23,13 @@ def catalog(values: dict[str, dict[str, str]]) -> dict:
     }}
 
 
+def checkout_root() -> Path:
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "cmux-next-ios").is_dir() and (parent / "cmux-next-android").is_dir():
+            return parent
+    raise RuntimeError("cmux parity checkout not found")
+
+
 class ImportTests(unittest.TestCase):
     def test_unambiguous_entry_generates_every_required_locale(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -74,8 +81,29 @@ class ImportTests(unittest.TestCase):
         value = '  I\'m "ready" & <waiting>\n\\  '
         self.assertEqual(importer._android_escape(value), '"  I\\\'m \\"ready\\" &amp; &lt;waiting&gt;\\n\\\\  "')
 
+    def test_report_lists_existing_resource_call_sites(self):
+        root = checkout_root()
+        rows, skipped = importer.collect(root / "cmux-next-ios/CmuxMobileKit/Sources")
+        android_root = root / "cmux-next-android/app/src/main/java"
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / "ios-strings-report.json"
+            importer.write_report(report_path, rows, skipped, android_root)
+            report = json.loads(report_path.read_text())
+        self.assertEqual(report["generated"], len(rows))
+        self.assertEqual(report["unresolved_android_resources"], [])
+        self.assertEqual(len(report["android_call_sites"]), 36)
+        self.assertGreaterEqual(report["android_call_site_count"], 100)
+        self.assertIn(
+            "ios_chief_mobile_chief_aiconsent_title",
+            report["android_call_sites"],
+        )
+        self.assertTrue(
+            any(site["file"].endswith("ChiefThreadSheets.kt")
+                for site in report["android_call_sites"]["ios_chief_mobile_chief_aiconsent_title"])
+        )
+
     def test_build_resources_cover_compose_references(self):
-        root = Path(__file__).resolve().parents[3]
+        root = checkout_root()
         rows, _ = importer.collect(root / "cmux-next-ios/CmuxMobileKit/Sources")
         resources = {row["name"] for row in rows}
         source = root / "cmux-next-android/app/src/main/java/dev/cmux/android"

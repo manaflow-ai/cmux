@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,15 +66,36 @@ internal fun ChiefMessageRow(
             val down = awaitFirstDown(requireUnconsumed = false)
             var total = 0f
             // Like ConversationViewController, claim only a rightward reply.
-            // Left drags anywhere, including on a bubble, go to the transcript.
-            val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
-                val motion = change.position - down.position
-                if (chiefReplyStarts(row.mine, change.position.x / density, size.width / density,
-                        motion.x, motion.y)) {
-                    total = over
-                    change.consume()
+            // Lock the first horizontal direction once slop is crossed. A
+            // leftward pull exits this detector immediately, leaving the
+            // transcript owner free to reveal timestamps. Waiting here would
+            // let a later rightward reversal incorrectly become a reply.
+            var start: androidx.compose.ui.input.pointer.PointerInputChange? = null
+            while (start == null) {
+                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                    ?: return@awaitEachGesture
+                if (!change.pressed || change.isConsumed) return@awaitEachGesture
+                val movement = change.position - down.position
+                when (chiefHorizontalOwner(
+                    movement.x / density, movement.y / density,
+                    viewConfiguration.touchSlop / density,
+                )) {
+                    ChiefHorizontalOwner.LEFT -> return@awaitEachGesture
+                    ChiefHorizontalOwner.UNDECIDED -> continue
+                    ChiefHorizontalOwner.RIGHT -> {
+                        if (!chiefReplyStarts(
+                                row.mine, change.position.x / density, size.width / density,
+                                movement.x / density, movement.y / density,
+                            )
+                        ) return@awaitEachGesture
+                        // Keep the drag accumulator in px, matching
+                        // horizontalDrag's deltas and updateReply's conversion.
+                        total = (movement.x - viewConfiguration.touchSlop).coerceAtLeast(0f)
+                        change.consume()
+                        start = change
+                    }
                 }
-            } ?: return@awaitEachGesture
+            }
             var ready = false
             fun updateReply() {
                 val distance = total / density

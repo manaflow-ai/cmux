@@ -10,8 +10,15 @@ class TerminalDemoTest {
     private fun TerminalDemo.write(value: String) = input(value.toByteArray()).decodeToString()
 
     @Test fun welcomeUsesIOSColorSequenceAndCRLF() {
-        val demo = TerminalDemo()
-        val intro = demo.intro("terminal").decodeToString()
+        var now = 0L
+        val demo = TerminalDemo { now }
+        val intro = buildString {
+            append(demo.intro("terminal").decodeToString())
+            while (now < 5_000 && !endsWith("git log --on")) {
+                now += 16
+                append(demo.tick().decodeToString())
+            }
+        }
         // Swift MockOutput.ls(long: true) plus the two prompts and the partial intro command.
         val digest = MessageDigest.getInstance("SHA-256").digest(intro.toByteArray())
         assertEquals("0306703ec3da0e12a9bb337a396f615362920547de3a95c8d33e76c5d16ce4ee",
@@ -26,6 +33,45 @@ class TerminalDemoTest {
         assertTrue(intro.endsWith(prompt + "git log --on"))
         assertTrue(demo.write("\r").contains("HEAD -> main"))
         assertTrue(demo.write("\u0004").contains("exit is disabled"))
+    }
+
+    @Test fun welcomePlaysCommandsInOrderAndDoesNotPolluteHistory() {
+        var now = 0L
+        val demo = TerminalDemo { now }
+        assertTrue(demo.intro("terminal").decodeToString().endsWith("❯\u001b[0m "))
+        assertTrue(demo.playingIntro)
+        now = 499
+        assertTrue(demo.tick().isEmpty())
+        now = 500
+        assertEquals("l", demo.tick().decodeToString())
+        now = 2500
+        val first = "l" + demo.tick().decodeToString()
+        assertTrue(first.startsWith("ls -la\r\ntotal 512\r\n"))
+        assertTrue(first.contains("git log --on"))
+        assertFalse(first.contains("Finished"))
+        now = 12_000
+        val all = first + demo.tick().decodeToString()
+        assertTrue(all.contains("git log --oneline --graph -n 18\r\n"))
+        assertTrue(all.contains("HEAD -> main, origin/main"))
+        assertTrue(all.contains("cargo build --release -p cmux-mobile-host\r\n"))
+        assertTrue(all.contains("Finished"))
+        assertTrue(all.endsWith("❯\u001b[0m "))
+        assertFalse(demo.playingIntro)
+        assertTrue(demo.tick().isEmpty())
+        assertFalse(demo.write("\u001b[A").contains("cargo build"))
+    }
+
+    @Test fun interruptStopsPacedOutputAndLeavesShellUsable() {
+        var now = 0L
+        val demo = TerminalDemo { now }
+        demo.intro("terminal")
+        now = 1_850
+        demo.tick()
+        assertTrue(demo.write("\u0003").contains("^C"))
+        assertFalse(demo.playingIntro)
+        now = 12_000
+        assertTrue(demo.tick().isEmpty())
+        assertTrue(demo.write("pwd\r").contains("\r\n/Users/demo/cmux-next\r\n"))
     }
 
     @Test fun firstKeyReplacesSuggestionAndHistoryKeepsEdits() {

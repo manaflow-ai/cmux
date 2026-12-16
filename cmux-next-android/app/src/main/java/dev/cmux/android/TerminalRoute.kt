@@ -197,7 +197,7 @@ private fun TerminalAttachment(
                 val streaming = scene == "terminal-streaming"
                 var frames = 0
                 while (isActive && (!streaming || frames++ < 600)) {
-                    delay(if (streaming) 16L else if (scene == "terminal-claude-stream") 120L else 900L)
+                    delay(if (streaming || sample.playingIntro) 16L else if (scene == "terminal-claude-stream") 120L else 900L)
                     if (!stage.isAtLeast(Lifecycle.State.STARTED)) continue
                     val bytes = sample.tick()
                     if (bytes.isNotEmpty()) screen.write(TerminalEvent.Bytes(bytes))

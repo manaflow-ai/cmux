@@ -388,12 +388,26 @@ private fun WorkspaceInboxRow(
                         }
                     } else {
                         val full = fits(width, 3)
-                        val scale = if (full) 1f else {
-                            val measured = measurer.measure(row.name, nameStyle, maxLines = 1).size.width
-                            (.98f * width / measured.coerceAtLeast(1)).coerceIn(.5f, 1f)
+                        val size = if (full) 17.sp else {
+                            // At 200% Android scales small type more than headings. A ratio
+                            // derived from the 17 sp measurement can still truncate the last
+                            // word. Fit the actual rendered size, down to iOS's half-size floor.
+                            fun fitsOneLine(sp: Float) = measurer.measure(
+                                row.name, nameStyle.copy(fontSize = sp.sp), maxLines = 1, softWrap = false,
+                            ).size.width < width
+                            var lower = 8.5f
+                            if (fitsOneLine(lower)) {
+                                var upper = 17f
+                                repeat(6) {
+                                    val middle = (lower + upper) / 2f
+                                    if (fitsOneLine(middle)) lower = middle else upper = middle
+                                }
+                            }
+                            lower.sp
                         }
                         Column {
-                            Text(row.name, style = nameStyle, fontSize = (17 * scale).sp, color = p.onBackground,
+                            Text(row.name, Modifier.fillMaxWidth(), style = nameStyle, fontSize = size,
+                                color = p.onBackground, softWrap = full,
                                 maxLines = if (full) 3 else 1, overflow = TextOverflow.Ellipsis)
                             if (age.isNotEmpty()) Text(age, style = ageStyle, color = ageColor)
                         }

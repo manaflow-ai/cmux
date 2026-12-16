@@ -65,6 +65,16 @@ internal fun chiefSnapshotRows(previous: List<ChiefBubble>, incoming: List<Chief
     return previous.filter { it.seq == null || keepOld && it.seq < first }
 }
 
+internal enum class ChiefHorizontalOwner { UNDECIDED, LEFT, RIGHT }
+
+/** Lock a bubble gesture to the first horizontal direction after touch slop. */
+internal fun chiefHorizontalOwner(dx: Float, dy: Float, slop: Float): ChiefHorizontalOwner {
+    if (kotlin.math.abs(dx) <= slop || kotlin.math.abs(dx) <= kotlin.math.abs(dy)) {
+        return ChiefHorizontalOwner.UNDECIDED
+    }
+    return if (dx < 0f) ChiefHorizontalOwner.LEFT else ChiefHorizontalOwner.RIGHT
+}
+
 /** ConversationReplyMotion.swipeArea at pan recognition, in bubble-local dp.
  * An incoming reply starts 28 points into the balloon. A narrow outgoing
  * balloon's area grows to the left. Only rightward motion within 18° counts. */

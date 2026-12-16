@@ -109,7 +109,7 @@ internal fun FeedRoute(start: String, menu: () -> Unit, open: (String) -> Unit) 
                         selected = post.id
                         page = "feed-chat"
                     }
-                }, navigate = { page = it })
+                })
             }
         }
     }
@@ -153,10 +153,9 @@ private fun FeedChat(post: FeedPost?, back: () -> Unit, open: (String) -> Unit) 
 @Composable
 private fun Timeline(
     start: String, model: FeedModel, marks: FeedMarks, menu: () -> Unit,
-    openPost: (FeedPost) -> Unit, navigate: (String) -> Unit,
+    openPost: (FeedPost) -> Unit,
 ) {
     val demo = LocalDemo.current
-    val files = rememberFeedArtifactBrowser { navigate("feed-artifacts") }
     val posts = model.posts
     val shell = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
@@ -173,7 +172,6 @@ private fun Timeline(
         else -> FeedFilter.ALL
     }) }
     var limit by rememberSaveable { mutableIntStateOf(24) }
-    var filtering by rememberSaveable { mutableStateOf(start == "feed-menu") }
     var revealed by remember { mutableStateOf(if (demo && start == "feed-swipe") "f-permission" else null) }
     var replying by rememberSaveable { mutableStateOf(if (demo && start == "feed-reply") "f-pricing" else null) }
     var openStacks by remember {
@@ -310,38 +308,7 @@ private fun Timeline(
             }
             Text("Feed", Modifier.align(Alignment.Center), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
             Box(Modifier.align(Alignment.CenterEnd)) {
-                IconButton(onClick = { filtering = true }, modifier = Modifier.size(44.dp)
-                    .background(palette.surface, CircleShape)) {
-                    Icon(Icons.Outlined.FilterList, stringResource(R.string.ios_workspaces_mobile_workspaces_filter), Modifier.size(22.dp))
-                }
-                DropdownMenu(filtering, { filtering = false }) {
-                    FeedFilter.entries.forEach { kind ->
-                        DropdownMenuItem(text = { Text(kind.title) }, onClick = { filter = kind; filtering = false },
-                            trailingIcon = { if (kind == filter) Icon(Icons.Outlined.Check, null) })
-                    }
-                    HorizontalDivider()
-                    DropdownMenuItem(text = { Text("Mark All Notifications as Read") },
-                        enabled = posts.any { it.id !in marks.read }, onClick = {
-                            filtering = false
-                            marks.mark(posts.take(500).asReversed().mapTo(linkedSetOf()) { it.id })
-                        })
-                    DropdownMenuItem(text = { Text("Notifications") }, onClick = { filtering = false; navigate("feed-notifications") })
-                    DropdownMenuItem(text = { Text("Files") }, onClick = {
-                        filtering = false
-                        val visible = posts.filter { it.sourceMac == model.mac && it.workspaceId !in marks.muted && it.id !in marks.done }
-                        files(visible.joinToString("\n") { it.row.text }, null)
-                    })
-                    DropdownMenuItem(text = { Text("Review changes") }, onClick = { filtering = false; navigate("feed-diff") })
-                    val workspaces = posts.distinctBy { it.workspaceId }
-                    if (workspaces.isNotEmpty()) {
-                        HorizontalDivider()
-                        Text("Workspaces", Modifier.padding(16.dp, 8.dp), fontSize = 13.sp, color = muted)
-                        workspaces.forEach { item ->
-                            DropdownMenuItem(text = { Text(item.workspace) }, onClick = { marks.toggleMute(item.workspaceId) },
-                                trailingIcon = { Checkbox(item.workspaceId !in marks.muted, onCheckedChange = null) })
-                        }
-                    }
-                }
+                FeedFilterMenu(start == "feed-menu", filter, model, marks) { filter = it }
             }
         }
         Box(Modifier.weight(1f)) {

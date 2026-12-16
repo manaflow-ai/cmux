@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "interactions": [
     {
       "id": "interaction-workspaces-filter-menu",
@@ -115,9 +115,9 @@
     },
     {
       "id": "interaction-feed-artifacts-menu",
-      "scene": "feed",
+      "scene": "agent",
       "action": "feed-artifacts-menu",
-      "area": "feed",
+      "area": "chat",
       "ios_key": "files-and-artifacts"
     },
     {
@@ -126,6 +126,988 @@
       "action": "feed-new-events",
       "area": "feed",
       "ios_key": "new-events-pill"
+    },
+    {
+      "id": "interaction-workspaces-filter-folder",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Filter"
+        },
+        {
+          "op": "tap_text",
+          "value": "Group by Folder"
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "grouped-by-folder"
+    },
+    {
+      "id": "interaction-workspaces-filter-none",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Filter"
+        },
+        {
+          "op": "tap_text",
+          "value": "Group by None"
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "filter-menu"
+    },
+    {
+      "id": "interaction-workspaces-filter-all-macs",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Filter"
+        },
+        {
+          "op": "tap_text",
+          "value": "All Macs"
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "filter-menu"
+    },
+    {
+      "id": "interaction-workspaces-filter-studio",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Filter"
+        },
+        {
+          "op": "tap_text",
+          "value": "Mac Studio"
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "filtered-to-mac"
+    },
+    {
+      "id": "interaction-workspaces-refresh-menu",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Filter"
+        },
+        {
+          "op": "tap_text",
+          "value": "Refresh"
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "refresh-failed-last-known"
+    },
+    {
+      "id": "interaction-workspaces-search-menu",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Filter"
+        },
+        {
+          "op": "tap_text",
+          "value": "Search"
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "search"
+    },
+    {
+      "id": "interaction-workspaces-row-swipe-actions",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "swipe_left_tag",
+          "value": "workspaces.row/studio/cmux"
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "row-swipe-actions"
+    },
+    {
+      "id": "interaction-workspaces-new-open-recent",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "workspaces.new"
+        },
+        {
+          "op": "tap_tag",
+          "value": "workspaces.openRecent"
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "new-workspace-menu-open-recent"
+    },
+    {
+      "id": "interaction-workspaces-new-agent-chat",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "workspaces.new"
+        },
+        {
+          "op": "tap_tag",
+          "value": "workspaces.newAgentChatOn"
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "new-workspace-menu-agent-chat"
+    },
+    {
+      "id": "interaction-workspaces-new-agent-workspace",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "workspaces.new"
+        },
+        {
+          "op": "tap_tag",
+          "value": "workspaces.newAgentWorkspace"
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "new-workspace-menu-agent-workspace"
+    },
+    {
+      "id": "interaction-workspaces-new-browse-folders",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "workspaces.new"
+        },
+        {
+          "op": "tap_tag",
+          "value": "workspaces.browseFolders"
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "new-workspace-menu"
+    },
+    {
+      "id": "interaction-workspaces-folder-show-hidden",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "workspaces.new"
+        },
+        {
+          "op": "tap_tag",
+          "value": "workspaces.browseFolders"
+        },
+        {
+          "op": "tap_tag",
+          "value": "folders.more"
+        },
+        {
+          "op": "tap_tag",
+          "value": "folders.showHidden"
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "icon-picker"
+    },
+    {
+      "id": "interaction-workspaces-folder-go-to-folder",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "workspaces.new"
+        },
+        {
+          "op": "tap_tag",
+          "value": "workspaces.browseFolders"
+        },
+        {
+          "op": "tap_tag",
+          "value": "folders.more"
+        },
+        {
+          "op": "tap_tag",
+          "value": "folders.goTo"
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "go-to-folder-alert"
+    },
+    {
+      "id": "interaction-workspaces-pull-refresh",
+      "scene": "workspaces",
+      "steps": [
+        {
+          "op": "pull_down",
+          "selector": {
+            "testTag": "workspaces.list"
+          }
+        }
+      ],
+      "area": "workspaces",
+      "ios_key": "workspaces-tour"
+    },
+    {
+      "id": "interaction-workspace-tab-menu",
+      "scene": "agent",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "workspace.tabs.active"
+        }
+      ],
+      "area": "tabs",
+      "ios_key": "page-menu"
+    },
+    {
+      "id": "interaction-workspace-tab-pin",
+      "scene": "agent",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "workspace.tabs.active"
+        },
+        {
+          "op": "tap_text",
+          "value": "Pin Tab"
+        }
+      ],
+      "area": "tabs",
+      "ios_key": "tab-toast"
+    },
+    {
+      "id": "interaction-workspace-tab-rename-alert",
+      "scene": "agent",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "workspace.tabs.active"
+        },
+        {
+          "op": "tap_text",
+          "value": "Rename Tab…"
+        }
+      ],
+      "area": "tabs",
+      "ios_key": "rename-alert"
+    },
+    {
+      "id": "interaction-workspace-tab-command-palette",
+      "scene": "agent",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "workspace.tabs.active"
+        },
+        {
+          "op": "tap_text",
+          "value": "Command Palette…"
+        }
+      ],
+      "area": "tabs",
+      "ios_key": "command-palette"
+    },
+    {
+      "id": "interaction-workspace-tab-command-search",
+      "scene": "agent",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "workspace.tabs.active"
+        },
+        {
+          "op": "tap_text",
+          "value": "Command Palette…"
+        },
+        {
+          "op": "input_text",
+          "selector": {
+            "text": "Search actions"
+          },
+          "text": "copy dir"
+        }
+      ],
+      "area": "tabs",
+      "ios_key": "command-palette"
+    },
+    {
+      "id": "interaction-workspace-tabs-overview-search",
+      "scene": "agent",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Tab overview"
+        },
+        {
+          "op": "tap_content_description",
+          "value": "Search Tabs"
+        },
+        {
+          "op": "input_text",
+          "selector": {
+            "hasSetTextAction": true
+          },
+          "text": "zsh"
+        }
+      ],
+      "area": "tabs",
+      "ios_key": "tabs-grid"
+    },
+    {
+      "id": "interaction-workspace-tabs-overview-more",
+      "scene": "agent",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Tab overview"
+        },
+        {
+          "op": "tap_tag",
+          "value": "workspace.grid.more"
+        }
+      ],
+      "area": "tabs",
+      "ios_key": "grid-more-menu"
+    },
+    {
+      "id": "interaction-workspace-tabs-close-all-confirm",
+      "scene": "agent",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Tab overview"
+        },
+        {
+          "op": "tap_tag",
+          "value": "workspace.grid.more"
+        },
+        {
+          "op": "tap_text",
+          "value": "Close All Tabs"
+        }
+      ],
+      "area": "tabs",
+      "ios_key": "close-all-confirm"
+    },
+    {
+      "id": "interaction-workspace-tab-new-group-alert",
+      "scene": "agent",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "workspace.tabs.active"
+        },
+        {
+          "op": "tap_text",
+          "value": "New Tab Group…"
+        }
+      ],
+      "area": "tabs",
+      "ios_key": "new-group-alert"
+    },
+    {
+      "id": "interaction-workspace-tab-new-tab-menu",
+      "scene": "agent",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "New tab"
+        }
+      ],
+      "area": "tabs",
+      "ios_key": "new-tab-menu"
+    },
+    {
+      "id": "interaction-workspace-new-tab-address",
+      "scene": "new-tab",
+      "steps": [
+        {
+          "op": "input_text",
+          "selector": {
+            "hasSetTextAction": true
+          },
+          "text": "https://example.com"
+        }
+      ],
+      "area": "tabs",
+      "ios_key": "new-tab-menu"
+    },
+    {
+      "id": "interaction-feed-question-after-nightly",
+      "scene": "feed-ask",
+      "steps": [
+        {
+          "op": "tap_text",
+          "value": "Nightly"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-inline-question-light",
+        "ios-feed-inline-question-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-question-all-answered",
+      "scene": "feed-ask",
+      "steps": [
+        {
+          "op": "tap_text",
+          "value": "Nightly"
+        },
+        {
+          "op": "tap_text",
+          "value": "Switchable transport"
+        },
+        {
+          "op": "tap_text",
+          "value": "Feed inline answers"
+        },
+        {
+          "op": "tap_text",
+          "value": "Diff viewer"
+        },
+        {
+          "op": "tap_text",
+          "value": "Yes, post it"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-question-notify-light",
+        "ios-feed-question-notify-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-question-decline-swipe",
+      "scene": "feed-ask",
+      "steps": [
+        {
+          "op": "swipe_left_tag",
+          "value": "feed.row.f-question"
+        },
+        {
+          "op": "tap_text",
+          "value": "Decline"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-question-scroll-light",
+        "ios-feed-question-scroll-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-permission-allow",
+      "scene": "feed-permission",
+      "steps": [
+        {
+          "op": "tap_text",
+          "value": "Allow once"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-question-notify-light",
+        "ios-feed-question-notify-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-permission-deny",
+      "scene": "feed-permission",
+      "steps": [
+        {
+          "op": "tap_text",
+          "value": "Deny"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-question-notify-light",
+        "ios-feed-question-notify-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-permission-swipe-allow",
+      "scene": "feed-swipe",
+      "steps": [
+        {
+          "op": "tap_text",
+          "value": "Allow"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "swipe-permission"
+      ]
+    },
+    {
+      "id": "interaction-feed-permission-swipe-deny",
+      "scene": "feed-swipe",
+      "steps": [
+        {
+          "op": "tap_text",
+          "value": "Deny"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "swipe-permission"
+      ]
+    },
+    {
+      "id": "interaction-feed-permission-copy-command",
+      "scene": "feed-permission",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Copy command"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-question-notify-light",
+        "ios-feed-question-notify-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-filter-needs-you",
+      "scene": "feed",
+      "steps": [
+        {
+          "op": "tap_text",
+          "value": "Needs you"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "feed-ask-light",
+        "feed-ask-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-filter-finished",
+      "scene": "feed",
+      "steps": [
+        {
+          "op": "tap_text",
+          "value": "Finished"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-completed-items-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-filter-errors",
+      "scene": "feed",
+      "steps": [
+        {
+          "op": "tap_text",
+          "value": "Errors"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "feed-errors-light",
+        "feed-errors-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-menu-mark-all-read",
+      "scene": "feed-menu",
+      "steps": [
+        {
+          "op": "tap_text",
+          "value": "Mark All Notifications as Read"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "feed-menu-light",
+        "feed-menu-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-menu-notifications",
+      "scene": "feed-menu",
+      "steps": [
+        {
+          "op": "tap_text",
+          "value": "Notifications"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-question-notify-light",
+        "ios-feed-question-notify-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-menu-review-changes",
+      "scene": "feed-menu",
+      "steps": [
+        {
+          "op": "tap_text",
+          "value": "Review changes"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "diff-from-chat"
+      ]
+    },
+    {
+      "id": "interaction-feed-stack-expand-finished",
+      "scene": "feed-finished",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "feed.fold.f-run-4"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-completed-items-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-long-show-more-expanded",
+      "scene": "feed-long",
+      "steps": [
+        {
+          "op": "scroll_to_tag",
+          "value": "feed.row.showMore"
+        },
+        {
+          "op": "tap_tag",
+          "value": "feed.row.showMore"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-opened-agent-question-light",
+        "ios-feed-opened-agent-question-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-row-open-pricing",
+      "scene": "feed",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "feed.action.f-pricing.OPEN"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-completed-items-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-row-copy-pricing",
+      "scene": "feed",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "feed.action.f-pricing.COPY"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-markdown-collapsed-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-reply-send-pricing",
+      "scene": "feed-reply",
+      "steps": [
+        {
+          "op": "replace_text_tag",
+          "value": "feed.reply.field.f-pricing",
+          "text": "Check the staging build"
+        },
+        {
+          "op": "tap_tag",
+          "value": "feed.reply.send.f-pricing"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-question-scroll-light",
+        "ios-feed-question-scroll-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-artifacts-list-grid",
+      "scene": "feed-artifacts",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "artifacts.layout"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-artifacts-image-grid-light",
+        "ios-artifacts-image-grid-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-artifacts-filter-code",
+      "scene": "feed-artifacts",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "artifacts.filter.Code"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "parity-artifacts"
+      ]
+    },
+    {
+      "id": "interaction-feed-artifacts-filter-links",
+      "scene": "feed-artifacts",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "artifacts.filter.Links"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "files-and-artifacts"
+      ]
+    },
+    {
+      "id": "interaction-feed-artifacts-open-markdown",
+      "scene": "feed-artifacts",
+      "steps": [
+        {
+          "op": "tap_text",
+          "value": "README.md"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-artifacts-image-grid-light",
+        "ios-artifacts-image-grid-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-artifacts-markdown-source",
+      "scene": "feed-artifacts-markdown",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "artifact.mode.source"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "parity-artifact-open"
+      ]
+    },
+    {
+      "id": "interaction-feed-artifacts-preview-menu",
+      "scene": "feed-artifacts-preview",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "artifact.more"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "artifact-preview"
+      ]
+    },
+    {
+      "id": "interaction-feed-diff-wrap-lines",
+      "scene": "feed-diff-file",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Diff options"
+        },
+        {
+          "op": "tap_text",
+          "value": "Wrap Lines"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-10-diff-wrap-light",
+        "ios-10-diff-wrap-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-diff-hide-whitespace",
+      "scene": "feed-diff-file",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Diff options"
+        },
+        {
+          "op": "tap_text",
+          "value": "Hide Whitespace"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-10-diff-line-menu-light",
+        "ios-10-diff-line-menu-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-diff-show-viewed-toggle",
+      "scene": "feed-diff-file",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Diff options"
+        },
+        {
+          "op": "tap_text",
+          "value": "Show Viewed Files"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "diff-unified"
+      ]
+    },
+    {
+      "id": "interaction-feed-diff-search-file",
+      "scene": "feed-diff-file",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Search in File"
+        },
+        {
+          "op": "type_tag",
+          "value": "diff.search.field",
+          "text": "transport"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-10-diff-line-menu-light",
+        "ios-10-diff-line-menu-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-diff-mark-viewed",
+      "scene": "feed-diff-file",
+      "steps": [
+        {
+          "op": "tap_content_description",
+          "value": "Mark as viewed"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "diff-unified"
+      ]
+    },
+    {
+      "id": "interaction-feed-notifications-disabled",
+      "scene": "feed-notifications",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "settings.notifications.allow"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-feed-question-notify-light",
+        "ios-feed-question-notify-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-notifications-needed",
+      "scene": "feed-notifications",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "settings.notifications.level.needed"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-settings-feed-enabled-light",
+        "ios-settings-feed-enabled-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-notifications-everything",
+      "scene": "feed-notifications",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "settings.notifications.level.everything"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-settings-feed-enabled-light",
+        "ios-settings-feed-enabled-dark"
+      ]
+    },
+    {
+      "id": "interaction-feed-notifications-previews",
+      "scene": "feed-notifications",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "settings.notifications.previews"
+        }
+      ],
+      "area": "feed",
+      "ios_key": [
+        "ios-settings-feed-enabled-light",
+        "ios-settings-feed-enabled-dark"
+      ]
+    },
+    {
+      "id": "interaction-agent-files-menu",
+      "scene": "agent",
+      "steps": [
+        {
+          "op": "tap_tag",
+          "value": "agent.composer.collapsed"
+        },
+        {
+          "op": "tap_tag",
+          "value": "agent.composer.add"
+        },
+        {
+          "op": "tap_text",
+          "value": "Files"
+        }
+      ],
+      "area": "chat",
+      "ios_key": "files-and-artifacts"
     }
   ]
 }

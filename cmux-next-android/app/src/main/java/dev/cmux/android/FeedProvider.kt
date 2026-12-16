@@ -2,7 +2,7 @@ package dev.cmux.android
 
 import androidx.compose.runtime.*
 
-internal class FeedContext(val model: FeedModel, val marks: FeedMarks) {
+internal class FeedContext(val model: FeedModel, val marks: FeedMarks, val menu: FeedMenuActions) {
     var demoCount by mutableStateOf<Int?>(null)
 }
 
@@ -27,11 +27,17 @@ internal fun FeedProvider(enabled: Boolean, teamKey: String?, content: @Composab
             val states by LocalLive.current.status.collectAsState()
             val target = model.mac
             val connection = target?.let { states[it] }
-            LaunchedEffect(model, model.posts, marks.read, connection) {
-                if (connection == LiveStatus.CONNECTED) model.syncRead(marks.read)
+            val individualReads = marks.individualReads
+            LaunchedEffect(model, model.posts, individualReads, connection) {
+                if (connection == LiveStatus.CONNECTED) model.syncRead(individualReads)
             }
         }
-        remember(model, marks) { FeedContext(model, marks) }
+        key(model, marks) {
+            // The reads survive tab switches but end with the team or account.
+            val jobs = rememberCoroutineScope()
+            val live = LocalLive.current
+            remember { FeedContext(model, marks, FeedMenuActions(jobs, live)) }
+        }
     } else null
     CompositionLocalProvider(LocalFeed provides state, content = content)
 }

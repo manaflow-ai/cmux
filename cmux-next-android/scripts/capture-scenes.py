@@ -25,6 +25,7 @@ recorded again in full to preserve a single continuous timeline.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import hashlib
 import io
@@ -308,8 +309,16 @@ class Emulator:
             "shell", "am", "instrument", "-w", "-r", "-e", "class",
             f"{APP}.SceneCaptureTest#captureInteraction", "-e", "captureId", capture_id,
             "-e", "interactionId", interaction_id, "-e", "screen", item["scene"],
-            "-e", "action", item["action"], "-e", "theme", theme, RUNNER,
+            "-e", "theme", theme,
         ]
+        if item.get("steps"):
+            # adb shell joins its arguments. Keep quotes, spaces and other shell
+            # metacharacters inside a single opaque argument on the device.
+            raw = json.dumps(item["steps"], separators=(",", ":")).encode()
+            command.extend(["-e", "steps", base64.b64encode(raw).decode("ascii")])
+        else:
+            command.extend(["-e", "action", item["action"]])
+        command.append(RUNNER)
         try:
             result = self.run(*command, timeout=90)
             if b"OK (1 test)" not in result or b"INSTRUMENTATION_CODE: -1" not in result:
@@ -357,7 +366,10 @@ def main() -> int:
             interactions = json.loads(args.interactions.read_text())["interactions"]
             if (not isinstance(interactions, list) or not interactions or any(
                 not isinstance(item, dict) or not re.fullmatch(r"[a-z][a-z0-9-]{0,65}", item.get("id", ""))
-                or item.get("scene") not in manifest or not re.fullmatch(r"[a-z][a-z0-9-]{0,65}", item.get("action", ""))
+                or item.get("scene") not in manifest
+                or not ((isinstance(item.get("steps"), list) and 1 <= len(item["steps"]) <= 20
+                         and all(isinstance(step, dict) and isinstance(step.get("op"), str) for step in item["steps"]))
+                        if "steps" in item else re.fullmatch(r"[a-z][a-z0-9-]{0,65}", item["action"]))
                 for item in interactions
             )):
                 raise ValueError("invalid interaction map")

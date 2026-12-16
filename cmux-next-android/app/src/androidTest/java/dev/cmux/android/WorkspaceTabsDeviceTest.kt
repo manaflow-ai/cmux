@@ -18,6 +18,8 @@ class WorkspaceTabsDeviceTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val prefs get() = context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
 
+    // The standalone Agent fixture intentionally omits the workspace toolbar.
+    // "tabs" opens the same Agent thread inside a workspace with its real chip.
     private fun launch(scene: String, appearance: String, quick: String, body: () -> Unit) {
         check(BuildConfig.DEBUG)
         val tab = prefs.getString("tab", null)
@@ -48,7 +50,7 @@ class WorkspaceTabsDeviceTest {
     }
 
     @Test fun chipTapOpensTheActivePageMenuWithQuickSlideOnAndOff() {
-        for (scene in listOf("agent", "browser", "terminal")) {
+        for (scene in listOf("tabs", "browser", "terminal")) {
             for (quick in listOf("dock", "off")) launch(scene, "dark", quick) {
                 val current = ui.onNodeWithTag("workspace.tabs.active").assertIsSelected()
                 current.performTouchInput { click(center) }

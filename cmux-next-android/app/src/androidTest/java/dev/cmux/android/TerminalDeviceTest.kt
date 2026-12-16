@@ -72,7 +72,9 @@ class TerminalDeviceTest {
         assertTrue(cover.bottom <= grid.bottom && grid.bottom <= field.top)
     }
 
-    @Test fun rendererParsesReplayAtItsDeclaredGrid() = launch("terminal") { app ->
+    // Inject replays into an idle shell so the paced welcome transcript cannot
+    // write into a replacement frame between the test's JavaScript calls.
+    @Test fun rendererParsesReplayAtItsDeclaredGrid() = launch("terminal-links") { app ->
         app.await("lines().some(line=>line.includes('ls -la'))")
         val replay = "\u001b[?1049h\u001b[2J\u001b[H\u001b[31m" + "x".repeat(58) + "\r\n中文"
         val encoded = java.util.Base64.getEncoder().encodeToString(replay.toByteArray())
@@ -81,7 +83,7 @@ class TerminalDeviceTest {
         assertEquals("true", app.evaluate("main.firstChild.firstChild.style.color !== main.lastChild.firstChild.style.color"))
     }
 
-    @Test fun replacementsAtDifferentWidthsStartWithBlankCells() = launch("terminal") { app ->
+    @Test fun replacementsAtDifferentWidthsStartWithBlankCells() = launch("terminal-links") { app ->
         app.await("lines().some(line=>line.includes('ls -la'))")
         val url = "https://example.com/docs/this-url-wraps-onto-another-row-at-different-widths"
         for (width in listOf(20, 37, 44, 66)) {
@@ -94,7 +96,7 @@ class TerminalDeviceTest {
         }
     }
 
-    @Test fun softWrapsPaintEveryMatchSegmentAndHardNewlinesStopTheSearch() = launch("terminal") { app ->
+    @Test fun softWrapsPaintEveryMatchSegmentAndHardNewlinesStopTheSearch() = launch("terminal-links") { app ->
         app.await("lines().some(line=>line.includes('ls -la'))")
         val encoded = java.util.Base64.getEncoder().encodeToString("alpha beta gamma delta\r\nzeta".toByteArray())
         assertEquals("true", app.evaluate("write('$encoded',8,5,true,true)"))
