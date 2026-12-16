@@ -1303,12 +1303,349 @@ def nightly_gate_table(callees: dict, files: list[str] | None, decided: tuple[st
 # feat-cmux-next red afterwards (StressCodex, ChatJumpToTop, WorkspacesMinuteTick and DevSwitches all landed that
 # way). A landing head whose change routes ci/steps.toml ios-kit now runs the kit (ios-kit, ios-kit-macos) before
 # the merge: the route's `kit` output, which pr-router.yml passes to pr-pipeline.yml.
+#
+# Non-iOS desktop changes inside crates transitively linked by CmuxMobileLinkFFI (cmux-rd-core app-feature
+# modules, cmux-rd-ffi desktop C ABI and UI reducers, cmux-rd-proto desktop/host modules, #[cfg(test)] unit test
+# files under src/, AppStoreReview prose, and cmux-tui/Cargo.toml edits that leave every FFI-inherited field,
+# dependency, lint and [patch] identical) are excluded before checking ios-kit inputs (cmux#83870, #84084, #84485).
+# Every manifest or diff check fails closed when unreadable.
 KIT_GATE_VAR = "CI_KIT_ON_PR"
 KIT_GATE_STEP = "ios-kit"
+KIT_TUI_CARGO_TOML = "cmux-tui/Cargo.toml"
+_KIT_RUST_UNIT_TEST = re.compile(
+    r"^(?:cmux-tui/(?:crates|vendor)|cmux-next-ios/rust/crates)/[^/]+/src/(?:.+/)?(?:[^/]+_tests?\.rs|tests\.rs)$"
+)
+_KIT_NON_IOS_PREFIXES = (
+    "cmux-next-ios/AppStoreReview/",
+    # cmux-rd-core modules behind #[cfg(feature = "app")]; cmux-next-ios/rust never enables that feature.
+    "cmux-tui/crates/cmux-rd-core/src/mac_screen/",
+    "cmux-tui/crates/cmux-rd-core/src/rd_devices/",
+    "cmux-tui/crates/cmux-rd-core/src/rd_hub/",
+    # cmux-rd-ffi desktop C ABI and UI reducers; cmux-mobile-link-ffi imports only Carrier, InputChannel, Session.
+    "cmux-tui/crates/cmux-rd-ffi/include/",
+    "cmux-tui/crates/cmux-rd-ffi/src/ui/",
+    "cmux-tui/crates/cmux-rd-ffi/src/view/",
+)
+_KIT_NON_IOS_EXACT = frozenset({
+    "cmux-tui/crates/cmux-rd-ffi/src/bulk_ffi.rs",
+    "cmux-tui/crates/cmux-rd-ffi/src/clipboard_ffi.rs",
+    "cmux-tui/crates/cmux-rd-ffi/src/h264.rs",
+    "cmux-tui/crates/cmux-rd-ffi/src/input_ffi.rs",
+    "cmux-tui/crates/cmux-rd-ffi/src/line_reader_ffi.rs",
+    "cmux-tui/crates/cmux-rd-ffi/src/mp4.rs",
+    "cmux-tui/crates/cmux-rd-ffi/src/rb_client_ffi.rs",
+    "cmux-tui/crates/cmux-rd-ffi/src/record.rs",
+    "cmux-tui/crates/cmux-rd-ffi/src/record_ffi.rs",
+    "cmux-tui/crates/cmux-rd-ffi/src/session_ffi.rs",
+    "cmux-tui/crates/cmux-rd-ffi/src/upstream_ffi.rs",
+    "cmux-tui/crates/cmux-rd-ffi/src/view_ffi.rs",
+    # cmux-rd-proto desktop/host modules never imported by cmux-mobile-link, cmux-mobile-link-ffi, or receiver/session/input.
+    "cmux-tui/crates/cmux-rd-proto/src/app_line.rs",
+    "cmux-tui/crates/cmux-rd-proto/src/app_pane.rs",
+    "cmux-tui/crates/cmux-rd-proto/src/clipboard.rs",
+    "cmux-tui/crates/cmux-rd-proto/src/rd_doc.rs",
+})
+_KIT_DESKTOP_LIB_MODS: dict[str, frozenset[str]] = {
+    "cmux-tui/crates/cmux-rd-core/src/lib.rs": frozenset({"mac_screen", "rd_devices", "rd_hub"}),
+    "cmux-tui/crates/cmux-rd-ffi/src/lib.rs": frozenset({
+        "bulk_ffi", "clipboard_ffi", "h264", "input_ffi", "line_reader_ffi", "mp4",
+        "rb_client_ffi", "record", "record_ffi", "session_ffi", "ui", "upstream_ffi", "view", "view_ffi",
+    }),
+    "cmux-tui/crates/cmux-rd-proto/src/lib.rs": frozenset({"app_line", "app_pane", "clipboard", "rd_doc"}),
+}
+_KIT_LIB_MOD_LINE = re.compile(
+    r"^(?:pub(?:\([^)]*\))?\s+)?(?:mod\s+([A-Za-z_][A-Za-z0-9_]*)|use\s+([A-Za-z_][A-Za-z0-9_]*)::\*)\s*;$"
+)
+_KIT_LIB_CFG_LINE = re.compile(r"^#\[cfg\([^\]]*\)\]$")
+
+
+def _kit_git(root: Path, *args: str) -> str | None:
+    """Run a bounded read-only git command in ROOT; None on any failure."""
+    import subprocess  # noqa: PLC0415
+    try:
+        from ci_process_tree import run_bounded  # noqa: PLC0415
+        res = run_bounded(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=15)
+    except Exception:  # noqa: BLE001
+        try:
+            res = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=15)
+        except Exception:  # noqa: BLE001
+            return None
+    return res.stdout if res.returncode == 0 else None
+
+
+def _kit_lib_rs_desktop_only(path: str, root: Path, base_ref: str = "HEAD^1", head_ref: str = "HEAD") -> bool:
+    """True only when PATH's git diff touches nothing outside desktop-only module declarations. Fails closed."""
+    allowed = _KIT_DESKTOP_LIB_MODS.get(path)
+    if not allowed:
+        return False
+    diff = _kit_git(root, "diff", "--unified=0", base_ref, head_ref, "--", path)
+    if not diff:
+        return False
+    hunks: list[list[tuple[str, str]]] = []
+    cur: list[tuple[str, str]] | None = None
+    for line in diff.splitlines():
+        if line.startswith("@@ "):
+            cur = []
+            hunks.append(cur)
+        elif cur is not None and (line.startswith("+") or line.startswith("-")) and not line.startswith(("+++", "---")):
+            cur.append((line[0], line[1:].strip()))
+    if not hunks or not any(hunks):
+        return False
+    for hunk in hunks:
+        for sign in ("+", "-"):
+            sided = [body for s, body in hunk if s == sign]
+            for idx, body in enumerate(sided):
+                if not body or body.startswith("//"):
+                    continue
+                m = _KIT_LIB_MOD_LINE.match(body)
+                if m:
+                    mod_name = m.group(1) or m.group(2)
+                    if mod_name not in allowed:
+                        return False
+                    continue
+                if _KIT_LIB_CFG_LINE.match(body):
+                    # A #[cfg(...)] line is desktop-only only if the next non-blank/comment line of the same sign
+                    # declares one of the desktop-only modules.
+                    nxt = next((b for b in sided[idx + 1:] if b and not b.startswith("//")), "")
+                    nm = _KIT_LIB_MOD_LINE.match(nxt) if nxt else None
+                    if not nm or (nm.group(1) or nm.group(2)) not in allowed:
+                        return False
+                    continue
+                return False
+    return True
+
+
+def _kit_git_blobs(root: Path, specs: list[str]) -> dict[str, str] | None:
+    """Read multiple git blobs (`ref:path`) in one `git cat-file --batch` call; None on subprocess failure."""
+    import subprocess  # noqa: PLC0415
+    if not specs:
+        return {}
+    payload = ("\n".join(specs) + "\n").encode("utf-8")
+    try:
+        from ci_process_tree import run_bounded  # noqa: PLC0415
+        res = run_bounded(["git", "-C", str(root), "cat-file", "--batch"], input=payload,
+                          capture_output=True, timeout=15)
+    except Exception:  # noqa: BLE001
+        try:
+            res = subprocess.run(["git", "-C", str(root), "cat-file", "--batch"], input=payload,
+                                 capture_output=True, timeout=15)
+        except Exception:  # noqa: BLE001
+            return None
+    if res.returncode != 0:
+        return None
+    raw = res.stdout
+    out: dict[str, str] = {}
+    pos = 0
+    for spec in specs:
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            return None
+        header = raw[pos:nl].decode("utf-8", errors="replace")
+        pos = nl + 1
+        if header.endswith(" missing") or header.endswith(" ambiguous"):
+            continue
+        parts = header.split(" ")
+        if len(parts) != 3 or parts[1] != "blob":
+            return None
+        size = int(parts[2])
+        out[spec] = raw[pos:pos + size].decode("utf-8", errors="replace")
+        pos += size + 1  # trailing LF
+    return out
+
+
+def _kit_ffi_cmux_tui_inherited(root: Path, ref: str) -> tuple[set[str], bool, set[str]] | None:
+    """Walk CmuxMobileLinkFFI's local Cargo closure at REF with batched git reads and return
+    (inherited workspace.package keys, whether any crate inherits lints, inherited workspace.dependencies names)
+    for crates whose workspace root is `cmux-tui`. None on any failure (fail closed)."""
+    import posixpath  # noqa: PLC0415
+    try:
+        import tomllib  # noqa: PLC0415
+    except ModuleNotFoundError:
+        return None
+    tree = _kit_git(root, "ls-tree", "-r", "--full-tree", "--name-only", ref,
+                    "cmux-next-ios/rust", "cmux-tui/Cargo.toml", "cmux-tui/crates", "cmux-tui/vendor")
+    if tree is None:
+        return None
+    manifest_paths = {line for line in tree.splitlines() if line == "cmux-tui/Cargo.toml" or line.endswith("/Cargo.toml")}
+    ffi_dir = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi"
+    if f"{ffi_dir}/Cargo.toml" not in manifest_paths:
+        return None
+    # Load all candidate Cargo.toml files in the two workspaces? Even cheaper: batch-load lazily per BFS wave.
+    cache: dict[str, dict | None] = {}
+
+    def load_dirs(dirs: set[str]) -> bool:
+        need = [d for d in sorted(dirs) if d not in cache and f"{d}/Cargo.toml" in manifest_paths]
+        if not need:
+            for d in dirs:
+                cache.setdefault(d, None)
+            return True
+        blobs = _kit_git_blobs(root, [f"{ref}:{d}/Cargo.toml" for d in need])
+        if blobs is None:
+            return False
+        for d in need:
+            raw = blobs.get(f"{ref}:{d}/Cargo.toml")
+            if raw is None:
+                cache[d] = None
+                continue
+            try:
+                cache[d] = tomllib.loads(raw)
+            except Exception:  # noqa: BLE001
+                return False
+        for d in dirs:
+            cache.setdefault(d, None)
+        return True
+
+    def ws_ancestors(d: str) -> list[str]:
+        out = []
+        here = d
+        while True:
+            out.append(here)
+            if here in ("", "."):
+                break
+            here = posixpath.dirname(here)
+        return out
+
+    def ws_root(d: str) -> str | None:
+        for anc in ws_ancestors(d):
+            doc = cache.get(anc)
+            if doc is not None and "workspace" in doc:
+                return anc
+        return None
+
+    def dep_tables(doc: dict) -> list[dict]:
+        tables = [doc.get("dependencies") or {}, doc.get("build-dependencies") or {}]
+        for target in (doc.get("target") or {}).values():
+            tables += [(target or {}).get("dependencies") or {}, (target or {}).get("build-dependencies") or {}]
+        tables += list((doc.get("patch") or {}).values())
+        return tables
+
+    packages: set[str] = set()
+    roots_seen: set[str] = set()
+    frontier: set[str] = {ffi_dir}
+    while frontier:
+        to_load: set[str] = set()
+        for d in frontier:
+            to_load.update(ws_ancestors(d))
+        if not load_dirs(to_load):
+            return None
+        next_frontier: set[str] = set()
+        for d in sorted(frontier):
+            if d in packages:
+                continue
+            doc = cache.get(d)
+            if doc is None:
+                return None
+            packages.add(d)
+            wroot = ws_root(d)
+            wdoc = cache.get(wroot) if wroot is not None else None
+            if wroot is not None and wroot not in roots_seen:
+                roots_seen.add(wroot)
+                for patch in ((wdoc or {}).get("patch") or {}).values():
+                    for spec in (patch or {}).values():
+                        if isinstance(spec, dict) and isinstance(spec.get("path"), str):
+                            nxt = posixpath.normpath(posixpath.join(wroot, spec["path"]))
+                            if nxt not in packages:
+                                next_frontier.add(nxt)
+            inherited = ((wdoc or {}).get("workspace") or {}).get("dependencies") or {}
+            for tbl in dep_tables(doc):
+                for name, spec in tbl.items():
+                    if not isinstance(spec, dict):
+                        continue
+                    if isinstance(spec.get("path"), str):
+                        nxt = posixpath.normpath(posixpath.join(d, spec["path"]))
+                        if nxt not in packages:
+                            next_frontier.add(nxt)
+                    elif spec.get("workspace") is True and wroot is not None:
+                        base = inherited.get(name)
+                        if isinstance(base, dict) and isinstance(base.get("path"), str):
+                            nxt = posixpath.normpath(posixpath.join(wroot, base["path"]))
+                            if nxt not in packages:
+                                next_frontier.add(nxt)
+        frontier = next_frontier
+
+    pkg_keys: set[str] = set()
+    want_lints = False
+    dep_names: set[str] = set()
+    for pkg in packages:
+        if ws_root(pkg) != "cmux-tui":
+            continue
+        doc = cache.get(pkg)
+        if doc is None:
+            return None
+        for k, v in (doc.get("package") or {}).items():
+            if isinstance(v, dict) and v.get("workspace") is True:
+                pkg_keys.add(k)
+        if isinstance(doc.get("lints"), dict) and doc["lints"].get("workspace") is True:
+            want_lints = True
+        for tbl in dep_tables(doc):
+            for name, spec in tbl.items():
+                if isinstance(spec, dict) and spec.get("workspace") is True:
+                    dep_names.add(name)
+    return pkg_keys, want_lints, dep_names
+
+
+def _kit_tui_cargo_toml_noop_for_ffi(root: Path, base_ref: str = "HEAD^1", head_ref: str = "HEAD") -> bool:
+    """True only when cmux-tui/Cargo.toml's FFI-inherited package/lints/dependencies/[patch] are identical at BASE_REF
+    and HEAD_REF (e.g., adding an unrelated desktop crate to [workspace] members or changing [profile]).
+    Fast-paths in one git call when none of workspace.{package,lints,dependencies} or [patch] changed. Fails closed."""
+    try:
+        import tomllib  # noqa: PLC0415
+    except ModuleNotFoundError:
+        return False
+    base_spec = f"{base_ref}:{KIT_TUI_CARGO_TOML}"
+    head_spec = f"{head_ref}:{KIT_TUI_CARGO_TOML}"
+    blobs = _kit_git_blobs(root, [base_spec, head_spec])
+    if blobs is None or base_spec not in blobs or head_spec not in blobs:
+        return False
+    try:
+        base_doc = tomllib.loads(blobs[base_spec])
+        head_doc = tomllib.loads(blobs[head_spec])
+    except Exception:  # noqa: BLE001
+        return False
+    if (base_doc.get("patch") or {}) != (head_doc.get("patch") or {}):
+        return False
+    b_ws = base_doc.get("workspace") or {}
+    h_ws = head_doc.get("workspace") or {}
+    b_pkg, h_pkg = b_ws.get("package") or {}, h_ws.get("package") or {}
+    b_lints, h_lints = b_ws.get("lints") or {}, h_ws.get("lints") or {}
+    b_deps, h_deps = b_ws.get("dependencies") or {}, h_ws.get("dependencies") or {}
+    # Fast path: only members, default-members, exclude, [profile.*], etc. changed -> zero closure walk needed.
+    if b_pkg == h_pkg and b_lints == h_lints and b_deps == h_deps:
+        return True
+    # Otherwise inspect what CmuxMobileLinkFFI's closure actually inherits from cmux-tui/Cargo.toml.
+    base_inh = _kit_ffi_cmux_tui_inherited(root, base_ref)
+    head_inh = _kit_ffi_cmux_tui_inherited(root, head_ref)
+    if base_inh is None or head_inh is None:
+        return False
+    pkg_keys = base_inh[0] | head_inh[0]
+    want_lints = base_inh[1] or head_inh[1]
+    dep_names = base_inh[2] | head_inh[2]
+    if any(b_pkg.get(k) != h_pkg.get(k) for k in pkg_keys):
+        return False
+    if want_lints and b_lints != h_lints:
+        return False
+    if any(b_deps.get(d) != h_deps.get(d) for d in dep_names):
+        return False
+    return True
+
+
+def kit_gate_effective_files(files: list[str], root: Path = ROOT, base_ref: str = "HEAD^1", head_ref: str = "HEAD") -> list[str]:
+    """FILES with provably non-iOS paths removed before checking ios-kit inputs (fail closed when unreadable)."""
+    kept: list[str] = []
+    for path in files:
+        if path in _KIT_NON_IOS_EXACT or path.startswith(_KIT_NON_IOS_PREFIXES) or _KIT_RUST_UNIT_TEST.match(path):
+            continue
+        if path in _KIT_DESKTOP_LIB_MODS and _kit_lib_rs_desktop_only(path, root, base_ref, head_ref):
+            continue
+        if path == KIT_TUI_CARGO_TOML and _kit_tui_cargo_toml_noop_for_ffi(root, base_ref, head_ref):
+            continue
+        kept.append(path)
+    return kept
 
 
 def kit_gate(event: dict, files: list[str] | None, decided: tuple[str, str],
-             table: Path | RoutingTable | None = None) -> tuple[bool, str]:
+             table: Path | RoutingTable | None = None,
+             root: Path | None = None, base_ref: str = "HEAD^1", head_ref: str = "HEAD") -> tuple[bool, str]:
     """(whether pr-pipeline.yml runs the kit jobs at EVENT's head, why). A landing head (the full tier, or the
     affected or land-ask tier) from this repository whose change routes ios-kit; unknown files or an unreadable
     table route more, never less. vars.CI_KIT_ON_PR=0 turns it off."""
@@ -1323,8 +1660,11 @@ def kit_gate(event: dict, files: list[str] | None, decided: tuple[str, str],
     if not landing:
         return False, "not a landing head (the kit runs once ready-to-land or full-ci is on)"
     if files is not None:
+        effective = kit_gate_effective_files(list(files), root=root or ROOT, base_ref=base_ref, head_ref=head_ref)
+        if not effective:
+            return False, "no changed file reaches an iOS target (non-iOS desktop Rust, unit tests, or unrelated workspace members)"
         try:
-            routed = routing_table(table).route(list(files), "full")
+            routed = routing_table(table).route(effective, "full")
         except Exception:  # noqa: BLE001 - an unreadable table routes more, never less
             routed = {"ios": [KIT_GATE_STEP]}
         if KIT_GATE_STEP not in (routed.get("ios") or []):
