@@ -1,0 +1,283 @@
+{
+  "version": 1,
+  "build": "4979274464401",
+  "notes": "notes/4979274464401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 85568,
+      "title": "test(acpmux): put the pinned handoff schema back to its published bytes",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85634,
+      "title": "ci: keep /.gitmodules in every non-cone sparse checkout",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85190,
+      "title": "base red: hosts.txt names cmux INTERNAL like privacy.md",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85543,
+      "title": "cmux-next: move main actor exemptions to reviewed ledger",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85528,
+      "title": "test(acpmux): plainErrors names the Cloud v2 bridge refusal notices",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85277,
+      "title": "acpmux: track Gemini CLI subagents and Antigravity subagent lifecycle",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85639,
+      "title": "cueval: each web fixture opens its own browser window, so multi-agent trials stop refusing their own windows",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85382,
+      "title": "Move update health verdict into Rust",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85469,
+      "title": "test(acpmux): add cross-harness contract and prompt-purity doctor suite",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85623,
+      "title": "feat(release): extract typed release and publish state machine (RFD 0026)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85582,
+      "title": "Computer Use: the agent cursor draws again on macOS 27 (the Dock window no longer hides it)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85459,
+      "title": "ci: bound the checkout of every job over 20 minutes",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85604,
+      "title": "reload.sh: a warm DEV slot build gets the stale-module second build",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85630,
+      "title": "cueval: fold trials done outside cueval run into a kept ledger, so they retire",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85581,
+      "title": "loop: a warm slot seals its side copy with one stable identity, so Screen Recording survives rebuilds",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85602,
+      "title": "iOS hand-off: the recorder runs as xcrun again, and test_cnx_review runs on Linux",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85622,
+      "title": "iOS chat: Show more opens natively, laid out ahead (expand worst frame 73 → 36 ms)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85457,
+      "title": "ci(base-linux): run the routed steps with NEW_RED_ONLY_BASE_TIER=1",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85390,
+      "title": "ci: switch nightly fallback to mac-nightly-only and zero out legacy runner-label ratchet baseline",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85605,
+      "title": "warm slots: Settings shots show the Settings tab, and a push installs the head-built CLI",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85603,
+      "title": "fix(composer): remove superseded Local/Cloud place picker from composer",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85542,
+      "title": "picker: a shown tab with no models yet asks for them at once",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85600,
+      "title": "docs/privacy.md: rows for 19 hosts NEXT's iPhone and daemon code names, drop testflight",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85612,
+      "title": "cueval: a refused deny list skips the cases that need it, the rest still run",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85567,
+      "title": "acpmux: boot out ended login-session jobs whose home folder is gone",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85456,
+      "title": "ci: lay ci-stable scripts/ci in cmux-tui-tree-request and webviews-base-verdict",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85498,
+      "title": "screen-share-vs: keep the host's stderr when a trial gets no report",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85570,
+      "title": "ci(release): add pre-sign unsigned .app checkpoint and resume_from=sign path",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85151,
+      "title": "Keep workspace group outlines aligned when resizing the sidebar",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/85151/hv-0d21084760ed-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 85515,
+      "title": "fix(acpmux): surface deduplicated structured hook failure diagnostics",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85560,
+      "title": "Screen share host: name a stuck replayd when ScreenCaptureKit never answers",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85551,
+      "title": "fix(capabilities,hooks): frame unattached capabilities defaults and use on-demand peer list",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85391,
+      "title": "ci(release): route remaining release and stable-next GitHub REST calls through App tokens and 0-REST git ls-remote",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85589,
+      "title": "ci: add companion tests for protocol skew ratchet",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85584,
+      "title": "loop: first-pixel shot picks one window through the app socket, not by title match",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85557,
+      "title": "docs(cmux-browser): select the requested tab before using the REPL page",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85578,
+      "title": "cueval tool tier: agent_cursor_animates, a frame diff that the agent cursor glides rather than jumps",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83560,
+      "title": "perf(webviews): stabilize pane view subscriptions and default-value updates",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85461,
+      "title": "agent-loop: take no screenshot on an unattended Mac",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85531,
+      "title": "ci: the spec-checks route test pins #84377's overflow switch read, not a bare label",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85549,
+      "title": "ci: fix two base reds (build_result copy behind ci-stable, fast-tier runs-on test)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85552,
+      "title": "perf: reject empty fs_usage traces",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85569,
+      "title": "cueval multi-agent: wait-for-window reads A page once B has typed, not after a fixed 0.6 s",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84387,
+      "title": "list: after a daemon restart the phone is sent the rows that differ from the ones it holds (have)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85577,
+      "title": "acpmux: one helper for an added Antigravity account's agy environment (file budget)",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/85577/hv-06e5575a8597-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
