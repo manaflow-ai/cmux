@@ -25,6 +25,11 @@ fn families_get_their_own_guidance() {
     ] {
         assert!(codex.contains(tool), "{tool} missing: {codex}");
     }
+    // A quick lookup may run a command even when the answer is just a branch name.
+    for text in [&claude, &codex] {
+        assert!(text.contains("Skip the recap for short answers"), "{text}");
+        assert!(text.contains("After changes or multi-step work"), "{text}");
+    }
     // cmux shows no agent to-do list, so no guidance asks for one.
     for text in [&claude, &codex] {
         for tool in ["TaskCreate", "TaskUpdate", "TodoWrite", "update_plan", "checklist"] {
