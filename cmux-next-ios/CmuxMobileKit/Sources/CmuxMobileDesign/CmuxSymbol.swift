@@ -13,7 +13,7 @@ public enum CmuxSymbol {
 
     public static func isCustom(_ name: String) -> Bool { name.hasPrefix("cmux.") }
 
-#if os(iOS)
+#if canImport(UIKit)
     /// `name` as a UIKit image: the custom symbol, or the SF Symbol.
     public static func image(_ name: String, configuration: UIImage.Configuration? = nil) -> UIImage? {
         isCustom(name) ? UIImage(named: name, in: .main, with: configuration)
@@ -22,7 +22,7 @@ public enum CmuxSymbol {
 #endif
 }
 
-#if os(iOS)
+#if canImport(UIKit)
 public extension Image {
     /// `name` as a SwiftUI image: the custom symbol, or the SF Symbol.
     init(symbol name: String) {
