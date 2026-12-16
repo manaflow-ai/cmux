@@ -43,6 +43,9 @@ import UIKit
         let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
         let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
         let list = WorkspacesListController(control: WorkspacesListControl())
+        // The list as it was before live structure became the default (`WorkspacesLiveStructure`, the
+        // `off` switch): these pin its rules (reorders held while the list moves, animated at rest).
+        list.liveStructureOverride = false
         let view = list.makeView()
         let screen = UIViewController()
         view.frame = screen.view.bounds

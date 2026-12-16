@@ -754,6 +754,10 @@
       "class": "apple-ios",
       "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75212)."
     },
+    "cmux-next-ios-volatility.yml#volatility": {
+      "class": "apple-ios",
+      "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75212)."
+    },
     "first-run-decisions-check.yml#walk": {
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."

@@ -402,6 +402,7 @@ final class WorkspacesListCell: UICollectionViewCell {
         for key in layer.animationKeys() ?? [] where key.hasPrefix(Self.liveAnimationPrefix) {
             layer.removeAnimation(forKey: key)
         }
+        layer.masksToBounds = false
     }
 
     override func layoutSubviews() {
@@ -637,7 +638,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             self.knob.place()
             self.proxy.sync()
             self.measureRoomSoon()
-            guard self.isLiveStructure, self.liveCompensation == .screenSpace else { return }
+            // Every list, live structure or not: after the row being read is put back (`restore`),
+            // UIKit can leave a cell a pass behind its row's laid-out frame, and that frame drew the
+            // row one row off for a frame before it snapped back (±61 pt on the volatility bench's
+            // strict check, thousands of times a minute under a busy Mac, 2026-12-16).
             self.settleShownCells(inLayout: true)
         }
 
@@ -1304,6 +1308,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             if !resting, isScrolling(now: CACurrentMediaTime()), !plan.membershipChanged { movedWhileScrollingCount += 1 }
             // After the counts, as before the switch: the restore's own offset change is not a scroll.
             if !liveApply, let anchor { restore(anchor, excluding: travelled) }
+            if !liveApply { settleShownCells() }
         }
         shownSections = sections
         #if DEBUG
@@ -2758,6 +2763,11 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private func reconfigureShown(_ ids: [String], keepingReader: Bool) {
         guard let dataSource, !ids.isEmpty else { return }
         let anchor = keepingReader ? readingAnchor() : nil
+        // Where each row on screen is laid out before the redraw: a row that grows or shrinks moves
+        // the rows below it (and, kept in place, the rows above the one being read), and each of
+        // them slides to its new place on screen instead of jumping there (`animateGeometry`).
+        let before = shownGeometry()
+        defer { animateGeometry(from: before) }
         var redrawn = false
         #if DEBUG
         var redrawnIDs: [String] = []
@@ -2776,6 +2786,73 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             #endif
         }
         if redrawn, let anchor { restore(anchor, excluding: []) }
+    }
+
+    /// The rows on screen and where each is laid out on screen (its top from the list's offset)
+    /// and how tall: the layout's places, as the live structure reads them.
+    private func shownGeometry() -> [String: (top: CGFloat, height: CGFloat)] {
+        guard let collectionView, let dataSource, collectionView.window != nil else { return [:] }
+        let offset = collectionView.contentOffset.y
+        var places: [String: (top: CGFloat, height: CGFloat)] = [:]
+        for indexPath in collectionView.indexPathsForVisibleItems {
+            guard let id = dataSource.itemIdentifier(for: indexPath),
+                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
+            places[id] = (frame.minY - offset, frame.height)
+        }
+        return places
+    }
+
+    /// After rows on screen were redrawn in place: lays the list out now (the redrawn cells size
+    /// themselves in this pass, not the next frame's), then each row still on screen whose place
+    /// on screen or height changed animates from what it was, in screen space as the live
+    /// structure's slides: a row that grew opens to its new height, and the rows it pushed slide
+    /// down. Before, a status line coming to a row (a turn starting) moved every row below it by a
+    /// line at once, and the row itself jumped to its new height.
+    private func animateGeometry(from before: [String: (top: CGFloat, height: CGFloat)]) {
+        guard !before.isEmpty, let collectionView, let dataSource, !UIAccessibility.isReduceMotionEnabled else { return }
+        UIView.performWithoutAnimation { collectionView.layoutIfNeeded() }
+        let offset = collectionView.contentOffset.y
+        for indexPath in collectionView.indexPathsForVisibleItems {
+            guard let id = dataSource.itemIdentifier(for: indexPath), let was = before[id],
+                  let cell = collectionView.cellForItem(at: indexPath),
+                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
+            let moved = was.top - (frame.minY - offset)
+            let grew = was.height - frame.height
+            guard abs(moved) > 0.5 || abs(grew) > 0.5 else { continue }
+            // The cell takes its laid-out frame first (UIKit may move it a pass later).
+            UIView.performWithoutAnimation { cell.frame = frame }
+            if abs(grew) > 0.5 { resize(cell.layer, from: grew) }
+            // The layer's center moves by the change of top and half the change of height.
+            let centre = moved + grew / 2
+            if abs(centre) > 0.5 { slide(cell.layer, from: centre, why: "grew") }
+            geometrySlides += 1
+        }
+    }
+
+    /// Rows on screen animated to a new place or height by a redraw in place (tests, the bench).
+    private(set) var geometrySlides = 0
+
+    /// Draws `layer` `delta` pt taller than it is and shrinks it to its height (a negative delta
+    /// grows it), its content clipped to the height drawn while it does.
+    private func resize(_ layer: CALayer, from delta: CGFloat) {
+        let size = CABasicAnimation(keyPath: "bounds.size.height")
+        size.isAdditive = true
+        size.fromValue = delta
+        size.toValue = 0
+        size.duration = Self.structureDuration
+        size.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        liveAnimationSerial += 1
+        layer.add(size, forKey: WorkspacesListCell.liveAnimationPrefix + "resize.\(liveAnimationSerial)")
+        layer.masksToBounds = true
+        // Clipping only while it opens: a swipe's actions draw past the cell's bounds.
+        let serial = liveAnimationSerial
+        let timer = Timer(timeInterval: Self.structureDuration + 0.02, repeats: false) { [weak layer] _ in
+            MainActor.assumeIsolated {
+                guard let layer, !(layer.animationKeys() ?? []).contains(where: { $0.hasPrefix(WorkspacesListCell.liveAnimationPrefix + "resize.") && $0 != WorkspacesListCell.liveAnimationPrefix + "resize.\(serial)" }) else { return }
+                layer.masksToBounds = false
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {

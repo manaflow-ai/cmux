@@ -85,9 +85,21 @@ class WorkspacesVolatilityUITests: XCTestCase {
         let slack: TimeInterval = rows > 5000 ? 600 : rows > 1000 ? 420 : 150
         XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: slack), .completed, "\(name): the rig never reached its finger phase")
 
+        // The finger's touches go through SpringBoard's coordinate space: XCUITest resolves a gesture's
+        // element (an accessibility snapshot, and a wait for the app to idle) on that element's app, and
+        // on this app that ran on its main thread before every gesture, 50 to 100 ms each, so the
+        // bench measured its own driver (every case's hold and finger-fling hitched, steady-545 too,
+        // 2026-12-16). The touches land on whatever is on screen there: this app's list.
+        let frame = list.frame
+        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let origin = screen.coordinate(withNormalizedOffset: .zero)
+        func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: frame.minX + frame.width * x, dy: frame.minY + frame.height * y))
+        }
+        _ = origin.screenPoint
         // A finger held on the list (a short drag, then 4 s still) while the Mac keeps changing.
         RigSignal.post("volatility-hold")
-        let hold = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        let hold = at(0.5, 0.6)
         hold.press(forDuration: 0.05, thenDragTo: hold.withOffset(CGVector(dx: 0, dy: -24)), withVelocity: .slow,
                    thenHoldForDuration: 4)
         // Real flings both ways, and a slow drag back.
@@ -97,10 +109,11 @@ class WorkspacesVolatilityUITests: XCTestCase {
         let options = XCTMeasureOptions()
         options.iterationCount = 1
         measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
-            for _ in 0..<3 { list.swipeUp(velocity: .fast) }
-            for _ in 0..<3 { list.swipeDown(velocity: .fast) }
+            // A fast swipe: 60 % of the list's height at XCUIGestureVelocity.fast.
+            for _ in 0..<3 { at(0.5, 0.8).press(forDuration: 0.01, thenDragTo: at(0.5, 0.2), withVelocity: .fast, thenHoldForDuration: 0) }
+            for _ in 0..<3 { at(0.5, 0.2).press(forDuration: 0.01, thenDragTo: at(0.5, 0.8), withVelocity: .fast, thenHoldForDuration: 0) }
         }
-        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        let start = at(0.5, 0.7)
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -260)), withVelocity: .slow,
                     thenHoldForDuration: 0.3)
         let done = XCTDarwinNotificationExpectation(notificationName: "dev.cmux.mobile.volatility.done")
@@ -126,6 +139,15 @@ class WorkspacesVolatilityUITests: XCTestCase {
         }
         let examples = (total?["motion"] as? [String: Any])?["examples"] as? [String] ?? []
         if !examples.isEmpty { print("VOLATILITY \(name) motion examples: \(examples.joined(separator: "; "))") }
+    }
+}
+
+/// The same cases with the list as it was before live structure became the default (`-off`,
+/// `CMUX_MOBILE_LIST_LIVE_STRUCTURE=0`): reorders held while the list moves, nothing animated under
+/// it. The before of the 2026-12-16 change, kept to compare.
+final class WorkspacesVolatilityOffUITests: WorkspacesVolatilityUITests {
+    override class var variant: (suffix: String, environment: [String: String]) {
+        ("-off", ["CMUX_MOBILE_LIST_LIVE_STRUCTURE": "0"])
     }
 }
 

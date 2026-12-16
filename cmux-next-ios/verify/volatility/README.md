@@ -74,6 +74,7 @@ phase is measured; it waits on the rig's Darwin notifications `dev.cmux.mobile.v
 | scroll-down | yes | a steady 900 pt/s for 4 s |
 | fling-down, fling-up | yes | 5,000 pt/s coasting at UIScrollView's normal rate, in time (a slow frame moves the list as far as a fling would have gone by then) |
 | parked-2 | yes | 3 s still |
+| to-top | yes | from 85 % down the list, a tap on the status bar as UIKit handles it (the delegate's `scrollViewShouldScrollToTop`, then the system's animated scroll), until the list rests at its top (3 s at most) |
 | fold | yes | the group just above the reader and the one just below fold (phone-only fold), 2.5 s, then open, 2.5 s |
 | hold | yes | the UI test's finger on the list, 4 s still |
 | finger-fling | yes | three fast swipes up, three down, a slow drag |
@@ -94,7 +95,10 @@ bench did not run to its end: targets are measured, not gated, until the list me
 | Receive to display | next frame (p50, p99) | From the write to the frame that shows a changed row on screen (`targetTimestamp`). |
 | Structure changes shown without animation | 0 (Reduce Motion apart) | Each structure apply on screen, animated or not. Under Reduce Motion they are counted apart. Apply passes that held a reorder while the list moved (the order shown later, at rest) are counted as `heldWhileMoving`. |
 | Value changes animated | 0 | Row redraws inside a UIKit animation, plus frames where a cell's layer carries an animation outside an animated structure apply. |
-| Hitches scrolling and flinging | <= 10 ms/s | Frame intervals over 1.5 frames (as `verify/feedperf/summarize.py`), the late time per second. |
+| Hitches scrolling and flinging | 0 ms/s | Frame intervals over 1.5 frames (as `verify/feedperf/summarize.py`), the late time per second, in the moving phases (scroll, flings, to-top, finger). |
+| Hitches, dropped frames, worst frame | 0, 0, <= 1.5 frames | The same frame intervals over every measured phase, parked and folding too. XCTest's own `XCTOSSignpostMetric.scrollingAndDecelerationMetric` (the render server's hitch ratio, which a main-thread display link cannot see) is measured around the real flings and kept in the result bundle. |
+| Rows snapped, resized, popped, vanished | 0 each | `ListMotionAudit`, every frame, every row cell on screen as the render draws it (presentation layers). A *snap*: a row moved against the rows around it (the frame's median motion, a scroll or the reader kept in place, taken out) by over 4 pt in one frame from rest, with no animation of its own (16 pt with one: an ease-in-out slide of a whole screen changes its step by at most 11 pt a frame). A *resize*: a row's drawn height changed by over 2 pt in a frame with no bounds animation. A *pop*: a row appeared inside the screen, not past an edge the list's motion brought it in from, fully opaque with no fade. A *vanish*: a row inside the screen gone the next frame with no copy drawing it out (`ListApplyProbe.onLeaving`) and no animated apply UIKit runs. Frames after a hitch, a jump the rig made or an inset change are not judged. The first examples of each phase are in `total.motion.examples`. |
+| Main-thread time by step | report | `stepMsPerS` and `stepMaxMs` per phase: the list's named steps (`ws.inbox`, `ws.model`, `ws.cell`, `ws.plan`, `ws.ls.*`), the store's writes (`store.write`) and the run loop's whole busy time (`main.busy`, SwiftUI and Core Animation's commits included). |
 | Main ms per apply | p99 under one frame | Each apply pass's main-thread time. Applies per second reported. |
 | Memory | growth <= 15% over the run; max reported | `phys_footprint` once a second. |
 | Disk reads, disk writes, CPU | report | `proc_pid_rusage` per phase. |
@@ -102,6 +106,22 @@ bench did not run to its end: targets are measured, not gated, until the list me
 
 Not measured yet (end state section 13): sync-read time and prefetch hit rate, which need the store work
 those steps build.
+
+## Gate
+
+Every target with a pass value is a gate: `verify/volatility/gate.py EVIDENCE_DIR` reads each case's
+`VOLATILITY <case> <json>` line and fails on any miss, naming it (report-only rows never fail). The
+UI test fails on the same misses when its runner has `CMUX_MOBILE_VOLATILITY_GATE=1`
+(`TEST_RUNNER_CMUX_MOBILE_VOLATILITY_GATE=1` in the `xcodebuild` environment). CI:
+`.github/workflows/cmux-next-ios-volatility.yml` on every pull request and push that changes the
+Workspaces list or the bench, on an iPhone 17 Pro simulator: `WorkspacesVolatilityUITests` (40, 545,
+5,000 and 10,000 workspaces, steady, heavy, burst and the stress mock) and burst-545 in dark, at an
+accessibility text size and with every other group folded (`WorkspacesVolatilityDarkUITests`,
+`...LargeTextUITests`, `...FoldedUITests`). Hitches depend on the host, so it is not a required check.
+
+On an iPhone: install the tagged Demo build (`cmux-next-ios/scripts/review.sh --tag TAG`), then
+`verify/volatility/device.sh --tag TAG [--device UDID] CASE...` launches the rig with the case's
+environment over `devicectl` (no UI test: the finger phases are skipped) and copies each result back.
 
 ## Run it
 

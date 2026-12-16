@@ -768,7 +768,10 @@ final class WorkspacesVolatilityRig: NSObject {
     /// (a row growing or shrinking) shown with animation.
     private func measureCellAnimations(_ list: UICollectionView, now: CFTimeInterval) {
         guard now - lastAnimatedStructure > 0.6 else { return }
-        if list.visibleCells.contains(where: { !($0.layer.animationKeys() ?? []).isEmpty || !($0.contentView.layer.animationKeys() ?? []).isEmpty }) {
+        // The list's own geometry animations (`live.*`: a row sliding to its new place, opening to
+        // its new height) are the motion the strict check asks for, not a value shown animated.
+        func animates(_ layer: CALayer) -> Bool { (layer.animationKeys() ?? []).contains { !$0.hasPrefix("live.") } }
+        if list.visibleCells.contains(where: { animates($0.layer) || animates($0.contentView.layer) }) {
             record { $0.cellAnimationFrames += 1 }
         }
     }

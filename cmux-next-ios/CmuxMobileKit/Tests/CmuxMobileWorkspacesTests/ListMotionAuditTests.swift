@@ -5,7 +5,7 @@ import Testing
 
 /// The volatility bench's strict motion check (`ListMotionAudit`): what counts as a row snapping,
 /// resizing, popping in or vanishing on screen, and what does not (a scroll, a slide, a fade).
-struct ListMotionAuditTests {
+@Suite struct ListMotionAuditTests {
     typealias Row = ListMotionAudit.Row
 
     private func rows(_ tops: [(String, CGFloat)], height: CGFloat = 60) -> [Row] {
