@@ -639,8 +639,7 @@ fn list(
                 provider: "anthropic".into(),
                 families: vec!["claude".into()],
                 signed_in: file.secret.is_some(),
-                // The login on this Mac of the token's organization (`claude_token_identity`).
-                email: super::claude_token_identity::email(home, &route),
+                email: claude_token_identity::email(home, &route),
                 plan: None,
                 builtin: false,
             },
@@ -916,22 +915,6 @@ fn replace_key(
         result["replaced_secret"] = json!(reference);
     }
     Ok(result)
-}
-
-/// `claude_token.add`'s refusal of a token Anthropic refused or that is no setup token
-/// (reason `claude_token.rejected`); none when it saves (accepted, or Anthropic not reached).
-fn claude_token_refusal(verdict: &key_check::Verdict) -> Result<(), RpcError> {
-    let message = match verdict {
-        key_check::Verdict::BadKey(_) => {
-            "Anthropic refused this Claude token: run claude setup-token again and paste the new one"
-        }
-        key_check::Verdict::BadShape => "That is not a Claude token: it starts with sk-ant-oat",
-        _ => return Ok(()),
-    };
-    Err(RpcError::invalid_params(message).with_data(json!({
-        "reason": "claude_token.rejected",
-        "result": verdict.as_str(),
-    })))
 }
 
 fn endpoint_profile_credential(
@@ -1359,11 +1342,13 @@ fn installed_claude_cli(config: &config::Config) -> Option<Cli> {
 }
 
 mod announce;
+pub(super) mod claude_token_identity;
 mod cli_identity;
 use announce::announce_if_changed_later;
 pub(crate) use announce::announce_later;
 #[cfg(test)]
 pub(super) use announce::announce_scope;
+use claude_token_identity::refusal as claude_token_refusal;
 pub(super) use cli_identity::muse_cli;
 
 /// `_acpmux/connections/chatgpt.import`: refused on any connection but the local socket (the
@@ -1434,9 +1419,7 @@ pub(crate) async fn handle(
     };
     match m {
         method::MUX_CONNECTIONS => {
-            // A setup token with no organization read yet: read in the background; the state
-            // is announced again when its email is known.
-            super::claude_token_identity::learn_later(hub, dir.clone(), home.clone());
+            claude_token_identity::learn_later(hub, dir.clone(), home.clone());
             let state = blocking(move || state(dir.as_deref(), &home, &sources)).await?;
             Ok(include_native_sign_ins(hub, state).await)
         }
@@ -1819,8 +1802,6 @@ pub(crate) async fn handle(
                 "claude-token",
                 blocking(move || resolve("the token", &reference)).await??,
             ));
-            // The same answer names the token's organization, which says whose it is
-            // (`claude_token_identity`).
             let (verdict, org) = key_check::check_with_org(
                 "anthropic",
                 &token,
@@ -1832,7 +1813,7 @@ pub(crate) async fn handle(
             let state = blocking(move || {
                 let added = routes::add_claude_token(dir.as_deref(), &secret, label.as_deref())
                     .map_err(|e| route_error(&e))?;
-                super::claude_token_identity::keep_added(&home, &added, org.as_deref());
+                claude_token_identity::keep_added(&home, &added, org.as_deref());
                 let mut reply = state(dir.as_deref(), &home, &sources);
                 reply["added_connection"] =
                     json!({"id": added.id, "credential_instance": added.file.credential_instance});

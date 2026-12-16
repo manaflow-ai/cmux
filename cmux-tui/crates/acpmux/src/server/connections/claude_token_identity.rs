@@ -24,12 +24,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use zeroize::Zeroizing;
 
-use super::accounts;
+use super::super::accounts;
 use crate::hub::Hub;
 use crate::key_check::{self, Verdict};
 use crate::routes::{self, RouteKind};
+use crate::rpc::RpcError;
 
 const FILE: &str = "claude-token-orgs.json";
 
@@ -145,7 +147,7 @@ fn email_for_org(org: &str, identities: &[(String, String)]) -> Option<String> {
 
 /// The email a `claude-token` route's row shows: its token's organization, as a Claude login on
 /// this Mac names it. None until the organization is read, or when no login here is of it.
-pub(super) fn email(state: &Path, route: &routes::Route) -> Option<String> {
+pub(in crate::server) fn email(state: &Path, route: &routes::Route) -> Option<String> {
     if !reads(&route.file) {
         return None;
     }
@@ -155,7 +157,7 @@ pub(super) fn email(state: &Path, route: &routes::Route) -> Option<String> {
 
 /// Keeps the organization the check of a token just added named, so its row has its email in
 /// the answer to the add.
-pub(super) fn keep_added(state: &Path, route: &routes::Route, org: Option<&str>) {
+pub(in crate::server) fn keep_added(state: &Path, route: &routes::Route, org: Option<&str>) {
     if let (true, Some(secret), Some(org)) = (reads(&route.file), digest(&route.file), org) {
         keep(state, &route.id, &secret, org);
     }
@@ -225,7 +227,7 @@ fn unread(dir: Option<&Path>, state: &Path) -> Vec<(String, String, String)> {
 /// Reads the organization of each setup token that has none kept, without holding up the list
 /// that asked: the rows that list shows have no email yet, and the next one has it. The
 /// connection state is announced when one was learned, so an open Settings page reads again.
-pub(super) fn learn_later(hub: &Arc<Hub>, dir: Option<PathBuf>, state: PathBuf) {
+pub(in crate::server) fn learn_later(hub: &Arc<Hub>, dir: Option<PathBuf>, state: PathBuf) {
     // A unit test's routes hold made-up tokens, and its thread's check base does not reach
     // this task: never asked.
     if cfg!(test) {
@@ -244,7 +246,7 @@ pub(super) fn learn_later(hub: &Arc<Hub>, dir: Option<PathBuf>, state: PathBuf) 
             }
             // The token as a chat gets it (a wrapped `file:` token, paste noise taken out).
             let token = tokio::task::spawn_blocking(move || {
-                super::connections::resolve_delivered("claude-token", "the token", &reference)
+                super::resolve_delivered("claude-token", "the token", &reference)
             });
             let Ok(Ok(token)) = token.await else { continue };
             let token = Zeroizing::new(token);
@@ -272,9 +274,25 @@ pub(super) fn learn_later(hub: &Arc<Hub>, dir: Option<PathBuf>, state: PathBuf) 
             }
         }
         if learned {
-            super::connections::announce_later(&hub);
+            super::announce_later(&hub);
         }
     });
+}
+
+/// `claude_token.add`'s refusal of a token Anthropic refused or that is no setup token
+/// (reason `claude_token.rejected`); none when it saves (accepted, or Anthropic not reached).
+pub(super) fn refusal(verdict: &Verdict) -> Result<(), RpcError> {
+    let message = match verdict {
+        Verdict::BadKey(_) => {
+            "Anthropic refused this Claude token: run claude setup-token again and paste the new one"
+        }
+        Verdict::BadShape => "That is not a Claude token: it starts with sk-ant-oat",
+        _ => return Ok(()),
+    };
+    Err(RpcError::invalid_params(message).with_data(json!({
+        "reason": "claude_token.rejected",
+        "result": verdict.as_str(),
+    })))
 }
 
 #[cfg(all(test, acpmux_tests_server))]

@@ -201,7 +201,7 @@ const ANTHROPIC_ORG_HEADER: &str = "anthropic-organization-id";
 
 /// [`check`], and the organization Anthropic names for a key it accepted
 /// (`anthropic-organization-id`). A Claude Code setup token has no profile scope, so this id is
-/// the one thing that says whose it is (`server/claude_token_identity.rs`).
+/// the one thing that says whose it is (`server/connections/claude_token_identity.rs`).
 pub async fn check_with_org(
     provider: &str,
     key: &str,
