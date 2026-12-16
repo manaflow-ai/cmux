@@ -1551,7 +1551,7 @@ pub(crate) async fn handle(
         method::MUX_CONNECTIONS_REMOVE => {
             let id = need("id")?;
             let instance = text("instance").map(str::to_owned);
-            if crate::route_account::is_builtin_login_route_id(id) {
+            if crate::route_account::is_builtin_login_route_id(&id) {
                 return Err(RpcError::invalid_params(format!(
                     "{id} is the CLI's own login: sign out in the CLI, or turn it off"
                 )));
