@@ -517,6 +517,18 @@ public final class NativeMarkdownView: UIView {
     private var tables: [NativeTableView] = []
     private var bars: [UIView] = []
 
+    /// Labels get their text only near what the window shows, the rest one a frame (`fillLabels`): set
+    /// for a body far taller than the screen (the chat's long agent messages, up to 9,000 pt). Every
+    /// label's text is drawn at the commit after it is set, on screen or not, and a whole 16 KB message
+    /// coming into view under a fling drew all of it in one frame (13 to 15 ms of the chat bench's
+    /// stream pass).
+    public var fillsNearWindow = false
+    /// Labels whose text is not set yet, by index, and their text.
+    private var unfilled: [Int: NSAttributedString] = [:]
+    private var fillLink: CADisplayLink?
+    /// Labels still waiting for their text (tests).
+    public var unfilledLabels: Int { unfilled.count }
+
     public override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = true
@@ -572,6 +584,19 @@ public final class NativeMarkdownView: UIView {
 
     public func apply(_ layout: NativeMarkdownLayout) {
         var label = 0, code = 0, table = 0, bar = 0
+        unfilled = [:]
+        /// A label's text now, or (`fillsNearWindow`) once it is near the window: read aloud as it is
+        /// either way.
+        func show(_ text: NSAttributedString, on view: UILabel, at index: Int) {
+            guard fillsNearWindow, index > 0 else {
+                view.attributedText = text
+                view.accessibilityLabel = nil
+                return
+            }
+            view.attributedText = nil
+            view.accessibilityLabel = text.string
+            unfilled[index] = text
+        }
         func nextLabel() -> UILabel {
             if label == labels.count {
                 let view = UILabel()
@@ -596,14 +621,16 @@ public final class NativeMarkdownView: UIView {
         for block in layout.blocks {
             switch block {
             case .text(let text, let frame):
+                let index = label
                 let view = nextLabel()
-                view.attributedText = text
                 view.frame = frame
+                show(text, on: view, at: index)
                 view.isHidden = false
             case .quote(let text, let textFrame, let barFrame):
+                let index = label
                 let view = nextLabel()
-                view.attributedText = text
                 view.frame = textFrame
+                show(text, on: view, at: index)
                 view.isHidden = false
                 let line = nextBar()
                 line.backgroundColor = .separator
@@ -638,7 +665,76 @@ public final class NativeMarkdownView: UIView {
         for view in codes[code...] { view.isHidden = true }
         for view in tables[table...] { view.isHidden = true }
         for view in bars[bar...] { view.isHidden = true }
+        fillLabels(all: false)
     }
+
+    /// Sets the text of the waiting labels near what the window shows (a screen above and below it), and with
+    /// `tick` one more, the nearest; the rest wait for the display link, a frame at a time. `all`: every one now
+    /// (a selection, which may run past what shows).
+    public func fillLabels(all: Bool = true) { fill(all: all, tick: false) }
+
+    private func fill(all: Bool, tick: Bool) {
+        guard !unfilled.isEmpty else {
+            stopFilling()
+            return
+        }
+        let shown = visibleRect()
+        let near = shown.map { $0.insetBy(dx: 0, dy: -max($0.height, 600)) }
+        for index in unfilled.keys.sorted() where all || near.map({ labels[index].frame.intersects($0) }) == true {
+            labels[index].attributedText = unfilled.removeValue(forKey: index)
+        }
+        if tick {
+            let center = shown?.midY ?? 0
+            if let next = unfilled.keys.min(by: { abs(labels[$0].frame.midY - center) < abs(labels[$1].frame.midY - center) }) {
+                labels[next].attributedText = unfilled.removeValue(forKey: next)
+            }
+        }
+        if unfilled.isEmpty { stopFilling() } else if fillLink == nil, window != nil { startFilling() }
+    }
+
+    /// The part of this view the window shows, in its own coordinates (a zero-height line at the nearer edge
+    /// when it is off screen; nil when it is in no window).
+    private func visibleRect() -> CGRect? {
+        guard let window else { return nil }
+        let mine = convert(bounds, to: window)
+        let shown = mine.intersection(window.bounds)
+        if shown.isNull || shown.isEmpty {
+            let y = mine.minY >= window.bounds.maxY ? 0 : bounds.height
+            return CGRect(x: 0, y: y, width: bounds.width, height: 0)
+        }
+        return window.convert(shown, to: self)
+    }
+
+    private func startFilling() {
+        let link = CADisplayLink(target: NativeLabelFillTarget(self), selector: #selector(NativeLabelFillTarget.tick))
+        link.add(to: .main, forMode: .common)
+        fillLink = link
+    }
+
+    private func stopFilling() {
+        fillLink?.invalidate()
+        fillLink = nil
+    }
+
+    fileprivate func fillTick() { fill(all: false, tick: true) }
+
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { stopFilling() } else if !unfilled.isEmpty { fill(all: false, tick: false) }
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        // Its place is known now: the labels in view get their text before this frame commits.
+        if !unfilled.isEmpty { fill(all: false, tick: false) }
+    }
+}
+
+/// `NativeMarkdownView`'s display link target, held weakly so the link never keeps the view.
+private final class NativeLabelFillTarget: NSObject {
+    weak var view: NativeMarkdownView?
+    init(_ view: NativeMarkdownView) { self.view = view }
+    @MainActor @objc func tick() { view?.fillTick() }
 }
 
 /// A markdown code card (markdown.css `.code`): header, then the code in a

@@ -276,6 +276,8 @@ final class ChatNativeMarkdownBodyView: UIView {
             case .text(let layout, let y):
                 if runs == markdowns.count {
                     let view = NativeMarkdownView()
+                    // Up to 9,000 pt of text: only what is near the screen is drawn at once.
+                    view.fillsNearWindow = true
                     markdowns.append(view)
                     addSubview(view)
                 }
