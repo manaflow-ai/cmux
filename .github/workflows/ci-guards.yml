@@ -1324,6 +1324,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_runner_label_policy.py
 
+      - name: Validate glaeda-* -> mac-* runner-label deprecation ratchet
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_glaeda_label_ratchet.py
+
       - name: Validate side-lane runs-on reads the capability label array
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_side_lane_capability_labels.py
@@ -1551,6 +1555,14 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_media_lint.py
 
+      - name: Validate read-only Nightly and RC candidate planning
+        if: ${{ matrix.group == 'release-tooling' }}
+        run: python3 -IB tests/test_prepare_candidate_plan.py
+
+      - name: Validate read-only Release and RC pre-flight manifest verifier
+        if: ${{ matrix.group == 'release-tooling' }}
+        run: python3 -IB tests/test_release_preflight_manifest.py
+
       - name: Validate nightly prune Python compatibility
         if: ${{ matrix.group == 'release-tooling' }}
         run: |
@@ -1578,6 +1590,9 @@ jobs:
         run: |
           python3 tests/test_ci_release_per_arch_stable.py
           python3 tests/test_compose_stable_appcast.py
+          python3 -IB tests/test_stable_candidate_preview.py
+          python3 -IB tests/test_public_release_publish.py
+          python3 -IB tests/test_public_release_feeds.py
 
       - name: Validate Homebrew cask macOS dependency syntax
         if: ${{ matrix.group == 'release-notary' }}

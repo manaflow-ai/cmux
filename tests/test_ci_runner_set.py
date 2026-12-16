@@ -53,6 +53,8 @@ POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*(?:\|\|\s*'\{\}'\s*)?
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
 PINNED: dict[str, tuple[str, set[str]]] = {
+    'cloud-vm-image-contract.yml': ('needs /var/run/docker.sock for docker build: owned host runners never get Docker, so attempt 1 asks for cmux-has-docker alone (the owned jailed one-job Docker VM, whose JIT registration carries that label alone) and a re-run a Namespace shape',
+     {'contract'}),
     'rfd0135-gates.yml': ('one acpmux lib rustc outgrows a shared Linux slot, so each gate takes the one-job high-memory VM label (owned-pool-unfit, #73949; linux-pickers-gone)',
      {'gates'}),
     'classic-pr-build.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
@@ -268,7 +270,6 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'cmux-tui-artifacts.yml': {'publish'},
     'cmux-tui-release-delivery.yml': {'delivery'},
     'contributor-welcome.yml': {'welcome'},
-    'cu-driver-eval-dispatch.yml': {'dispatch'},
     'debug-labs-keys-dispatch.yml': {'dispatch'},
     'docs-deploy-reusable.yml': {'deploy'},
     'dogfood-artifact-publish.yml': {'capture-inputs', 'capture-report', 'publish'},

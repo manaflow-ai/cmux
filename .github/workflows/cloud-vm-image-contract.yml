@@ -83,7 +83,11 @@ jobs:
     # succeeded (runs 44239242817, 41957177478, 41951010847). The promote job
     # runs the same checks against the manifest it wrote instead.
     if: inputs.promote != true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # Why: tests/test_devbox_bubblewrap.py runs docker build and docker run, so the job needs a runner whose user can use Docker.
+    # Owned host runners never put their user in group docker (root-equivalent), so run 49606011096 failed with permission
+    # denied on /var/run/docker.sock on cmux-linux. cmux-has-docker, asked for alone, gets a one-job Docker VM; a re-run
+    # spills to Namespace.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-has-docker' || 'nscloud-ubuntu-24.04-amd64-4x16' }}
     timeout-minutes: 10
     defaults:
       run:
