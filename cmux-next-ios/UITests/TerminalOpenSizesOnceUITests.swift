@@ -43,7 +43,7 @@ final class TerminalOpenSizesOnceUITests: XCTestCase {
         let app = launch(look: look, pane: Self.largePane)
         let first = try XCTUnwrap(settled(app, "\(look)-0-first-open-large-pane", pane: Self.largePane), "the first open never settled")
         let opened = Log(first)
-        let surface = try XCTUnwrap(opened.ptys.first?.surface, "the mock Mac sized no terminal: \(Self.describe(first))")
+        let surface = try XCTUnwrap(opened.sizedAttach, "no attach carried the page's size: \(Self.describe(first))")
         let phone = try XCTUnwrap(first["termPhone"], "no page grid")
         XCTAssertEqual(opened.sends.count, 1, "the first open sent \(opened.sends.count) sizes: \(opened.sends)")
         XCTAssertEqual(opened.grids(of: surface), [Self.largePane, phone], "the Mac's PTY was sized more than once for the first open")
@@ -58,7 +58,7 @@ final class TerminalOpenSizesOnceUITests: XCTestCase {
         // The workspace's tab, opened for the first time.
         let first = try XCTUnwrap(settled(app, "\(look)-1-first-open"), "the first open never settled")
         let opened = Log(first)
-        let surface = try XCTUnwrap(opened.ptys.first?.surface, "the mock Mac sized no terminal: \(Self.describe(first))")
+        let surface = try XCTUnwrap(opened.sizedAttach, "no attach carried the page's size: \(Self.describe(first))")
         let answer = try XCTUnwrap(first["macPTY"], "no PTY grid")
         XCTAssertNotEqual(answer, first["termPhone"], "the Mac's pane has to answer the phone's claim with fewer rows: \(Self.describe(first))")
         XCTAssertEqual(opened.sends.count, 1, "the first open sent \(opened.sends.count) sizes: \(opened.sends)")
@@ -106,6 +106,9 @@ final class TerminalOpenSizesOnceUITests: XCTestCase {
         var drawn: [String]
         var sends: [String] = []
         var ptys: [(surface: String, grid: String)] = []
+        /// The surface whose attach carried a size: the tab on screen. The tabs beside it attach
+        /// with none, and may reach the Mac before it (its session waits for its page's size).
+        var sizedAttach: String?
 
         init(drawn: [String]) { self.drawn = drawn }
 
@@ -119,6 +122,12 @@ final class TerminalOpenSizesOnceUITests: XCTestCase {
             for entry in list("macPTYLog") {
                 let parts = entry.split(separator: ":")
                 if parts.count == 2 { ptys.append((surface: String(parts[0]), grid: String(parts[1]))) }
+            }
+            // `ch<channel>:attach<surface>@<size or ->`.
+            for entry in list("macLog") where sizedAttach == nil {
+                guard let what = entry.split(separator: ":").last, what.hasPrefix("attach") else { continue }
+                let parts = what.dropFirst("attach".count).split(separator: "@")
+                if parts.count == 2, parts[1] != "-" { sizedAttach = String(parts[0]) }
             }
         }
 
