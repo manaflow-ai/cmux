@@ -485,7 +485,18 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
         if (!preview) return;
         setPending((chips) =>
           chips.some((chip) => chip.id === id && !chip.failed && !chip.preview)
-            ? chips.map((chip) => (chip.id === id ? { ...chip, preview, sizing: false } : chip))
+            ? chips.map((chip) =>
+                chip.id === id
+                  ? {
+                      ...chip,
+                      preview,
+                      // Keep a late-header image held until its final shape is known. Revealing the
+                      // preview first makes the composer grow to the fallback tile and then grow
+                      // again when the header answers, which is two motions for one paste.
+                      ...(chip.sizing && !chip.size ? {} : { sizing: false }),
+                    }
+                  : chip,
+              )
             : chips,
         );
       });

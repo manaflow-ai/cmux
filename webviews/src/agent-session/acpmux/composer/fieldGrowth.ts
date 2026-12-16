@@ -134,6 +134,16 @@ export function growthHoldsText(scroller: HTMLElement): boolean {
   return motion !== undefined && !motion.reveal;
 }
 
+/** Puts back the effect `follow` took off `animation` to read the field's natural height, on the clock
+ *  it ran on. An animation with no effect is finished: it holds its current time and drops its start
+ *  time, so given its effect back it played on from a new start resolved a frame later. Each same-end
+ *  call mid-move (a tile's render, a key on the same line) drew one still frame: the composer rose
+ *  15.9 px, held a frame, then rose 85 px more (oneMotion.ts `restart`, composer-moves-as-one). */
+function reattach(animation: Animation, effect: AnimationEffect | null, startTime: CSSNumberish | null): void {
+  animation.effect = effect;
+  if (startTime !== null && animation.startTime !== startTime) animation.startTime = startTime;
+}
+
 /** Keyframes and timing of a move from `from` to `to` px on `arm`, over at most `remaining` ms. */
 function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?: number) {
   const frame = (height: number): Keyframe => ({ height: `${height}px` });
@@ -379,12 +389,16 @@ export function fieldGrowth(external: () => boolean): Plugin {
             return;
           }
         }
-        // A running field already has its natural target in scrollHeight. Retargeting from that
-        // independent read lets us replace its effect while it remains attached. Detaching it to
-        // measure the end height makes WebKit paint the old effect for one frame when it is restored,
-        // which the one-motion judge sees as a restart.
-        const to = measuredTo ?? (running ? naturalHeight(field) : field.getBoundingClientRect().height);
-        if (running?.ridden && Math.abs(to - running.to) < 0.5) return;
+        // Measure with the effect detached. A second keystroke on the same line must leave the
+        // original Animation intact, including its listeners and the transcript following it.
+        const effect = running?.animation.effect;
+        const startTime = running?.animation.startTime ?? null;
+        if (running) running.animation.effect = null;
+        const to = measuredTo ?? field.getBoundingClientRect().height;
+        if (running?.ridden && Math.abs(to - running.to) < 0.5) {
+          reattach(running.animation, effect ?? null, startTime);
+          return;
+        }
         shown = to;
         // The rects include the composer's density zoom; line height and keyframes are in its CSS pixels. Unscaled, a
         // zoomed composer (every density but Default) animated toward the wrong height and jumped at the end.
@@ -393,10 +407,12 @@ export function fieldGrowth(external: () => boolean): Plugin {
         // Read before the same-end path: an edit after motion went off (or a value set from outside)
         // lands a running growth instead of playing it on.
         if (running && moves && Math.abs(to - running.to) < 0.5) {
+          reattach(running.animation, effect ?? null, startTime);
           field.scrollTop = running.reveal ? scrolled : 0;
           if (afterLayout && !retargeting) holdFirstFrame(field, from / scale);
           return;
         }
+        if (running) land(field);
         if (from < 0 || Math.abs(to - from) < 0.5) return;
         // A value set from outside that shrinks the field (a send clearing it) is offered to the
         // transcript below, which may take it into the send's one motion; else it lands at once.
@@ -421,8 +437,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
           running && (running.tile || !tileMove) ? running.end - now : undefined,
         );
         const timing = { duration, easing };
-        const animation = running?.animation ?? field.animate(keyframes, timing);
-        if (running) animation.effect = new KeyframeEffect(field, keyframes, timing);
+        const animation = field.animate(keyframes, timing);
         // Retarget from the drawn height on this frame of the document timeline.
         const timeline = field.ownerDocument.timeline?.currentTime;
         if (typeof timeline === "number") animation.startTime = timeline;
@@ -458,13 +473,6 @@ export function fieldGrowth(external: () => boolean): Plugin {
           unwatch: watchMotionGate(field, () => land(field)),
           release: reveal ? () => {} : holdText(field, holdsTop),
         };
-        // Keep the existing Animation alive when retargeting. Its old observer and edge hold belong
-        // to the previous target, while canceling it would reintroduce the painted gap this path avoids.
-        if (running) {
-          running.observer?.disconnect();
-          running.unwatch();
-          running.release();
-        }
         moving.set(field, motion);
         // Read at the end height above: the text fits the field it lands on, so no thumb meanwhile.
         field.toggleAttribute(SETTLING_SCROLLER_ATTRIBUTE, !capped);
