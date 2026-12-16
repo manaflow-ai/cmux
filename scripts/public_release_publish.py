@@ -89,6 +89,12 @@ SYNCED_PRODUCERS = {
         '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
         '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
     },
+    'fb96dc64abee7a1d08b6601c8c88b504f6e9ce25': {  # feat-cmux-next ef7679d44890: ci(release): route release Linux control-plane jobs onto deploy pool on attempt 1 (#85811)
+        '.github/workflows/release.yml': 'fb96dc64abee7a1d08b6601c8c88b504f6e9ce25',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
 }
 # sync-reviewed-release-producers:end
 REVIEWED_PRODUCERS = {
