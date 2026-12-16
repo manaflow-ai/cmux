@@ -129,11 +129,16 @@ fn antigravity_trims_overlapping_subsession_and_offer_servers_standalone_and_fol
 
 #[test]
 fn harness_family_resolves_antigravity_from_meta_or_profile() -> anyhow::Result<()> {
-    let mut meta = crate::store::SessionMeta::new(
-        "s-1".to_owned(),
-        "antigravity".to_owned(),
-        PathBuf::from("/tmp"),
-    );
+    let mut meta: crate::store::SessionMeta = serde_json::from_value(serde_json::json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "s-1",
+        "name": "s-1",
+        "harness": "antigravity",
+        "cwd": "/tmp",
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1,
+    }))?;
     let profile: crate::config::HarnessProfile =
         serde_json::from_value(serde_json::json!({"argv": ["agy", "acp"]}))?;
     assert_eq!(harness_family(&meta, Some(&profile)).as_deref(), Some("antigravity"));
