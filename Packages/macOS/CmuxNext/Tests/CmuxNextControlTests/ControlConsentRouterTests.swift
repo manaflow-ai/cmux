@@ -10,7 +10,7 @@ import Testing
 /// its first connection on, whatever cmux.json says: the tier is code, not a setting.
 @MainActor
 @Suite(.serialized) struct ControlConsentRouterTests {
-    static let python = ControlCallerProgram(
+    nonisolated static let python = ControlCallerProgram(
         pid: 302, name: "python3", path: "/usr/bin/python3",
         signature: ControlCodeSignature(identifier: "com.apple.python3", teamID: nil, isApple: true, cdhash: "aa", path: "/usr/bin/python3"),
         insideCmux: false, isInterpreter: true)
