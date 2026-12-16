@@ -10,7 +10,7 @@ public final class OnboardingCookieSyncGate {
     private var transitionTask: Task<Void, Never>?
     private let applyPaused: @MainActor (Bool) async -> Void
 
-    public init(heldForImmersive: Bool = false, applyPaused: @escaping @MainActor (Bool) async -> Void) {
+    public init(heldForImmersive: Bool, applyPaused: @escaping @MainActor (Bool) async -> Void) {
         self.heldForImmersive = heldForImmersive
         self.applyPaused = applyPaused
     }
