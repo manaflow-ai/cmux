@@ -68,6 +68,13 @@ public final class DeviceHub {
     /// Makes a new identity when the hub refuses this one (`device_removed`, `device_key_mismatch`).
     @ObservationIgnored let renewIdentity: (@Sendable () throws -> DeviceIdentity)?
     @ObservationIgnored private var socketTask: Task<Void, Never>?
+    /// A reconnect's full re-read (``refreshAll()``), run beside the socket, never inside its handler: the socket
+    /// reads no frame and sends no ping until its handler returns, and that re-read walks every sharing host's
+    /// permission list one request at a time. On an account with many hosts the walk took minutes, and a host that
+    /// registered meanwhile was never listed: its `devices.changed` push waited unread behind the walk.
+    @ObservationIgnored private(set) var reconnectRefresh: Task<Void, Never>?
+    /// Tests only: runs as a reconnect's re-read starts, before any request (a slow re-read held open).
+    @ObservationIgnored var beforeReconnectRefresh: (@MainActor () async -> Void)?
     /// Relays this device saved that no listing has shown yet (kept from pruning).
     @ObservationIgnored var savedNotListed: Set<String> = []
     /// Bumped by start and stop: an answer from an older run is dropped.
@@ -179,6 +186,8 @@ public final class DeviceHub {
     }
 
     private func stopSocket() {
+        reconnectRefresh?.cancel()
+        reconnectRefresh = nil
         socketTask?.cancel()
         socketTask = nil
     }
@@ -192,12 +201,23 @@ public final class DeviceHub {
             if state == .connected {
                 // Back on the hub: whatever changed while away (a relaunched host's history) is read again.
                 pushCount += 1
-                await refreshAll()
+                startReconnectRefresh()
             }
             if state == .removed { status = .failed("this device was removed") }
         case let .push(push):
             await handle(push)
         }
+    }
+
+    /// Starts a reconnect's re-read beside the socket (``reconnectRefresh``), replacing one still running.
+    private func startReconnectRefresh() {
+        reconnectRefresh?.cancel()
+        let run = generation
+        reconnectRefresh = Task { [weak self] in
+            await self?.beforeReconnectRefresh?()
+            guard let self, run == self.generation, !Task.isCancelled else { return }
+            await self.refreshAll()
+        } // task-owner: stopSocket cancels it; the next connect replaces it
     }
 
     func handle(_ push: DeviceHubPush) async {
@@ -233,7 +253,11 @@ public final class DeviceHub {
     public func refreshAll() async {
         await refreshMe()
         await refreshDevices()
-        for host in permissionHosts { await refreshPermissions(host: host) }
+        for host in permissionHosts {
+            // A newer connect (or a stop) replaced this re-read: the rest of the walk is its work now.
+            if Task.isCancelled { return }
+            await refreshPermissions(host: host)
+        }
         await refreshRelays()
     }
 
