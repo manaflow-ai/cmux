@@ -585,6 +585,14 @@ class RcPreparation(unittest.TestCase):
         self.assertIn("b" * 40, error.stderr)
         self.assertIn(self.PIN, error.stderr)
 
+    def test_published_deltas_only_read_the_published_variant_name(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        for name in ("build-nightly-deltas", "generate-nightly-deltas"):
+            downloads = [s["with"]["name"] for s in jobs[name]["steps"]
+                         if s.get("name") in ("Download published variant", "Download published variant (retry)")]
+            self.assertEqual(downloads, ["cmux-nightly-variant-${{ matrix.variant }}"] *
+                             (2 if name == "generate-nightly-deltas" else 1))
+
     def test_verifier_retry_downloads_each_signers_original_attempt(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         signer = jobs["build-sign-notarize-nightly"]
