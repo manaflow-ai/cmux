@@ -1082,7 +1082,6 @@ impl SubagentTree {
         self.root_threads.insert(id.to_owned());
         self.previews.remove(id);
         self.parents.remove(id);
-        self.antigravity_calls.remove(id);
         self.gemini_calls.remove(id);
         let root_children = self.pending.remove(id).unwrap_or_default();
         for child in root_children {

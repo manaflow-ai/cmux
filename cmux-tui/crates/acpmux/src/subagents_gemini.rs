@@ -27,7 +27,7 @@ impl SubagentTree {
             return None;
         }
         let call = update.get("toolCallId").and_then(Value::as_str)?;
-        if self.antigravity_calls.contains(call) {
+        if self.antigravity.agents.contains(call) {
             return None;
         }
         let matched = matched_tool(update, call);
