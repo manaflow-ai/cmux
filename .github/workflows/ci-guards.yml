@@ -2631,6 +2631,7 @@ jobs:
           python3 tests/test_nightly_signed_checkpoint.py || status=1
           python3 tests/test_release_signed_checkpoint.py || status=1
           python3 tests/test_release_presign_checkpoint.py || status=1
+          python3 tests/test_release_compile_once_thin.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
           python3 tests/test_rc_intel_dry_run_touches_no_channel.py || status=1

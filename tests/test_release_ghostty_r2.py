@@ -172,13 +172,13 @@ class ReleaseGhosttyR2ScriptTests(unittest.TestCase):
                 f"/ghostty-cli-helper/v1/{key}/ghostty-{sha256}": binary,
             }
 
-            def run_probe(server_files: dict[str, bytes]) -> dict[str, str]:
+            def run_probe(server_files: dict[str, bytes], *args: str) -> dict[str, str]:
                 out_file = Path(tmp) / "gh-out.txt"
                 out_file.write_text("", encoding="utf-8")
                 with _FixtureR2Server(server_files) as srv:
                     res = subprocess.run(
-                        [sys.executable, "-IB", str(SCRIPT), "probe", "--sha", head, "--base-url", srv.base_url],
-                        cwd=repo,
+                        [sys.executable, "-IB", str(SCRIPT), "probe", "--sha", head, "--base-url", srv.base_url, *args],
+                        cwd=tmp if args else repo,
                         env={**os.environ, "GITHUB_OUTPUT": str(out_file)},
                         capture_output=True,
                         text=True,
@@ -193,6 +193,23 @@ class ReleaseGhosttyR2ScriptTests(unittest.TestCase):
             self.assertEqual(hit["sha256"], sha256)
             self.assertTrue(hit["binary_url"].endswith(f"/v1/{key}/ghostty-{sha256}"))
 
+            # The resolver runs outside the repository when the picker supplies inputs.
+            receipt = subprocess.check_output(
+                [sys.executable, "-IB", str(SCRIPT), "inputs", "--sha", head], cwd=repo, text=True
+            ).strip()
+            fast = run_probe(files, "--input-manifest", receipt)
+            for field in ("hit", "key", "sha256"):
+                self.assertEqual(fast[field], hit[field])
+            parsed = json.loads(receipt)
+            for invalid in ("", "{}", "broken", json.dumps({**parsed, "candidate": "f" * 40}),
+                            json.dumps({**parsed, "key": "0" * 64}),
+                            json.dumps({**parsed, "schema": "future"}),
+                            json.dumps({**parsed, "inputs": {}})):
+                with self.subTest(invalid=invalid):
+                    rejected = run_probe(files, "--input-manifest", invalid)
+                    self.assertEqual(rejected["hit"], "false")
+                    self.assertEqual(rejected["key"], "")
+
             miss = run_probe({})
             self.assertEqual(miss["hit"], "false")
             self.assertEqual(miss["key"], key)
@@ -201,6 +218,8 @@ class ReleaseGhosttyR2ScriptTests(unittest.TestCase):
             bad_bytes = dict(files)
             bad_bytes[f"/ghostty-cli-helper/v1/{key}/ghostty-{sha256}"] = binary + b"tampered"
             self.assertEqual(run_probe(bad_bytes)["hit"], "false")
+
+            self.assertEqual(run_probe(bad_bytes, "--input-manifest", receipt)["hit"], "false")
 
             # Single-arch binary must be rejected even if manifest sha256 matches it.
             thin = _make_thin_macho(0x0100000C)
@@ -305,6 +324,15 @@ class ReleaseWorkflowGhosttyFastPathTests(unittest.TestCase):
     def setUp(self):
         self.jobs = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 
+    def test_probe_checkout_accepts_individual_helper_files(self):
+        probe = self.jobs["resolve-release-ghostty-cli-helper"]
+        checkout = next(step for step in probe["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+        options = checkout["with"]
+        # Git rejects file paths in a cone-mode sparse checkout on a populated runner.
+        self.assertIs(options.get("sparse-checkout-cone-mode"), False)
+        paths = {path.strip("/") for path in options["sparse-checkout"].splitlines()}
+        self.assertTrue({"scripts/cmux-next", *_load_module().INPUT_FILES}.issubset(paths))
+
     def test_probe_job_runs_on_fast_linux_and_is_secretless(self):
         probe = self.jobs["resolve-release-ghostty-cli-helper"]
         self.assertEqual(probe["permissions"], {"contents": "read"})
@@ -315,11 +343,25 @@ class ReleaseWorkflowGhosttyFastPathTests(unittest.TestCase):
         ctx = {
             "github.repository_owner": "manaflow-ai",
             "github.repository": "manaflow-ai/cmux",
+            "github.repository_id": "1144115288",
             "github.event_name": "workflow_dispatch",
-            "vars.CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404",
+            "github.run_attempt": 1,
+            "vars.CI_OVERFLOW_LINUX": "",
         }
-        self.assertEqual(evaluate(probe["runs-on"], ctx), "blacksmith-4vcpu-ubuntu-2404")
-        self.assertEqual(evaluate(probe["runs-on"], {**ctx, "vars.CI_OVERFLOW_LINUX": ""}), "cmux-linux")
+        self.assertEqual(evaluate(probe["runs-on"], ctx), "cmux-need-secret-deploy")
+        self.assertEqual(
+            evaluate(probe["runs-on"], {**ctx, "vars.CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404"}),
+            "cmux-need-secret-deploy",
+        )
+        self.assertEqual(
+            evaluate(
+                probe["runs-on"],
+                {**ctx, "github.run_attempt": 2, "vars.CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404"},
+            ),
+            "blacksmith-4vcpu-ubuntu-2404",
+        )
+        self.assertEqual(evaluate(probe["runs-on"], {**ctx, "github.run_attempt": 2}), "cmux-linux")
+        self.assertEqual(evaluate(probe["runs-on"], {**ctx, "github.repository_id": "12345"}), "cmux-linux")
         self.assertEqual(
             evaluate(probe["runs-on"], {**ctx, "github.repository_owner": "fork", "github.repository": "fork/cmux"}),
             "ubuntu-24.04",
@@ -399,6 +441,7 @@ class ReleaseWorkflowGhosttyFastPathTests(unittest.TestCase):
             "needs.resolve-release-cmux-tui-client.result": "success",
             "needs.pick-sign-runner.result": "success",
             "needs.resolve-variants.result": "success",
+            "needs.build-universal.result": "success",
         }
         # R2 HIT + macOS helper skipped -> signing runs.
         self.assertTrue(evaluate(sign_expr, ok_ctx))

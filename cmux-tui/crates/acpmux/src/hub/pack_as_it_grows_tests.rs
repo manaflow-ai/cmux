@@ -613,12 +613,14 @@ fn duress_first_seal_after_a_nightly_update() {
     let next = hub.seal_pack(id).unwrap().unwrap();
     let (took, cpu_s) = (started.elapsed(), cpu() - cpu_before);
     println!(
-        "DURESS update-seal log={} MB grew={:.1}s whole_seal={:.2}s sealed={} | first seal after the update: extended={} took={:.3}s cpu={:.3}s encoded={} KB",
+        "DURESS update-seal log={} MB grew={:.1}s whole_seal={:.2}s sealed={} | first seal after the update: extended={} rehashed={} took={:.3}s cpu={:.3}s encoded={} KB",
         log_bytes(&sessions, id) >> 20,
         grew.as_secs_f64(),
         whole.as_secs_f64(),
         first.manifest.segments.iter().filter(|s| s.sealed).count(),
         next.extended,
+        // Sealed segments checked against the log again: every kept one, unless trust extended.
+        if next.extended { 0 } else { next.stats.kept_segments },
         took.as_secs_f64(),
         cpu_s,
         next.stats.encoded_bytes >> 10,
