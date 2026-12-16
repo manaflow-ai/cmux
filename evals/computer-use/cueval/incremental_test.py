@@ -66,6 +66,31 @@ class IncrementalTest(unittest.TestCase):
             self.assertEqual(ledger["cases"]["a1/t1"]["verdict"], verdict)
             self.assertEqual(inc.plan([("a1", "t1", "h")], ledger, 1, NOW, 7)[0], [("a1", "t1")])
 
+    def test_three_clean_runs_with_the_same_inputs_retire_a_case_until_an_input_changes(self):
+        ledger = {"cases": {}}
+        for i, rev in enumerate(("r1", "r2", "r3")):
+            run, carried = inc.plan([("a1", "t1", "h")], ledger, 1, NOW, max_age_days=0)
+            self.assertEqual(run, [("a1", "t1")], i)  # max_age 0: only retirement carries
+            ledger = inc.record(ledger, [row(True)], {"a1/t1": "h"}, rev=rev, at="2026-12-15T00:00:00+00:00")
+        case = ledger["cases"]["a1/t1"]
+        self.assertEqual((case["streak"], case["retired_rev"]), (3, "r3"))
+        far = NOW + dt.timedelta(days=90)
+        run, carried = inc.plan([("a1", "t1", "h")], ledger, 1, far, 7)
+        self.assertEqual((run, carried[0]["reason"], carried[0]["retired_rev"]), ([], "retired", "r3"))
+        self.assertEqual(inc.plan([("a1", "t1", "h2")], ledger, 1, far, 7)[0], [("a1", "t1")])
+        ledger = inc.record(ledger, [row(True)], {"a1/t1": "h2"}, rev="r4")
+        self.assertEqual((ledger["cases"]["a1/t1"]["streak"], ledger["cases"]["a1/t1"]["retired_rev"]), (1, None))
+
+    def test_a_case_that_flaked_in_its_last_three_runs_runs_again_after_a_pass(self):
+        ledger = {"cases": {}}
+        for ok in (True, False, True):
+            ledger = inc.record(ledger, [row(ok, 1.0 if ok else 0.0)], {"a1/t1": "h"}, at="2026-12-15T00:00:00+00:00")
+        self.assertEqual(ledger["cases"]["a1/t1"]["recent"], ["pass", "fail", "pass"])
+        self.assertEqual(inc.plan([("a1", "t1", "h")], ledger, 1, NOW, 7)[0], [("a1", "t1")])
+        for _ in range(2):
+            ledger = inc.record(ledger, [row(True)], {"a1/t1": "h"}, at="2026-12-15T00:00:00+00:00")
+        self.assertEqual(inc.plan([("a1", "t1", "h")], ledger, 1, NOW, 7)[1][0]["reason"], "retired")
+
     def test_ledger_round_trips_and_ignores_another_schema(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "sub", "ledger.json")
