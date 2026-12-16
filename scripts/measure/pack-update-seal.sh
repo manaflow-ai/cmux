@@ -24,7 +24,14 @@ command -v cargo >/dev/null || ./scripts/install-rust-ci.sh
 export PATH="$HOME/.cargo/bin:$PATH"
 # A fleet job holds only its own tree, no origin: then the base files come from GitHub.
 base_file() {
-  if git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$base" 2>/dev/null; then
+  # A depth flag is safe only in a checkout that is already shallow. On a full
+  # developer checkout it writes .git/shallow for every worktree sharing the
+  # object store, which breaks later merge-base and worktree operations.
+  local depth=()
+  if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]]; then
+    depth=(--depth=1)
+  fi
+  if git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --quiet "${depth[@]}" origin "$base" 2>/dev/null; then
     git show "$base:$1"
   else
     curl -fsSL "https://raw.githubusercontent.com/manaflow-ai/cmux/$base/$1"
