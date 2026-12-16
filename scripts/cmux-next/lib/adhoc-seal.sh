@@ -7,7 +7,7 @@
 #   cmux_adhoc_seal APP SIGNED ENTITLEMENTS_OUT
 #
 # APP is the copy; SIGNED is the signed app it came from (its entitlements are read there: a swapped executable
-# carries none). The outer bundle is re-signed ad hoc, and so is every bare team-signed executable it ships outside
+# carries none). The outer bundle is re-signed ad hoc (or with CMUX_SIDE_SIGN_IDENTITY, below), and so is every bare team-signed executable it ships outside
 # Contents/MacOS and the frameworks (cmux_adhoc_seal_tools: the daemon in Contents/Resources/bin among them). Nested
 # bundles (frameworks, helper apps) keep their own signatures. An ad hoc signature may carry only unrestricted
 # entitlements: one that needs the team's provisioning profile (the Keychain group, application-identifier, any
@@ -173,7 +173,22 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
                 print(err, file=sys.stderr)
             sys.exit(1)
 PY
-  codesign --force --sign - --timestamp=none --entitlements "$entitlements" "$app" 2>&1 | grep -v 'replacing existing signature' >&2 || true
+  # CMUX_SIDE_SIGN_IDENTITY (a SHA-1, with CMUX_SIDE_SIGN_KEYCHAIN holding it): the outer seal uses that stable,
+  # team-less identity instead of ad hoc, so the copy's designated requirement (bundle id and certificate) is the
+  # same at every rebuild and a Screen Recording grant keeps applying (loop.py slot_sign_identity: a warm slot's
+  # self-signed certificate). It has no Team ID, so the copy still reads as unsigned to the daemon's trust. A
+  # failed identity seal falls back to ad hoc, said on stderr: a copy that launches beats none.
+  local identity="${CMUX_SIDE_SIGN_IDENTITY:-}" keychain=()
+  [[ -n "${CMUX_SIDE_SIGN_KEYCHAIN:-}" ]] && keychain=(--keychain "$CMUX_SIDE_SIGN_KEYCHAIN")
+  if [[ -n "$identity" && "$identity" != "-" ]]; then
+    if ! codesign --force --sign "$identity" ${keychain[@]+"${keychain[@]}"} --timestamp=none --entitlements "$entitlements" "$app" 2>/dev/null; then
+      echo "adhoc-seal: sealing $app with identity $identity failed; sealed ad hoc (a rebuild drops its Screen Recording grant)" >&2
+      identity=""
+    fi
+  fi
+  if [[ -z "$identity" || "$identity" == "-" ]]; then
+    codesign --force --sign - --timestamp=none --entitlements "$entitlements" "$app" 2>&1 | grep -v 'replacing existing signature' >&2 || true
+  fi
   codesign --verify --strict "$app"
 }
 
