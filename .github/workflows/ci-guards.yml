@@ -3071,7 +3071,9 @@ jobs:
 
       - name: Validate the stable appcast composer
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
-        run: python3 tests/test_compose_stable_appcast.py
+        run: |
+          python3 tests/test_compose_stable_appcast.py
+          python3 -IB tests/test_ci_public_release_preparation.py
 
       - name: Validate Homebrew cask macOS dependency syntax
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
