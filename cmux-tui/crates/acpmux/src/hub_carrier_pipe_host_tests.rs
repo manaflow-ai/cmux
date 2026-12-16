@@ -581,8 +581,11 @@ async fn dial_seed(seed: u64) -> Result<(), String> {
     let faults = async {
         let share = to_far.len() / (stops + 1);
         for (i, (stop, gap, far_too)) in plan.iter().enumerate() {
-            // Each stop lands mid-transfer, on the transport the last one's redial opened.
-            while at_sshd.load(Ordering::SeqCst) < (i + 1) * share
+            // Each stop lands mid-transfer, on the transport the last one's redial opened: wait
+            // for that redial too, or a stop that comes before it cuts nothing (the bytes it waits
+            // for can already sit in the far side's buffers) and two stops share one redial.
+            while (at_sshd.load(Ordering::SeqCst) < (i + 1) * share
+                || near.circuits.load(Ordering::SeqCst) < i)
                 && !client_done.load(Ordering::SeqCst)
             {
                 tokio::time::sleep(Duration::from_millis(1)).await;
