@@ -13,6 +13,7 @@ import io
 import tempfile
 import urllib.error
 import unittest
+from typing import Any
 from unittest import mock
 
 import yaml
@@ -423,7 +424,6 @@ class AgentPreflightDifferentialTests(unittest.TestCase):
         res3 = ap.check_no_godfiles(repo3, ROOT, base3, ["cmux-tui/src/big_probe.rs"])
         self.assertEqual(res3["status"], "fail", res3)
 
-
     def test_no_godfiles_makes_no_fetch_when_the_base_blobs_are_local(self) -> None:
         # agent-preflight's pr-head is a blobless clone whose promisor remote fetches +refs/heads/*. The
         # workflow's `git diff -U0 MERGE_BASE HEAD` already brought every changed file's base blob, so
@@ -458,6 +458,135 @@ class AgentPreflightDifferentialTests(unittest.TestCase):
         self.assertEqual(res["status"], "pass", res)
         fetches = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
         self.assertEqual(fetches, [], "the godfile check fetched inside its 12 s bound with no blob missing")
+
+
+class AgentPreflightInfraTests(unittest.TestCase):
+    """A check that could not run, or a PR context that could not be read, is infra, never a parity verdict.
+
+    After #84913, 4 of 7 sampled NEEDS_FIX verdicts were a tool that timed out (test-registry "timed out
+    after 30s", run 49665205393; no-godfiles "timed out after 12s", run 49665636337) reported as the PR's
+    parity issue with a fix hint to split files or register tests.
+    """
+
+    def _repo(self, head_files: dict[str, str]) -> tuple[Path, str, str]:
+        repo, base_sha, head_sha = _make_repo({"README.md": "x\n"}, head_files)
+        self.addCleanup(shutil.rmtree, repo, True)
+        return repo, base_sha, head_sha
+
+    def test_a_check_tool_that_times_out_is_infra_not_needs_fix(self) -> None:
+        repo, base_sha, head_sha = self._repo({"tests/test_probe_timeout.py": "print('hi')\n"})
+        real_run = subprocess.run
+
+        def fake_run(argv, *args, **kwargs):
+            if any(str(a).endswith("validate_test_execution_registry.py") for a in argv):
+                raise subprocess.TimeoutExpired(argv, kwargs.get("timeout") or 30.0)
+            return real_run(argv, *args, **kwargs)
+
+        with mock.patch.object(ap.subprocess, "run", side_effect=fake_run):
+            result = ap.run_preflight(repo=repo, base=base_sha, head=head_sha, scripts_root=ROOT, pr_number=999)
+        self.assertEqual(result["verdict"], "INFRA", result)
+        registry = next(c for c in result["checks"] if c["name"] == "test-registry")
+        self.assertEqual(registry["status"], "error", result["checks"])
+        self.assertIn("timed out", registry["reason"])
+        # Nothing tells the author to change their PR for a tool that never answered.
+        self.assertFalse([d for d in result["diagnostics"] if d.get("check") == "test-registry"], result["diagnostics"])
+        payload = ap.render_check_run(result)
+        self.assertEqual(payload["conclusion"], "failure")
+        self.assertTrue(payload["output"]["title"].startswith("INFRA"), payload["output"]["title"])
+        self.assertNotIn("parity issue", payload["output"]["title"])
+
+    def test_a_real_parity_failure_beside_an_infra_error_is_still_reported(self) -> None:
+        repo, base_sha, head_sha = self._repo({
+            "tests/test_probe_timeout.py": "print('hi')\n",
+            ".github/workflows/bad.yml": "name: a\nname: b\non: push\njobs: {}\n",
+        })
+        real_run = subprocess.run
+
+        def fake_run(argv, *args, **kwargs):
+            if any(str(a).endswith("validate_test_execution_registry.py") for a in argv):
+                raise subprocess.TimeoutExpired(argv, 30.0)
+            return real_run(argv, *args, **kwargs)
+
+        with mock.patch.object(ap.subprocess, "run", side_effect=fake_run):
+            result = ap.run_preflight(repo=repo, base=base_sha, head=head_sha, scripts_root=ROOT, pr_number=999)
+        self.assertEqual(result["verdict"], "INFRA", result)
+        self.assertTrue(any(d["check"] == "workflow-yaml" for d in result["diagnostics"]), result["diagnostics"])
+
+    def test_an_unreadable_pr_context_is_infra_and_exits_red(self) -> None:
+        repo, base_sha, head_sha = self._repo({"docs/note.txt": "plain\n"})
+        err = ap.urllib.error.HTTPError(
+            "https://api.github.com/repos/o/r/pulls/1", 403,
+            "API rate limit exceeded for installation", hdrs=None, fp=None,
+        )
+        out = tempfile.NamedTemporaryFile("w+", suffix=".json", delete=False)
+        out.close()
+        self.addCleanup(os.unlink, out.name)
+        argv = [
+            "check", "--repo", str(repo), "--trusted-scripts-root", str(ROOT), "--base", base_sha,
+            "--head", head_sha, "--pr", "1", "--repo-slug", "o/r", "--fetch-github", "--json-out", out.name,
+        ]
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(ap, "fetch_github_pr_context", side_effect=err):
+            code = ap.main(argv)
+        result = json.loads(Path(out.name).read_text(encoding="utf-8"))
+        self.assertEqual(result["verdict"], "INFRA", result)
+        self.assertNotEqual(code, 0)
+        self.assertIn("403", result["next_action"])
+
+    def test_a_200_with_an_empty_pr_context_is_infra_and_exits_red_never_pass(self) -> None:
+        # #84938 (run 49637999644): an exhausted installation token, no PR context, and the check
+        # said "PASS, ready to land". A 200 that names no PR, title or checks is no context either.
+        repo, base_sha, head_sha = self._repo({"docs/note.txt": "plain\n"})
+        pr = {"number": 1, "title": "docs: note", "body": None, "head": {"sha": head_sha}, "draft": False}
+        runs = {"total_count": 1, "check_runs": [{"id": 1, "name": "ci", "status": "completed", "conclusion": "success"}]}
+        cases = {
+            "every response empty": ({}, {}),
+            "no title": ({**pr, "title": ""}, runs),
+            "no body key": ({k: v for k, v in pr.items() if k != "body"}, runs),
+            "another PR": ({**pr, "number": 2}, runs),
+            "no check runs": (pr, {"total_count": 0, "check_runs": []}),
+            "no check_runs key": (pr, {}),
+        }
+        for label, (pr_resp, runs_resp) in cases.items():
+            with self.subTest(label):
+                def fake_api(method: str, url: str, token: str, payload: Any = None, timeout: float = 20.0) -> Any:
+                    if url.endswith("/pulls/1"):
+                        return pr_resp
+                    if "/check-runs" in url:
+                        return runs_resp
+                    return {}
+                out = tempfile.NamedTemporaryFile("w+", suffix=".json", delete=False)
+                out.close()
+                self.addCleanup(os.unlink, out.name)
+                argv = [
+                    "check", "--repo", str(repo), "--trusted-scripts-root", str(ROOT), "--base", base_sha,
+                    "--head", head_sha, "--pr", "1", "--repo-slug", "o/r", "--fetch-github", "--json-out", out.name,
+                ]
+                with mock.patch.dict(os.environ, {"GH_TOKEN": "t"}), mock.patch.object(ap, "_gh_api", side_effect=fake_api):
+                    code = ap.main(argv)
+                result = json.loads(Path(out.name).read_text(encoding="utf-8"))
+                self.assertEqual(result["verdict"], "INFRA", f"{label}: {result['verdict']}")
+                self.assertEqual(code, 2, label)
+
+    def test_a_complete_pr_context_with_a_null_body_is_not_infra(self) -> None:
+        # GitHub sends "body": null for a PR with no description: that is a real answer.
+        repo, base_sha, head_sha = self._repo({"docs/note.txt": "plain\n"})
+        pr = {"number": 1, "title": "docs: note", "body": None, "head": {"sha": head_sha}, "draft": False}
+        runs = {"total_count": 1, "check_runs": [{"id": 1, "name": "ci", "status": "completed", "conclusion": "success"}]}
+
+        def fake_api(method: str, url: str, token: str, payload: Any = None, timeout: float = 20.0) -> Any:
+            return pr if url.endswith("/pulls/1") else runs if "/check-runs" in url else {"statuses": []}
+        out = tempfile.NamedTemporaryFile("w+", suffix=".json", delete=False)
+        out.close()
+        self.addCleanup(os.unlink, out.name)
+        argv = [
+            "check", "--repo", str(repo), "--trusted-scripts-root", str(ROOT), "--base", base_sha,
+            "--head", head_sha, "--pr", "1", "--repo-slug", "o/r", "--fetch-github", "--json-out", out.name,
+        ]
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "t"}), mock.patch.object(ap, "_gh_api", side_effect=fake_api):
+            ap.main(argv)
+        result = json.loads(Path(out.name).read_text(encoding="utf-8"))
+        self.assertNotEqual(result["verdict"], "INFRA", result.get("infra_errors"))
 
 
 class AgentPreflightRateLimitTests(unittest.TestCase):
@@ -508,7 +637,8 @@ class AgentPreflightRateLimitTests(unittest.TestCase):
         def fake_urlopen(req, timeout=20.0):
             called_urls.append((req.get_method(), req.full_url))
             if "/check-runs?" in req.full_url:
-                return _FakeResp({"check_runs": []})
+                # This workflow's own job is always one of the head's check runs.
+                return _FakeResp({"check_runs": [{"id": 1, "name": "agent-preflight", "status": "in_progress", "conclusion": None}]})
             if req.full_url.endswith("/status"):
                 return _FakeResp({"statuses": []})
             if req.get_method() == "POST" and req.full_url.endswith("/check-runs"):
@@ -738,6 +868,21 @@ class AgentPreflightWorkflowContractTests(unittest.TestCase):
         check = steps["Run parity checks and publish agent-preflight Check Run"]
         self.assertEqual(check["env"]["MERGE_BASE"], "${{ steps.head.outputs.merge_base }}")
         self.assertIn('--base "$MERGE_BASE"', check["run"])
+
+
+    def test_trusted_scripts_and_base_come_from_the_base_branch_not_the_events_stale_base_sha(self) -> None:
+        # pull_request.base.sha is the base as of the PR's last head push, not the base the merge ref
+        # (and so this workflow file) was built from. Run 49663939150 ran #84913's workflow with the
+        # scripts of base.sha 26cec0a7, 9 commits before #84913: the old no-godfiles measured the
+        # sparse trusted checkout ("cannot change to base/Packages/macOS/CmuxNext") as a parity issue.
+        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        steps = {step.get("name"): step for step in doc["jobs"]["preflight"]["steps"]}
+        trusted = steps["Checkout trusted preflight scripts from base branch"]
+        self.assertNotIn("pull_request.base.sha", trusted["with"]["ref"])
+        self.assertIn("github.event.pull_request.base.ref", trusted["with"]["ref"])
+        meta = steps["Resolve PR base and head"]
+        self.assertNotIn("PR_BASE_SHA", meta.get("env") or {})
+        self.assertIn('echo "base_sha=$(git -C base rev-parse HEAD)"', meta["run"])
 
     def test_workflow_permissions_timeout_and_zero_comment_policy(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
