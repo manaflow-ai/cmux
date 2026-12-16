@@ -6,8 +6,8 @@ import SwiftUI
 private let theme = CmuxMobileTheme.standard
 
 /// Settings → Folders on Macs: whether this iPhone may browse each Mac's folders (`MacFolderAccess`).
-/// Allow All Macs on top (onboarding's "Access all folders on your Macs"), then one row per Mac
-/// with its choice (Default, Allow, Don't Allow), as iOS Settings > Privacy & Security lists each
+/// Allow All Macs on top (on by default, T99), then one row per Mac with its choice (Allow, Ask
+/// First, Don't Allow), as iOS Settings > Privacy & Security lists each
 /// app's access. The Mac keeps its own record and switch; the Mac's page says what it allows.
 struct FolderAccessPage: View {
     let store: AppStore
@@ -58,7 +58,7 @@ struct FolderAccessPage: View {
     }
 }
 
-/// Settings → Folders on Macs → one Mac: Default, Allow or Don't Allow, and whether the Mac lets
+/// Settings → Folders on Macs → one Mac: Allow, Ask First or Don't Allow, and whether the Mac lets
 /// iPhones browse its folders at all.
 struct FolderAccessMacPage: View {
     let macID: String

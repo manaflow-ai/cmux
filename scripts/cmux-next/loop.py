@@ -2106,8 +2106,15 @@ def _resolve_daemons(p, state, sha: str, overlap: bool) -> str:
         state["tui_key"] = env["CMUX_TUI_TREE_KEY"] = key
     res = None
     if verdict != "none":
-        res = run([str(p["checkout"] / "scripts/cmux-next/resolve-acpmux.sh"), "--repo", str(p["checkout"])],
-                  check=False, env=env, cwd=p["checkout"], timeout=300)
+        try:
+            res = run([str(p["checkout"] / "scripts/cmux-next/resolve-acpmux.sh"), "--repo", str(p["checkout"])],
+                      check=False, env=env, cwd=p["checkout"], timeout=300)
+        except subprocess.TimeoutExpired:
+            # The published-acpmux fetch can sit past the bound (a slot Mac, 2026-12-16: a lease died with
+            # "resolve-acpmux.sh timed out after 300 seconds" and no slot lease at all). A timeout is a miss: the
+            # slot builds the daemons itself, as it does for any tree nobody published.
+            log("resolve-acpmux timed out after 300 s; building the daemons locally")
+            res = None
     state.pop("acpmux_bin", None)
     if (res is None or res.returncode != 0) and key and (bin_ := substitute_acpmux(p, env)):
         # build-acpmux.sh seeds its commit cache from this commit's own tree only, so a cold cache misses: the
@@ -2214,24 +2221,41 @@ def pinned_commit(p, want: str) -> str | None:
 
 
 def install_head_cli(p, state) -> dict:
-    """Make the slot's `cmux` CLI (the app bundle's Resources/bin/cmux, what `side-instance.sh cli` runs) the CLI this
-    checkout built, so a slot command is the head's: `cmux app inner` and every verb a PR adds. A Swift-only push left
-    the bundle's CLI at the base's build, and a slot's `app inner` answered with the base's usage (2026-12-16)."""
+    """Make the slot's `cmux` CLI the CLI this checkout built, so a slot command is the head's: `cmux app inner` and
+    every verb a PR adds. `side-instance.sh cli` runs the side instance's COPY of the app (`side-instance.sh path`),
+    not the build product in state["app"], so the copy is the target that counts; the build product is kept in step.
+    The first version wrote only the build product: the copy kept the base's CLI and a slot's `app inner` answered with
+    the base's usage (2026-12-16)."""
     built = cargo_out(p) / "cmux-tui"
-    app = state.get("app")
-    if not app or not built.is_file():
-        return {"installed": False, "why": "no built cmux-tui or no app"}
-    target = Path(app) / "Contents/Resources/bin/cmux"
+    if not built.is_file():
+        return {"installed": False, "why": "no built cmux-tui"}
+    apps = []
+    if state.get("app"):
+        apps.append(Path(state["app"]))
     try:
-        if target.is_file() and target.stat().st_size == built.stat().st_size \
-                and subprocess.run(["cmp", "-s", str(built), str(target)]).returncode == 0:
-            return {"installed": False, "why": "already the head's build"}
-        tmp = target.with_name(".cmux.loop-new")
-        shutil.copy2(built, tmp)
-        os.replace(tmp, target)  # renamed over, as rust_swap does: a running process keeps its old inode
-        return {"installed": True, "bytes": target.stat().st_size}
-    except OSError as e:
-        return {"installed": False, "why": f"{type(e).__name__}: {e}"[:200]}
+        copy = side(p, "path", side_name(state["slot"]), check=False, touch=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        copy = ""
+    if copy and Path(copy) not in apps:
+        apps.append(Path(copy))
+    if not apps:
+        return {"installed": False, "why": "no app"}
+    out = {"installed": False, "targets": {}}
+    for app in apps:
+        target = app / "Contents/Resources/bin/cmux"
+        try:
+            if target.is_file() and target.stat().st_size == built.stat().st_size \
+                    and subprocess.run(["cmp", "-s", str(built), str(target)]).returncode == 0:
+                out["targets"][str(app)] = "already the head's build"
+                continue
+            tmp = target.with_name(".cmux.loop-new")
+            shutil.copy2(built, tmp)
+            os.replace(tmp, target)  # renamed over, as rust_swap does: a running process keeps its old inode
+            out["targets"][str(app)] = f"installed {target.stat().st_size} bytes"
+            out["installed"] = True
+        except OSError as e:
+            out["targets"][str(app)] = f"{type(e).__name__}: {e}"[:200]
+    return out
 
 
 def cargo_build(p, state, force: bool = False) -> float | None:
@@ -2690,18 +2714,23 @@ def web_reload(p, state, files: list[str]) -> dict:
     """The checkout already holds the change; Vite's watcher sends the HMR update to every open page. Asking the dev
     server for each changed module waits until it has transformed it (the update is out), bounded at 30 s."""
     import urllib.request
+    from concurrent.futures import ThreadPoolExecutor
     port = state["web"]["port"]
     t = time.monotonic()
-    for f in files:
+
+    def wait_for_module(f: str) -> None:
         url = f"http://127.0.0.1:{port}/{f[len('webviews/'):]}"
         end = time.monotonic() + 30
         while time.monotonic() < end:
             try:
                 with urllib.request.urlopen(url, timeout=10) as r:  # user-agent: loopback Vite dev server
                     r.read()
-                break
+                return
             except OSError:
                 time.sleep(0.2)
+    if files:
+        with ThreadPoolExecutor(max_workers=len(files)) as executor:
+            list(executor.map(wait_for_module, files))
     return {"ok": True, "seconds": round(time.monotonic() - t, 2)}
 
 

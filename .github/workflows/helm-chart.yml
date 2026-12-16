@@ -4,6 +4,8 @@ name: helm chart
 # ci/*-values.yaml, then the render tests (helm template only; no cluster).
 on:
   pull_request:
+    # feat-cmux-next PRs run through ci/steps.d/helm-chart.toml (land_gate); other bases still run here.
+    branches-ignore: [feat-cmux-next]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "deploy/helm/**"

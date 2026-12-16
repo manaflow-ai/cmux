@@ -44,6 +44,20 @@ def pick(rows, title, kind, ident):
     return rows
 
 
+def choose(rows, title, kind, ident):
+    """The windows a shot takes. A title is a hint, never a requirement: the side app's windows carry workspace
+    titles, not its app name, and a parked copy's windows read hidden, so a strict title-and-visible match found
+    nothing ("no visible window matches": first-pixel on two Macs, 2026-12-16). Order: the strict match; then the
+    same without the title; then the same counting hidden windows; the main window first."""
+    hits = pick(rows, title, kind, ident)
+    if not hits and title:
+        hits = pick(rows, None, kind, ident)
+    if not hits:
+        loose = [w for w in rows if (ident is None or str(w.get("id")) == str(ident)) and (not kind or w.get("kind") == kind)]
+        hits = sorted(loose, key=lambda w: (w.get("kind") != "main", not w.get("key")))[:1]
+    return hits
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="side_window.py")
     ap.add_argument("socket")
@@ -67,12 +81,12 @@ def main(argv):
                 print(f"{w.get('id'):>6}  {w.get('kind'):<14} {'visible' if w.get('visible') else 'hidden ':<7} "
                       f"{int(f.get('width', 0))}x{int(f.get('height', 0))}  {w.get('title')!r}")
             return 0
-        hits = pick(rows, args.title, args.kind, args.id)
+        hits = choose(rows, args.title, args.kind, args.id)
         if not args.title and not args.kind and not args.id:
             # No selector: the key window, else the first visible one.
             hits = [w for w in hits if w.get("key")][:1] or hits[:1]
         if not hits:
-            print("no visible window matches; `side-instance.sh windows NAME` lists them", file=sys.stderr)
+            print("no window matches; `side-instance.sh windows NAME` lists them", file=sys.stderr)
             return 1
         if not args.all:
             # A sheet, card or panel over a window outranks the window under it.

@@ -25,7 +25,12 @@ final class TerminalLinkSelectionUITests: XCTestCase {
         ("punct", "https://cmux.com/blog"),
         ("prose", nil),
         ("two-links", nil),
+        ("codex-head", codexPath),
+        ("codex-tail", codexPath),
     ]
+
+    /// The path Codex's plain reply wrapped after a `/` short of the right edge (`links` row 10).
+    static let codexPath = "file:///Users/example/Development/cmux-v2-record-club/world/proof.html"
 
     @MainActor
     func testEveryScenarioInLightAndDark() {
@@ -109,6 +114,37 @@ final class TerminalLinkSelectionUITests: XCTestCase {
             XCTAssertTrue(app.menuItems.firstMatch.waitForExistence(timeout: 5), "\(scenario): the menu after a long press\n\(app.debugDescription)")
             XCTAssertEqual(menuHas(app, "Open Link"), scenario != "prose", scenario)
             attach(app, "\(scenario)-long-press")
+            app.terminate()
+        }
+    }
+
+    /// A long press on the home folder in the first row of a path Codex wrapped short of the
+    /// edge: Open Link opens the whole path through `proof.html`, not the folder.
+    @MainActor
+    func testLongPressOnACodexWrappedPathOpensTheWholePath() {
+        for scenario in ["codex-head", "codex-tail"] {
+            let app = launch(scenario, press: true)
+            let value = ready(app, scenario)
+            guard let point = Self.point(value) else { return XCTFail("no point: \(value)") }
+            attach(app, "\(scenario)-before")
+            let window = app.windows.firstMatch.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: point.x - window.minX, dy: point.y - window.minY))
+                .press(forDuration: 0.9)
+            let open = app.menuItems["Open Link"]
+            XCTAssertTrue(open.waitForExistence(timeout: 5), "\(scenario): Open Link\n\(app.debugDescription)")
+            attach(app, "\(scenario)-menu")
+            open.tap()
+            let probe = app.descendants(matching: .any)["terminal.linkdemo.probe"]
+            var opened: String?
+            for _ in 0..<10 where opened == nil {
+                let value = probe.value as? String ?? ""
+                opened = value.range(of: " opened=").map { String(value[$0.upperBound...].prefix { $0 != " " }) }
+                if opened == nil { pause(0.5) }
+            }
+            XCTAssertEqual(opened, Self.codexPath, scenario)
+            pause(2)
+            attach(app, "\(scenario)-opened")
             app.terminate()
         }
     }
