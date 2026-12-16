@@ -514,5 +514,20 @@ class ReleaseWarmDerivedDataAndCacheTests(unittest.TestCase):
         self.assertIn("name '*.app' -exec rm -rf", script)
 
 
+class ReleaseRestorePinnedGoTests(unittest.TestCase):
+    def test_release_restores_pinned_go_from_toolchain_cache_before_setup_go(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        restore_idx = names.index("Restore pinned Go from the CI cache bucket")
+        setup_idx = names.index("Set up Go for bundled daemons")
+        self.assertLess(restore_idx, setup_idx)
+        restore_step = steps[restore_idx]
+        self.assertTrue(restore_step.get("continue-on-error"))
+        self.assertEqual((restore_step.get("env") or {}).get("TOOLCHAIN_R2_ALL"), "1")
+        self.assertIn("toolchain-r2.sh", restore_step["run"])
+        self.assertIn("daemon/remote/go.mod", restore_step["run"])
+
+
 if __name__ == "__main__":
     unittest.main()
