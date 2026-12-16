@@ -16,6 +16,7 @@ import { getHarnessSetup, resetHarnessSetupForTests, startHarnessSetup } from ".
 import { harnessStatus } from "./harnessStatus";
 import { hostIsReconnecting, hostSelfRetrying } from "./hostRetry";
 import { loginFor as terminalLoginFor } from "./localAccountSignIn";
+import { boundFamilyRoutes } from "./signIn";
 import type { HarnessChoice } from "./modelPickerModel";
 import {
   classifyPickerUnavailable,
@@ -807,5 +808,78 @@ describe("model picker signup / connect millisecond regression matrix", () => {
     } finally {
       resetHarnessSetupForTests();
     }
+  });
+});
+
+describe("signed-in account route never hides models behind Log In", () => {
+  test("enabled signed-in added account suppresses stale built-in signedOut, harnessAuth, and signInRefusal", () => {
+    const families = [
+      { id: "antigravity", login: "agy acp --login" },
+      { id: "claude", login: "claude auth login" },
+      { id: "codex", login: "codex login" },
+    ] as const;
+
+    for (const { id, login } of families) {
+      const activeFamilyRoutes = boundFamilyRoutes({
+        routes: [
+          { id: `${id}-2`, enabled: true, signedIn: true, families: [id] },
+          { id: `${id}-expired`, enabled: true, signedIn: false, families: [id] },
+        ],
+        bindings: { families: {} },
+      });
+      expect(activeFamilyRoutes.has(id)).toBe(true);
+
+      const baseEntry = {
+        id,
+        ids: [id],
+        acpmuxHarness: id,
+        family: id,
+        login,
+        top: [],
+        models: [],
+      };
+      const entry = {
+        ...baseEntry,
+        signInRefusal: true as const,
+        unavailable: "Authentication required. Please log in.",
+      };
+
+      // Even when the built-in home is signed out AND an earlier probe returned signInRefusal,
+      // an enabled signed-in account route must keep models visible (resolveEntryLogin === undefined).
+      expect(
+        resolveEntryLogin(
+          entry,
+          {
+            signedOut: { [id]: login },
+            harnessAuth: { [id]: "signedOut" },
+            activeFamilyRoutes,
+            catalog: [],
+          },
+          () => true,
+        ),
+      ).toBeUndefined();
+
+      // A fixed working chat on its own harness must also never be hidden by built-in signedOut.
+      expect(
+        resolveEntryLogin(
+          baseEntry,
+          {
+            signedOut: { [id]: login },
+            harnessAuth: { [id]: "signedOut" },
+            harness: id,
+            harnessFixed: true,
+            catalog: [],
+          },
+          () => true,
+        ),
+      ).toBeUndefined();
+    }
+
+    // Conversely, an enabled route explicitly marked signedIn: false never covers its family even if bound.
+    const unsignedRoutes = boundFamilyRoutes({
+      routes: [{ id: "antigravity-2", enabled: true, signedIn: false, families: ["antigravity"] }],
+      bindings: { families: { antigravity: "antigravity-2" } },
+    });
+    expect(unsignedRoutes.has("antigravity")).toBe(false);
   });
 });
