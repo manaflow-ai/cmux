@@ -16,6 +16,7 @@ import { revealRow } from "../keyboard";
 import { CLOUD_MODELS_ADD_FOCUS, CLOUD_MODELS_FOCUS, MODELS_ADD_FOCUS, type SettingsSearch } from "../router";
 import { t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
+import { HarnessModels } from "./HarnessModels";
 import { IncludedModelsSection } from "./IncludedModelsSection";
 import { EmptyCallout } from "./EmptyCallout";
 import { ModelConnectionDialog } from "./ModelConnectionDialog";
@@ -676,6 +677,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       />
       {/* Included models sit directly under Your connections on Models, not under Cloud. */}
       {!cloud && particleOn && <IncludedModelsSection />}
+      {!cloud && <HarnessModels />}
     </div>
   );
 }

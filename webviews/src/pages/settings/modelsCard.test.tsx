@@ -2127,3 +2127,20 @@ test.each(separateConnections.map((provider) => provider.id))(
     expect(panel()?.dataset.modelsDialog).toBe(id);
   },
 );
+
+test("Models lists the local harness models even without a saved provider connection", async () => {
+  const rendered = await render(mockModels.empty);
+  const section = card(rendered).querySelector<HTMLDetailsElement>("[data-harness-models]")!;
+  expect(section.querySelector("[data-harness-models-for]")).toBeNull();
+  await act(async () => {
+    section.open = true;
+    section.dispatchEvent(new Event("toggle"));
+  });
+  await settle();
+  const codex = section.querySelector('[data-harness-models-for="codex"]')!;
+  expect([...codex.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+    "GPT-6 Astra",
+    "GPT-6 Astra Mini",
+  ]);
+  expect(connectionIds(rendered)).toEqual([]);
+});
