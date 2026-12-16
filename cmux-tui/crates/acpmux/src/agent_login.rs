@@ -1702,6 +1702,13 @@ pub const LOGOUT_WAIT: Duration = Duration::from_secs(30);
 /// Signs `agent` out with its CLI's own logout, in `home` (its home variable set) or where the
 /// CLI keeps its login. A sign-in of `agent` running in that store stops first.
 pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result<(), LoginError> {
+    if agent == Agent::Antigravity
+        && let Some(home) = home
+    {
+        // `agy logout` has no `--gemini-dir`: it would clear the default login, never this
+        // account's. The account's sign-in is its token files, so removing them signs it out.
+        return sign_out_antigravity_home(home);
+    }
     let Some(args) = logout_args(agent) else {
         return Err(LoginError::new(
             reason::UNSUPPORTED,
@@ -1735,6 +1742,27 @@ pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result
         }
     }
 }
+
+/// Removes an Antigravity account home's token files (its sign-in); a missing file is no error.
+pub(crate) fn sign_out_antigravity_home(home: &Path) -> Result<(), LoginError> {
+    for token in ANTIGRAVITY_HOME_TOKENS {
+        match std::fs::remove_file(home.join(token)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(LoginError::new(
+                    reason::FAILED,
+                    format!("remove Antigravity sign-in {token}: {e}"),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Where `agy acp --gemini-dir HOME` keeps an account's sign-in, relative to HOME.
+pub(crate) const ANTIGRAVITY_HOME_TOKENS: [&str; 2] =
+    ["antigravity-acp/acp_token.json", "antigravity-cli/antigravity-oauth-token"];
 
 /// Saves `key` as `agent`'s own sign-in (module docs).
 pub async fn save_api_key(

@@ -759,3 +759,35 @@ fn no_agent_or_child_inherits_the_background_priority() {
         "{env:?}"
     );
 }
+
+/// An Antigravity account home reaches `agy acp` as `--gemini-dir`: agy ignores `GEMINI_HOME`,
+/// so without the flag every account would run on the default `~/.gemini` login. A profile that
+/// already names the folder keeps its own, and no other harness gets the flag.
+#[test]
+fn an_antigravity_account_home_becomes_agys_gemini_dir() {
+    let profile = |argv: &[&str], env: &[(&str, &str)]| crate::config::HarnessProfile {
+        kind: crate::config::HarnessKind::Acp,
+        argv: argv.iter().map(|a| (*a).to_owned()).collect(),
+        env: env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+        description: None,
+        fallback: None,
+        family: Some("antigravity".into()),
+        models: vec![],
+        model: None,
+        effort: None,
+        policy: None,
+    };
+    let args = |p: &crate::config::HarnessProfile| -> Vec<String> {
+        let cmd = harness_command("antigravity", p, &std::env::temp_dir(), None, None).unwrap();
+        cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect()
+    };
+    let home = "/tmp/acct/antigravity-2";
+    let homed = args(&profile(&["agy", "acp"], &[("GEMINI_HOME", home)]));
+    assert_eq!(homed, ["acp", "--gemini-dir", home], "{homed:?}");
+    let plain = args(&profile(&["agy", "acp"], &[]));
+    assert_eq!(plain, ["acp"], "{plain:?}");
+    let own = args(&profile(&["agy", "acp", "--gemini-dir=/x"], &[("GEMINI_HOME", home)]));
+    assert_eq!(own, ["acp", "--gemini-dir=/x"], "{own:?}");
+    let other = args(&profile(&["gemini", "--acp"], &[("GEMINI_HOME", home)]));
+    assert!(!other.iter().any(|a| a == "--gemini-dir"), "{other:?}");
+}

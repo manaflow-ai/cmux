@@ -177,7 +177,7 @@ pub fn resolve(id: &str, accounts: &[Value]) -> Result<Target, LoginError> {
     }
     let row = accounts.iter().find(|a| field(a, "id") == Some(id)).ok_or_else(|| unknown(id))?;
     let family = field(row, "family").unwrap_or_default();
-    if !matches!(family, "codex" | "claude") {
+    if !matches!(family, "codex" | "claude" | "antigravity") {
         return Err(unknown(id));
     }
     if flag(row, "key") {
@@ -728,6 +728,7 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             let new_login = tokio::task::spawn_blocking(move || match add_agent {
                 Agent::Codex => super::accounts::codex_login(&add_home),
                 Agent::Claude => super::accounts::claude_login(Some(&add_home)),
+                Agent::Antigravity => super::accounts::antigravity_login(Some(&add_home)),
                 _ => super::accounts::Login::default(),
             })
             .await
