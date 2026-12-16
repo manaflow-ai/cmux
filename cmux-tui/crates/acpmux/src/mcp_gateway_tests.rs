@@ -30,7 +30,7 @@ for line in sys.stdin:
     print(json.dumps({"jsonrpc": "2.0", "id": i, "result": out}), flush=True)
 "#;
 
-fn launch(dir: &Path) -> Launch {
+pub(super) fn launch(dir: &Path) -> Launch {
     Launch {
         command: "python3".into(),
         args: vec!["-c".into(), FAKE.into()],
@@ -48,21 +48,21 @@ async fn gateway(home: &Path, idle: Duration) -> Arc<Gateway> {
 }
 
 /// A gateway that waits `handover` for the port in the home's record, as the daemon's does.
-async fn gateway_waiting(home: &Path, handover: Duration) -> Arc<Gateway> {
+pub(super) async fn gateway_waiting(home: &Path, handover: Duration) -> Arc<Gateway> {
     bind_at(home, home.join("d.sock"), IDLE_STOP, Duration::from_millis(50), handover)
         .await
         .expect("gateway binds")
 }
 
 /// A loopback port nothing listens on: bound to learn its number, then let go.
-async fn free_port() -> u16 {
+pub(super) async fn free_port() -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("a free port");
     listener.local_addr().expect("its address").port()
 }
 
 /// The `run/mcp-gateway.json` an earlier daemon left: `port` is the one it advertised last and
 /// `earlier` the ones it advertised before that.
-fn keep_record(home: &Path, port: u16, earlier: &[u16]) {
+pub(super) fn keep_record(home: &Path, port: u16, earlier: &[u16]) {
     keep_record_held(home, port, earlier, None);
 }
 
@@ -93,7 +93,7 @@ fn read_record(home: &Path) -> Listener {
 }
 
 /// [`rpc`] at `port`, which a chat's config may name instead of the gateway's current one.
-async fn rpc_at(g: &Gateway, port: u16, session: &str, message: Value) -> Value {
+pub(super) async fn rpc_at(g: &Gateway, port: u16, session: &str, message: Value) -> Value {
     let auth = g.endpoint(session).authorization;
     let (status, body) = request(
         port,
@@ -1522,33 +1522,4 @@ fn a_chats_server_never_inherits_the_daemons_tool_list() {
     let own = vec![("CMUX_MCP_TOOLS".to_owned(), "workspace_list".to_owned())];
     let env = server_env(daemon, &own);
     assert_eq!(get(&env, "CMUX_MCP_TOOLS").as_deref(), Some("workspace_list"));
-}
-
-/// The handover case: the daemon this one replaces still holds the ports it recovered for earlier
-/// chats (only the main listener is handed over) and lets them go a moment after the successor
-/// starts. A chat configured at one of them must be answered once the predecessor is gone, not
-/// get `ECONNREFUSED` for the rest of its life (06:01Z 2026-12-16: every second
-/// handover left the earlier ports unbound).
-#[tokio::test]
-async fn an_earlier_port_the_predecessor_still_holds_is_served_once_it_lets_go() {
-    let home = tempfile::tempdir().unwrap();
-    let stranded = free_port().await;
-    let now = free_port().await;
-    keep_record(home.path(), now, &[stranded]);
-    let predecessor = TcpListener::bind(("127.0.0.1", stranded)).await.expect("holds the port");
-    let g = gateway_waiting(home.path(), Duration::ZERO).await;
-    assert_eq!(g.recovered_ports(), Vec::<u16>::new(), "held at start, so not bound yet");
-    drop(predecessor);
-    g.keep("chat-h", launch(home.path())).unwrap();
-    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "harness"}}});
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if tokio::net::TcpStream::connect(("127.0.0.1", stranded)).await.is_ok() {
-            let answer = rpc_at(&g, stranded, "chat-h", init).await;
-            assert_eq!(answer.pointer("/result/serverInfo/name"), Some(&json!("fake")));
-            return;
-        }
-        assert!(Instant::now() < deadline, "the old port never answered: ECONNREFUSED");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
 }
