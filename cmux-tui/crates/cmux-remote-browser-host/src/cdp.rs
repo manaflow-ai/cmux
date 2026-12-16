@@ -659,7 +659,15 @@ impl<S: CdpSink> Presentation for CdpPresentation<S> {
         let id = self.sink.send(
             None,
             "Target.createTarget",
-            json!({"url": url, "width": screen.css_width, "height": screen.css_height}),
+            // A size is only accepted for a new window: full Chrome (not
+            // chrome-headless-shell) answers "Target position can only be set
+            // for new windows" without `newWindow`, and no tab ever opens.
+            json!({
+                "url": url,
+                "width": screen.css_width,
+                "height": screen.css_height,
+                "newWindow": true,
+            }),
         );
         self.pending.insert(id, Pending::Create { request });
         true
