@@ -18,6 +18,31 @@ public import CmuxNextDesign
 /// ```
 @MainActor
 public final class ChiefPanelView: NSView, TitlebarPressDeciding {
+    /// What the bar's buttons and the hand moves ask of the window.
+    public struct Actions {
+        /// Dock (floating) or Float (docked).
+        public var toggleDock: @MainActor () -> Void
+        /// Hide.
+        public var hide: @MainActor () -> Void
+        /// A drag or a resize ended: the floating place to keep.
+        public var moved: @MainActor (ChiefPanelFrame) -> Void
+        /// Stop the Chief's answer (Esc while it answers).
+        public var stop: @MainActor () -> Void
+
+        /// - Parameters:
+        ///   - toggleDock: Dock or Float.
+        ///   - hide: Hide.
+        ///   - moved: A drag or resize ended at this floating place.
+        ///   - stop: Stop the Chief's answer; nothing by default.
+        public init(toggleDock: @escaping @MainActor () -> Void, hide: @escaping @MainActor () -> Void,
+                    moved: @escaping @MainActor (ChiefPanelFrame) -> Void, stop: @escaping @MainActor () -> Void = {}) {
+            self.toggleDock = toggleDock
+            self.hide = hide
+            self.moved = moved
+            self.stop = stop
+        }
+    }
+
     /// The bar's height (``ChiefPanelStyle/panel`` and docked).
     public static let barHeight: CGFloat = 30
     /// The grip strip's height (``ChiefPanelStyle/card`` and the collapsing styles grown).
@@ -75,7 +100,6 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
     /// A click on the resting shape grows it until the keys leave.
     private var holdsOpen = false
     private var press: (start: NSPoint, frame: NSRect, expanded: NSRect, edges: Set<NSRectEdge>, moved: Bool)?
-    var dockChiefTask: Task<Void, Never>?
     private var styleTask: Task<Void, Never>?
     private var sourced: Look?
     /// The cmux window's content the panel was last mounted for.
@@ -196,7 +220,6 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
 
     /// Takes the panel off screen, its own window too.
     public func unmount() {
-        stopFollowingDockChief()
         launcher?.dismiss()
         removeFromSuperview()
     }
@@ -282,12 +305,6 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
         guard inLauncher, let launcher else { return }
         if hasKeys { launcher.makeFirstResponder(nil) }
         if launcher.isKeyWindow { WindowActivation.show(window, .raise) }
-    }
-
-    /// A Chief in the right Dock shares its divider and the frame the window already allocated.
-    public func placeInDock(_ rect: NSRect) {
-        expanded = rect
-        applyShape()
     }
 
     /// Places the panel for `panel` in its superview's `bounds` (y up) and returns the stage's area (y down): all
@@ -432,7 +449,7 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
         if let content = chief as? any ChiefPanelContent, content.chiefShowsThrough != clear { content.chiefShowsThrough = clear }
         body.isHidden = chrome == .rest && style == .bubble
         title.isHidden = chrome != .bar
-        dockButton.isHidden = chrome == .rest || dockChiefTask != nil
+        dockButton.isHidden = chrome == .rest
         hideButton.isHidden = chrome == .rest
         gripMark.isHidden = chrome != .rest || style == .bubble
         chiefMark.isHidden = !(chrome == .rest && style == .bubble)

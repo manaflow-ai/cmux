@@ -76,9 +76,8 @@ struct DockLastTabCloseTests {
         chat.performClick(nil)
         terminal.performClick(nil)
         #expect((chats, terminals) == (1, 1))
-        var opened = 0
-        page.onChief = { opened += 1 }
-        page.chiefTitle = "Chief"
+        var opened: [String] = []
+        page.configureChief(title: "Chief", conversation: { "conv_chief" }, open: { opened.append($0) })
         let chief = try #require(Self.all(NSButton.self, in: page).first { $0.title == "Chief" })
         for width: CGFloat in [220, 360] {
             page.frame.size.width = width
@@ -87,8 +86,8 @@ struct DockLastTabCloseTests {
             #expect(!page.convert(chief.bounds, from: chief).intersects(page.convert(terminal.bounds, from: terminal)))
         }
         chief.performClick(nil)
-        #expect(opened == 1 && chats == 1 && terminals == 1)
-        page.chiefTitle = nil
+        #expect(opened == ["conv_chief"] && chats == 1 && terminals == 1)
+        page.configureChief(title: nil, conversation: { nil }, open: { _ in })
         #expect(chief.isHidden)
         // Return on the page itself opens New Chat.
         let returnKey = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,

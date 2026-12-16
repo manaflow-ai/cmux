@@ -26,7 +26,7 @@ struct ChiefPanelWindowTests {
     static let keys = ["k0", "k1", "k2", "k3"]
 
     /// `k0` is Home: one pane, one tab (the Chief's). `k1` has two panes side by side; the others one each.
-    static func tree(emptyDock: Bool = false) -> DaemonTree {
+    static func tree() -> DaemonTree {
         var tree = DaemonTree(registryID: "s-local", workspaces: keys.enumerated().map { index, key in
             let screen: ScreenSnapshot
             switch key {
@@ -36,7 +36,7 @@ struct ChiefPanelWindowTests {
             case "k1": screen = Fixture.twoPanes(unread: false)
             default: screen = SpaceSwitchBench.screen(index)
             }
-            var workspace = WorkspaceSnapshot(id: WorkspaceHandle(rawValue: UInt64(index + 1)), key: WorkspaceKey(rawValue: key), name: key, screens: emptyDock && key == "k3" ? [] : [screen])
+            var workspace = WorkspaceSnapshot(id: WorkspaceHandle(rawValue: UInt64(index + 1)), key: WorkspaceKey(rawValue: key), name: key, screens: [screen])
             if key == "k0" { workspace.kind = "home" }
             return workspace
         })
@@ -70,42 +70,6 @@ struct ChiefPanelWindowTests {
     static func panelFrame(_ f: Fixture) -> CGRect? {
         guard f.controller.frameChiefPanelShown, let view = f.controller.chiefPanelView else { return nil }
         return view.frame
-    }
-
-    @Test func rightDockBorrowsAndClosesChiefWithoutClosingTheStage() async throws {
-        try await WindowDockWindowTests.withDocks {
-            let (chief, draft) = Self.chiefView()
-            let f = try await Fixture(keys: Self.keys, tree: Self.tree(emptyDock: true))
-            defer { f.close() }
-            f.controller.chiefPanelSource = { chief }
-            f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
-            f.state.docks.dock("k3", at: .right, isSidebarPanel: true)
-            f.controller.arrangeOnScreen()
-            f.frame()
-            let slot = try #require(f.controller.parked["k3"]?.contentView)
-            let original = slot.frame
-            f.services.windows.show(workspaceID: "k3", in: f.state, from: .thisWindow)
-            f.controller.openChiefInDock("k3")
-            f.frame()
-            #expect(f.controller.chiefPanelView?.chief === chief)
-            #expect(Self.panelFrame(f) == original)
-            #expect(f.controller.frameShownWorkspaceID == "k1")
-            f.services.windows.show(workspaceID: "k2", in: f.state, from: .thisWindow)
-            f.frame()
-            #expect(f.controller.chiefPanelView?.chief === chief)
-            for action: ActionID in ["closeTab", "closePane"] {
-                f.controller.frameFocusChiefPanel()
-                try #require(f.controller.frameChiefPanelHasKeys)
-                #expect(f.services.registry.perform(action, invocation: ActionInvocation(origin: .user)))
-                f.frame()
-                #expect(!f.controller.frameChiefPanelShown && !slot.isHidden)
-                #expect(f.controller.frameShownWorkspaceID == "k2")
-                f.controller.openChiefInDock("k3")
-                f.frame()
-                #expect(f.controller.chiefPanelView?.chief === chief)
-                draft.expectKept(in: chief, "reopening the Dock")
-            }
-        }
     }
 
     /// Clicking the open-workspace indicator (a link in the Chief, with `home.chiefDock.openBeside` on; off by default,

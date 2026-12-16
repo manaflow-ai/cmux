@@ -1,7 +1,7 @@
 # Open and close Chief in the right Dock
 
 - Section: Workspaces
-- Mac sends: none
+- Mac sends: new-conversation-tab
 - Phone: —
 - State: not from a phone
-- Notes: The right Dock is Mac window chrome. It borrows the existing Chief conversation without creating or closing a session on any device.
+- Notes: The Mac right Dock opens a standard tab for the existing Chief conversation. Closing the tab leaves Home and the conversation intact.

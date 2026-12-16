@@ -83,6 +83,7 @@ public final class EmptyWorkspaceRepair {
     @ObservationIgnored private var everPopulated: Set<WorkspaceKey> = []
     /// The daemon store's connection epoch. Tests replace it.
     /// Explicit New may create the chat page; crash recovery still creates a terminal.
+    @ObservationIgnored public var createConversation: (@MainActor (NewConversationTabRequest) async throws -> SurfaceID)?
     @ObservationIgnored public var createFirst: (@MainActor (WorkspaceKey) async throws -> SurfaceID?)?
 
     @ObservationIgnored public var epoch: @MainActor () -> Int
@@ -336,10 +337,17 @@ public final class EmptyWorkspaceRepair {
     /// Creates the first tab after an explicit New action.
     /// The state claim makes repeated key presses idempotent while the daemon
     /// delta is still in flight.
-    public func createFirstTab(_ key: WorkspaceKey, terminal: Bool = false, created: @escaping @MainActor (SurfaceID) -> Void = { _ in }) {
+    public func createFirstTab(_ key: WorkspaceKey, terminal: Bool = false, conversation: String? = nil, created: @escaping @MainActor (SurfaceID) -> Void = { _ in }) {
         guard states[key] == nil, canCreate() else { return }
         clearFailure(key)
-        createTab(key, create: terminal ? create : createFirst ?? create, created: created)
+        if let conversation {
+            guard let createConversation, let workspace = store?.workspaces.first(where: { $0.key == key }) else { return }
+            let request = NewConversationTabRequest(conversation: conversation, workspace: workspace.handle,
+                                                    origin: "cmux-next-dock", mutationID: UUID().uuidString)
+            createTab(key, create: { _ in try await createConversation(request) }, created: created)
+        } else {
+            createTab(key, create: terminal ? create : createFirst ?? create, created: created)
+        }
     }
 
     private func createTab(_ key: WorkspaceKey, create: @escaping @MainActor (WorkspaceKey) async throws -> SurfaceID?,

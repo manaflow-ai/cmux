@@ -79,11 +79,6 @@ extension WindowController {
         for id in stageIDs + docks.visible.map(\.workspace) where id != shown {
             if let companion = companion(id) { views[id] = companion.contentView }
         }
-        for dock in docks.visible {
-            if let controller = dock.workspace == shown ? content : parked[dock.workspace], controller.layoutModel.screens.allSatisfy({ $0.panes.isEmpty }) {
-                configureDockChief(controller.dockEmptyView, workspace: dock.workspace, title: HomeStrings.chiefName)
-            }
-        }
         let host = root.contentHost
         // Companions that left the frame go off screen; the ones in it come on.
         for (id, controller) in parked where views[id] == nil && controller.contentView.superview === host && !controller.contentView.isHidden && id != state.workspaceID {
@@ -99,13 +94,25 @@ extension WindowController {
                 parked[id]?.layoutView.syncWithModel()
             }
             view.autoresizingMask = []
-            view.isHidden = panel?.dockWorkspaceID == id && docks.edge(of: id) == .right
+            view.isHidden = false
             root.notifyContentAreaMotionIfActive(for: view)
         }
-        WindowFrameGeometry(gap: Self.multiViewGap).arrangeWindow(in: host, views: views, docks: docks, motion: motion, stage: stage,
-            stageFrames: { set?.frames(in: $0, gap: Self.multiViewGap) }, panel: panel, chief: chiefPanelView) { [weak self] id, extent in
-            guard let self, self.state.docks.resizeRight(id, extent: extent) else { return }
-            self.frameDidChange()
+        let gap = Self.multiViewGap, geometry = WindowFrameGeometry(gap: Self.multiViewGap)
+        let floating = Set(docks.visible.filter { $0.mode == .overlay }.map(\.workspace))
+        for (id, view) in views { view.applyDockedWorkspaceChrome(workspace: id, in: docks) }
+        var front = Set(floating.compactMap { views[$0].map(ObjectIdentifier.init) })
+        if panel != nil, let panelView = chiefPanelView { front.insert(ObjectIdentifier(panelView)) } // above every workspace
+        host.stackFloatingDocks(front: front)
+        let frame = docks
+        host.arrangeContent = { [weak self, weak host] bounds in
+            guard let dockHost = host else { return }
+            // A docked Chief takes its edge first; a floating one leaves the stage the whole area.
+            let area = panel.flatMap { self?.chiefPanelView?.place($0, in: bounds, gap: gap) } ?? CGRect(origin: .zero, size: bounds.size)
+            let placement = motion.placement(frame, geometry: geometry, in: area)
+            placement.arrange(views, stageID: stage, stageFrames: set?.frames(in: placement.stage, gap: gap), host: dockHost, gap: gap, availableWidth: area.width) { [weak self] id, extent in
+                guard let self, self.state.docks.resizeRight(id, extent: extent) else { return }
+                self.frameDidChange()
+            }
         }
         setOnScreen(Set(views.keys))
     }
@@ -321,24 +328,24 @@ extension WindowController: WindowDockFrame {
     func frameFocusStage(toward direction: LayoutDirection?) { focusStagePane(toward: direction) }
     func frameChiefPanelDidChange() { frameDidChange() }
 
-    func frameDidChange() { arrangeOnScreen(); frameSaveRecord() }
+    /// Places the changed frame now and saves the window record on settle.
+    func frameDidChange() {
+        arrangeOnScreen()
+        frameSaveRecord()
+    }
 }
 
+// The Chief panel's window side (rules: `WindowDockFrame+ChiefPanel`; view: `ChiefPanelView`); it borrows Home's Chief view.
 extension WindowController {
+    /// Mounts or takes away the panel for this arrangement; the panel when it draws (open, the stage not Home, a
+    /// Chief view to hold).
     func syncChiefPanel() -> ChiefPanel? {
-        guard chiefPanelBelongsOnScreen else { removeChiefPanel(); return nil }
-        let view = chiefPanelView ?? makeChiefPanelView(), panel = state.chiefPanel
-        if view.floating != (panel.dockedEdge == nil) { view.setFloating(panel.dockedEdge == nil) }
+        guard chiefPanelBelongsOnScreen, let chief = chiefPanelSource?() ?? homeChiefView() else { removeChiefPanel(); return nil }
+        let view = chiefPanelView ?? makeChiefPanelView()
+        if view.floating != (state.chiefPanel.dockedEdge == nil) { view.setFloating(state.chiefPanel.dockedEdge == nil) }
         view.mount(in: root.contentHost)
-        if panel.dockWorkspaceID != nil, chiefPanelSource == nil {
-            giveBackToHome(view.followDockChief({ [home = services.home] in TopHomePageView.chief(home) },
-                unavailable: HomeStrings.unavailable) { [services] in HomeHostView(services: services, conversation: $0) })
-        } else {
-            guard let chief = chiefPanelSource?() ?? homeChiefView() else { removeChiefPanel(); return nil }
-            view.stopFollowingDockChief()
-            giveBackToHome(view.hold(chief))
-        }
-        return panel
+        giveBackToHome(view.hold(chief))
+        return state.chiefPanel
     }
 
     /// Takes the panel off screen; Home's pane that shows the Chief tab takes its view back.

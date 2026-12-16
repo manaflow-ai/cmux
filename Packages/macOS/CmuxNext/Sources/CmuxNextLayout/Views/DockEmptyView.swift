@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
+import CmuxNextCompat
 
 /// The empty Dock page (Austin 2026-12-10): what a dock with no tab shows, a fresh ⌥⌘B dock with nothing to restore
 /// or one whose last tab closed. It says what the Dock is and offers a first tab: New Chat (the composer, also Return)
@@ -11,8 +12,34 @@ public final class DockEmptyView: NSView {
     /// A first tab: New Chat (false; also Return) opens the composer, New Terminal (true) a terminal.
     public var onNew: ((_ terminal: Bool) -> Void)?
     /// The window supplies its localized Chief name only for the right Dock.
-    public var onChief: (() -> Void)?
-    public var chiefTitle: String? {
+    private var onChief: (@MainActor (String) -> Void)?
+    private var chiefConversation: (@MainActor @Sendable () -> String?)?
+    private var chiefWatch: Task<Void, Never>?
+
+    /// Keep the choice visible while the preferred Chief loads. Each click opens the current conversation.
+    public func configureChief(title: String?, conversation: @escaping @MainActor @Sendable () -> String?,
+                               open: @escaping @MainActor (String) -> Void) {
+        chiefTitle = title
+        chiefConversation = title == nil ? nil : conversation
+        onChief = title == nil ? nil : open
+        watchChief()
+    }
+
+    private func watchChief() {
+        chiefWatch?.cancel()
+        guard let conversation = chiefConversation else { return }
+        let (first, later) = ObservationStream.current { conversation() != nil }
+        chiefButton.isEnabled = first
+        guard window != nil else { return }
+        // task-owner: the empty page, cancelled when detached or configured for another edge.
+        chiefWatch = Task { [weak self] in
+            for await enabled in later {
+                guard let self, !Task.isCancelled else { return }
+                self.chiefButton.isEnabled = enabled
+            }
+        }
+    }
+    private var chiefTitle: String? {
         didSet {
             guard chiefTitle != oldValue else { return }
             chiefButton.title = chiefTitle ?? ""
@@ -68,7 +95,7 @@ public final class DockEmptyView: NSView {
         starts.alignment = .centerY
         starts.distribution = .fillEqually
         let stack = NSStackView(views: [iconView, titleLabel, subtitleLabel, starts, chiefButton, hintLabel])
-        // Keep the width constraint attached when the stage switches to Home and back.
+        // Keep the width constraint attached on edges without a Chief button.
         stack.detachesHiddenViews = false
         chiefButton.isHidden = true
         stack.orientation = .vertical
@@ -118,6 +145,7 @@ public final class DockEmptyView: NSView {
 
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        watchChief()
         applyColors()
     }
 
@@ -141,7 +169,7 @@ public final class DockEmptyView: NSView {
         }
     }
 
-    @objc private func openChief() { onChief?() }
+    @objc private func openChief() { if let id = chiefConversation?() { onChief?(id) } }
     @objc private func newChat() { onNew?(false) }
     @objc private func newTerminal() { onNew?(true) }
 
