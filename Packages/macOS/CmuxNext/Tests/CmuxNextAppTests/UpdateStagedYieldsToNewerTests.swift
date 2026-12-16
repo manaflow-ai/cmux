@@ -158,14 +158,16 @@ import CmuxNextWakeupsTestSupport
     /// the hold lasts (five 300 MB archives in 2.5 h on one Mac). The person's own check still swaps.
     @Test func aStagedBuildWhoseInstallIsHeldIsNotReplacedByAScheduledCheck() async throws {
         let h = Self.make(ring: "dev")
-        var held = true
-        h.updater.stagedRefresh.installHeld = { held }
+        var busy: UpdateRelaunchMoment.Interruption? = .composing
+        h.updater.relaunchMomentHold.idleGate = { busy }
+        #expect(h.updater.relaunchMomentHold.hold {})
         try await probeArmed(h, at: Self.interval)
         h.clock.advance(by: .seconds(Self.interval))
         try await settle(h, fetches: 1)
         #expect(h.sparkle.cancels == 0, "the held staged build was cancelled and its newer build downloaded again")
         #expect(h.sparkle.backgroundChecks == 0)
-        held = false
+        busy = nil
+        h.updater.relaunchMomentHold.cancel()
         try await probeArmed(h, at: Self.interval * 2)
         h.clock.advance(by: .seconds(Self.interval))
         try await settle(h, fetches: 2)
