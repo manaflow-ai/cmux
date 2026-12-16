@@ -45,6 +45,7 @@
     "field:_meta.acpmux#host",
     "field:_meta.acpmux#ifNameTaken",
     "field:_meta.acpmux#inlineParts",
+    "field:_meta.acpmux#linkWaitMs",
     "field:_meta.acpmux#localAppToken",
     "field:_meta.acpmux#machine",
     "field:_meta.acpmux#mcpServers",
@@ -1097,6 +1098,9 @@
     "feature:subagentTranscript": [
       "method:_acpmux/subagent_transcript"
     ],
+    "feature:subagentTranscriptToolUse": [
+      "param:_acpmux/subagent_transcript#toolUseId"
+    ],
     "feature:trustGate": [
       "method:acp.trust.get",
       "method:acp.trust.set"
@@ -1429,6 +1433,9 @@
     ],
     "workflows-index-v1": [
       "method:_acpmux/workflows"
+    ],
+    "workspace-roster-v1": [
+      "method:_acpmux/workspace_roster"
     ]
   }
 }

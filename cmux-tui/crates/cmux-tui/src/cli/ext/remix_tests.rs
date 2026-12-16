@@ -501,15 +501,7 @@ fn share_publishes_only_a_folder_with_no_origin() {
     std::fs::create_dir_all(&dir).unwrap();
     assert!(!super::share_repo::has_origin(&dir), "not a git repository");
     let git = |args: &[&str]| {
-        assert!(
-            std::process::Command::new("git")
-                .arg("-C")
-                .arg(&dir)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
+        assert!(Command::new("git").arg("-C").arg(&dir).args(args).status().unwrap().success());
     };
     git(&["init", "-q"]);
     assert!(!super::share_repo::has_origin(&dir), "a repository with no origin");

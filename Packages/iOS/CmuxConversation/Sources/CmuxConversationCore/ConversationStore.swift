@@ -255,6 +255,26 @@ public final class ConversationStore {
         }
     }
 
+    /// An attachment's bytes as this device holds them (a host's kept pictures), asked for a
+    /// message read from the device's history, which stores none. Nil: there are none, and the
+    /// attachment shows its placeholder until the server's page brings it. With it, a kept
+    /// picture is drawn with the kept row, before any link: without it the row waited for the
+    /// link to learn that its bytes were on the device all along.
+    public var keptAttachmentData: (@MainActor (ConversationAttachment) -> Data?)?
+
+    /// `messages` with the bytes this device holds for the attachments that came without any.
+    private func withKeptBytes(_ messages: [ConversationMessage]) -> [ConversationMessage] {
+        guard let keptAttachmentData else { return messages }
+        return messages.map { message in
+            guard message.attachments.contains(where: { $0.localData == nil }) else { return message }
+            var message = message
+            for index in message.attachments.indices where message.attachments[index].localData == nil {
+                message.attachments[index].localData = keptAttachmentData(message.attachments[index])
+            }
+            return message
+        }
+    }
+
     /// The kept messages become the transcript, unless the server's already did.
     private func showKept(_ kept: ConversationTranscriptSnapshot) {
         guard !hasLoadedNewest, !kept.messages.isEmpty, !messages.contains(where: { $0.seq != nil }) else { return }
@@ -263,7 +283,7 @@ public final class ConversationStore {
         let local = messages
         messages = []
         indexByID = [:]
-        for message in kept.messages { upsert(message) }
+        for message in withKeptBytes(kept.messages) { upsert(message) }
         for message in local { upsert(message) }
         sortAndReindex()
         isShowingKeptTranscript = true
@@ -363,6 +383,19 @@ public final class ConversationStore {
     /// the pager or `loadThrough`) carries what the server had then, below the
     /// window recovery refreshes, so its reply is dropped and asked for again.
     private var olderGeneration = 0
+    /// The page above the window, read ahead of the reader (``prefetchOlder()``) and held until
+    /// ``loadOlder()`` lands it. `beforeSeq` and `generation` name the window it continues: one
+    /// read for another window is never landed.
+    private struct OlderPageAhead {
+        var beforeSeq: Int
+        var generation: Int
+        var page: ConversationHistoryPage
+        /// Read from the device's history: the server's copy follows it (``refreshOlder``).
+        var fromDevice: Bool
+    }
+    private var olderAhead: OlderPageAhead?
+    /// The read of ``olderAhead`` on its way.
+    private var olderAheadRead: (beforeSeq: Int, generation: Int, task: Task<Void, Never>)?
     private var newestTask: Task<Void, Never>?
     private var typingExpiry: [String: Task<Void, Never>] = [:]
     private var olderWanted = false
@@ -546,6 +579,7 @@ public final class ConversationStore {
         arrivedTask?.cancel()
         scheduledRefreshTask?.cancel()
         olderTask?.cancel()
+        dropOlderAhead()
         // A page read from the device lands in no stopped store (it would save this window under
         // the key the store that replaced this one writes).
         newerGeneration += 1
@@ -674,6 +708,8 @@ public final class ConversationStore {
             // reset backend restarts its sequence below it. Hold the row and
             // judge it against the recovered window instead.
             if recoveryBaseline != nil { bufferedLive.append(incoming) }
+            // A page read ahead is as it was before this change: it is read again.
+            dropOlderAhead()
             return
         }
         // The window is away from the newest messages: what arrives below it joins the ones
@@ -1177,7 +1213,117 @@ public final class ConversationStore {
     /// The lowest server sequence in the loaded window, if any.
     private var oldestLoadedSeq: Int? { messages.compactMap(\.seq).min() }
 
-    /// Requests the page above the oldest loaded message. Safe to call on
+    /// Reads the page above the oldest loaded message ahead of the reader and holds it, so
+    /// ``loadOlder()`` lands it with no wait once the reader is near the top. The transcript
+    /// does not change: nothing above the reader grows until then. Safe to call on every scroll
+    /// tick. A read that fails is not tried again here: ``loadOlder()`` reads the page, with its backoff.
+    public func prefetchOlder() {
+        guard hasLoadedNewest, older == .idle, let oldestSeq = messages.first(where: { $0.seq != nil })?.seq else { return }
+        let generation = olderGeneration
+        if let olderAhead, olderAhead.beforeSeq == oldestSeq, olderAhead.generation == generation { return }
+        if let olderAheadRead, olderAheadRead.beforeSeq == oldestSeq, olderAheadRead.generation == generation { return }
+        dropOlderAhead()
+        let task = Task { [weak self] in
+            let read = try? await self?.readOlder(beforeSeq: oldestSeq)
+            guard let self, !Task.isCancelled, let reading = self.olderAheadRead,
+                  reading.beforeSeq == oldestSeq, reading.generation == generation else { return }
+            // A read that failed stays the read for this window, so a scroll does not ask
+            // again on every tick: `loadOlder` reads it, with its backoff.
+            guard let read, self.olderGeneration == generation else { return }
+            self.olderAheadRead = nil
+            self.olderAhead = OlderPageAhead(beforeSeq: oldestSeq, generation: generation, page: read.page, fromDevice: read.fromDevice)
+        }
+        olderAheadRead = (oldestSeq, generation, task)
+    }
+
+    /// Forgets the page read ahead and the read on its way.
+    private func dropOlderAhead() {
+        olderAhead = nil
+        olderAheadRead?.task.cancel()
+        olderAheadRead = nil
+    }
+
+    /// The page above `beforeSeq`: from the device's history when it holds it (the whole
+    /// history of a synced conversation is there, so there is no wait), else from the server.
+    private func readOlder(beforeSeq: Int) async throws -> (page: ConversationHistoryPage, fromDevice: Bool) {
+        if let cache = transcriptCache, let key = transcriptCacheKey,
+           let stored = await cache.olderStored(key, beforeSeq: beforeSeq, limit: pageSize),
+           transcriptCache === cache, transcriptCacheKey == key {
+            return (stored, true)
+        }
+        return (try await backend.history(beforeSeq: beforeSeq, limit: pageSize), false)
+    }
+
+    /// The page read ahead for this window (waiting for one on its way), else a read now.
+    private func takeOlder(beforeSeq: Int, generation: Int) async throws -> (page: ConversationHistoryPage, fromDevice: Bool) {
+        if let reading = olderAheadRead, reading.beforeSeq == beforeSeq, reading.generation == generation {
+            await reading.task.value
+        }
+        if let ahead = olderAhead, ahead.beforeSeq == beforeSeq, ahead.generation == generation {
+            olderAhead = nil
+            return (ahead.page, ahead.fromDevice)
+        }
+        return try await readOlder(beforeSeq: beforeSeq)
+    }
+
+    /// Reads the server's copy of a page that landed from the device's history. An edit, a
+    /// tapback or an unsend made while this phone was away is on the server only, and one that
+    /// arrived for a message above the window was not kept (`ingestLive`). What differs is
+    /// updated in place, and so in the device's history. A message that changed here since the
+    /// page landed keeps that state: it is newer than this reply. A read that fails leaves the
+    /// device's copy (a reconnect's recovery reads the window again).
+    private func refreshOlder(_ landed: ConversationHistoryPage, beforeSeq: Int, generation: Int) {
+        var baseline: [String: ConversationMessage] = [:]
+        for message in landed.messages {
+            if let index = indexByID[message.id] { baseline[message.id] = messages[index] }
+        }
+        guard !baseline.isEmpty else { return }
+        let limit = max(pageSize, landed.messages.count)
+        Task { [weak self] in
+            guard let page = try? await self?.backend.history(beforeSeq: beforeSeq, limit: limit),
+                  let self, !self.isStopped, self.olderGeneration == generation else { return }
+            self.applyRefreshedOlder(page, baseline: baseline)
+        }
+    }
+
+    private func applyRefreshedOlder(_ page: ConversationHistoryPage, baseline: [String: ConversationMessage]) {
+        var changed = false
+        for incoming in page.messages {
+            guard let landed = baseline[incoming.id], !deletedMessageIDs.contains(incoming.id) else { continue }
+            guard incoming != landed else { continue }
+            // The same message, with bytes the device's history keeps none of (a video's poster,
+            // a picture read this run): they show in its row, and nothing is stored again.
+            // Before, the server's copy of such a message was dropped, and a video read from the
+            // device's history never showed the poster this phone already held.
+            let differs = ConversationHistoryDatabase.stored(incoming) != ConversationHistoryDatabase.stored(landed)
+            guard differs || Self.bringsBytes(incoming, to: landed) else { continue }
+            guard let index = indexByID[incoming.id] else {
+                // It left the window since (a trim): the device's copy takes the server's.
+                if differs, let transcriptCache, let transcriptCacheKey { transcriptCache.update(transcriptCacheKey, message: incoming) }
+                continue
+            }
+            guard messages[index] == landed else { continue }
+            upsert(incoming)
+            if let index = indexByID[incoming.id], messages[index] != landed { changed = true }
+        }
+        guard changed else { return }
+        notify(.live(insertedRowIDs: [], sentByMe: false))
+        refreshReadState()
+        scheduleTranscriptSave()
+    }
+
+    /// Whether `incoming` has an attachment's bytes, or a video's poster, that `landed` (the
+    /// same message, as it landed) shows without.
+    static func bringsBytes(_ incoming: ConversationMessage, to landed: ConversationMessage) -> Bool {
+        guard incoming.attachments.count == landed.attachments.count else { return false }
+        return zip(incoming.attachments, landed.attachments).contains { new, old in
+            new.id == old.id && ((new.localData != nil && old.localData == nil) || (new.video?.poster != nil && old.video?.poster == nil))
+        }
+    }
+
+    /// Lands the page above the oldest loaded message: the one read ahead
+    /// (``prefetchOlder()``), else one read now, from the device's history when it holds the
+    /// page and from the server when it does not. Safe to call on
     /// every scroll tick; it coalesces and retries with backoff on failure.
     public func loadOlder() {
         olderWanted = true
@@ -1202,9 +1348,10 @@ public final class ConversationStore {
             while !Task.isCancelled {
                 guard let self else { return }
                 do {
-                    let page = try await self.backend.history(beforeSeq: oldestSeq, limit: self.pageSize)
+                    let read = try await self.takeOlder(beforeSeq: oldestSeq, generation: generation)
                     guard self.olderGeneration == generation else { return }
-                    self.applyOlder(page, expectedOldest: oldestSeq)
+                    self.applyOlder(read.page, expectedOldest: oldestSeq)
+                    if read.fromDevice { self.refreshOlder(read.page, beforeSeq: oldestSeq, generation: generation) }
                     return
                 } catch {
                     guard self.olderGeneration == generation else { return }
@@ -1258,7 +1405,7 @@ public final class ConversationStore {
     private func applyOlder(_ page: ConversationHistoryPage, expectedOldest: Int) {
         olderWanted = false
         var olderMessages: [ConversationMessage] = []
-        for message in page.messages where indexByID[message.id] == nil && !deletedMessageIDs.contains(message.id) {
+        for message in withKeptBytes(page.messages) where indexByID[message.id] == nil && !deletedMessageIDs.contains(message.id) {
             guard let seq = message.seq, seq < expectedOldest else { continue }
             olderMessages.append(message)
         }
@@ -1556,7 +1703,7 @@ public final class ConversationStore {
         isLoadingNewer = false
         guard !isAtNewest else { return }
         var added: [ConversationMessage] = []
-        for message in page.sorted(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) {
+        for message in withKeptBytes(page).sorted(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) {
             guard let seq = message.seq, seq > newestSeq, !message.isScheduled, indexByID[message.id] == nil,
                   !deletedMessageIDs.contains(message.id) else { continue }
             added.append(absorbPoll(message))
@@ -1720,6 +1867,9 @@ public final class ConversationStore {
     ) -> String? {
         let (trimmed, runs) = ConversationRichText.trimmed(text, runs: textRuns)
         guard (!trimmed.isEmpty || !images.isEmpty || !files.isEmpty), let meID else { return nil }
+        // No room in the outbox: nothing is sent or shown, and the caller keeps the message.
+        let mediaBytes = images.reduce(0) { $0 + $1.data.count } + files.reduce(0) { $0 + $1.data.count }
+        guard sendRefusal(mediaBytes: mediaBytes) == nil else { return nil }
         // A send lands under the newest message: a window away from it comes back first.
         showNewest(quoting: replyToID)
         let leading = text.prefix { $0.isWhitespace || $0.isNewline }.utf16.count
@@ -1731,7 +1881,8 @@ public final class ConversationStore {
                 width: image.width,
                 height: image.height,
                 url: nil,
-                localData: image.data
+                localData: image.data,
+                mimeType: image.mimeType
             )
         } + files.enumerated().map { offset, file in
             ConversationAttachment(
@@ -1766,6 +1917,15 @@ public final class ConversationStore {
         setLocalTyping(false)
         transmit(clientID: clientID, images: images, files: files)
         return pending.rowID
+    }
+
+    /// Why a new message with `mediaBytes` of attachments would not be taken now
+    /// (``ConversationSendOutbox/refusal(messages:mediaBytes:)``), or nil. `messages`: how many
+    /// rows it is sent as (text with a recording is two). A composer asks before it
+    /// clears, so a refused message stays in it; ``send(text:images:replyToID:mentions:textRuns:linkPreview:effect:files:)``
+    /// and the other sends return nil for one.
+    public func sendRefusal(mediaBytes: Int, messages: Int = 1) -> ConversationSendRefusal? {
+        sendOutbox?.refusal(messages: messages, mediaBytes: mediaBytes)
     }
 
     /// Re-sends a failed message with the same client id (server dedupes).
@@ -1807,7 +1967,8 @@ public final class ConversationStore {
     private func transmitAgain(_ message: ConversationMessage, clientID: String) {
         let images = message.attachments.compactMap { attachment -> (data: Data, width: Int, height: Int, mimeType: String)? in
             guard attachment.kind == .image, let data = attachment.localData else { return nil }
-            return (data, attachment.width, attachment.height, "image/jpeg")
+            // The type it was first sent as (kept with the row, and on disk with an unsent one).
+            return (data, attachment.width, attachment.height, attachment.mimeType ?? "image/jpeg")
         }
         let audio = message.audioAttachment.flatMap { attachment -> PendingAudio? in
             guard let data = attachment.localData, let info = attachment.audio else { return nil }
@@ -1966,7 +2127,7 @@ public final class ConversationStore {
     /// appears at once with the local recording, so it plays before upload.
     @discardableResult
     public func sendAudio(data: Data, info: ConversationAudioInfo, replyToID: String? = nil) -> String? {
-        guard let meID, !data.isEmpty else { return nil }
+        guard let meID, !data.isEmpty, sendRefusal(mediaBytes: data.count) == nil else { return nil }
         // A send lands under the newest message: a window away from it comes back first.
         showNewest(quoting: replyToID)
         let clientID = makeClientMessageID()
@@ -2655,7 +2816,7 @@ extension ConversationStore {
     public func sendPoll(question: String, choices: [String], replyToID: String? = nil) -> String? {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         let choices = choices.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        guard (2...ConversationPoll.maxOptions).contains(choices.count), let meID else { return nil }
+        guard (2...ConversationPoll.maxOptions).contains(choices.count), let meID, sendRefusal(mediaBytes: 0) == nil else { return nil }
         // A send lands under the newest message: a window away from it comes back first.
         showNewest(quoting: replyToID)
         let clientID = makeClientMessageID()

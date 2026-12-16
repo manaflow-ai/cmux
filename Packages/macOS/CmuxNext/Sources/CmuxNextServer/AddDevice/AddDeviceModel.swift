@@ -286,6 +286,9 @@ public final class AddDeviceModel {
             way = .newDevice
             screen = .installNewDevice
             return false
+        case .openNetwork:
+            choose(.network)
+            return false
         case .back:
             resetCopied()
             pairingCodeError = nil

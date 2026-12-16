@@ -125,7 +125,8 @@
           {
             "key" : "settings.group.announcements",
             "rows" : [
-              "announcements.enabled"
+              "announcements.enabled",
+              "updates.showFeatureTips"
             ],
             "title" : {
               "key" : "settings.group.announcements",
@@ -196,7 +197,6 @@
               "updates.daemon",
               "updates.liveWebReload",
               "updates.showWhatsNew",
-              "updates.showFeatureTips",
               "updates.checkExtensions"
             ],
             "title" : {
@@ -2555,9 +2555,19 @@
 
         ],
         "aliases" : [
-
+          "development"
         ],
         "groups" : [
+          {
+            "key" : "settings.group.internalDeveloperMode",
+            "rows" : [
+              "app.internalDeveloperMode"
+            ],
+            "title" : {
+              "key" : "settings.group.internalDeveloperMode",
+              "text" : "Internal Developer Mode"
+            }
+          },
           {
             "key" : "settings.group.pointAtElement",
             "rows" : [
@@ -2566,6 +2576,26 @@
             "title" : {
               "key" : "settings.group.pointAtElement",
               "text" : "UI Inspection"
+            }
+          },
+          {
+            "key" : "settings.group.macScreen",
+            "rows" : [
+              "macScreen.debug.relayOnly"
+            ],
+            "title" : {
+              "key" : "settings.group.macScreen",
+              "text" : "Mac Screen"
+            }
+          },
+          {
+            "key" : "settings.group.deviceHub",
+            "rows" : [
+              "deviceHub.url"
+            ],
+            "title" : {
+              "key" : "settings.group.deviceHub",
+              "text" : "Device Hub"
             }
           }
         ],
@@ -2732,6 +2762,31 @@
         ],
         "groups" : [
           {
+            "key" : "settings.group.labs",
+            "rows" : [
+              "labs.previewFeatures",
+              "labs.appStore",
+              "labs.liveTree",
+              "labs.voiceRoom",
+              "labs.voiceRoomURL",
+              "labs.machineJoin",
+              "labs.liveCode",
+              "labs.bundledCodexAppServer",
+              "labs.pauseAgentMachines",
+              "labs.chatMultiplayer",
+              "labs.automations",
+              "labs.commentThreads",
+              "labs.previousBuild",
+              "labs.autoCloud",
+              "labs.teamCompute",
+              "labs.connectionsUpcoming"
+            ],
+            "title" : {
+              "key" : "settings.group.labs",
+              "text" : "Labs"
+            }
+          },
+          {
             "key" : "experimental.1",
             "rows" : [
               "customize.fromTheApp",
@@ -2750,6 +2805,7 @@
             "rows" : [
               "experiments.lookDescriptions",
               "experiments.forumCallCard",
+              "experiments.jumpUp",
               "experiments.findGlass",
               "experiments.terminalHistoryFind",
               "experiments.cloudToggle",
@@ -2837,59 +2893,6 @@
         "title" : {
           "key" : "settings.category.experimental",
           "text" : "Experimental"
-        },
-        "trail" : [
-
-        ]
-      },
-      {
-        "actions" : [
-
-        ],
-        "aliases" : [
-          "development"
-        ],
-        "dev_only" : true,
-        "groups" : [
-          {
-            "key" : "settings.group.internalDeveloperMode",
-            "rows" : [
-              "app.internalDeveloperMode"
-            ],
-            "title" : {
-              "key" : "settings.group.internalDeveloperMode",
-              "text" : "Internal Developer Mode"
-            }
-          },
-          {
-            "key" : "settings.group.macScreen",
-            "rows" : [
-              "macScreen.debug.relayOnly"
-            ],
-            "title" : {
-              "key" : "settings.group.macScreen",
-              "text" : "Mac Screen"
-            }
-          },
-          {
-            "key" : "settings.group.deviceHub",
-            "rows" : [
-              "deviceHub.url"
-            ],
-            "title" : {
-              "key" : "settings.group.deviceHub",
-              "text" : "Device Hub"
-            }
-          }
-        ],
-        "id" : "development",
-        "lead" : [
-
-        ],
-        "symbol" : "hammer",
-        "title" : {
-          "key" : "settings.section.development",
-          "text" : "Development"
         },
         "trail" : [
 
@@ -2983,8 +2986,7 @@
           "import",
           "privacy",
           "advanced",
-          "experimental",
-          "development"
+          "experimental"
         ],
         "collapsed" : true,
         "id" : "more",
@@ -113087,13 +113089,10 @@
 
         ],
         [
-          "devTools",
-          "theme",
           "profile",
-          "designMode",
+          "devTools",
           "downloads",
           "favorites",
-          "zoom",
           "media"
         ]
       ],
@@ -113106,13 +113105,6 @@
             "text" : "Media Controls"
           },
           "value" : "media"
-        },
-        {
-          "title" : {
-            "key" : "settings.browser.toolbarButtons.zoom",
-            "text" : "Zoom Level"
-          },
-          "value" : "zoom"
         },
         {
           "title" : {
@@ -113130,10 +113122,10 @@
         },
         {
           "title" : {
-            "key" : "settings.browser.toolbarButtons.designMode",
-            "text" : "Design Mode"
+            "key" : "settings.browser.toolbarButtons.devTools",
+            "text" : "Developer Tools"
           },
-          "value" : "designMode"
+          "value" : "devTools"
         },
         {
           "title" : {
@@ -113141,29 +113133,12 @@
             "text" : "Browser Profile"
           },
           "value" : "profile"
-        },
-        {
-          "title" : {
-            "key" : "settings.browser.toolbarButtons.theme",
-            "text" : "Browser Theme"
-          },
-          "value" : "theme"
-        },
-        {
-          "title" : {
-            "key" : "settings.browser.toolbarButtons.devTools",
-            "text" : "Developer Tools"
-          },
-          "value" : "devTools"
         }
       ],
       "consumers" : [
         "cmux-next"
       ],
       "default" : [
-        "media",
-        "zoom",
-        "downloads",
         "profile"
       ],
       "default_label" : null,
@@ -122154,7 +122129,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : true,
+      "default" : false,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.chiefChat",
@@ -138344,6 +138319,143 @@
         "text" : "Experiments"
       },
       "help" : {
+        "key" : "settings.experiments.jumpUp.help",
+        "text" : "Chats show a Jump Up button beside Jump to latest. It goes back to the unread line or where you stopped."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "experiments.jumpUp",
+      "keywords" : [
+        "experiment",
+        "experimental",
+        "jump",
+        "jump up",
+        "unread",
+        "scroll",
+        "chat",
+        "labs"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "experiments",
+        "jumpUp"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:experiments.jumpUp"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.experiments.jumpUp",
+        "text" : "Jump Up Button"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.experiments",
+        "text" : "Experiments"
+      },
+      "help" : {
         "key" : "settings.experiments.toastsV2.help",
         "text" : "Spinner toasts that turn into their result in place, and an Undo after closing a tab or workspace or archiving a chat."
       },
@@ -151509,7 +151621,7 @@
       },
       "help" : {
         "key" : "settings.macScreen.debug.relayOnly.help",
-        "text" : "Mac Screen tabs connect only through the relay, to test it."
+        "text" : "Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only."
       },
       "kept_on_reset_all" : false,
       "key" : "macScreen.debug.relayOnly",
@@ -151538,7 +151650,7 @@
       "section" : "development",
       "summary" : {
         "key" : "settings.macScreen.debug.relayOnly.summary",
-        "text" : "Mac Screen streams use the relay only"
+        "text" : "Streams only through the TURN relay, to test it"
       },
       "surfaces" : {
         "cli" : {
@@ -153031,7 +153143,7 @@
       },
       "help" : {
         "key" : "settings.deviceHub.url.help",
-        "text" : "The device hub for Mac Screen sharing. Empty uses the built-in one."
+        "text" : "The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only."
       },
       "kept_on_reset_all" : false,
       "key" : "deviceHub.url",
@@ -153059,7 +153171,7 @@
       "section" : "development",
       "summary" : {
         "key" : "settings.deviceHub.url.summary",
-        "text" : "Device hub address"
+        "text" : "Screen Sharing hub; empty uses cmux's"
       },
       "surfaces" : {
         "cli" : {

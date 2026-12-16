@@ -4,6 +4,17 @@ Where CI tooling and its tests live, and how to check one change in minutes. Wor
 register them: [.github/AGENTS.md](../.github/AGENTS.md). Rules for every session stay in the
 [root CLAUDE.md](../CLAUDE.md).
 
+## Check CI source ownership before editing
+
+CI uses the published [`ci-infra/stable`](https://github.com/manaflow-ai/cmux/tree/ci-infra/stable)
+copy of owned CI scripts and guards. Before changing `scripts/ci/` or a guard
+under `tests/`, check whether that path is published there. A product PR can
+otherwise run new tests against the old script. Maintainers make owned changes
+and matching regression tests in the owning CI repository first; contributors
+without access should flag the required owner-side change in their PR.
+Check the overlay revision in the job log when diagnosing such a failure.
+Keep the normal review and test gates.
+
 ## Where things live
 
 | Path | What |

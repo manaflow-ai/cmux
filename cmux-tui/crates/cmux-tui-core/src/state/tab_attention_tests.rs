@@ -242,8 +242,8 @@ fn the_raw_tree_carries_a_tab_attention_mark_until_it_clears() {
         let (mut deltas, mut tree_changes) = (Vec::new(), 0);
         for event in events.try_iter() {
             match event {
-                crate::MuxEvent::TreeChanged => tree_changes += 1,
-                crate::MuxEvent::TreeDelta(delta) => deltas.push(delta),
+                MuxEvent::TreeChanged => tree_changes += 1,
+                MuxEvent::TreeDelta(delta) => deltas.push(delta),
                 _ => {}
             }
         }
@@ -257,7 +257,7 @@ fn the_raw_tree_carries_a_tab_attention_mark_until_it_clears() {
     let (deltas, tree_changes) = sent(&events);
     assert_eq!(tree_changes, 0, "an attention mark sent tree-changed");
     assert_eq!(deltas.len(), 1, "an attention mark is one tab-changed: {deltas:?}");
-    assert_eq!(deltas[0].kind, crate::TreeDeltaKind::TabChanged);
+    assert_eq!(deltas[0].kind, TreeDeltaKind::TabChanged);
     assert_eq!(deltas[0].surface, Some(tabs[1]));
     assert_eq!(deltas[0].entity["attention"]["reason"], REASON, "the delta carries the mark");
     mutate(&mux, "tab.update", json!({"tab": tab, "attention": null}), "attention-tree-2");
@@ -278,6 +278,9 @@ fn the_raw_tree_carries_a_tab_attention_mark_until_it_clears() {
     );
 }
 
+/// One field update: its name, the tab, the update, and the check of what the event carries.
+type TabUpdateCase<'a> = (&'a str, &'a String, Value, fn(&Value) -> bool);
+
 /// The fields of `tab.update` that no tree lists (zoom, icon, the unread mark, a browser tab's
 /// back and forward lists) reach a client through the tab's own record on `session.events`
 /// (an upsert of the tab, the stream the app mirrors tab records from), and send no tree event:
@@ -288,7 +291,7 @@ fn tab_update_fields_that_no_tree_lists_reach_session_events_and_send_no_tree_ev
     let mux = Mux::new_for_test("state-tab-update-own-event", SurfaceOptions::default());
     let terminal = tab_id(&mux, terminal_tabs(&mux, 1)[0]);
     let browser = tab_id(&mux, browser_tab(&mux));
-    let cases: Vec<(&str, &String, serde_json::Value, fn(&serde_json::Value) -> bool)> = vec![
+    let cases: Vec<TabUpdateCase<'_>> = vec![
         ("zoom", &terminal, json!({"zoom": 1.5}), |extra| extra["zoom"] == 1.5),
         ("icon", &terminal, json!({"icon": "🔥"}), |extra| extra["icon"] == "🔥"),
         ("marked_unread", &terminal, json!({"marked_unread": true}), |extra| {
@@ -321,9 +324,9 @@ fn tab_update_fields_that_no_tree_lists_reach_session_events_and_send_no_tree_ev
             .filter(|event| {
                 matches!(
                     event,
-                    crate::MuxEvent::TreeChanged
-                        | crate::MuxEvent::TreeDelta(_)
-                        | crate::MuxEvent::TreeSelectionChanged(_)
+                    MuxEvent::TreeChanged
+                        | MuxEvent::TreeDelta(_)
+                        | MuxEvent::TreeSelectionChanged(_)
                 )
             })
             .count();

@@ -71,6 +71,9 @@ if words[1] == "chats":
     print(json.dumps({"chats": [{"thread_id": "t-1", "machine_id": "m-1", "title": "ccp-test"},
                                 {"thread_id": "t-2", "machine_id": "m-2", "title": "someone else"}]}))
     sys.exit(0)
+if words[1:3] == ["machines", "list"]:
+    print(json.dumps({"machines": []}))
+    sys.exit(0)
 if words[1:3] == ["machines", "delete"]:
     assert words[3] == "m-1", words
     print(json.dumps({"ok": False, "error": {"code": "machine.not_found", "message": "no machine m-1"}}))
@@ -169,6 +172,9 @@ if words[1] == "events":
     sys.exit(0)
 if words[1] == "chats":
     print(json.dumps({"chats": [{"thread_id": "t-1", "machine_id": "m-1", "title": "ccp-test"}]}))
+    sys.exit(0)
+if words[1:3] == ["machines", "list"]:
+    print(json.dumps({"machines": []}))
     sys.exit(0)
 if words[1:3] == ["machines", "delete"]:
     print(json.dumps({"ok": True}))

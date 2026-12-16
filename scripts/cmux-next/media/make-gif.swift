@@ -15,7 +15,7 @@ func fail(_ message: String) -> Never {
 
 let arguments = CommandLine.arguments
 guard arguments.count == 5, let fps = Double(arguments[3]), let width = Double(arguments[4]),
-      fps > 0, fps <= 30, width >= 16, width <= 4096 else { fail("usage: make-gif IN OUT FPS WIDTH") }
+      fps > 0, fps <= 50, width >= 16, width <= 4096 else { fail("usage: make-gif IN OUT FPS WIDTH (FPS at most 50)") }
 
 let asset = AVURLAsset(url: URL(fileURLWithPath: arguments[1]))
 guard asset.tracks(withMediaType: .video).first != nil else { fail("\(arguments[1]) has no video track") }
@@ -23,8 +23,8 @@ let seconds = CMTimeGetSeconds(asset.duration)
 guard seconds.isFinite, seconds > 0 else { fail("\(arguments[1]) has no duration") }
 let generator = AVAssetImageGenerator(asset: asset)
 generator.appliesPreferredTrackTransform = true
-generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 60)
-generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 60)
+generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 240)
+generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 240)
 generator.maximumSize = CGSize(width: width, height: 8192)
 
 let count = max(1, Int((seconds * fps).rounded(.down)))
@@ -34,7 +34,10 @@ guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.
     fail("cannot write \(output.path)")
 }
 CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
-let frameProperties = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 1.0 / fps]] as CFDictionary
+// A GIF delay is whole hundredths of a second: 50 fps is 2 cs exactly; never under 2 cs, which browsers clamp to 10.
+let delay = max(0.02, (100.0 / fps).rounded() / 100.0)
+let frameProperties = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: delay,
+                                                       kCGImagePropertyGIFUnclampedDelayTime: delay]] as CFDictionary
 var written = 0
 for index in 0..<count {
     let time = CMTime(seconds: min(Double(index) / fps, max(0, seconds - 0.01)), preferredTimescale: 600)

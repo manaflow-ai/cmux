@@ -221,19 +221,41 @@ fn is_broker_pipe(params: &Value) -> bool {
 }
 
 /// The service a `remote.pipe` to `port` dials, and whether this daemon holds the pipe across
-/// the far daemon's restarts ([`carry_held`]). A broker pipe and a client that holds the pipe
-/// itself (`resume: true`) get what they named; `resume: false` gets a plain pipe. Any other
-/// pipe to a port is held here, unless it brought early bytes (a client that speaks first,
-/// whose bytes would have to go out before the hold's handshake).
+/// the far daemon's restarts ([`carry_held`]). A client that holds the pipe itself
+/// (`resume: true`) gets what it named; `resume: false` gets a plain pipe. Any other pipe to a
+/// port is held here, unless it brought early bytes (a client that speaks first, whose bytes
+/// would have to go out before the hold's handshake).
+///
+/// A broker pipe is held here too (unless `resume: false`), its early bytes (the call's first
+/// line) carried in the hold behind its handshake: a call in flight on the broker host lives
+/// through that host's acpmux updating to a new build, where it was cut on every one (a carrier
+/// owner restarted about 96 times a day, each cutting every Mac's calls). Its first line still
+/// picks the circuit, bulk or cheap, as a plain broker stream's does.
 fn pipe_service(params: &Value, port: u16, early: &[u8]) -> (CircuitService, bool) {
     if is_broker_pipe(params) {
-        return (CircuitService::LaneGhBroker, false);
+        if params.get("resume").and_then(Value::as_bool) == Some(false) {
+            return (CircuitService::LaneGhBroker, false);
+        }
+        let line = early.split(|b| *b == b'\n').next().unwrap_or_default();
+        let bulk = !early.is_empty()
+            && crate::hub_carrier::broker::classify(line).cost
+                == crate::hub_carrier::broker::Cost::Bulk;
+        return (CircuitService::LaneGhBrokerResume { bulk }, true);
     }
     match params.get("resume").and_then(Value::as_bool) {
         Some(true) => (CircuitService::CmuxTuiResume { port }, false),
         Some(false) => (CircuitService::CmuxTui { port }, false),
         None if early.is_empty() => (CircuitService::CmuxTuiResume { port }, true),
         None => (CircuitService::CmuxTui { port }, false),
+    }
+}
+
+/// The plain service a held `service` falls back to on a far acpmux that does not hold pipes.
+fn plain_of(service: CircuitService) -> CircuitService {
+    match service {
+        CircuitService::CmuxTuiResume { port } => CircuitService::CmuxTui { port },
+        CircuitService::LaneGhBrokerResume { .. } => CircuitService::LaneGhBroker,
+        other => other,
     }
 }
 
@@ -351,22 +373,25 @@ pub(crate) async fn serve_pipe<R, W>(
             RpcError::new(-32000, message).with_data(json!({"reason": refusal.get("reason")}))
         };
         let (service, held) = pipe_service(&params, port, &early);
-        let dialed = carrier.dial_service_early(&daemon, service, &early).await;
+        // A held pipe's early bytes go behind the hold's handshake, never in the open.
+        let open_early: &[u8] = if held { &[] } else { &early };
+        let dialed = carrier.dial_service_early(&daemon, service, open_early).await;
         let (circuit, report, held) = match dialed {
             Ok((circuit, report)) => (circuit, report, held),
             Err(e) if held && opens_plain_instead(&e) => {
                 tracing::debug!(port, "remote.pipe: the far machine holds no pipes: {e}");
-                let plain = CircuitService::CmuxTui { port };
+                let plain = plain_of(service);
                 let (circuit, report) =
                     carrier.dial_service_early(&daemon, plain, &early).await.map_err(refused)?;
                 (circuit, report, false)
             }
             Err(e) => return Err(refused(e)),
         };
-        Ok((circuit, report, held.then(|| (carrier.clone(), daemon, port))))
+        let early = if held { early } else { Vec::new() };
+        Ok((circuit, report, held.then(|| (carrier.clone(), daemon, service)), early))
     }
     .await;
-    let (mut circuit, report, held) = match dialed {
+    let (mut circuit, report, held, early) = match dialed {
         Ok(circuit) => circuit,
         Err(error) => {
             let _ = writer.write_all(Message::err(id, error).to_line().as_bytes()).await;
@@ -381,12 +406,20 @@ pub(crate) async fn serve_pipe<R, W>(
     if writer.write_all(reply.to_line().as_bytes()).await.is_err() {
         return;
     }
-    let mut local = tokio::io::join(reader, writer);
-    let Some((carrier, daemon, port)) = held else {
+    let Some((carrier, daemon, service)) = held else {
+        let mut local = tokio::io::join(reader, writer);
         let _ = tokio::io::copy_bidirectional(&mut local, &mut circuit).await;
         return;
     };
-    let service = CircuitService::CmuxTuiResume { port };
+    // A held broker call's first line, read before the dial, is the pipe's first bytes.
+    let local = tokio::io::join(
+        tokio::io::AsyncReadExt::chain(std::io::Cursor::new(early), reader),
+        writer,
+    );
+    let port = match service {
+        CircuitService::CmuxTuiResume { port } => port,
+        _ => 0,
+    };
     let redial = || {
         let (carrier, daemon) = (carrier.clone(), daemon.clone());
         async move { carrier.dial_service(&daemon, service).await }

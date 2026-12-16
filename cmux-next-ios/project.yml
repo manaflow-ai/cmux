@@ -216,7 +216,7 @@ settings:
       # app_review_gate.py `version --lane appstore` and asc_review_package.py
       # read this value; the review package
       # (cmux-next-ios/AppStoreReview/metadata/version/<it>) is named for it.
-      MARKETING_VERSION: 1.0.0
+      MARKETING_VERSION: 1.0.1
       CMUX_MOBILE_API_BASE: $(CMUX_MOBILE_PROD_API_BASE)
       CMUX_MOBILE_CLOUD_API_BASE: $(CMUX_MOBILE_PROD_CLOUD_API_BASE)
       CMUX_MOBILE_APP_PROFILE: cmux App Store CI

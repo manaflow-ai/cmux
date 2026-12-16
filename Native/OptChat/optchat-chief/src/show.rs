@@ -122,7 +122,7 @@ fn block_in_workspace(shown: &Shown, ws: &str) -> String {
     let mut lines = vec![
         "<show>".to_owned(),
         format!(
-            "Done work to show (show.afterReport): open the one or two most useful as new tabs in the subagent's own workspace {ws}, on the right of its chat (a `tab create browser --workspace` or `tab create terminal --workspace` below opens in the column right of the chat, and makes that column when there is none; a file names its pane), without moving focus, and link each tab in your reply ([diff](cmux://tab/tab_…), the id from the command's answer); show nothing if none helps."
+            "Done work to show (show.afterReport): open the one or two most useful as new tabs in the subagent's own workspace {ws}, on the right of its chat (a `tab create browser --workspace` or `tab create terminal --workspace` below opens in the column right of the chat, and makes that column when there is none; a file names its pane), without moving focus, and link each tab in your reply: each command checks the workspace itself and prints the tab's link to paste. Run each once; never close and reopen a tab its answer says is in the right workspace. Show nothing if none helps."
         ),
     ];
     push_items(
@@ -141,16 +141,19 @@ fn push_items(lines: &mut Vec<String>, shown: &Shown, ws: &str, file_pane: &str)
     for (old, new) in &shown.ranges {
         match &shown.repo {
             Some(repo) => lines.push(format!(
-                "- diff {old}..{new}: cmux --json tab create browser --workspace {ws} --url https://github.com/{repo}/compare/{old}...{new}"
+                "- diff {old}..{new}: cmux --json tab create browser --workspace {ws} --url https://github.com/{repo}/compare/{old}...{new}{}",
+                checked(ws, "diff")
             )),
             None => lines.push(format!(
-                "- diff {old}..{new}: cmux --json tab create terminal --workspace {ws} with `git log -p {old}..{new}` in the repo"
+                "- diff {old}..{new}: cmux --json tab create terminal --workspace {ws}{} with `git log -p {old}..{new}` in the repo",
+                checked(ws, "diff")
             )),
         }
     }
     for page in &shown.pages {
         lines.push(format!(
-            "- page {page}: cmux --json tab create browser --workspace {ws} --url {page}"
+            "- page {page}: cmux --json tab create browser --workspace {ws} --url {page}{}",
+            checked(ws, "page")
         ));
     }
     for file in &shown.files {
@@ -159,6 +162,20 @@ fn push_items(lines: &mut Vec<String>, shown: &Shown, ws: &str, file_pane: &str)
             shell_quote(file)
         ));
     }
+}
+
+/// The tail of a tab command: it compares the answer's workspace with `ws`
+/// and says in words whether it is the right one, with the tab's link to
+/// paste. Dec 7-13 on Leo's Chief, 45 calls closed and reopened tabs that were
+/// in the right workspace, because the Chief compared 32-hex ids by eye.
+/// `<ws_…>` (a workspace still to make) gets no check: its id is the Chief's.
+fn checked(ws: &str, name: &str) -> String {
+    if !ws.starts_with("ws_") {
+        return String::new();
+    }
+    format!(
+        r#" | jq -r 'if .value.workspace_id == "{ws}" then "opened in the right workspace; link: [{name}](cmux://tab/\(.value.tab_id))" else "wrong workspace \(.value.workspace_id): close \(.value.tab_id) and run this line again" end'"#
+    )
 }
 
 fn is_break(c: char) -> bool {

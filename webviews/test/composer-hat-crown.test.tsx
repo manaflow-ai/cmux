@@ -401,4 +401,43 @@ describe("Leading Pair composer crown", () => {
       await act(async () => root.unmount());
     }
   });
+  test("crown bar trailing controls and divider align with the composer action column tokens", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const css = fs.readFileSync(
+      path.resolve(import.meta.dir, "../src/agent-session/acpmux/subagents/crownHat.css"),
+      "utf8",
+    );
+    const rule = (selector: string): string => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+      if (!match) throw new Error(`missing CSS rule for ${selector}`);
+      return match[1]!;
+    };
+    // Header bar, tools group, and open rows share --acpmux-tray-gap (= --acpmux-composer-action-gap).
+    expect(rule(".acpmux-crown__bar")).toContain("gap: var(--acpmux-tray-gap)");
+    expect(rule(".acpmux-crown__tools")).toContain("gap: var(--acpmux-tray-gap)");
+    expect(rule(".acpmux-crown__row")).toContain("gap: var(--acpmux-tray-gap)");
+    // State slot, utility tools, chevron, and row nav arrow share --acpmux-tray-control (= --acpmux-composer-control)
+    // so the rightmost crown icons center directly over Stop and the mic below at every density.
+    expect(rule(".acpmux-crown__state-slot")).toContain("width: var(--acpmux-tray-control)");
+    expect(rule(".acpmux-running-tray[data-crown] .acpmux-crown__tool")).toContain("width: var(--acpmux-tray-control)");
+    expect(
+      rule(
+        ".acpmux-running-tray[data-crown] .acpmux-running-tray__tuck,\n.acpmux-running-tray[data-crown] .acpmux-running-tray__open",
+      ),
+    ).toContain("width: var(--acpmux-tray-control)");
+    expect(rule(".acpmux-crown__chev")).toContain("width: var(--acpmux-tray-control)");
+    expect(rule(".acpmux-crown__nav-arrow")).toContain("width: var(--acpmux-tray-control)");
+    // Symmetric divider margin with equal bar/tools gaps puts the hairline dead-center between status and Hide.
+    expect(rule(".acpmux-crown__vdiv")).toContain("margin-inline: 0");
+  });
+
+  test("chat composer footer does not render the machine chip", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const composer = fs.readFileSync(path.resolve(import.meta.dir, "../src/agent-session/acpmux/Composer.tsx"), "utf8");
+    expect(composer).not.toContain("MachineChip");
+    expect(composer).not.toContain("acpmux-machine-chip-slot");
+  });
 });

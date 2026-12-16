@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-reel",
+  "step": "Bring the mirror-checkout action from the host's git mirror",
+  "plumbing": true
+}

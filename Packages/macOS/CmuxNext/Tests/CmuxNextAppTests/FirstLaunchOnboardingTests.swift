@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextApp
 import CmuxNextBrowser
 import CmuxNextCompat
+import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextImportCards
@@ -46,8 +47,7 @@ struct FirstLaunchOnboardingTests {
             defaults.set(true, forKey: OnboardingWindowPresenter.historyShownKey)
 
             let build = BuildIdentity(bundleID: bundleID, bundledTag: nil)
-            let shippingKinds: Set<BuildIdentity.Kind> = [.release, .rc, .staging, .nightly]
-            let isShipping = shippingKinds.contains(build.kind) && !build.needsBuildSpace
+            let isShipping = FirstLaunchOnboarding.isShippingChannel(build, isDebugBuild: false)
             #expect(isShipping, "\(bundleID) should be treated as shipping")
 
             let first = FirstLaunchOnboarding.Facts(
@@ -69,17 +69,63 @@ struct FirstLaunchOnboardingTests {
 
     @Test(arguments: [
         "com.cmuxterm.app.debug",
+        "com.cmuxterm.app.debug.next",
         "com.cmuxterm.app.debug.pr-123",
         "com.cmuxterm.app.staging.pr-123",
+        "com.cmuxterm.app.nightly.side-try-cmux-1a2b3c",
+        "com.cmuxterm.app.nightly.side-pr-79608-1a2b3c",
+        "com.cmuxterm.app.nightly.side-fresh-1a2b3c-f9a8b7c",
+        "com.cmuxterm.app.rc.side-try-1a2b3c",
+        "com.cmuxterm.app.nightly.pr-123",
+        "com.cmuxterm.app.rc.pr-123",
     ])
-    func devAndTaggedStagingBuildsStayOffUnlessOptedIn(bundleID: String) throws {
+    func devSideInstanceAndTaggedBuildsStayOffUnlessOptedIn(bundleID: String) throws {
         let build = BuildIdentity(bundleID: bundleID, bundledTag: nil)
-        let shippingKinds: Set<BuildIdentity.Kind> = [.release, .rc, .staging, .nightly]
-        let isShipping = shippingKinds.contains(build.kind) && !build.needsBuildSpace
+        let isShipping = FirstLaunchOnboarding.isShippingChannel(build, isDebugBuild: false)
         #expect(!isShipping, "\(bundleID) should not auto-open onboarding")
 
         #expect(!FirstLaunchOnboarding.opensAtLaunch(.init(finished: false, shipping: isShipping, steps: .standard)))
         #expect(FirstLaunchOnboarding.opensAtLaunch(.init(finished: false, shipping: isShipping, steps: .firstRun)))
+    }
+
+    @Test(arguments: [
+        "com.cmuxterm.app",
+        "com.cmuxterm.app.nightly",
+        "com.cmuxterm.app.nightly.cmux-next",
+        "com.cmuxterm.app.nightly.cmux-next-stable",
+        "com.cmuxterm.app.rc",
+        "com.cmuxterm.app.staging",
+    ])
+    func debugCompilesAndExtraShippedTagsStayOffUnlessOptedIn(bundleID: String) throws {
+        let plain = BuildIdentity(bundleID: bundleID, bundledTag: nil)
+        #expect(!FirstLaunchOnboarding.isShippingChannel(plain, isDebugBuild: true), "DEBUG compile of \(bundleID) should not auto-open")
+        #expect(!FirstLaunchOnboarding.opensAtLaunch(.init(finished: false, shipping: false, steps: .standard)))
+        #expect(FirstLaunchOnboarding.opensAtLaunch(.init(finished: false, shipping: false, steps: .firstRun)))
+
+        let tagged = BuildIdentity(bundleID: bundleID, bundledTag: "pr-999")
+        #expect(!FirstLaunchOnboarding.isShippingChannel(tagged, isDebugBuild: false), "extra CMUX_TAG on \(bundleID) should not auto-open")
+    }
+
+    @Test func appEnvironmentGatesFirstLaunchOnboardingByBuildKind() async throws {
+        try await withTempDefaults("app-env") { defaults in
+            let sideLaunch = LaunchIdentity(bundleID: "com.cmuxterm.app.nightly.side-try-cmux-1a2b3c", tag: nil, socketPath: "/tmp/side.sock")
+            var sideEnv = AppEnvironment.current([:], arguments: ["cmux"], launch: sideLaunch)
+            sideEnv.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false)
+            #expect(!sideEnv.immersiveOnboarding, "side-instance copy of NIGHTLY must not auto-open onboarding")
+
+            var sideOptIn = AppEnvironment.current([:], arguments: ["cmux", "--onboarding"], launch: sideLaunch)
+            sideOptIn.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false)
+            #expect(sideOptIn.immersiveOnboarding, "explicit --onboarding still opens immersive onboarding on dev/side builds")
+
+            let nightlyLaunch = LaunchIdentity(bundleID: "com.cmuxterm.app.nightly", tag: nil, socketPath: "/tmp/nightly.sock")
+            var debugNightly = AppEnvironment.current([:], arguments: ["cmux"], launch: nightlyLaunch)
+            debugNightly.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: true)
+            #expect(!debugNightly.immersiveOnboarding, "DEBUG compile must not auto-open onboarding even on a shipping bundle id")
+
+            var releaseNightly = AppEnvironment.current([:], arguments: ["cmux"], launch: nightlyLaunch)
+            releaseNightly.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false)
+            #expect(releaseNightly.immersiveOnboarding, "Release shipping channel still auto-opens onboarding on first launch")
+        }
     }
 
     @Test func backgroundAutomationAndVoiceOverSuppressLaunchWithoutMarkingFinished() async throws {
@@ -239,17 +285,17 @@ struct FirstLaunchOnboardingTests {
         }
     }
 
-    @Test func mobileQRCodeValidatesCloudFlagURLAndFallsBackToLatestTestFlight() {
-        #expect(ImmersiveOnboardingQRCode.mobileTestFlightURL == "https://testflight.apple.com/join/FFa4a52f")
-        #expect(OnboardingFeatureFlags().mobileQRURL == "https://testflight.apple.com/join/FFa4a52f")
+    @Test func mobileQRCodeValidatesCloudFlagURLAndFallsBackToAppStore() {
+        #expect(ImmersiveOnboardingQRCode.mobileAppStoreURL == "https://apps.apple.com/us/app/cmux/id6783338052")
+        #expect(OnboardingFeatureFlags().mobileQRURL == "https://apps.apple.com/us/app/cmux/id6783338052")
         #expect(
-            ImmersiveOnboardingQRCode.validatedURL("https://testflight.apple.com/join/NextLink")
-                == "https://testflight.apple.com/join/NextLink"
+            ImmersiveOnboardingQRCode.validatedURL("https://apps.apple.com/us/app/cmux/id9999999999")
+                == "https://apps.apple.com/us/app/cmux/id9999999999"
         )
-        #expect(ImmersiveOnboardingQRCode.validatedURL(nil) == "https://testflight.apple.com/join/FFa4a52f")
-        #expect(ImmersiveOnboardingQRCode.validatedURL("   ") == "https://testflight.apple.com/join/FFa4a52f")
-        #expect(ImmersiveOnboardingQRCode.validatedURL("http://insecure.example.com") == "https://testflight.apple.com/join/FFa4a52f")
-        #expect(ImmersiveOnboardingQRCode.validatedURL("javascript:alert(1)") == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(ImmersiveOnboardingQRCode.validatedURL(nil) == "https://apps.apple.com/us/app/cmux/id6783338052")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("   ") == "https://apps.apple.com/us/app/cmux/id6783338052")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("http://insecure.example.com") == "https://apps.apple.com/us/app/cmux/id6783338052")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("javascript:alert(1)") == "https://apps.apple.com/us/app/cmux/id6783338052")
     }
 
     @Test func classicImportDialogUsesNativeNeutralSheetAndImportStageSkipsClassicProbe() async throws {
@@ -259,7 +305,7 @@ struct FirstLaunchOnboardingTests {
             savedAt: 1,
             classicRunning: false
         )
-        let spec = preview.dialogSpec(atLaunch: true)
+        let spec = preview.dialogSpec()
         #expect(spec.usesNeutralSheetStyle)
         #expect(!spec.usesTransientMaterial)
         #expect(!spec.leadsWithIcon)
@@ -316,6 +362,9 @@ struct FirstLaunchOnboardingTests {
             #expect(state.isExpandingFromSplash)
             state.cancelInFlightWork()
         }
+        // WebKit-driven Splash cues must fire on their exact visual frame via `playCue`, never pre-scheduled ahead on CoreAudio.
+        #expect(!OnboardingSoundEngine.splashScheduledCues.contains(.textBreak))
+        #expect(!OnboardingSoundEngine.splashScheduledCues.contains(.logoSwoosh))
     }
 
     @Test func newMessageSpotlightComputesWindowCircleAndHonorsBounds() {
@@ -376,9 +425,19 @@ struct FirstLaunchOnboardingTests {
         #expect(overlay.rootLayer.isHidden)
         #expect(overlay.currentCircle == nil)
 
-        // Beat 4 Next stays gated after workspace reveal until spotlight finishes.
+        // Reduced-motion spotlight invokes the optional bloom hook immediately and keeps prominent contrast constants.
+        #expect(NewMessageSpotlightOverlay.scrimAlpha >= 0.80)
+        #expect(NewMessageSpotlightOverlay.featherWidth <= 32)
+        var bloomed = 0
+        overlay.present(circle: circle, in: bounds, reduceMotion: true, autoDismiss: false) { bloomed += 1 }
+        #expect(bloomed == 1)
+        overlay.dismiss(animated: false)
+
+        // Beat 4 Next stays gated after workspace reveal until spotlight finishes, and Tour advances past Agents straight to Permissions.
         let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours)
         let state = ImmersiveOnboardingState(model: model, host: nil)
+        #expect(!state.activeStages.contains(.agents))
+        #expect(state.nextActiveStage(after: .tour) == .permissions)
         state.goTo(stage: .tour, beat: .jumpBack)
         #expect(!state.isBeat4WorkspaceRevealed)
         #expect(!state.tourBeatInteractiveComplete)

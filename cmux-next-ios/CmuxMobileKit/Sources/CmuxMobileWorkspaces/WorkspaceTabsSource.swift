@@ -388,6 +388,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // Taken outside this rebuild (an action), so the next open starts where this screen is left.
             Task { @MainActor [store] in store.takeRequestedTab(published.id) }
         }
+        // A terminal the Mac lists under another tab id is the same tab: before the hold reads it as closed.
+        followMovedTerminals(in: published)
         let workspace = holdSelectedTab(in: withNewTabsNow(published), linked: linked)
         workspaceSnapshot = workspace
         let identity = workspace.map { WorkspaceIdentity(macID: $0.macID, title: $0.title, directory: $0.directory, branch: $0.branch,
@@ -1611,6 +1613,23 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return !model.coversWithSnapshot
     }
 
+    /// A web page on this iPhone (its own web view: opened here, or never the Mac's) that can still
+    /// zoom out keeps a pinch that starts on it, as Safari does; read as the fingers come down. The
+    /// Mac's mirrored page, a terminal and a chat answer false: their pinch keeps opening the grid.
+    public func contentCanZoomOut(_ id: TabsKitTab.ID) -> Bool {
+        guard let tab = workspaceTab(id), tab.kind == .browser else { return false }
+        // The page on screen, picked as `kitFields` picks it: a tab opened here before its Mac made
+        // it has only its local page, even in a linked workspace.
+        let model = tab.isProvisional ? browsers[tab.id]
+            : nativeBrowser(tab) ?? (streamModel(tab) == nil ? browsers[tab.id] : nil)
+        guard let scroll = model?.webView.scrollView else { return false }
+        return Self.canZoomOut(scroll)
+    }
+
+    static func canZoomOut(_ scroll: UIScrollView) -> Bool {
+        TabsKitPageZoom.canZoomOut(zoomScale: scroll.zoomScale, minimumZoomScale: scroll.minimumZoomScale)
+    }
+
     /// A card touched or lifted, or a toolbar swipe heading to `id`: a terminal tab starts its
     /// Mac attach now (`TerminalTabContent.attachAhead`), so its page shows the Mac's screen
     /// in its first frames. A tab that shows its chat face needs no terminal attach.
@@ -1973,17 +1992,21 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Opens a web link on this iPhone (Safari) when there is no Mac to open it on; tests watch it.
     @ObservationIgnored public var openOnPhone: @MainActor (URL) async -> Void = { await UIApplication.shared.open($0) }
 
-    /// A terminal web link that opens on the Mac: one only the Mac reaches (its dev server on
-    /// `localhost`, a LAN or tailnet host), or any link through the link menu's Open on Mac.
-    /// The terminal decides which (`TerminalLinkRoute`, from the Rust `link_open_side`): a
-    /// public page tapped in the terminal opens on the phone and never comes here. The Mac's
-    /// Cmd-click: a cmux browser tab at `url` beside the terminal on the Mac, shown here once
-    /// the Mac lists it.
+    /// A terminal link that opens in the in-app browser: one the selection's Open Link picked
+    /// (any link, a file on the Mac included), or a tapped one only the Mac reaches (its dev
+    /// server on `localhost`, a LAN or tailnet host). The terminal decides which
+    /// (`TerminalLinkRoute`, from the Rust `link_open_side`): a public page tapped in the
+    /// terminal opens on the phone and never comes here. The Mac's Cmd-click: a cmux browser
+    /// tab at `url` beside the terminal on the Mac, shown here once the Mac lists it.
     public func openLink(_ url: URL, fromTab id: TabsKitTab.ID) async {
         // No Mac to open it on (the workspace went away, the Mac is offline or doesn't let
-        // this iPhone open tabs): Safari, never nothing.
+        // this iPhone open tabs): Safari, never nothing. A file is only on the Mac: it says so.
         guard canEditTabs, let workspace, let creator, let tab = workspaceTab(id) else {
-            await openOnPhone(url)
+            if url.isFileURL {
+                show("Connect to \(macName) to open \(url.lastPathComponent).")
+            } else {
+                await openOnPhone(url)
+            }
             return
         }
         if let pending = pendingTabTitle {

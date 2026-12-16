@@ -110,7 +110,11 @@ async fn make(
         };
         match (before, &print) {
             (Some(Staged::Bundle { commit, print: was, there }), Some(now)) if was == now => {
-                record.set("branch", json!(branch));
+                if !branch.is_empty() {
+                    record.set("branch", json!(branch));
+                } else {
+                    record.set("detached", json!(true));
+                }
                 record.set("commit", json!(commit));
                 record.set("bundled", json!(true));
                 base = Some((commit.clone(), *dirty, c.top.clone()));
@@ -126,7 +130,11 @@ async fn make(
                     move || read_bundle(ssh.as_deref(), &top)
                 })
                 .await??;
-                record.set("branch", json!(branch));
+                if !branch.is_empty() {
+                    record.set("branch", json!(branch));
+                } else {
+                    record.set("detached", json!(true));
+                }
                 record.set("commit", json!(read.0));
                 record.set("bundled", json!(true));
                 base = Some((read.0.clone(), *dirty, c.top.clone()));
@@ -229,7 +237,9 @@ async fn make(
                     record.set("pushedAs", json!(there_branch));
                     *branch = there_branch.clone();
                 }
-                record.set("branch", json!(branch));
+                if !branch.is_empty() {
+                    record.set("branch", json!(branch));
+                }
                 record.set("commit", json!(commit));
                 if *snapshot {
                     record.set("snapshotRef", json!(dest));
@@ -262,7 +272,9 @@ async fn make(
                     record.set("pushedAs", json!(lane_branch));
                     *branch = lane_branch.to_owned();
                 }
-                record.set("branch", json!(branch));
+                if !branch.is_empty() {
+                    record.set("branch", json!(branch));
+                }
                 record.set("commit", json!(commit));
                 if *snapshot {
                     record.set("snapshotRef", json!(dest));

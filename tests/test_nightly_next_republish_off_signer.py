@@ -40,8 +40,11 @@ class RepublishOffSigner(unittest.TestCase):
         self.assertNotIn("NIGHTLY_NEXT_REPUBLISH_ON_SIGNER", runs_on)
 
     def test_note_exists_and_is_linked(self) -> None:
+        # The job keeps one `# Why: jobs/<job>.md` line; its step and key notes are linked from that file (#83375).
         self.assertTrue(NOTE.exists())
-        self.assertIn(NOTE.name, job_block("republish-nightly-deltas"))
+        job_notes = NOTE.parent / "jobs/republish-nightly-deltas.md"
+        linked = job_block("republish-nightly-deltas") + (job_notes.read_text() if job_notes.exists() else "")
+        self.assertIn(NOTE.name, linked)
 
 
 if __name__ == "__main__":

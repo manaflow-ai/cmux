@@ -26,12 +26,6 @@ pub(in crate::hub) struct SessionChange {
     seq: u64,
     id: String,
     receipt: Option<SessionReceipt>,
-    /// The row as it came, its tools kept from `base`.
-    summary: Value,
-    /// The row as it came when it took `base`'s tools: one built again starts from it.
-    plain: Option<Value>,
-    /// The row published when this one was built.
-    base: Option<Arc<RemoteSession>>,
     row: PeerRow,
     /// The row the table took, announced once the lock is released; None when it took none.
     announced: Option<PeerRow>,
@@ -47,10 +41,9 @@ impl SessionChange {
 }
 
 impl Hub {
-    /// A changed row built (its tools kept, its text written) from the row last published,
-    /// before the locks: under them only a check that it is still the row there, else built
-    /// again from the one there. Built under the locks, every peer's notices waited on each
-    /// row's text (a round of 2000 sessions' turns).
+    /// A changed row built (its text written) before the locks: under them only its `tools` and
+    /// `timeBreakdown` `Arc<str>` slices are carried forward from the row there, with no JSON
+    /// parse or serialize under the writer lock.
     pub(in crate::hub) fn session_change_build(
         &self,
         peer: &str,
@@ -63,13 +56,6 @@ impl Hub {
         let summary = Self::remote_summary(peer, Arc::unwrap_or_clone(session));
         let receipt = session_receipt(&summary)?;
         let id = receipt.qualified_id();
-        let base = self.remote_sessions.read().find_mux(peer, &mux_id).map(|(_, r)| Arc::clone(r));
-        // The tools a row takes from `base` are not its own: one built again starts from the
-        // summary as it came.
-        let previous = base.as_ref().map(|r| &r.summary);
-        let plain = (summary.get("tools").is_none() && previous.is_some_and(|p| p.has_tools()))
-            .then(|| summary.clone());
-        let summary = Self::retain_summary_tools(summary, previous);
         let row = PeerRow::new(&summary);
         Some(SessionChange {
             peer: peer.to_owned(),
@@ -79,21 +65,32 @@ impl Hub {
             seq,
             id,
             receipt: Some(receipt),
-            summary,
-            plain,
-            base,
             row,
             announced: None,
             earlier: Vec::new(),
         })
     }
 
-    /// Puts a built row in the table, under the rows writer lock (`map` is its copy). False when
-    /// its peer instance is gone, and nothing changed.
+    /// Puts a built row in the table, under the rows writer lock (`map` is its copy). Returns
+    /// `Some(listed)` when applied (`listed` is the snapshot listing record to emit after dropping
+    /// `map`), or `None` when its peer instance is gone or the closed bound dropped it.
     pub(in crate::hub) fn session_change_apply(
         &self,
         map: &mut RemoteRows,
         change: &mut SessionChange,
+    ) -> Option<Option<(String, Option<u64>)>> {
+        let mut listed = None;
+        let applied = self.session_change_apply_with(map, change, |_peer, mux_id, created| {
+            listed = Some((mux_id, created));
+        });
+        applied.then_some(listed)
+    }
+
+    fn session_change_apply_with(
+        &self,
+        map: &mut RemoteRows,
+        change: &mut SessionChange,
+        on_listed: impl FnOnce(&str, String, Option<u64>),
     ) -> bool {
         let Some(current) =
             self.peers.get(&change.peer).filter(|p| p.generation == change.generation)
@@ -119,22 +116,19 @@ impl Hub {
         }
         let Some(receipt) = change.receipt.take() else { return false };
         current.purge_tombstones.changed(&change.mux_id);
-        let old_id = map.find_mux(&change.peer, &change.mux_id).map(|(key, _)| key.clone());
         // Under the same key the row is replaced in place by the insert below
         // (`RemoteRows::insert_shared`), so it is not taken out first.
-        let previous = match &old_id {
-            Some(key) if *key == change.id => map.get(key).cloned(),
-            Some(key) => map.take(key),
+        let previous = match map.find_mux(&change.peer, &change.mux_id) {
+            Some((key, existing)) if *key == change.id => Some(Arc::clone(existing)),
+            Some((key, _)) => {
+                let old_key = key.clone();
+                map.take(&old_key)
+            }
             None => None,
         };
-        if previous.as_ref().map(Arc::as_ptr) != change.base.as_ref().map(Arc::as_ptr) {
-            // A writer came between the check and the lock: built here, as before.
-            let came = change.plain.take().unwrap_or_else(|| std::mem::take(&mut change.summary));
-            change.summary =
-                Self::retain_summary_tools(came, previous.as_ref().map(|r| &r.summary));
-            change.row = PeerRow::new(&change.summary);
-        }
-        let row = std::mem::take(&mut change.row);
+        let prev_row = previous.as_ref().map(|r| &r.summary);
+        let row = std::mem::take(&mut change.row).keeping_tools(prev_row);
+        let created = row.created_at();
         // The table's row and the announcement share its text.
         change.announced = Some(row.clone());
         map.insert(
@@ -142,13 +136,12 @@ impl Hub {
             RemoteSession {
                 peer: change.peer.clone(),
                 // The chart it had stays in the copy kept, never in the notice.
-                summary: row.keeping_time_breakdown(previous.as_ref().map(|r| &r.summary)),
+                summary: row.keeping_time_breakdown(prev_row),
                 receipt,
             },
         );
-        let created = change.summary.get("createdAt").and_then(Value::as_u64);
         if self.peer_snapshots.allows(change.generation) {
-            self.peer_snapshots.listed(&change.peer, vec![(change.mux_id.clone(), created)], false);
+            on_listed(&change.peer, change.mux_id.clone(), created);
         }
         current
             .remote_purge_fences
@@ -162,10 +155,9 @@ impl Hub {
     /// What follows a row the table took, once the writer lock is released: its asks, the
     /// peer's cache, the announcement, the closed rows' bound.
     pub(in crate::hub) fn session_change_announce(&self, change: SessionChange) {
-        let SessionChange {
-            peer, generation, mux_id, kind, seq, summary, announced, earlier, ..
-        } = change;
+        let SessionChange { peer, generation, mux_id, kind, seq, announced, earlier, .. } = change;
         let Some(announced) = announced else { return };
+        let closed = announced.closed();
         // A change folded into a later one of its session still reaches every client as its own
         // notice, its kind and seq as they came, with the row it led to.
         for (kind, seq) in earlier {
@@ -180,7 +172,7 @@ impl Hub {
         // The rest of its live asks that came before the session was listed, after the row.
         self.release_held_peer_asks(&peer, generation);
         // A row that closed can put the peer's closed rows past the bound.
-        if summary.get("status").and_then(Value::as_str) == Some("closed") {
+        if closed {
             self.trim_closed_peer_rows(&peer, generation);
         }
     }
@@ -273,19 +265,31 @@ impl Hub {
         if built.is_empty() {
             return built;
         }
-        {
+        let listed_by_peer = {
             #[cfg(test)]
             self.pause_after_peer_session_projection_for_test();
             let waiting = std::time::Instant::now();
             let mut map = self.remote_sessions.write();
             let holding = std::time::Instant::now();
             stages.lock_wait.record(holding - waiting);
+            let mut listed_by_peer: std::collections::HashMap<String, Vec<(String, Option<u64>)>> =
+                std::collections::HashMap::new();
             for change in &mut built {
-                self.session_change_apply(&mut map, change);
+                self.session_change_apply_with(&mut map, change, |peer, mux_id, created| {
+                    if let Some(rows) = listed_by_peer.get_mut(peer) {
+                        rows.push((mux_id, created));
+                    } else {
+                        listed_by_peer.insert(peer.to_owned(), vec![(mux_id, created)]);
+                    }
+                });
             }
             // The hold ends at the publish (the guard's drop), counted with it.
             drop(map);
             stages.lock_hold.record(holding.elapsed());
+            listed_by_peer
+        };
+        for (peer, rows) in listed_by_peer {
+            self.peer_snapshots.listed(&peer, rows, false);
         }
         built.retain(|c| c.announced.is_some());
         built

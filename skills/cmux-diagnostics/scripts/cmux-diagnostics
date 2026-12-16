@@ -55,7 +55,9 @@ file_summary() {
   if [[ -f "$path" ]]; then
     local bytes modified
     bytes="$(wc -c <"$path" 2>/dev/null | tr -d ' ' || true)"
-    modified="$(stat -f '%Sm' -t '%Y-%m-%d %H:%M:%S %z' "$path" 2>/dev/null || stat -c '%y' "$path" 2>/dev/null || printf 'unknown')"
+    if ! modified="$(stat -f '%Sm' -t '%Y-%m-%d %H:%M:%S %z' "$path" 2>/dev/null)"; then
+      modified="$(stat -c '%y' "$path" 2>/dev/null)" || modified=unknown
+    fi
     printf 'present bytes=%s modified=%s\n' "${bytes:-unknown}" "$modified"
   elif [[ -e "$path" ]]; then
     printf 'non-regular\n'
@@ -97,6 +99,7 @@ if command -v cmux >/dev/null 2>&1; then
   run_status "cmux_app_ping" cmux app ping
   run_status "cmux_app_capabilities" cmux app capabilities
   run_status "cmux_daemon_session_list" cmux session list
+  run_status "cmux_daemon_workspace_list" cmux workspace list
   if [[ "$include_context" -eq 1 ]]; then
     printf 'app_identify_json:\n'
     cmux --json app identify 2>/dev/null || printf '  unavailable\n'
@@ -114,9 +117,35 @@ printf 'cmux_json: '
 file_summary "$HOME/.config/cmux/cmux.json"
 printf 'legacy_settings_json: '
 file_summary "$HOME/.config/cmux/settings.json"
+# Inspect the target build's settings without resolving the default through
+# cmux itself: that can migrate an old NEXT file on macOS.
+if [[ -n "${CMUX_NEXT_CONFIG_FILE:-}" ]]; then
+  next_settings="$CMUX_NEXT_CONFIG_FILE"
+  case "$next_settings" in
+    '~') next_settings="$HOME" ;;
+    '~/'*) next_settings="$HOME/${next_settings:2}" ;;
+  esac
+  printf 'next_settings_source: override\n'
+else
+  if [[ "$(uname -s)" == Darwin ]]; then
+    next_settings="$HOME/.config/cmux-next/cmux-next.json"
+    printf 'legacy_next_settings_json: '
+    file_summary "$HOME/.config/cmux/cmux-next.json"
+  else
+    next_settings="$HOME/.config/cmux/cmux-next.json"
+  fi
+  printf 'next_settings_source: default\n'
+fi
+printf 'next_settings_json: '
+file_summary "$next_settings"
+printf 'next_keybindings_json: '
+file_summary "$(dirname "$next_settings")/keybindings.json"
 if command -v cmux >/dev/null 2>&1; then
-  printf 'auto_resume_agent_sessions: '
-  cmux settings get terminal.autoResumeAgentSessions 2>/dev/null || printf 'unavailable\n'
+  if [[ -f "$next_settings" ]]; then
+    run_status "next_settings_validate" cmux settings validate "$next_settings"
+  else
+    printf 'next_settings_validate: skipped (no regular file)\n'
+  fi
 fi
 
 section "agent hooks"
