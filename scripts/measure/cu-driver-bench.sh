@@ -142,12 +142,19 @@ EOF
 }
 
 if [[ -n "$base_url" ]]; then
-  # First, before the VM: this worker must reach the route itself. Any HTTP answer will do.
-  route_http=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' "$base_url/" 2>/dev/null)
+  # First, before the VM: this worker must reach the route itself. Any HTTP answer will do. Three tries of
+  # 10 s: a relayed network path took 3.7 s for its first answer (2026-12-15), and one 5 s try called
+  # that reachable route unreachable and ended the pass with exit 4.
+  route_http=""
+  for _ in 1 2 3; do
+    route_http=$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "$base_url/" 2>/dev/null)
+    [[ -n "$route_http" && "$route_http" != 000 ]] && break
+    sleep 5
+  done
   facts=$(python3 -I -c 'import json, sys; print(json.dumps({"route": {"host_http": sys.argv[1]}}))' "${route_http:-000}")
   note "route from this worker: HTTP ${route_http:-000}"
   if [[ -z "$route_http" || "$route_http" == 000 ]]; then
-    finish "this worker does not reach the model route (no HTTP answer in 5 s)"
+    finish "this worker does not reach the model route (no HTTP answer in three tries of 10 s)"
     exit 4
   fi
 fi
