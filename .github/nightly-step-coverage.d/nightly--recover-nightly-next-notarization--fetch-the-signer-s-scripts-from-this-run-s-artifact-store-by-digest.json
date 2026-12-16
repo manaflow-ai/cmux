@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "recover-nightly-next-notarization",
+  "step": "Fetch the signer's scripts from this run's artifact store by digest",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly signer's scripts move by digest through the run's store"
+}

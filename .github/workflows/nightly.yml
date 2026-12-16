@@ -4174,7 +4174,7 @@ jobs:
         timeout-minutes: 10
         env:
           WANT_SHA256: ${{ needs.find-nightly-next-recovery.outputs.scripts_sha256 }}
-        run: |
+        run: &signer-scripts-fetch |
           # RFD 0265 row 4: only this run's own upload, read by its digest; the admit below checks it again.
           set -euo pipefail
           python3 -I - "$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" "$WANT_SHA256" <<'PY'
@@ -8210,48 +8210,7 @@ jobs:
         timeout-minutes: 10
         env:
           WANT_SHA256: ${{ needs.prepare-live-code-variant.outputs.scripts_sha256 }}
-        run: |
-          # RFD 0265 row 4: only this run's own upload, read by its digest; the admit below checks it again.
-          set -euo pipefail
-          python3 -I - "$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" "$WANT_SHA256" <<'PY'
-          import hashlib, json, os, sys, time, urllib.error, urllib.request
-          route = os.environ.get("CMUX_CI_PUBLIC_URL") or "https://gh-events.cmux.com/github/ci"
-          def retry(f):
-              for n in range(3):
-                  try:
-                      return f()
-                  except (urllib.error.URLError, OSError) as e:
-                      code = getattr(e, "code", None)
-                      if n == 2 or (code is not None and code not in (408, 429, 500, 502, 503, 504)):
-                          raise
-                      time.sleep(5 * (n + 1))
-          def call(body):
-              u = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
-              mint = urllib.request.Request(u + ("&" if "?" in u else "?") + "audience=cmux-fleet-client",
-                                            headers={"Authorization": "bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
-              tok = json.load(urllib.request.urlopen(mint, timeout=30))["value"]
-              req = urllib.request.Request(route, data=json.dumps(body).encode(), method="POST",
-                                           headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
-              return json.load(urllib.request.urlopen(req, timeout=60))
-          dest, want = sys.argv[1], sys.argv[2]
-          limit = 512 << 20  # the store's bound on a client upload
-          def get():
-              a = call({"op": "get-url", "key": "sha256:" + want})
-              size = int(a["size"])
-              if not 0 < size <= limit:
-                  sys.exit(f"::error title=Signer scripts::the store answers {size} bytes for sha256:{want}; nothing kept")
-              with urllib.request.urlopen(a["url"], timeout=300) as res:
-                  data = res.read(size + 1)
-              return size, data
-          size, data = retry(get)
-          if len(data) != size or hashlib.sha256(data).hexdigest() != want:
-              sys.exit(f"::error title=Signer scripts::the store's bytes are not sha256:{want} ({len(data)} of {size}); nothing kept")
-          os.makedirs(os.path.dirname(dest), exist_ok=True)
-          with open(dest + ".part", "wb") as f:
-              f.write(data)
-          os.replace(dest + ".part", dest)
-          print(f"signer scripts: fetched sha256:{want} ({size} bytes) from this run's store")
-          PY
+        run: *signer-scripts-fetch
       - *admit-signer-scripts
       - *nightly-step-dup-8
       - name: Download the grafted variant
