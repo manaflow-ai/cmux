@@ -53,20 +53,20 @@ struct RemoteLayerNilTargetTests {
         #expect(NSApp.keyWindow === second)
     } }
 
-    @Test("a text view's Copy and Paste menu items are enabled")
+    /// Cut and Copy, not Paste: Paste's state is the person's clipboard (a test never writes it), and a CI step
+    /// outside the GUI login has no pasteboard at all.
+    @Test("a text view's Cut and Copy menu items are enabled")
     func textMenuIsEnabled() throws { try Self.alone {
         let text = NSTextView()
         text.string = "Some text"
         text.setSelectedRange(NSRange(location: 0, length: 4))
         let window = Self.window(with: text)
         defer { window.close() }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("pasted", forType: .string)
         let menu = try #require(NSTextView.defaultMenu)
         let copy = try #require(menu.items.first { $0.action == #selector(NSText.copy(_:)) })
-        let paste = try #require(menu.items.first { $0.action == #selector(NSText.paste(_:)) })
+        let cut = try #require(menu.items.first { $0.action == #selector(NSText.cut(_:)) })
         menu.update()
         #expect(copy.isEnabled)
-        #expect(paste.isEnabled)
+        #expect(cut.isEnabled)
     } }
 }
