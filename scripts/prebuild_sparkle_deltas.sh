@@ -94,6 +94,9 @@ extracted_app() { cat "$work_dir/app.$1" 2>/dev/null; }
 plist_value() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null; }
 
 # Image 0 is the new archive; 1.. are the earlier builds generate_appcast will diff from.
+# When SPARKLE_NEW_APP_DIR points at the already-stapled .app on local disk, clone it directly
+# into $work_dir/apps/0 instead of mounting and ditto-ing the new DMG (~20-27 s saved and lets
+# delta construction overlap Round 2 outer-DMG notarization).
 images=("$NEW_ARCHIVE")
 for dmg in "$ARCHIVES_DIR"/*.dmg; do
   [[ -f "$dmg" && "$dmg" != "$NEW_ARCHIVE" ]] || continue
@@ -101,7 +104,23 @@ for dmg in "$ARCHIVES_DIR"/*.dmg; do
   images+=("$dmg")
 done
 extracting=()
+if [[ -n "${SPARKLE_NEW_APP_DIR:-}" && -d "$SPARKLE_NEW_APP_DIR" && -f "$SPARKLE_NEW_APP_DIR/Contents/Info.plist" ]]; then
+  (
+    dest="$work_dir/apps/0/$(basename "$SPARKLE_NEW_APP_DIR")"
+    mkdir -p "$(dirname "$dest")"
+    if cp -c -R "$SPARKLE_NEW_APP_DIR" "$dest" 2>/dev/null || ditto "$SPARKLE_NEW_APP_DIR" "$dest"; then
+      printf '%s\n' "$dest" > "$work_dir/app.0"
+    else
+      log "could not copy local app from $SPARKLE_NEW_APP_DIR"
+    fi
+  ) &
+  extracting+=("$!")
+  start_index=1
+else
+  start_index=0
+fi
 for index in "${!images[@]}"; do
+  (( index >= start_index )) || continue
   extract_app "$index" "${images[$index]}" &
   extracting+=("$!")
 done

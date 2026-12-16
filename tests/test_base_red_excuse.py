@@ -9782,6 +9782,61 @@ class PushBranchIsTheBase(unittest.TestCase):
         self.assertFalse(any("branch=nightly-next" in route for route in github.routes))
 
 
+class PrOnlyWorkflowIsThePrsOwnRed(unittest.TestCase):
+    """2026-12-13, cmux#81134: a workflow triggered by pull requests alone (changed-tests.yml) has no base run by design,
+    so its red with no peer to share it is judged the PR's own (pr_only_workflow, pr_only_check_refusal), not refused as
+    a base gap still waiting for a verdict. The triggers are read at the base; any other trigger keeps the old refusal."""
+
+    PR_ONLY = PushBranchGitHub.WORKFLOW.replace("  push:\n    branches:\n      - nightly-next\n", "")
+
+    def judge(self, github):
+        return "\n".join(excuse.judge(REPO, "feat-cmux-next", HEAD, [10], github))
+
+    def test_a_pull_request_only_workflows_red_is_the_prs_own(self):
+        github = PushBranchGitHub(workflow=self.PR_ONLY)
+        github.push_runs = []
+        self.assertTrue(excuse.pr_only_workflow(REPO, "feat-cmux-next", github.run_record, github))
+        with self.assertRaisesRegex(excuse.Refused, r"a PR-only workflow \(cmux-next degenerate lab runs on pull "
+                                                    r"requests alone, so no feat-cmux-next run of its workflow has a "
+                                                    r"verdict for it .*its red is not a base red but this PR's own"):
+            self.judge(github)
+
+    def test_a_workflow_with_a_push_keeps_the_base_gap_refusal(self):
+        github = PushBranchGitHub()
+        github.push_runs = []
+        self.assertFalse(excuse.pr_only_workflow(REPO, "feat-cmux-next", github.run_record, github))
+        with self.assertRaises(excuse.Refused) as refused:
+            self.judge(github)
+        self.assertNotIn("a PR-only workflow", str(refused.exception))
+
+    def test_which_triggers_make_a_workflow_pull_request_only(self):
+        for on, expected in (("on:\n  pull_request:\n", True),
+                             ("on:\n  pull_request_target:\n", True),
+                             ("on: [pull_request, workflow_call]\n", True),
+                             ("on: pull_request\n", True),
+                             ("on:\n  pull_request:\n  push:\n    branches: [feat-cmux-next]\n", False),
+                             ("on:\n  pull_request:\n  workflow_dispatch:\n", False),
+                             ("on:\n  pull_request:\n  schedule:\n    - cron: '0 * * * *'\n", False),
+                             ("on:\n  workflow_call:\n", False),
+                             ("on:\n  push:\n", False)):
+            with self.subTest(on=on):
+                github = PushBranchGitHub(workflow=f"name: x\n{on}jobs: {{}}\n")
+                self.assertEqual(excuse.pr_only_workflow(REPO, "feat-cmux-next", github.run_record, github), expected)
+
+    def test_the_pr_heads_copy_never_makes_a_workflow_pull_request_only(self):
+        github = PushBranchGitHub()
+        github.files = {(HEAD, PushBranchGitHub.PATH): self.PR_ONLY}
+        self.assertFalse(excuse.pr_only_workflow(REPO, "feat-cmux-next", github.run_record, github))
+        with self.assertRaises(excuse.Refused) as refused:
+            self.judge(github)
+        self.assertNotIn("a PR-only workflow", str(refused.exception))
+
+    def test_a_cla_check_keeps_its_own_fix(self):
+        said = excuse.pr_only_check_refusal("CLA Assistant", {"name": "CLA Assistant"}, "no peers", pr_only=True)
+        self.assertIn("each committer signs the CLA", said)
+        self.assertIsNone(excuse.pr_only_check_refusal("build", {"name": "ci"}, "no peers"))
+
+
 class RedFromTheOldBaseAfterRetarget(unittest.TestCase):
     """A red whose pull_request(_target) run fired while the pull request had another base, whose workflow at the
     current base has a branch filter excluding that base, is excused (retargeted_red): no run for the current base
@@ -18610,7 +18665,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
                 ours = {job for f, job in declared if f == file}
                 self.assertEqual(sorted(jobs - ours - set(excluded)), [],
                                  f"{file}: a job is neither declared (GUARD_JOB_IDS) nor excluded (GUARD_WORKFLOWS)")
-                self.assertEqual(sorted((ours | set(excluded)) - jobs), [], f"{file}: a classified job is gone")
+                # ci-infra-overlay may be gone: the workflow's jobs lay ci-stable themselves (.github/actions/ci-infra-lay,
+                # RFD 0284, cmux#81601's batches); its classification goes with the last overlay job.
+                self.assertEqual(sorted((ours | set(excluded)) - jobs - {"ci-infra-overlay"}), [],
+                                 f"{file}: a classified job is gone")
                 self.assertEqual(sorted(ours & set(excluded)), [], f"{file}: a job is declared and excluded")
                 self.assertTrue(all(isinstance(why, str) and len(why) > 10 for why in excluded.values()))
         self.assertEqual(sorted({file for file, _ in declared} - set(excuse.GUARD_WORKFLOWS)), [])

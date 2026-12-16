@@ -32,6 +32,15 @@ def check(condition: bool, message: str) -> None:
         failures.append(message)
 
 
+def sparse_beyond_closure(paths: set, expected_paths: set) -> set:
+    """A tooling checkout's sparse paths less the files tests/test_ci_standalone_files.py --fix writes into the list:
+    what a script in the list reaches by import or `source` (its static_refs). Any other extra stays, a scripts/ file
+    nothing in the list imports as much as a build-tree path."""
+    listed = [path.lstrip("/") for path in paths if path.lstrip("/").endswith(standalone_files.RUN_SUFFIXES)]
+    reached = {dep for script in listed for dep in standalone_files.static_refs(script, ROOT)}
+    return paths - {path for path in paths - expected_paths if path.lstrip("/") in reached}
+
+
 def run_checks() -> None:
     """The checks, run when the file runs, never at import (tests/test_script_module_loads.py imports every
     sharing test file in each order: at import these took most of that test's time, 2026-12-12)."""
@@ -40,7 +49,7 @@ def run_checks() -> None:
 
     def expand_step_aliases(source: str) -> str:
         """Inline `- *name` step aliases with their `- &name` anchor's step, so a job that reuses
-    an anchored step (publish-nightly's publication tooling checkout) is read as written out."""
+        an anchored step (publish-nightly's publication tooling checkout) is read as written out."""
         anchors = {m.group(2): (m.group(1), m.group(3)) for m in
                    re.finditer(r"^( *)- &([A-Za-z0-9_-]+)\n((?:\1  .*\n|\n(?=\1  ))+)", source, re.MULTILINE)}
 
@@ -58,7 +67,7 @@ def run_checks() -> None:
 
     def expand_uses_aliases(source: str) -> str:
         """Inline `uses: *name` with its `uses: &name action@sha` anchor, so a step that reuses the anchored
-    checkout action (nightly.yml's `*a-checkout`) is read as an actions/checkout step."""
+        checkout action (nightly.yml's `*a-checkout`) is read as an actions/checkout step."""
         anchors = dict(re.findall(r"^\s+(?:- )?uses: &([A-Za-z0-9_-]+) (\S+)", source, re.MULTILINE))
         return re.sub(r"^(\s+(?:- )?uses: )\*([A-Za-z0-9_-]+)\s*$",
                       lambda m: m.group(1) + anchors.get(m.group(2), "*" + m.group(2)), source, flags=re.MULTILINE)
@@ -69,10 +78,10 @@ def run_checks() -> None:
 
     def expand_key_aliases(source: str) -> str:
         """Resolve `key: &name` anchors and `key: *name` aliases as YAML (and so GitHub) does, so every
-    checkout's `ref:` is read as the value it runs with. A scalar anchor (`ref: &tui-build-sha-ref ${{ ... }}`,
-    #25948) loses its `&name` marker and each `ref: *tui-build-sha-ref` becomes that value; a mapping anchor
-    (`with: &build-ref-no-submodules` and its deeper block) is written out under each `with: *name`, re-indented,
-    with the aliases inside it already resolved. An alias of a name not anchored above it is left as written."""
+        checkout's `ref:` is read as the value it runs with. A scalar anchor (`ref: &tui-build-sha-ref ${{ ... }}`,
+        #25948) loses its `&name` marker and each `ref: *tui-build-sha-ref` becomes that value; a mapping anchor
+        (`with: &build-ref-no-submodules` and its deeper block) is written out under each `with: *name`, re-indented,
+        with the aliases inside it already resolved. An alias of a name not anchored above it is left as written."""
         key_anchor = re.compile(r"^( *)((?:- )?[A-Za-z0-9_.-]+): &([A-Za-z0-9_-]+)(?: (.*))?$")
         key_alias = re.compile(r"^( *)((?:- )?[A-Za-z0-9_.-]+): \*([A-Za-z0-9_-]+)\s*$")
         anchors: dict[str, tuple["str | None", "str | list[str]"]] = {}
@@ -261,12 +270,13 @@ def run_checks() -> None:
             # The named tooling paths, plus exactly the files tests/test_ci_standalone_files.py --fix writes into
             # the list: what a script in the list reaches by import or `source` (its static_refs). Any other
             # extra fails, a scripts/ file nothing in the list imports as much as a build-tree path.
-            paths = set(sparse.split())
-            listed = [path.lstrip("/") for path in paths if path.lstrip("/").endswith(standalone_files.RUN_SUFFIXES)]
-            reached = {dep for script in listed for dep in standalone_files.static_refs(script, ROOT)}
-            closure = {path for path in paths - expected_paths if path.lstrip("/") in reached}
-            check(paths - closure == expected_paths,
-                  f"{name} must check out its expected tooling paths: {sorted(paths - closure)}")
+            beyond = sparse_beyond_closure(set(sparse.split()), expected_paths)
+            check(beyond == expected_paths, f"{name} must check out its expected tooling paths: {sorted(beyond)}")
+    # The closure allowance admits only what the listed scripts import: an unrelated scripts/ file, or a build-tree
+    # path, beside the named tooling paths still fails (review of cmux#81507, F1).
+    for extra in ("scripts/merge-main.sh", "Sources/AppDelegate.swift"):
+        check(sparse_beyond_closure({"scripts/ci", extra}, {"scripts/ci"}) != {"scripts/ci"},
+              f"the tooling sparse check must reject an unrelated extra path: {extra}")
     exempt = {"early-nightly-webviews", "build-live-code-variant", "sign-live-code-variant","republish-nightly-next", "attest-nightly-remote-daemon", "decide", "runner-preflight", RESOLVE, "route-visual-gate-nightly", "visual-gate-nightly-verdict", "refresh-compilation-cache", "refresh-test-compilation-cache", "probe-nightly-tag-permission",
               "find-nightly-next-recovery", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
               "sign-nightly-identity-legacy", "verify-nightly-identity-legacy", "verify-nightly-identity-legacy-pool",
@@ -288,8 +298,8 @@ def run_checks() -> None:
 
     def tooling_checkout(body: str) -> "tuple[int, int] | None":
         """The publication-tooling checkout of a job: `ref: github.sha` into .publish-tooling whose
-    whole sparse-checkout value names only paths under scripts/, nothing else (a `/*` line would
-    be the whole tree at the workflow's commit). Its span, the one stretch to drop before the build-ref check."""
+        whole sparse-checkout value names only paths under scripts/, nothing else (a `/*` line would
+        be the whole tree at the workflow's commit). Its span, the one stretch to drop before the build-ref check."""
         # `sparse:` is the mirror-checkout action's input (.github/actions/mirror-checkout): the same
         # scripts-only tree from the host's git mirror, tried before its actions/checkout fallback.
         match = re.search(r"^( +)ref: \$\{\{ github\.sha \}\}\n\1path: \.publish-tooling\n\1sparse(?:-checkout)?: (.*)\n", body, re.MULTILINE)
@@ -347,7 +357,22 @@ def run_checks() -> None:
           "publish-nightly's `sparse-checkout: scripts` is the tooling checkout")
 
     shipping = [name for name, body in blocks.items() if name not in exempt and "actions/checkout@" in body]
-    for name in ("build-nightly-app", "build-sign-notarize-nightly", "publish-nightly", "build-nightly-ghostty-cli-helper"):
+    # The signer consumes the prepared app and its scripts/inputs pack. It must not
+    # fetch the source tree or a host git mirror, since signing is isolated from
+    # compilation and source reads. Its trusted controls checkout is handled below.
+    signer = blocks.get("build-sign-notarize-nightly", "")
+    signer_needs = re.search(r"^    needs: \[(.*)\]", signer, re.MULTILINE)
+    check(bool(signer_needs) and RESOLVE in signer_needs.group(1),
+          "build-sign-notarize-nightly must need the resolver that publishes signing inputs")
+    check("build-sign-notarize-nightly" not in shipping,
+          "build-sign-notarize-nightly must receive signing inputs without a source checkout")
+    check("actions/checkout@" not in signer and "./.github/actions/mirror-checkout" not in signer,
+          "build-sign-notarize-nightly must not fetch source or use a host git mirror")
+    check("nightly-signing-inputs-${{ github.sha }}" in signer,
+          "build-sign-notarize-nightly must download this run's signing inputs artifact")
+    check("WANT_SHA256: ${{ needs.resolve-nightly-cmux-tui-client.outputs.signing_inputs_sha256 }}" in signer,
+          "build-sign-notarize-nightly must verify the resolver's signing inputs digest")
+    for name in ("build-nightly-app", "publish-nightly", "build-nightly-ghostty-cli-helper"):
         check(name in shipping, f"{name} must check out the source (guard setup)")
     for name in shipping:
         body = blocks[name]

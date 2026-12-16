@@ -65,7 +65,12 @@ fn check_scene_layout() {
     }
 }
 
+/// Writes the text unless the file already holds exactly it, so a rerun that generates the same bytes keeps the
+/// file's mtime and an mtime-keyed cache (cargo dep-info, the fleet's restored targets) stays fresh.
 fn write(path: &Path, text: &str) {
+    if std::fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
+        return;
+    }
     if let Err(e) = std::fs::write(path, text) {
         fail(&format!("cannot write {}: {e}", path.display()));
     }

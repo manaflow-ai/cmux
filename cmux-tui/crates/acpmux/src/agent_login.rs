@@ -286,7 +286,7 @@ impl Agent {
     }
 
     /// The variable that moves its store to another folder, for [`start_in`]'s account home:
-    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`. Gemini, Antigravity,
+    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`. Gemini,
     /// Cursor and OpenCode have none that names the store itself.
     pub fn home_var(self) -> Option<&'static str> {
         match self {
@@ -295,7 +295,8 @@ impl Agent {
             Agent::Grok => Some("GROK_HOME"),
             Agent::Github => Some("GH_CONFIG_DIR"),
             // OpenCode's store follows XDG_DATA_HOME, which names its parent, not the store.
-            Agent::Gemini | Agent::Antigravity | Agent::Cursor | Agent::OpenCode => None,
+            Agent::Antigravity => Some("GEMINI_HOME"),
+            Agent::Gemini | Agent::Cursor | Agent::OpenCode => None,
         }
     }
 
@@ -772,7 +773,7 @@ pub fn merge_opencode_api_key(store: &Path, key: &str) -> Result<(), String> {
 /// reads it (`cmux_agent_has_own_login`), never the values: Claude's
 /// `.credentials.json` with `claudeAiOauth`; Codex's `auth.json` with tokens
 /// or an API key; Gemini's `oauth_creds.json`, or a `.env` with a non-empty
-/// `GEMINI_API_KEY`; Grok's OAuth entry with a refresh token.
+/// `GEMINI_API_KEY`; Grok's OAuth entry or Cursor session with a refresh token.
 pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
     let read = |name: &str| {
         std::fs::read(store.join(name)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
@@ -810,8 +811,11 @@ pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
             let nonempty_string =
                 |value: &&RawValue| value.get().starts_with('"') && value.get() != "\"\"";
             match agent {
+                // xAI's OAuth entry (`https://auth.x.ai::<account>`), or the unified CLI's
+                // (2.x) Cursor session (`cursor::session`), each with a refresh token.
                 Agent::Grok => fields.iter().any(|(name, entry)| {
-                    name.strip_prefix("https://auth.x.ai::").is_some_and(|id| !id.is_empty())
+                    (name.strip_prefix("https://auth.x.ai::").is_some_and(|id| !id.is_empty())
+                        || name == "cursor::session")
                         && serde_json::from_str::<Fields<'_>>(entry.get()).is_ok_and(|fields| {
                             fields.get("refresh_token").is_some_and(nonempty_string)
                         })
@@ -1324,6 +1328,10 @@ pub async fn start_in_flow(
         Agent::OpenCode => &[],
     };
     let mut cmd = cli.command(args, &folder.0);
+    if agent == Agent::Antigravity && home.is_some() {
+        // agy itself ignores GEMINI_HOME. Use the same explicit directory at chat launch.
+        cmd.arg("--gemini-dir").arg(&store);
+    }
     if agent == Agent::Claude {
         let shim = folder.browser_shim().map_err(|e| {
             LoginError::new(reason::FAILED, format!("make the sign-in's browser: {e}"))
@@ -1680,6 +1688,29 @@ pub const LOGOUT_WAIT: Duration = Duration::from_secs(30);
 /// Signs `agent` out with its CLI's own logout, in `home` (its home variable set) or where the
 /// CLI keeps its login. A sign-in of `agent` running in that store stops first.
 pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result<(), LoginError> {
+    if agent == Agent::Antigravity {
+        let store = home.map(Path::to_owned).unwrap_or_else(|| cli.store(agent));
+        let running = lock_table().get(&(agent, store.clone())).map(|e| e.id.clone());
+        if let Some(id) = running {
+            end(&id);
+        }
+        // Disconnect only OAuth. The machine-wide logout also clears a shared Gemini key.
+        let paths = match home {
+            Some(_) => vec![
+                store.join("antigravity-acp/acp_token.json"),
+                store.join("antigravity-cli/antigravity-oauth-token"),
+            ],
+            None => antigravity_token_paths(cli, &store),
+        };
+        for path in paths {
+            if let Err(e) = crate::home_fs::remove_file(path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(LoginError::new(reason::FAILED, "Could not disconnect Antigravity"));
+            }
+        }
+        return Ok(());
+    }
     let Some(args) = logout_args(agent) else {
         return Err(LoginError::new(
             reason::UNSUPPORTED,

@@ -258,6 +258,9 @@
         "scripts/ci/cmux-tui-compile-beside.sh",
         "tests/test_head_compile.py",
         "AppIcon.icon/**",
+        "AppIcon-Debug.icon/**",
+        "AppIcon-Nightly.icon/**",
+        "AppIcon-RC.icon/**",
         "Packages/macOS/CmuxNext/Package.swift",
         "Packages/macOS/CmuxNext/Tests/**",
         "Packages/macOS/CmuxNext/ci-target-graph.json",
@@ -476,6 +479,7 @@
         "schemas/design-roles/**",
         "schemas/surface-roles/surface-roles.json",
         "schemas/composer-status/peek-pin.json",
+        "schemas/theme/theme-sides.json",
         "examples/gallery/gallery.json",
         "examples/setups/**",
         "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
@@ -610,6 +614,7 @@
         "tests/test_ci_affected_jobs.py",
         "webviews/src/pages/shared/generated/pageRouter.ts",
         ".github/actions/ghostty-zig-packages/**",
+        ".github/actions/ci-infra-lay/**",
         ".github/workflows/nightly.yml",
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift",
         "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json",
@@ -734,7 +739,8 @@
         ".github/actions/cargo-build-r2/**", "scripts/ci/cargo_target_strip.py", "scripts/ci/toolchain-r2.sh", "scripts/ci/warnings_policy.py",
         "schemas/settings/source/agent-pane-display.json",
         "scripts/ci/**",
-        "schemas/theme/theme-sides.json"
+        "schemas/theme/theme-sides.json",
+        ".github/actions/ci-infra-lay/**"
       ],
       "jobs": {"conformance": "seven-language live conformance", "packages": "${{ matrix.language }} package", "consumers": "${{ matrix.language }} consumer", "rust-msrv": "Rust SDK MSRV (1.88)", "code-mode": "code-mode MCP cancellation"}
     },

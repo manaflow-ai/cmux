@@ -133,7 +133,7 @@ WEB_APPEARANCES = ("light", "dark")
 # real SidebarView over a fixed model (UiShellSidebarScene.swift), `toasts` the Toast Playground. Each scene's
 # variants (`--variant`) and both looks (`--appearance light,dark`) are `cmux-ui-layer --list`'s and
 # scripts/ci/ui-shell-shoot.sh's; scripts/cmux-next/check-ui-shell-scenes.py holds these tables to the hosts.
-SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps", "sidebar", "updated-card", "toasts")
+SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps", "sidebar", "updated-card", "toasts", "themed-controls")
 # The heavy modules' scenes, by the UiLayerHost product that draws them. Each host links one heavy module (and what it
 # needs), so a push to it is that module's incremental build plus the host's link, on the warm .build the leaf shell
 # shares (ui-preview-heavy-rebuild.sh, one-module rebuilds: a per-module build 7.0 s median for AgentPane, the app
@@ -3151,6 +3151,53 @@ def command_publish(args) -> int:
     return 0
 
 
+# rolldown (bundle.mjs under touched.ts, the gallery's vite and its dev server) starts one worker thread per core in
+# each process: 96 on a 128-core host. The unit's task cap (TasksMax counts threads) was hit 100 times on 2026-12-13
+# with two galleries and a touched.ts run up; bundle.mjs died and every web look failed "touched.ts exited 1 ... at
+# hostStylesheets". The worker runs about eight rolldown processes at once (two galleries' vite and dev server, their
+# bundle.mjs and touched.ts children); rolldown as a whole gets a quarter of the cap, so one process a 32nd. The
+# output is the same at 8 threads as at 96 (touched.ts --inputs 16: same JSON, 5.3 s against 5.5 s).
+ROLLDOWN_THREAD_ENV = ("ROLLDOWN_WORKER_THREADS", "ROLLDOWN_MAX_BLOCKING_THREADS")
+ROLLDOWN_SHARE_OF_TASKS = 32
+
+
+def cgroup_pids_max(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> int | None:
+    """The smallest pids.max on this process's cgroup v2 path, its own group up to the root (a parent's cap binds
+    too); None with no cap (macOS, cgroup v1, "max" all the way up)."""
+    try:
+        line = next(ln for ln in Path(proc_cgroup).read_text().splitlines() if ln.startswith("0::"))
+    except (OSError, StopIteration):
+        return None
+    base = Path(root)
+    group = base / line[3:].strip().lstrip("/")
+    caps: list[int] = []
+    while True:
+        with _suppress():
+            value = (group / "pids.max").read_text().strip()
+            if value.isdigit():
+                caps.append(int(value))
+        if group == base or base not in group.parents:
+            break
+        group = group.parent
+    return min(caps) if caps else None
+
+
+def rolldown_threads(cpus: int | None, pids_max: int | None) -> int | None:
+    """Worker threads for one rolldown process under a task cap of PIDS_MAX; None leaves rolldown's own default."""
+    if not pids_max or not cpus:
+        return None
+    return max(2, min(cpus, pids_max // ROLLDOWN_SHARE_OF_TASKS))
+
+
+def bound_rolldown_threads(environ=os.environ, cpus: int | None = None, pids_max: int | None = None) -> int | None:
+    """The rolldown thread bound every child (touched.ts, the gallery's vite) inherits; a value the unit set wins."""
+    n = rolldown_threads(cpus or os.cpu_count(), pids_max if pids_max is not None else cgroup_pids_max())
+    if n is not None:
+        for key in ROLLDOWN_THREAD_ENV:
+            environ.setdefault(key, str(n))
+    return n
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
@@ -3200,6 +3247,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("file")
     p.add_argument("host")
     args = ap.parse_args(argv)
+    bound_rolldown_threads()
     return {"serve": command_serve, "once": command_once, "warm": command_warm, "submit": command_submit,
             "publish": command_publish, "pull": command_pull, "shoot": command_shoot,
             "map": command_map}[args.command](args)

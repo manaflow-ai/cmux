@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "published-build",
+  "step": "Download its record",
+  "nightly_only": "downloads the record artifact of the run that published (gh run download through gh_budget_wait.sh)"
+}

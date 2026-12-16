@@ -653,6 +653,8 @@ struct Inner {
     outboxes: [Outbox; STREAMS],
     /// Payload bytes of the data frames read on each stream ([`LaneStats`]).
     bytes_in: [AtomicU64; STREAMS],
+    /// What the writers put on the wire and how long that took ([`crate::bandwidth`]).
+    wire: crate::bandwidth::WireCounters,
     lane: watch::Sender<LaneState>,
     /// The lane's stream was attached (at most once).
     lane_attached: AtomicBool,
@@ -844,6 +846,7 @@ impl Link {
             role,
             outboxes: std::array::from_fn(|_| Outbox::default()),
             bytes_in: std::array::from_fn(|_| AtomicU64::new(0)),
+            wire: crate::bandwidth::WireCounters::default(),
             lane: watch::channel(LaneState::Unavailable).0,
             lane_attached: AtomicBool::new(false),
             side_lanes: std::array::from_fn(|_| watch::channel(LaneState::Unavailable).0),
@@ -1170,6 +1173,7 @@ impl Link {
         let rtt = self.round_trip(true).await?;
         self.inner.ping_stats.lock().unwrap_or_else(PoisonError::into_inner).sample(rtt);
         self.inner.meter.on_rtt(rtt);
+        self.inner.wire.on_rtt(rtt);
         self.inner.rtt.send_replace(Some(rtt));
         if busy {
             self.inner.proof.on_busy_rtt(rtt);
@@ -1231,10 +1235,10 @@ impl Link {
         &self.inner.proof
     }
 
-    /// The tunnel's loss repair counters, while a WireGuard tunnel runs under this link.
-    fn repair(&self) -> Option<crate::link_proof::RepairCounts> {
+    /// What `read` finds in the transport this link holds (a WireGuard tunnel's repair data).
+    pub(crate) fn of_transport<R>(&self, read: impl FnOnce(&(dyn Any + Send)) -> Option<R>) -> Option<R> {
         let transport = self.inner.transport.lock().unwrap_or_else(PoisonError::into_inner);
-        transport.as_deref().and_then(crate::dial::wireguard::repair_of)
+        transport.as_deref().and_then(read)
     }
 
     /// Whether the link is alive, within `timeout`: `Ok(Some(rtt))` on the
@@ -1306,6 +1310,29 @@ impl Link {
             answered: stats.answered,
             waiting,
             samples: std::mem::take(&mut stats.samples),
+        }
+    }
+
+    /// Everything [`crate::bandwidth::Windows`] reads of this link at one moment: totals since
+    /// the link opened (atomics and a few short locks), never a per-frame record.
+    pub fn bandwidth_reading(&self) -> crate::bandwidth::Reading {
+        let (pings_sent, pings_answered) = {
+            let stats = self.inner.ping_stats.lock().unwrap_or_else(PoisonError::into_inner);
+            (stats.sent, stats.answered)
+        };
+        let pings_waiting = self.inner.pings.lock().unwrap_or_else(PoisonError::into_inner).len() as u64;
+        let (frame_bytes_out, frame_bytes_in, echo_ms, echo_samples) = self.inner.meter.totals();
+        crate::bandwidth::Reading {
+            at: Instant::now(),
+            frame_bytes_out,
+            frame_bytes_in,
+            wire: self.inner.wire.read(),
+            pings_sent,
+            pings_answered,
+            pings_waiting,
+            echo_ms,
+            echo_samples,
+            lanes: self.lane_stats(),
         }
     }
 
@@ -1402,6 +1429,8 @@ where
             }
         };
         let mut pending = frame.payload.len();
+        // The batch's wire time, feed to flush: what [`crate::bandwidth`] divides its bytes by.
+        let began = Instant::now();
         meter_sent(&inner, stream, &frame);
         let mut result = sink.feed(frame).await;
         while result.is_ok() && pending < FLUSH_BYTES {
@@ -1419,7 +1448,9 @@ where
                 None => break,
             }
         }
-        if let Err(error) = result.and(sink.flush().await) {
+        let flushed = result.and(sink.flush().await);
+        inner.wire.on_write(pending, began.elapsed());
+        if let Err(error) = flushed {
             inner.shut(&format!("write failed: {error}"));
             return;
         }
@@ -2024,6 +2055,25 @@ mod tests {
         let got =
             tokio::time::timeout(Duration::from_secs(2), fresh.recv()).await.expect("the new channel's data");
         assert!(matches!(got, Some(ChannelEvent::Data(bytes)) if &bytes[..] == b"fresh"));
+    }
+
+    /// A bandwidth reading carries every lane the link has, by the names the timeline's catalog
+    /// lists, and its windows keep them.
+    #[tokio::test]
+    async fn a_bandwidth_reading_names_all_five_lanes() {
+        let (a, b) = tokio::io::duplex(64 * 1024);
+        let config = LinkConfig { keepalive: None, ..LinkConfig::default() };
+        let phone = Link::new(a, Role::Phone, config.clone(), None);
+        let _mac = Link::new(b, Role::Mac, config, None);
+        let reading = phone.bandwidth_reading();
+        let names: Vec<_> = reading.lanes.iter().map(|stats| stats.lane.name()).collect();
+        assert_eq!(names, ["bulk", "input", "chat", "body", "list"]);
+        let catalog: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../contract/telemetry/timeline_event.json")).unwrap();
+        let text = catalog.to_string();
+        for name in names {
+            assert!(text.contains(&format!("\"{name}\"")), "the catalog lists the {name} lane");
+        }
     }
 
     /// The lanes' counters: what was sent and read, what waits, how long, and how long the

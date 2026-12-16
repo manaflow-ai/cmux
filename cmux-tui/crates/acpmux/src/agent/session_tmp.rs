@@ -46,6 +46,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use super::daemon_presence::under_cmux_daemon;
+
 /// The session's folder, in its env beside `TMPDIR`.
 pub(crate) const SESSION_TMPDIR_ENV: &str = "ACPMUX_SESSION_TMPDIR";
 
@@ -286,7 +288,7 @@ pub(crate) fn env_for(
     let Some(tmpdir) = set("TMPDIR") else { return out };
     out.push(("TMPDIR", dir.as_os_str().to_owned()));
     out.push(("XDG_RUNTIME_DIR", tmpdir.clone().into()));
-    if set("CMUX_BROWSER_HOST_SOCKET").is_none() && set("CMUX_TUI_SOCKET").is_none() {
+    if set("CMUX_BROWSER_HOST_SOCKET").is_none() && !under_cmux_daemon(&agent) {
         let socket = PathBuf::from(tmpdir).join(format!("cmux-{uid}")).join("browser-host.sock");
         out.push(("CMUX_BROWSER_HOST_SOCKET", socket.into_os_string()));
     }
@@ -307,20 +309,12 @@ pub(crate) fn app_browser_host_pin(
     app_host: Option<PathBuf>,
 ) {
     let set = |key: &str| agent(key).is_some_and(|v| !v.is_empty());
-    if profile_blank(BROWSER_HOST_ENV) || set(BROWSER_HOST_ENV) || set("CMUX_TUI_SOCKET") {
+    if profile_blank(BROWSER_HOST_ENV) || set(BROWSER_HOST_ENV) || under_cmux_daemon(&agent) {
         return;
     }
     let Some(host) = app_host else { return };
     pins.retain(|(key, _)| *key != BROWSER_HOST_ENV);
     pins.push((BROWSER_HOST_ENV, host.into_os_string()));
-}
-
-/// The browser host of the cmux app whose daemon is on `daemon`, when something answers there:
-/// a crashed app leaves its socket file behind.
-#[cfg(unix)]
-pub(crate) fn listening_app_browser_host(daemon: Option<PathBuf>) -> Option<PathBuf> {
-    let host = cmux_tui_platform::browser_host_socket::for_daemon(&daemon?);
-    std::os::unix::net::UnixStream::connect(&host).is_ok().then_some(host)
 }
 
 const BROWSER_HOST_ENV: &str = "CMUX_BROWSER_HOST_SOCKET";
@@ -702,6 +696,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::agent::daemon_presence::DAEMON_ENV_FOR_TESTS;
     use std::os::unix::fs::PermissionsExt as _;
 
     #[test]
@@ -959,7 +954,9 @@ mod tests {
         };
         let daemon = |k: &str| match k {
             "TMPDIR" => Some("/var/folders/ab/T/".to_owned()),
-            "CMUX_TUI_SOCKET" => Some("/var/folders/ab/T/cmux-501/tui.sock".to_owned()),
+            k if k == DAEMON_ENV_FOR_TESTS => {
+                Some("/var/folders/ab/T/cmux-501/tui.sock".to_owned())
+            }
             _ => None,
         };
         for agent in [&own as &dyn Fn(&str) -> Option<String>, &daemon] {
@@ -975,24 +972,6 @@ mod tests {
     }
 
     #[test]
-    fn only_an_app_host_that_answers_is_pinned() {
-        let dir = tempfile::tempdir().unwrap();
-        let daemon = dir.path().join("d.sock");
-        assert_eq!(listening_app_browser_host(None), None);
-        let host = cmux_tui_platform::browser_host_socket::for_daemon(&daemon);
-        std::fs::create_dir_all(host.parent().unwrap()).unwrap();
-        // A socket file nothing listens on (a crashed app's) is not an app host.
-        drop(std::os::unix::net::UnixListener::bind(&host).unwrap());
-        assert_eq!(listening_app_browser_host(Some(daemon.clone())), None);
-        std::fs::remove_file(&host).unwrap();
-        let live = std::os::unix::net::UnixListener::bind(&host).unwrap();
-        assert_eq!(listening_app_browser_host(Some(daemon)), Some(host.clone()));
-        // A long temp path puts the host under the shared fallback dir: leave nothing there.
-        drop(live);
-        let _ = std::fs::remove_file(&host);
-    }
-
-    #[test]
     fn under_a_cmux_daemon_the_browser_host_socket_is_not_named() {
         // cmux-browser-host takes a named socket next to CMUX_TUI_SOCKET for
         // the daemon's own host and never starts one; unnamed, the agent
@@ -1000,7 +979,9 @@ mod tests {
         let dir = Path::new("/tmp/acpmux-501/t/0/s");
         let before = |k: &str| match k {
             "TMPDIR" => Some("/var/folders/ab/T/".to_owned()),
-            "CMUX_TUI_SOCKET" => Some("/var/folders/ab/T/cmux-501/tui.sock".to_owned()),
+            k if k == DAEMON_ENV_FOR_TESTS => {
+                Some("/var/folders/ab/T/cmux-501/tui.sock".to_owned())
+            }
             _ => None,
         };
         let changes = env_for(dir, before, |_| false, true, None, 501);

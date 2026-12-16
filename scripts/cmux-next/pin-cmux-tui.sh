@@ -114,8 +114,9 @@
 #        | browser-host-path [--tree|--pin] (where fetch puts cmux-browser-host)
 #        | agent-screen-detection-path [--tree|--pin] (where fetch puts cmux-agent-screen-detection)
 #        | launch-preread-path [--tree|--pin] (where fetch puts cmux-launch-preread)
-#        | acpmux-path (where a tree fetch puts acpmux; CMUX_TUI_TREE_TARGET=x86_64-apple-darwin:
-#          its x86_64 slice, which fetch-acpmux brings when CMUX_NEXT_ACPMUX_ARCHS asks for x86_64)
+#        | acpmux-path (where fetch-acpmux puts the selected target companion, acpmux.exe on Windows;
+#          defaults to host target, CMUX_TUI_TREE_TARGET overrides it. On macOS arm64,
+#          fetch-acpmux also brings the x86_64 slice when CMUX_NEXT_ACPMUX_ARCHS asks for it.)
 #        | resolve-commit (the commit that published this tree; waits for it)
 #        | resolve-exact (release and RC builds: resolve-commit for HEAD itself, printed
 #          as commit=, key=, source_commit= (HEAD), tip_key=, behind=0 and behind_hours=0
@@ -1307,6 +1308,7 @@ local_build_matches() {
 # sha256, or `none` when that build published none, in <dir>/<file>.sha256.
 fetch_tree_companion() {
   local key="$1" dir="$2" artifact="$3" file="$4" state owner want temp asset
+  local manifest="${5:-}" manifest_owner="${6:-}"
   state="$dir/$file.sha256"
   asset="cmux-tui-$artifact-$TARGET"
   if [[ -f "$state" ]]; then
@@ -1321,9 +1323,15 @@ fetch_tree_companion() {
     return 0
   fi
   temp="$(mktemp -d "$dir/.$artifact.XXXXXX")"
-  download "$BASE/$owner/manifest.json" "$temp/manifest.json" || {
-    rm -rf "$temp"; echo "error: could not download $BASE/$owner/manifest.json" >&2; exit 1; }
-  want="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2]) or "none")' "$temp/manifest.json" "$asset")"
+  if [[ -n "$manifest" ]]; then
+    [[ "$manifest_owner" == "$owner" ]] || {
+      rm -rf "$temp"; echo "error: tree $key source changed during companion fetch" >&2; exit 1; }
+  else
+    manifest="$temp/manifest.json"
+    download "$BASE/$owner/manifest.json" "$manifest" || {
+      rm -rf "$temp"; echo "error: could not download $BASE/$owner/manifest.json" >&2; exit 1; }
+  fi
+  want="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2]) or "none")' "$manifest" "$asset")"
   if [[ "$want" == none ]]; then
     rm -rf "$temp"
     rm -f "$dir/$file"
@@ -1463,7 +1471,57 @@ fetch_tree() {
   fetch_tree_companions "$key" "$dir"
 }
 
-# Fetch only the attested acpmux companion for the resolved macOS tree. The
+# The Windows companion is attested by the Windows completion record, not
+# source.json's Unix manifest: Windows can be built by a later commit of the
+# same tree. Verify the publication selected by wait_for_tree (including a
+# compatibility key) and the already verified daemon digest before using it.
+fetch_tree_windows_acpmux() {
+  local key="$1" dir="$2" daemon_sha="$3" temp="$4" asset file want url
+  asset="cmux-tui-acpmux-$TARGET.exe"
+  file=acpmux.exe
+  url="$BASE/tree/$key/$asset"
+  download "$BASE/tree/$key/completion-windows.json" "$temp/completion-windows.json" || {
+    echo "error: tree $key has no Windows completion record; no verified ACPmux" >&2
+    exit 1
+  }
+  want="$(python3 - "$temp/completion-windows.json" "$key" "$(tree_asset)" "$daemon_sha" "$asset" <<'PY_WINDOWS_ACPMUX'
+import json
+import re
+import sys
+
+path, key, daemon, daemon_sha, asset = sys.argv[1:]
+try:
+    with open(path, encoding="utf-8") as stream:
+        completion = json.load(stream)
+    if completion.get("schemaVersion") != 1 or completion.get("key") != key:
+        raise ValueError("completion does not identify the requested tree")
+    if not re.fullmatch(r"[0-9a-f]{40}", completion.get("sourceCommit", "")):
+        raise ValueError("completion does not identify a Windows source commit")
+    binaries = completion["binaries"]
+    if not re.fullmatch(r"[0-9a-f]{64}", daemon_sha) or binaries.get(daemon) != daemon_sha:
+        raise ValueError("completion does not attest the selected daemon")
+    digest = binaries.get(asset, "")
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("completion has no valid ACPmux digest")
+    print(digest)
+except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+    sys.exit(f"error: invalid Windows completion: {error}")
+PY_WINDOWS_ACPMUX
+)" || exit 1
+  if [[ ! -f "$dir/$file" || "$(sha256_of "$dir/$file")" != "$want" ]]; then
+    download "$url" "$temp/$file" || {
+      echo "error: could not download $url" >&2; exit 1; }
+    [[ "$(sha256_of "$temp/$file")" == "$want" ]] || {
+      echo "error: $url does not match its Windows completion digest" >&2; exit 1; }
+    chmod 755 "$temp/$file"
+    mv -f "$temp/$file" "$dir/$file"
+  fi
+  chmod 755 "$dir/$file"
+  printf '%s\n' "$want" > "$dir/$file.sha256"
+  echo "using attested same-tree acpmux companion: $dir/$file"
+}
+
+# Fetch only the attested acpmux companion for the requested host target. The
 # app build calls this before build-acpmux.sh and does not need the daemon or
 # the app/cloud/browser/plugin companions, which are fetched later by the
 # bundle job. Keep the tree publication and source manifest checks from the
@@ -1471,7 +1529,7 @@ fetch_tree() {
 fetch_tree_acpmux() {
   local key dir temp_dir owner manifest_sha published_sha source_file
   key="$(checkout_tree_key)"
-  TARGET="$GATE_TARGET"
+  TARGET="$(host_tree_target)"
   refuse_dirty_source
   dir="$(tree_dir "$key")"
   mkdir -p "$dir"
@@ -1482,6 +1540,10 @@ fetch_tree_acpmux() {
   require_target_in_tree "$key" "$(checkout_legacy_tree_key)"
   wait_for_tree "$key" "$temp_dir/sha256" "$(checkout_legacy_tree_key)"
   published_sha="$published"
+  if [[ -n "$(exe_suffix)" ]]; then
+    fetch_tree_windows_acpmux "$published_key" "$dir" "$published_sha" "$temp_dir"
+    return 0
+  fi
   source_file="$dir/source.json"
   download "$BASE/tree/$published_key/source.json" "$temp_dir/source.json" 2>/dev/null || {
     echo "error: could not download $BASE/tree/$published_key/source.json" >&2
@@ -1502,7 +1564,9 @@ fetch_tree_acpmux() {
     exit 1
   }
   mv -f "$temp_dir/source.json" "$source_file"
-  fetch_tree_companions "$key" "$dir" acpmux
+  # The manifest above already attests this tree. Use that same snapshot
+  # for the companion digest, avoiding another network request.
+  fetch_tree_companion "$key" "$dir" acpmux acpmux "$temp_dir/manifest.json" "$owner"
   [[ -x "$dir/acpmux" && -f "$dir/acpmux.sha256" && "$(cat "$dir/acpmux.sha256")" != none ]] || {
     echo "error: tree $key has no verified acpmux companion" >&2
     exit 1
@@ -1515,13 +1579,13 @@ fetch_tree_acpmux() {
   # names the missing architecture instead of a failed fetch (a developer Mac's
   # RAM bench at 7802ece0, 2026-11-22: the fetch succeeded, reload.sh then said
   # "no published acpmux of its cmux-tui tree could be fetched").
-  if acpmux_wants_x86_64; then
+  if [[ "$TARGET" == "$GATE_TARGET" ]] && acpmux_wants_x86_64; then
     local x86_dir
     TARGET=x86_64-apple-darwin
     x86_dir="$(tree_dir "$key")"
     mkdir -p "$x86_dir"
     cp -f "$source_file" "$x86_dir/source.json"
-    fetch_tree_companion "$key" "$x86_dir" acpmux acpmux
+    fetch_tree_companion "$key" "$x86_dir" acpmux acpmux "$temp_dir/manifest.json" "$owner"
     TARGET="$GATE_TARGET"
     if [[ -x "$x86_dir/acpmux" && "$(cat "$x86_dir/acpmux.sha256")" != none ]]; then
       echo "using attested same-tree x86_64 acpmux companion: $x86_dir/acpmux"
@@ -1812,6 +1876,62 @@ resolve_tree_commit() {
   manifest_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2], ""))' "$temp_dir/manifest.json" "cmux-tui-$TARGET")"
   [[ "$manifest_sha" == "$published" ]] || {
     echo "error: commit $commit published cmux-tui-$TARGET $manifest_sha, not tree $key's $published" >&2; exit 1; }
+  if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]] && ! manifest_has_universal_darwin "$temp_dir/manifest.json"; then
+    local pub_sha wait_seconds poll check_every deadline next_check state misses=0
+    pub_sha="${CMUX_TUI_TREE_PUBLISHER_SHA:-$(git -C "$repo_root" rev-parse HEAD)}"
+    wait_seconds="${CMUX_TUI_TREE_WAIT_SECONDS:-2700}"
+    poll="${CMUX_TUI_TREE_POLL_SECONDS:-20}"
+    check_every="${CMUX_TUI_TREE_RUN_CHECK_SECONDS:-300}"
+    [[ "$wait_seconds" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_WAIT_SECONDS must be whole seconds" >&2; exit 2; }
+    [[ "$poll" =~ ^[1-9][0-9]*$ ]] || { echo "error: CMUX_TUI_TREE_POLL_SECONDS must be positive whole seconds" >&2; exit 2; }
+
+    resolve_exact_universal_ready() {
+      if [[ "$pub_sha" =~ ^[0-9a-f]{40}$ ]] && verify_commit_manifest_universal "$pub_sha" "$temp_dir"; then
+        commit="$pub_sha"
+        return 0
+      fi
+      if verify_published_key "$published_key" "$temp_dir" && [[ "$verified_commit" =~ ^[0-9a-f]{40}$ ]]; then
+        commit="$verified_commit"
+        return 0
+      fi
+      return 1
+    }
+
+    if ! resolve_exact_universal_ready; then
+      if (( wait_seconds == 0 )); then
+        echo "error: tree $published_key (commit $commit) has no universal (arm64 + x86_64) cmux-tui manifest and CMUX_TUI_TREE_WAIT_SECONDS=0" >&2
+        exit 1
+      fi
+      state="$(universal_artifacts_wait_state "$pub_sha")"
+      if [[ "$state" != active && "$state" != unknown && -z "$(active_publisher_for_key "$published_key")" ]]; then
+        echo "error: tree $published_key (commit $commit) has no universal (arm64 + x86_64) cmux-tui manifest and no cmux-tui artifacts run is publishing it ($state)" >&2
+        exit 1
+      fi
+      echo "waiting up to ${wait_seconds}s for universal (arm64 + x86_64) cmux-tui manifest of tree $published_key (commit ${pub_sha:0:12}, artifacts runs: $state)" >&2
+      deadline=$((SECONDS + wait_seconds))
+      next_check=$((SECONDS + check_every))
+      while ! resolve_exact_universal_ready; do
+        if (( SECONDS >= deadline )); then
+          echo "error: timed out after ${wait_seconds}s waiting for universal (arm64 + x86_64) cmux-tui manifest of tree $published_key" >&2
+          exit 1
+        fi
+        if (( SECONDS >= next_check )); then
+          state="$(universal_artifacts_wait_state "$pub_sha")"
+          if [[ "$state" != active && "$state" != unknown && -z "$(active_publisher_for_key "$published_key")" ]]; then
+            misses=$((misses + 1))
+            if (( misses >= 2 )); then
+              echo "error: cmux-tui artifacts run for tree $published_key ended without publishing a universal (arm64 + x86_64) manifest ($state)" >&2
+              exit 1
+            fi
+          else
+            misses=0
+          fi
+          next_check=$((SECONDS + check_every))
+        fi
+        sleep "$poll"
+      done
+    fi
+  fi
   echo "resolved cmux-tui tree $(tree_source_label "$published_key" "$key")" >&2
   echo "$commit"
 }
@@ -2648,7 +2768,7 @@ PY
   acpmux-path)
     # Tree mode only: a pin fetch brings no acpmux.
     TARGET="$(host_tree_target)"
-    echo "$(tree_dir "$(checkout_tree_key)")/acpmux"
+    echo "$(tree_dir "$(checkout_tree_key)")/acpmux$(exe_suffix)"
     ;;
   browser-host-path)
     mode_from_args "$@"

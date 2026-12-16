@@ -17,6 +17,9 @@
 //
 //   node scripts/pages/gen-design-scale.mjs           # write the generated sheets and token list
 //   node scripts/pages/gen-design-scale.mjs --check   # exit 1 when a tracked stylesheet drifted (working copy or HEAD's)
+// What it reads outside webviews/, which the web bundle key hashes and the publish job checks out
+// (scripts/cmux-next/web-bundle-key.py build_generators):
+// web-bundle-inputs: schemas/design-scale/design-scale.json schemas/type-scale/type-scale.json schemas/motion-scale/motion-scale.json schemas/design-roles/design-roles.json
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";

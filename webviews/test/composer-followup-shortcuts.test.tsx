@@ -176,7 +176,8 @@ test("⌘↩ in an empty composer triggers Stop & send when non-steering, and do
 
   // Stop & send button displays ⌘↩.
   const stopBtn = host.querySelector<HTMLButtonElement>('[data-prompt-id="q-1"] .acpmux-queued-steer')!;
-  expect(stopBtn.querySelector("kbd.ui-key-hint")?.textContent).toBe("⌘↩");
+  expect(stopBtn.querySelector('svg[data-icon="composer.steer"]')).toBeNull();
+  expect(stopBtn.querySelector("kbd.ui-key-hint")?.textContent).toBe("⌘return");
 
   await act(async () => {
     combobox().dispatchEvent(

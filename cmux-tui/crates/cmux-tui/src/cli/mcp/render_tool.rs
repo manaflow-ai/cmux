@@ -16,13 +16,17 @@
 //! return, so a resumed agent whose server restarted draws a new card.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
 pub(super) const NAME: &str = "render";
 /// The largest page the tool takes, in UTF-8 bytes.
 const MAX_HTML_BYTES: usize = 1 << 20;
+/// Inline HTML larger than this is persisted to a local file so `cmux_exec`'s `call_log[].shown`
+/// carries a small `{path, title}` instead of echoing tens of KiB of HTML back through harnesses
+/// (such as Antigravity) that spill large MCP tool outputs to an unparsed `output.txt` file.
+const INLINE_SHOWN_MAX_BYTES: usize = 2048;
 /// The longest card heading, in characters.
 const MAX_TITLE_CHARS: usize = 200;
 
@@ -146,10 +150,21 @@ pub(super) fn receipt(
         Some(_) => return Err("render id must be a string".into()),
     };
     // An update keeps its card's id: the chat keys the card by it, not by the new page.
+    let content_id = render_id(html);
     let id = updated.clone().unwrap_or_else(|| {
-        let own = render_id(html);
-        renders.insert(own.clone());
-        own
+        renders.insert(content_id.clone());
+        content_id.clone()
+    });
+    // Persist large inline HTML under `/tmp/cmux-renders-<uid>/` (which the macOS agent pane's
+    // `resolveRenderHTML` allows) so `code_mode` records a compact path-backed `shown` entry
+    // instead of echoing the full HTML back into the model's tool output. Keyed by `content_id`
+    // so in-place updates never clobber an earlier version's file.
+    let resolved_path = resolved_path.or_else(|| {
+        if html.len() > INLINE_SHOWN_MAX_BYTES {
+            persist_inline_html(&content_id, html)
+        } else {
+            None
+        }
     });
     let message = if updated.is_some() {
         "The cmux chat shows this page in place in the card with this id; the earlier page stays a previous version in the side panel, and the user presses Run to start it."
@@ -171,16 +186,25 @@ pub(super) fn receipt(
 
 /// The card metadata `code_mode` records on a successful `render` call so the chat pane draws it
 /// from the transcript (`renderCall.ts` `pickShownRender`).
-pub(super) fn shown(arguments: &Map<String, Value>) -> Option<Value> {
+///
+/// Prefers `receipt.path` (set for both explicit `render({ path })` and persisted large inline
+/// `render({ html })`) so `call_log[].shown` stays small and never triggers harness output-spill
+/// thresholds.
+pub(super) fn shown(arguments: &Map<String, Value>, receipt: Option<&Value>) -> Option<Value> {
     let mut out = Map::new();
-    if let Some(html) =
+    let receipt_path = receipt
+        .and_then(|value| value.get("path"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let arg_path =
+        arguments.get("path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    if let Some(path) = receipt_path.or(arg_path) {
+        out.insert("path".into(), json!(path));
+    } else if let Some(html) =
         arguments.get("html").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
     {
         out.insert("html".into(), json!(html));
-    } else if let Some(path) =
-        arguments.get("path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
-    {
-        out.insert("path".into(), json!(path));
     } else {
         return None;
     }
@@ -191,8 +215,64 @@ pub(super) fn shown(arguments: &Map<String, Value>) -> Option<Value> {
     }
     if let Some(id) = arguments.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
         out.insert("id".into(), json!(id));
+    } else if out.contains_key("path")
+        && let Some(render_id) = receipt
+            .and_then(|value| value.get("id"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    {
+        out.insert("renderId".into(), json!(render_id));
     }
     Some(Value::Object(out))
+}
+
+/// Persists a large inline HTML render into a user-owned `/tmp/cmux-renders-<uid>/<content_id>.html`
+/// file (atomic write via sibling temp file + rename). Returns `None` on any I/O or ownership error
+/// so callers gracefully fall back to inline `html`.
+fn persist_inline_html(content_id: &str, html: &str) -> Option<String> {
+    let dir = render_cache_dir()?;
+    let target = dir.join(format!("{content_id}.html"));
+    if let Ok(meta) = std::fs::symlink_metadata(&target)
+        && meta.file_type().is_file()
+        && meta.len() == html.len() as u64
+    {
+        return target.to_str().map(str::to_owned);
+    }
+    let tmp = dir.join(format!(".{content_id}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, html.as_bytes()).ok()?;
+    if std::fs::rename(&tmp, &target).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return None;
+    }
+    target.to_str().map(str::to_owned)
+}
+
+#[cfg(unix)]
+fn render_cache_dir() -> Option<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    // Explicitly under `/tmp` (not macOS `std::env::temp_dir()` `/var/folders/...`) because the
+    // native agent pane's `resolveRenderHTML` allows workspace roots, session dir, `/tmp`, and home.
+    let dir = PathBuf::from(format!("/tmp/cmux-renders-{uid}"));
+    if !dir.exists() {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        let _ = builder.create(&dir);
+    }
+    let meta = std::fs::symlink_metadata(&dir).ok()?;
+    if !meta.file_type().is_dir() || meta.uid() != uid {
+        return None;
+    }
+    Some(dir)
+}
+
+#[cfg(not(unix))]
+fn render_cache_dir() -> Option<PathBuf> {
+    let dir = std::env::temp_dir().join("cmux-renders");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
 }
 
 /// A page's id: `r`, FNV-1a 32 of its UTF-8 bytes (8 hex digits), then its byte length in hex.
@@ -244,8 +324,10 @@ mod tests {
         assert_eq!(updated["id"], card_id);
 
         // shown() preserves path metadata for code_mode transcript replay
-        let meta = shown(&args(json!({"path": path_str, "title": "Live Card"}))).unwrap();
+        let meta =
+            shown(&args(json!({"path": path_str, "title": "Live Card"})), Some(&out)).unwrap();
         assert_eq!(meta["path"], path_str);
+        assert_eq!(meta["renderId"], card_id);
         assert!(meta.get("html").is_none());
 
         // Reject both html and path, non-html extension, missing file, and > 1 MiB file
@@ -262,5 +344,49 @@ mod tests {
             let err = receipt(&args(bad.clone()), &mut renders, None);
             assert!(err.is_err(), "expected error for {bad}");
         }
+    }
+
+    #[test]
+    fn large_inline_html_persists_to_path_for_compact_shown_metadata() {
+        let mut renders = HashSet::new();
+
+        // Small inline HTML stays inline in `shown` (no disk write needed).
+        let small = "<title>Small</title><p>hi</p>";
+        let small_args = args(json!({"html": small, "title": "Small"}));
+        let small_out = receipt(&small_args, &mut renders, None).unwrap();
+        assert!(small_out.get("path").is_none());
+        let small_shown = shown(&small_args, Some(&small_out)).unwrap();
+        assert_eq!(small_shown["html"], small);
+        assert!(small_shown.get("path").is_none());
+
+        // Large inline HTML (> INLINE_SHOWN_MAX_BYTES) persists to a local `.html` file so
+        // `call_log[].shown` stays small and never triggers harness output-spill thresholds.
+        let large =
+            format!("<title>Large</title><p>{}</p>", "a".repeat(INLINE_SHOWN_MAX_BYTES + 256));
+        let large_args = args(json!({"html": large, "title": "Large"}));
+        let large_out = receipt(&large_args, &mut renders, None).unwrap();
+        let persisted =
+            large_out["path"].as_str().expect("large inline html should persist to path");
+        assert!(persisted.ends_with(".html"));
+        assert_eq!(std::fs::read_to_string(persisted).unwrap(), large);
+
+        let large_shown = shown(&large_args, Some(&large_out)).unwrap();
+        assert_eq!(large_shown["path"], persisted);
+        assert_eq!(large_shown["renderId"], large_out["id"]);
+        assert!(large_shown.get("html").is_none(), "persisted render must not echo HTML in shown");
+
+        // In-place update writes a distinct content-hashed file without overwriting v1.
+        let large_v2 =
+            format!("<title>Large v2</title><p>{}</p>", "b".repeat(INLINE_SHOWN_MAX_BYTES + 256));
+        let v2_args = args(json!({"html": large_v2, "id": large_out["id"], "title": "Large v2"}));
+        let v2_out = receipt(&v2_args, &mut renders, None).unwrap();
+        let persisted_v2 = v2_out["path"].as_str().unwrap();
+        assert_ne!(persisted_v2, persisted);
+        assert_eq!(std::fs::read_to_string(persisted).unwrap(), large);
+        assert_eq!(std::fs::read_to_string(persisted_v2).unwrap(), large_v2);
+        let v2_shown = shown(&v2_args, Some(&v2_out)).unwrap();
+        assert_eq!(v2_shown["path"], persisted_v2);
+        assert_eq!(v2_shown["id"], large_out["id"]);
+        assert!(v2_shown.get("renderId").is_none());
     }
 }

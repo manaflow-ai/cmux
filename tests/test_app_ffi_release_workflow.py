@@ -2619,4 +2619,11 @@ class PlacementNeverGatesThePublish(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # `--shard I/N` (tests/unittest_shard.py): the lane runner fans this file out under --jobs > 1. Whole it is
+    # 139 cases (about 120 s alone, 320 s recorded, 464 s beside other tests), the longest single command in
+    # python-tests-reading-changes: on 12-13 it hit the budget grace in every sampled pr pipeline / linux run,
+    # was killed (exit 124) and left the step without a verdict. Each case builds its own temporary directory.
+    _shard_spec = importlib.util.spec_from_file_location("unittest_shard", Path(__file__).resolve().parent / "unittest_shard.py")
+    unittest_shard = importlib.util.module_from_spec(_shard_spec)
+    _shard_spec.loader.exec_module(unittest_shard)
+    unittest_shard.main()

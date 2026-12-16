@@ -23,8 +23,7 @@ nonisolated enum PageBackground {
 
     /// WebKit: whether a new page starts on the theme color: only a tab
     /// cmux opens (a new tab, before its first paint). A page a page opened
-    /// (a popup, target=_blank) takes WebKit's default at once. Chromium
-    /// does the same (`CEFTab.pastFirstRealPage`).
+    /// (a popup, target=_blank) takes WebKit's default at once.
     static func startsWithTheme(openedByPage: Bool) -> Bool { !openedByPage }
 
     /// Chromium's white default, 0xAARRGGBB.

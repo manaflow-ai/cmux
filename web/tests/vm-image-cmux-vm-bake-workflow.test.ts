@@ -33,7 +33,7 @@ const PROD_COPY: Inputs = { mode: "prod-copy", clones: "2", keep_snapshot: false
 /** The id the bun stub prints as the large image's (bake.ts --large). */
 const LARGE_SNAPSHOT = `sh-${"a".repeat(32)}`;
 
-type EvalContext = { inputs: Inputs; out: string; snapshot: string; key: string; plan: Record<string, string>; missing?: string; smokePassed?: boolean };
+type EvalContext = { inputs: Inputs; out: string; snapshot: string; key: string; plan: Record<string, string>; missing?: string; smokePassed?: boolean; smokeOutcome?: string };
 
 /** The two expressions of the run's cleanup step ("Delete everything this run created"), or undefined for any other. */
 function evaluateCleanup(expr: string, ctx: EvalContext): string | undefined {
@@ -64,9 +64,13 @@ function evaluate(value: string, ctx: EvalContext): string {
     if (input) return String(ctx.inputs[input[1] as keyof Inputs]);
     const fixed: Record<string, string> = {
       "github.workspace": path.dirname(ctx.out),
+      "github.server_url": "https://github.com",
+      "github.repository": "manaflow-ai/cmux",
       "github.run_id": "4242",
       "github.run_attempt": "1",
       "github.sha": "abc123def456",
+      "env.TAG": `ci-${ctx.inputs.team_vm ? "team-" : ""}4242-1`,
+      "steps.smoke.outcome": ctx.smokeOutcome ?? "success",
       "secrets.FREESTYLE_API_KEY": ctx.key,
       "steps.bake.outputs.snapshot": ctx.snapshot,
       "steps.bake.outputs.large_snapshot": LARGE_SNAPSHOT,
@@ -77,14 +81,14 @@ function evaluate(value: string, ctx: EvalContext): string {
   });
 }
 
-async function runStep(name: string, inputs: Inputs, dir: string, snapshot = "sh-test", extra: { key?: string; plan?: Record<string, string>; ref?: string; bunOut?: string; missing?: string; smokePassed?: boolean } = {}) {
+async function runStep(name: string, inputs: Inputs, dir: string, snapshot = "sh-test", extra: { key?: string; plan?: Record<string, string>; ref?: string; bunOut?: string; missing?: string; smokePassed?: boolean; smokeOutcome?: string } = {}) {
   const out = path.join(dir, "cmux-vm-image-out");
   const bin = path.join(dir, "bin");
   mkdirSync(bin, { recursive: true });
   const stub = path.join(bin, "bun");
   writeFileSync(stub, `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${path.join(dir, "bun.argv")}"\n[ -z "$FREESTYLE_API_KEY_FILE" ] || echo "key-in-env=$(env | grep -c s3cr3t || true) file-mode=$(stat -c %a "$FREESTYLE_API_KEY_FILE" 2>/dev/null || stat -f %Lp "$FREESTYLE_API_KEY_FILE")" >> "${path.join(dir, "bun.env")}"\ncase "$1" in *bake.ts) echo "IMAGE_ID ${snapshot}"; case " $* " in *" --large "*) echo "LARGE_IMAGE_ID ${LARGE_SNAPSHOT}";; esac;; *prod-copy.ts) [ "$2" != plan ] || printf '%b' '${extra.bunOut ?? ""}';; esac\n`);
   chmodSync(stub, 0o755);
-  const ctx = { inputs, out, snapshot, key: extra.key ?? "", plan: extra.plan ?? {}, missing: extra.missing, smokePassed: extra.smokePassed };
+  const ctx = { inputs, out, snapshot, key: extra.key ?? "", plan: extra.plan ?? {}, missing: extra.missing, smokePassed: extra.smokePassed, smokeOutcome: extra.smokeOutcome };
   const env: Record<string, string> = { HOME: dir, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: path.join(dir, "github-output"), GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567", GITHUB_REF: extra.ref ?? "refs/heads/feat-cmux-next", RUNNER_TEMP: dir };
   for (const [k, v] of Object.entries(job.env)) env[k] = evaluate(v, ctx);
   for (const [k, v] of Object.entries(step(name).env ?? {})) env[k] = evaluate(v, ctx);
@@ -278,6 +282,29 @@ describe("cloud-vm-image-bake.yml", () => {
 
   test("no run script interpolates an expression (inputs reach scripts through env only)", () => {
     for (const s of job.steps) if (s.run) expect(s.run).not.toContain("${{");
+  });
+
+  test("a failed smoke exposes its concrete checks and artifact to the caller", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "cmux-bake-smoke-failure-"));
+    dirs.push(dir);
+    const inputs = { ...BASE };
+    const out = path.join(dir, "cmux-vm-image-out");
+    mkdirSync(out, { recursive: true });
+    writeFileSync(path.join(out, "smoke-ci-4242-1.json"), JSON.stringify({
+      error: "edge-rule phase after 12 s: no answer",
+      passed: false,
+      checks: {
+        "edge-rule-resolve": { ok: false, detail: "resolve-public: no answer | resolve-api: no answer" },
+        "daemon-listening": { ok: true, detail: "ok" },
+      },
+    }));
+    const summary = await runStep("Summarize smoke failure", inputs, dir, "sh-test", { smokeOutcome: "failure" });
+    expect(summary.result.status).toBe(0);
+    const output = readFileSync(path.join(dir, "github-output"), "utf8");
+    expect(output).toContain("details<<SMOKE_FAILURE_EOF");
+    expect(output).toContain("Error: edge-rule phase after 12 s: no answer");
+    expect(output).toContain("- edge-rule-resolve: resolve-public: no answer | resolve-api: no answer");
+    expect(output).toContain("https://github.com/manaflow-ai/cmux/actions/runs/4242#artifacts");
   });
 
   test("bake.ts --team-vm selects the team image", () => {

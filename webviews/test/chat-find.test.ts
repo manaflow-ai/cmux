@@ -178,6 +178,71 @@ await requireBrowserLane("chat-find.test.ts", async () => {
       await page.close();
     });
 
+    test("only matching text runs resolve their alternate Find presentation", async () => {
+      if (!installed) return;
+      const page = await browser!.newPage();
+      try {
+        await openChat(page);
+        const result = await page.evaluate(async () => {
+          const modulePath = "/conversation/chatFind.ts";
+          const find: typeof import("../src/agent-session/acpmux/conversation/chatFind") = await import(modulePath);
+          const { paintFindHighlights, clearFindHighlights } = find;
+          const root = document.createElement("div");
+          const row = document.createElement("div");
+          row.dataset.rowId = "find-presentation-work";
+          root.append(row);
+          for (let index = 0; index < 512; index++) {
+            const miss = document.createElement("span");
+            miss.textContent = "unrelated";
+            row.append(miss);
+          }
+          const primary = document.createElement("span");
+          primary.dataset.findPrimary = "tool";
+          primary.textContent = "needle";
+          const fallback = document.createElement("span");
+          fallback.dataset.findFallback = "tool";
+          fallback.textContent = "needle needle";
+          const join = document.createElement("span");
+          join.dataset.findJoin = "";
+          const left = document.createElement("span");
+          left.textContent = "nee";
+          const right = document.createElement("span");
+          right.textContent = "dle";
+          join.append(left, right);
+          row.append(primary, fallback, join);
+          document.body.append(root);
+          const closest = Element.prototype.closest;
+          let reads = 0;
+          Element.prototype.closest = function (this: Element, selector: string) {
+            if (selector === "[data-find-primary], [data-find-fallback]" && root.contains(this)) reads++;
+            return closest.call(this, selector);
+          } as typeof closest;
+          try {
+            const active = paintFindHighlights(root, "needle", {
+              rowId: "find-presentation-work",
+              card: false,
+              occurrence: 2,
+            });
+            const registry = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights;
+            const others = [...(registry.get("acpmux-find") ?? [])];
+            return {
+              reads,
+              active: active?.toString(),
+              joined: !!active && active.startContainer === left.firstChild && active.endContainer === right.firstChild,
+              fallback: others.map((range) => range.startContainer === fallback.firstChild),
+            };
+          } finally {
+            Element.prototype.closest = closest;
+            clearFindHighlights();
+            root.remove();
+          }
+        });
+        expect(result).toEqual({ reads: 3, active: "needle", joined: true, fallback: [true, true] });
+      } finally {
+        await page.close();
+      }
+    });
+
     // Codex desktop app parity (cx-ncc.70): Find reads the work too. The seeded turn has ended, so
     // its commands and edits sit in a closed "Worked for" fold; a match there opens what holds it
     // and scrolls it into view.

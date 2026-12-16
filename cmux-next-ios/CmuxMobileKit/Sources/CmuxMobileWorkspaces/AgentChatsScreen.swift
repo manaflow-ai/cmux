@@ -58,6 +58,9 @@ public final class AgentChatsModel {
     @ObservationIgnored private weak var backend: (any AgentChatsBackend)?
     /// Each Mac's chats as this run last listed them: a list opened again starts from them.
     @ObservationIgnored private let memory: AgentChatsMemory?
+    /// ``AgentChatsMemory/generation`` when this list opened: after a sign-out nothing it reads
+    /// (a page landing late, an archive) is kept for the next account.
+    @ObservationIgnored private let memoryGeneration: Int
     /// The backend's live revision the rows are current to (nil: no page read yet).
     @ObservationIgnored private var liveSeen: Int?
     /// Each chat's row, by id: a live change finds its row without a scan.
@@ -73,23 +76,56 @@ public final class AgentChatsModel {
     /// The chats told but not listed that the next read of the newest page is for.
     @ObservationIgnored private var toldUnlisted: Set<String> = []
 
+    /// The rows shown came from what the phone holds with no cursor of the rest (``adoptHeld()``):
+    /// the list's own first page brings it, and takes the rows' place.
+    @ObservationIgnored private var cursorUnknown = false
+
     /// Starts from the chats `memory` kept for the Mac (shown at once, then read again by
-    /// ``load()``), else from the loading state.
+    /// ``load()``), brought to what the phone already holds of the Mac's list (``adoptHeld()``);
+    /// else from what it holds; else from the loading state.
     public init(macID: String, backend: (any AgentChatsBackend)?, memory: AgentChatsMemory? = .shared) {
         self.macID = macID
         self.backend = backend
         self.memory = memory
+        memoryGeneration = memory?.generation ?? 0
         if !macID.isEmpty, let kept = memory?.page(for: macID) {
             chats = kept.chats
             nextCursor = kept.nextCursor
             phase = .loaded
         }
+        adoptHeld()
+    }
+
+    /// One source of truth (verifier V7.2, 2026-12-13; Aziz: never show incorrect data). The phone
+    /// follows the Mac's chat list for the Feed and the workspace rows; the rows this list starts
+    /// from (an earlier open's) are brought to that list before they are shown, and the live
+    /// follow patches them from there, so the list never shows a chat the phone already knows is
+    /// gone, renamed or new while its own read is out. Nothing when the phone holds no current
+    /// list (a list read under way): the rows stand, or the loading page.
+    private func adoptHeld() {
+        guard liveSeen == nil, !macID.isEmpty, let backend, let held = backend.heldAgentChats(on: macID) else { return }
+        // Changes told from here on are laid over these rows (``liveChanged()``).
+        let revision = backend.agentChatsRevision(on: macID)
+        let laid = held.laid(over: chats) { [macID] in backend.liveAgentChat($0, on: macID) }
+        // Nothing to show and no word that the Mac has no chats: the loading page stays.
+        guard phase == .loaded || !laid.chats.isEmpty || held.complete else { return }
+        if laid.chats != chats {
+            chats = laid.chats
+            positionsValid = false
+        }
+        if !laid.keepsCursor {
+            nextCursor = nil
+            cursorUnknown = true
+        }
+        phase = .loaded
+        liveSeen = revision
     }
 
     /// The chats listed now are what a list opened again starts from.
     private func remember() {
-        guard !macID.isEmpty, phase == .loaded else { return }
-        memory?.keep(AgentChatPage(chats: chats, nextCursor: nextCursor), for: macID)
+        // Rows with no cursor of the rest are not what a reopen starts from: it adopts them again.
+        guard !macID.isEmpty, phase == .loaded, !cursorUnknown else { return }
+        memory?.keep(AgentChatPage(chats: chats, nextCursor: nextCursor), for: macID, readIn: memoryGeneration)
     }
 
     /// The rows the list shows now.
@@ -128,7 +164,12 @@ public final class AgentChatsModel {
         do {
             let page = try await backend.agentChats(on: macID, cursor: nil)
             guard generation == listGeneration else { return }
-            if let merged = chats.mergingFirstChatsPage(page.chats, hasMore: page.nextCursor != nil) {
+            if cursorUnknown {
+                // The rows came from what the phone holds: the page is the list, with its cursor.
+                chats = page.chats.uniqueChats()
+                nextCursor = page.nextCursor
+                cursorUnknown = false
+            } else if let merged = chats.mergingFirstChatsPage(page.chats, hasMore: page.nextCursor != nil) {
                 // Opened again (or pulled) while older pages were read: they stay, and so does the
                 // reader in them; the next cursor still reads after them.
                 chats = merged
@@ -217,6 +258,8 @@ public final class AgentChatsModel {
     /// again) reads the newest page once, merged over the head (``readHead()``). Rows never move
     /// here: what lands above the reader is counted by the list, not shown by moving it (SH-11).
     public func liveChanged() {
+        // The phone's list became current while this one's read is out: its rows first.
+        if liveSeen == nil { adoptHeld() }
         guard let backend, phase == .loaded, let since = liveSeen else { return }
         let changes = backend.agentChatChanges(on: macID, since: since)
         guard changes.revision != since else { return }
@@ -300,9 +343,10 @@ public final class AgentChatsModel {
         let revision = backend.agentChatsRevision(on: macID)
         guard let page = try? await backend.agentChats(on: macID, cursor: nil),
               generation == listGeneration, phase == .loaded else { return }
-        if let merged = chats.mergingFirstChatsPage(page.chats, hasMore: page.nextCursor != nil) {
+        if !cursorUnknown, let merged = chats.mergingFirstChatsPage(page.chats, hasMore: page.nextCursor != nil) {
             chats = merged
         } else {
+            cursorUnknown = false
             // More new chats than a page (or the whole list): the page and its cursor replace the
             // list, as a first page read again does.
             listGeneration &+= 1

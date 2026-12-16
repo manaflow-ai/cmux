@@ -25,7 +25,7 @@ impl CursorSink for Seen {
 }
 
 #[test]
-fn the_cursor_glides_to_each_action_and_hides_when_the_last_session_ends() {
+fn the_cursor_glides_to_each_action_and_hides_when_its_owner_ends() {
     let mut track = Track::default();
     assert_eq!(track.apply(&mv("a", 10.0, 20.0)), Draw::Glide(p(10.0, 20.0)));
     let click = CursorEvent::Click {
@@ -44,7 +44,7 @@ fn the_cursor_glides_to_each_action_and_hides_when_the_last_session_ends() {
         text: "hi".into(),
     };
     assert_eq!(track.apply(&typing), Draw::Nothing);
-    // One of two sessions ends: the cursor stays for the other.
+    // An unrelated session ends: the cursor stays for the owner.
     assert_eq!(track.apply(&hide("a")), Draw::Nothing);
     assert_eq!(track.apply(&hide("b")), Draw::Hide);
     // A second hide draws nothing.
@@ -52,8 +52,32 @@ fn the_cursor_glides_to_each_action_and_hides_when_the_last_session_ends() {
 }
 
 #[test]
+fn ending_the_pointer_owner_hides_even_while_another_session_is_active() {
+    let mut track = Track::default();
+    track.apply(&mv("a", 1.0, 2.0));
+    track.apply(&mv("b", 3.0, 4.0));
+    let look = CursorEvent::Look {
+        session: "a".into(),
+        label: "other".into(),
+        at: Some(p(100.0, 200.0)),
+        rect: None,
+    };
+    assert_eq!(track.apply(&look), Draw::Nothing);
+    assert_eq!(track.owner(), Some("b"));
+    assert_eq!(track.apply(&hide("b")), Draw::Hide);
+    assert!(!track.shown());
+    assert_eq!(track.owner(), None);
+    // A read cannot resurrect a cursor that belonged to the stopped agent.
+    assert_eq!(track.apply(&look), Draw::Nothing);
+    assert!(!track.shown());
+    assert_eq!(track.apply(&mv("a", 5.0, 6.0)), Draw::Glide(p(5.0, 6.0)));
+    assert_eq!(track.owner(), Some("a"));
+}
+
+#[test]
 fn a_refusal_that_ends_the_session_hides_its_cursor() {
     let mut track = Track::default();
+    track.apply(&mv("b", 2.0, 2.0));
     track.apply(&mv("a", 1.0, 1.0));
     let stopped = CursorEvent::Refused {
         session: "a".into(),
@@ -139,6 +163,66 @@ fn show_cursor_off_from_the_start_draws_nothing() {
     assert!(seen.0.lock().unwrap().is_empty());
 }
 
+#[test]
+fn disabling_cursor_cannot_overtake_an_admitted_move() {
+    use std::sync::TryLockError;
+    use std::sync::mpsc;
+
+    struct BlockingSink {
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+        events: Mutex<Vec<CursorEvent>>,
+    }
+
+    impl CursorSink for BlockingSink {
+        fn show(&self, event: CursorEvent) {
+            if matches!(&event, CursorEvent::Move { .. }) {
+                self.entered.send(()).unwrap();
+                self.release.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            self.events.lock().unwrap().push(event);
+        }
+    }
+
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let sink = Arc::new(BlockingSink {
+        entered: entered_tx,
+        release: Mutex::new(release_rx),
+        events: Mutex::new(Vec::new()),
+    });
+    let gate = ShowCursor::new(sink.clone(), true);
+    std::thread::scope(|scope| {
+        let action = scope.spawn(|| gate.show(mv("a", 1.0, 2.0)));
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // Check the ordering invariant while delivery is blocked, without
+        // relying on thread scheduling or sleep to reproduce the race.
+        let serialized = matches!(gate.up.try_lock(), Err(TryLockError::WouldBlock));
+        let disable = scope.spawn(|| gate.set(false));
+        release_tx.send(()).unwrap();
+        action.join().unwrap();
+        disable.join().unwrap();
+        assert!(serialized, "admission must stay locked until publication");
+    });
+    assert!(!gate.on());
+    assert_eq!(*sink.events.lock().unwrap(), vec![mv("a", 1.0, 2.0), hide("a")]);
+}
+
+#[test]
+fn cursor_setting_hides_each_admitted_session_once() {
+    let seen = Arc::new(Seen::default());
+    let gate = ShowCursor::new(seen.clone(), true);
+    gate.show(mv("a", 1.0, 1.0));
+    gate.show(mv("b", 2.0, 2.0));
+    gate.show(mv("a", 3.0, 3.0));
+    gate.set(false);
+    gate.set(false);
+    assert_eq!(
+        *seen.0.lock().unwrap(),
+        vec![mv("a", 1.0, 1.0), mv("b", 2.0, 2.0), mv("a", 3.0, 3.0), hide("a"), hide("b")]
+    );
+}
+
 // #65900: a cursor whose turn end never reached the worker stayed on screen for good.
 #[test]
 fn a_cursor_with_no_event_for_the_linger_hides_and_the_next_event_shows_it() {
@@ -194,7 +278,7 @@ fn a_look_typing_keys_or_pause_never_shows_or_moves_the_cursor() {
         assert_eq!(track.apply(event), Draw::Nothing, "{event:?}");
     }
     assert!(track.shown());
-    // The session still counts as active: its end hides the cursor.
+    // The session owns the pointer: its end hides the cursor.
     assert_eq!(track.apply(&hide("a")), Draw::Hide);
     // A look still names its window's center for Show Cursor and the preview.
     assert_eq!(target(&look), center);

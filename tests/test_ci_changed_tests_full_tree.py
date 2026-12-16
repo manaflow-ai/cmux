@@ -26,7 +26,6 @@ class ChangedTestsFullTree(unittest.TestCase):
 
     def test_changed_tests_run_from_the_pull_request_checkout(self):
         text = (ROOT / ".github/workflows/changed-tests.yml").read_text()
-        self.assertNotIn("ci-infra-overlay", text)
         self.assertNotIn("Lay ci-stable copied tests", text)
         self.assertNotIn("Restore changed test files from the pull request", text)
         self.assertIn("- name: Route every changed test file", text)

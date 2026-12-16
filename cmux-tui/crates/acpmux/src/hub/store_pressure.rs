@@ -52,6 +52,10 @@ pub(super) const STUCK_CHECK_MAX: std::time::Duration = std::time::Duration::fro
 const ARCHIVE_RISE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// A losing or failed archive can already have scanned the whole log for its preview.
 const ARCHIVE_RETRY_GAP: Duration = Duration::from_secs(15 * 60);
+/// The least a pass must shrink the store to count as freeing something ([`pass_freed`]). Compacting
+/// closed chats again moves the store by a few MB either way; that churn must not reset the stuck
+/// backoff ([`PressureClock`]).
+const FREED_MIN_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The store pressure check's last walk of the sessions folder.
 #[derive(Debug, Default)]
@@ -119,6 +123,7 @@ impl Pressure {
 pub(super) struct ArchivePressure {
     store_excess: u64,
     disk_deficit: u64,
+    last_pass: Option<Instant>,
     attempts: std::collections::HashMap<String, Instant>,
 }
 
@@ -130,6 +135,13 @@ impl ArchivePressure {
         };
         rose(now.store_excess(), self.store_excess, now.cap.unwrap_or(0))
             || rose(now.disk_deficit(), self.disk_deficit, now.floor_bytes(0).unwrap_or(0))
+    }
+
+    /// Even at steady pressure, holds can clear or transient archive errors can recover.
+    /// Recheck at the existing maximum stuck-pass interval, never on every wake.
+    fn due(&self, pressure: Pressure, now: Instant) -> bool {
+        self.rose(pressure)
+            || self.last_pass.is_some_and(|at| now.saturating_duration_since(at) >= STUCK_CHECK_MAX)
     }
 
     // Recovery resets each limit independently, even while the other remains breached.
@@ -260,19 +272,28 @@ impl PressureClock {
     pub(super) fn save(&self, path: &std::path::Path) {
         let text = self.saved(std::time::Instant::now(), now_ms()).to_string();
         let tmp = path.with_extension("json.tmp");
-        if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)) {
+        if let Err(e) =
+            crate::home_fs::write(&tmp, text).and_then(|()| crate::home_fs::rename(&tmp, path))
+        {
             tracing::warn!("store pressure: keep the pass clock: {e}");
         }
     }
 }
 
 /// Whether a pass's report (`store_pressure_pass`) freed anything: a chat archived, or the store
-/// smaller after than before.
+/// at least [`FREED_MIN_BYTES`] smaller after than before.
+///
+/// Austin's Mac, 2026-12-15: the disk 146 GB under its 15% floor from other programs' files, the
+/// store 17.6 GB of a 499 GB cap. Each pass recompacted closed chats and the store came out a few
+/// MB smaller (17.520 GB to 17.459 GB), which counted as freed: the stuck count went back to 0
+/// every pass, so the backoff never grew and a 10-170 s walk ran every 5-10 minutes (692 passes,
+/// 4.4 h of directory walking) on a Mac already at 100% CPU.
 pub(super) fn pass_freed(report: &Value) -> bool {
     let archived = report["coldArchived"].as_u64().unwrap_or(0) > 0;
     let before = report["before"]["storeBytes"].as_u64();
     let after = report["after"]["storeBytes"].as_u64();
-    let shrank = matches!((before, after), (Some(b), Some(a)) if a < b);
+    let shrank =
+        matches!((before, after), (Some(b), Some(a)) if b.saturating_sub(a) >= FREED_MIN_BYTES);
     archived || shrank
 }
 
@@ -393,6 +414,29 @@ impl Hub {
         if !before.over() {
             return None;
         }
+        // Under its cap, and the disk short of its floor by more than the whole store: even
+        // taking every byte acpmux holds cannot reach the floor, so a pass only walks and
+        // recompacts for nothing. Report it stuck (nothing freed) so the clock backs off to
+        // [`STUCK_CHECK_MAX`] instead of passing every [`CHECK_EVERY`].
+        if before.store_excess() == 0
+            && before.store_bytes.is_some_and(|bytes| before.disk_deficit() > bytes)
+        {
+            tracing::info!(
+                free = before.free,
+                store = ?before.store_bytes,
+                deficit = before.disk_deficit(),
+                "store pressure: disk under its floor from files acpmux does not hold; no pass"
+            );
+            return Some(json!({
+                "before": before.json(),
+                "after": before.json(),
+                "skipped": "disk deficit exceeds the whole store",
+                "coldArchiveRan": false,
+                "coldArchived": 0,
+                "coldArchivedFreedBytes": 0,
+                "stillOver": true,
+            }));
+        }
         Some(self.store_pressure_pass(store, before, archive))
     }
 
@@ -413,11 +457,11 @@ impl Hub {
                 Err(e) => json!({"error": e.message}),
             }
         };
-        // 2. Cold-archive closed chats, oldest first, when pressure has risen.
+        // 2. Cold-archive closed chats, oldest first, when pressure rises or the bounded recheck is due.
         let mut now = self.store_pressure(store).unwrap_or(before);
         let mut archived = 0u64;
         let mut archived_freed = 0u64;
-        let archive_due = !now.relieved() && archive.rose(before);
+        let archive_due = !now.relieved() && archive.due(before, Instant::now());
         if archive_due {
             let hosted = Self::live_host_sessions();
             let mut sessions: Vec<_> = self
@@ -461,7 +505,26 @@ impl Hub {
                 }
             }
         }
+        // 3. Still under pressure: the logs of open chats nothing is using this instant (an open
+        // chat is never closed, so steps 1 and 2 never see it). Its long tool output and raw
+        // harness lines go as for a closed chat; every message stays.
+        let mut live_compacted = json!({"skipped": "relieved"});
+        if !now.relieved() && !self.shutting_down() {
+            live_compacted = if self.retention_running.swap(true, Ordering::SeqCst) {
+                json!({"skipped": "a log retention pass is already running"})
+            } else {
+                let _running = PressureRelease(self.retention_running.clone());
+                match self.retain_logs_live_idle() {
+                    Ok(report) => report,
+                    Err(e) => json!({"error": e.message}),
+                }
+            };
+            now = self.store_pressure(store).unwrap_or(now);
+        }
         let after = self.store_pressure(store).unwrap_or(now);
+        if archive_due {
+            archive.last_pass = Some(Instant::now());
+        }
         archive.observe(after, archive_due);
         tracing::warn!(
             free_before = before.free,
@@ -479,6 +542,7 @@ impl Hub {
             "before": before.json(),
             "after": after.json(),
             "compacted": compacted,
+            "liveCompacted": live_compacted,
             "coldArchiveRan": archive_due,
             "coldArchived": archived,
             "coldArchivedFreedBytes": archived_freed,

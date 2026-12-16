@@ -15,15 +15,25 @@ A github-script step can move the same way: its `script:` becomes
 holds the inline script verbatim inside `module.exports = async ({...}) => {` ... `};`.
 """
 from __future__ import annotations
-# guard-inputs: scripts/ci/nightly-steps/ scripts/nightly/ .github/scripts/nightly/ .github/workflows/nightly.yml
+# guard-inputs: scripts/ci/nightly-steps/ scripts/nightly/ .github/scripts/nightly/ .github/workflows/nightly.yml .github/workflows/nightly-build-app.yml scripts/ci/nightly_called_jobs.py
 
 from pathlib import Path
 import re
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY_YML = ROOT / ".github/workflows/nightly.yml"
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+try:
+    from nightly_called_jobs import MOVED_JOBS, inline_moved_jobs  # noqa: E402,F401  (re-exported for the tests)
+except ModuleNotFoundError:  # a fixture tree that copies only tests/ moved nothing
+    MOVED_JOBS = {}
+
+    def inline_moved_jobs(text, workflows=None):  # noqa: ARG001
+        return text
 STEP_CALL = re.compile(
-    r"^(?P<indent> *)run: (?P<anchor>&[A-Za-z0-9_-]+ )?(?:bash (?:-e )?(?:\.publish-tooling/|\.nightly-signing-control/)?(?P<path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh)"
+    # RFD 0217: a step that runs under `bash scripts/create-dmg-kit.sh run` (create-dmg packed on a pool Mac) inlines the same.
+    r"^(?P<indent> *)run: (?P<anchor>&[A-Za-z0-9_-]+ )?(?:bash scripts/create-dmg-kit\.sh run )?(?:bash (?:-e )?(?:\.publish-tooling/|\.nightly-signing-control/)?(?P<path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh)"
     # #80506: `s=scripts/nightly/<step>.sh; for r in .nightly-signing-control .publish-tooling; do [ ! -f "$r/$s" ] ||
     # { s=$r/$s; break; }; done; bash -e "$s"` (the signing tree's copy first, then the publish tooling's).
     r'|s=(?P<loop_path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh); '
@@ -85,8 +95,13 @@ def inline_scripts(text: str) -> str:
     return SCRIPT_CALL.sub(inline_script, text)
 
 
+def nightly_source() -> str:
+    """nightly.yml's text with its moved jobs put back (inline_moved_jobs), its moved step scripts left as calls."""
+    return inline_moved_jobs(NIGHTLY_YML.read_text(encoding="utf-8"))
+
+
 def nightly_text() -> str:
-    return expand(NIGHTLY_YML.read_text(encoding="utf-8"))
+    return expand(nightly_source())
 
 
 def workflow_text(name: str) -> str:
