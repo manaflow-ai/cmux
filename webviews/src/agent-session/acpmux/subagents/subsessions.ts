@@ -565,24 +565,6 @@ export class SubsessionStore {
           return { removed: [], upserts: added };
       }
     }
-    if (last && sessions.length + 1 === last.length && rows.size === last.length) {
-      let oldAt = 0;
-      let newAt = 0;
-      let removed: AcpmuxSessionEntry | undefined;
-      while (oldAt < last.length && newAt < sessions.length) {
-        if (last[oldAt] === sessions[newAt]) {
-          oldAt++;
-          newAt++;
-        } else if (removed === undefined) {
-          removed = last[oldAt++];
-        } else {
-          removed = undefined;
-          break;
-        }
-      }
-      if (removed === undefined && oldAt === last.length - 1) removed = last[oldAt];
-      if (removed && newAt === sessions.length) return { removed: [removed.sessionId], upserts: [] };
-    }
     const upserts: AcpmuxSessionEntry[] = [];
     const seen = new Set<string>();
     let added = 0;
