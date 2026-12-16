@@ -225,7 +225,7 @@ class TagRoute(unittest.TestCase):
 
     def test_every_mac_root_requires_an_explicit_build_result(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
-        for name in ("generate-ios-screenshots", "build-ghostty-cli-helper", "resolve-release-cmux-tui-client"):
+        for name in ("generate-ios-screenshots", "resolve-release-ghostty-cli-helper", "build-ghostty-cli-helper", "resolve-release-cmux-tui-client"):
             self.assertIn("pick-sign-runner", jobs[name]["needs"])
             self.assertIn("needs.pick-sign-runner.outputs.tag_route == 'build'", jobs[name]["if"])
         self.assertEqual(jobs["pick-sign-runner"]["permissions"], {"actions": "read", "contents": "read"})
