@@ -244,10 +244,7 @@ mod doctor_checks {
         });
         assert!(verified.ok && verified.detail.contains("verified copy"), "{verified:?}");
         let path_only = helper(&body, &|_| Marker::Unread);
-        assert!(
-            path_only.ok && path_only.detail.contains("digest not checked"),
-            "{path_only:?}"
-        );
+        assert!(path_only.ok && path_only.detail.contains("digest not checked"), "{path_only:?}");
         for (marker, detail) in [
             (Marker::Missing, "missing"),
             (Marker::Differs, "does not match"),
@@ -411,10 +408,8 @@ mod doctor_checks {
             "mode": "not_running",
             "reason": "no daemon socket",
         }));
-        let unavailable = Reply::Failed {
-            code: "daemon_not_running".into(),
-            message: "no daemon socket".into(),
-        };
+        let unavailable =
+            Reply::Failed { code: "daemon_not_running".into(), message: "no daemon socket".into() };
         let checks = evaluate(None, &ready(), &status, &unavailable);
         assert_eq!(failing(&checks), ["status"]);
         let check = checks.iter().find(|c| c.name == "status").unwrap();

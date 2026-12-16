@@ -1,51 +1,123 @@
 use super::*;
 
 const CALL: &str = "call_7172933609937302731";
+const CALL_TWO: &str = "call_7172933609937302732";
+const CHILD_CID: &str = "7d937ffe-46a3-4a30-a067-e04b3951b29d";
+const CHILD_CID_TWO: &str = "235de8d4-e99f-432c-bd00-b727d6e9a828";
 const CHAT: &str = "6a5e1856-9698-45c6-9817-db6a54c37218";
 const PROMPT: &str = "List the top-level directories in the workspace and check the current git branch and \
                       recent 3 commit subjects, then report back concisely.";
 
-fn annotate(tree: &mut SubagentTree, update: Value) -> Vec<Value> {
+fn annotate_params(tree: &mut SubagentTree, update: Value) -> Value {
     let mut params = json!({"sessionId": CHAT, "update": update});
     tree.annotate(&mut params);
-    params.pointer("/_meta/acpmux/subagents").and_then(Value::as_array).cloned().unwrap_or_default()
+    params
+}
+
+fn annotate(tree: &mut SubagentTree, update: Value) -> Vec<Value> {
+    annotate_params(tree, update)
+        .pointer("/_meta/acpmux/subagents")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn input() -> Value {
     json!({"Prompt": PROMPT, "Role": "Workspace Explorer", "TypeName": "research"})
 }
 
+fn call_with(tool_call_id: &str, status: &str, raw_input: Value) -> Value {
+    json!({
+        "sessionUpdate": if status == "in_progress" { "tool_call" } else { "tool_call_update" },
+        "toolCallId": tool_call_id,
+        "name": "invoke_subagent",
+        "title": "Run invoke_subagent",
+        "kind": "other",
+        "status": status,
+        "args": raw_input,
+        "rawInput": raw_input
+    })
+}
+
 fn call(status: &str) -> Value {
-    json!({"sessionUpdate": if status == "in_progress" { "tool_call" } else { "tool_call_update" },
-           "toolCallId": CALL, "name": "invoke_subagent", "title": "Run invoke_subagent", "kind": "other",
-           "status": status, "args": input(), "rawInput": input()})
+    call_with(CALL, status, input())
+}
+
+fn invoke_result_text(cid: &str) -> String {
+    format!(
+        "Created the following subagent:\n{{\n  \"conversationId\": \"{cid}\",\n  \
+         \"logAbsoluteUri\": \"file:///tmp/agy-home/.gemini/antigravity-cli/brain/{cid}/.system_generated/logs/transcript.jsonl\",\n  \
+         \"workspaceUris\": [\n    \"file:///tmp/workspace\"\n  ]\n}}\n\
+         The subagent will send you a message when it has completed its task or requires guidance."
+    )
 }
 
 /// agy 1.x's own updates of an `invoke_subagent` call (a Gemini 4 Neon chat asked to "start a
 /// subagent that does anything", 2026-11-30): the subagent runs under the chat with its role and
 /// type. The call completes a second in, once agy started the child, and the subagent still runs:
-/// its turn ends it.
+/// its turn ends it unless its transcript or manage_subagents ends it first.
 #[test]
 fn an_antigravity_invoke_subagent_call_is_a_subagent_that_outlives_its_call() {
     let mut tree = SubagentTree::default();
     tree.set_own(Some(CHAT));
     let running = annotate(&mut tree, call("in_progress"));
     assert_eq!(running.len(), 1, "{running:?}");
-    assert_eq!(running[0]["id"], CALL);
-    assert_eq!(running[0]["parent"], Value::Null);
-    assert_eq!(running[0]["state"], "running");
-    assert_eq!(running[0]["kind"], "research");
-    assert_eq!(running[0]["task"], "Workspace Explorer");
-    assert_eq!(running[0]["prompt"], PROMPT);
-    assert_eq!(running[0]["toolCallId"], CALL);
-    assert!(running[0].get("background").is_none(), "its turn ends it: {running:?}");
+    let Some(first) = running.first() else {
+        assert!(!running.is_empty());
+        return;
+    };
+    assert_eq!(first["id"], CALL);
+    assert_eq!(first["parent"], Value::Null);
+    assert_eq!(first["state"], "running");
+    assert_eq!(first["kind"], "research");
+    assert_eq!(first["task"], "Workspace Explorer");
+    assert_eq!(first["prompt"], PROMPT);
+    assert_eq!(first["toolCallId"], CALL);
+    assert!(first.get("background").is_none(), "its turn ends it: {running:?}");
     assert_eq!(tree.running_now(true), vec![(CALL, Some("Workspace Explorer"))]);
 
-    let started = annotate(&mut tree, call("completed"));
+    let mut completed = call("completed");
+    completed["content"] = json!([{"type": "content", "content": {"type": "text", "text": invoke_result_text(CHILD_CID)}}]);
+    let started = annotate(&mut tree, completed);
     assert_eq!(started.len(), 1, "{started:?}");
-    assert_eq!(started[0]["state"], "running", "the call's end is the child's start");
-    assert_eq!(started[0]["task"], "Workspace Explorer");
+    let Some(second) = started.first() else {
+        assert!(!started.is_empty());
+        return;
+    };
+    assert_eq!(second["state"], "running", "the call's end is the child's start");
+    assert_eq!(second["task"], "Workspace Explorer");
+    assert_eq!(second["agentId"], CHILD_CID);
     assert_eq!(tree.running_now(true), vec![(CALL, Some("Workspace Explorer"))]);
+    assert_eq!(tree.antigravity_running(), vec![(CALL.to_owned(), CHILD_CID.to_owned())]);
+    assert_eq!(
+        tree.antigravity_conversation_for(Some(CHILD_CID), None),
+        Some(CHILD_CID.to_owned())
+    );
+    assert_eq!(tree.antigravity_conversation_for(None, Some(CALL)), Some(CHILD_CID.to_owned()));
+    assert_eq!(tree.recipient(CHILD_CID), Some("Workspace Explorer".to_owned()));
+}
+
+/// `conversationId` can also arrive directly inside a structured `rawOutput` object or via
+/// `logAbsoluteUri` alone.
+#[test]
+fn invoke_subagent_extracts_conversation_id_from_raw_output_and_log_uri() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    let mut structured = call("completed");
+    structured["rawOutput"] = json!({"conversationId": CHILD_CID});
+    let events = annotate(&mut tree, structured);
+    assert_eq!(events.first().map(|e| &e["agentId"]), Some(&json!(CHILD_CID)));
+
+    let mut uri_only = call_with(
+        CALL_TWO,
+        "completed",
+        json!({"Prompt": "Check logs", "Role": "Log Reader", "TypeName": "research"}),
+    );
+    uri_only["rawOutput"] = json!({
+        "logAbsoluteUri": format!("file:///tmp/agy-home/.gemini/antigravity-cli/brain/{CHILD_CID_TWO}/.system_generated/logs/transcript.jsonl")
+    });
+    let events = annotate(&mut tree, uri_only);
+    assert_eq!(events.first().map(|e| &e["agentId"]), Some(&json!(CHILD_CID_TWO)));
 }
 
 /// A call that failed started no child: the subagent ends failed, with what agy said.
@@ -59,8 +131,12 @@ fn a_failed_invoke_subagent_call_ends_failed() {
         json!([{"type": "content", "content": {"type": "text", "text": "subagent limit reached"}}]);
     let ended = annotate(&mut tree, failed);
     assert_eq!(ended.len(), 1, "{ended:?}");
-    assert_eq!(ended[0]["state"], "failed");
-    assert_eq!(ended[0]["error"], "subagent limit reached");
+    let Some(first) = ended.first() else {
+        assert!(!ended.is_empty());
+        return;
+    };
+    assert_eq!(first["state"], "failed");
+    assert_eq!(first["error"], "subagent limit reached");
     assert!(tree.running_now(true).is_empty());
 }
 
@@ -72,7 +148,150 @@ fn an_invoke_subagent_call_without_a_role_is_named_by_its_prompt() {
     let mut update = call("in_progress");
     update["rawInput"] = json!({"Prompt": "\nCount the files\nthen report", "TypeName": "general"});
     let running = annotate(&mut tree, update);
-    assert_eq!(running[0]["task"], "Count the files");
+    assert_eq!(running.first().map(|e| &e["task"]), Some(&json!("Count the files")));
+}
+
+/// `send_message` to a known Antigravity subagent wakes it back to `running`, updates its `action`
+/// preview, preserves its spawning `toolCallId`, and sets `_meta.acpmux.recipient`.
+#[test]
+fn send_message_wakes_known_antigravity_subagent_and_sets_recipient() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    let mut spawned = call("completed");
+    spawned["content"] = json!([{"type": "content", "content": {"type": "text", "text": invoke_result_text(CHILD_CID)}}]);
+    annotate(&mut tree, spawned);
+
+    // Mark it completed as the transcript tailer would when the child finishes its first task.
+    annotate(
+        &mut tree,
+        json!({"sessionUpdate": "subagent_state_update", "subagentSessionId": CALL, "state": "completed"}),
+    );
+    assert!(tree.running_now(true).is_empty());
+
+    // Parent sends a follow-up via `send_message`: subagent runs again with action + recipient.
+    let params = annotate_params(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_send_1",
+            "name": "send_message",
+            "status": "completed",
+            "rawInput": {
+                "Recipient": CHILD_CID,
+                "Message": "Also check the build script\nand report back."
+            }
+        }),
+    );
+    assert_eq!(params.pointer("/_meta/acpmux/recipient"), Some(&json!("Workspace Explorer")));
+    let events = params
+        .pointer("/_meta/acpmux/subagents")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(events.len(), 1, "{events:?}");
+    let Some(ev) = events.first() else {
+        assert!(!events.is_empty());
+        return;
+    };
+    assert_eq!(ev["id"], CALL);
+    assert_eq!(ev["state"], "running");
+    assert_eq!(ev["agentId"], CHILD_CID);
+    assert_eq!(ev["task"], "Workspace Explorer");
+    assert_eq!(ev["action"], "Also check the build script");
+    assert!(ev.get("toolCallId").is_none(), "send_message must not overwrite spawn toolCallId");
+    assert_eq!(tree.running_now(true), vec![(CALL, Some("Workspace Explorer"))]);
+
+    // Unknown recipient (e.g., messaging a parent) emits no subagent event.
+    let unknown = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_send_2",
+            "name": "send_message",
+            "status": "completed",
+            "rawInput": {"Recipient": "unknown-peer", "Message": "hello"}
+        }),
+    );
+    assert!(unknown.is_empty(), "{unknown:?}");
+}
+
+/// `manage_subagents` (`kill` / `kill_all`) transitions targeted Antigravity subagents to
+/// `cancelled` once the call completes, while `list`, `in_progress`, and `failed` calls do not.
+#[test]
+fn manage_subagents_kill_and_kill_all_cancel_antigravity_subagents() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+
+    let mut first = call("completed");
+    first["content"] = json!([{"type": "content", "content": {"type": "text", "text": invoke_result_text(CHILD_CID)}}]);
+    annotate(&mut tree, first);
+
+    let mut second = call_with(
+        CALL_TWO,
+        "completed",
+        json!({"Prompt": "Audit tests", "Role": "Test Auditor", "TypeName": "research"}),
+    );
+    second["content"] = json!([{"type": "content", "content": {"type": "text", "text": invoke_result_text(CHILD_CID_TWO)}}]);
+    annotate(&mut tree, second);
+    assert_eq!(tree.running_now(true).len(), 2);
+
+    // `list` is read-only.
+    let listed = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_manage_list",
+            "name": "manage_subagents",
+            "status": "completed",
+            "rawInput": {"Action": "list"}
+        }),
+    );
+    assert!(listed.is_empty());
+
+    // `in_progress` remembers input without cancelling yet; `completed` without `rawInput` uses it.
+    let pending = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_manage_kill",
+            "name": "manage_subagents",
+            "status": "in_progress",
+            "rawInput": {"Action": "kill", "ConversationIds": [CHILD_CID]}
+        }),
+    );
+    assert!(pending.is_empty());
+    assert_eq!(tree.running_now(true).len(), 2);
+
+    let killed = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_manage_kill",
+            "name": "manage_subagents",
+            "status": "completed"
+        }),
+    );
+    assert_eq!(killed.len(), 1, "{killed:?}");
+    assert_eq!(killed.first().map(|e| &e["id"]), Some(&json!(CALL)));
+    assert_eq!(killed.first().map(|e| &e["state"]), Some(&json!("cancelled")));
+    assert_eq!(killed.first().map(|e| &e["agentId"]), Some(&json!(CHILD_CID)));
+    assert_eq!(tree.running_now(true), vec![(CALL_TWO, Some("Test Auditor"))]);
+
+    // `kill_all` cancels the remaining running Antigravity subagent only.
+    let killed_all = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_manage_kill_all",
+            "name": "manage_subagents",
+            "status": "completed",
+            "rawInput": {"Action": "kill_all"}
+        }),
+    );
+    assert_eq!(killed_all.len(), 1, "{killed_all:?}");
+    assert_eq!(killed_all.first().map(|e| &e["id"]), Some(&json!(CALL_TWO)));
+    assert_eq!(killed_all.first().map(|e| &e["state"]), Some(&json!("cancelled")));
+    assert!(tree.running_now(true).is_empty());
 }
 
 /// agy's other tool calls are not subagents.
@@ -86,4 +305,34 @@ fn other_antigravity_tool_calls_are_not_subagents() {
                "status": "completed", "args": {"CommandLine": "ls"}, "title": "ls"}),
     );
     assert!(command.is_empty(), "{command:?}");
+}
+
+/// When `invoke_subagent` returns a child `conversationId`, the subagent is marked `background: true`
+/// with `agentId` so it survives parent turn end while its real lifecycle is reconciled from its
+/// conversation transcript.
+#[test]
+fn invoke_subagent_with_conversation_id_survives_parent_turn_end() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    annotate(&mut tree, call("in_progress"));
+    let started = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": CALL,
+            "status": "completed",
+            "rawOutput": {"conversationId": "child-conv-live-1"}
+        }),
+    );
+    assert_eq!(started.len(), 1, "{started:?}");
+    assert_eq!(started[0]["state"], "running");
+    assert_eq!(started[0]["agentId"], "child-conv-live-1");
+    assert_eq!(started[0]["background"], true);
+    assert_eq!(tree.running_now(false), vec![(CALL, Some("Workspace Explorer"))]);
+    assert_eq!(tree.running_antigravity_children().len(), 1);
+    assert_eq!(tree.running_antigravity_children()[0].1, "child-conv-live-1");
+
+    // Parent turn ends (`end_foreground`): background Antigravity child stays live!
+    tree.end_foreground();
+    assert_eq!(tree.running_now(false), vec![(CALL, Some("Workspace Explorer"))]);
 }

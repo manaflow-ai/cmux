@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_macos_cross_parity_route.py"
+lane = "linux-guard"

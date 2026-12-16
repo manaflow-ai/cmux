@@ -56,8 +56,10 @@ extension LiveCoordinator {
         let deviceID = identity.link
         let deviceName = deviceName
         let macID = session.macID
+        let pagesRecord = pagesRecord
         session.link.prepare = { link, _ in
-            await Self.prepareLink(link, pairing: pairing, macID: macID, deviceID: deviceID, deviceName: deviceName)
+            await Self.prepareLink(link, pairing: pairing, macID: macID, deviceID: deviceID, deviceName: deviceName,
+                                   pagesRecord: pagesRecord)
         }
         session.feed.place = { [weak session] sessionID in session?.place(sessionID: sessionID) }
         session.terminalFeed.request = { [weak session] command, params, connection in
@@ -303,19 +305,19 @@ extension LiveCoordinator {
     }
 
     nonisolated static func prepareLink(_ link: any MacLink, pairing: LinkPairing?, macID: String? = nil, deviceID: String,
-                                        deviceName: String) async -> PreparedLink {
+                                        deviceName: String, pagesRecord: WorkspacePagesRecord = .standard) async -> PreparedLink {
         let auth = await pairing?.open(link: link, macID: macID)
         ConnectTimeline.shared.mark("pairing_opened")
         do {
             let args = WorkspaceSync.channelArgs()
             let channel = try await link.openChannel(service: "daemon", args: args)
             ConnectTimeline.shared.mark("daemon_channel_open")
-            let pages = macID.map(WorkspaceSync.listsFirstPage) ?? false
-            let known = macID.map(WorkspaceSync.pagedBefore) ?? false
+            let pages = macID.map { WorkspaceSync.listsFirstPage($0, in: pagesRecord) } ?? false
+            let known = macID.map { WorkspaceSync.pagedBefore($0, in: pagesRecord) } ?? false
             return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName,
                                                                                         pages: pages, known: known,
                                                                                         since: macID.flatMap(WorkspaceSync.heldCursor),
-                                                                                        snapshot: macID.map(WorkspaceSync.snapshotsFirstPage) ?? false,
+                                                                                        snapshot: macID.map { WorkspaceSync.snapshotsFirstPage($0, in: pagesRecord) } ?? false,
                                                                                         compressed: !args.isEmpty)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
@@ -437,7 +439,7 @@ extension LiveCoordinator {
     func pairedLink(_ session: MacSession) async throws -> any MacLink {
         guard let link = session.servedLink else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
         if let gate = session.pairingGate, gate.link === link, !(await gate.passed.value) {
-            throw LinkError(code: "unpaired", message: "This iPhone is not paired with the Mac")
+            throw LinkError(code: "unpaired", message: "This \(CmuxMobileDevice.name) is not paired with the Mac")
         }
         guard let current = session.servedLink, current === link else {
             throw LinkError(code: "no-link", message: "Not connected to the Mac")
@@ -1252,7 +1254,7 @@ extension LiveCoordinator {
         let surface = place.surface
         // The daemon titles a shell tab with its folder; the composer says "Send to <program>".
         let program = programName.hasPrefix("/") || programName.hasPrefix("~") || programName.isEmpty ? "terminal" : programName
-        let info = ["name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": identity.link]
+        let info = ["name": deviceName, "kind": "ios", "device_kind": DeviceInstanceName.deviceKind, "device_name": deviceName, "device_id": identity.link]
         let terminalID = place.terminalID
         let account = userID
         // A tab opened from the list is kept for the next launch, which attaches it before the list.
@@ -1275,7 +1277,7 @@ extension LiveCoordinator {
             let link = try await self.pairedLink(owner)
             let channel = try await link.openInputChannel(service: "daemon", args: [:])
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
-        }, fromKept: place.kept)
+        }, fromKept: place.kept, generation: place.generation)
         if place.kept {
             // The Mac did not confirm it: the next launch does not try it again.
             terminal.onKeptStale = { [weak self] in self?.keptTerminals.forget(account: account, macID: macID, tabID: tabID) }
@@ -1629,7 +1631,7 @@ extension LiveCoordinator {
     static func chiefRefusal(_ reason: String, macName: String?) -> String {
         let mac = macName ?? String(localized: "your Mac")
         if reason.contains("unknown_service") || reason.contains("no service chief") {
-            return String(localized: "This Mac's cmux is too old for Chief on iPhone. Update cmux on the Mac.")
+            return String(localized: "This Mac's cmux is too old for Chief on \(CmuxMobileDevice.name). Update cmux on the Mac.")
         }
         // hostd closes the channel when the owner's socket is missing ("daemon channel closed").
         if reason.contains("No such file") || reason.contains("not set up") || reason.contains("Connection refused")
@@ -1691,6 +1693,12 @@ extension LiveCoordinator {
             macID: macID, browserTabs: browserTabs.map { (id: $0.id, url: $0.url) },
             resources: browserTabs.reduce(into: [:]) { ids, tab in ids[tab.id] = tab.linkIDs?.tab })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
+        // The one place a cold load's part becomes the whole list (both marks clear below). The
+        // tree is whole by its read (`WorkspaceSync.bind`'s "whole list" line names which); this
+        // line names the step, so a part ever published as the list is found in one log.
+        if session.showsFirstRows || store.macListPartial.contains(macID) {
+            log.notice("list whole after part: mac=\(macID, privacy: .public) rows=\(tree.workspaces.count, privacy: .public) phase=\(String(describing: self.store.macDataPhase(macID)), privacy: .public) line=\(session.workspaces.daemon != nil, privacy: .public) first_rows=\(session.showsFirstRows, privacy: .public) resume_rows=\(session.workspaces.listResume?.count ?? 0, privacy: .public)")
+        }
         session.showsFirstRows = false
         store.setMacListPartial(false, macID: macID)
         noteListReading(session, false)
@@ -1771,6 +1779,15 @@ extension LiveCoordinator {
                 store.macConnection[macID] = .connecting
             }
         case .connected:
+            // The link is back under a part of the list: the part is still not the list, and its
+            // read goes on on this link (the bind that follows, or the read the kept link never
+            // stopped). Said here, in the step that takes "Reconnecting…" away, so nothing passes
+            // with the part on screen and no notice (pair G1, 2026-12-15: up to 1.36 s with 128 of
+            // 1,001 rows and no toast, until the bind said it). Only as the link comes back: a
+            // part failed with Retry on a link that stayed up keeps its Retry.
+            if store.macConnection[macID] != .connected, session.showsFirstRows || store.macListPartial.contains(macID) {
+                noteListReading(session, true)
+            }
             store.macConnection[macID] = .connected
             endOfflineHold(macID)
             // Every Mac's, not only the focused one's (`updateBanner`): its redial's grace needs it.

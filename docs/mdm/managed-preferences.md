@@ -131,9 +131,9 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agents.subsessions.maxChildren` | real | `1000` | 1 to 1000 | Open Sub-sessions per Session. Finished and closed sub-sessions don't count. |
 | `agents.subsessions.maxRunning` | real | `1000` | 1 to 1000 | Running Sub-sessions per Session. More wait their turn. Lowering it never stops running ones. |
 | `agents.subsessions.maxDepth` | real | `10` | 1 to 100 | Deepest Nesting. 1 means sub-sessions cannot start their own. |
-| `agents.guidance.claude` | boolean | `true` |  | cmux Guidance for Claude Code. Tells new Claude Code chats how cmux shows plans, side sessions and recaps. |
-| `agents.guidance.codex` | boolean | `true` |  | cmux Guidance for Codex. Tells new Codex chats how cmux shows plans, side sessions and recaps. |
-| `agents.guidance.otherAgents` | boolean | `true` |  | cmux Guidance for Other Agents. Gemini, OpenCode and agents you added get the same guidance. |
+| `agents.guidance.claude` | boolean | `false` |  | cmux Guidance for Claude Code. Tells new Claude Code chats how cmux shows plans, side sessions and recaps. |
+| `agents.guidance.codex` | boolean | `false` |  | cmux Guidance for Codex. Tells new Codex chats how cmux shows plans, side sessions and recaps. |
+| `agents.guidance.otherAgents` | boolean | `false` |  | cmux Guidance for Other Agents. Gemini, OpenCode and agents you added get the same guidance. |
 | `agents.guidance.userSkills` | boolean | `true` |  | Your Skills in Every Chat. Skills in ~/.config/cmux/skills (a folder with a SKILL.md each) reach every new chat. |
 | `agents.mcpServers.enabled` | boolean | `true` |  | Saved Servers in Agent Chats. New chats can use the servers listed above. |
 | `agents.autoRetry.enabled` | boolean | `true` |  | Retry Automatically. Retries after rate limits, capacity errors or a dropped connection. |

@@ -13,6 +13,143 @@
 
 use super::*;
 
+/// The ACP agents (by `initialize`'s `agentInfo.name`) that steer a running turn when another
+/// `session/prompt` arrives but do not say so with `_meta.steering.supported`. One list for every
+/// harness, so a mid-turn message reaches the running turn wherever the agent can take it (Leo,
+/// 2026-12-16: "we need them for ALL agents honestly"). Each was checked live with a prompt sent
+/// five seconds into a turn running `sleep 8` (2026-12-16):
+///
+/// - `agy acp` ("Antigravity ACP Server" 1.5.32): resolves the earlier prompt at once with
+///   `end_turn`, keeps the running tools and subagents, reads the new prompt in the same turn and
+///   answers it when the combined turn ends.
+/// - `opencode acp` ("OpenCode" 1.19.6): stores the new prompt, reads it at the running turn's
+///   next step and answers both prompts with the same `end_turn` when the turn ends.
+///
+/// Not here: Claude Code (acpmux's own adapter says `steering.supported`), codex-acp (says it
+/// too), and Gemini CLI ("gemini-cli"), whose ACP server aborts the running prompt when a new one
+/// arrives, so a message sent mid-turn waits in acpmux's queue for the next turn.
+const STEERS_UNADVERTISED: [&str; 2] = ["Antigravity ACP Server", "OpenCode"];
+
+/// Whether the agent of `agentInfo` `info` steers without saying so ([`STEERS_UNADVERTISED`]).
+pub(super) fn steers_unadvertised(info: Option<&Value>) -> bool {
+    info.and_then(|i| i.get("name"))
+        .and_then(Value::as_str)
+        .is_some_and(|name| STEERS_UNADVERTISED.contains(&name))
+}
+
+/// Whether the agent of `agentInfo` `info` answers a turn's earlier prompt `end_turn` as soon as a
+/// steer arrives while the turn runs on (`agy acp`): that answer is a handoff, not the turn's end
+/// (`HandoffSlot`). OpenCode and codex-acp answer every prompt when the turn really ends.
+fn answers_earlier_prompt_early(info: Option<&Value>) -> bool {
+    info.and_then(|i| i.get("name")).and_then(Value::as_str) == Some("Antigravity ACP Server")
+}
+
+/// Whether an ACP `initialize` result's agent steers mid-turn: it says so with
+/// `_meta.steering.supported`, or is one of [`STEERS_UNADVERTISED`].
+pub(super) fn init_supports_steering(init: &Value) -> bool {
+    init.pointer("/_meta/steering/supported").and_then(Value::as_bool).unwrap_or(false)
+        || steers_unadvertised(init.get("agentInfo"))
+}
+
+const NO_HANDOFF_SEQ: u64 = u64::MAX;
+
+enum HandoffOutcome {
+    Normal,
+    WaitForNewer,
+    PublishFinal(Value),
+    PublishFallback(Value),
+}
+
+struct HandoffSlot<'a> {
+    session: &'a Session,
+    turn_id: &'a str,
+    seq: std::sync::atomic::AtomicU64,
+}
+
+impl<'a> HandoffSlot<'a> {
+    fn new(session: &'a Session, turn_id: &'a str) -> Self {
+        Self { session, turn_id, seq: std::sync::atomic::AtomicU64::new(NO_HANDOFF_SEQ) }
+    }
+
+    fn enter(&self, steer: bool) {
+        let mut now =
+            self.session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let g = if !steer {
+            now.handoff.turn_id.clear();
+            now.handoff.turn_id.push_str(self.turn_id);
+            now.handoff.next_gen = 1;
+            now.handoff.live.clear();
+            now.handoff.live.insert(0);
+            now.handoff.fallback = None;
+            0
+        } else if now.handoff.turn_id == self.turn_id {
+            let g = now.handoff.next_gen;
+            now.handoff.next_gen = g.saturating_add(1);
+            now.handoff.live.insert(g);
+            g
+        } else {
+            return;
+        };
+        self.seq.store(g, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn finish(&self, answer: &Result<Value, RpcError>) -> HandoffOutcome {
+        let g = self.seq.swap(NO_HANDOFF_SEQ, std::sync::atomic::Ordering::SeqCst);
+        if g == NO_HANDOFF_SEQ {
+            return HandoffOutcome::Normal;
+        }
+        let mut now =
+            self.session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if now.handoff.turn_id != self.turn_id {
+            return HandoffOutcome::Normal;
+        }
+        now.handoff.live.remove(&g);
+        let has_newer = now.handoff.live.iter().any(|&other| other > g);
+        if has_newer
+            && let Ok(value) = answer
+            && value.get("stopReason").and_then(Value::as_str) == Some("end_turn")
+        {
+            now.handoff.fallback = Some(value.clone());
+            return HandoffOutcome::WaitForNewer;
+        }
+        if !has_newer && now.handoff.live.is_empty() {
+            if let Ok(value) = answer
+                && ends_turn(value)
+                && now.handoff.fallback.take().is_some()
+            {
+                return HandoffOutcome::PublishFinal(value.clone());
+            }
+            if answer.is_err()
+                && let Some(fallback) = now.handoff.fallback.take()
+            {
+                return HandoffOutcome::PublishFallback(fallback);
+            }
+        }
+        HandoffOutcome::Normal
+    }
+}
+
+impl Drop for HandoffSlot<'_> {
+    fn drop(&mut self) {
+        let g = self.seq.swap(NO_HANDOFF_SEQ, std::sync::atomic::Ordering::SeqCst);
+        if g == NO_HANDOFF_SEQ {
+            return;
+        }
+        let fallback = {
+            let mut now =
+                self.session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if now.handoff.turn_id != self.turn_id {
+                return;
+            }
+            now.handoff.live.remove(&g);
+            if now.handoff.live.is_empty() { now.handoff.fallback.take() } else { None }
+        };
+        if let Some(fallback) = fallback {
+            self.session.steer_end.send_replace(Some((self.turn_id.to_owned(), fallback)));
+        }
+    }
+}
+
 /// Whether an agent's answer to a steer says that the turn ended.
 fn ends_turn(answer: &Value) -> bool {
     answer.get("stopReason").and_then(Value::as_str).is_some_and(|reason| reason != "steered")
@@ -82,6 +219,9 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     on_sent: F,
 ) -> Result<Value, RpcError> {
     let mut ended = session.steer_end.subscribe();
+    let handoff_steer = child.translator.is_none()
+        && session.read_meta(|m| answers_earlier_prompt_early(m.agent_info.as_ref()));
+    let handoff_slot = HandoffSlot::new(session, turn_id);
     // Before transport handoff, an ordinary completion belongs only to prompts the old
     // turn actually received. An unsent steer must take the existing no-turn fallback.
     // Once delivery begins it may already have reached a translator, so do not retry it.
@@ -153,6 +293,9 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             }
         }
         delivery_started.store(true, std::sync::atomic::Ordering::SeqCst);
+        if handoff_steer {
+            handoff_slot.enter(steer);
+        }
         // A turn acpmux ended on its own says why here, after the stop's text the harness wrote
         // as the person's (`cut_cause.rs`).
         super::cut_cause::add_note(session, &mut params);
@@ -181,14 +324,45 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     loop {
         tokio::select! {
             answer = &mut request => {
-                if steer
-                    && !published.load(std::sync::atomic::Ordering::SeqCst)
-                    && let Ok(value) = &answer
-                    && ends_turn(value)
-                {
-                    session.steer_end.send_replace(Some((turn_id.to_owned(), value.clone())));
+                match handoff_slot.finish(&answer) {
+                    HandoffOutcome::WaitForNewer => {
+                        // Antigravity (`agy acp`) answered this earlier prompt immediately to hand
+                        // the running turn to a newer mid-turn steer. Wait until that steer ends
+                        // the turn (or a Stop settles it) instead of closing the turn early.
+                        loop {
+                            if let Some((turn, final_answer)) = ended.borrow_and_update().clone()
+                                && settles(&turn)
+                            {
+                                return settled(final_answer);
+                            }
+                            if ended.changed().await.is_err() {
+                                return answer;
+                            }
+                        }
+                    }
+                    HandoffOutcome::PublishFinal(value) => {
+                        if !published.load(std::sync::atomic::Ordering::SeqCst) {
+                            session.steer_end.send_replace(Some((turn_id.to_owned(), value)));
+                        }
+                        return answer;
+                    }
+                    HandoffOutcome::PublishFallback(fallback) => {
+                        if !published.load(std::sync::atomic::Ordering::SeqCst) {
+                            session.steer_end.send_replace(Some((turn_id.to_owned(), fallback)));
+                        }
+                        return answer;
+                    }
+                    HandoffOutcome::Normal => {
+                        if steer
+                            && !published.load(std::sync::atomic::Ordering::SeqCst)
+                            && let Ok(value) = &answer
+                            && ends_turn(value)
+                        {
+                            session.steer_end.send_replace(Some((turn_id.to_owned(), value.clone())));
+                        }
+                        return answer;
+                    }
                 }
-                return answer;
             }
             changed = ended.changed() => {
                 if changed.is_err() {

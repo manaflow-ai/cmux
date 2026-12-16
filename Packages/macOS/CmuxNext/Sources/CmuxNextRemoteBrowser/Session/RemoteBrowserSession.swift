@@ -165,7 +165,7 @@ public final class RemoteBrowserSession: RemoteBrowserPageChannel {
         transport.sendService(.object([
             "t": .string("rb.open"), "tab": .string(tabKey), "profile": .string(profileName),
             "viewer": .string(NSUserName()), "screen": first.json,
-            "caps": .object(["codecs": .array([.string("h264")]), "tile_codecs": .array([]), "max_fps": .int(60)]),
+            "caps": .object(["codecs": .array([.string("h264")]), "tile_codecs": .array([]), "max_fps": .int(Int64(RemoteBrowserViewport.maxRefreshHz))]),
         ]))
         if let initialURL { load(initialURL) }
     }

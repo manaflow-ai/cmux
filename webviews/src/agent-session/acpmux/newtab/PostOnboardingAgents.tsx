@@ -327,7 +327,8 @@ export function PostOnboardingAgents({
                   >
                     {t("harnesses.retry")}
                   </Button>
-                ) : row.login && setupHarnesses.has(row.harness) &&
+                ) : row.login &&
+                  setupHarnesses.has(row.harness) &&
                   ((row.status === "ready" && raw?.kind === "done") || row.status === "unavailable") &&
                   effectiveHealth[row.harness]?.auth !== "signedIn" ? (
                   <Button bare type="button" className="nt-post-agents-btn" onClick={() => runSignIn(row, row.login!)}>
