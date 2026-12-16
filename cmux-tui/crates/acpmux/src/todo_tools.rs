@@ -1,9 +1,9 @@
 //! cmux shows no agent to-do list. Claude Code runs without its to-do tools (`agent/command.rs`
 //! removes `CLAUDE_CODE_ENABLE_TODO_TOOLS`) and Codex without `update_plan`
 //! (`harness_limits.rs`). Other harnesses have no switch for theirs (DeepSeek Harness's
-//! `todo_write`, Muse's and Gemini's `write_todos`, OpenCode's `todowrite`), so their lists are
-//! dropped here, before they are logged or reach any client: every ACP `plan` update, and each
-//! to-do tool call with all of its updates.
+//! `todo_write`, Muse's and Gemini's `write_todos`, OpenCode's `todowrite`, Antigravity's
+//! `update_steps`), so their lists are dropped here, before they are logged or reach any client:
+//! every ACP `plan` update, and each to-do tool call with all of its updates.
 //!
 //! A to-do call is known by its tool name ([`TODO_TOOLS`], in any case and spelling), or by a
 //! name that says "todo" with an input of a `todos` list of steps that each have a status: a tool
@@ -15,8 +15,15 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
 /// To-do tool names, lowercased with every character other than a letter or digit left out.
-const TODO_TOOLS: [&str; 6] =
-    ["todowrite", "todoread", "writetodos", "readtodos", "updatetodos", "updateplan"];
+const TODO_TOOLS: [&str; 7] = [
+    "todowrite",
+    "todoread",
+    "writetodos",
+    "readtodos",
+    "updatetodos",
+    "updateplan",
+    "updatesteps",
+];
 
 /// Claude Code's own to-do tools (TaskCreate and its kin, 2.1), known only by the name Claude gives
 /// the call: a profile or Claude's own settings can still turn them on. Its `Task` (a subagent),
