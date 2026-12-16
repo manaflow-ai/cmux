@@ -171,7 +171,9 @@ mod tests {
         let list = list();
         assert_eq!(list["envelope"], API_ENVELOPE);
         let methods = list["surfaces"][0]["methods"].as_array().unwrap();
-        assert!(methods.windows(2).all(|pair| pair[0]["name"] <= pair[1]["name"]));
+        assert!(
+            methods.windows(2).all(|pair| { pair[0]["name"].as_str() <= pair[1]["name"].as_str() })
+        );
         assert_eq!(methods.len(), crate::protocol::registry().len());
         for name in ["api.list", "api.describe", "api.llms", "_acpmux/protocol"] {
             assert!(methods.iter().any(|method| method["name"] == name), "missing {name}");
