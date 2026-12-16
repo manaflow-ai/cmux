@@ -2274,7 +2274,7 @@ class MacFastTierFollowsTheRoute(unittest.TestCase):
 
     def setUp(self):
         sys.path.insert(0, str(ROOT / "tests"))
-        from test_seed_derived_data import evaluate
+        from gha_expr_eval import evaluate
         self.evaluate = evaluate
         self.jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
 
@@ -2538,7 +2538,7 @@ class JobsReuseAPassOnTheSameInputs(unittest.TestCase):
         for name in ("Record this pass for the same inputs", "Save the pass"):
             with self.subTest(step=name):
                 step = steps[index_of(steps, lambda s, n=name: s.get("name") == n)]
-                self.assertIn("(!startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || steps.cef.outputs.dir != '')", step["if"])
+                self.assertIn("(!(startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || startsWith(env.CMUX_NEXT_RUNNER, 'mac-') || startsWith(env.CMUX_NEXT_RUNNER, 'cmux-mac')) || steps.cef.outputs.dir != '')", step["if"])
 
     def test_a_hit_skips_every_step_that_builds_or_tests(self):
         for job in self.JOBS:
@@ -2678,7 +2678,7 @@ class JobsReuseAPassOnTheSameInputs(unittest.TestCase):
         # The Mac pool: owned minis, Blacksmith and hosted Macs differ in Reduce Motion/Transparency.
         pool = next(line for line in self.steps("fast-tier")[index_of(
             self.steps("fast-tier"), lambda s: s.get("id") == "reuse-key")]["run"].splitlines() if '"pool=' in line)
-        for needle in ("'-glaeda'", "'blacksmith-'", "'github-hosted'"):
+        for needle in ("'self-hosted'", "'blacksmith-'", "'github-hosted'"):
             self.assertIn(needle, pool)
 
 
@@ -2713,7 +2713,7 @@ class GuiJobsStartFromTheSeed(unittest.TestCase):
                 self.assertLess(restore, replay, names)
                 self.assertLess(replay, build, names)
                 key_id, restore_id = steps[key]["id"], steps[restore]["id"]
-                self.assertIn("!contains(runner.name, '-glaeda')", steps[key]["if"], "owned Macs keep their own build")
+                self.assertIn("!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))", steps[key]["if"], "owned Macs keep their own build")
                 if REUSE_GUARD in steps[link].get("if", ""):
                     self.assertIn(REUSE_GUARD, steps[key]["if"])
                 cache = steps[restore]
@@ -2760,7 +2760,7 @@ class FastTierStartsWarm(unittest.TestCase):
                 self.assertEqual(restore["with"]["backend"], "r2")
                 self.assertEqual(restore.get("env", {}).get("CI_CACHE_R2_PUBLIC_URL"), NEXT_PUBLIC_URL)
                 self.assertIs(restore.get("continue-on-error"), True)
-        self.assertIn("!contains(runner.name, '-glaeda')", key_step.get("if", ""))
+        self.assertIn("!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))", key_step.get("if", ""))
         # Only the pass record (JobsReuseAPassOnTheSameInputs) is saved, never a build.
         self.assertEqual([s.get("name") for s in steps if is_cache_save(s)], [])
         self.assertEqual(workflow_jobs.secret_names(job), set())
@@ -3332,7 +3332,7 @@ class GeneratedFilesRunner(unittest.TestCase):
         self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-session-std-xcode-26.6")
         context["github.event_name"] = "pull_request"
         context["github.event.pull_request.head.repo.full_name"] = "manaflow-ai/cmux"
-        self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-side-std-xcode-26.6")
+        self.assertEqual(evaluate(one_runs_on(job), context), "mac-std")
         context["github.event.pull_request.head.repo.full_name"] = "outside/cmux"
         self.assertEqual(evaluate(one_runs_on(job), context), "macos-26")
         context["github.repository_owner"] = "outside"
@@ -5057,6 +5057,7 @@ esac
         text = text.replace("env.CMUX_FAST_TIER_FLEET", "'report'")
         text = re.sub(r"\bsteps\.[\w-]+\.outputs\.[\w-]+", "''", text)
         text = re.sub(r"\bsteps\.[\w-]+\.outcome", "'skipped'", text)
+        text = text.replace("runner.environment", "'self-hosted'")
         text = text.replace("runner.name", repr(runner))
         text = text.replace("success()", "true").replace("failure()", "False")
         self.assertNotRegex(text, r"\b(env|steps|runner|job|matrix)\.", "a context this check does not model")

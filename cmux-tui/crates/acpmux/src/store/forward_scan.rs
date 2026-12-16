@@ -13,17 +13,36 @@ impl LocalStore {
         may_match: Option<&dyn Fn(&[u8]) -> bool>,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
+        let session_dir = self.dir(id);
+        let mut cache = blob_offload::BlobReadCache::default();
         self.log_lines(id, after, strict, &mut |line, path| {
             if may_match.is_some_and(|may_match| !may_match(line)) {
                 return Ok(true);
             }
-            let rec = match parse_record(line) {
-                Ok(rec) => rec,
-                Err(e) if strict => {
-                    anyhow::bail!("{}: a record could not be read: {e}", path.display())
-                }
-                Err(_) => return Ok(true),
-            };
+            let rec =
+                match blob_offload::parse_record_hydrated(&session_dir, line, Some(&mut cache)) {
+                    blob_offload::ParsedLine::Ok(rec) => rec,
+                    blob_offload::ParsedLine::MalformedJson(e) if strict => {
+                        anyhow::bail!("{}: a record could not be read: {e}", path.display())
+                    }
+                    blob_offload::ParsedLine::MalformedJson(_) => return Ok(true),
+                    blob_offload::ParsedLine::HydrateErr(e) => {
+                        anyhow::bail!("{}: failed to hydrate offloaded blob: {e:#}", path.display())
+                    }
+                };
+            Ok(rec.seq <= after || visit(rec))
+        })
+    }
+
+    /// Lazy preview scan: parses lines with `seq > after` without hydrating `$acpmuxBlob` refs.
+    pub(super) fn scan_preview_lines(
+        &self,
+        id: &str,
+        after: u64,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.log_lines(id, after, false, &mut |line, _| {
+            let Ok(rec) = parse_record(line) else { return Ok(true) };
             Ok(rec.seq <= after || visit(rec))
         })
     }

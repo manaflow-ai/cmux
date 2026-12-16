@@ -1925,6 +1925,8 @@ jobs:
         run: |
           python3 tests/test_ci_runs_on_values.py
           python3 tests/test_ci_runs_on_live_set.py
+          python3 tests/test_ci_glaeda_label_ratchet.py
+          python3 tests/test_ci_no_glaeda_names.py
           python3 scripts/cmux-next/check-single-host-fallbacks.py --advisory
 
       - name: Validate the INTERNAL iOS builder What to Test notes
@@ -2381,6 +2383,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_staging_journey_builds_bounded.py
 
+      - name: Check pinned Stable recovery
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_stable_resume.py
+
       - name: Validate registered ci stable next ui journey viewers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_stable_next_ui_journey_viewers.py
@@ -2450,6 +2456,8 @@ jobs:
       - name: Validate the workflow guards no step ran
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
+          python3 tests/test_nightly_deltas_variant_from_feed.py
+          python3 tests/test_nightly_web_bundles_r2_fastpath.py
           python3 tests/test_accounts_nightly_workflow.py
           python3 tests/test_app_token_admin_mints.py
           python3 tests/test_base_coalesce_failed_lookup.py
@@ -2560,18 +2568,30 @@ jobs:
           python3 tests/test_rc_no_same_sha_owner.py
           python3 tests/test_rc_tui_reuse.py
           python3 tests/test_react_apps_shard_fail_fast.py
+          python3 tests/test_release_ghostty_r2.py
           python3 tests/test_release_ghostty_stage.py
+          python3 tests/test_release_one_command_helper.py
+          python3 tests/test_release_publish_preflight.py
           python3 tests/test_release_resolve_cmux_tui_client.py
+          python3 tests/test_release_fast_linux_preflight_gate.py
+          python3 tests/test_release_toolchain_preflight.py
+          python3 tests/test_release_pipeline_chaos.py
+          python3 tests/test_release_real_binary_canary.py
           python3 tests/test_screen_share_budget_gate.py
           python3 tests/test_screen_stream_eval_host_class.py
           python3 tests/test_session_move_test_threads.py
           python3 tests/test_swift_linux_packages_checkout.py
+          python3 tests/test_sync_reviewed_release_producers.py
           python3 tests/test_test_reds_counts_in_units.py
+          python3 tests/test_rc_darwin_cargo_cache.py
+          python3 tests/test_tui_binary_cas.py
+          python3 tests/test_tui_intel_prewarm.py
           python3 tests/test_tui_clippy_seed_cargo_home.py
           python3 tests/test_ui_proof_checked_outputs.py
           python3 tests/test_webviews_batch_half.py
           python3 tests/test_workflow_launched_tag_derived_data.py
           python3 tests/test_workflow_mac_nounset_empty_array.py
+          python3 tests/test_ci_workflow_cache_reachability.py
 
       # More guards that read .github/workflows/ but no step ran (Validate every workflow guard is wired was red on
       # feat-cmux-next 5bd3116a with 40 of them); these 31 pass at that tip.
@@ -2584,6 +2604,7 @@ jobs:
           python3 tests/test_cmux_next_daemon_test_products.py || status=1
           python3 tests/test_ci_compile_ts_runner_fits.py || status=1
           python3 tests/test_ci_decide_skip_unchanged_app.py || status=1
+          python3 tests/test_ci_fork_runner_routing.py || status=1
           python3 tests/test_ci_netem_route_owned.py || status=1
           python3 tests/test_ci_nightly_local_overlay.py || status=1
           python3 tests/test_ci_no_retired_gcp_labels.py || status=1
@@ -2608,6 +2629,11 @@ jobs:
           python3 tests/test_nightly_rc_dry_publishes_nothing.py || status=1
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py || status=1
           python3 tests/test_nightly_rc_resume_selector.py || status=1
+          python3 tests/test_release_stage_resume.py || status=1
+          python3 tests/test_nightly_sealed_checkpoint_rerun.py || status=1
+          python3 tests/test_nightly_signed_checkpoint.py || status=1
+          python3 tests/test_release_signed_checkpoint.py || status=1
+          python3 tests/test_release_presign_checkpoint.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
           python3 tests/test_rc_intel_dry_run_touches_no_channel.py || status=1
@@ -3072,11 +3098,16 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: ./tests/test_ci_release_dmg_lzma.sh
 
+      - name: Validate release DMG app is readable by every user
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: ./tests/test_ci_release_dmg_readable_app.sh
+
       - name: Validate the stable appcast composer
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: |
           python3 tests/test_compose_stable_appcast.py
           python3 -IB tests/test_ci_public_release_preparation.py
+          python3 -IB tests/test_public_release_state_machine.py
 
       - name: Validate Homebrew cask macOS dependency syntax
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
@@ -3093,6 +3124,10 @@ jobs:
       - name: Validate unit-test SwiftPM retry guard
         if: ${{ !cancelled() && matrix.group == 'app-host-execution' }}
         run: ./tests/test_ci_unit_test_spm_retry.sh
+
+      - name: Validate release bundle permissions preflight
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 -IB tests/test_release_bundle_permissions_preflight.py
 
       - name: Validate checkout failure network diagnostics
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3658,6 +3693,7 @@ jobs:
           python3 tests/test_nightly_trusted_routing.py
           python3 tests/test_nightly_next_signer_admission.py
           python3 tests/test_nightly_build_state.py
+          python3 tests/test_nightly_state_machine.py
           python3 tests/test_ensure_setup_node.py
 
       - name: Validate no nightly job can be routed to Blacksmith
@@ -4346,8 +4382,8 @@ jobs:
     # Preserve the guard verdict after a failure, but do not start a rollup
     # after GitHub has cancelled the run.
     if: ${{ always() && !cancelled() }}
-    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm agent-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-agent-host-linux' }}
+    # Python-only guard rollup: collapsed off cmux-agent-host-linux into the shared cmux-linux / gate-overflow switch.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     steps:
       - name: Check routed guard jobs

@@ -141,8 +141,14 @@ if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
   measure_fetch_commit "$root" "$commit" 2>>"$out/fetch.err" || true
   since="$(python3 -I -c 'import sys, datetime; print(datetime.datetime.fromtimestamp(int(sys.argv[1]) - 86400, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' \
     "$(git -C "$root" show -s --format=%ct "$commit" 2>/dev/null || date +%s)")"
-  git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-recurse-submodules \
-    --shallow-since="$since" origin "$head" ${tip:+"$tip"} 2>>"$out/fetch.err" \
+  # Each of measure_fetch_remotes in turn (origin, the host mirror, the public repository): the step's source has no
+  # origin, so an origin-only fetch here never ran there.
+  since_fetched=""
+  while IFS= read -r remote; do
+    measure_git_fetch "$root" --shallow-since="$since" "$remote" "$head" ${tip:+"$tip"} 2>>"$out/fetch.err" \
+      && { since_fetched=1; break; }
+  done < <(measure_fetch_remotes "$root")
+  [[ -n "$since_fetched" ]] \
     && echo "UPL history since $since fetched for the head's own fork" \
     || echo "UPL could not fetch history since $since; the plan's own fork may stop at the shallow edge"
 fi

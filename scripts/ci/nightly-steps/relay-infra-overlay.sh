@@ -16,15 +16,52 @@
 set -euo pipefail
 ws=${GITHUB_WORKSPACE:?}
 tool=$ws/.publish-tooling
+work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/relay-infra.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
 if [ -z "${CI_INFRA_SHA:-}" ]; then
-  echo "infra overlay: this job laid none (CI_INFRA_SHA unset); nothing to re-lay after the warm checkout"
+  run_ref=${CI_INFRA_RUN_REF:-}
+  if [ -z "$run_ref" ]; then
+    echo "infra overlay: this job laid none (CI_INFRA_SHA unset); nothing to re-lay after the warm checkout"
+    exit 0
+  fi
+  if [[ ! "$run_ref" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "::warning title=infra overlay lost::CI_INFRA_RUN_REF is not a 40-hex commit (${run_ref:0:12}); later steps run pinned CI scripts"
+    exit 0
+  fi
+  mirror=
+  for g in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git" "$ws/.git"; do
+    [ -e "$g" ] || continue
+    if git -c safe.directory='*' --git-dir="$g" cat-file -e "${run_ref}^{tree}" 2>/dev/null; then mirror=$g; break; fi
+  done
+  if [ -z "$mirror" ]; then
+    echo "::warning title=infra overlay lost::no local repository has CI_INFRA_RUN_REF ${run_ref:0:12}; later steps run pinned CI scripts"
+    exit 0
+  fi
+  mkdir -p "$work/run-ref"
+  if ! git -c safe.directory='*' --git-dir="$mirror" archive "$run_ref" scripts/ci 2>/dev/null | tar -x -C "$work/run-ref" \
+      || [ ! -d "$work/run-ref/scripts/ci" ]; then
+    echo "::warning title=infra overlay lost::could not extract scripts/ci from CI_INFRA_RUN_REF ${run_ref:0:12}; later steps run pinned CI scripts"
+    exit 0
+  fi
+  laid=0
+  for target in "$tool/scripts/ci" "$ws/scripts/ci"; do
+    [ -d "$target" ] || continue
+    cp -R "$work/run-ref/scripts/ci/." "$target/"
+    laid=$((laid + 1))
+  done
+  if [ "$laid" -eq 0 ]; then
+    echo "::warning title=infra overlay lost::no scripts/ci target directory to overlay from CI_INFRA_RUN_REF ${run_ref:0:12}"
+    exit 0
+  fi
+  infra_sha=$(git -c safe.directory='*' --git-dir="$mirror" show "$run_ref:.cmux-infra-sha" 2>/dev/null | tr -d '[:space:]' || true)
+  [[ "$infra_sha" =~ ^[0-9a-f]{40}$ ]] || infra_sha=$run_ref
+  [ -n "${GITHUB_ENV:-}" ] && echo "CI_INFRA_SHA=$infra_sha" >> "$GITHUB_ENV"
+  echo "infra overlay laid from CI_INFRA_RUN_REF (${run_ref:0:12}, cmux-infra ${infra_sha:0:12}, zero network): overlaid $laid scripts/ci dir(s)"
   exit 0
 fi
 lost() { echo "::warning title=infra overlay lost::the warm checkout put the build sha's pinned scripts/ci back over cmux-infra ${CI_INFRA_SHA:0:12} and it could not be laid again ($1): later steps run stale CI scripts"; exit 0; }
 [ -d "$tool/scripts/ci" ] || lost "no .publish-tooling/scripts/ci"
 [ -d "$ws/scripts/ci" ] || lost "no workspace scripts/ci"
-work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/relay-infra.XXXXXXXX")
-trap 'rm -rf "$work"' EXIT
 # The workflow commit: .publish-tooling's own HEAD when it is a git checkout, else GITHUB_SHA read from the workspace's
 # repository or the host mirror.
 repo= sha=

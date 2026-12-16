@@ -612,11 +612,11 @@ pub(crate) fn rank_kept(
         let Some(entries) = by_section.remove(&section) else { continue };
         let mut scored: Vec<_> = entries
             .into_iter()
-            .map(|(index, entry)| (index, frecency_score(store, entry.frecency_key.as_deref(), now)))
+            .map(|(index, entry)| {
+                (index, frecency_score(store, entry.frecency_key.as_deref(), now))
+            })
             .collect();
-        let compare = |a: &(usize, f64), b: &(usize, f64)| {
-            b.1.total_cmp(&a.1).then(a.0.cmp(&b.0))
-        };
+        let compare = |a: &(usize, f64), b: &(usize, f64)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
         // The provider index breaks every tie, so partial selection preserves the full-sort prefix.
         if scored.len() > left {
             scored.select_nth_unstable_by(left, compare);

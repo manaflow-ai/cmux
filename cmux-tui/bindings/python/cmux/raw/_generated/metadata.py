@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '5c072a134dd7c7598d8ccee8b61f3c724ed92fc7b4ff6868f93f6b3107a66c6e'
+IR_SHA256 = 'fedf25a37427cbebec0885466d06790896f4fe40f0dbbace1242018be900fa77'
 
 
 @dataclass(frozen=True)
@@ -493,6 +493,7 @@ COMMANDS = {
             'expected_revision': CommandFieldMetadata(None, None),
             'mutation_id': CommandFieldMetadata(None, None),
             'origin': CommandFieldMetadata(None, None),
+            'tab': CommandFieldMetadata(12, 'terminal-by-tab-v1'),
             'terminal_id': CommandFieldMetadata(None, None),
             'terminal_incarnation': CommandFieldMetadata(None, None),
         },
@@ -2025,6 +2026,7 @@ COMMANDS = {
         None,
         {
             'after': CommandFieldMetadata(12, 'list-workspaces-page-v1'),
+            'have': CommandFieldMetadata(12, 'list-workspaces-have-v1'),
             'known': CommandFieldMetadata(12, 'list-workspaces-known-v1'),
             'limit': CommandFieldMetadata(12, 'list-workspaces-limit-v1'),
             'since': CommandFieldMetadata(None, 'workspace-list-delta-v1'),
@@ -3169,6 +3171,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'tab': CommandFieldMetadata(12, 'terminal-by-tab-v1'),
             'terminal_id': CommandFieldMetadata(None, None),
         },
     ),

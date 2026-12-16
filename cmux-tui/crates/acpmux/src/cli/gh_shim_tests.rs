@@ -43,11 +43,11 @@ fn each_supported_form_names_its_action() {
         (r.branch.as_deref(), r.body.as_deref(), r.base.as_deref()),
         (Some("agent/current"), Some("<b.md>"), Some("main"))
     );
+    assert_eq!(parse("pr create --title=t").unwrap().action, GithubAction::PrCreate);
 }
 
 #[test]
-fn only_a_draft_pull_request_and_one_body_and_repo() {
-    assert!(parse("pr create --title t").is_err());
+fn one_body_and_repo_are_allowed_for_pull_requests() {
     assert!(parse("issue create --title t --body a --body-file b").is_err());
     assert!(parse("repo view o/r --repo o/s").is_err());
     assert!(parse("issue create --title a --title b").is_err());

@@ -367,6 +367,94 @@ describe("chatPage", () => {
     await next;
   });
 
+  test("contiguous pagination and queue updates never inspect retained row gap flags", () => {
+    const store = new ChatRowStore();
+    store.open("c");
+    store.applyBatch([
+      {
+        kind: "chatWindow",
+        replaces: true,
+        window: {
+          sid: "c",
+          cursor: 10,
+          edition: 1,
+          rows: range(1_024),
+          hasBefore: false,
+          hasAfter: false,
+        },
+      },
+    ]);
+    const held = store.snapshot("c")!.rows;
+    let gapReads = 0;
+    for (const entry of held) {
+      const gap = entry.gapBefore;
+      Object.defineProperty(entry, "gapBefore", {
+        configurable: true,
+        get() {
+          gapReads += 1;
+          return gap;
+        },
+      });
+    }
+    for (let i = 0; i < 20; i += 1) {
+      store.setAnchor("c", "end");
+      expect(store.edge("c", "before")).toBe(1);
+      store.applyBatch([
+        { kind: "chatOp", sid: "c", replay: false, op: { op: "queue", seq: 11 + i, count: i + 1 } },
+      ]);
+      expect(store.snapshot("c")!.canLoadOlder).toBe(false);
+      store.setAnchor("c", { rowId: 1, side: "around" });
+      expect(store.edge("c", "after")).toBe(1_024);
+    }
+    expect(gapReads).toBe(0);
+    expect(store.snapshot("c")!.rows).toBe(held);
+  });
+
+  test("indexed pagination edges agree with a row scan through gaps, patches, pages and replacements", async () => {
+    const { send, store, host } = await opened();
+    const check = () => {
+      const rows = store.snapshot("c")!.rows;
+      for (let id = 0; id <= 46; id += 1) {
+        store.setAnchor("c", { rowId: id, side: "around" });
+        let at = rows.findIndex((entry) => entry.id >= id);
+        if (at < 0) at = rows.length - 1;
+        let before = at;
+        let after = at;
+        while (before > 0 && !rows[before]!.gapBefore) before -= 1;
+        while (after + 1 < rows.length && !rows[after + 1]!.gapBefore) after += 1;
+        expect(store.edge("c", "before")).toBe(rows[before]?.id ?? null);
+        expect(store.edge("c", "after")).toBe(rows[after]?.id ?? null);
+      }
+      store.setAnchor("c", "end");
+    };
+    send(window(range(5)));
+    check();
+    send(window(range(5, 20), { hasBefore: true }, false));
+    send(window(range(5, 40), { hasBefore: true }, false));
+    expect(store.snapshot("c")!.rows.filter((entry) => entry.gapBefore).map((entry) => entry.id)).toEqual([20, 40]);
+    check();
+    send(op({ op: "patch", row: row(20, { rev: 2 }) }));
+    check();
+    expect(host.page("c", "before")).toBe(true);
+    send({
+      kind: "chatPage",
+      page: { sid: "c", edition: 1, rows: range(15, 25), hasBefore: true, hasAfter: true },
+    });
+    check();
+    expect(store.snapshot("c")!.rows.filter((entry) => entry.gapBefore).map((entry) => entry.id)).toEqual([20, 25]);
+    expect(host.page("c", "before")).toBe(true);
+    send({
+      kind: "chatPage",
+      page: { sid: "c", edition: 1, rows: range(24), hasBefore: false, hasAfter: true },
+    });
+    check();
+    expect(store.snapshot("c")!.rows.some((entry) => entry.gapBefore)).toBe(false);
+    send(window(range(4, 10)));
+    check();
+    send(window([]));
+    check();
+  });
+
   test("a page merges at the edge it was asked from, refused rows stay holes", async () => {
     const { send, store, host, calls } = await opened();
     send(window(range(3, 10), { hasBefore: true }));

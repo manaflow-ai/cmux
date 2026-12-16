@@ -50,9 +50,9 @@ use windows_sys::Win32::System::Threading::{
 #[cfg(test)]
 mod claude_worktree_tests;
 mod codex_trust;
-mod kiro_global;
 #[cfg(test)]
 mod installed_commands_tests;
+mod kiro_global;
 mod legacy_hooks;
 mod message_hooks;
 mod resume_offer;
@@ -117,6 +117,10 @@ pub fn is_owned_hook_command(command: &str) -> bool {
 }
 
 const COMMAND_MARKER: &str = "cmux-tui-journal-hook";
+// Classic cmux used this marker in the per-user Muse hook scripts. Treat those
+// entries as ours so upgrading to the environment-independent helper removes
+// stale hooks that still point at a retired Classic socket.
+const LEGACY_CLASSIC_MUSE_MARKER: &str = "cmux-muse-hook-v1";
 const PLUGIN_MARKER: &str = "cmux-tui-journal-plugin";
 const ACTIVATION_NOTE: &str = "Providers load hooks at process start; launch or restart agents inside a cmux-tui terminal so CMUX_TUI_SOCKET and CMUX_TUI_HOOK are inherited.";
 const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
@@ -1966,6 +1970,7 @@ fn rewrite_command_entries(entries: &mut Vec<Value>) {
 
 fn is_owned_command(command: &str) -> bool {
     command.contains(COMMAND_MARKER)
+        || command.contains(LEGACY_CLASSIC_MUSE_MARKER)
         || command.contains("cmux-tui-agent-hook")
         || (command.contains("cmux-tui-hook") && command.contains("--source"))
 }
@@ -2048,6 +2053,7 @@ fn json_hook_state(root: &Map<String, Value>, provider: Provider) -> &'static st
     let owned = |value: &Value| {
         visit_strings(value, &mut |value| {
             value.contains(COMMAND_MARKER)
+                || value.contains(LEGACY_CLASSIC_MUSE_MARKER)
                 || value.contains("cmux-tui-agent-hook")
                 || value.contains("cmux-tui-cmux-irc")
         })
