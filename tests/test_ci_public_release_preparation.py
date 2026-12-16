@@ -118,6 +118,9 @@ class TagRoute(unittest.TestCase):
                         workflow_id=227907677, path=".github/workflows/release.yml",
                         display_title="Prepare public v2.0.1 draft 19 all", head_repository={"id": 1144115288})
         self.jobs, self.artifacts, self.zips = [], [], {}
+        self.latest = dict(draft=False, prerelease=False, assets=[
+            dict(name=n, state="uploaded", size=100, digest="sha256:"+hashlib.sha256(n.encode()).hexdigest())
+            for n in ("appcast.xml", "appcast-arm64.xml", "appcast-x86_64.xml")])
         self.runs = [self.run]
         self.sha_at_tag = self.sha
         for i, arch in enumerate(("arm64", "x86_64", "universal")):
@@ -140,6 +143,8 @@ class TagRoute(unittest.TestCase):
                               steps=[dict(name=f"Retain the prepared public release receipt for {arch}", conclusion="success")]))
 
     def read(self, path):
+        if path == "releases/latest":
+            return self.latest
         if path == "commits/" + self.ref:
             return {"sha": self.sha_at_tag}
         if path == "git/ref/tags/v2.0.1":
@@ -170,6 +175,11 @@ class TagRoute(unittest.TestCase):
         self.assertEqual(result["build"], "118")
         self.assertEqual(result["draft"], "19")
         self.assertEqual(result["attempt"], "2")
+
+    def test_previous_pins_must_come_from_uploaded_release_feeds(self):
+        for key, value in (("state", "starter"), ("digest", None), ("name", "missing.xml")):
+            with self.subTest(key=key), patch.dict(self.latest["assets"][0], {key: value}), self.assertRaises(ValueError):
+                self.route()
 
     def test_cli_and_tag_summary_round_trip(self):
         import public_release_tag as router
