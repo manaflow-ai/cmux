@@ -103,7 +103,9 @@ impl ReclaimHold {
         let Some(mut events) = self.held.take() else { return Vec::new() };
 
         if let Some(grid) = grid
-            && let Some(start) = events.iter().rposition(|event| *event == Event::HostGrid(grid))
+            && let Some(start) = events
+                .iter()
+                .rposition(|event| matches!(event, Event::HostGrid(event_grid) if *event_grid == grid))
             && start > 0
         {
             let mut alternate = self.shown_alternate;
