@@ -4,8 +4,7 @@ import AppKit
 import Testing
 
 /// The Chief Settings card in words a person reads: effort levels by name, not the brain's ids
-/// ("xhigh"); counts with their plural ("1 tool call"); and one Diagnostics control for
-/// VoiceOver and Tab, not the triangle and its title as two.
+/// ("xhigh"); counts with their plural ("1 tool call"); and no Diagnostics control in the V3 card.
 @MainActor @Suite struct HomeChiefSettingsWordsTests {
     @Test func effortLevelsShowByName() {
         var snapshot = HomeChiefSnapshot(harness: nil, model: nil, effort: nil, avatar: nil, turns: [])
@@ -25,14 +24,18 @@ import Testing
         #expect(HomeEngineStrings.lastTurn(many).contains("3 tool calls (0 failed)"))
     }
 
-    @Test func diagnosticsIsOneControl() {
+    /// The V3 minimal control card (cmux#77080) cut Diagnostics from the popover.
+    /// VoiceOver and Tab find no Diagnostics element, while they still find the card's own controls.
+    @Test func thePopoverHasNoDiagnosticsControl() {
         let home = FileManager.default.temporaryDirectory
         // This Mac's brain with no daemon connected: it reads the files and sets nothing.
         let view = HomeChiefSettingsView(muxHome: home, source: HomeChiefLocalEngine(files: HomeChiefFiles(muxHome: home), connection: { nil }))
         // The tree as VoiceOver walks it: a button is never an element itself, its cell is, so a
         // walk of views' isAccessibilityElement() finds nothing.
-        let named = AccessibilityAudit().nodes(under: view).filter { $0.label == HomeEngineStrings.diagnostics }
-        #expect(named.map(\.role) == [.disclosureTriangle])
-        #expect(named.first?.element === view.diagnosticsToggle.cell)
+        let nodes = AccessibilityAudit().nodes(under: view)
+        #expect(nodes.contains { $0.label == HomeEngineStrings.harness }, "the walk reaches the card's controls")
+        #expect(nodes.filter { $0.label == HomeEngineStrings.diagnostics }.isEmpty)
+        #expect(!view.showsDiagnostics)
+        #expect(view.diagnosticsToggle.superview == nil)
     }
 }

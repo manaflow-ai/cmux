@@ -8,9 +8,9 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// Bubble Style and Chat Colors in the Chief Settings popover's Appearance section (Leo 2026-10-20: "being
-/// able to opt into themed messages and whatnot ... it's just so awkward"): the popover's picker reads and
-/// writes `home.chiefBubbleStyle`, the setting Settings > Home > Chief Chat shows, and Chat Colors opens the panel.
+/// Bubble Style and Chat Colors (Leo 2026-10-20: "being able to opt into themed messages and whatnot ... it's
+/// just so awkward"): the picker reads and writes `home.chiefBubbleStyle`, the setting Settings > Home > Chief
+/// Chat shows, and Chat Colors opens the panel. The V3 popover (cmux#77080) leaves both to Settings.
 @MainActor @Suite(.serialized) struct HomeChiefChatLookRowsTests {
     struct Harness {
         let settings: SettingsController
@@ -49,18 +49,22 @@ import Testing
         return (view, rows)
     }
 
-    @Test func thePopoverShowsBubbleStyleAndChatColorsWithTheSettingsWords() async throws {
+    /// The V3 minimal control card (cmux#77080) cut Bubble Style and Chat Colors from the popover; they
+    /// stay in Settings > Home > Chief Chat. Installed in the popover, neither row nor its title shows
+    /// there, while the picker keeps the setting's own words and value.
+    @Test func thePopoverLeavesBubbleStyleAndChatColorsToSettings() async throws {
         let h = try await make("{}")
         let (view, rows) = popover(h.settings)
-        #expect(!view.appearanceRows.isHidden, "the Appearance section shows once it has the rows")
-        // Each row is its label's cell, then the control (HomeChiefSettingsView.row); the label is a ThemedLabel.
-        func label(in view: NSView) -> String? {
-            (view as? ChromeLabel)?.stringValue ?? view.subviews.lazy.compactMap(label(in:)).first
+        #expect(rows.style.superview == nil && rows.colors.superview == nil)
+        #expect(view.appearanceRows.arrangedSubviews.isEmpty)
+        func labels(in view: NSView) -> [String] {
+            ((view as? ChromeLabel).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(labels(in:))
         }
-        let titles = view.appearanceRows.arrangedSubviews.compactMap { row in
-            (row as? NSStackView)?.arrangedSubviews.first.flatMap(label(in:))
-        }
-        #expect(titles.contains(SettingsSchema.descriptor(for: HomeChiefBubbleStyleSetting.configPath)?.title ?? "-"))
+        let shown = labels(in: view)
+        #expect(!shown.isEmpty, "the walk reaches the card's labels")
+        #expect(!shown.contains(HomeChiefChatLookRows.title))
+        #expect(!shown.contains(rows.colors.accessibilityLabel() ?? "-"))
+        #expect(HomeChiefChatLookRows.title == SettingsSchema.descriptor(for: HomeChiefBubbleStyleSetting.configPath)?.title)
         #expect(rows.style.itemTitles == ["iMessage", "Theme"])
         // Unset: iMessage, the default (no default flips here).
         #expect(rows.style.selectedItem?.representedObject as? String == "imessage")
