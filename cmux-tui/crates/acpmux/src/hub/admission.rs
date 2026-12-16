@@ -20,14 +20,7 @@
 //!   that is no person's, not forced, that no peer took, and whose measured cost does not
 //!   fit the host's measured room (`admission_cost.rs`: a Codex harness costs what Codex
 //!   sessions here use, about nothing) is refused, naming where to start it
-//!   ([`holds_saturated`]). The live count is no part of it.
-//!   At or past `lanes.max_lanes`, a create that is no person's, not forced, not the Chief's
-//!   and that no peer took waits for a slot, then is refused, unless the host measures as not
-//!   slowing down ([`cap_held_why`]): the rule cmux-infra's `lane_admission.verdict` and
-//!   `cap_lifted` apply to the shim's starts, so a start straight to the daemon meets the same
-//!   cap (an agent host at 23 live lanes on a cap of 12, 2026-12-16). On unless
-//!   this machine's `lanes.hold_saturated` is `false` or `ACPMUX_SATURATED_HOLD` is `0`
-//!   ([`over_cap_hold_on`]).
+//!   ([`holds_saturated`]). The live count is no part of it; the cap holds: `admission_cap.rs`.
 //!   The registry is `FLEET_REGISTRY` when set,
 //!   else the first that exists of `~/.ssh/config.d/fleet-registry.json` (the
 //!   copy `reach --install` renders) and leo-workspace's own
@@ -42,7 +35,7 @@
 //! for a moment, keeps its last good copy; with none the cap is unknown, which
 //! is logged and admitted, and a `FLEET_REGISTRY` that is missing counts as one
 //! that cannot be read. `_meta.acpmux.forceAdmit` (`acpmux new --force-admit`)
-//! remains accepted for compatibility; floors and host caps never refuse a session. The one cap that refuses is an agent lane's fan-out cap (`lane_fanout.rs`), which `--force-admit` passes with a warning. `session/new` (with no adopt, or an adopt that may fork), `session/fork`,
+//! remains accepted for compatibility; floors never refuse a session, and a host cap holds only as `admission_cap.rs` says. The other cap that refuses is an agent lane's fan-out cap (`lane_fanout.rs`), which `--force-admit` passes with a warning. `session/new` (with no adopt, or an adopt that may fork), `session/fork`,
 //! the composer's aside (`_acpmux/ask`) and sub-session starts are checked; a
 //! send, a resume, a restart, an adopt that never forks, a side chat (`btw.rs`)
 //! and a handoff target never are. A Claude create while the sr2 model pool is short starts with a
@@ -153,83 +146,6 @@ pub(crate) fn saturated_hold_on(
     }
 }
 
-/// Load per core at which a host counts as slowing down (cmux-infra `measured_capacity.SLOW_LOAD_PER_CORE`).
-const SLOW_LOAD_PER_CORE: f64 = 2.0;
-
-/// Whether a create at or past this host's `lanes.max_lanes` waits for a slot ([`cap_held_why`]):
-/// on for every registry machine with a cap, off when its own `lanes.hold_saturated` is `false`
-/// or `SATURATED_HOLD_ENV` is `0`. `1` changes nothing here: the cap applies all the same.
-pub(crate) fn over_cap_hold_on(
-    registry: Option<&Value>,
-    machine: Option<&str>,
-    env: impl Fn(&str) -> Option<String>,
-) -> bool {
-    if env(SATURATED_HOLD_ENV).as_deref().map(str::trim) == Some("0") {
-        return false;
-    }
-    let own = machine.and_then(|m| {
-        registry?.get("machines")?.get(m)?.pointer("/lanes/hold_saturated")?.as_bool()
-    });
-    own != Some(false)
-}
-
-/// Why a host at or past its `lanes.max_lanes` takes no more now, or `None` when it measures as
-/// not slowing down (the cap lifts), as cmux-infra's `lane_admission.cap_lifted` judges a shim
-/// start: its load per core was read and is under `lanes.max_cpu_fraction` (at most
-/// [`SLOW_LOAD_PER_CORE`]), the host budget does not read it saturated (`busy`), and one more
-/// session fits its measured room (`fits`, `admission_cost::fits`). Unread load holds the cap.
-/// `lanes`: this machine's registry `lanes`; `health`: its reading (`Room::of`'s fields).
-pub(crate) fn cap_held_why(
-    lanes: Option<&Value>,
-    health: &Value,
-    busy: bool,
-    fits: bool,
-) -> Option<String> {
-    let num = |p: &str| health.pointer(p).and_then(Value::as_f64).filter(|v| v.is_finite());
-    let cores = num("/pressure/cores").or_else(|| num("/cpus")).filter(|c| *c > 0.0);
-    let Some((load, cores)) = num("/pressure/load1").zip(cores) else {
-        return Some("its load could not be read".into());
-    };
-    if busy {
-        return Some("the host budget reads it saturated".into());
-    }
-    let declared = lanes
-        .and_then(|l| l.get("max_cpu_fraction"))
-        .and_then(Value::as_f64)
-        .filter(|f| f.is_finite() && *f > 0.0);
-    let share = declared.map_or(SLOW_LOAD_PER_CORE, |f| f.min(SLOW_LOAD_PER_CORE));
-    let per_core = load / cores;
-    if per_core >= share {
-        return Some(format!("its load is {per_core:.2} a core, at or over {share}"));
-    }
-    (!fits).then(|| "one more session does not fit its measured room".into())
-}
-
-/// The refusal of a create at or past `lanes.max_lanes` whose cap did not lift ([`cap_held_why`]).
-fn over_cap_refusal(
-    live: usize,
-    max: u64,
-    why: &str,
-    suggested: Option<&str>,
-    scaling: bool,
-) -> RpcError {
-    let host = super::start_gate::host_label();
-    let next = match suggested {
-        Some(peer) => format!(
-            "Next: start it on {peer} (`acpmux new --machine {peer}`), or `--machine auto`."
-        ),
-        None if scaling => {
-            "Next: a machine is being added; start it with `--machine auto` once it joins.".into()
-        }
-        None => "Next: start it with `--machine auto` once a host has room.".into(),
-    };
-    let message = format!(
-        "new session refused: {host} has {live} live sessions, at or past its cap of {max} (lanes.max_lanes), and {why}. {next} Override: acpmux new --force-admit, or {SATURATED_HOLD_ENV}=0 on this host.",
-    );
-    let data = json!({"live": live, "max": max, "overCap": why, "suggestedHost": suggested});
-    super::subsession_guard::refusal(REASON, message, data)
-}
-
 /// Whether a create past this host's cap is refused because the host is saturated too:
 /// starting another session on a host already too loaded to answer slows every session it has.
 /// `on`: [`saturated_hold_on`]. `busy`: the host-budget verdict reads the host saturated, so a
@@ -262,33 +178,10 @@ pub(crate) fn would_hold(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> bo
     on && busy && !moved && !ask.person && !(ask.force && ask.can_force)
 }
 
-/// The refusal of [`holds_saturated`], naming where to start instead. `cost`: what the new
-/// session costs against the host's room (`admission_cost::describe`).
-fn saturated_refusal(
-    live: usize,
-    cost: &str,
-    why: &str,
-    suggested: Option<&str>,
-    scaling: bool,
-) -> RpcError {
-    let host = super::start_gate::host_label();
-    let next = match suggested {
-        Some(peer) => format!(
-            "Next: start it on {peer} (`acpmux new --machine {peer}`), or `--machine auto`."
-        ),
-        None if scaling => {
-            "Next: a machine is being added; start it with `--machine auto` once it joins.".into()
-        }
-        None => {
-            "Next: no connected host has room; start it with `--machine auto` once one does.".into()
-        }
-    };
-    let message = format!(
-        "new session refused: {host} is saturated ({why}) and {cost}, so it does not fit ({live} live sessions); a session here would slow the ones it has. {next} Override: acpmux new --force-admit, or {SATURATED_HOLD_ENV}=0 on this host.",
-    );
-    let data = json!({"live": live, "cost": cost, "saturated": why, "suggestedHost": suggested});
-    super::subsession_guard::refusal(REASON, message, data)
-}
+use cap::saturated_refusal;
+
+#[path = "admission_cap.rs"]
+pub(crate) mod cap;
 
 /// How long a create the saturated hold refuses waits for a slot before it is refused.
 pub(crate) const SLOT_QUEUE_BOUND: std::time::Duration = std::time::Duration::from_secs(90);
@@ -302,11 +195,11 @@ fn slot_queue() -> &'static tokio::sync::Mutex<()> {
     QUEUE.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-/// Whether `e` is [`saturated_refusal`] or [`over_cap_refusal`]: the refusals waiting can lift.
+/// Whether `e` is [`saturated_refusal`] or `admission_cap::refusal`: refusals waiting can lift.
 pub(crate) fn is_slot_refusal(e: &RpcError) -> bool {
     e.data.as_ref().is_some_and(|d| {
         d.get("reason").and_then(Value::as_str) == Some(REASON)
-            && (d.get("saturated").is_some() || d.get("overCap").is_some())
+            && (d.get("saturated").is_some() || d.get(cap::FIELD).is_some())
     })
 }
 
@@ -315,13 +208,8 @@ fn slot_note(refusal: &RpcError) -> Value {
     let field =
         |k: &str| refusal.data.as_ref().and_then(|d| d.get(k)).cloned().unwrap_or(Value::Null);
     let secs = SLOT_QUEUE_BOUND.as_secs();
-    let why = if field("overCap").is_null() {
-        "is saturated and this session does not fit its room"
-    } else {
-        "is at its lane cap (lanes.max_lanes) and not measured as idle enough for one more"
-    };
     json!({
-        "warning": format!("This host {why}: this start is waiting for a slot (up to {secs} s)."),
+        "warning": format!("This host {}: this start is waiting for a slot (up to {secs} s).", cap::waits_on(&field(cap::FIELD))),
         "live": field("live"),
         "cost": field("cost"),
         "maxLanes": field("max"),
@@ -952,11 +840,8 @@ impl Hub {
         let moved = admitted.placed.is_some() || admitted.freed.is_some();
         let live = counted_live;
         let max = verdict.over.as_ref().map(|o| o.max);
-        // At or past lanes.max_lanes, a create the cap may hold is measured too (`cap_held_why`).
-        let cap_hold = verdict.over.is_some()
-            && over_cap_hold_on(registry.as_deref(), machine.as_deref(), |k| std::env::var(k).ok())
-            && would_hold(true, true, ask, moved)
-            && !ask.chief;
+        let holdable = verdict.over.is_some() && would_hold(true, true, ask, moved) && !ask.chief;
+        let cap_hold = cap::on_here(registry.as_deref(), machine.as_deref(), holdable);
         let room = if would_hold(hold_on, busy, ask, moved) || cap_hold {
             let family = self.admission_family(ask.harness.as_deref()).await;
             let (roots, families) = self.usage_roots();
@@ -992,11 +877,29 @@ impl Hub {
                 "session/new measured admission: {cost}"
             );
         }
-        if !fits && holds_saturated(hold_on, busy, ask, moved) {
+        let lanes = cap::lanes(registry.as_deref(), machine.as_deref());
+        let over = cap_hold.then(|| cap::held_why(lanes, &here.health, busy, fits)).flatten();
+        if over.is_some() || (!fits && holds_saturated(hold_on, busy, ask, moved)) {
             let suggested = peers
                 .as_ref()
                 .filter(|p| super::admission_scale_up::room_elsewhere(p).is_some())
                 .and_then(|p| p.get("pick").and_then(Value::as_str).map(str::to_owned));
+            if let Some(over) = &over {
+                tracing::warn!(
+                    caller = ask.who,
+                    live,
+                    max,
+                    over,
+                    "session/new held: at its lane cap"
+                );
+                return Err(cap::refusal(
+                    live,
+                    max.unwrap_or_default(),
+                    over,
+                    suggested.as_deref(),
+                    scaling_up,
+                ));
+            }
             let why = shadow.get("reason").and_then(Value::as_str).unwrap_or("saturated");
             let cost = room.as_ref().map_or("", |(_, c)| c.as_str());
             tracing::warn!(
@@ -1007,20 +910,6 @@ impl Hub {
                 "session/new refused: saturated and past its measured room: {cost}"
             );
             return Err(saturated_refusal(live, cost, why, suggested.as_deref(), scaling_up));
-        }
-        let lanes = registry
-            .as_deref()
-            .zip(machine.as_deref())
-            .and_then(|(r, m)| r.get("machines")?.get(m)?.get("lanes"));
-        if let Some(why) = cap_hold.then(|| cap_held_why(lanes, &here.health, busy, fits)).flatten()
-        {
-            let suggested = peers
-                .as_ref()
-                .filter(|p| super::admission_scale_up::room_elsewhere(p).is_some())
-                .and_then(|p| p.get("pick").and_then(Value::as_str).map(str::to_owned));
-            let max = max.unwrap_or_default();
-            tracing::warn!(caller = ask.who, live, max, why, "session/new held: at its lane cap");
-            return Err(over_cap_refusal(live, max, &why, suggested.as_deref(), scaling_up));
         }
         admitted.warning = match (&verdict.over, &peers) {
             (Some(over), Some(peers)) => Some(self.over_cap_warning(over, peers, ask, scaling_up)),

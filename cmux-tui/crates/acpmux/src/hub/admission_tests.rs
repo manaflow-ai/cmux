@@ -617,17 +617,17 @@ fn a_create_past_the_lane_cap_is_held_unless_the_host_is_not_slowing() {
     let lanes = json!({"max_lanes": 12, "max_cpu_fraction": 0.5});
     let health = |load: f64| json!({"pressure": {"load1": load, "cores": 15.0}});
     // load 12 on 15 cores is 0.8 a core, over its 0.5: held.
-    let why = cap_held_why(Some(&lanes), &health(12.0), false, true).expect("held");
+    let why = cap::held_why(Some(&lanes), &health(12.0), false, true).expect("held");
     assert!(why.contains("0.80 a core"), "{why}");
     // quiet (load 3 on 15 cores), not saturated, room for one more: the cap lifts.
-    assert_eq!(cap_held_why(Some(&lanes), &health(3.0), false, true), None);
+    assert_eq!(cap::held_why(Some(&lanes), &health(3.0), false, true), None);
     // saturated, or no room for one more, or load unread: held.
-    assert!(cap_held_why(Some(&lanes), &health(3.0), true, true).is_some());
-    assert!(cap_held_why(Some(&lanes), &health(3.0), false, false).is_some());
-    assert!(cap_held_why(Some(&lanes), &json!({}), false, true).is_some());
+    assert!(cap::held_why(Some(&lanes), &health(3.0), true, true).is_some());
+    assert!(cap::held_why(Some(&lanes), &health(3.0), false, false).is_some());
+    assert!(cap::held_why(Some(&lanes), &json!({}), false, true).is_some());
     // no declared fraction: the slowing line is 2 a core.
-    assert_eq!(cap_held_why(None, &health(25.0), false, true), None);
-    assert!(cap_held_why(None, &health(30.0), false, true).is_some());
+    assert_eq!(cap::held_why(None, &health(25.0), false, true), None);
+    assert!(cap::held_why(None, &health(30.0), false, true).is_some());
 }
 
 /// The cap's hold is on for every registry machine; its own `hold_saturated: false` or env `0`
@@ -640,10 +640,10 @@ fn the_lane_cap_hold_is_on_and_its_refusal_waits_for_a_slot() {
         "lane-host": {"lanes": {"max_lanes": 12}},
         "quiet": {"lanes": {"max_lanes": 12, "hold_saturated": false}}
     }});
-    assert!(over_cap_hold_on(Some(&reg), Some("lane-host"), none));
-    assert!(!over_cap_hold_on(Some(&reg), Some("quiet"), none));
-    assert!(!over_cap_hold_on(Some(&reg), Some("lane-host"), env0));
-    let held = over_cap_refusal(23, 12, "its load is 0.80 a core, at or over 0.5", None, false);
+    assert!(cap::hold_on(Some(&reg), Some("lane-host"), none));
+    assert!(!cap::hold_on(Some(&reg), Some("quiet"), none));
+    assert!(!cap::hold_on(Some(&reg), Some("lane-host"), env0));
+    let held = cap::refusal(23, 12, "its load is 0.80 a core, at or over 0.5", None, false);
     assert!(is_slot_refusal(&held));
     let note = slot_note(&held);
     assert_eq!(note["queued"], json!(true));
