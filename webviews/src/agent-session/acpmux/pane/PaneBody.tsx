@@ -1476,6 +1476,7 @@ export function drawPaneBody({
                     )}
                     <ChatHeaderTools
                       chat={snapshot.sessionId}
+                      newTab={showNewTab}
                       nativeRowTools={{
                         enabled: nativeHeaderTools,
                         hostCapable: tabRow.nativeRowTools === true,
