@@ -367,3 +367,41 @@ test("a slider drag keeps one preview at a time on the host and ends on the last
   expect(previews.map((preview) => preview.value)).toEqual([0, 1]);
   store.dispose();
 });
+
+test("a host-op control shows the pick at once, goes back on a failure and follows the host after", async () => {
+  const { useHeldValue } = await import("./heldValue");
+  const { createElement, useState } = await import("react");
+  const { renderCard } = await import("./testing");
+  let answer: (ok: boolean) => void = () => {};
+  let setHost: (value: string) => void = () => {};
+  let pick: (value: string) => void = () => {};
+  function Probe() {
+    const [host, setHostValue] = useState("a");
+    const [shown, hold] = useHeldValue(host);
+    setHost = setHostValue;
+    pick = (value) => hold(value, () => new Promise<boolean>((resolve) => (answer = resolve)));
+    return createElement("output", { "data-shown": shown });
+  }
+  const page = await renderCard(createElement(Probe));
+  const shown = () => page.container.querySelector("output")!.getAttribute("data-shown");
+  try {
+    await act(async () => pick("b"));
+    expect(shown()).toBe("b");
+    // Refused: back to the host's value.
+    await act(async () => answer(false));
+    expect(shown()).toBe("a");
+    // Taken, and the host's re-read says the same: no flicker between the answer and the read.
+    await act(async () => pick("c"));
+    await act(async () => answer(true));
+    expect(shown()).toBe("c");
+    await act(async () => setHost("c"));
+    expect(shown()).toBe("c");
+    // Taken, but the host's state then says something else: the host wins.
+    await act(async () => pick("d"));
+    await act(async () => answer(true));
+    await act(async () => setHost("e"));
+    expect(shown()).toBe("e");
+  } finally {
+    page.unmount();
+  }
+});
