@@ -156,6 +156,37 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
     }
     @MainActor private static var warming: Set<Key> = []
 
+    /// From a transcript cell's width to its agent card's body: the cell's 20 pt margins and the card's
+    /// 14 pt padding, each side (`ChatSteadyHeights.measure`, `AgentIncomingCard.card`).
+    static let cardBodyInset: CGFloat = 2 * 20 + 2 * 14
+
+    /// The long body `row` draws here: another agent's one-message card (a notice folds instead,
+    /// `ChatLongBody`; a card of several messages opens them one by one).
+    nonisolated static func longBody(of row: ChatRow) -> String? {
+        let incoming: AgentIncoming?
+        switch row.kind {
+        case .incoming(let card, _, _): incoming = card
+        case .steer(let message): incoming = message.incoming
+        default: incoming = nil
+        }
+        guard let incoming, !incoming.isNotice, incoming.messages.count == 1 else { return nil }
+        let text = incoming.messages[0].text
+        return text.utf8.count > minBytes ? text : nil
+    }
+
+    /// Whether measuring `row` in a cell `cellWidth` wide lays nothing out here on the main thread: it
+    /// has no long body, or its body's parse and layout are known. When not, they are worked out off the
+    /// main thread (`warm`) and the row waits for them: a 16 KB agent message laid out inside an off-screen
+    /// measure took 13 to 17 ms of one frame while an older page went in (the chat bench's stream pass).
+    @MainActor static func isReady(_ row: ChatRow, cellWidth: CGFloat, category: UIContentSizeCategory) -> Bool {
+        guard let text = longBody(of: row) else { return true }
+        let width = cellWidth - cardBodyInset
+        guard width > 0 else { return true }
+        if supported[Supported(text: text, code: false)] == false || isLaidOut(text, width: width, category: category) { return true }
+        warm(text, width: width, category: category)
+        return false
+    }
+
     func makeUIView(context: Context) -> ChatNativeMarkdownBodyView {
         let view = ChatNativeMarkdownBodyView()
         view.setContentHuggingPriority(.required, for: .vertical)
