@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 private enum ForegroundProgramTyping {
     static func type(on connection: DaemonConnection, surface: SurfaceID, text: String) async throws {
@@ -11,6 +11,4 @@ private enum ForegroundProgramTyping {
     }
 }
 
-extension DaemonConnection {
-    public func typeToForegroundProgram(_ surface: SurfaceID, text: String) async throws { try await ForegroundProgramTyping.type(on: self, surface: surface, text: text) }
-}
+extension DaemonConnection { public func typeToForegroundProgram(_ surface: SurfaceID, text: String) async throws { try await ForegroundProgramTyping.type(on: self, surface: surface, text: text) } }
