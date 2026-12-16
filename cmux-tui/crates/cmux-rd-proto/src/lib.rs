@@ -9,6 +9,7 @@
 
 #[cfg(feature = "serde")]
 pub mod app_line;
+pub mod app_pane;
 mod bulk;
 pub mod clipboard;
 mod clock;
