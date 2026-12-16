@@ -193,7 +193,7 @@ const FEATURES: &[&str] = &[
     "eventPaging",
     "eventStream",
     "harnessInventory",
-    "inferenceMode",
+    crate::session_env::inference::FIELD,
     crate::last_reply::LAST_REPLY_FEATURE,
     "messageSuperseded",
     "permissionGroups",
