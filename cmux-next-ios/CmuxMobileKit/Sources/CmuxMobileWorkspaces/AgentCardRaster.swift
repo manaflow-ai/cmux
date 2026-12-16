@@ -358,7 +358,9 @@ private struct BarZoneCover: View {
             .opacity(shown ? 1 : 0)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+            // motion: allow a 0.2 s fade of a cover in place (nothing moves).
             .onAppear { withAnimation(.easeIn(duration: 0.2)) { shown = covers } }
+            // motion: allow the same fade in place, back out when the zoom turns to the grid (nothing moves).
             .onChange(of: covers) { _, covers in withAnimation(.easeInOut(duration: 0.18)) { shown = covers } }
     }
 }
