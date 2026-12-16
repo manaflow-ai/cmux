@@ -296,7 +296,7 @@ public final class LinuxMachine {
         case "webassembly_unavailable":
             String(localized: "WebAssembly is off on this iPhone (Lockdown Mode turns it off), so Linux can't run here.")
         case "boot_timeout":
-            String(localized: "Linux took too long to start. Restart to try again.")
+            String(localized: "Linux took too long to start on this iPhone.")
         case "asset_missing":
             String(localized: "Linux's files are missing from this build.")
         case "web_process_ended":

@@ -138,7 +138,7 @@ public struct LinuxAgentModel: Sendable {
         case (403, _):
             Failure(String(localized: "This account can't use cmux's models here yet (\(message))."))
         case (429, _):
-            Failure(String(localized: "The agent reached today's limit. Try again later."))
+            Failure(String(localized: "This account reached today's limit for the agent's models."))
         default:
             Failure(String(localized: "The model router answered \(status)\(message.isEmpty ? "" : ": \(message)")."))
         }
