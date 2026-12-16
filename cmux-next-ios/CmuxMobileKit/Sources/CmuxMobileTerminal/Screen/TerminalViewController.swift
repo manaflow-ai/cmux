@@ -2524,7 +2524,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             #if DEBUG
             // The bench's (`midReplayReports`): the count of the replay's first 7/8, heard now. Not once
             // a report counts every row the terminal holds: the replay's own is in then.
-            if rebuildAwaitsReport, let rebuild, TerminalScrollProbe.shared?.midReplayReports == true,
+            if rebuildAwaitsReport, let rebuild, TerminalScrollProbe.shared?.handsMidReplayReport() == true,
                let rows = surface.screenRows()?.count, rows > scrollbar.total, rows > rebuild.total {
                 let part = max(scrollbar.total, rebuild.total + (rows - rebuild.total) * 7 / 8)
                 probeNote("bench: a report from inside the replay, \(part) of \(rows) rows")

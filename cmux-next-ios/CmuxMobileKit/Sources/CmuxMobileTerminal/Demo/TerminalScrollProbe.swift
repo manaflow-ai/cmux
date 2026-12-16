@@ -178,6 +178,16 @@ public final class TerminalScrollProbe {
     /// hears a row count taken inside the replay before the replay's own. Ghostty reports from its
     /// renderer's thread, in no order with the feed's batches: seen once in thirty rebuilds.
     public var midReplayReports = false
+    private var replaysHeld = 0
+
+    /// Whether this replay's count is one from inside it (`midReplayReports`). Not the first
+    /// replay's: its rows come under a finger at the top of a screen's worth of rows, and no
+    /// deceleration is read before them.
+    public func handsMidReplayReport() -> Bool {
+        guard midReplayReports else { return false }
+        replaysHeld += 1
+        return replaysHeld > 1
+    }
 
     /// Decelerations as a person sees them, by the numbered line at the top of the page.
     private struct Fling {

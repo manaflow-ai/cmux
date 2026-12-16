@@ -64,8 +64,9 @@ import SwiftUI
 ///   a flick up from outside crosses that line, and the rows arrive in its deceleration.
 ///   `-CmuxMobileFloodBenchScrollTrackTop`: the probe also reads the line at the top of the page
 ///   on every frame of a deceleration (`fling` in the report).
-///   `-CmuxMobileFloodBenchMidReplayReport`: after each replay's last batch the screen hears a row
-///   count taken inside it first (7/8 of its rows), as the renderer's report can come.
+///   `-CmuxMobileFloodBenchMidReplayReport`: after a replay's last batch (the first one's apart)
+///   the screen hears a row count taken inside it first (7/8 of its rows), as the renderer's
+///   report can come.
 /// - `-CmuxMobileFloodBenchSeconds 10`: flood length (26 with a scroll script).
 /// - `-CmuxMobileFloodBenchIdleSeconds 12`: the idle phase's length (3), and the phase label
 ///   reads `ready` once it began (the history is in, nothing arrives): time for a gesture from
