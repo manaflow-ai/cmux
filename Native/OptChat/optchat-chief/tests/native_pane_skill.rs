@@ -38,7 +38,8 @@ fn the_native_pane_skill_ships_to_every_chief() {
         "sparse-checkout set --no-cone /Packages/Shared/CmuxRemoteLayerKit/",
         "--depth 1 --filter=blob:none origin \"$COMMIT\"",
         "ln -sfn \"$SDK\" \"$DIR/CmuxRemoteLayerKit\"",
-        "codesign --force --sign -",
+        // Sealed: library validation in effect, or cmux asks about each start of an added helper.
+        "codesign --force --sign - --options runtime",
         "helper check \"$APP\"",
         "helper open \"$APP\" --pane \"$PANE\" --focus",
         "helper shot \"$TAB\" --out",
@@ -60,6 +61,8 @@ fn the_native_pane_skill_ships_to_every_chief() {
         "declined",
         "timed_out",
         "not_signed",
+        "not_sealed",
+        "disable-library-validation",
         "not_responding",
         "protocol",
         "onLiveResize",

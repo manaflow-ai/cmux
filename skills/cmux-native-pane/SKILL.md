@@ -118,8 +118,11 @@ EOF
 running cmux app was built from, fetches the SDK of that commit (just its
 folder, a few seconds, once per commit) into a cache, builds, wraps the
 executable in a small `.app` (the tab then shows the app's name and icon) and
-signs it ad hoc: cmux shows only signed code, and an ad hoc signature
-(`codesign --sign -`) marks a build made on this Mac. The SDK has to come from
+signs it ad hoc with the hardened runtime: cmux shows only signed code, an ad
+hoc signature (`codesign --sign -`) marks a build made on this Mac, and the
+hardened runtime (`--options runtime`) has macOS check every library the app
+loads, without which cmux asks the person again each time it starts (`helper
+check` says `"sealed":false`). The SDK has to come from
 the same commit as the app (their protocol must match), and SwiftPM cannot
 depend on a folder inside a git repository, hence the fetch.
 
@@ -129,7 +132,7 @@ DIR=$HOME/cmux-helpers/$NAME
 cat > "$DIR/build.sh" <<'EOF'
 #!/bin/sh
 # Builds NAME.app beside this script (NAME is the folder's name) against the pane SDK of the
-# running cmux, and signs it ad hoc.
+# running cmux, and signs it ad hoc with the hardened runtime (entitlements.plist beside it, if any).
 set -eu
 DIR=$(cd "$(dirname "$0")" && pwd)
 NAME=$(basename "$DIR")
@@ -179,7 +182,11 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign - "$STAGE"
+if [ -f "$DIR/entitlements.plist" ]; then
+  codesign --force --sign - --options runtime --entitlements "$DIR/entitlements.plist" "$STAGE"
+else
+  codesign --force --sign - --options runtime "$STAGE"
+fi
 rm -rf "$DIR/$NAME.app"
 mv "$STAGE" "$DIR/$NAME.app"
 echo "$DIR/$NAME.app"
@@ -201,6 +208,15 @@ sign again after any change). For an icon, have it copy `AppIcon.icns` into
 `Contents/Resources` and add `<key>CFBundleIconFile</key><string>AppIcon</string>`
 to the Info.plist, before it signs.
 
+The hardened runtime keeps the camera and microphone from an app that does not
+ask for them: an app that uses either needs `entitlements.plist` beside
+`build.sh` with `com.apple.security.device.camera` or
+`com.apple.security.device.audio-input` set to true, and an
+`NSCameraUsageDescription` or `NSMicrophoneUsageDescription` line in the
+Info.plist. Never add `com.apple.security.cs.disable-library-validation` or
+`com.apple.security.get-task-allow`: either one unseals the app, and cmux asks
+about each start again.
+
 ## 3. Open it in a pane
 
 ```sh
@@ -209,7 +225,7 @@ APP=$HOME/cmux-helpers/Counter/Counter.app
 "$CMUX" --json helper check "$APP"
 ```
 
-You want `"signed":true` and `"built_here":true`. `"added":false` with a
+You want `"signed":true`, `"built_here":true` and `"sealed":true`. `"added":false` with a
 `next` is normal the first time: only the person can add a helper.
 
 Opening a helper they have not added shows cmux's approval card at the top
@@ -306,6 +322,7 @@ TAB` ends it and keeps the tab, `cmux tab TAB close` closes the tab.
 | --- | --- | --- |
 | `blocked: not_signed` | The file has no valid signature (a script, an edited or copied app). | Run `build.sh` again; `codesign --verify --verbose "$APP"` says why. Scripts and interpreters can never be helpers. |
 | `blocked: not_added` | The person has not added this code. | The pane offers Add; ask them to click it, or run `helper open` again (after 2 minutes if they declined). |
+| `blocked: not_sealed` | The person added it, but it is not signed with the hardened runtime (or its entitlements turn library checks off), so cmux asks about each start. | The pane offers Show Once. Sign it as `build.sh` does (`--options runtime`, no `disable-library-validation` or `get-task-allow`); `helper check` then says `"sealed":true`. |
 | `starting` that never ends | The app never connected or never drew. | `main.swift` must call `helper.run()` on the main thread. Run `"$APP/Contents/MacOS/Counter"` alone: it should say to start it from cmux and exit with status 64. |
 | `crashed: ...` | It crashed or exited non-zero; the reason follows. | See its output below. `the helper speaks protocol N, cmux M`: cmux was updated since the build; run `build.sh` again (it fetches the new SDK). |
 | `not_responding` | It took over 3 seconds to handle input. | Never block the main thread: do slow work in a `Task` or on a background queue, and update the view on the main actor. |
