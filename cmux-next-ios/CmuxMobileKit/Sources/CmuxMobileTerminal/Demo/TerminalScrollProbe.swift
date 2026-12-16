@@ -421,6 +421,11 @@ public final class TerminalScrollProbe {
         timeline.filter { $0.contains(text) }.count
     }
 
+    /// The newest of the timeline's notes that holds one of `texts`.
+    public func lastNote(containingAnyOf texts: [String]) -> String? {
+        timeline.last { note in texts.contains { note.contains($0) } }
+    }
+
     /// Returns once the page is committed with no finger, fling or glide on it.
     public func settled() async {
         await withCheckedContinuation { settleWaiters.append($0) }

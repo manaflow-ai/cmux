@@ -189,22 +189,28 @@ final class TerminalSettleWhileStreamingUITests: XCTestCase {
     }
 
     /// Jump to bottom from 10,000 rows up, in the same stream. The bench flings the page to the
-    /// oldest row held until it rests that far up (each fling brings 2,000 older rows); the pill
-    /// is tapped here, twice. A third jump is the bench's own, 150 ms after older rows were asked
-    /// for, so their replay rebuilds the terminal in the glide. Each time the page follows from
-    /// then on and is on the last row; no frame of a following page shows a blank row or goes
-    /// back up.
+    /// oldest row held (each fling brings 2,000 older rows). The first jump is the bench's own,
+    /// 60 ms after older rows were asked for that far up, so their replay rebuilds the terminal
+    /// in the glide. It comes first: the phone's copy of the terminal is full a few fetches
+    /// later, and no older rows are asked for then. The pill is tapped here for the two jumps
+    /// after it, the last from far up a full copy. Each time the page follows from then on and
+    /// is on the last row; no frame of a following page shows a blank row or goes back up.
     @MainActor
     func testJumpToBottomFromFarUpLandsOnTheLastRowWhileOutputComesInBursts() throws {
         let app = XCUIApplication()
         app.launchArguments += Self.bursts + ["-CmuxMobileFloodBenchScroll", "far", "-CmuxMobileFloodBenchSeconds", "30",
-                                              "-CmuxMobileFloodBenchHistoryRows", "40000"]
+                                              "-CmuxMobileFloodBenchHistoryRows", "40000",
+                                              // Asked by where the page is, 2,000 rows a fetch: asked by its speed, the
+                                              // bench's flings (the whole history in one) bring 6,000 at a time, and the
+                                              // copy is full before a fetch is asked for 10,000 rows up. How a jump glides
+                                              // and where it lands is the same.
+                                              "-CmuxMobileOlderRowsByPlace"]
         app.launch()
         defer { app.terminate() }
         let phase = app.staticTexts["flood-bench.phase"]
         XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
         let jump = app.buttons["terminal.jumpToBottom"]
-        for round in 1...2 {
+        for round in 2...3 {
             try reach(phase, "far-\(round)", timeout: 180)
             XCTAssertTrue(jump.waitForExistence(timeout: 5), "no Jump to bottom far up")
             keep(app, "jump-\(round)-far-up")
@@ -212,20 +218,22 @@ final class TerminalSettleWhileStreamingUITests: XCTestCase {
             hold(1.2)
             keep(app, "jump-\(round)-landed")
             XCTAssertFalse(jump.exists, "Jump to bottom still shows after its tap")
-            try reach(phase, "flood", timeout: 60)
+            // (The last jump ends the script: the result is waited for below.)
+            if round < 3 { try reach(phase, "flood", timeout: 60) }
         }
         let scroll = try result(app, name: "jump-far", timeout: 300)
-        keep(app, "jump-3-after-the-rebuild-in-the-glide")
+        keep(app, "jump-far-at-rest-after-the-stream")
         let timeline = scroll["timeline"] as? [String] ?? []
         let steps = scroll["steps"] as? [[String: Any]] ?? []
         XCTAssertEqual(steps.count, 3, "three jumps: \(steps)")
         XCTAssertEqual(scroll["unexpectedSteps"] as? Int, 0, "a jump from under 10,000 rows up, or one that did not follow, or never reached the last row: \(steps)")
-        // The third jump's glide had a rebuild in it.
-        let jumped = timeline.lastIndex { $0.contains("[jump 3]") && $0.contains("older rows asked") }
-        XCTAssertNotNil(jumped, "no older rows asked for before the third jump: \(timeline.suffix(30))")
-        if let jumped {
-            XCTAssertTrue(timeline[jumped...].contains { $0.contains("reset:") }, "no rebuild after the third jump: \(timeline[jumped...])")
-        }
+        // The first jump's glide had a rebuild in it: older rows were asked for with the page 10,000
+        // rows up (the step's `rowsUp`), their reset came before the glide ended and their rows
+        // were laid out after the tap.
+        XCTAssertEqual(steps.first?["rebuiltInGlide"] as? Bool, true, "no rebuild in the first jump's glide: \(steps.first ?? [:]); \(timeline.filter { $0.contains("[jump 1]") })")
+        XCTAssertEqual(steps.first?["copyFull"] as? Bool, false, "the phone's copy was full at the first jump: no older rows can come in its glide")
+        // The last jump was from far up a full copy.
+        XCTAssertEqual(steps.last?["copyFull"] as? Bool, true, "the phone's copy never filled: the last jump is not one from a full copy (\(steps))")
         XCTAssertEqual(timeline.filter { $0.contains("gate expired") }.count, 0, "a replay was not in by its deadline")
         for (key, stats) in scroll["phases"] as? [String: [String: Any]] ?? [:] where !key.hasPrefix("interacting") {
             XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")

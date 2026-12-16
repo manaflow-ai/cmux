@@ -54,10 +54,13 @@ import SwiftUI
 ///   placed where their rows do not belong, a reader's rows moving, blank rows, how far the page
 ///   is behind while it follows) and the summary gets `scroll`. `touch` measures the same with
 ///   no script, for gestures from outside (a finger, a UI test). `far` (with a history): the
-///   page is flung to the oldest row held, again and again, until it rests 10,000 rows above the
-///   newest; the phase label then reads `far-1` and the bench waits for Jump to bottom (a UI
-///   test's tap on the pill), twice. A third time it taps Jump to bottom itself, 150 ms after
-///   older rows were asked for, so their replay lands in the glide. `mark` (with a history):
+///   page is flung to the oldest row held, again and again, until older rows are asked for
+///   with the page 10,000 rows above the newest: the bench taps Jump to bottom itself 150 ms
+///   later, so their replay lands in the glide. Then the page is flung up again until it rests
+///   that far up, the phase label reads `far-2` and the bench waits for Jump to bottom (a UI
+///   test's tap on the pill); and once more (`far-3`), with the phone's copy full by then
+///   (with `-CmuxMobileOlderRowsByPlace`: 2,000 rows a fetch, so the copy has room for the
+///   first jump's). `mark` (with a history):
 ///   for a finger's fling that crosses a rebuild. The phase label reads `pull` (the phone holds
 ///   the screen alone: a flick up there brings the first older rows), then three times the page
 ///   is put a page below where older rows are asked for and the label reads `mark-N`:
@@ -525,12 +528,20 @@ final class TerminalFloodBench {
     }
 
     /// A reader far up a long session who comes back with Jump to bottom (`-CmuxMobileFloodBenchScroll far`,
-    /// with a history). The page is flung to the oldest row held until it rests 10,000 rows above
-    /// the newest (each fling brings 2,000 older rows); then the phase label reads `far-1` and the
-    /// bench waits for Jump to bottom from outside (a UI test's tap on the pill). Twice. The third
-    /// time it flings up once more and taps Jump to bottom itself 150 ms after older rows were
-    /// asked for, so their replay lands in the glide. After each jump the page is watched for
-    /// 4 s: it follows, and it is on the last row.
+    /// with a history; `-CmuxMobileOlderRowsByPlace`, so each fling to the oldest row held brings
+    /// 2,000 older rows). Three jumps, each from 10,000 rows above the newest or more:
+    ///
+    /// 1. The bench's own, with a rebuild in its glide. The page is flung to the oldest row held
+    ///    until older rows are asked for with the page that far up; Jump to bottom is tapped
+    ///    60 ms later (a fetch is a link's round trip and more), so the replay's reset and its
+    ///    rows land in the glide. This one is first because the phone's copy of the terminal is
+    ///    not full yet: once it is, no older rows are asked for, and no rebuild comes.
+    /// 2. From outside: the page is flung up until it rests that far up, the phase label reads
+    ///    `far-2` and the bench waits for Jump to bottom (a UI test's tap on the pill).
+    /// 3. The same (`far-3`), and the flings go on until the copy is full: a reader far up a
+    ///    full copy, where the oldest row held is the top of the page.
+    ///
+    /// After each jump the page is watched for 4 s: it follows, and it is on the last row.
     private func farScript() async {
         let clock = ContinuousClock()
         func rest(_ seconds: Double) async { try? await clock.sleep(for: .milliseconds(Int(seconds * 1000))) }
@@ -540,25 +551,86 @@ final class TerminalFloodBench {
             let viewport = max(1, Double(sample.legibleBottom - sample.legibleTop))
             return (below / Double(sample.cellHeight), below, Double(sample.legibleTop) / viewport, sample.phase)
         }
+        func asks() -> Int { scrollProbe.notes(containing: "older rows asked") }
+        /// The phone's copy is full: said so since the last rebuild (a rebuild's copy is judged anew).
+        func full() -> Bool {
+            scrollProbe.lastNote(containingAnyOf: ["the mirror is full", "the mirror is not full", "reset:"])?.contains("the mirror is full") == true
+        }
         /// A fling toward the oldest row held that asks for older rows on its way: through the
         /// rows held when they are many pages, else a short one (within a few pages of the oldest
         /// row any move asks).
         func flingUp() {
             if page().pagesDown > 12 { model.benchFlingToNearTop() } else { model.benchFling(velocity: -3000) }
         }
-        func climb(_ name: String) async {
+        /// Flings up until the page rests 10,000 rows up (`untilFull`: and the copy is full).
+        func climb(_ name: String, untilFull: Bool = false) async {
             scrollProbe.step = name
-            for _ in 0..<20 where page().rowsUp < 10_000 {
+            for _ in 0..<20 where page().rowsUp < 10_000 || (untilFull && !full()) {
                 flingUp()
                 await scrollProbe.settled()
                 await rest(0.7)
             }
         }
-        /// The page after a Jump to bottom: following within `seconds`, then watched for 3 s.
-        func landed(_ name: String, rowsUp: Double, within seconds: Double) async {
-            let deadline = clock.now + .milliseconds(Int(seconds * 1000))
-            while page().phase != .following, clock.now < deadline { try? await clock.sleep(for: .milliseconds(20)) }
+        /// Flings up until one of the flings asks for older rows with the page 10,000 rows up:
+        /// how far up it was then, with the fling still going, and the resets counted so far.
+        /// Nil when the copy filled first.
+        func climbToAnAsk(_ name: String) async -> (rowsUp: Double, resets: Int)? {
+            scrollProbe.step = name
+            for _ in 0..<20 where !full() {
+                let asked = asks()
+                flingUp()
+                let deadline = clock.now + .seconds(8)
+                while clock.now < deadline {
+                    if asks() > asked {
+                        let up = page().rowsUp
+                        if up >= 10_000 { return (up, scrollProbe.notes(containing: "reset:")) }
+                        break
+                    }
+                    // (The fling is the page's from the call to its rest.)
+                    if page().phase != .interacting { break }
+                    try? await clock.sleep(for: .milliseconds(5))
+                }
+                await scrollProbe.settled()
+                await rest(0.7)
+            }
+            return nil
+        }
+        func ms(_ from: ContinuousClock.Instant, _ to: ContinuousClock.Instant) -> Int {
+            let span = (to - from).components
+            return Int(span.seconds) * 1000 + Int(span.attoseconds / 1_000_000_000_000_000)
+        }
+        /// The page after a Jump to bottom: following within `seconds`, then watched for 4 s.
+        /// `rebuild`: a rebuild is expected across the glide, the resets counted before its older
+        /// rows were asked for and when its reset was heard (nil: not yet). It is in the glide
+        /// when the reset is heard before the page first follows (the page is the glide's until
+        /// it ends, and a reset in it ends that) and its rows are laid out after the tap.
+        func landed(_ name: String, rowsUp: Double, within seconds: Double,
+                    rebuild: (resets: Int, heard: ContinuousClock.Instant?)? = nil) async {
+            let wasFull = full()
+            let laidOut = scrollProbe.notes(containing: "replay laid out")
+            let began = clock.now
+            let deadline = began + .milliseconds(Int(seconds * 1000))
+            var reset = rebuild?.heard, laid: ContinuousClock.Instant?
+            func hear() {
+                guard let rebuild else { return }
+                if reset == nil, scrollProbe.notes(containing: "reset:") > rebuild.resets { reset = clock.now }
+                if laid == nil, scrollProbe.notes(containing: "replay laid out") > laidOut { laid = clock.now }
+            }
+            while clock.now < deadline {
+                hear()
+                if page().phase == .following { break }
+                try? await clock.sleep(for: .milliseconds(rebuild == nil ? 20 : 4))
+            }
             let followed = page().phase == .following
+            let resetInGlide = reset != nil
+            if rebuild != nil {
+                let end = clock.now + .seconds(1)
+                while laid == nil, clock.now < end {
+                    try? await clock.sleep(for: .milliseconds(4))
+                    hear()
+                }
+            }
+            let rebuiltInGlide = resetInGlide && laid != nil
             var nearest = Double.infinity, farthest = 0.0, left = false
             for _ in 0..<80 {
                 try? await clock.sleep(for: .milliseconds(50))
@@ -567,15 +639,35 @@ final class TerminalFloodBench {
                 nearest = min(nearest, now.belowPt)
                 farthest = max(farthest, now.belowPt)
             }
-            let ok = followed && !left && nearest <= 0.5 && rowsUp >= 10_000
-            scrollSteps.append(["step": name, "flood": true, "phase": page().phase?.rawValue ?? "-", "expected": "following", "ok": ok,
-                                "rowsUp": rowsUp.rounded(), "nearestBelowPt": (nearest * 10).rounded() / 10,
-                                "farthestBelowPt": (farthest * 10).rounded() / 10])
-            log("scroll far \(name): from \(Int(rowsUp)) rows up, followed \(followed), left \(left), below \(nearest) to \(farthest) pt")
+            let ok = followed && !left && nearest <= 0.5 && rowsUp >= 10_000 && (rebuild == nil || rebuiltInGlide)
+            var step: [String: Any] = ["step": name, "flood": true, "phase": page().phase?.rawValue ?? "-", "expected": "following", "ok": ok,
+                                       "rowsUp": rowsUp.rounded(), "nearestBelowPt": (nearest * 10).rounded() / 10,
+                                       "farthestBelowPt": (farthest * 10).rounded() / 10, "copyFull": wasFull, "copyFullAfter": full()]
+            if rebuild != nil {
+                step["rebuiltInGlide"] = rebuiltInGlide
+                // (From the tap; a reset just before it is negative, and its rows still come in the glide.)
+                if let reset { step["resetMs"] = ms(began, reset) }
+                if let laid { step["laidOutMs"] = ms(began, laid) }
+            }
+            scrollSteps.append(step)
+            log("scroll far \(name): from \(Int(rowsUp)) rows up, followed \(followed), left \(left), below \(nearest) to \(farthest) pt, a rebuild in the glide \(rebuiltInGlide), copy full \(wasFull)")
         }
         await rest(2)
-        for round in 1...2 {
-            await climb("climb \(round)")
+        // 1. The bench's own jump, a rebuild in its glide.
+        let asked = await climbToAnAsk("climb 1")
+        let resets = asked?.resets ?? scrollProbe.notes(containing: "reset:")
+        scrollProbe.step = "jump 1"
+        var heard: ContinuousClock.Instant?
+        let tap = clock.now + .milliseconds(60)
+        while clock.now < tap {
+            try? await clock.sleep(for: .milliseconds(4))
+            if heard == nil, scrollProbe.notes(containing: "reset:") > resets { heard = clock.now }
+        }
+        model.benchJumpToBottom()
+        await landed("jump 1", rowsUp: asked?.rowsUp ?? 0, within: 10, rebuild: (resets, heard))
+        // 2 and 3. Jumps from outside, the last from far up a full copy.
+        for round in 2...3 {
+            await climb("climb \(round)", untilFull: round == 3)
             await rest(1)
             let up = page().rowsUp
             scrollProbe.step = "jump \(round)"
@@ -583,18 +675,6 @@ final class TerminalFloodBench {
             await landed("jump \(round)", rowsUp: up, within: 30)
             phase = "flood"
         }
-        await climb("climb 3")
-        await rest(1)
-        let up = page().rowsUp
-        scrollProbe.step = "jump 3"
-        let asked = scrollProbe.notes(containing: "older rows asked")
-        flingUp()
-        let deadline = clock.now + .seconds(8)
-        while scrollProbe.notes(containing: "older rows asked") == asked, clock.now < deadline { try? await clock.sleep(for: .milliseconds(5)) }
-        let fetched = scrollProbe.notes(containing: "older rows asked") > asked
-        await rest(0.15)
-        model.benchJumpToBottom()
-        await landed("jump 3", rowsUp: fetched ? up : 0, within: 10)
     }
 
     /// The terminal's frame log (`-CmuxMobileFrameLog`, `Documents/frame-log.ndjson`) over the
