@@ -982,6 +982,8 @@ final class ChatScrollBench: NSObject {
         if ms > 100 { stats.over100 += 1 }
         stats.worstFrameMs = max(stats.worstFrameMs, ms)
         guard openBound, let scrollView = port.scrollView, let list = port.list, scrollView.window != nil else {
+            // A frame of the open with no transcript on screen yet shows no rows either.
+            if openPhase == .opening { stats.openBlankFrames += 1 }
             if now - openAskedAt > 20 {
                 openPhase = .idle
                 return finish(error: "the chat did not open again in 20 s")
