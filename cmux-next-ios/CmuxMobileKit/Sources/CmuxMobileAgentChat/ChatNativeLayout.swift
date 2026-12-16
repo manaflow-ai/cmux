@@ -245,7 +245,7 @@ struct ChatNativeLayout: @unchecked Sendable {
         let symbol = lang == "diff" ? "plus.forwardslash.minus" : (isShell ? "terminal" : "chevron.left.forwardslash.chevron.right")
         let title = NSAttributedString(string: displayLanguage(language),
                                        attributes: [.font: styles.font(.footnote, weight: .medium), .foregroundColor: UIColor.secondaryLabel])
-        let showAll = NSAttributedString(string: "Show all \(lineCount) lines",
+        let showAll = NSAttributedString(string: String(localized: "Show all \(lineCount) lines", bundle: .module),
                                          attributes: [.font: styles.font(.subheadline, weight: .semibold), .foregroundColor: UIColor.label])
         let card = Code(code: code, language: language, symbol: symbol, title: title, body: body, bodySize: bodySize, lineCount: lineCount,
                         capped: capped, cardHeight: 40 + scrollHeight, showAll: showAll)

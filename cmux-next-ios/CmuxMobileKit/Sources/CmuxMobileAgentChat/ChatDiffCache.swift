@@ -182,7 +182,7 @@ public final class ChatDiffCache {
     }
 
     private static func changeSet(turnID: String, files: [DiffFile]) -> DiffChangeSet? {
-        files.isEmpty ? nil : DiffChangeSet(id: "turn-\(turnID)", title: "Changes", subtitle: "This turn", files: files)
+        files.isEmpty ? nil : DiffChangeSet(id: "turn-\(turnID)", title: String(localized: "Changes", bundle: .module), subtitle: String(localized: "This turn", bundle: .module), files: files)
     }
 
     /// `AgentTurn.diffFiles`: one file per path in first-edit order, from all its edits.

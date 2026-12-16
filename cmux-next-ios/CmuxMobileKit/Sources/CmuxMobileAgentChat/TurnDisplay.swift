@@ -224,13 +224,17 @@ public struct ToolWording: Sendable {
     }
 
     public func duration(_ seconds: TimeInterval) -> String {
-        if seconds < 1 { return "\(Int(seconds * 1000))ms" }
+        if seconds < 1 { return String(localized: "mobile.agentChat.duration.ms", defaultValue: "\(Int(seconds * 1000))ms", bundle: .module) }
         // The unit is picked on the value as shown, to the tenth: 59.96 s printed "%.1f" is "60.0s".
         let tenths = (seconds * 10).rounded() / 10
-        if tenths < 60 { return String(format: "%.1fs", tenths) }
+        if tenths < 60 {
+            // The number in the phone's locale ("41.0" in English, "41,0" in German).
+            let number = tenths.formatted(.number.precision(.fractionLength(1)).grouping(.never))
+            return String(localized: "mobile.agentChat.duration.seconds", defaultValue: "\(number)s", bundle: .module)
+        }
         // Whole seconds, rounded the same way: 59.96 s is "1m 0s", not "0m 59s".
         let whole = Int(seconds.rounded())
-        return "\(whole / 60)m \(whole % 60)s"
+        return String(localized: "mobile.agentChat.duration.minutes", defaultValue: "\(whole / 60)m \(whole % 60)s", bundle: .module)
     }
 }
 

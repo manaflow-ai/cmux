@@ -84,9 +84,9 @@ final class ChatRowContext {
     /// The turn's changes when a diff opens (cached, else computed for the tap).
     func changeSet(turnID: String, fallbackID: String) async -> DiffChangeSet {
         guard let turn = turns().last(where: { $0.id == turnID }) else {
-            return DiffChangeSet(id: fallbackID, title: "Changes", subtitle: "", files: [])
+            return DiffChangeSet(id: fallbackID, title: String(localized: "Changes", bundle: .module), subtitle: "", files: [])
         }
-        return await store.diffs.changeSetReady(for: turn) ?? DiffChangeSet(id: fallbackID, title: "Changes", subtitle: "", files: [])
+        return await store.diffs.changeSetReady(for: turn) ?? DiffChangeSet(id: fallbackID, title: String(localized: "Changes", bundle: .module), subtitle: "", files: [])
     }
 }
 
@@ -199,7 +199,7 @@ struct ChatRowView: View {
             let failure = TurnFailureCopy.cached(message: errorText, harness: store.summary.harness, harnessName: store.summary.agentName)
             let turn = store.turns.last { $0.id == row.turnID }
             // The latest failed turn retries through acpmux (its input and context kept).
-            FailureCard(title: "Agent stopped", message: failure.sentence, detail: failure.detail,
+            FailureCard(title: String(localized: "Agent stopped", bundle: .module), message: failure.sentence, detail: failure.detail,
                         canRetry: turn.map { store.canRetryFailedTurn($0) } ?? false,
                         retryWith: turn.flatMap { RetryModelChoice(store: store, turn: $0) },
                         leadsWithContinue: turn?.continuesAfterFailure ?? false) {
@@ -368,11 +368,11 @@ enum ChatReplaceDraft {
         var top = window?.rootViewController
         while let presented = top?.presentedViewController { top = presented }
         guard let top else { return }
-        let sheet = UIAlertController(title: "Replace your draft?",
-                                      message: "Edit and Resend puts this message in the composer.", preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "Copy Draft and Replace", style: .default) { _ in replace(true) })
-        sheet.addAction(UIAlertAction(title: "Replace Draft", style: .destructive) { _ in replace(false) })
-        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        let sheet = UIAlertController(title: String(localized: "Replace your draft?", bundle: .module),
+                                      message: String(localized: "Edit and Resend puts this message in the composer.", bundle: .module), preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: String(localized: "Copy Draft and Replace", bundle: .module), style: .default) { _ in replace(true) })
+        sheet.addAction(UIAlertAction(title: String(localized: "Replace Draft", bundle: .module), style: .destructive) { _ in replace(false) })
+        sheet.addAction(UIAlertAction(title: String(localized: "Cancel", bundle: .module), style: .cancel))
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = top.view
             popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)

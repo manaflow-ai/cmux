@@ -56,8 +56,8 @@ public final class AgentChatFind {
     /// "3 of 12", "No results", or nothing before a query.
     public var countText: String {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
-        guard let current, !matches.isEmpty else { return "No results" }
-        return "\(current + 1) of \(matches.count)"
+        guard let current, !matches.isEmpty else { return String(localized: "No results", bundle: .module) }
+        return String(localized: "\(current + 1) of \(matches.count)", bundle: .module)
     }
 
     /// The prompt bubble's block key.

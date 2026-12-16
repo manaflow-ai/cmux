@@ -44,6 +44,23 @@ DIALOG = re.compile(
 )
 
 
+# UIKit's VoiceOver words: `copy.accessibilityLabel = "Copy code"` is a plain String, never looked up, so a
+# German phone heard "Copy code" and "More" on the native chat rows (assign `String(localized: "…", bundle:
+# .module)`). Not checked: test hooks a UI test finds by their English label (a view named `probe`, and the
+# labels below), which no person hears.
+ASSIGNED = re.compile(r'(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\.accessibilityLabel = "([A-Z](?:[^"\\]|\\.)*)"')
+TEST_HOOK_LABELS = {"Bar trace", "Edge probe"}
+
+
+def assigned_labels(text: str) -> list[str]:
+    """Every literal String assigned to a UIKit view's accessibilityLabel, test hooks aside."""
+    return [
+        match.group(0)
+        for match in ASSIGNED.finditer(text)
+        if match.group(1) != "probe" and match.group(2) not in TEST_HOOK_LABELS
+    ]
+
+
 def debug_only(text: str) -> bool:
     """A file compiled only in DEBUG builds: `#if DEBUG` before any code."""
     for line in text.splitlines():
@@ -57,6 +74,7 @@ def debug_only(text: str) -> bool:
 def bare_lookups(text: str) -> list[str]:
     """Every literal lookup in `text` that names no bundle."""
     found = [match.group(0) for pattern in BARE for match in pattern.finditer(text)]
+    found += assigned_labels(text)
     if not debug_only(text):
         found += [match.group(0) for match in DIALOG.finditer(text)]
     return found
@@ -95,6 +113,12 @@ def test_patterns() -> None:
     assert bare_lookups('.accessibilityHint("Opens it")') == ['.accessibilityHint("Opens it")']
     assert bare_lookups('.accessibilityLabel(Text("Jump to top", bundle: .module))') == []
     assert bare_lookups('.accessibilityLabel(spoken)') == []
+    assert bare_lookups('copy.accessibilityLabel = "Copy code"') == ['copy.accessibilityLabel = "Copy code"']
+    assert bare_lookups('self?.copy.accessibilityLabel = "Copied"') == ['copy.accessibilityLabel = "Copied"']
+    assert bare_lookups('copy.accessibilityLabel = String(localized: "Copy code", bundle: .module)') == []
+    assert bare_lookups('probe.accessibilityLabel = "Dock probe"') == []
+    assert bare_lookups('view.accessibilityLabel = "Bar trace"') == []
+    assert bare_lookups('mark.accessibilityLabel = "short \\(n)"') == []
     assert bare_lookups('Text("\\(n) \\(n == 1 ? "file" : "files") changed")') != []
     assert bare_lookups('Text("\\(n) files changed", bundle: .module)') == []
     assert bare_lookups('.alert("Rename Workspace", isPresented: $x)') == ['.alert("Rename Workspace"']

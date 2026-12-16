@@ -35,7 +35,7 @@ public struct ElevationCard: View {
             if !ask.reason.isEmpty {
                 Text(ask.reason).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            CodeCard(language: "bash", code: ask.commandLine, title: "Command", maxHeight: 6 * 19 + 60)
+            CodeCard(language: "bash", code: ask.commandLine, title: String(localized: "Command", bundle: .module), maxHeight: 6 * 19 + 60)
             Text(note).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             SecureField(String(localized: "Password for sudo", bundle: .module), text: $password)
                 .textContentType(.password)

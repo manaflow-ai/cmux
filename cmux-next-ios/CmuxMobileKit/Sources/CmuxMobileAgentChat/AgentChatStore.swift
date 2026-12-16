@@ -91,7 +91,7 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var changeSet: DiffChangeSet? {
         let files = Self.diffFiles(edits)
         guard !files.isEmpty else { return nil }
-        return DiffChangeSet(id: "turn-\(id)", title: "Changes", subtitle: "This turn", files: files)
+        return DiffChangeSet(id: "turn-\(id)", title: String(localized: "Changes", bundle: .module), subtitle: String(localized: "This turn", bundle: .module), files: files)
     }
 
     /// The file edits of this turn's tool calls, in order. An edit still waiting on its
@@ -327,8 +327,8 @@ public final class AgentChatStore {
     public var replyPlaceholder: String { Self.replyPlaceholder(sessionTitle: sessionTitle) }
 
     public nonisolated static func replyPlaceholder(sessionTitle: String?) -> String {
-        guard let title = sessionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return "Reply…" }
-        return "Reply to \(title)"
+        guard let title = sessionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return String(localized: "Reply…", bundle: .module) }
+        return String(localized: "Reply to \(title)", bundle: .module)
     }
 
     public nonisolated static func chatTitle(sessionTitle: String?, name: String, firstPrompt: String?) -> String {
