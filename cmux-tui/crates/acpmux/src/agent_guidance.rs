@@ -255,6 +255,12 @@ pub fn for_session(
     harness: &str,
     remote_origin: bool,
 ) -> Option<String> {
+    // Antigravity (`agy`) discovers skills natively (`~/.agents/skills`, `.agents/skills`) and has
+    // its own subagent/workflow loop (`invoke_subagent`, `run_workflow`); cmux generic guidance
+    // steers it away from base behavior and duplicates its skill index.
+    if crate::context_inventory::family_for_folder(cfg, harness) == "antigravity" {
+        return None;
+    }
     let family = Family::of(&cfg.family(harness).unwrap_or_else(|| harness.to_owned()));
     let switches = Switches::current();
     let skills = if switches.user_skills {

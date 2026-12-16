@@ -503,6 +503,13 @@ pub fn for_session(
     remote_origin: bool,
     auto: bool,
 ) -> Option<String> {
+    // Local Antigravity chats run without cmux capability steering; keep the card on Cloud VMs
+    // where the agent needs to know edits sync back to the Mac and builds run on run VMs.
+    if crate::context_inventory::family_for_folder(cfg, harness) == "antigravity"
+        && Place::here(auto) == Place::Local
+    {
+        return None;
+    }
     let env = cfg.harnesses.get(harness).map(|p| p.env.clone()).unwrap_or_default();
     for_env(&env, cwd, remote_origin, auto)
 }

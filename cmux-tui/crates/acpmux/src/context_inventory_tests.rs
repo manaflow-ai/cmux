@@ -419,3 +419,45 @@ fn the_fakes_read_no_sibling_file() {
         );
     }
 }
+
+#[test]
+fn antigravity_gets_no_default_prompt_steering_but_keeps_explicit_overrides()
+-> Result<(), serde_json::Error> {
+    let agy = profile(json!({"argv":["agy","acp"]}));
+    let mut cfg = Config::default();
+    cfg.harnesses.insert("antigravity".into(), agy.clone());
+
+    let parts = snapshot_for(&cfg, Path::new("/repo"), "antigravity", false);
+    assert_eq!(session_rules(Some(&parts), "antigravity", &agy), None, "{parts:?}");
+    let mut blocks = Vec::new();
+    append_snapshot(Some(&parts), &mut blocks);
+    assert!(blocks.is_empty(), "{blocks:?}");
+    assert!(parts.iter().all(|p| p.source != GUIDANCE_SOURCE), "{parts:?}");
+    assert!(parts.iter().all(|p| p.source != crate::agent_card::SOURCE), "{parts:?}");
+    assert_eq!(parts[0].source, "cmux-default");
+    assert!(!parts[0].included);
+    assert!(parts[0].editable);
+
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": "acpmux.session.v1",
+        "id": "agy-default",
+        "name": "agy-default",
+        "harness": "antigravity",
+        "cwd": "/repo",
+        "status": "idle",
+        "createdAt": 0,
+        "updatedAt": 0,
+        "cmuxContext": parts,
+    }))?;
+    let inv = view(&meta, &cfg);
+    assert_eq!(inv.overrides.default_text, None);
+    assert_eq!(inv.cmux_tokens, 0);
+
+    cfg.context_overrides.user = Some("explicit user rule".into());
+    let with_override = snapshot_for(&cfg, Path::new("/repo"), "antigravity", false);
+    assert_eq!(
+        session_rules(Some(&with_override), "antigravity", &agy).as_deref(),
+        Some("explicit user rule")
+    );
+    Ok(())
+}

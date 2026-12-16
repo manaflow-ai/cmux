@@ -174,3 +174,12 @@ fn user_plugin_copies_regular_files_once_per_content() {
     assert_eq!(manifest["name"], USER_PLUGIN_NAME);
     assert_eq!(materialize_user_plugin(state.path(), &skills).unwrap().unwrap(), dir);
 }
+
+#[test]
+fn antigravity_receives_no_cmux_guidance_or_skill_index() -> Result<(), serde_json::Error> {
+    let mut cfg = crate::config::Config::default();
+    cfg.harnesses
+        .insert("antigravity".into(), serde_json::from_value(json!({"argv": ["agy", "acp"]}))?);
+    assert_eq!(for_session(&cfg, "antigravity", false), None);
+    Ok(())
+}
