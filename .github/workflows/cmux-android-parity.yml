@@ -4,7 +4,6 @@ name: cmux Android parity
 # app or a shared dependency. The lightweight inventory checks run separately.
 on:
   workflow_call:
-  workflow_dispatch:
 
 permissions:
   contents: read
