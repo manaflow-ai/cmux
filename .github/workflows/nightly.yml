@@ -3569,6 +3569,7 @@ jobs:
         continue-on-error: true
         # Why: docs/ci/nightly-workflow-notes/2026-12-16-checkpoint-retain-bound.md
         timeout-minutes: 3
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with:
           name: *matrix-checkpoint-name
@@ -6966,6 +6967,7 @@ jobs:
         continue-on-error: true
         # Why: docs/ci/nightly-workflow-notes/2026-12-16-checkpoint-retain-bound.md
         timeout-minutes: 3
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with:
           name: *signed-checkpoint-name

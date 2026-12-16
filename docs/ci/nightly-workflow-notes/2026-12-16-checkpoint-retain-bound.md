@@ -10,3 +10,7 @@ in 63-116 s. Run 49774983403's upload stalled at about 210 MB and ran out the ol
 
 3 min keeps every measured upload with room and caps a stall at 3 min. A lost checkpoint costs only a re-notarize on
 a retry attempt, which is rare.
+
+## The cause: five upload streams
+
+The checkpoint is about 368 MB (368,522,380 bytes in run 49754458709). In run 49774983403 it reached 352 MB by 11:03:19Z, then its last two 8 MB blocks stalled until the 8 min bound. The step sent blocks five at a time, the upload-artifact default. The app and dSYM uploads already send 32 at a time (`&artifact-upload-concurrency`). The checkpoint now does the same, and the 3 min bound stays as the backstop.
