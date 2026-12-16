@@ -2,6 +2,7 @@
 // Filters out finished silent turns, separates subagents (and subagent sessions) from background
 // commands, picks the longest-running active item as lead so bursts never thrash the header title,
 // caps corner icon sub-badges at 9+, and flattens the open list with no divider between groups.
+import type { SubagentStatus } from "../summary/subagentStatusListModel";
 import { itemStart, type TrayItem } from "./runningTray";
 import type { TrayCard } from "./trayAttention";
 
@@ -120,4 +121,23 @@ export function subagentWordsClick(named: readonly TrayItem[]): SubagentWordsCli
 export function crownBadgeAgents(crown: CrownGroups): readonly TrayItem[] {
   const running = crown.agents.filter((card) => !card.finished);
   return (running.length > 0 ? running : crown.agents).map((card) => card.item);
+}
+
+/**
+ * The summary bar's own state (its glyph and `data-status`), from its items' states. What waits on the person comes
+ * first, then anything still running, then a failure. While the chat's own turn runs (`working`), the run is not over
+ * even when every item has ended: the bar reads running, never done or stopped (cmux#85070: "1 subagent finished,
+ * 5 subagents stopped" with the done check while the main agent still worked). Only once the turn ends does the bar
+ * read stopped (every item was stopped) or done.
+ */
+export function crownHeadStatus(
+  statuses: readonly SubagentStatus[],
+  anyRunning: boolean,
+  working: boolean,
+): SubagentStatus {
+  if (statuses.includes("waiting")) return "waiting";
+  if (anyRunning) return "running";
+  if (statuses.includes("failed")) return "failed";
+  if (working) return "running";
+  return statuses.every((status) => status === "stopped") ? "stopped" : "done";
 }

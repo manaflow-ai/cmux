@@ -172,9 +172,12 @@ struct TabCard<Content: View>: View {
         // One element per card, framed to the card and its title row, with
         // Open and Close actions (no nested images or buttons).
         .accessibilityRepresentation {
-            Button("\(title), tab", action: onOpen)
-                .accessibilityAction(named: "Open", onOpen)
-                .accessibilityAction(named: "Close", onClose)
+            // On iPad the card's interaction view owns this label and its actions.
+            if UIDevice.current.userInterfaceIdiom != .pad {
+                Button("\(title), tab", action: onOpen)
+                    .accessibilityAction(named: "Open", onOpen)
+                    .accessibilityAction(named: "Close", onClose)
+            }
         }
         // The close button is its own "Close" element after the card, as
         // Safari's (it was folded into the card's element).
@@ -480,7 +483,14 @@ struct TabOverview<Source: TabsDataSource>: View {
         // another slot (the dragged card is the card), the card is hidden.
         .opacity(swipes.menuCard == tab.id || dragging == tab.id ? 0 : 1)
         .overlay(alignment: .topLeading) {
-            if selecting { SelectionMark(selected: selection.contains(tab.id), width: r.width, height: r.height, radius: layout.cardRadius) }
+            if selecting {
+                let selected = selection.contains(tab.id)
+                if layout.adaptiveColumns {
+                    IPadSelectionMark(selected: selected, size: r.size, radius: layout.cardRadius, inset: closeInset)
+                } else {
+                    SelectionMark(selected: selected, width: r.width, height: r.height, radius: layout.cardRadius)
+                }
+            }
         }
         // Tap, swipe, the system context menu (the card lifts into its
         // preview) and a drag from the lifted preview, in UIKit.
@@ -528,7 +538,12 @@ struct TabOverview<Source: TabsDataSource>: View {
                     }
                 },
                 onDragStart: { dragging = tab.id },
-                onDragEnd: { dragging = nil })
+                onDragEnd: { dragging = nil },
+                accessibility: UIDevice.current.userInterfaceIdiom == .pad ? .init(
+                    label: "\(tab.title), tab",
+                    selected: selecting ? selection.contains(tab.id) : nil,
+                    close: selecting ? nil : { Task { _ = await closeTapped(tab.id) } }
+                ) : nil)
             .frame(width: r.width, height: r.height + theme.metrics.titleRow)
         }
         .opacity(swipes.opacity(tab.id))
@@ -600,11 +615,20 @@ struct TabOverview<Source: TabsDataSource>: View {
         selection = TabSelection()
     }
 
+    /// On iPad, Select Tabs replaces the host's navigation items in their own row.
+    private var topControlCenter: CGFloat {
+        let m = theme.metrics
+        if m.hostBar, UIDevice.current.userInterfaceIdiom == .pad {
+            return ToolbarLayout.topBarY(metrics: m, safeTop: layout.safeTop) + m.control / 2
+        }
+        return layout.safeTop + 4 + m.overviewTopControl / 2
+    }
+
     /// Select Tabs: Close (with a confirmation), More (Pin, Copy Links) and
     /// Done, with "N selected" over the grid.
     private var selectControls: some View {
         let d = theme.metrics.overviewTopControl
-        let y = layout.safeTop + 4 + d / 2
+        let y = topControlCenter
         // Inside a side inset, and past the part of the window controls' corner beyond it.
         let leadingX = layout.bandMinX + ToolbarLayout.topLeading(
             metrics: theme.metrics, rowY: y - d / 2, corner: ToolbarLayout.bandCorner(leadingCorner, safeLeading: layout.bandMinX))
@@ -657,19 +681,21 @@ struct TabOverview<Source: TabsDataSource>: View {
             .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
             .position(x: layout.bandMaxX - 20 - d / 2, y: y)
             .accessibilityLabel("Done")
-            Text(selection.title)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(theme.colors.label)
-                .padding(.horizontal, 12).frame(height: 28)
-                .glassEffect(.regular, in: .capsule)
-                .position(x: layout.bandMidX, y: layout.top + 14)
+            if UIDevice.current.userInterfaceIdiom != .pad {
+                Text(selection.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(theme.colors.label)
+                    .padding(.horizontal, 12).frame(height: 28)
+                    .glassEffect(.regular, in: .capsule)
+                    .position(x: layout.bandMidX, y: layout.top + 14)
+            }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
 
     private var topControls: some View {
         let d = theme.metrics.overviewTopControl
-        let y = layout.safeTop + 4 + d / 2
+        let y = topControlCenter
         return ZStack(alignment: .topLeading) {
             Menu {
                 Button("Close All Tabs", systemImage: "xmark", role: .destructive, action: onCloseAll)
@@ -719,7 +745,14 @@ struct TabOverview<Source: TabsDataSource>: View {
             }
 
             // One glass shape per control (nested glass reads as a double background).
-            TabCountLabel(swipes: swipes, count: count)
+            // On iPad keep the first row of cards clear and show one count at a time.
+            Group {
+                if selecting, UIDevice.current.userInterfaceIdiom == .pad {
+                    Text(selection.title)
+                } else {
+                    TabCountLabel(swipes: swipes, count: count)
+                }
+            }
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(theme.colors.label)
                 .padding(.horizontal, 22)
@@ -833,6 +866,51 @@ struct PinnedCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title), Pinned")
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// iPad Safari draws a 3 pt ring just outside the preview. The badge replaces
+/// the close button in place, independent of the ring and the card's title.
+private struct IPadSelectionMark: View {
+    let selected: Bool
+    let size: CGSize
+    let radius: CGFloat
+    let inset: CGFloat
+    @Environment(\.tabsKitTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    // Safari's outline includes the preview shadow. Match the middle of
+    // the visible stroke in each appearance. The badge stays system blue.
+    private static let outline = TabsKitTheme.Colors.pair(0x0080F0, 0x428AF0)
+
+    var body: some View {
+        let diameter = theme.metrics.cardClose
+        let line: CGFloat = 3
+        let blue = Color(uiColor: .systemBlue)
+        Group {
+            if selected {
+                Circle().fill(blue)
+                    .overlay {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+            } else {
+                Circle().strokeBorder(Color(uiColor: .systemFill), lineWidth: 2)
+            }
+        }
+        .frame(width: diameter, height: diameter)
+        .padding([.top, .trailing], inset)
+        .frame(width: size.width, height: size.height, alignment: .topTrailing)
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: radius + line, style: .continuous)
+                    .strokeBorder(contrast == .increased ? blue : Self.outline, lineWidth: line)
+                    .padding(-line)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
