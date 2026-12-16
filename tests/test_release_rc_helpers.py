@@ -46,6 +46,7 @@ class ReleaseRcHelpers(unittest.TestCase):
         context = {
             "github.repository_owner": "manaflow-ai",
             "github.repository": "manaflow-ai/cmux",
+            "github.repository_id": "1144115288",
             "github.event_name": "workflow_dispatch",
             "github.ref": "refs/heads/rc/v2.0.0-latest",
             "github.run_attempt": 1,
@@ -55,6 +56,7 @@ class ReleaseRcHelpers(unittest.TestCase):
         label = picker["runs-on"]
         self.assertEqual(evaluate(label, context), "cmux-need-secret-deploy")
         self.assertEqual(evaluate(label, {**context, "github.run_attempt": 2}), "cmux-linux")
+        self.assertEqual(evaluate(label, {**context, "github.repository_id": "12345"}), "cmux-linux")
         fork = {**context, "github.repository_owner": "fork", "github.repository": "fork/cmux"}
         self.assertEqual(evaluate(label, fork), "ubuntu-24.04")
         self.assertFalse(evaluate(picker["if"], {**context, "github.ref": "refs/heads/topic"}))
