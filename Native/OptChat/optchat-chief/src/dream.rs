@@ -786,7 +786,10 @@ mod route_tests {
             family: Family::Codex,
             model: Some("gpt-6.1-sol".into()),
         };
-        assert_eq!(model_for_route(None, &codex).as_deref(), Some("gpt-6.1-sol"));
+        assert_eq!(
+            model_for_route(None, &codex).as_deref(),
+            Some("gpt-6.1-sol")
+        );
         assert_eq!(
             model_for_route(Some("claude-opus-5-5"), &codex).as_deref(),
             Some("gpt-6.1-sol")

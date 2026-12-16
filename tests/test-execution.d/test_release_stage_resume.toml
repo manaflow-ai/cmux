@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_release_stage_resume.py"
+lane = "linux-guard"

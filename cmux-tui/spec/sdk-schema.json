@@ -2839,6 +2839,30 @@
    },
    "additional_properties": false
   },
+  "ListPersonalKnown": {
+   "kind": "object",
+   "fields": {
+    "registry_id": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": true,
+     "default": null
+    },
+    "personal_revision": {
+     "type": {
+      "kind": "scalar",
+      "name": "uint64"
+     },
+     "presence": "optional",
+     "nullable": true,
+     "default": null
+    }
+   },
+   "additional_properties": false
+  },
   "ListWorkspacesSince": {
    "kind": "object",
    "fields": {
@@ -24395,7 +24419,22 @@
    "capability": "profiles-v1",
    "request": {
     "kind": "object",
-    "fields": {},
+    "fields": {
+     "known": {
+      "type": {
+       "kind": "ref",
+       "name": "ListPersonalKnown"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "since": 12,
+      "capability": "list-personal-known-v1",
+      "constraints": [
+       "The registry (identify registry_id) and personal_revision of the list-personal reply the client holds. When both are current the result is {unchanged: true, registry_id, personal_revision}: keep the reply you hold. Otherwise the whole reply."
+      ]
+     }
+    },
     "additional_properties": false
    },
    "result": {
@@ -35628,6 +35667,94 @@
       "type": {
        "kind": "scalar",
        "name": "uint64"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "previous_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": false,
+      "since": 12,
+      "capability": "personal-deltas-v1",
+      "constraints": [
+       "The personal_revision this subscription was last told (when it started, or by its last personal-changed). Sent only to a subscriber that said personal-deltas-v1 in set-client-info. Apply workspaces only when this is the personal_revision of the list-personal reply you hold; ignore an event whose personal_revision is not above it; read list-personal for any other."
+      ]
+     },
+     "workspaces": {
+      "type": {
+       "kind": "ref",
+       "name": "JsonValue"
+      },
+      "presence": "optional",
+      "nullable": false,
+      "since": 12,
+      "capability": "personal-deltas-v1",
+      "constraints": [
+       "The change set of the list-personal reply's workspaces since previous_revision: {removed:[{session_id,workspace_key}], placed:[{after:{session_id,workspace_key}|null,row}], count, order}. Rows are placed in order, each right after the row it names (null: first), without index: number the rows by their place. count and order (FNV-1a 64 of the keys in order) are the result's; read list-personal when yours differ. Absent when the change is not one of the workspace rows' order and the pins (pins) alone."
+      ]
+     },
+     "pins": {
+      "type": {
+       "kind": "ref",
+       "name": "JsonValue"
+      },
+      "presence": "optional",
+      "nullable": false,
+      "since": 12,
+      "capability": "personal-deltas-v1",
+      "constraints": [
+       "The change set of the list-personal reply's pins since previous_revision, sent with workspaces and only when a pin changed: {removed:[{session_id,workspace_key}], put:[{session_id,workspace_key,profile}], count, digest}. Pins stay in the order of session_id then workspace_key (bytewise). count and digest are the number of pins after the change and a digest of them in order (FNV-1a, 64 bit, over each pin's session_id then a 0x1f byte, workspace_key then a 0x1e byte and profile then a 0x1d byte, as 16 hex digits): a client whose result differs, or that meets a part it does not know, applies nothing of the event and reads list-personal again."
+      ]
+     }
+    },
+    "additional_properties": false
+   }
+  },
+  "sidebar-doc-changed": {
+   "since": 12,
+   "capability": "sidebar-doc-deltas-v1",
+   "streams": [
+    "subscribe"
+   ],
+   "emission": "emitted",
+   "payload": {
+    "kind": "object",
+    "fields": {
+     "event": {
+      "type": {
+       "kind": "literal",
+       "value": "sidebar-doc-changed"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "previous_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "changes": {
+      "type": {
+       "kind": "array",
+       "items": {
+        "kind": "ref",
+        "name": "JsonValue"
+       }
       },
       "presence": "required",
       "nullable": false

@@ -53,6 +53,11 @@ class PrPipelineLinuxBatch(unittest.TestCase):
                 w["env"]["CI_ALONE_TURN"] = "${{ github.run_number }}"
                 w["run"] = ('[ "${CI_ALONE_BUDGET_MINUTES:-0}" -gt 0 ] && export CI_ALONE_DEADLINE=$(( $(date +%s)'
                             ' + CI_ALONE_BUDGET_MINUTES * 60 ))\n') + w["run"]
+            if w.get("id") == "tooling-tests-base-red":
+                # The batch runs on owned cmux-linux (it holds secrets), so its base-red read keeps the App token
+                # first; the pull request's job may run on an overflow VM, which holds none, and reads the run token.
+                w["env"] = {"GH_TOKEN": "${{ secrets.BASE_RED_READ_TOKEN || github.token }}",
+                            "GH_TOKEN_FALLBACK": "${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}"}
             if w.get("name") == "Upload the fixit-compile patch":
                 # Six legs upload under six names (an artifact name is one per run).
                 w["with"]["name"] = "fixit-compile-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_attempt }}"

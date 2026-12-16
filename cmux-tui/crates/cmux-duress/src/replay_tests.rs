@@ -14,6 +14,31 @@ fn scenario(text: &str) -> Scenario {
 }
 
 #[test]
+fn a_frame_the_machine_preempts_is_not_a_dropped_frame() {
+    // A shared CI runner takes the CPU from the replay now and then; that wait is not the phone
+    // path's cost, and counting it turned handoff-reset-5g red on a base commit that did not
+    // touch the replay at all.
+    let clock = FrameClock::start();
+    std::thread::sleep(std::time::Duration::from_millis(3 * FRAME_MS as u64));
+    assert!(
+        !clock.dropped(),
+        "a frame off the CPU for {:.1} ms of its own work counted as dropped",
+        clock.busy_ms()
+    );
+}
+
+#[test]
+fn a_frame_whose_own_work_overruns_is_a_dropped_frame() {
+    let clock = FrameClock::start();
+    let until = Instant::now() + std::time::Duration::from_millis(400);
+    let mut spin = 0u64;
+    while Instant::now() < until && !clock.dropped() {
+        spin = std::hint::black_box(spin.wrapping_add(1));
+    }
+    assert!(clock.dropped(), "a frame that worked {:.1} ms was not dropped", clock.busy_ms());
+}
+
+#[test]
 fn a_pause_is_caught_up_in_frames_of_frame_bytes() {
     // 512 kbit/s for 6 s, a 2 s pause: about 128 KB held, written 16 KB a frame.
     let s = scenario(

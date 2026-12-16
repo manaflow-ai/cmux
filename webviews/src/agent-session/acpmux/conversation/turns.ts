@@ -4790,80 +4790,393 @@ export { AFTER_SEND };
 /// within neeeds to be settling night instantly without extraneous movement").
 /// Only that one command moves: every other call going then is drawn in its run already, and taking
 /// it out would move the rows above as much.
-export function afterSends(rows: AcpmuxRow[], clockOffset = 0): AcpmuxRow[] {
-  let out: AcpmuxRow[] | undefined;
-  let emptied: Set<AcpmuxRow> | undefined;
-  for (let at = 1; at < (out ?? rows).length; at += 1) {
-    const list = out ?? rows;
-    const sent = list[at]!;
-    const note = sent.kind === "backgroundTask";
-    if (!note && (sent.kind !== "user" || !sentByPerson(sent) || sent.failed)) continue;
-    const sentAt = sentTime(sent, clockOffset);
-    const lined = note ? linedAt(list, at, sentAt) : undefined;
-    if (note && !lined) continue;
-    const goes = (item: NonNullable<AcpmuxRow["items"]>[number]) => (lined ? item === lined : goingAt(item, sentAt));
-    const moved: NonNullable<AcpmuxRow["items"]> = [];
-    let source: AcpmuxRow | undefined;
-    // Every row an item came from: Find and a count's reveal name them (`joined`, chatFind.ts
-    // findRowIndex), so a change in any one (a background call ending) changes the run.
-    const members: string[] = [];
-    let version = 0;
-    for (let before = 0; before < at; before += 1) {
-      const row = list[before]!;
-      if (row.kind !== "activity" || !row.items?.some(goes)) continue;
-      out ??= [...rows];
-      const stays = row.items.filter((item) => !goes(item));
-      moved.push(...row.items.filter(goes));
-      source ??= row;
-      for (const id of row.joined ?? [row.id]) if (!members.includes(id)) members.push(id);
-      version = mixVersion(version, row.version);
-      const kept = {
-        ...row,
-        items: stays,
-        version: mixVersion(row.version, stays.length),
-      };
-      if (!stays.some((item) => item.tool || item.kind === "thought")) (emptied ??= new Set()).add(kept);
-      out[before] = kept;
-    }
-    if (!source) continue;
-    out!.splice(at + 1, 0, {
-      ...source,
-      id: `${source.id.split(AFTER_SEND)[0]}${AFTER_SEND}${sent.id}`,
-      joined: members,
-      items: moved,
-      version: mixVersion(version, moved.length),
-      ...(source.toolCount !== undefined && {
-        toolCount: moved.filter((item) => item.tool).length,
-      }),
-    });
-  }
-  return out ? (emptied?.size ? out.filter((row) => !emptied!.has(row)) : out) : rows;
+type ActivityItem = NonNullable<AcpmuxRow["items"]>[number];
+
+type ActivitySlot = {
+  /// Logical order in the post-splice list: `i * 2` for original row `i`, `i * 2 + 1` for
+  /// the synthetic `AFTER_SEND` row inserted directly after send `i`.
+  readonly order: number;
+  row: AcpmuxRow;
+  /// Max end time across `row.items` (`Infinity` if any tool is still running, `-Infinity` if none).
+  maxEnd: number;
+  /// True when any item in `row.items` is a running tool (handles non-finite `sentAt` edge cases).
+  hasRunning: boolean;
+  /// Max end time across eligible foreground-shell items in `row.items` (tracked when a note exists).
+  shellMaxEnd: number;
+  shellHasRunning: boolean;
+};
+
+function isSendRow(row: AcpmuxRow): boolean {
+  return row.kind === "backgroundTask" || (row.kind === "user" && sentByPerson(row) && !row.failed);
 }
 
-/// The command the live line named when the row at `at` came (`lineCall`'s fallback then): the newest
-/// shell before it that ran in the foreground at `sentAt` and is going still or ended after it.
-function linedAt(
-  rows: readonly AcpmuxRow[],
-  at: number,
-  sentAt: number,
-): NonNullable<AcpmuxRow["items"]>[number] | undefined {
-  for (let before = at - 1; before >= 0; before -= 1) {
-    const row = rows[before]!;
-    if (row.kind === "user" && !row.incoming) return undefined;
-    if (row.kind !== "activity") continue;
-    const items = row.items ?? [];
+function isForegroundShell(item: ActivityItem): boolean {
+  const tool = item.tool;
+  return (
+    tool !== undefined && tool.kind === "execute" && !isDraftCall(tool) && !awaitsPermission(tool) && !keepsOwnRow(tool)
+  );
+}
+
+function itemEndTime(item: ActivityItem): number {
+  if (item.tool)
+    return isRunning(item.tool) ? Number.POSITIVE_INFINITY : (item.tool.endedAt ?? Number.NEGATIVE_INFINITY);
+  return item.kind === "thought" ? (item.endedAt ?? Number.NEGATIVE_INFINITY) : Number.NEGATIVE_INFINITY;
+}
+
+function slotGoingAt(maxEnd: number, hasRunning: boolean, sentAt: number): boolean {
+  return maxEnd > sentAt || (hasRunning && sentAt === Number.POSITIVE_INFINITY);
+}
+
+/// Binary max-heap ordered by `maxEnd` descending (with `hasRunning` above finite values).
+function heapGreater(a: ActivitySlot, b: ActivitySlot): boolean {
+  if (a.hasRunning !== b.hasRunning) return a.hasRunning;
+  return a.maxEnd > b.maxEnd;
+}
+
+function heapPush(heap: ActivitySlot[], slot: ActivitySlot): void {
+  let idx = heap.length;
+  heap.push(slot);
+  while (idx > 0) {
+    const parent = (idx - 1) >> 1;
+    const p = heap[parent]!;
+    if (!heapGreater(slot, p)) break;
+    heap[idx] = p;
+    idx = parent;
+  }
+  heap[idx] = slot;
+}
+
+function heapPop(heap: ActivitySlot[]): ActivitySlot {
+  const top = heap[0]!;
+  const last = heap.pop()!;
+  const len = heap.length;
+  if (len > 0) {
+    let idx = 0;
+    const half = len >> 1;
+    while (idx < half) {
+      let child = (idx << 1) + 1;
+      const right = child + 1;
+      if (right < len && heapGreater(heap[right]!, heap[child]!)) child = right;
+      const c = heap[child]!;
+      if (!heapGreater(c, last)) break;
+      heap[idx] = c;
+      idx = child;
+    }
+    heap[idx] = last;
+  }
+  return top;
+}
+
+function summarizeActivity(
+  order: number,
+  row: AcpmuxRow,
+  trackShells: boolean,
+  minSent: number,
+  minNote: number,
+): ActivitySlot | undefined {
+  const items = row.items;
+  if (!items || items.length === 0) return undefined;
+  let maxEnd = Number.NEGATIVE_INFINITY;
+  let hasRunning = false;
+  let shellMaxEnd = Number.NEGATIVE_INFINITY;
+  let shellHasRunning = false;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const end = itemEndTime(item);
+    const running = item.tool !== undefined && isRunning(item.tool);
+    if (running) hasRunning = true;
+    if (end > maxEnd) maxEnd = end;
+    if (trackShells && isForegroundShell(item)) {
+      if (running) shellHasRunning = true;
+      if (end > shellMaxEnd) shellMaxEnd = end;
+    }
+  }
+  if (
+    !slotGoingAt(maxEnd, hasRunning, minSent) &&
+    (!trackShells || !slotGoingAt(shellMaxEnd, shellHasRunning, minNote))
+  ) {
+    return undefined;
+  }
+  return { order, row, maxEnd, hasRunning, shellMaxEnd, shellHasRunning };
+}
+
+/// Finds the newest eligible foreground shell still going at `sentAt` among the active shell slots
+/// since the last non-incoming user row (`shellSlots` is maintained in ascending `slot.order`).
+function findLinedShell(shellSlots: readonly ActivitySlot[], sentAt: number): ActivityItem | undefined {
+  for (let s = shellSlots.length - 1; s >= 0; s -= 1) {
+    const slot = shellSlots[s]!;
+    if (!slotGoingAt(slot.shellMaxEnd, slot.shellHasRunning, sentAt)) continue;
+    const items = slot.row.items;
+    if (!items) continue;
     for (let index = items.length - 1; index >= 0; index -= 1) {
       const item = items[index]!;
-      const tool = item.tool;
-      if (!tool || tool.kind !== "execute" || isDraftCall(tool) || awaitsPermission(tool) || keepsOwnRow(tool))
-        continue;
-      if (!goingAt(item, sentAt)) continue;
-      // A shell already in the background at the note was drawn in its run, not on the line: Claude
-      // Code answers a backgrounded call at once, so it ended before the note.
-      return item;
+      if (!isForegroundShell(item)) continue;
+      if (goingAt(item, sentAt)) return item;
     }
   }
   return undefined;
+}
+
+export function afterSends(rows: AcpmuxRow[], clockOffset = 0): AcpmuxRow[] {
+  const n = rows.length;
+  if (n < 2) return rows;
+
+  // Fast pass: detect whether any send row exists at all (zero allocations on the common no-send path).
+  let lastSend = -1;
+  let hasNote = false;
+  for (let i = 1; i < n; i += 1) {
+    const row = rows[i]!;
+    if (row.kind === "backgroundTask") {
+      lastSend = i;
+      hasNote = true;
+    } else if (row.kind === "user" && sentByPerson(row) && !row.failed) {
+      lastSend = i;
+    }
+  }
+  if (lastSend < 0) return rows;
+
+  // Suffix-min sent timestamps prune finished activity rows from ever entering or staying in the
+  // max-heap while staying 100% exact even under non-monotonic / clock-skewed send timestamps.
+  const limit = lastSend + 1;
+  const suffixMinSentAt = new Float64Array(limit + 1);
+  suffixMinSentAt[limit] = Number.POSITIVE_INFINITY;
+  const suffixMinNoteAt = hasNote ? new Float64Array(limit + 1) : undefined;
+  if (suffixMinNoteAt) suffixMinNoteAt[limit] = Number.POSITIVE_INFINITY;
+  let minSent = Number.POSITIVE_INFINITY;
+  let minNote = Number.POSITIVE_INFINITY;
+  for (let i = lastSend; i >= 1; i -= 1) {
+    const row = rows[i]!;
+    if (isSendRow(row)) {
+      const t = sentTime(row, clockOffset);
+      if (t < minSent) minSent = t;
+      if (suffixMinNoteAt && row.kind === "backgroundTask" && t < minNote) minNote = t;
+    }
+    suffixMinSentAt[i] = minSent;
+    if (suffixMinNoteAt) suffixMinNoteAt[i] = minNote;
+  }
+  suffixMinSentAt[0] = minSent;
+  if (suffixMinNoteAt) suffixMinNoteAt[0] = minNote;
+
+  const heap: ActivitySlot[] = [];
+  const shellSlots: ActivitySlot[] = [];
+  const popped: ActivitySlot[] = [];
+  const modified = new Map<number, AcpmuxRow>();
+  const insertedAfter = new Map<number, AcpmuxRow>();
+  const emptiedSlots = new Set<number>();
+
+  // Seed slot 0 (`at` starts at 1 in the reference loop, so row 0 is only ever a `before` row).
+  const firstRow = rows[0]!;
+  if (firstRow.kind === "activity") {
+    const slot = summarizeActivity(
+      0,
+      firstRow,
+      hasNote,
+      suffixMinSentAt[1]!,
+      suffixMinNoteAt ? suffixMinNoteAt[1]! : Number.POSITIVE_INFINITY,
+    );
+    if (slot) {
+      if (slotGoingAt(slot.maxEnd, slot.hasRunning, suffixMinSentAt[1]!)) heapPush(heap, slot);
+      if (suffixMinNoteAt && slotGoingAt(slot.shellMaxEnd, slot.shellHasRunning, suffixMinNoteAt[1]!)) {
+        shellSlots.push(slot);
+      }
+    }
+  }
+
+  for (let i = 1; i <= lastSend; i += 1) {
+    const sent = rows[i]!;
+    const note = sent.kind === "backgroundTask";
+    const isSend = note || (sent.kind === "user" && sentByPerson(sent) && !sent.failed);
+    const nextMinSent = suffixMinSentAt[i + 1]!;
+    const nextMinNote = suffixMinNoteAt ? suffixMinNoteAt[i + 1]! : Number.POSITIVE_INFINITY;
+
+    let syntheticSlot: ActivitySlot | undefined;
+    if (isSend && heap.length > 0) {
+      const sentAt = sentTime(sent, clockOffset);
+      const lined = note ? findLinedShell(shellSlots, sentAt) : undefined;
+      if (!note || lined !== undefined) {
+        popped.length = 0;
+        while (heap.length > 0 && slotGoingAt(heap[0]!.maxEnd, heap[0]!.hasRunning, sentAt)) {
+          popped.push(heapPop(heap));
+        }
+        if (popped.length > 1) popped.sort((a, b) => a.order - b.order);
+
+        let moved: ActivityItem[] | undefined;
+        let source: AcpmuxRow | undefined;
+        const members: string[] = [];
+        let memberSet: Set<string> | undefined;
+        let version = 0;
+        let movedToolCount = 0;
+        let synMaxEnd = Number.NEGATIVE_INFINITY;
+        let synHasRunning = false;
+        let synShellMaxEnd = Number.NEGATIVE_INFINITY;
+        let synShellHasRunning = false;
+
+        for (let p = 0; p < popped.length; p += 1) {
+          const slot = popped[p]!;
+          const items = slot.row.items;
+          if (!items || items.length === 0) continue;
+
+          // Single-pass scan to check if any item moves before allocating `stays`.
+          let anyMoved = false;
+          if (lined !== undefined) {
+            for (let k = 0; k < items.length; k += 1) {
+              if (items[k] === lined) {
+                anyMoved = true;
+                break;
+              }
+            }
+          } else {
+            for (let k = 0; k < items.length; k += 1) {
+              if (goingAt(items[k]!, sentAt)) {
+                anyMoved = true;
+                break;
+              }
+            }
+          }
+
+          if (!anyMoved) {
+            if (slotGoingAt(slot.maxEnd, slot.hasRunning, nextMinSent)) heapPush(heap, slot);
+            continue;
+          }
+
+          const stays: ActivityItem[] = [];
+          moved ??= [];
+          let staysMaxEnd = Number.NEGATIVE_INFINITY;
+          let staysHasRunning = false;
+          let staysShellMaxEnd = Number.NEGATIVE_INFINITY;
+          let staysShellHasRunning = false;
+          let staysHasToolOrThought = false;
+
+          for (let k = 0; k < items.length; k += 1) {
+            const item = items[k]!;
+            const goes = lined !== undefined ? item === lined : goingAt(item, sentAt);
+            const end = itemEndTime(item);
+            const running = item.tool !== undefined && isRunning(item.tool);
+            if (goes) {
+              moved.push(item);
+              if (item.tool) movedToolCount += 1;
+              if (running) synHasRunning = true;
+              if (end > synMaxEnd) synMaxEnd = end;
+              if (hasNote && isForegroundShell(item)) {
+                if (running) synShellHasRunning = true;
+                if (end > synShellMaxEnd) synShellMaxEnd = end;
+              }
+            } else {
+              stays.push(item);
+              if (item.tool || item.kind === "thought") staysHasToolOrThought = true;
+              if (running) staysHasRunning = true;
+              if (end > staysMaxEnd) staysMaxEnd = end;
+              if (hasNote && isForegroundShell(item)) {
+                if (running) staysShellHasRunning = true;
+                if (end > staysShellMaxEnd) staysShellMaxEnd = end;
+              }
+            }
+          }
+
+          source ??= slot.row;
+          const rowMembers = slot.row.joined;
+          if (rowMembers) {
+            for (let m = 0; m < rowMembers.length; m += 1) {
+              const id = rowMembers[m]!;
+              if (memberSet) {
+                if (!memberSet.has(id)) {
+                  memberSet.add(id);
+                  members.push(id);
+                }
+              } else if (!members.includes(id)) {
+                members.push(id);
+                if (members.length === 8) memberSet = new Set(members);
+              }
+            }
+          } else {
+            const id = slot.row.id;
+            if (memberSet) {
+              if (!memberSet.has(id)) {
+                memberSet.add(id);
+                members.push(id);
+              }
+            } else if (!members.includes(id)) {
+              members.push(id);
+              if (members.length === 8) memberSet = new Set(members);
+            }
+          }
+
+          version = mixVersion(version, slot.row.version);
+          const kept: AcpmuxRow = {
+            ...slot.row,
+            items: stays,
+            version: mixVersion(slot.row.version, stays.length),
+          };
+          const rowIdx = slot.order >> 1;
+          if ((slot.order & 1) === 0) modified.set(rowIdx, kept);
+          else insertedAfter.set(rowIdx, kept);
+          if (!staysHasToolOrThought) emptiedSlots.add(slot.order);
+
+          slot.row = kept;
+          slot.maxEnd = staysMaxEnd;
+          slot.hasRunning = staysHasRunning;
+          slot.shellMaxEnd = staysShellMaxEnd;
+          slot.shellHasRunning = staysShellHasRunning;
+          if (slotGoingAt(staysMaxEnd, staysHasRunning, nextMinSent)) heapPush(heap, slot);
+        }
+
+        if (source && moved) {
+          const splitAt = source.id.indexOf(AFTER_SEND);
+          const baseId = splitAt >= 0 ? source.id.slice(0, splitAt) : source.id;
+          const synthetic: AcpmuxRow = {
+            ...source,
+            id: `${baseId}${AFTER_SEND}${sent.id}`,
+            joined: members,
+            items: moved,
+            version: mixVersion(version, moved.length),
+            ...(source.toolCount !== undefined && { toolCount: movedToolCount }),
+          };
+          insertedAfter.set(i, synthetic);
+          syntheticSlot = {
+            order: (i << 1) | 1,
+            row: synthetic,
+            maxEnd: synMaxEnd,
+            hasRunning: synHasRunning,
+            shellMaxEnd: synShellMaxEnd,
+            shellHasRunning: synShellHasRunning,
+          };
+        }
+      }
+    }
+
+    // A non-incoming user row acts as a barrier for `linedAt` of later backgroundTask notes;
+    // any synthetic `AFTER_SEND` row inserted after it sits below the barrier.
+    if (hasNote && sent.kind === "user" && !sent.incoming) {
+      shellSlots.length = 0;
+    }
+    if (syntheticSlot) {
+      if (slotGoingAt(syntheticSlot.maxEnd, syntheticSlot.hasRunning, nextMinSent)) {
+        heapPush(heap, syntheticSlot);
+      }
+      if (hasNote && slotGoingAt(syntheticSlot.shellMaxEnd, syntheticSlot.shellHasRunning, nextMinNote)) {
+        shellSlots.push(syntheticSlot);
+      }
+    }
+    if (sent.kind === "activity") {
+      const slot = summarizeActivity(i << 1, sent, hasNote, nextMinSent, nextMinNote);
+      if (slot) {
+        if (slotGoingAt(slot.maxEnd, slot.hasRunning, nextMinSent)) heapPush(heap, slot);
+        if (hasNote && slotGoingAt(slot.shellMaxEnd, slot.shellHasRunning, nextMinNote)) {
+          shellSlots.push(slot);
+        }
+      }
+    }
+  }
+
+  if (insertedAfter.size === 0) return rows;
+
+  const result: AcpmuxRow[] = [];
+  for (let i = 0; i < n; i += 1) {
+    if (!emptiedSlots.has(i << 1)) result.push(modified.get(i) ?? rows[i]!);
+    const ins = insertedAfter.get(i);
+    if (ins !== undefined && !emptiedSlots.has((i << 1) | 1)) result.push(ins);
+  }
+  return result;
 }
 
 /// When a live turn's current stretch of thinking began and when the turn last heard anything, on

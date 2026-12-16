@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import { useStore } from "../context";
 import type { ChatGPTDeviceState, ModelDeviceProvider, ModelsState } from "../ops";
@@ -122,10 +122,10 @@ export function ChatGPTDeviceForm({
       ? models.chatgptDevice
       : undefined;
   const phase = state?.phase;
-  const initialState = useRef(state);
+  const [initialState] = useState(state);
   const [started, setStarted] = useState(phase === "starting" || phase === "waiting" || phase === "cancelling");
   const close = useEffectEvent(onClose);
-  const connected = state?.phase === "connected" && started && state !== initialState.current;
+  const connected = state?.phase === "connected" && started && state !== initialState;
   const account = models.personal.connections.find(
     (connection) =>
       (signIn === "openrouter"
@@ -149,7 +149,7 @@ export function ChatGPTDeviceForm({
   }, [expiresAt, now, seconds]);
   const expired = seconds === 0 || (state?.phase === "failed" && state.error === "expired_token");
   // A renewal dialog opens a new attempt even when the host still holds the last plan error.
-  const failed = state?.phase === "failed" && (!target || (started && state !== initialState.current));
+  const failed = state?.phase === "failed" && (!target || (started && state !== initialState));
   const requiresOtherBuild = signIn === "kimi" && failed && state.error === "keychain_other_build";
   const pending = phase === "starting" || (phase === "waiting" && !expired) || phase === "cancelling";
   const begin = () =>
@@ -251,6 +251,11 @@ export function deviceFailure(provider: ModelDeviceProvider, state: Extract<Chat
     case "network":
       if (provider !== "chatgpt") return t("settingsWindow.models.device.network", providerNames[provider]);
       break;
+    case "no_url": {
+      // The CLI ran but printed no link this app knows (a new CLI's sign-in page, say).
+      const name = provider === "grok" ? "Grok" : providerNames[provider];
+      return t("settingsWindow.models.device.noLink", name, name);
+    }
     case "unsupported":
       // The daemon does not start this sign-in (a GitHub Copilot device code), which is no network failure.
       return t("settingsWindow.models.device.unsupported", providerNames[provider]);

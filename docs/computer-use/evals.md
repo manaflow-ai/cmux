@@ -37,6 +37,34 @@ and injects faults (leaked keys, leaked clicks and scrolls, corrupted notes, dou
 wrong window) to prove each check catches the failure it is there for. It
 needs no display and no model.
 
+## Deterministic engine simulations
+
+The Rust engine also has a display-free regression tier. It calls the real
+`Engine::call` with `FakeDesktop`, a virtual clock, and synthetic input.
+Unlike the fake MCP self-test, it checks production policy, leases, action
+receipts, stop checkpoints and stale-element guards. It asserts the exact
+desktop input ledger, not only the tool response.
+
+From `cmux-tui/`:
+
+```bash
+cargo test -p cmux-computer-use --no-default-features --test seeded_engine
+CMUX_CU_SIM_SEED=123 cargo test -p cmux-computer-use --no-default-features --test seeded_engine
+```
+
+The default corpus is eight fixed seeds, each with 96 interleaved control and
+action events, plus focused fault scenarios. On failure the assertion includes
+the seed, step/trace or fault checkpoint. Preserve failing seeds as regression
+cases; keep the generator stable when extending the corpus. A seed replays the
+same synthetic sequence without an agent, a display, or real input. The
+simulator deliberately interleaves sessions sequentially; native concurrent
+execution, platform input delivery, permission prompts, and installed-worker
+lifecycle still need their own tests.
+
+Measure elapsed test execution separately from compilation and queue time.
+Keep the default corpus bounded; run expanded seed sweeps outside the ordinary
+per-PR path until their measured cost is known.
+
 ## Metrics
 
 | Metric | Definition |

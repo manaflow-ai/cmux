@@ -941,9 +941,9 @@ async fn stream_prompt_once(
                             progress.printed_assistant.clear();
                             progress.assistant_item = Some(item);
                         }
-                        if text.len() > progress.printed_assistant.len() {
-                            let _ = write!(out, "{}", &text[progress.printed_assistant.len()..]);
-                            let _ = out.flush();
+                        use crate::cli::utf8_slice::assistant_stream_delta as stream_delta;
+                        if let Some(d) = stream_delta(&progress.printed_assistant, text) {
+                            let _ = (write!(out, "{d}"), out.flush());
                             progress.printed_assistant = text.clone();
                         }
                     }
