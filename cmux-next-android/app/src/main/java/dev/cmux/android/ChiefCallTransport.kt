@@ -3,33 +3,61 @@ package dev.cmux.android
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
-import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioRecord
-import android.media.AudioTrack
-import android.media.MediaRecorder
-import android.media.audiofx.AcousticEchoCanceler
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Base64
+import java.nio.ByteBuffer
 import java.security.MessageDigest
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.concurrent.thread
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import org.webrtc.AudioSource
+import org.webrtc.AudioTrack
+import org.webrtc.DataChannel
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStream
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
 
-/** Single-use Realtime connection. Only the session decides when to connect and send
- * context. PCM is never written to disk, logged or retained for reconnection. */
+/** Errors returned by POST /v1/realtime/calls. The message never contains the
+ * response body, key or SDP. */
+internal class ChiefCallTransportError(val code: String) : Exception(code)
+
+/** Stable, body-free mapping used by the call and JVM tests. */
+internal fun chiefCallHttpErrorCode(status: Int) = when (status) {
+    401 -> "invalid_api_key"
+    403, 404 -> "model_not_found"
+    429 -> "rate_limit_exceeded"
+    in 500..599 -> "server"
+    else -> "refused"
+}
+
+internal fun chiefCallAnswerOrNull(body: String): String? = body.takeIf { it.startsWith("v=") }
+
+internal fun chiefCallSessionConfig(session: JSONObject, model: String): JSONObject =
+    JSONObject(session.toString()).put("model", model)
+
+/** One WebRTC Realtime connection. The API key is used only by the SDP exchange.
+ * Audio is carried by WebRTC and server events by the oai-events data channel,
+ * matching iOS VoiceCallLink. */
 internal class ChiefCallTransport(
     context: Context,
     private val onEvent: (JSONObject) -> Unit,
@@ -39,286 +67,261 @@ internal class ChiefCallTransport(
     private val audio = requireNotNull(app.getSystemService(AudioManager::class.java))
     private val main = Handler(Looper.getMainLooper())
     private val closed = AtomicBoolean()
-    private val outgoing = ArrayBlockingQueue<Chunk>(256)
-    private data class Chunk(val pcm: ByteArray, val epoch: Long)
-    @Volatile private var link: WebSocket? = null
-    private var started = false
-    private var savedMode = AudioManager.MODE_NORMAL
+    private val adapter = lazy { ChiefCallRtcAdapter(app) }
+    private var peer: PeerConnection? = null
+    private var events: DataChannel? = null
+    private var microphone: AudioTrack? = null
+    private var microphoneSource: AudioSource? = null
+    private var connected = false
+    private var savedMode: Int? = null
     private var savedSpeaker = false
     private var savedDevice: AudioDeviceInfo? = null
-    private var routingChanged = false
-    private var discard = false
-    private var itemId = ""
-    private var contentIndex = 0
-    private var done = false
-    private var itemStart = 0L
-    private var queuedFrames = 0L
-    @Volatile private var epoch = 0L
-    @Volatile private var muted = false
-    @Volatile private var played = 0L
+    private var routed = false
 
-    fun connect(apiKey: String, model: String, accountId: String) {
-        check(link == null && !closed.get())
-        val safety = MessageDigest.getInstance("SHA-256")
-            .digest("cmux-chief-call:$accountId".toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        val endpoint = "https://api.openai.com/v1/realtime".toHttpUrl()
-            .newBuilder().addQueryParameter("model", model).build()
-        val request = Request.Builder().url(endpoint)
-            .header("Authorization", "Bearer $apiKey")
-            .header("OpenAI-Safety-Identifier", safety)
-            .build()
-        link = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                if (closed.get()) return
-                try {
-                    val event = JSONObject(text)
-                    val type = event.optString("type")
-                    if (type == "response.output_audio.delta" || type == "response.audio.delta") {
-                        val bytes = Base64.decode(event.getString("delta"), Base64.DEFAULT)
-                        val id = event.getString("item_id")
-                        val index = event.optInt("content_index")
-                        main.post {
-                            if (!closed.get() && !discard) {
-                                if (itemId != id || contentIndex != index) {
-                                    itemStart = queuedFrames
-                                }
-                                queuedFrames += bytes.size / 2
-                                itemId = id
-                                contentIndex = index
-                                if (!outgoing.offer(Chunk(bytes, epoch))) disconnect()
-                            }
-                        }
-                    } else main.post {
-                        if (!closed.get()) {
-                            when (type) {
-                                "session.updated" -> if (!started && !startAudio()) {
-                                    disconnect()
-                                    return@post
-                                }
-                                "input_audio_buffer.speech_started" -> interrupt()
-                                "response.created" -> {
-                                    discard = false
-                                    done = false
-                                }
-                                "response.output_audio.done", "response.audio.done" -> {
-                                    done = true
-                                    if (played >= queuedFrames && outgoing.isEmpty()) itemId = ""
-                                }
-                            }
-                            onEvent(event)
-                        }
-                    }
-                } catch (_: Exception) {
-                    disconnect()
-                }
+    /** Opens the WebRTC offer, exchanges it with OpenAI, and waits for the
+     * oai-events data channel. `session` is the iOS VoiceCallSessionConfig
+     * object, without the outer session.update event wrapper. */
+    suspend fun connect(apiKey: String, model: String, accountId: String, session: JSONObject) {
+        check(!closed.get() && peer == null)
+        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw ChiefCallTransportError("microphone_denied")
+        }
+        withContext(Dispatchers.Main.immediate) {
+            savedMode = audio.mode
+            if (Build.VERSION.SDK_INT >= 31) savedDevice = audio.communicationDevice
+            else @Suppress("DEPRECATION") run { savedSpeaker = audio.isSpeakerphoneOn }
+            audio.mode = AudioManager.MODE_IN_COMMUNICATION
+
+            val opened = CompletableDeferred<Unit>()
+            val gathered = CompletableDeferred<Unit>()
+            val observer = observer(opened, gathered)
+            val config = PeerConnection.RTCConfiguration(emptyList()).apply {
+                sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+                bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+                rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
+                iceTransportsType = PeerConnection.IceTransportsType.ALL
+                continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
             }
+            val factory = adapter.value.factory
+            val pc = factory.createPeerConnection(config, observer)
+                ?: throw ChiefCallTransportError("rtc_failed")
+            peer = pc
+            val source = factory.createAudioSource(MediaConstraints())
+            val track = factory.createAudioTrack("cmux-chief-microphone", source)
+            microphoneSource = source
+            microphone = track
+            check(pc.addTrack(track) != null) { "rtc_audio" }
+            events = makeEvents(pc, opened)
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                val code = when (response?.code) {
-                    401 -> "invalid_api_key"
-                    403, 404 -> "model_not_found"
-                    429 -> "rate_limit_exceeded"
-                    else -> null
+            try {
+                val offer = withTimeout(10_000) { createOffer(pc) }
+                withTimeout(10_000) { setLocal(pc, offer) }
+                withTimeout(10_000) { gathered.await() }
+                val local = pc.localDescription?.description ?: throw ChiefCallTransportError("rtc_offer")
+                val answer = exchange(local, chiefCallSessionConfig(session, model), apiKey, accountId)
+                if (closed.get()) throw ChiefCallTransportError("network")
+                withTimeout(15_000) {
+                    setRemote(pc, SessionDescription(SessionDescription.Type.ANSWER, answer))
+                    opened.await()
                 }
-                response?.close()
-                if (code != null) main.post {
-                    if (!closed.get()) {
-                        onEvent(JSONObject().put("type", "error").put("error", JSONObject().put("code", code)))
-                    }
-                }
-                disconnect()
+                if (closed.get()) throw ChiefCallTransportError("network")
+                connected = true
+            } catch (failure: ChiefCallTransportError) {
+                close()
+                throw failure
+            } catch (_: TimeoutCancellationException) {
+                close()
+                throw ChiefCallTransportError("network")
+            } catch (cancel: CancellationException) {
+                close()
+                throw cancel
+            } catch (_: Exception) {
+                close()
+                throw ChiefCallTransportError("network")
             }
-
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = disconnect()
-        })
-        main.postDelayed({ if (!started && !closed.get()) disconnect() }, 25_000)
+        }
     }
 
     fun send(event: JSONObject): Boolean {
-        val socket = link ?: return false
-        return !closed.get() && socket.send(event.toString())
+        val channel = events ?: return false
+        if (closed.get() || channel.state() != DataChannel.State.OPEN) return false
+        return channel.send(DataChannel.Buffer(ByteBuffer.wrap(event.toString().toByteArray(Charsets.UTF_8)), false))
     }
 
-    fun mute(value: Boolean) { muted = value }
+    fun mute(value: Boolean) { microphone?.setEnabled(!value) }
 
-    /** Realtime WebSocket clients must truncate any part not yet played on barge-in. */
+    /** The server has already stopped the response. Clear only unplayed
+     * WebRTC audio, as iOS does. ChiefCallSession sends response.cancel. */
     fun interrupt() {
-        if (closed.get() || discard || itemId.isEmpty() && done) return
-        discard = true
-        val item = itemId
-        itemId = ""
-        val millis = (played - itemStart).coerceIn(0L, queuedFrames - itemStart) * 1000 / RATE
-        queuedFrames = 0L
-        itemStart = 0L
-        epoch++
-        outgoing.clear()
-        if (item.isNotEmpty()) {
-            send(JSONObject().put("type", "conversation.item.truncate")
-                .put("item_id", item).put("content_index", contentIndex).put("audio_end_ms", millis))
-            signal("cleared")
-        }
+        if (!closed.get()) send(JSONObject().put("type", "output_audio_buffer.clear"))
     }
 
     @Suppress("DEPRECATION")
     fun speaker(enabled: Boolean): Boolean {
-        if (!started || closed.get()) return false
+        if (!connected || closed.get()) return false
         return runCatching {
-            if (Build.VERSION.SDK_INT >= 31) {
-                val target = if (enabled) AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
-                val device = audio.availableCommunicationDevices.firstOrNull { it.type == target }
-                device != null && audio.setCommunicationDevice(device)
+            val changed = if (Build.VERSION.SDK_INT >= 31) {
+                val type = if (enabled) AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                audio.availableCommunicationDevices.firstOrNull { it.type == type }?.let(audio::setCommunicationDevice) == true
             } else {
                 audio.isSpeakerphoneOn = enabled
                 audio.isSpeakerphoneOn == enabled
             }
-        }.getOrDefault(false).also { if (it) routingChanged = true }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun startAudio(): Boolean {
-        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
-        return runCatching {
-            savedMode = audio.mode
-            if (Build.VERSION.SDK_INT >= 31) savedDevice = audio.communicationDevice
-            else savedSpeaker = audio.isSpeakerphoneOn
-            audio.mode = AudioManager.MODE_IN_COMMUNICATION
-            started = true
-            thread(name = "Chief capture") { runCatching { capture() }.onFailure { disconnect() } }
-            thread(name = "Chief playback") { runCatching { playback() }.onFailure { disconnect() } }
-            true
+            if (changed) routed = true
+            changed
         }.getOrDefault(false)
     }
 
-    private fun format(mask: Int) = AudioFormat.Builder().setSampleRate(RATE)
-        .setEncoding(PCM).setChannelMask(mask).build()
-
-    private fun capture() {
-        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            disconnect()
-            return
-        }
-        val mask = AudioFormat.CHANNEL_IN_MONO
-        val min = AudioRecord.getMinBufferSize(RATE, mask, PCM)
-        check(min > 0)
-        val mic = AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
-            .setAudioFormat(format(mask)).setBufferSizeInBytes(maxOf(min, 3840)).build()
-        var echo: AcousticEchoCanceler? = null
-        try {
-            if (closed.get()) return
-            if (AcousticEchoCanceler.isAvailable()) {
-                echo = AcousticEchoCanceler.create(mic.audioSessionId)
-                echo?.setEnabled(true)
-            }
-            mic.startRecording()
-            val buffer = ByteArray(RATE / 50 * 2) // 20 ms of little-endian, mono PCM16
-            while (!closed.get()) {
-                val wasMuted = muted
-                val count = mic.read(buffer, 0, buffer.size)
-                check(count > 0)
-                if (wasMuted || muted) buffer.fill(0)
-                // Silence lets the server finish a turn when mute is tapped mid-word.
-                val audio = Base64.encodeToString(buffer, 0, count, Base64.NO_WRAP)
-                check(send(JSONObject().put("type", "input_audio_buffer.append").put("audio", audio)))
-            }
-        } finally {
-            echo?.release()
-            mic.release()
-        }
-    }
-
-    private fun playback() {
-        val mask = AudioFormat.CHANNEL_OUT_MONO
-        val min = AudioTrack.getMinBufferSize(RATE, mask, PCM)
-        check(min > 0)
-        val track = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(format(mask)).setBufferSizeInBytes(maxOf(min, 3840))
-            .setTransferMode(AudioTrack.MODE_STREAM).build()
-        try {
-            var active = 0L
-            var written = 0L
-            var speaking = false
-            track.play()
-            while (!closed.get()) {
-                val chunk = outgoing.poll(20, TimeUnit.MILLISECONDS)
-                if (active != epoch) {
-                    track.pause()
-                    track.flush()
-                    track.play()
-                    written = 0
-                    played = 0
-                    active = epoch
-                    speaking = false
-                }
-                if (chunk != null && chunk.epoch == active) {
-                    if (!speaking) {
-                        speaking = true
-                        signal("started", active)
-                    }
-                    var offset = 0
-                    while (offset < chunk.pcm.size && active == epoch && !closed.get()) {
-                        val size = minOf(chunk.pcm.size - offset, 960)
-                        val n = track.write(chunk.pcm, offset, size, AudioTrack.WRITE_BLOCKING)
-                        check(n > 0)
-                        offset += n
-                        written += n / 2
-                        played = track.playbackHeadPosition.toLong() and 0xffffffffL
-                    }
-                } else if (speaking) {
-                    played = track.playbackHeadPosition.toLong() and 0xffffffffL
-                    if (played >= written) {
-                        speaking = false
-                        signal("stopped", active)
-                    }
-                }
-            }
-        } finally {
-            track.release()
-        }
-    }
-
-    private fun signal(status: String, turn: Long = epoch) {
-        main.post {
-            if (turn == epoch && !closed.get()) {
-                if (status == "stopped" && done && played >= queuedFrames && outgoing.isEmpty()) itemId = ""
-                onEvent(JSONObject().put("type", "output_audio_buffer.$status"))
-            }
-        }
-    }
-
-    private fun disconnect() {
-        main.post {
-            if (!closed.get()) {
-                close()
-                onDisconnected()
-            }
-        }
-    }
-
-    @Suppress("DEPRECATION")
     fun close() {
         if (!closed.compareAndSet(false, true)) return
-        main.removeCallbacksAndMessages(null)
-        link?.cancel()
-        link = null
-        outgoing.clear()
-        if (started) {
-            if (routingChanged) runCatching {
+        connected = false
+        main.post {
+            events?.unregisterObserver()
+            events?.dispose()
+            events = null
+            microphone?.setEnabled(false)
+            microphone?.dispose()
+            microphone = null
+            microphoneSource?.dispose()
+            microphoneSource = null
+            peer?.close()
+            peer?.dispose()
+            peer = null
+            if (routed) @Suppress("DEPRECATION") run {
                 if (Build.VERSION.SDK_INT >= 31) {
                     val previous = savedDevice
                     if (previous == null || !audio.setCommunicationDevice(previous)) audio.clearCommunicationDevice()
                 } else audio.isSpeakerphoneOn = savedSpeaker
             }
-            runCatching { audio.mode = savedMode }
+            savedMode?.let { previous -> runCatching { audio.mode = previous } }
+            if (adapter.isInitialized()) adapter.value.close()
         }
     }
 
-    private companion object {
-        const val RATE = 24_000
-        const val PCM = AudioFormat.ENCODING_PCM_16BIT
-        val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-            .retryOnConnectionFailure(false).pingInterval(15, TimeUnit.SECONDS).build()
+    private fun observer(
+        opened: CompletableDeferred<Unit>, gathered: CompletableDeferred<Unit>,
+    ) = object : PeerConnection.Observer {
+        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
+            if (state == PeerConnection.IceGatheringState.COMPLETE) gathered.complete(Unit)
+        }
+        override fun onDataChannel(channel: DataChannel) {
+            if (channel.label() == "oai-events" && events == null) events = installEvents(channel, opened)
+        }
+        override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
+            if (state == PeerConnection.PeerConnectionState.FAILED || state == PeerConnection.PeerConnectionState.CLOSED) {
+                opened.completeExceptionally(ChiefCallTransportError("network"))
+                main.post { if (!closed.get()) { close(); onDisconnected() } }
+            }
+        }
+        override fun onTrack(transceiver: org.webrtc.RtpTransceiver) {
+            (transceiver.receiver.track() as? AudioTrack)?.setEnabled(true)
+        }
+        override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
+        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) = Unit
+        override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
+        override fun onIceCandidate(candidate: org.webrtc.IceCandidate) = Unit
+        override fun onIceCandidatesRemoved(candidates: Array<out org.webrtc.IceCandidate>) = Unit
+        override fun onAddStream(stream: MediaStream) = Unit
+        override fun onRemoveStream(stream: MediaStream) = Unit
+        override fun onRenegotiationNeeded() = Unit
     }
+
+    private fun makeEvents(pc: PeerConnection, opened: CompletableDeferred<Unit>) =
+        installEvents(pc.createDataChannel("oai-events", DataChannel.Init()), opened)
+
+    private fun installEvents(channel: DataChannel, opened: CompletableDeferred<Unit>): DataChannel {
+        channel.registerObserver(object : DataChannel.Observer {
+            override fun onStateChange() {
+                when (channel.state()) {
+                    DataChannel.State.OPEN -> opened.complete(Unit)
+                    DataChannel.State.CLOSED -> {
+                        opened.completeExceptionally(ChiefCallTransportError("network"))
+                        main.post { if (!closed.get()) { close(); onDisconnected() } }
+                    }
+                    else -> Unit
+                }
+            }
+            override fun onMessage(buffer: DataChannel.Buffer) {
+                if (closed.get() || buffer.binary || buffer.data.remaining() > 262_144) return
+                val bytes = ByteArray(buffer.data.remaining())
+                buffer.data.get(bytes)
+                runCatching { JSONObject(String(bytes, Charsets.UTF_8)) }
+                    .onSuccess { main.post { if (!closed.get()) onEvent(it) } }
+            }
+            override fun onBufferedAmountChange(previousAmount: Long) = Unit
+        })
+        return channel
+    }
+
+    private suspend fun createOffer(pc: PeerConnection): SessionDescription = suspendCancellableCoroutine { continuation ->
+        pc.createOffer(object : SdpObserver {
+            override fun onCreateSuccess(value: SessionDescription) = continuation.resume(value)
+            override fun onCreateFailure(error: String) = continuation.resumeWithException(ChiefCallTransportError("rtc_offer"))
+            override fun onSetSuccess() = Unit
+            override fun onSetFailure(error: String) = Unit
+        }, MediaConstraints())
+    }
+
+    private suspend fun setLocal(pc: PeerConnection, description: SessionDescription) = setDescription { observer ->
+        pc.setLocalDescription(observer, description)
+    }
+
+    private suspend fun setRemote(pc: PeerConnection, description: SessionDescription) = setDescription { observer ->
+        pc.setRemoteDescription(observer, description)
+    }
+
+    private suspend fun setDescription(start: (SdpObserver) -> Unit) = suspendCancellableCoroutine<Unit> { continuation ->
+        start(object : SdpObserver {
+            override fun onSetSuccess() = continuation.resume(Unit)
+            override fun onSetFailure(error: String) = continuation.resumeWithException(ChiefCallTransportError("rtc_sdp"))
+            override fun onCreateSuccess(value: SessionDescription) = Unit
+            override fun onCreateFailure(error: String) = Unit
+        })
+    }
+
+    private suspend fun exchange(sdp: String, session: JSONObject, apiKey: String, accountId: String): String = withContext(Dispatchers.IO) {
+        val safety = MessageDigest.getInstance("SHA-256")
+            .digest("cmux-chief-call:$accountId".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        var last: ChiefCallTransportError? = null
+        repeat(2) { attempt ->
+            if (closed.get()) throw ChiefCallTransportError("network")
+            val body = MultipartBody.Builder("cmux-$attempt-${safety.take(12)}")
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("sdp", null, sdp.toRequestBody("application/sdp".toMediaType()))
+                .addFormDataPart("session", null, session.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            val request = Request.Builder().url("https://api.openai.com/v1/realtime/calls")
+                .header("Authorization", "Bearer $apiKey")
+                .header("OpenAI-Safety-Identifier", safety).post(body).build()
+            val response = runCatching { client.newCall(request).execute() }.getOrElse {
+                last = ChiefCallTransportError("network")
+                return@repeat
+            }
+            response.use {
+                if (it.isSuccessful) {
+                    val answer = chiefCallAnswerOrNull(it.body?.string().orEmpty())
+                    if (answer != null) return@withContext answer
+                    last = ChiefCallTransportError("refused")
+                } else {
+                    val code = chiefCallHttpErrorCode(it.code)
+                    last = ChiefCallTransportError(code)
+                    if (it.code !in 500..599 || attempt == 1) return@repeat
+                }
+            }
+        }
+        throw (last ?: ChiefCallTransportError("network"))
+    }
+
+    private companion object {
+        val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .retryOnConnectionFailure(false).callTimeout(20, TimeUnit.SECONDS).build()
+    }
+}
+
+private class ChiefCallRtcAdapter(context: Context) : AutoCloseable {
+    // Both stream and audio calls share one process-wide WebRTC initializer.
+    init { RtcAdapter.initialize(context) }
+    val factory: PeerConnectionFactory = PeerConnectionFactory.builder().createPeerConnectionFactory()
+    override fun close() = factory.dispose()
 }

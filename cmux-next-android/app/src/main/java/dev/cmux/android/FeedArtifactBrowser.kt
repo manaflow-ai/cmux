@@ -47,11 +47,14 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
 
+private const val DEMO_IMAGE = -2
+
 @Composable
 internal fun FeedArtifacts(
     start: String,
     back: () -> Unit,
     surface: FeedArtifactSurface = FeedArtifactSurface.Feed,
+    references: List<FeedArtifact>? = null,
 ) {
     val demo = LocalDemo.current
     val live = LocalLive.current
@@ -70,7 +73,7 @@ internal fun FeedArtifacts(
             start.endsWith("-preview") -> 0
             start.endsWith("-markdown") -> 1
             start.endsWith("-code") -> 2
-            start.endsWith("-image") -> 4
+            start.endsWith("-image") -> DEMO_IMAGE
             else -> -1
         })
     }
@@ -98,20 +101,23 @@ internal fun FeedArtifacts(
     val dark = palette.background.luminance() < .5f
     var sample by remember(dark, scene) { mutableStateOf<FeedArtifact?>(null) }
     LaunchedEffect(demo, dark, scene, surface) {
-        if (!demo || surface == FeedArtifactSurface.Terminal || surface == FeedArtifactSurface.Agent ||
-            scene.endsWith("-empty") || scene.endsWith("-loading")) return@LaunchedEffect
+        if (!demo || surface == FeedArtifactSurface.Agent || scene.endsWith("-empty") ||
+            scene.endsWith("-loading")) return@LaunchedEffect
         val folder = File(context.cacheDir, "previews/${UUID.randomUUID()}")
         try {
             sample = withContext(Dispatchers.IO) {
                 pruneFeedArtifactCopies(context)
-                val file = File(folder, "terminal.jpg")
-                if (!folder.mkdirs()) return@withContext null
+                val imageName = if (surface == FeedArtifactSurface.Terminal) "terminal.png" else "terminal.jpg"
+                val file = File(folder, imageName)
+                if (!folder.mkdirs()) throw java.io.IOException()
                 val image = if (dark) R.drawable.onboarding_terminal_dark else R.drawable.onboarding_terminal_light
                 context.resources.openRawResource(image).use { input ->
                     file.outputStream().use { output -> input.copyTo(output) }
                 }
                 val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
-                resolver.feedArtifact(uri).copy(reference = "screenshots/terminal.jpg")
+                resolver.feedArtifact(uri).copy(
+                    reference = if (surface == FeedArtifactSurface.Terminal) "screenshots/terminal.png" else "screenshots/terminal.jpg",
+                )
             }
             if (upload) sample?.uri?.let { selected = listOf(it) }
             awaitCancellation()
@@ -122,24 +128,26 @@ internal fun FeedArtifacts(
         }
     }
     val uploads = rememberFeedArtifactUploads(if (upload) selected else emptyList())
-    val base = remember(demo, scene, folderPath, mac, live, sample, surface) {
+    val base = remember(demo, scene, folderPath, mac, live, sample, surface, references) {
         when {
             !demo && directory -> {
                 // A directory reference can show files already named by the session.
                 // The Mac's file-preview service does not enumerate its filesystem.
                 val prefix = requireNotNull(folderPath).trimEnd('/') + "/"
-                live.feedArtifacts().filter { it.reference.startsWith(prefix) && it.kind != FeedArtifactKind.Directory }
+                references.orEmpty().filter { it.reference.startsWith(prefix) && it.kind != FeedArtifactKind.Directory }
             }
-            !demo -> live.feedArtifacts()
+            !demo -> references.orEmpty().filter { it.macId == mac }
             directory -> feedArtifactDocs
             scene.endsWith("-empty") || upload -> emptyList()
             surface == FeedArtifactSurface.Terminal -> {
-                live.feedArtifacts("demo-mac").ifEmpty { feedArtifactTerminalSamples }
+                references?.takeIf { it.isNotEmpty() } ?: feedArtifactTerminalSamples.map { item ->
+                    sample?.takeIf { it.reference == item.reference } ?: item
+                }
             }
             surface == FeedArtifactSurface.Agent -> {
-                live.feedArtifacts("demo-mac").ifEmpty { feedArtifactAgentSamples }
+                references?.takeIf { it.isNotEmpty() } ?: feedArtifactAgentSamples
             }
-            else -> feedArtifactSamples + listOfNotNull(sample)
+            else -> references?.takeIf { it.isNotEmpty() } ?: (feedArtifactSamples + listOfNotNull(sample))
         }
     }
     val items = if (directory) base else local + base
@@ -147,12 +155,20 @@ internal fun FeedArtifacts(
     val files = filtered.filterNot { it.kind == FeedArtifactKind.Directory }
     val close: () -> Unit = {
         when {
-            preview >= 0 -> preview = -1
+            preview >= 0 || preview == DEMO_IMAGE -> preview = -1
             directory -> folderPath = null
             else -> back()
         }
     }
     BackHandler { close() }
+    // Resolve the requested image after its FileProvider copy is ready. Its list
+    // index changes when new fixtures are added or a conversation supplies files.
+    if (preview == DEMO_IMAGE) {
+        if (pickerError) ArtifactMessage("Can’t open this file", "Couldn’t prepare the image.")
+        else if (sample == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CmuxSpinner(role = "page") }
+        else FeedArtifactPager(listOfNotNull(sample), 0) { preview = -1 }
+        return
+    }
     if (preview in files.indices) {
         FeedArtifactPager(files, preview) { preview = -1 }
         return

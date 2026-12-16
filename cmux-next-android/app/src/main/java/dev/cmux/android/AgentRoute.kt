@@ -51,11 +51,16 @@ internal fun AgentRoute(start: String, tabId: String, open: (String) -> Unit, or
     var directory by rememberSaveable(start, mac) { mutableStateOf(start.startsWith("agent-list")) }
     val sessions = rememberSaveableStateHolder()
     val forks = remember { mutableStateMapOf<String, Pair<List<AgentRow>, AgentConfig>>() }
+    val directoryRoot = origin != null && start.startsWith("agent-list")
     if (directory) {
-        BackHandler { directory = false }
+        val closeDirectory: () -> Unit = {
+            if (directoryRoot) origin?.back?.invoke() else directory = false
+        }
+        BackHandler(onBack = closeDirectory)
         AgentDirectory(
             start = start,
-            back = { directory = false },
+            back = closeDirectory,
+            standalone = directoryRoot,
             select = {
                 selected = it
                 scene = if (demo && it.startsWith("agent")) it else "agent"
@@ -70,12 +75,13 @@ internal fun AgentRoute(start: String, tabId: String, open: (String) -> Unit, or
         )
         return
     }
-    BackHandler(enabled = origin != null) { origin?.back?.invoke() }
+    val owner = if (directoryRoot) origin?.copy(back = { directory = true }) else origin
+    BackHandler(enabled = owner != null) { owner?.back?.invoke() }
     val sessionKey = "$demo/$mac/$selected/$scene"
     key(sessionKey) {
         sessions.SaveableStateProvider(sessionKey) {
             AgentConversation(
-                scene, selected, mac, open, chats = { directory = true }, origin = if (selected == tabId) origin else origin?.let {
+                scene, selected, mac, open, chats = { directory = true }, origin = if (selected == tabId) owner else owner?.let {
                     AgentChatOrigin(it.back, fromFeed = it.fromFeed)
                 },
                 newTab = selected == tabId && tabId.startsWith("new-"),
@@ -209,7 +215,8 @@ private fun AgentConversation(
     val canZoomOut = LocalTabCanZoomOut.current
     SideEffect { canZoomOut?.value = fontZoom > 1f }
     var shown by rememberSaveable { mutableIntStateOf(if (demo && start == "agent-long") 40 else Int.MAX_VALUE) }
-    val visible = remember(rows, shown) { rows.takeLast(shown) }
+    val turns = remember(rows, shown) { agentTurnPresentation(rows.takeLast(shown)) }
+    val visible = turns.rows
     AgentReadingEffect(remote, list, showMenu || showConfig || preview.isNotEmpty() ||
         review != null || allEdits != null || detail != null || find || childPath.isNotEmpty() ||
         showingCopy || showingDisplay || showArtifacts)
@@ -353,6 +360,26 @@ private fun AgentConversation(
         scroll()
     }
 
+    // A completed answer retries as a new prompt. Leave unrelated drafts, replies and
+    // composer attachments alone. Failed sends retain their own idempotent resend path.
+    fun retryAnswer(prompt: AgentRow) {
+        val current = sample?.rows ?: remote?.transcript ?: return
+        if (current != rows || sample?.busy == true || remote?.busy == true ||
+            sample?.offline == true || (sample == null && remote?.online != true)
+        ) return
+        val local = sample?.localFiles?.get(prompt.id).orEmpty()
+        if (!canReplayAgentPrompt(prompt, if (sample == null) null else local.size)) {
+            error = "Couldn’t retry with all the original attachments. Attach them again to resend."
+            return
+        }
+        if (sample != null) {
+            sample.send(AgentDraft(prompt.text, local, prompt.replyingTo))
+            scroll()
+        } else {
+            remote?.send(prompt.text, prompt.attachmentPaths, false, config) { scroll() }
+        }
+    }
+
     fun promptFor(row: AgentRow): AgentRow? = rows.take(rows.indexOf(row) + 1)
         .lastOrNull { it.kind == AgentRowKind.PROMPT }
 
@@ -364,7 +391,11 @@ private fun AgentConversation(
                 .onFailure { error = "Unable to open sharing." }
             AgentAction.REPLY -> reply = row
             AgentAction.RETRY -> if (remote?.resend(row) != true) promptFor(row)?.let { draft = it.text }
-            AgentAction.REVIEW -> review = row
+            AgentAction.REVIEW -> {
+                val group = turns.files[row.id]
+                if (group == null || row.kind != AgentRowKind.EDIT) review = row
+                else allEdits = group
+            }
             AgentAction.VIEW -> if (row.kind == AgentRowKind.SUBAGENT) childPath = childPath + row.id
                 else if (row.outputCut != null && remote != null) {
                     detail = "Full output" to "Loading the full output…"
@@ -548,15 +579,21 @@ private fun AgentConversation(
                 else listOf(FeedDiffFile.snippet(row.text, row.detail))
             }
         }
-        FeedDiff("diff", back = { review = null; allEdits = null }, changes = changes)
+        val initialFile = if (allEdits == null) -1 else edits.indexOfFirst { it.id == review?.id }
+        FeedDiff("diff", back = { review = null; allEdits = null }, changes = changes, initialFile = initialFile)
         return
     }
 
     // Keep the chat mounted while the session-scoped browser is shown over it.
     if (showArtifacts) {
-        Dialog(onDismissRequest = { showArtifacts = false }) {
+        Dialog(onDismissRequest = { artifacts.clear(); showArtifacts = false }) {
             Surface(Modifier.fillMaxSize(), shape = MaterialTheme.shapes.large) {
-                FeedArtifacts("agent-artifacts", { showArtifacts = false }, FeedArtifactSurface.Agent)
+                FeedArtifacts(
+                    "agent-artifacts",
+                    { artifacts.clear(); showArtifacts = false },
+                    FeedArtifactSurface.Agent,
+                    references = artifacts.references,
+                )
             }
         }
     }
@@ -689,12 +726,16 @@ private fun AgentConversation(
                     Text("Loading chat…", Modifier.padding(10.dp))
                     if (sample != null) TextButton(onClick = sample::retryConnection) { Text(stringResource(R.string.ios_design_recovery_retry)) }
                 }
-                rows.isEmpty() -> Column(
-                    Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text("New chat", style = MaterialTheme.typography.titleLarge)
-                    TextButton(onClick = { showConfig = true }) { Text(config.model.ifBlank { "Choose an agent" }) }
-                    TextButton(onClick = chats) { Text("Agent chats") }
+                rows.isEmpty() -> {
+                    // AgentChatStore.isNewChat depends on the absence of turns
+                    // once loading finishes. An attached session may still be empty.
+                    val place = host ?: source.rows.singleOrNull { it.id == workspace && (demo || it.macId == mac) }
+                    AgentEmptyState(
+                        agent = emptyAgentName(config.harness),
+                        workspace = origin?.workspace ?: place?.name ?: if (demo) "cmux" else null,
+                        mac = place?.mac ?: source.macs.firstOrNull { it.id == mac }?.name
+                            ?: if (demo) "Mac Studio" else null,
+                    )
                 }
                 else -> {
                     val density = LocalDensity.current
@@ -723,9 +764,17 @@ private fun AgentConversation(
                             verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Bottom),
                         ) {
                             items(presentation.asReversed(), key = { it.id }) { row ->
+                                val edits = turns.files[row.id]
+                                val retry = turns.retryPrompt?.takeIf {
+                                    row.id == turns.retryFooter && !busy && !offline && !loading
+                                }
                                 AgentMessage(
                                     row, query, bookmarked(row), row.replyingTo?.let { byId[it]?.text },
                                     act = { act(byId[row.id] ?: row, it) },
+                                    editedFiles = edits,
+                                    openEdit = { file -> allEdits = edits; review = file },
+                                    footerAction = { act(turns.answers[row.id] ?: byId[row.id] ?: row, it) },
+                                    retryAnswer = retry?.let { prompt -> { retryAnswer(prompt) } },
                                     draftOwner = remote?.draftOwner,
                                     promptImages = if (LocalWorkspaceTabVisible.current) remote?.promptImages else null,
                                     open = open,

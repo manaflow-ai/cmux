@@ -225,7 +225,10 @@ internal class WorkspacePaneDaemon(private val live: LiveSession) {
                 }
                 "close" -> {
                     val surfaces = targets.wholePane(pane, closing = true).toSet()
-                    val ended = closingTerminals(workspaceSlots(rows), surfaces)
+                    val ended = resolveClosingTerminals(
+                        daemon, workspaceSlots(rows), surfaces,
+                        WorkspaceListCapabilities.TERMINAL_BY_TAB in daemon.capabilities,
+                    )
                     daemon.request("close-pane", params)
                     endWorkspaceTerminals(daemon, ended)
                 }

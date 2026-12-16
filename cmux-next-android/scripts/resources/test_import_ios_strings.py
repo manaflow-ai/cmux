@@ -91,8 +91,18 @@ class ImportTests(unittest.TestCase):
             report = json.loads(report_path.read_text())
         self.assertEqual(report["generated"], len(rows))
         self.assertEqual(report["unresolved_android_resources"], [])
-        self.assertEqual(len(report["android_call_sites"]), 36)
-        self.assertGreaterEqual(report["android_call_site_count"], 100)
+        # Compare the report with actual source references. Count distinct keys
+        # and repeated uses separately, including several on a single line.
+        expected = {}
+        for path in sorted(android_root.rglob("*.kt")):
+            relative = path.relative_to(android_root).as_posix()
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                for name in re.findall(r"\bR\.string\.(ios_\w+)", line):
+                    expected.setdefault(name, []).append({"file": relative, "line": number})
+        self.assertEqual(report["android_call_sites"], expected)
+        self.assertEqual(report["android_call_site_count"], sum(map(len, expected.values())))
+        self.assertGreaterEqual(len(expected), 60)
+        self.assertGreaterEqual(report["android_call_site_count"], 167)
         self.assertIn(
             "ios_chief_mobile_chief_aiconsent_title",
             report["android_call_sites"],

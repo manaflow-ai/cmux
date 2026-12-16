@@ -110,6 +110,18 @@ class WorkspaceDaemonFoldersTest {
     }
 
     @Test
+    fun listingRetainsParentAndFullDiskMetadata() = runBlocking {
+        val listing = browseWorkspaceFolderListing(
+            "/Users/demo/Projects", "Android", false, { "allowed_up_front" }, first = false,
+        ) {
+            JSONObject("""{"path":"/Users/demo/Projects","parent":"/Users/demo","home":"/Users/demo","full_disk":true,"entries":[]}""")
+        }
+        assertEquals("/Users/demo", listing.parent)
+        assertEquals("/Users/demo", listing.home)
+        assertTrue(listing.fullDisk)
+    }
+
+    @Test
     fun firstListingChecksStatusAndGrantButLaterListingDoesNot() = runBlocking {
         val firstOps = mutableListOf<String>()
         browseWorkspaceFolderListing("~", "Android", false, { "allowed_up_front" }, first = true) { request ->

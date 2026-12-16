@@ -32,6 +32,7 @@ class StreamPointerDeviceTest {
         assertEquals(Offset(0.8f, 0.7f), input.remotePerson)
         assertEquals(Offset(0.1f, 0.2f), input.remoteAgent)
         assertEquals("shape-1", input.activeCursorShapeId)
+        input.close()
     }
 
     @Test fun malformedOrOversizedCursorShapeIsIgnored() {
@@ -54,8 +55,70 @@ class StreamPointerDeviceTest {
         }
         receive(257)
         assertNull(input.cursorShape)
+        input.receive("{\"t\":\"telepointers\",\"person\":{\"x\":0.5,\"y\":0.5},\"shape\":\"arrow-2\"}")
         receive(2)
         assertNotNull(input.cursorShape)
         assertEquals("arrow-2", input.cursorShape?.id)
+        input.close()
+    }
+    @Test fun rustCursorCacheRetainsUnknownAndReusesEarlierShape() {
+        val input = StreamInput(false) {}
+        fun receiveShape(id: String) {
+            val bitmap = android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888)
+            val bytes = java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+            val shape = JSONObject().put("id", id)
+                .put("png", android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP))
+                .put("w", 0.01).put("h", 0.02).put("hx", 0.0).put("hy", 0.0).put("pw", 28).put("ph", 40)
+            input.receive(JSONObject().put("t", "cursor").put("cursor", shape).toString())
+        }
+        input.receive("{\"t\":\"telepointers\",\"person\":{\"x\":0.5,\"y\":0.5},\"shape\":\"a\"}")
+        receiveShape("a")
+        assertEquals("a", input.cursorShape?.id)
+        receiveShape("b")
+        assertEquals("a", input.cursorShape?.id)
+        input.receive("{\"t\":\"telepointers\",\"person\":{\"x\":0.5,\"y\":0.5},\"shape\":\"b\"}")
+        assertEquals("b", input.cursorShape?.id)
+        input.receive("{\"t\":\"telepointers\",\"person\":{\"x\":0.5,\"y\":0.5},\"shape\":\"missing\"}")
+        assertEquals("b", input.cursorShape?.id)
+        input.receive("{\"t\":\"telepointers\",\"person\":{\"x\":0.5,\"y\":0.5},\"shape\":\"a\"}")
+        assertEquals("a", input.cursorShape?.id)
+        input.close()
+    }
+
+    @Test fun rustCursorPlacementUsesFramePixelsAndHotspot() {
+        val input = StreamInput(false) {}
+        val bitmap = android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888)
+        val bytes = java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+        val shape = JSONObject().put("id", "a")
+            .put("png", android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP))
+            .put("w", 0.02).put("h", 0.04).put("hx", 0.25).put("hy", 0.5).put("pw", 28).put("ph", 40)
+        input.receive(JSONObject().put("t", "telepointers").put("person", JSONObject().put("x", 0.5).put("y", 0.5)).put("shape", "a").toString())
+        input.receive(JSONObject().put("t", "cursor").put("cursor", shape).toString())
+        val placement = input.cursorPlacement(input.cursorShape!!, Offset(0.5f, 0.5f), StreamRect(1000, 500))
+        assertNotNull(placement)
+        assertEquals(495f, placement!!.x, 0.01f)
+        assertEquals(240f, placement.y, 0.01f)
+        assertEquals(20f, placement.width, 0.01f)
+        assertEquals(20f, placement.height, 0.01f)
+        assertEquals(20f / 28f, placement.pixelsPerPoint, 0.001f)
+        input.close()
+    }
+
+    @Test fun displayedCursorSurvivesRustEvictionWhileAwaitingAnotherShape() {
+        val bitmap = android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888)
+        val first = StreamCursorShape("first", bitmap, 0.02f, 0.04f, 0f, 0f, 8f, 8f)
+        StreamCursorCache().use { cache ->
+            assertNull(cache.select(first.id))
+            assertEquals(first, cache.add(first))
+            assertEquals(first, cache.select("waiting"))
+            repeat(129) { assertEquals(first, cache.add(first.copy(id = "other-$it"))) }
+            val next = first.copy(id = "waiting")
+            assertEquals(next, cache.add(next))
+            assertEquals(next, cache.select(first.id))
+            cache.reset()
+            assertNull(cache.select("waiting"))
+        }
     }
 }

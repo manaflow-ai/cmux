@@ -286,6 +286,9 @@ private data class Incoming(
     val sender: String,
     val body: String,
     val parts: List<Pair<String, String>> = emptyList(),
+    val unverified: Boolean = false,
+    val edited: Boolean = false,
+    val harness: String? = null,
 )
 
 private val chiefID = Regex("agent_[A-Za-z0-9_-]{1,58}")
@@ -310,17 +313,61 @@ private fun List<Incoming>.combined(): Incoming {
 
 private val digestHeader = Regex("""\[agent message \d+ of \d+] from (.+)""")
 
+private val signatureApp = Regex("""^\[from ([^\]\n]{1,110})\]\s+(\S[\s\S]*)$""")
+private val signatureBracket = Regex("""^\[([^\]\n]{1,64})\]\s+(\S[\s\S]*)$""")
+private val signatureFrom = Regex("""^From ([\w@/:-]+(?:\.[\w@/:-]+)*)[:.]\s+(\S[\s\S]*)$""")
+private val envelopeName = Regex("""[\w.@:]+(?:[-/][\w.@:]+)+""")
+private val bracketName = Regex("""[\w.@/:-]+(?: [\w.@/:-]+){0,3}""")
+private val reservedName = Regex("""^(Request interrupted|Subagent hand-back|cmux agent message)""")
+private val senderWhitespace = Regex("""\s+""")
+
+/** Only run on records attributed by the broker. A signature can change the displayed
+ * name, never the identity, Chief attribution, or trust of the underlying message. */
+private fun incomingMessage(sender: String, text: String, unverified: Boolean = false): Incoming {
+    val words = text.trim()
+    fun folded(s: String) = s.trim().lowercase().replace(senderWhitespace, " ")
+    fun namesSender(name: String): Boolean {
+        val full = folded(sender)
+        val said = folded(name)
+        return full.isNotEmpty() && said.isNotEmpty() && (full == said ||
+            full.substringAfterLast('/') == said || said.substringAfterLast('/') == full)
+    }
+    fun named(name: String, rest: String, appLabel: Boolean = false): Incoming? {
+        if (name.isBlank() || rest.isBlank()) return null
+        val same = namesSender(name)
+        if (!appLabel && !same && (name != name.lowercase() || name.none { it in 'a'..'z' } ||
+                !envelopeName.matches(name))) return null
+        return Incoming(if (same) sender else name, rest.trim(), unverified = unverified)
+    }
+    if (words.startsWith('[') || words.startsWith("From ")) {
+        signatureApp.matchEntire(words)?.destructured?.let { (label, rest) ->
+            val name = label.split('›').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" · ")
+            named(name, rest, appLabel = true)?.let { return it }
+        }
+        signatureBracket.matchEntire(words)?.destructured?.let { (label, rest) ->
+            val name = label.trim()
+            if (bracketName.matches(name) && !reservedName.containsMatchIn(name)) {
+                named(name, rest)?.let { return it }
+            }
+        }
+        signatureFrom.matchEntire(words)?.destructured?.let { (name, rest) ->
+            named(name, rest)?.let { return it }
+        }
+    }
+    return Incoming(sender.ifBlank { "Unverified sender" }, words, unverified = unverified)
+}
+
 /** Typed labels in a person's own prompt can never turn that prompt into another sender's card. */
 private fun JSONObject.incoming(body: String): Incoming? {
     val from = text("from")
     val name = text("fromName") ?: from
     val words = when (text("kind")) {
-        "agent_message", "session_message", "subsession_message", "task_result", "lane_report" -> body.trim().withoutRelay()
+        "unverified", "notice", "agent_message", "session_message", "subsession_message", "task_result", "lane_report" -> body.trim().withoutRelay()
         else -> body.trim()
     }
-    return when (text("kind")) {
+    return (when (text("kind")) {
         "person_message", "auto_resume" -> null
-        "unverified" -> Incoming("Unverified sender", words)
+        "unverified" -> incomingMessage("", words, unverified = true)
         "notice" -> {
             val notice = optJSONObject("notice")
             val sender = notice?.text("sender") ?: name ?: return null
@@ -342,16 +389,17 @@ private fun JSONObject.incoming(body: String): Incoming? {
             val start = lines.indexOf("---")
             val enclosed = id != null && start >= 2 && lines.first().startsWith("[cmux agent message") &&
                 lines[1] == "Message id: $id" && lines.last() == "--- end of message $id ---"
-            Incoming(name ?: return null, if (enclosed) lines.subList(start + 1, lines.lastIndex).joinToString("\n").trim() else words)
+            if (from == null) return null
+            incomingMessage(name ?: from, if (enclosed) lines.subList(start + 1, lines.lastIndex).joinToString("\n").trim() else words)
         }
         "session_message", "subsession_message", "task_result", "lane_report" ->
-            Incoming(text("fromShortName") ?: name ?: return null, words)
+            if (from == null) null else incomingMessage(text("fromShortName") ?: name ?: from, words)
         "inbox_notice" -> optJSONArray("threads").objectsForAgent().flatMap { thread ->
             val senders = thread.optJSONArray("from") ?: JSONArray()
             val sender = (0 until senders.length()).mapNotNull { senders.opt(it) as? String }.joinToString(", ")
             val entries = thread.optJSONArray("messages").objectsForAgent()
             if (entries.isEmpty()) listOfNotNull(thread.text("preview")?.let { Incoming(sender, it) })
-            else entries.mapNotNull { message -> message.text("text")?.let { Incoming(message.text("from") ?: sender, it) } }
+            else entries.mapNotNull { message -> message.text("text")?.let { incomingMessage(message.text("from") ?: sender, it.withoutRelay()) } }
         }.combined()
         "agent_digest" -> {
             val parts = mutableListOf<Incoming>()
@@ -366,12 +414,12 @@ private fun JSONObject.incoming(body: String): Incoming? {
                 } else if (author != null) part.appendLine(line)
             }
             if (author != null) parts.add(Incoming(author, part.toString().trim()))
-            if (parts.isNotEmpty()) parts.map { it.copy(body = it.body.withoutRelay()) }.combined()
+            if (parts.isNotEmpty()) parts.map { incomingMessage(it.sender, it.body.withoutRelay()) }.combined()
             else optJSONArray("messages").objectsForAgent().mapNotNull { it.text("from")?.let { sender -> Incoming(sender, "") } }
                 .takeIf { it.isNotEmpty() }?.combined()?.copy(body = words, parts = emptyList())
         }
-        else -> if (from != null && (from.startsWith("acp:") || from == "fromAgent")) Incoming(name ?: from, words) else null
-    }
+        else -> if (from != null && (from.startsWith("acp:") || from == "fromAgent")) incomingMessage(name ?: from, words) else null
+    })?.copy(harness = text("fromHarness") ?: optJSONObject("claimed")?.text("fromHarness"))
 }
 
 private fun JSONObject.agentFile(): String? {
@@ -389,6 +437,7 @@ internal class AgentRecords {
     private var running = false
     private var startedAt: Long? = null
     private var lastAnswer: String? = null
+    private var lastTool: String? = null
     var elevation: AgentElevation? = null
         private set
     var commands = emptyMap<String, String>()
@@ -469,7 +518,7 @@ internal class AgentRecords {
                     return
                 }
                 val words = msg.text("text").orEmpty()
-                val incoming = provenance?.incoming(words)
+                val incoming = provenance?.incoming(words)?.copy(edited = provenance.has("editedBy"))
                 if (incoming == null || background?.line?.turnId != turn) background = null
                 if (incoming != null && incoming.sender.isEmpty() && incoming.body.isEmpty()) return
                 val id = "prompt:$prompt"
@@ -479,10 +528,13 @@ internal class AgentRecords {
                 val files = parts.mapNotNull { it.agentFile() }
                 byId[id] = AgentRow(
                     id, AgentRowKind.PROMPT, incoming?.body ?: words, sender = incoming?.sender,
+                    senderHarness = incoming?.harness,
                     promptId = prompt, attachments = files.map { it.substringAfterLast('/') },
                     recordedImages = msg.recordedPromptImages(),
                     attachmentPaths = files, turnId = turn, sentAt = at,
                     incomingParts = incoming?.parts.orEmpty(),
+                    incomingUnverified = incoming?.unverified == true,
+                    incomingEdited = incoming?.edited == true,
                     chief = incoming != null && provenance != null && provenance.text("from") != null &&
                         provenance.text("kind") in setOf("agent_message", "session_message") &&
                         chiefID.matches(provenance.text("fromChief").orEmpty()),
@@ -493,6 +545,7 @@ internal class AgentRecords {
                 if (background?.line?.turnId != activeTurn) background = null
                 startedAt = at
                 lastAnswer = null
+                lastTool = null
                 anonymousMessage = null
                 running = true
             }
@@ -500,14 +553,18 @@ internal class AgentRecords {
                 val turn = msg.text("turnId") ?: return
                 if (activeTurn != null && turn != activeTurn) return
                 val start = startedAt
-                val answer = lastAnswer?.let(byId::get)
-                if (at != null && start != null && at >= start && answer != null && answer.turnId == turn) {
-                    val duration = java.lang.String.format(java.util.Locale.ROOT, "%.1fs", (at - start) / 1000.0)
-                    byId[answer.id] = answer.copy(duration = duration)
+                val answer = (lastAnswer?.let(byId::get) ?: lastTool?.let(byId::get))
+                    ?.takeIf { it.turnId == turn }
+                if (answer != null) {
+                    val duration = if (at != null && start != null && at >= start) {
+                        java.lang.String.format(java.util.Locale.ROOT, "%.1fs", (at - start) / 1000.0)
+                    } else null
+                    byId[answer.id] = answer.copy(duration = duration, turnCompleted = msg.text("status") == "completed")
                 }
                 endBackground(msg.text("status"))
                 startedAt = null
                 lastAnswer = null
+                lastTool = null
                 elevation = null
                 running = false
                 activeTurn = null
@@ -674,6 +731,7 @@ internal class AgentRecords {
                 val tool = outputs[id] ?: return
                 val applied = tool.apply(update, row)
                 putItem(applied)
+                if (applied.turnId == activeTurn) lastTool = id
                 if (applied.resolved == "failed") {
                     tool.patchIds.forEach { byId.remove(it) }
                     tool.patchIds.clear()
@@ -682,17 +740,20 @@ internal class AgentRecords {
                 val blocks = update.optJSONArray("content") ?: return
                 val replaced = tool.patchIds.toMutableSet()
                 tool.patchIds.clear()
+                val snippets = linkedMapOf<String, MutableList<AgentRow>>()
                 for (change in blocks.objectsForAgent()) {
                     if (change.text("type") != "diff") continue
                     val path = change.text("path") ?: continue
                     val old = (change.opt("oldText") as? String).orEmpty()
                     val new = change.opt("newText") as? String ?: continue
                     val patch = agentPatch("$id:diff:$path", path, old, new)
-                    if (patch != null) {
-                        tool.patchIds.add(patch.id)
-                        replaced.remove(patch.id)
-                        putItem(patch.copy(turnId = row.turnId))
-                    }
+                    if (patch != null) snippets.getOrPut(path) { mutableListOf() }.add(patch)
+                }
+                for (parts in snippets.values) {
+                    val patch = agentEditedFile(parts)
+                    tool.patchIds.add(patch.id)
+                    replaced.remove(patch.id)
+                    putItem(patch.copy(turnId = row.turnId))
                 }
                 replaced.forEach { byId.remove(it) }
             }

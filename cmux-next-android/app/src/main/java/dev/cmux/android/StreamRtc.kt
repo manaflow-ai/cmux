@@ -355,7 +355,7 @@ internal class StreamRtc(
 internal class RtcAdapter(context: Context) : AutoCloseable {
     companion object {
         private var initialized = false
-        @Synchronized private fun initialize(context: Context) {
+        @Synchronized internal fun initialize(context: Context) {
             if (initialized) return
             val options = PeerConnectionFactory.InitializationOptions.builder(context)
                 .setInjectableLogger({ _, _, _ -> }, Logging.Severity.LS_NONE)

@@ -10,6 +10,8 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.cmuxterm.mobile.ffi.TerminalDeviceKind
+import com.cmuxterm.mobile.ffi.terminalDeviceKindFromWire
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -55,7 +57,24 @@ class TerminalDeviceTest {
     }
 
     private fun ActivityScenario<MainActivity>.await(expression: String) {
-        ui.waitUntil(12_000) { evaluate(expression) == "true" }
+        try {
+            ui.waitUntil(12_000) { evaluate(expression) == "true" }
+        } catch (timeout: ComposeTimeoutException) {
+            // Layout and selection lengths only. Never include the prompt or terminal text.
+            val metrics = evaluate("""
+                (() => ({
+                    viewCols, viewRows, cols, rows, cursorX, cursorY, historyRows,
+                    scrollX: Math.round(scrollX), scrollY: Math.round(scrollY), pageWidth, pageHeight,
+                    rowHeight, maxPan: Math.round(geometry?.maxPan || 0), noteHidden: +gridNote.hidden,
+                    noteTop: Math.round(gridNote.getBoundingClientRect().top),
+                    firstTop: Math.round(main.firstChild?.getBoundingClientRect().top || 0),
+                    lastBottom: Math.round(main.lastChild?.getBoundingClientRect().bottom || 0),
+                    firstLength: lines()[0]?.length || 0, selectedLength: terminalSelection.text().length,
+                    hasOwner: +gridNote.textContent.endsWith("set by Studio")
+                }))()
+            """.trimIndent())
+            throw AssertionError("Terminal layout, last render state $metrics", timeout)
+        }
     }
 
     @Test fun firstFrameAndComposerReachTheSameShell() = launch("terminal") { app ->
@@ -210,16 +229,20 @@ class TerminalDeviceTest {
             const b=document.getElementById("selection-end").getBoundingClientRect();
             return [(b.left+b.width/2)/innerWidth,(b.bottom-7)/innerHeight];
         })()""")
+        val end = point("""(() => {
+            const row=main.children[lines().indexOf('$text')];
+            const last=document.createRange();
+            last.setStart(row.firstChild.firstChild,15);
+            last.setEnd(row.firstChild.firstChild,16);
+            const b=last.getBoundingClientRect();
+            return [(b.left+b.width/2)/innerWidth,(b.top+b.height/2)/innerHeight];
+        })()""")
+        // Send the entire drag including release. A single synthetic move can
+        // be coalesced into the final motion event by Android's WebView.
         grid.performTouchInput {
-            down(Offset(width * knob.x, height * knob.y))
-            moveTo(Offset(width * at.x * 2f, height * at.y))
+            swipe(Offset(width * knob.x, height * knob.y), Offset(width * end.x, height * end.y), 320)
         }
         val extended = "terminalSelection.text().trimEnd()==='beta gamma'"
-        try {
-            app.await(extended)
-        } finally {
-            grid.performTouchInput { up() }
-        }
         app.await(extended)
     }
 
@@ -265,6 +288,12 @@ class TerminalDeviceTest {
         send(TerminalEvent.Bytes("\u001b[?2004l\u001b[?1l\u001b[?1006l\u001b[?1049l".toByteArray()))
         send(TerminalEvent.Bytes(key.toByteArray(), resize = resized))
         app.await("!alt && lines()[0] === 'new' && [1,1006,2004].every(m => !g.ghostty_terminal_get_mode(t,m,0))")
+    }
+
+    @Test fun packagedRustRecognizesAndroidAndPreservesUnknownKinds() {
+        assertEquals(TerminalDeviceKind.ANDROID, terminalDeviceKindFromWire("android"))
+        assertEquals(TerminalDeviceKind.IPHONE, terminalDeviceKindFromWire("iphone"))
+        assertEquals(TerminalDeviceKind.UNKNOWN, terminalDeviceKindFromWire("future-device"))
     }
 
     @Test fun nativePredictionAndGridPolicyUseThePackagedRustLibrary() {

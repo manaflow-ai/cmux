@@ -205,6 +205,7 @@ internal fun AgentDirectory(
     select: (String) -> Unit,
     create: () -> Unit,
     openNewWorkspace: ((String) -> Unit)? = null,
+    standalone: Boolean = false,
 ) {
     val demo = LocalDemo.current
     val live = LocalLive.current
@@ -212,7 +213,7 @@ internal fun AgentDirectory(
     val team by live.teamId.collectAsState()
     val mac = if (demo) null else device
     key(demo, live, team, mac, start) {
-        ChatList(start, demo, live, team, mac, back, select, create, openNewWorkspace)
+        ChatList(start, demo, live, team, mac, back, select, create, openNewWorkspace, standalone)
     }
 }
 
@@ -220,7 +221,7 @@ internal fun AgentDirectory(
 @Composable
 private fun ChatList(
     start: String, demo: Boolean, live: LiveSession, team: String?, mac: String?, back: () -> Unit, select: (String) -> Unit,
-    create: () -> Unit, openNewWorkspace: ((String) -> Unit)?,
+    create: () -> Unit, openNewWorkspace: ((String) -> Unit)?, standalone: Boolean,
 ) {
     val palette = MaterialTheme.colorScheme
     val prefs = LocalPrefs.current
@@ -455,23 +456,33 @@ private fun ChatList(
     }
 
     Column(Modifier.fillMaxSize().background(palette.background).padding(horizontal = 16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
-            Text(if (archived) "Archived Chats" else "Agent Chats", Modifier.weight(1f),
-                color = palette.onBackground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            IconButton(create, enabled = demo || mac != null) { Icon(Icons.Outlined.Add, "New chat") }
-            Box {
-                IconButton({ filter = true }) { Icon(Icons.Outlined.FilterList, stringResource(R.string.ios_workspaces_mobile_workspaces_filter)) }
-                DropdownMenu(expanded = filter, onDismissRequest = { filter = false }) {
-                    listOf("Chats", "Archived").forEachIndexed { index, title ->
-                        DropdownMenuItem(text = { Text(title) }, trailingIcon = {
-                            if (archived == (index == 1)) Icon(Icons.Outlined.Check, "Selected")
-                        }, onClick = { filter = false; archived = index == 1 })
+        // AgentChatsScreen is pushed as its own navigation page on iOS. Its title is owned by
+        // the navigation stack, so the standalone Android surface must not inherit the selected
+        // workspace's conversation header or duplicate back/create controls.
+        if (standalone) {
+            Box(Modifier.fillMaxWidth().height(48.dp).testTag("agentChats.header"), contentAlignment = Alignment.Center) {
+                Text(if (archived) "Archived Chats" else "Agent Chats",
+                    color = palette.onBackground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+                Text(if (archived) "Archived Chats" else "Agent Chats", Modifier.weight(1f),
+                    color = palette.onBackground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                IconButton(create, enabled = demo || mac != null) { Icon(Icons.Outlined.Add, "New chat") }
+                Box {
+                    IconButton({ filter = true }) { Icon(Icons.Outlined.FilterList, stringResource(R.string.ios_workspaces_mobile_workspaces_filter)) }
+                    DropdownMenu(expanded = filter, onDismissRequest = { filter = false }) {
+                        listOf("Chats", "Archived").forEachIndexed { index, title ->
+                            DropdownMenuItem(text = { Text(title) }, trailingIcon = {
+                                if (archived == (index == 1)) Icon(Icons.Outlined.Check, "Selected")
+                            }, onClick = { filter = false; archived = index == 1 })
+                        }
+                        HorizontalDivider()
+                        val targets = rows.filter { it.active && !it.archived }
+                        DropdownMenuItem(text = { Text("Stop All Agents") }, enabled = !cachedOnly && targets.isNotEmpty() && busy == null,
+                            onClick = { filter = false; confirmation = targets })
                     }
-                    HorizontalDivider()
-                    val targets = rows.filter { it.active && !it.archived }
-                    DropdownMenuItem(text = { Text("Stop All Agents") }, enabled = !cachedOnly && targets.isNotEmpty() && busy == null,
-                        onClick = { filter = false; confirmation = targets })
                 }
             }
         }
@@ -488,7 +499,7 @@ private fun ChatList(
                 })
             if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Outlined.Close, "Clear search") }
         }
-        AgentDirectoryStatus(status, busy == "load" && rows.isNotEmpty())
+        AgentDirectoryStatus(status, busy == "load" && rows.isNotEmpty(), standalone)
         val visible = remember(rows, archived, query) { filterAgentListings(rows, archived, query) }
         when {
             (busy == "load" || busy == "initial") && rows.isEmpty() -> Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
@@ -543,7 +554,7 @@ private fun ChatList(
 }
 
 @Composable
-private fun AgentDirectoryStatus(status: String?, refreshing: Boolean) {
+private fun AgentDirectoryStatus(status: String?, refreshing: Boolean, standalone: Boolean) {
     // A quick read has no status line. Warnings always take precedence over the delayed notice.
     val waiting = status == "Updating…" || status == null && refreshing
     var showUpdate by remember(waiting) { mutableStateOf(false) }
@@ -562,19 +573,25 @@ private fun AgentDirectoryStatus(status: String?, refreshing: Boolean) {
         "Reconnecting to your Mac…" -> "reconnecting"
         else -> "stale"
     }
-    Surface(
-        modifier = Modifier.fillMaxWidth().testTag("agentChats.$tag").semantics {
-            liveRegion = LiveRegionMode.Polite
-        },
-        color = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        shape = RoundedCornerShape(14.dp),
-    ) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (tag == "stale") Icon(Icons.Outlined.Warning, null, Modifier.size(16.dp))
-            else CmuxSpinner(Modifier.size(16.dp))
-            Text(message, Modifier.padding(start = 8.dp), fontSize = 14.sp)
+    val toast: @Composable () -> Unit = {
+        Surface(
+            modifier = (if (standalone) Modifier.wrapContentWidth() else Modifier.fillMaxWidth())
+                .testTag("agentChats.$tag").semantics { liveRegion = LiveRegionMode.Polite },
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (tag == "stale") Icon(Icons.Outlined.Warning, null, Modifier.size(16.dp))
+                else CmuxSpinner(Modifier.size(16.dp))
+                Text(message, Modifier.padding(start = 8.dp), fontSize = 14.sp)
+            }
         }
+    }
+    if (standalone) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { toast() }
+    } else {
+        toast()
     }
 }
 
@@ -604,10 +621,7 @@ private fun ChatListRow(
         ).semantics(mergeDescendants = true) {
             if (enabled && canArchive) customActions = listOf(CustomAccessibilityAction(action) { archive(); true })
         }.padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = if (large) Alignment.Top else Alignment.CenterVertically) {
-            Box(Modifier.size(32.dp).background(palette.onSurface.copy(alpha = 0.06f), CircleShape), Alignment.Center) {
-                Text(row.harness.take(1).uppercase(), color = palette.onSurface,
-                    modifier = Modifier.semantics { contentDescription = row.harness }, fontWeight = FontWeight.Bold)
-            }
+            AgentAvatarMarkView(row.harness, 32.dp, Modifier.semantics { contentDescription = row.harness })
             Spacer(Modifier.width(12.dp))
             val age = row.updatedAt?.let { DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), 60_000L,
                 DateUtils.FORMAT_ABBREV_RELATIVE).toString() }

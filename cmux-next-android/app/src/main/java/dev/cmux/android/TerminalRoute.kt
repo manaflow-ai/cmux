@@ -68,8 +68,11 @@ internal fun TerminalRoute(start: String, tabId: String, open: (String) -> Unit)
     val place = remember(rows, mac, surface, demo, pinned) {
         if (demo) null else TerminalPlace.from(rows, mac, surface, pinned)
     }
-    LaunchedEffect(place?.terminal) {
-        if (pinned == null) pinned = place?.terminal?.takeIf { it.startsWith("term_") }
+    LaunchedEffect(place?.terminal, place?.tabResource) {
+        if (pinned == null) {
+            pinned = place?.terminal?.takeIf { it.startsWith("term_") }
+                ?: place?.tabResource?.takeIf { it.startsWith("tab_") }
+        }
     }
     // iOS's demo terminal stays black even in a light app. Its explicit light
     // terminal theme is an independent choice.
@@ -109,6 +112,7 @@ private class TerminalController(private val screen: TerminalDisplay) {
     var omitted by mutableIntStateOf(0)
     var history by mutableIntStateOf(0)
     var hybridFallbacks = 0
+    var previouslyAttached = false
     var fit by mutableStateOf(true)
 
     fun send(item: TerminalSend, demo: Boolean) {
@@ -186,7 +190,7 @@ private fun TerminalAttachment(
     LaunchedEffect(screen.failed) {
         if (screen.failed) controller.phase = TerminalPhase.RENDER_ERROR
     }
-    LaunchedEffect(ready, shown, place?.generation, place?.surface, place?.terminal, connected, controller.history, restart) {
+    LaunchedEffect(ready, shown, place?.generation, place?.surface, place?.terminal, place?.tabResource, connected, controller.history, restart) {
         if (!ready || !shown) return@LaunchedEffect
         screen.enablePrediction(!demo && prefs.getBoolean("predictiveEcho", false))
         if (demo) {
@@ -247,12 +251,16 @@ private fun TerminalAttachment(
                 val hybrid = prefs.getBoolean("agentCLIHybrid", false) && controller.hybridFallbacks < 2
                 val cursor = screen.checkpoint.forAttach(place, hybrid, controller.history)
                 if (cursor == null) screen.checkpoint.clear()
-                val next = TerminalSession(live, place, controller.history, identity.deviceId(), hybrid, cursor)
+                val next = TerminalSession(live, place, controller.history, identity.deviceId(), hybrid, cursor,
+                    reattaching = controller.previouslyAttached || failures > 0u || restart > 0)
                 next.viewport.value = currentClaim
                 controller.session = next
                 coroutineScope {
                     val updates = launch {
-                        next.phase.collectLatest { controller.phase = it }
+                        next.phase.collectLatest {
+                            if (it == TerminalPhase.READY) controller.previouslyAttached = true
+                            controller.phase = it
+                        }
                     }
                     try {
                         next.attach { source, event ->
@@ -457,7 +465,7 @@ private fun TerminalPage(
                 factory = display::create,
                 modifier = Modifier.fillMaxSize().alpha(if (pair.shown) 0f else 1f).testTag("terminal-grid"),
             )
-            if (pair.shown) TerminalChatContent(pair, open, enabled)
+            if (pair.shown) TerminalChatContent(pair, open, enabled, browser)
             if (!enabled && !pair.shown && showNotice) {
                 val status = when (controller.phase) {
                     TerminalPhase.CONNECTING -> "Connecting…"
@@ -568,8 +576,12 @@ private fun TerminalPage(
             },
         )
     }
-    if (!pair.shown && artifacts && filesAllowed) {
-        TerminalFiles(scene == "terminal-files-empty") { artifacts = false }
+    if (artifacts && filesAllowed) {
+        TerminalFiles(
+            empty = scene == "terminal-files-empty",
+            browser = browser,
+            close = { browser.clear(); artifacts = false },
+        )
     }
     if (!pair.shown) link?.let { (destination, tapped) ->
         TerminalLinkMenu(
@@ -613,7 +625,11 @@ private fun TerminalPage(
 /** Keep the terminal, cursor position and unsent draft mounted under either sheet height. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TerminalFiles(empty: Boolean, close: () -> Unit) {
+private fun TerminalFiles(
+    empty: Boolean,
+    browser: FeedArtifactBrowserState,
+    close: () -> Unit,
+) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     val scope = rememberCoroutineScope()
     ModalBottomSheet(
@@ -636,6 +652,11 @@ private fun TerminalFiles(empty: Boolean, close: () -> Unit) {
             }
         },
     ) {
-        FeedArtifacts(if (empty) "feed-artifacts-empty" else "feed-artifacts", close, FeedArtifactSurface.Terminal)
+        FeedArtifacts(
+            if (empty) "feed-artifacts-empty" else "feed-artifacts",
+            close,
+            FeedArtifactSurface.Terminal,
+            references = browser.references,
+        )
     }
 }

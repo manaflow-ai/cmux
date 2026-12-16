@@ -13,6 +13,8 @@ internal data class TerminalPlace(
     val generation: String?,
     val terminal: String?,
     val cwd: String?,
+    /** Durable tab id used by terminal-by-tab-v1 when slim-v2 omits identity. */
+    val tabResource: String? = null,
 ) {
     companion object {
         fun from(rows: List<JSONObject>, mac: String?, id: String, pinned: String? = null): TerminalPlace? {
@@ -26,11 +28,17 @@ internal data class TerminalPlace(
                         if (kind != "pty" && kind != "remote-terminal") continue
                         val slot = (tab.opt("surface") as? Number)?.toInt()?.takeIf { it >= 0 } ?: continue
                         val terminal = tab.text("terminal_resource_id") ?: tab.text("terminal_id")
-                        if (if (pinned != null) terminal != pinned else slot != surface) continue
+                        val matches = when {
+                            pinned == null -> slot == surface
+                            pinned.startsWith("tab_") -> pinned == tab.text("tab_resource_id")
+                            else -> terminal == pinned
+                        }
+                        if (!matches) continue
                         if (tab.optBoolean("dead") && (kind != "pty" || tab.optJSONObject("relaunch")?.optBoolean("on_show") != true)) return null
                         return TerminalPlace(
                             mac, slot, workspace.text("generation"), terminal,
                             tab.text("cwd")?.takeIf { it.startsWith("/") },
+                            tab.text("tab_resource_id"),
                         )
                     }
                 }
@@ -44,13 +52,30 @@ internal data class TerminalPlace(
         }
     }
 
+    // A slim-v2 row omits the terminal id even after resolve-terminal returns
+    // it. Only the same durable tab may vouch for that missing id. A generation
+    // or surface change still requires a new attach before sending any input.
+    fun matchesListing(listed: TerminalPlace?): Boolean {
+        listed ?: return false
+        if (listed.terminal == null && terminal != null && tabResource == null) return false
+        return listed.copy(
+            terminal = listed.terminal ?: terminal,
+            generation = listed.generation ?: generation,
+            cwd = cwd,
+        ) == this
+    }
+
     fun params(): JSONObject = JSONObject().put("surface", surface)
 
     fun resolve(reply: JSONObject): TerminalPlace {
         if (reply.text("lifecycle") in listOf("exited", "tombstoned")) throw TerminalEnded()
         val current = (reply.opt("surface") as? Number)?.toInt()?.takeIf { it >= 0 }
             ?: throw LiveError("unknown_surface")
-        return copy(surface = current, generation = reply.text("generation") ?: generation)
+        return copy(
+            surface = current,
+            generation = reply.text("generation") ?: generation,
+            terminal = reply.text("terminal_resource_id") ?: reply.text("terminal_id") ?: terminal,
+        )
     }
 
     fun attach(

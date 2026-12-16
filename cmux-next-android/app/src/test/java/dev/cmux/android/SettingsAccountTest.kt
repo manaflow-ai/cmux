@@ -41,10 +41,24 @@ class SettingsAccountTest {
         assertEquals("deny", settingsFolderMode("", "allow", true))
         assertEquals("deny", settingsFolderMode("studio", "deny", true))
         assertEquals("deny", settingsFolderMode("studio", "unknown", true))
-        assertEquals("ask", settingsFolderMode("studio", "ask", true))
+        assertEquals("askFirst", settingsFolderMode("studio", "askFirst", true))
         assertEquals("allow", settingsFolderMode("studio", "allow", false))
-        assertEquals("ask", settingsFolderMode("studio", null, false))
+        assertEquals("askFirst", settingsFolderMode("studio", null, false))
         assertEquals("allow", settingsFolderMode("studio", null, true))
+    }
+
+    @Test fun folderAccessDefaultsToAllowAndMigratesLegacyDefault() {
+        assertEquals("allow", settingsFolderMode("studio", null, true))
+        assertEquals("askFirst", settingsFolderMode("studio", null, false))
+        // A pre-T99 Default follows the new default when Allow All was never saved.
+        assertEquals("allow", settingsFolderMode("studio", "ask", true, false))
+        // An old explicit Allow All value made Default a narrower, per-Mac choice.
+        assertEquals("askFirst", settingsFolderMode("studio", "ask", true, true))
+        assertEquals("askFirst", settingsFolderMode("studio", "ask", false, true))
+        assertEquals("askFirst", settingsFolderMode("studio", "askFirst", true))
+        assertFalse(settingsFolderHasOwnChoice("ask", true, false))
+        assertTrue(settingsFolderHasOwnChoice("ask", true, true))
+        assertFalse(settingsFolderHasOwnChoice(null, true, false))
     }
 
     @Test fun transparentBackgroundNeedsCustomIcon() {

@@ -55,6 +55,7 @@ internal fun FeedNotifications(start: String, back: () -> Unit, open: (String) -
     }
     var level by remember(prefs) { mutableStateOf(NoticeLevel.saved(prefs.getString(NOTICE_LEVEL, null))) }
     var previews by remember(prefs) { mutableStateOf(prefs.getBoolean(NOTICE_PREVIEWS, false)) }
+    var remote by remember(prefs) { mutableStateOf(prefs.getBoolean("notifications.remote", false)) }
     var failed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -166,6 +167,11 @@ internal fun FeedNotifications(start: String, back: () -> Unit, open: (String) -
                     SettingsGroup("Macs") {
                         SettingsItem("Review devices", detail = "Couldn’t load your Macs.") { open("settings-devices") }
                     }
+                }
+                NoticeToggle("Receive alerts when cmux is closed", remote, enabled && FcmRuntime.enabled,
+                    "settings.notifications.remote") {
+                    remote = it
+                    prefs.edit().putBoolean("notifications.remote", it).apply()
                 }
                 BackgroundNoticeSetting(enabled)
                 SettingsGroup(footer = if (previews) "Notifications include recent output when your device is unlocked."

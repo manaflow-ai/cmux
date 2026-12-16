@@ -66,6 +66,31 @@ class TerminalProtocolTest {
         assertEquals(addr, TerminalPlace.from(listOf(streamed), "studio", "8"))
     }
 
+    @Test fun slimRowsVerifyTheOriginalTabAfterResolvingATerminal() {
+        val previous = addr.copy(tabResource = "tab_original")
+        val slim = previous.copy(terminal = null)
+        assertTrue(previous.matchesListing(slim))
+        assertTrue(previous.matchesListing(slim.copy(cwd = "/tmp")))
+        assertFalse(previous.matchesListing(slim.copy(generation = "run-B")))
+        assertFalse(previous.matchesListing(slim.copy(tabResource = "tab_reused")))
+        assertFalse(previous.matchesListing(slim.copy(surface = 9)))
+        assertFalse(previous.matchesListing(slim.copy(terminal = "term_other")))
+        assertFalse(addr.matchesListing(addr.copy(terminal = null)))
+        assertFalse(previous.matchesListing(null))
+    }
+
+    @Test fun aKeptSlimTabFollowsItsIdWhenTheOldSlotIsReused() {
+        val reused = row(extra = ""","tab_resource_id":"tab_other"""")
+        val moved = row(extra = ""","tab_resource_id":"tab_original"""")
+        val tab = moved.getJSONArray("screens").getJSONObject(0).getJSONArray("panes")
+            .getJSONObject(0).getJSONArray("tabs").getJSONObject(1)
+        tab.put("surface", 9)
+        tab.remove("terminal_id")
+        assertNull(TerminalPlace.from(listOf(reused), "studio", "8", "tab_original"))
+        assertEquals(addr.copy(surface = 9, tabResource = "tab_original", terminal = null),
+            TerminalPlace.from(listOf(reused, moved), "studio", "8", "tab_original"))
+    }
+
     @Test fun aParkedShellCanStartWhenShown() {
         val parked = row(extra = ""","dead":true,"relaunch":{"on_show":true}""")
         assertEquals(addr, TerminalPlace.from(listOf(parked), "studio", "8"))

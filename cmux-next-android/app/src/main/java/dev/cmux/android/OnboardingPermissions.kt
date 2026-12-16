@@ -85,7 +85,7 @@ internal fun OnboardingPermissionStep(start: String, next: () -> Unit) {
     val cards = start == "permissions-cards"
     var customizing by rememberSaveable(start) { mutableStateOf(false) }
     val recommended = start == "permissions-recommended" && !customizing
-    var folders by rememberSaveable { mutableStateOf(prefs.getBoolean("folderAllowAll", false)) }
+    var folders by rememberSaveable { mutableStateOf(prefs.getBoolean("folderAllowAll", true)) }
     var macIds by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
     // Only write sign-in choices when deliberately changed, preserving mixed
     // ask/deny/allow choices and never granting access to a future Mac.
@@ -117,7 +117,7 @@ internal fun OnboardingPermissionStep(start: String, next: () -> Unit) {
         if (finished) return
         finished = true
         if (write) {
-            val changes = prefs.edit().putBoolean("folderAllowAll", folders)
+            val changes = if (folders) prefs.edit().remove("folderAllowAll") else prefs.edit().putBoolean("folderAllowAll", false)
             signInChoice?.let { allow ->
                 for (id in macIds.orEmpty()) {
                     val key = "browserSignIns.$id"

@@ -90,12 +90,17 @@ private fun TerminalChatNotice(pair: TerminalChatPair, enabled: Boolean) {
 }
 
 @Composable
-internal fun TerminalChatContent(pair: TerminalChatPair, open: (String) -> Unit, enabled: Boolean) {
+internal fun TerminalChatContent(
+    pair: TerminalChatPair,
+    open: (String) -> Unit,
+    enabled: Boolean,
+    artifactBrowser: FeedArtifactBrowserState? = null,
+) {
     val palette = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val files = rememberFeedArtifactBrowser(open)
+    val files = artifactBrowser ?: rememberFeedArtifactBrowser(open, FeedArtifactSurface.Terminal)
     val live = LocalLive.current
     val session = pair.remote
     val sample = pair.demo

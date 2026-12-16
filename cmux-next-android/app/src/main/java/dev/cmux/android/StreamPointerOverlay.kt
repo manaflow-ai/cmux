@@ -24,7 +24,7 @@ internal fun streamPictureSize(size: StreamRect, frame: StreamRect, fit: Boolean
 }
 
 @Composable
-internal fun StreamPointerOverlay(input: StreamInput, size: StreamRect, frame: StreamRect, fit: Boolean) {
+internal fun StreamPointerOverlay(input: StreamInput, size: StreamRect, frame: StreamRect, fit: Boolean, showLocal: Boolean) {
     val density = LocalDensity.current
     val picture = streamPictureSize(size, frame, fit)
     fun position(point: Offset, dx: Float, dy: Float): Modifier = Modifier.absoluteOffset {
@@ -33,18 +33,27 @@ internal fun StreamPointerOverlay(input: StreamInput, size: StreamRect, frame: S
             (size.height / 2f + (point.y - 0.5f) * picture.height - dy).roundToInt(),
         )
     }
-    val person = input.remotePerson
-    val shape = input.cursorShape?.takeIf { it.id == input.activeCursorShapeId }
+    val person = if (showLocal) input.pointer else input.remotePerson
+    // The cache retains the last drawable image while a newly named shape is
+    // still in flight, matching ScreenStreamCursorCache on iOS.
+    val shape = input.cursorShape
     if (person != null) {
         if (shape != null) {
-            val width = (shape.width * picture.width).coerceAtLeast(1f)
-            val height = (shape.height * picture.height).coerceAtLeast(1f)
-            Image(
-                bitmap = shape.bitmap.asImageBitmap(),
-                contentDescription = null,
-                modifier = position(person, width * shape.hotspotX, height * shape.hotspotY)
-                    .size(with(density) { width.toDp() }, with(density) { height.toDp() }),
-            )
+            val placement = input.cursorPlacement(shape, person, frame)
+            if (placement != null) {
+                val scaleX = picture.width.toFloat() / frame.width
+                val scaleY = picture.height.toFloat() / frame.height
+                val left = size.width / 2f + (placement.x - frame.width / 2f) * scaleX
+                val top = size.height / 2f + (placement.y - frame.height / 2f) * scaleY
+                val width = (placement.width * scaleX).coerceAtLeast(1f)
+                val height = (placement.height * scaleY).coerceAtLeast(1f)
+                Image(
+                    bitmap = shape.bitmap.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.absoluteOffset { IntOffset(left.roundToInt(), top.roundToInt()) }
+                        .size(with(density) { width.toDp() }, with(density) { height.toDp() }),
+                )
+            }
         } else {
             StreamPersonPointer(position(person, 3f * density.density, 2f * density.density))
         }

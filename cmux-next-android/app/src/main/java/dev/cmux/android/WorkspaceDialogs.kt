@@ -216,7 +216,7 @@ internal fun WorkspaceDialogs(
     val otherGroups = members.filter { it.group != null && it.group != group }
     val index = members.indexOfFirst { it.id == row?.id }
     val mode = settingsFolderMode(mac.id, prefs.getString("folderAccess.${mac.id}", null),
-        prefs.getBoolean("folderAllowAll", false))
+        prefs.getBoolean("folderAllowAll", true), prefs.contains("folderAllowAll"))
     val demo = LocalDemo.current
     val live = LocalLive.current
     var supportsFolders by remember(mac.id, demo, scene) {
@@ -284,6 +284,8 @@ internal fun WorkspaceDialogs(
                     else workspaceFolderListing(live, path, mac.id, hidden, first)
                 },
                 openAgent = if (agents) ({ path: String -> send("agent-directory", path) }) else null,
+                demoConsent = workspaceDemoFolderConsent(demo, scene),
+                demoFirstUse = workspaceDemoFolderFirstUse(demo, scene),
             )
         }
     }

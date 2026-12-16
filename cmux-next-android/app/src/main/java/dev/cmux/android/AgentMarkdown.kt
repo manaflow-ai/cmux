@@ -101,6 +101,7 @@ private fun AgentMarkdownBody(blocks: List<AgentBlock>, modifier: Modifier, quer
             blocks.forEach { block ->
                 when (block) {
                     is AgentBlock.Code -> AgentCodeCard(block, query)
+                    is AgentBlock.Math -> AgentMath(block, body)
                     is AgentBlock.Table -> AgentTable(block, query)
                     is AgentBlock.Heading -> {
                         val size = when (block.level) { 1 -> 20; 2 -> 17; else -> 15 }
@@ -142,6 +143,8 @@ internal sealed interface AgentBlock {
     data class Item(val text: String, val marker: String, val depth: Int)
     data class Items(val items: List<Item>) : AgentBlock
     data class Code(val text: String, val language: String) : AgentBlock
+    /** A complete display-math fence. Incomplete delimiters stay paragraph text while streaming. */
+    data class Math(val source: String) : AgentBlock
     data class Table(val rows: List<List<String>>, val alignment: List<TextAlign>) : AgentBlock
     data object Rule : AgentBlock
 }
@@ -206,6 +209,26 @@ internal fun agentMarkdownBlocks(source: String): List<AgentBlock> {
                 while (i < lines.size && !lines[i].trimStart().startsWith(fence)) i++
                 blocks.add(AgentBlock.Code(lines.subList(first, i).joinToString("\n"), line.drop(3).trim()))
                 if (i < lines.size) i++
+            }
+            line == "\$\$" || line == "\\[" -> {
+                val close = if (line == "\$\$") "\$\$" else "\\]"
+                val end = (i until lines.size).firstOrNull { lines[it].trim() == close }
+                if (end == null) {
+                    // A streamed equation is ordinary text until its closing delimiter arrives.
+                    paragraph.add(line)
+                } else {
+                    flush()
+                    blocks.add(AgentBlock.Math(lines.subList(i, end).joinToString("\n")))
+                    i = end + 1
+                }
+            }
+            line.startsWith("\$\$") && line.endsWith("\$\$") && line.length > 4 -> {
+                flush()
+                blocks.add(AgentBlock.Math(line.substring(2, line.length - 2).trim()))
+            }
+            line.startsWith("\\[") && line.endsWith("\\]") && line.length > 4 -> {
+                flush()
+                blocks.add(AgentBlock.Math(line.substring(2, line.length - 2).trim()))
             }
             hashes in 1..6 && line.getOrNull(hashes) == ' ' -> {
                 flush()
@@ -275,6 +298,18 @@ private fun AgentText(value: String, query: String, style: TextStyle, modifier: 
     val link = LocalAgentLink.current
     val annotated = remember(value, query, fill, link) { agentInline(value, query, fill, link) }
     Text(annotated, modifier.fillMaxWidth(), style = style)
+}
+
+@Composable
+private fun AgentMath(block: AgentBlock.Math, body: TextStyle) {
+    TemmlDisplay(block.source, body.color) {
+        Text(
+            agentMathAnnotated(block.source),
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            style = body.copy(fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 25.sp),
+            textAlign = TextAlign.Center,
+        )
+    }
 }
 
 @Composable
@@ -390,8 +425,16 @@ internal fun agentLinkAllowed(target: String): Boolean {
 
 // Inline image references remain links. Local files and Android content URIs can only come from
 // the enclosing attachment picker. No transcript text receives file or content permissions.
+// Keep shell variables and command lines literal, matching MarkdownInlineMath.isTex.
+private fun inlineEquation(value: String): Boolean {
+    if ('\\' in value) return true
+    if (value.length > 80 || value.any { it == ';' || it == '"' || it == 96.toChar() }) return false
+    if ("&&" in value || "||" in value || value.count { it == '/' } >= 2) return false
+    return value.length < 3 || !value.take(3).all { it in 'A'..'Z' || it == '_' }
+}
+
 private val inlineToken = Regex(
-    """!?\[([^\[\]\n]+)]\(([^)\n]+)\)|`([^`\n]+)`|\*\*([^*\n]+)\*\*|__([^_\n]+)__|(?<!\*)\*([^*\n]+)\*(?!\*)|(?<![\w_])_([^_\n]+)_(?![\w_])|~~([^~\n]+)~~""",
+    """!?\[([^\[\]\n]+)]\(([^)\n]+)\)|`([^`\n]+)`|\*\*([^*\n]+)\*\*|__([^_\n]+)__|(?<!\*)\*([^*\n]+)\*(?!\*)|(?<![\w_])_([^_\n]+)_(?![\w_])|~~([^~\n]+)~~|(?<![\w\\$])\$(?!\s|\$)([^$\n]+?)(?<!\s)\$(?![\w\$({])|\\\(([^)\n]+?)\\\)""",
 )
 
 private fun agentFileLink(target: String): Boolean {
@@ -440,6 +483,13 @@ internal fun agentInline(
             }
             fields[6].isNotEmpty() || fields[7].isNotEmpty() -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
                 emit(fields[6].ifEmpty { fields[7] })
+            }
+            fields[9].isNotEmpty() && !inlineEquation(fields[9]) -> emit(match.value)
+            fields[9].isNotEmpty() || fields[10].isNotEmpty() -> {
+                val math = fields[9].ifEmpty { fields[10] }
+                val rendered = agentMathAnnotated(math)
+                append(rendered)
+                plain?.append(rendered.text)
             }
             else -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { emit(fields[8]) }
         }

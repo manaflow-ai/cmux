@@ -6,7 +6,7 @@ This Jetpack Compose client targets the same mobile experience as [cmux-next-ios
 
 ## Build a debug APK
 
-Use a complete checkout. The build reads the iOS onboarding assets, shared public client configuration and terminal assets from outside this directory. Set `JAVA_HOME` to a JDK 17 installation and `ANDROID_HOME` to an Android SDK with platform 35, build tools and platform tools. Prepare **both** native libraries using [the Rust build instructions](FFI.md).
+Use a complete checkout. The build reads the iOS onboarding assets, agent symbols, localized strings, Temml math renderer, shared public client configuration and terminal assets from outside this directory. Set `JAVA_HOME` to a JDK 17 installation and `ANDROID_HOME` to an Android SDK with platform 35, build tools and platform tools. Prepare **both** native libraries using [the Rust build instructions](FFI.md).
 
 From `cmux-next-android/`, run
 
@@ -30,6 +30,14 @@ adb -s "$ANDROID_SERIAL" shell am start -W -n dev.cmux.android/.MainActivity \
 ```
 
 Try `welcome`, `chief`, `sidebar`, `feed` or `settings` in place of `workspaces`, or change `dark` to `light`. These launch extras select demo data only in debug builds. To test normal launch again, disable mock data in developer settings if enabled, force-stop the app in the test emulator and launch without extras.
+
+## Optional Android push notifications
+
+The default debug build has no Firebase project. It supports connected alerts and leaves closed-app alerts disabled. The API 35 demo and loopback tests work without Firebase.
+
+For an authorized Firebase Android client, supply its public configuration through the Gradle properties `fcmProjectId`, `fcmApplicationId`, `fcmApiKey` and `fcmSenderId`. The package name must match the installed app. Keep server credentials out of Gradle, the repository and the APK. The mobile backend needs the separate FCM token table, provider configuration and a package allowlist before registration can succeed. APNs registrations stay separate.
+
+After signing in, grant Android notification permission and turn on **Receive alerts when cmux is closed**. On launch the app asks Firebase for the current token, with a five-second timeout and the last encrypted token as a fallback. A token rotation also triggers registration. Incoming data must pass the active account, trust, decryption and replay checks before the app can post an alert. Force-stopping the app in Android settings suspends delivery until the next launch.
 
 ## Verification
 

@@ -54,7 +54,7 @@ private fun clearFeedBanners(context: Context) {
 
 private val categories by lazy { noticeCategories() }
 
-private fun postNotice(
+internal fun postNotice(
     context: Context, prefs: SharedPreferences, mac: String, id: String,
     kind: NoticeKind, text: String, target: String, token: String,
     actions: Boolean = true, chief: ChiefNoticeSource? = null,

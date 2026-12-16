@@ -39,12 +39,16 @@ internal object LiveRpc {
             .apply { if (key != null) put("idempotency_key", key) }
     }
 
-    fun info(device: String, name: String) = JSONObject()
+    fun info(
+        device: String,
+        name: String,
+        workspaceCapabilities: List<String> = WorkspaceListCapabilities.forSettings(null, null),
+    ) = JSONObject()
         .put("name", name).put("kind", "android").put("device_kind", "android")
         .put("device_name", name).put("device_id", device)
         .put("capabilities", JSONArray(listOf(
             "conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1",
-            "list-workspaces-omit-empty-v1", "list-workspaces-snapshot-v1",
+        ) + workspaceCapabilities + listOf(
             "sidebar-doc-deltas-v1", "personal-deltas-v1",
         )))
 
@@ -82,6 +86,9 @@ internal class LiveDaemon(private val lines: LiveLines) {
     private fun now() = System.nanoTime() / 1_000_000L
     private val ids = AtomicLong()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
+    /** Capabilities returned by identify on this daemon generation. */
+    @Volatile var capabilities: Set<String> = emptySet()
+        private set
     private val writing = Mutex()
     @Volatile private var ended = false
 
@@ -105,7 +112,14 @@ internal class LiveDaemon(private val lines: LiveLines) {
         val packet = LiveRpc.command("m${ids.incrementAndGet()}", method, params)
         val timeout = if (method == "list-workspaces") 180_000L else 15_000L
         val data = LiveRpc.reply(exchange(packet, timeout), "data")
-        if (method == "identify") startup.ready()
+        if (method == "identify") {
+            capabilities = buildSet {
+                data.optJSONArray("capabilities")?.let { values ->
+                    for (i in 0 until values.length()) values.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }
+            startup.ready()
+        }
         return data
     }
 

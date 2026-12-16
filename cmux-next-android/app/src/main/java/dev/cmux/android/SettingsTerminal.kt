@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -46,13 +48,13 @@ internal fun <T> moveSettingsKey(items: List<T>, from: Int, to: Int): List<T> {
 }
 
 @Composable
-internal fun SettingsTerminal(page: String, go: (String) -> Unit) {
+internal fun SettingsTerminal(page: String, go: (String) -> Unit, sizingMacID: String? = null) {
     val prefs = settingsPrefs()
     val colors = MaterialTheme.colorScheme
     val size = prefs.getInt("terminalFontSize", 12).coerceIn(9, 24)
     when (page) {
         "key-bar" -> SettingsKeyBar()
-        "sizing" -> SettingsSizing()
+        "sizing" -> if (sizingMacID == null) SettingsSizing(go) else SizingMacDetail(sizingMacID, go)
         else -> {
             SettingsGroup(stringResource(R.string.ios_chief_mobile_chief_colors_text)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -72,7 +74,7 @@ internal fun SettingsTerminal(page: String, go: (String) -> Unit) {
             }
             SettingsGroup("Session") {
                 SettingsItem("Terminal Size When Shared", detail = "Which device controls a shared terminal’s size.") { go("sizing") }
-                SettingsToggle("Fit to Phone", "fitToPhone", default = true)
+                SettingsToggle("Fit to Phone", "fitToPhone")
                 SettingsToggle("Predictive echo", "predictiveEcho",
                     detail = "Show typing immediately and underline it until your Mac confirms it.")
                 SettingsToggle("Jump to Bottom Button", "terminalJumpToBottom", true,
@@ -159,110 +161,345 @@ private fun ReorderSettingsItem(
     }
 }
 
+
+/** Pure roster states used by the terminal sizing Mac chooser. */
+internal enum class SizingRosterState { LOADING, EMPTY, READY }
+
+internal fun sizingRosterState(loading: Boolean, macs: List<IdentityMac>): SizingRosterState = when {
+    loading && macs.isEmpty() -> SizingRosterState.LOADING
+    macs.isEmpty() -> SizingRosterState.EMPTY
+    else -> SizingRosterState.READY
+}
+
+internal fun sizingSelectedMac(selected: String?, macs: List<IdentityMac>): String? =
+    selected?.takeIf { id -> macs.any { it.id == id } } ?: macs.firstOrNull()?.id
+
+/** Keep duplicate Mac names readable without putting wire IDs in the request. */
+internal fun sizingMacLabels(macs: List<IdentityMac>): Map<String, String> =
+    deviceLabels(macs.map(IdentityMac::asSettingsDevice))
+
+
+private val hostSizeModes = linkedMapOf(
+    "smallest" to "Fit the Smallest Viewer",
+    "mac" to "Prefer This Mac",
+    "latest" to "Prefer the Active Device",
+    "priority" to "Priority Order",
+)
+
+internal fun validHostSizeToken(token: String): Boolean = HostSizingPolicy.isValidToken(token)
+
+internal fun hostSizeDeviceToken(id: String): String = HostSizingPolicy.deviceToken(id)
+
+/** Same ordering contract as TerminalSizingPresentation.orderRows on iOS. */
+internal fun normalizedHostSizeOrder(
+    stored: List<String>, thisDeviceId: String?, visibleTokens: List<String> = emptyList(),
+): List<String> = normalizeHostSizingOrder(stored, thisDeviceId, visibleTokens)
+
+internal fun hostSizeMode(value: String?): String = HostSizingMode.fromWire(value).wire
+
+internal fun hostSizePolicy(data: JSONObject): Pair<String, List<String>> {
+    val info = HostSizingPolicyInfo.fromJson(data) ?: throw IllegalArgumentException("invalid host size policy")
+    return info.policy.mode.wire to info.policy.order
+}
+
+/** Participant IDs are retained for the Connected Devices sheet when the live stream is wired. */
+internal fun hostSizeMacParticipants(data: JSONObject): Set<String> =
+    HostSizingPolicyInfo.fromJson(data)?.macParticipants.orEmpty()
+
+private fun hostSizeError(error: Throwable, loading: Boolean): String {
+    val forbidden = (error as? LiveError)?.code == "forbidden"
+    return if (!loading && forbidden) {
+        "This Mac's cmux doesn't take sizing changes yet. Update cmux on the Mac."
+    } else if (loading) {
+        "Couldn’t load the sizing policy."
+    } else {
+        "The Mac didn’t confirm the change."
+    }
+}
+
 @Composable
-private fun SettingsSizing() {
+private fun SettingsSizing(go: (String) -> Unit) {
     val prefs = settingsPrefs()
-    if (!LocalDemo.current) {
-        LiveSettingsSizing()
+    val demo = LocalDemo.current
+    if (demo) {
+        val roster = demoSettingsMacs(prefs)
+        DemoSizingMacChooser(roster, prefs, go)
+    } else {
+        LiveSizingMacChooser(go)
+    }
+}
+
+@Composable
+private fun DemoSizingMacChooser(roster: List<IdentityMac>, prefs: android.content.SharedPreferences, go: (String) -> Unit) {
+    val labels = sizingMacLabels(roster)
+    val state = sizingRosterState(loading = false, roster)
+    SizingMacChooserSection(roster, labels, null, state) { go("sizing-mac:$it") }
+}
+
+@Composable
+private fun LiveSizingMacChooser(go: (String) -> Unit) {
+    val live = LocalLive.current
+    val identity = LocalIdentity.current
+    val loading by live.loading.collectAsState()
+    val liveRoster by live.macs.collectAsState()
+    var accountRoster by remember { mutableStateOf<List<IdentityMac>?>(null) }
+    LaunchedEffect(identity, liveRoster) {
+        try {
+            accountRoster = identity.macs()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            accountRoster = liveRoster
+        }
+    }
+    val roster = accountRoster ?: liveRoster
+    val labels = sizingMacLabels(roster)
+    val state = sizingRosterState(loading || accountRoster == null, roster)
+    SizingMacChooserSection(roster, labels, null, state) { go("sizing-mac:$it") }
+}
+
+@Composable
+private fun SizingMacDetail(macID: String, go: (String) -> Unit) {
+    val prefs = settingsPrefs()
+    val demo = LocalDemo.current
+    val identity = LocalIdentity.current
+    if (demo) {
+        val mac = demoSettingsMacs(prefs).firstOrNull { it.id == macID }
+        if (mac == null) {
+            SettingsGroup("Terminal Size When Shared") { SettingsItem("No Macs.") }
+        } else {
+            DemoSizingPolicyEditor(mac.id, sizingMacLabels(listOf(mac))[mac.id] ?: mac.name, prefs)
+        }
         return
     }
-    val mode = prefs.getString("demoSizing", "smallest")
-    val modes = mapOf("smallest" to "Fit the Smallest Viewer", "mac" to "Prefer This Mac",
-        "latest" to "Prefer the Active Device", "priority" to "Priority Order")
-    val footer = when (mode) {
-        "mac" -> "The Mac keeps its size. Scroll horizontally to see the entire terminal."
-        "latest" -> "The last device you used sets the size."
-        "priority" -> "The first device showing this terminal sets the size."
-        else -> "The terminal fits on every device showing it."
+    val live = LocalLive.current
+    val statuses by live.status.collectAsState()
+    var mac by remember(macID) { mutableStateOf<IdentityMac?>(null) }
+    var loading by remember(macID) { mutableStateOf(true) }
+    LaunchedEffect(identity, macID) {
+        loading = true
+        try {
+            mac = identity.macs().firstOrNull { it.id == macID }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            mac = null
+        } finally {
+            loading = false
+        }
     }
-    SettingsGroup("Terminal Size When Shared", footer) {
-        SettingsChoice("Size", "demoSizing", modes, "smallest")
+    if (loading) {
+        SettingsGroup("Terminal Size When Shared") { SettingsItem("Loading Macs…") }
+        return
     }
-    if (mode == "priority") {
-        val order = prefs.getString("demoSizingOrder", "Mac,This phone,Other devices").orEmpty().split(',')
-        SettingsGroup("Priority Order") {
-            order.forEachIndexed { index, label ->
-                ReorderSettingsItem(label, index, order.size, { next ->
-                    prefs.edit().putString("demoSizingOrder", moveSettingsKey(order, index, next).joinToString(",")).apply()
-                })
+    val selected = mac
+    if (selected == null) {
+        SettingsGroup("Terminal Size When Shared") { SettingsItem("This Mac is no longer in your account.") }
+        return
+    }
+    val labels = sizingMacLabels(listOf(selected))
+    val connected = statuses[macID] == LiveStatus.CONNECTED && identity.isPaired(macID)
+    LiveSizingPolicyEditor(
+        macID = macID,
+        title = labels[macID] ?: selected.name,
+        connected = connected,
+        connectionHint = when {
+            !identity.isPaired(macID) -> "Pair this Mac before changing its sizing policy."
+            !selected.online -> "This Mac is offline. Connect it to change its sizing policy."
+            else -> "Connect to this Mac to change its sizing policy."
+        },
+    )
+}
+
+@Composable
+private fun SizingMacChooserSection(
+    roster: List<IdentityMac>, labels: Map<String, String>, selected: String?, state: SizingRosterState,
+    onSelect: (String) -> Unit,
+) {
+    SettingsGroup(
+        title = "Terminal Size When Shared",
+        footer = "How a terminal is sized when this device and other devices show it at once. Each Mac keeps its own setting.",
+    ) {
+        when (state) {
+            SizingRosterState.LOADING -> {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Text("Loading Macs…", Modifier.padding(start = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            SizingRosterState.EMPTY -> SettingsItem("No Macs.", detail = "Sign in and pair a Mac to change its sizing policy.")
+            SizingRosterState.READY -> roster.forEach { mac ->
+                val detail = when {
+                    !mac.online -> mac.offlineReason?.replace('_', ' ') ?: "Offline"
+                    else -> "Online"
+                }
+                SettingsItem(
+                    title = labels[mac.id] ?: mac.name,
+                    value = if (selected == mac.id) "✓" else null,
+                    detail = detail,
+                ) { onSelect(mac.id) }
             }
         }
     }
 }
 
 @Composable
-private fun LiveSettingsSizing() {
-    val live = LocalLive.current
-    val identity = LocalIdentity.current
-    val macId by live.macId.collectAsState()
-    val macs by live.macs.collectAsState()
-    val statuses by live.status.collectAsState()
-    val owner = macId
-    if (owner == null || statuses[owner] != LiveStatus.CONNECTED || !identity.isPaired(owner)) {
-        SettingsGroup("Terminal Size When Shared") {
-            SettingsItem("Connect to a Mac to change its sizing policy.")
-        }
-        return
+private fun DemoSizingPolicyEditor(macID: String, title: String, prefs: android.content.SharedPreferences) {
+    val modeKey = "demoSizing.$macID"
+    val orderKey = "demoSizingOrder.$macID"
+    var mode by remember(macID) { mutableStateOf(hostSizeMode(prefs.getString(modeKey, "smallest"))) }
+    var order by remember(macID) {
+        mutableStateOf(prefs.getString(orderKey, "mac,device:android,device:other").orEmpty().split(',').filter { it.isNotBlank() })
     }
-    key(owner) {
-        var busy by remember { mutableStateOf(false) }
-        var selection by remember { mutableStateOf<String?>(null) }
-        var order by remember { mutableStateOf(emptyList<String>()) }
-        var thisDevice by remember { mutableStateOf<String?>(null) }
-        var message by remember { mutableStateOf<String?>(null) }
-        val scope = rememberCoroutineScope()
-        val choices = mapOf(
-            "smallest" to "Fit the Smallest Viewer", "mac" to "Prefer This Mac",
-            "latest" to "Prefer the Active Device", "priority" to "Priority Order",
-        )
-        suspend fun request(choice: String? = null, newOrder: List<String> = order) {
-            if (busy || owner != live.macId.value || live.status.value[owner] != LiveStatus.CONNECTED || !identity.isPaired(owner)) return
-            busy = true
-            message = null
-            try {
-                val data = if (choice == null) {
-                    thisDevice = "device:" + identity.deviceId()
-                    live.request("get-host-size-policy", macId = owner)
-                } else {
-                    val payload = JSONObject().put("mode", choice).put("order", JSONArray(newOrder))
-                    live.request("set-host-size-policy", JSONObject().put("policy", payload), macId = owner)
-                }
-                val policy = data.getJSONObject("policy")
-                val stored = policy.optJSONArray("order") ?: JSONArray()
-                order = List(stored.length()) { stored.getString(it) }
-                selection = policy.optString("mode").takeIf { it in choices } ?: "smallest"
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                message = if (choice == null) "Couldn’t load the sizing policy." else "The Mac didn’t confirm the change."
-            } finally {
-                busy = false
+    SettingsGroup(title = title, footer = hostSizeExplanation(mode)) {
+        hostSizeModes.forEach { (value, label) ->
+            SettingsItem(label, if (mode == value) "✓" else null) {
+                mode = value
+                if (value == "priority" && order.isEmpty()) order = normalizedHostSizeOrder(emptyList(), "android")
+                prefs.edit().putString(modeKey, mode).putString(orderKey, order.joinToString(",")).apply()
             }
         }
-        LaunchedEffect(owner) { request() }
-        val visible = (order + listOfNotNull("mac", thisDevice)).distinct().take(32)
-        SettingsGroup(macs.firstOrNull { it.id == owner }?.name ?: "This Mac") {
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            message?.let { SettingsItem(it, "Retry") { scope.launch { request() } } }
-            if (selection != null) {
-                choices.forEach { (mode, title) ->
-                    SettingsItem(title, if (selection == mode) "✓" else null) {
-                        if (mode != selection) scope.launch {
-                            request(mode, if (mode == "priority" && order.isEmpty()) visible else order)
-                        }
+    }
+    if (mode == "priority") SettingsGroup("Priority Order") {
+        order.forEachIndexed { index, token ->
+            ReorderSettingsItem(hostSizeOrderLabel(token), index, order.size, { destination ->
+                order = moveSettingsKey(order, index, destination)
+                prefs.edit().putString(orderKey, order.joinToString(",")).apply()
+            })
+        }
+    }
+}
+
+private fun hostSizeExplanation(mode: String): String = HostSizingMode.fromWire(mode).explanation
+
+private fun hostSizeOrderLabel(token: String, thisDeviceID: String? = "android"): String = when (token) {
+    "mac" -> "This Mac"
+    thisDeviceID?.let(::hostSizeDeviceToken) -> "This phone"
+    else -> "Another device"
+}
+
+@Composable
+private fun LiveSizingPolicyEditor(macID: String, title: String, connected: Boolean, connectionHint: String) {
+    val live = LocalLive.current
+    val identity = LocalIdentity.current
+    var loading by remember(macID) { mutableStateOf(false) }
+    var saving by remember(macID) { mutableStateOf(false) }
+    var mode by remember(macID) { mutableStateOf<String?>(null) }
+    var order by remember(macID) { mutableStateOf(emptyList<String>()) }
+    var confirmed by remember(macID) { mutableStateOf<Pair<String, List<String>>?>(null) }
+    var queued by remember(macID) { mutableStateOf<Pair<String, List<String>>?>(null) }
+    var saveError by remember(macID) { mutableStateOf<String?>(null) }
+    var loadError by remember(macID) { mutableStateOf<String?>(null) }
+    var saveEpoch by remember(macID) { mutableStateOf(0L) }
+    val scope = rememberCoroutineScope()
+    var thisDeviceID by remember(macID) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(identity, macID) {
+        try {
+            thisDeviceID = identity.deviceId()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            thisDeviceID = null
+        }
+    }
+
+    suspend fun reload() {
+        if (!connected) {
+            if (mode == null) loadError = connectionHint
+            return
+        }
+        if (mode == null) loading = true
+        val epoch = saveEpoch
+        try {
+            val data = live.request("get-host-size-policy", macId = macID)
+            val fresh = hostSizePolicy(data)
+            if (epoch != saveEpoch || saving || queued != null) {
+                if (mode == null) {
+                    mode = fresh.first
+                    order = fresh.second
+                    confirmed = fresh
+                }
+            } else {
+                mode = fresh.first
+                order = fresh.second
+                confirmed = fresh
+                loadError = null
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (mode == null) loadError = hostSizeError(error, loading = true)
+        } finally {
+            loading = false
+        }
+    }
+
+    val queue = remember(macID, live) {
+        HostSizePolicySaveQueue(
+            send = { pending ->
+                val payload = JSONObject().put("mode", pending.first).put("order", JSONArray(pending.second))
+                hostSizePolicy(live.request("set-host-size-policy", JSONObject().put("policy", payload), macId = macID))
+            },
+            onConfirmed = { actual ->
+                confirmed = actual
+                if (queued == null) {
+                    mode = actual.first
+                    order = actual.second
+                }
+            },
+            onNewestFailure = { error ->
+                saveError = hostSizeError(error, loading = false)
+                confirmed?.let { (confirmedMode, confirmedOrder) -> mode = confirmedMode; order = confirmedOrder }
+            },
+        )
+    }
+
+    fun enqueue(next: Pair<String, List<String>>) {
+        val optimistic = hostSizeMode(next.first) to next.second.filter(::validHostSizeToken).take(32)
+        mode = optimistic.first
+        order = optimistic.second
+        queued = optimistic
+        saveError = null
+        if (!queue.offer(optimistic)) return
+        saving = true
+        saveEpoch += 1
+        scope.launch {
+            try { queue.drain() } finally {
+                saving = false
+                queued = null
+                saveEpoch += 1
+            }
+        }
+    }
+
+    LaunchedEffect(macID, connected) { reload() }
+    val currentMode = mode
+    val visibleOrder = normalizedHostSizeOrder(order, thisDeviceID)
+    SettingsGroup(title = title, footer = saveError ?: currentMode?.let(::hostSizeExplanation).orEmpty()) {
+        if (!connected && currentMode == null) SettingsItem(connectionHint)
+        if (loading || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+        loadError?.let { error ->
+            Box(Modifier.testTag("sizing.retry")) {
+                SettingsItem(error, "Retry") { scope.launch { reload() } }
+            }
+        }
+        if (currentMode != null) {
+            Box(Modifier.testTag("sizing.mode")) {
+                hostSizeModes.forEach { (value, label) ->
+                    SettingsItem(label, if (currentMode == value) "✓" else null) {
+                        val nextOrder = if (value == "priority" && order.isEmpty()) visibleOrder else order
+                        enqueue(value to nextOrder)
                     }
                 }
             }
         }
-        if (selection == "priority") SettingsGroup("Priority Order") {
-            visible.forEachIndexed { index, token ->
-                val title = when (token) {
-                    "mac" -> "This Mac"
-                    thisDevice -> "This phone"
-                    else -> "Another device"
-                }
-                ReorderSettingsItem("${index + 1}. $title", index, visible.size, { to ->
-                    scope.launch { request("priority", moveSettingsKey(visible, index, to)) }
+    }
+    if (currentMode == "priority") SettingsGroup("Priority Order") {
+        visibleOrder.forEachIndexed { index, token ->
+            Box(Modifier.testTag("sizing.order.${index + 1}")) {
+                ReorderSettingsItem(hostSizeOrderLabel(token, thisDeviceID), index, visibleOrder.size, { destination ->
+                    enqueue("priority" to moveSettingsKey(visibleOrder, index, destination))
                 })
             }
         }

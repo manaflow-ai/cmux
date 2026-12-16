@@ -1147,7 +1147,7 @@ Params:
 | `capabilities` | `array<string>` | default unchanged | Additive client features understood by the server |
 | `user_id` | `string` | default unchanged | Shared sizing identity; asserted by the client and not verified |
 | `display_name` | `string` | default unchanged | Shared sizing identity; defaults to `name` |
-| `device_kind` | `string` | default unchanged | `mac`, `iphone`, `ipad`, `tui`, `browser`, `linux`, `windows`; anything else is `unknown`; defaults to `kind` |
+| `device_kind` | `string` | default unchanged | `mac`, `iphone`, `ipad`, `android`, `tui`, `browser`, `linux`, `windows`; anything else is `unknown`; defaults to `kind` |
 | `device_name` | `string` | default unchanged | Shared sizing identity |
 | `device_id` | `string` | default unchanged | Stable per-install device id; tells two devices of one user apart and extends the priority key |
 | `api_revision` | `uint32` | default none | The API revision the client reads and writes; absent: revision 12 |
@@ -1159,10 +1159,11 @@ or the request origin. Identity fields are clamped like `name`. A connection tha
 subscribe and attach streams and `participant`/`size_state` in terminal
 `attach-surface` responses.
 
-`linux` and `windows` are the GPUI desktop app on Linux and Windows. A
-connection that also sends `open-device-kinds-v1` (advertised in `identify`)
-decodes every `device_kind` and reads a kind it does not know as `unknown`; it
-receives `linux`, `windows` and any later kind as they are in every size state
+`linux` and `windows` are the GPUI desktop app on Linux and Windows. `android`
+is an Android phone or tablet and is a handheld distinct from `iphone` and
+`ipad`. A connection that also sends `open-device-kinds-v1` (advertised in
+`identify`) decodes every `device_kind` and reads a kind it does not know as
+`unknown`; it receives `linux`, `windows`, `android` and any later kind as they are in every size state
 (`size-state`, `attach-surface`, `get-size-state`, `set-size-policy`,
 `reattach-view`). Other connections receive those kinds as `unknown`, because
 SDKs built before them reject an unknown `device_kind`. `priority_key` keeps
@@ -5587,7 +5588,7 @@ Example:
 Removes the requesting client's sizing lease for a surface without closing its attach stream. Frontends use this when a pane switches tabs or otherwise stops displaying the surface.
 
 Fixed-grid handhelds (`host-grid-view-v1`, advertised in `identify`): a
-phone or tablet connection (`device_kind` `iphone` or `ipad`) that does not
+phone or tablet connection (`device_kind` `iphone`, `ipad` or `android`) that does not
 list `host-grid-view-v1` in `set-client-info` `capabilities` never gets a PTY
 grid larger than the size it reported for a terminal while it is attached
 with that size and counts: the daemon caps the applied grid per dimension at

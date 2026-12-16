@@ -21,10 +21,6 @@ class NotificationKeysDeviceTest {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         try {
             val recipient = keys.prepare()
-            if (Build.VERSION.SDK_INT < 31) {
-                assertNull(recipient)
-                return
-            }
             checkNotNull(recipient)
             val generator = KeyPairGenerator.getInstance("EC").apply {
                 initialize(ECGenParameterSpec("secp256r1"))

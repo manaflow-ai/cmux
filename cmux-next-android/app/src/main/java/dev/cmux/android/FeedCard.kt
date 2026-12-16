@@ -187,7 +187,7 @@ internal fun FeedCard(
                 contentAlignment = Alignment.Center) {
                 when {
                     post.terminal -> Icon(Icons.Outlined.Terminal, null)
-                    post.name == "Claude" -> Text("✳", fontSize = 28.sp, color = Color(0xffda7954))
+                    feedAgentKind(post.name) != null -> FeedAgentMark(post.name)
                     else -> Text(post.name.take(1), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (!read) Box(

@@ -56,6 +56,7 @@ ERRORS = (RuntimeError, OSError, subprocess.SubprocessError, tarfile.TarError, V
 
 def recording_command(instrument: list[str], capture_id: str, movie: str) -> str:
     """Keep the recorder within ActivityScenario's lifetime, even on a failed test."""
+    movie_name = movie.rsplit("/", 1)[-1]
     # The observer in SceneCaptureTest is armed before each status message. Start
     # recording only on the matching nonce. A failed/crashed test never publishes
     # a clip. Only signal the specific child started by this command.
@@ -63,17 +64,56 @@ def recording_command(instrument: list[str], capture_id: str, movie: str) -> str
 umask 077
 {shlex.join(instrument)} | (
     recorder=
+    first_frame_watcher=
+    watch_script=
     stop_recording() {{
+        if [ -n "$first_frame_watcher" ]; then
+            kill "$first_frame_watcher" 2>/dev/null
+            wait "$first_frame_watcher" 2>/dev/null
+            first_frame_watcher=
+        fi
         if [ -n "$recorder" ]; then
             kill -INT "$recorder" 2>/dev/null
             wait "$recorder"
             recorder=
         fi
+        if [ -n "$watch_script" ]; then
+            rm -f "$watch_script" "/data/local/tmp/{capture_id}.marked"
+            watch_script=
+        fi
+    }}
+    start_first_frame_watcher() {{
+        # screenrecord has no portable first-frame callback. Toybox inotifyd
+        # turns MP4 create/modify/close events into a marker without polling.
+        # If toybox or its inotifyd applet is unavailable, no marker is made
+        # and the existing app-side timeout fails the recording closed.
+        if ! command -v toybox >/dev/null 2>&1; then
+            return 127
+        fi
+        watch_script="/data/local/tmp/{capture_id}.first-frame.sh"
+        cat > "$watch_script" <<'WATCHER'
+#!/system/bin/sh
+case "$1" in
+    *n*|*c*|*w*) ;;
+    *) exit 0 ;;
+esac
+[ "$3" = "{movie_name}" ] || exit 0
+[ -s "$2/$3" ] || exit 0
+[ ! -e "/data/local/tmp/{capture_id}.marked" ] || exit 0
+if run-as {APP} touch files/{capture_id}/first-frame; then
+    touch "/data/local/tmp/{capture_id}.marked"
+fi
+WATCHER
+        chmod 700 "$watch_script"
+        toybox inotifyd "$watch_script" /data/local/tmp:ncw >/dev/null 2>&1 &
+        first_frame_watcher=$!
     }}
     trap stop_recording EXIT
     while IFS= read -r line; do
         case "$line" in
             "INSTRUMENTATION_STATUS: capture={capture_id}-start")
+                # Arm the watcher before screenrecord can create or write the movie.
+                start_first_frame_watcher
                 screenrecord --time-limit 120 --bit-rate 4000000 {movie} </dev/null >/dev/null 2>&1 &
                 recorder=$!
                 run-as {APP} touch files/{capture_id}/start

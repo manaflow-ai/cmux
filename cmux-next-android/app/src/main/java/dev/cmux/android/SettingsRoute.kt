@@ -44,6 +44,11 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.sp
 
+internal fun sizingMacRoute(macID: String): String = "terminal/sizing/$macID"
+internal fun sizingMacIDFromPath(path: String): String? = path.removePrefix("terminal/sizing/").takeIf {
+    path.startsWith("terminal/sizing/") && it.isNotBlank()
+}
+
 internal fun settingsDemoTeam(prefs: SharedPreferences): String =
     when (val id = prefs.getString("activeTeam", "demo")) {
         "personal-demo" -> "Personal"
@@ -108,7 +113,8 @@ private fun SettingsStack(start: String, menu: () -> Unit, open: (String) -> Uni
     val catalog = remember(features) { settingsCatalog(features) }
     val defaultRoute = catalog.firstOrNull { it.id == initialPage }?.path?.joinToString("/").orEmpty()
     var path by rememberSaveable(start) { mutableStateOf(defaultRoute) }
-    val page = path.substringAfterLast('/')
+    val sizingMacID = sizingMacIDFromPath(path)
+    val page = if (sizingMacID != null) "sizing" else path.substringAfterLast('/')
     var browserMacId by rememberSaveable { mutableStateOf("") }
     var browserMacName by rememberSaveable { mutableStateOf("") }
     val title = if (page == "sign-ins") browserMacName
@@ -125,12 +131,13 @@ private fun SettingsStack(start: String, menu: () -> Unit, open: (String) -> Uni
     val state = rememberSaveableStateHolder()
     val go: (String) -> Unit = { id ->
         focus.clearFocus()
-        when (id) {
-            "back" -> path = path.substringBeforeLast('/', "")
-            "cloud-machines" -> open("chief-machines")
-            "cloud-automations" -> open("chief-automations")
-            "cloud-github" -> open("chief-github")
-            "screen-sharing" -> open("screen-sharing")
+        when {
+            id == "back" -> path = path.substringBeforeLast('/', "")
+            id.startsWith("sizing-mac:") -> path = sizingMacRoute(id.removePrefix("sizing-mac:"))
+            id == "cloud-machines" -> open("chief-machines")
+            id == "cloud-automations" -> open("chief-automations")
+            id == "cloud-github" -> open("chief-github")
+            id == "screen-sharing" -> open("screen-sharing")
             else -> catalog.firstOrNull { it.id == id }?.let { path = it.path.joinToString("/") }
         }
     }
@@ -236,7 +243,8 @@ private fun SettingsStack(start: String, menu: () -> Unit, open: (String) -> Uni
                         "accent" -> SettingsAccents()
                         "general" -> SettingsGeneral(features.longPressMenus, go)
                         "long-press" -> SettingsLongPress()
-                        "terminal", "sizing", "key-bar" -> SettingsTerminal(page, go)
+                        "terminal", "key-bar" -> SettingsTerminal(page, go)
+                        "sizing" -> SettingsTerminal(page, go, sizingMacID)
                         "browser" -> SettingsBrowser { mac ->
                             browserMacId = mac.id
                             browserMacName = mac.name

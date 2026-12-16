@@ -21,6 +21,8 @@ internal data class StreamCursorShape(
     val height: Float,
     val hotspotX: Float,
     val hotspotY: Float,
+    val pointWidth: Float,
+    val pointHeight: Float,
 )
 
 private const val COMMAND = 0xe3
@@ -75,6 +77,7 @@ internal class StreamInput(
         private set
     private var pasteId: String? = null
     private var capabilities = JSONArray()
+    private val cursorCache = StreamCursorCache()
 
     fun receive(text: String) {
         val result = screenRule("host_read", JSONObject().put("text", text))
@@ -102,12 +105,18 @@ internal class StreamInput(
             }
             "source" -> state = result.text("sourceState").orEmpty()
             "cursor" -> decodeCursorShape(message.optJSONObject("cursor"))?.let { shape ->
-                cursorShape = shape
+                cursorCache.add(shape)?.let { cursorShape = it }
             }
             "telepointers" -> {
                 remotePerson = message.optJSONObject("person")?.fractionPoint()
                 remoteAgent = message.optJSONObject("agent")?.fractionPoint()
-                activeCursorShapeId = message.optString("shape").takeIf { it.isNotBlank() }
+                // Shape is optional. An omitted shape keeps the previous
+                // selection, matching ScreenStreamCursorCache.select(nil).
+                val shapeValue = message.opt("shape")
+                if (shapeValue is String) {
+                    activeCursorShapeId = shapeValue.takeIf { it.isNotBlank() }
+                    cursorCache.select(activeCursorShapeId)?.let { cursorShape = it }
+                }
             }
         }
     }
@@ -121,10 +130,12 @@ internal class StreamInput(
         if (accepted) deliver(request.toString())
     }
 
-    private fun JSONObject.fractionPoint(): Offset = Offset(
-        optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
-        optDouble("y", 0.5).toFloat().coerceIn(0f, 1f),
-    )
+    private fun JSONObject.fractionPoint(): Offset? {
+        val x = optDouble("x", Double.NaN)
+        val y = optDouble("y", Double.NaN)
+        if (!x.isFinite() || !y.isFinite()) return null
+        return Offset(x.toFloat().coerceIn(0f, 1f), y.toFloat().coerceIn(0f, 1f))
+    }
 
     private fun decodeCursorShape(raw: JSONObject?): StreamCursorShape? {
         raw ?: return null
@@ -140,9 +151,23 @@ internal class StreamInput(
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outMimeType != "image/png" || bounds.outWidth !in 1..256 || bounds.outHeight !in 1..256) return null
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        if (bitmap.width !in 1..256 || bitmap.height !in 1..256) {
+            bitmap.recycle()
+            return null
+        }
         return StreamCursorShape(id, bitmap, raw.getDouble("w").toFloat(), raw.getDouble("h").toFloat(),
-            raw.getDouble("hx").toFloat(), raw.getDouble("hy").toFloat())
+            raw.getDouble("hx").toFloat(), raw.getDouble("hy").toFloat(),
+            raw.getDouble("pw").toFloat(), raw.getDouble("ph").toFloat())
+    }
+
+    fun cursorPlacement(shape: StreamCursorShape, pointer: Offset, frame: StreamRect): StreamCursorPlacementValue? =
+        cursorCache.placement(shape, pointer, frame)
+
+    fun close() {
+        cursorCache.close()
+        cursorShape = null
     }
 
     fun dismissPaste() {

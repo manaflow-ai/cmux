@@ -99,6 +99,7 @@ internal object AgentKeptCodec {
         .put("replyingTo", row.replyingTo?.take(MAX_ID) ?: JSONObject.NULL)
         .put("inserted", row.inserted.coerceAtLeast(0)).put("removed", row.removed.coerceAtLeast(0))
         .put("sender", row.sender?.take(128) ?: JSONObject.NULL)
+        .put("senderHarness", row.senderHarness?.take(128) ?: JSONObject.NULL)
 
     private fun decodeRow(value: JSONObject): AgentRow? {
         val kind = value.text("kind")?.let { runCatching { AgentRowKind.valueOf(it) }.getOrNull() } ?: return null
@@ -114,6 +115,7 @@ internal object AgentKeptCodec {
             attachments = attachments, replyingTo = value.text("replyingTo")?.let { "kept:$it" },
             inserted = value.optInt("inserted").coerceAtLeast(0), removed = value.optInt("removed").coerceAtLeast(0),
             sender = value.text("sender")?.take(128),
+            senderHarness = value.text("senderHarness")?.take(128),
         )
     }
 

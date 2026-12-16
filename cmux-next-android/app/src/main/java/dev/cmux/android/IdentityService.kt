@@ -70,7 +70,8 @@ internal class IdentityService(context: Context) {
         const val AGENT_CHATS = "agent_chats"
         const val AGENT_CATALOGS = "agent_catalogs"
         const val AGENT_HISTORY = "agent_history"
-        val sessionRecords = arrayOf(PENDING, FEED, CHIEF, TERMINAL_CHATS, AGENT_CHATS, AGENT_CATALOGS, AGENT_HISTORY)
+        val sessionRecords = arrayOf(PENDING, FEED, CHIEF, TERMINAL_CHATS, AGENT_CHATS, AGENT_CATALOGS, AGENT_HISTORY,
+            "push.active", "push.fcm", "push.replay")
         val refreshLead = Random.nextInt(60, 121)
         var blockedUntil = 0L
         var rateLimitStreak = 0
@@ -141,7 +142,7 @@ internal class IdentityService(context: Context) {
             IdentityServer.STACK, "/auth/otp/sign-in", "POST",
             body = JSONObject().put("code", fullCode)
         )
-        finish(response.value("Invalid code. Please try again."), pending.getString("request"))
+        finish(response.value("That code is invalid or expired. Check the code or request a new one."), pending.getString("request"))
     }
 
     suspend fun openProvider(activity: Activity, provider: String) {
@@ -247,6 +248,7 @@ internal class IdentityService(context: Context) {
                 bind(session, newLogin = true)
                 currentCoroutineContext().ensureActive()
                 vault.put(SESSION, session, *sessionRecords, record)
+                runCatching { FcmActiveAccount(vault).set(session) }
             } catch (error: Exception) {
                 preferences().signedOut()
                 throw error
@@ -261,7 +263,13 @@ internal class IdentityService(context: Context) {
             if (active == null) {
                 settleSignedOut()
                 null
-            } else bind(active)
+            } else {
+                val launched = bind(active)
+                // Refresh the marker after upgrades or process death. A missing marker
+                // must fail closed for FCM until the encrypted session is restored.
+                runCatching { FcmActiveAccount(vault).set(active) }
+                launched
+            }
         }
     }
 
@@ -271,6 +279,31 @@ internal class IdentityService(context: Context) {
 
     internal suspend fun requireCurrentLogin(expected: JSONObject) {
         gate.withLock { sameSession(expected) }
+    }
+
+    /** Atomically records a provider registration only while its owner is still signed in. */
+    /** A verified notification can race a logout or another login. Check the exact
+     * account and replay window inside the same gate that retires those records. */
+    internal suspend fun deliverFcm(expected: JSONObject, notice: VerifiedNotice, now: Long): Boolean = identityIO {
+        gate.withLock {
+            val active = vault.get(SESSION) ?: return@withLock false
+            if (!sameLogin(active, expected) || active.optBoolean("demo") || !FcmActiveAccount(vault).permits(active)) {
+                return@withLock false
+            }
+            val prefs = app.getSharedPreferences("cmux", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("notifications.remote", false) || !allowsFeedNotices(app) ||
+                !notice.fresh(now) || notice.target == null) return@withLock false
+            if (!FcmReplayLedger(vault).accept(active.getString("id"), notice.mac, notice.event, now)) return@withLock false
+            postVerifiedColdStart(app, prefs, notice)
+            true
+        }
+    }
+
+    internal suspend fun storeFcmState(expected: JSONObject, state: JSONObject) {
+        gate.withLock {
+            sameSession(expected)
+            vault.put("push.fcm", state)
+        }
     }
 
     suspend fun accountEmail(): String? = identityIO { gate.withLock { vault.get(SESSION)?.text("email") } }
@@ -478,6 +511,7 @@ internal class IdentityService(context: Context) {
     // Caller holds the session gate. Cancelling a pending dial must not interrupt cleanup.
     private suspend fun clearSession(vararg extra: String, deleting: Boolean = false): JSONObject? = withContext(NonCancellable) {
         val previous = vault.get(SESSION)
+        if (previous != null) unregisterFcmFor(previous)
         val user = previous?.let(::owner)
         val snapshot = if (previous != null && user != null) {
             preferences().retire(user, previous.getString("sessionId"))

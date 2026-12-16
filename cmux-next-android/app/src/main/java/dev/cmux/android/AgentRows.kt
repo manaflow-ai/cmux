@@ -52,6 +52,10 @@ internal fun AgentMessage(
     preview: (String) -> Unit = {},
     promptImages: AgentPromptImages? = null,
     draftOwner: String? = null,
+    editedFiles: List<AgentRow>? = null,
+    openEdit: ((AgentRow) -> Unit)? = null,
+    footerAction: (AgentAction) -> Unit = act,
+    retryAnswer: (() -> Unit)? = null,
 ) {
     val palette = MaterialTheme.colorScheme
     val dark = palette.background.luminance() < .5f
@@ -66,7 +70,11 @@ internal fun AgentMessage(
     val sender = row.sender?.takeIf { it.isNotBlank() }
     val chiefTag = row.chief && sender != null && !chiefWord.containsMatchIn(sender)
     val from = if (sender == null) Modifier else Modifier.semantics {
-        val name = if (chiefTag) "Chief $sender" else sender
+        val name = when {
+            row.incomingUnverified && sender != "Unverified sender" -> "Unverified sender $sender"
+            chiefTag -> "Chief $sender"
+            else -> sender
+        }
         contentDescription = "From $name: ${row.text}"
     }
     Column(Modifier.fillMaxWidth().then(from).testTag("agent.row.${row.id}")) {
@@ -77,6 +85,7 @@ internal fun AgentMessage(
                 Text(sender, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 if (chiefTag) SenderChip("Chief")
+                if (row.incomingEdited) SenderChip("edited")
                 SentTime(row.sentAt)
             }
         }
@@ -120,15 +129,19 @@ internal fun AgentMessage(
                 }
                 sender != null -> IncomingCard(row, sender, query, more, open, preview)
                 row.text.isBlank() && row.recordedImages.isNotEmpty() -> Unit
-                else -> AgentSelection(Modifier.align(Alignment.End)) {
-                    val bubble = if (dark) Color(0xff29292b) else Color(0xffededee)
-                    Text(
-                        row.text,
-                        Modifier.padding(start = 20.dp).clip(RoundedCornerShape(21.dp))
-                            .background(if (query.isNotEmpty() && row.text.contains(query, true)) palette.primary.copy(.25f) else bubble)
-                            .then(more).padding(horizontal = 16.dp, vertical = 10.dp),
-                        fontSize = 17.sp, lineHeight = 22.sp,
-                    )
+                else -> BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    // UserBubble.maxWidth in the iOS transcript. A short prompt keeps its intrinsic width.
+                    val limit = minOf(maxWidth * .8f, 560.dp)
+                    AgentSelection(Modifier.widthIn(max = limit).testTag("agent.prompt.bubble")) {
+                        val bubble = if (dark) Color(0xff29292b) else Color(0xffededee)
+                        val match = query.isNotEmpty() && row.text.contains(query, true)
+                        Text(
+                            row.text, Modifier.clip(RoundedCornerShape(20.dp))
+                                .background(if (match) palette.primary.copy(.25f) else bubble)
+                                .then(more).padding(horizontal = 16.dp, vertical = 11.dp),
+                            fontSize = 17.sp, lineHeight = 22.sp, letterSpacing = 0.sp,
+                        )
+                    }
                 }
             }
             AgentRowKind.RESPONSE -> AgentMarkdown(row.text, Modifier.fillMaxWidth().then(more), query, open, preview)
@@ -156,36 +169,10 @@ internal fun AgentMessage(
                     AgentMarkdown(row.detail, Modifier.fillMaxWidth(), query, open, preview)
                 }
             }
-            AgentRowKind.EDIT -> {
-                Column(card.clickable { act(AgentAction.REVIEW) }) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Outlined.Difference, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("1 file changed", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Spacer(Modifier.width(8.dp))
-                        ChangeCount(row)
-                        Spacer(Modifier.weight(1f))
-                        Text("Review", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(17.dp), tint = muted)
-                    }
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = muted.copy(.15f))
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Outlined.InsertDriveFile, null, Modifier.size(16.dp), tint = muted)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            row.text, Modifier.weight(1f).padding(end = 6.dp), fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        ChangeCount(row)
-                    }
-                }
-            }
+            AgentRowKind.EDIT -> AgentEditCard(
+                editedFiles ?: listOf(row), card, review = { act(AgentAction.REVIEW) },
+                open = { file -> if (openEdit != null) openEdit(file) else act(AgentAction.REVIEW) },
+            )
             AgentRowKind.TOOL, AgentRowKind.SUBAGENT -> {
                 var expanded by rememberSaveable(row.id) { mutableStateOf(false) }
                 Column(card) {
@@ -271,22 +258,28 @@ internal fun AgentMessage(
                 }
             }
         }
-        if (row.duration != null) {
+        if (row.turnCompleted || row.duration != null) {
             Row(
                 Modifier.fillMaxWidth().padding(top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { act(AgentAction.COPY) }) {
+                IconButton(onClick = { footerAction(AgentAction.COPY) }) {
                     Icon(Icons.Outlined.ContentCopy, "Copy", Modifier.size(19.dp), tint = muted)
                 }
-                IconButton(onClick = { act(AgentAction.SHARE) }) {
+                IconButton(onClick = { footerAction(AgentAction.SHARE) }) {
                     Icon(Icons.Outlined.IosShare, "Share", Modifier.size(19.dp), tint = muted)
                 }
-                IconButton(onClick = { act(AgentAction.MORE) }) {
+                if (retryAnswer != null) {
+                    IconButton(onClick = retryAnswer, modifier = Modifier.testTag("agent.answer.retry")) {
+                        Icon(Icons.Outlined.Refresh, stringResource(R.string.ios_design_recovery_retry),
+                            Modifier.size(19.dp), tint = muted)
+                    }
+                }
+                IconButton(onClick = { footerAction(AgentAction.MORE) }) {
                     Icon(Icons.Outlined.MoreHoriz, stringResource(R.string.ios_chief_mobile_chief_menu_more), Modifier.size(19.dp), tint = muted)
                 }
                 Spacer(Modifier.weight(1f))
-                Text(row.duration, color = muted.copy(.65f), fontSize = 13.sp)
+                row.duration?.let { Text(it, color = muted.copy(.65f), fontSize = 13.sp, maxLines = 1) }
             }
         }
     }
@@ -309,15 +302,6 @@ private fun SenderChip(label: String) {
 }
 
 @Composable
-private fun SenderDot(name: String) {
-    val tone = remember(name) {
-        val hash = name.fold(2166136261u) { value, ch -> (value xor ch.code.toUInt()) * 16777619u }
-        listOf(Color(0xff3fb950), Color(0xffa371f7), Color(0xffd29922), Color(0xff39c5cf), Color(0xffdb61a2))[(hash % 5u).toInt()]
-    }
-    Spacer(Modifier.size(10.dp).background(tone, CircleShape))
-}
-
-@Composable
 private fun IncomingCard(
     row: AgentRow, sender: String, query: String, more: Modifier,
     open: (String) -> Unit, preview: (String) -> Unit,
@@ -335,10 +319,16 @@ private fun IncomingCard(
         ) { expanded = if (all) intArrayOf() else IntArray(parts.size) { it } }
         Row(Modifier.fillMaxWidth().then(toggle), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (parts.isEmpty()) SenderDot(sender) else Icon(Icons.Outlined.Forum, null, Modifier.size(16.dp), tint = muted)
+            if (parts.isEmpty()) AgentSenderMark(row.senderHarness, sender, size = 16.dp)
+            else Icon(Icons.Outlined.Forum, null, Modifier.size(16.dp), tint = muted)
             Text(if (parts.isEmpty()) sender else "${parts.size} messages", Modifier.weight(1f, fill = false),
                 fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (sender != "Unverified sender") SenderChip("agent")
+            if (row.incomingUnverified) {
+                if (sender != "Unverified sender") SenderChip("unverified")
+            } else {
+                SenderChip("agent")
+            }
+            if (row.incomingEdited) SenderChip("edited")
             Spacer(Modifier.weight(1f))
             SentTime(row.sentAt)
             if (parts.isNotEmpty()) Icon(if (all) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
@@ -353,7 +343,7 @@ private fun IncomingCard(
                 expanded = if (visible) expanded.filterNot { it == index }.toIntArray() else expanded + index
             }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SenderDot(name)
+                AgentSenderMark(null, name, size = 14.dp)
                 Text(name, Modifier.widthIn(max = 150.dp), fontSize = 13.sp, lineHeight = 17.sp,
                     maxLines = 1, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
                 if (visible) Spacer(Modifier.weight(1f)) else {
@@ -428,10 +418,4 @@ private fun AgentToolImages(images: List<AgentToolImage>, expanded: Boolean, pro
             }
         }
     }
-}
-
-@Composable
-private fun ChangeCount(row: AgentRow) {
-    Text("+${row.inserted}", fontSize = 13.sp, color = Color(0xff23ad50))
-    Text(" −${row.removed}", fontSize = 13.sp, color = Color(0xfff04136))
 }

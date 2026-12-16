@@ -17,7 +17,7 @@ internal class VerifiedNotice(
     val target: Pair<String, String>?,
     val terminalAgent: Boolean,
 ) {
-    fun fresh(now: Long): Boolean = postedAt?.let { it in (now - 900)..now } == true
+    fun fresh(now: Long): Boolean = fcmNoticeFresh(postedAt, now)
 }
 
 /** Signed v3 wrapper over a v2 notification. Never treat an undecipherable box
@@ -81,11 +81,15 @@ internal class NotificationTrust(
         val posted = when (val value = inner.opt("postedAt")) {
             is Long -> value
             is Int -> value.toLong()
-            else -> null
+            null, JSONObject.NULL -> null
+            else -> return null
         }
-        // A service preview flag can narrow the phone's policy, never opt it in.
-        val previews = (!outer.has("previews") || outer.opt("previews") == true) &&
-            (!inner.has("previews") || inner.opt("previews") == true)
+        // The Worker-selected outer policy can narrow the Mac's sealed policy, while
+        // neither side can widen a false value. Missing fields retain iOS's true default.
+        val previews = fcmPreviewsAllowed(
+            outer.has("previews"), outer.opt("previews") == true,
+            inner.has("previews"), inner.opt("previews") == true,
+        )
         return VerifiedNotice(mac, id, kind, preview.orEmpty(), previews, posted,
             inner.text("workspaceId"), target, terminalAgent)
     }

@@ -10,36 +10,72 @@ import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.WeakHashMap
 import kotlinx.coroutines.*
 
-/** Never restore a path from an external launch, a stale route or a different session. */
-private val references = WeakHashMap<LiveSession, List<FeedArtifact>>()
+/** Session-scoped artifact browser state. A route owns this object, so artifacts from
+ * an Agent, Terminal, or Feed surface can never overwrite one another through a process
+ * global cache. Each request carries a generation fence and the selected Mac id. */
+internal class FeedArtifactBrowserState internal constructor(
+    private val live: LiveSession,
+    private val demo: Boolean,
+    internal val surface: FeedArtifactSurface,
+    private val scope: CoroutineScope,
+) {
+    var references by mutableStateOf<List<FeedArtifact>>(emptyList())
+        private set
+    var ownerMac by mutableStateOf<String?>(null)
+        private set
+    private var generation = 0L
+    internal var onOpen: () -> Unit = {}
+
+    operator fun invoke(text: String, cwd: String?) {
+        val request = ++generation
+        val id = if (demo) "demo-mac" else live.macId.value
+        ownerMac = id
+        scope.launch {
+            val found = if (id == null) emptyList() else withContext(Dispatchers.Default) {
+                feedArtifactReferences(text, cwd, id)
+            }
+            if (request != generation || (!demo && id != live.macId.value)) return@launch
+            references = found
+            onOpen()
+        }
+    }
+
+    internal fun clear() {
+        generation++
+        references = emptyList()
+        ownerMac = null
+    }
+}
 
 @Composable
 internal fun rememberFeedArtifactBrowser(
     open: (String) -> Unit,
     surface: FeedArtifactSurface = FeedArtifactSurface.Agent,
-): (String, String?) -> Unit {
+): FeedArtifactBrowserState {
     val live = LocalLive.current
     val demo = LocalDemo.current
     val scope = rememberCoroutineScope()
-    return { text, cwd ->
-        val id = if (demo) "demo-mac" else live.macId.value
-        scope.launch {
-            val found = if (id == null) emptyList() else withContext(Dispatchers.Default) {
-                feedArtifactReferences(text, cwd, id)
-            }
-            // A late read from a previous Mac must never replace the selected Mac's rows.
-            if (!demo && id != live.macId.value) return@launch
-            references[live] = found
-            open("artifacts")
-        }
+    val activeMac by live.macId.collectAsState()
+    val latestOpen by rememberUpdatedState(open)
+    val state = remember(live, demo, surface, activeMac) {
+        FeedArtifactBrowserState(live, demo, surface, scope)
     }
+    state.onOpen = { latestOpen("artifacts") }
+    return state
 }
 
-internal fun LiveSession.feedArtifacts(macOverride: String? = null): List<FeedArtifact> =
-    references[this].orEmpty().filter { it.macId != null && it.macId == (macOverride ?: macId.value) }
+/** Parse references from Feed rows without sharing Agent or Terminal state. */
+internal fun feedArtifactsFromPosts(posts: List<FeedPost>, macId: String?): List<FeedArtifact> {
+    val id = macId ?: return emptyList()
+    val seen = linkedMapOf<String, FeedArtifact>()
+    posts.filter { it.sourceMac == id }.forEach { post ->
+        feedArtifactReferences((post.row.attachmentPaths + post.row.text).joinToString("\n"), null, id)
+            .forEach { seen.putIfAbsent(it.reference, it) }
+    }
+    return seen.values.toList()
+}
 
 private const val RESERVE = 64L shl 20
 internal const val FEED_ARTIFACT_CACHE_BYTES = 512L shl 20
@@ -163,7 +199,6 @@ internal fun pruneFeedArtifactCopies(context: Context) {
 }
 
 internal fun clearFeedArtifactCopies(context: Context) {
-    references.clear()
     val root = File(context.cacheDir, "previews")
     val expired = File(context.cacheDir, "expired-previews-${UUID.randomUUID()}")
     // Revoke old content paths at sign-out before another account can become active.
@@ -180,13 +215,13 @@ internal fun rememberResolvedArtifact(item: FeedArtifact, attempt: Int): State<R
     val context = LocalContext.current.applicationContext
     val demo = LocalDemo.current
     val identity = LocalIdentity.current
-    return key(item, attempt, mac, live, identity) {
+    return key(item, attempt, mac, live, identity, demo) {
         produceState<Result<FeedArtifact>?>(null) {
             if (item.uri != null || item.text != null || item.kind == FeedArtifactKind.Link) {
                 value = Result.success(item)
                 return@produceState
             }
-            if (demo || item.pathOnMac == null || mac == null || item.macId != mac) {
+            if (!demo && (item.pathOnMac == null || mac == null || item.macId != mac)) {
                 value = Result.failure(IOException("Connect to your Mac to open this file."))
                 return@produceState
             }
@@ -195,11 +230,14 @@ internal fun rememberResolvedArtifact(item: FeedArtifact, attempt: Int): State<R
                 val resolved = withContext(Dispatchers.IO) {
                     pruneFeedArtifactCopies(context)
                     if (!folder.mkdirs()) throw IOException()
+                    // Only an explicit demo may materialize a fixture. Never resolve
+                    // unfamiliar demo paths through a connected Mac or a real account.
+                    if (demo) return@withContext materializeDemoArtifact(context, folder, item)
                     val owner = identity.session().getString("id")
                     val file = File(folder, safeFeedArtifactName(item.name))
                     val macId = requireNotNull(item.macId)
                     val size = downloadFeedArtifact(
-                        requireNotNull(folder.parentFile), file, owner, macId, item.pathOnMac,
+                        requireNotNull(folder.parentFile), file, owner, macId, requireNotNull(item.pathOnMac),
                     ) { args ->
                         check(macId == live.macId.value)
                         val channel = live.channel("file-preview", args, "body", macId)
@@ -214,7 +252,7 @@ internal fun rememberResolvedArtifact(item: FeedArtifact, attempt: Int): State<R
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
                 val message = if (error is FeedStorageFull) "Not enough free space to preview this file."
-                    else "Couldn’t read this file from your Mac."
+                    else if (demo) "Can’t open this file." else "Couldn’t read this file from your Mac."
                 value = Result.failure(IOException(message))
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) { folder.deleteRecursively() }

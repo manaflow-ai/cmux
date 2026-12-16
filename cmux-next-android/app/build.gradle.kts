@@ -18,6 +18,11 @@ fun publicConstant(key: String): String =
 
 val coreDir = rootProject.file(".generated/ffi")
 val linkDir = rootProject.file(".generated/link-ffi")
+val fcmProjectId = providers.gradleProperty("fcmProjectId").orNull.orEmpty()
+val fcmApplicationId = providers.gradleProperty("fcmApplicationId").orNull.orEmpty()
+val fcmApiKey = providers.gradleProperty("fcmApiKey").orNull.orEmpty()
+val fcmSenderId = providers.gradleProperty("fcmSenderId").orNull.orEmpty()
+fun buildConfigString(value: String): String = "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 val abis = listOf("arm64-v8a", "x86_64")
 val nativeInputs = mapOf("cmux_mobile_ffi" to coreDir, "cmux_mobile_link_ffi" to linkDir)
 android {
@@ -31,6 +36,10 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         ndk { abiFilters += abis }
+        buildConfigField("String", "FCM_PROJECT_ID", buildConfigString(fcmProjectId))
+        buildConfigField("String", "FCM_APPLICATION_ID", buildConfigString(fcmApplicationId))
+        buildConfigField("String", "FCM_API_KEY", buildConfigString(fcmApiKey))
+        buildConfigField("String", "FCM_SENDER_ID", buildConfigString(fcmSenderId))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
@@ -53,10 +62,12 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/terminal/assets"))
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/math/assets"))
     sourceSets["debug"].assets.srcDir(rootProject.file("parity"))
     sourceSets["androidTest"].assets.srcDir(rootProject.file("../schemas/deeplinks"))
     sourceSets["main"].apply {
         res.srcDir(layout.buildDirectory.dir("generated/onboarding/res"))
+        res.srcDir(layout.buildDirectory.dir("generated/agent-symbols/res"))
         res.srcDir(layout.buildDirectory.dir("generated/ios-strings/res"))
         nativeInputs.values.forEach { folder ->
             java.srcDir(folder.resolve("kotlin"))
@@ -100,6 +111,7 @@ dependencies {
     implementation(bom)
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    implementation("com.google.firebase:firebase-messaging:24.1.0")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui")

@@ -173,7 +173,7 @@ internal fun RemoteDesktop(
                     Box(Modifier.fillMaxSize().streamScale(camera)) {
                         RemoteTrack(track, context, fit || withPad, onFrame = { frame = it })
                         if (frame.width > 0 && frame.height > 0 && size.width > 0 && size.height > 0) {
-                            StreamPointerOverlay(input, size, frame, fit || withPad)
+                            StreamPointerOverlay(input, size, frame, fit || withPad, showLocal = indirect || trackpad)
                         }
                     }
                     if (frame.width > 0 && size.width > 0 && size.height > 0) {

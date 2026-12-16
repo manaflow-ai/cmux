@@ -10,6 +10,8 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
 import org.json.JSONObject
 
 /** The Mac's ECDH point is separate from its pinned signing point. Verify the binding
@@ -46,10 +48,35 @@ internal fun notificationProof(
 internal class NotificationKeys(context: Context, prefix: String) {
     private val alias = "$prefix.push"
     private val trust = context.getSharedPreferences(alias, Context.MODE_PRIVATE)
+    private val vault = IdentityVault(context)
+    private val softwareRecord = "push.key." + prefix.substringAfterLast('.')
+
+    /** Android 9/10 do not reliably expose EC agreement through AndroidKeyStore.
+     * Keep the recipient private key encrypted by the vault's Keystore AES key instead
+     * of silently disabling sealed notifications on those supported API levels. */
+    private fun software(create: Boolean): KeyPair? {
+        val saved = runCatching { vault.get(softwareRecord) }.getOrNull()
+        if (saved != null) return runCatching {
+            val factory = KeyFactory.getInstance("EC")
+            KeyPair(
+                factory.generatePublic(X509EncodedKeySpec(java.util.Base64.getDecoder().decode(saved.getString("public")))),
+                factory.generatePrivate(PKCS8EncodedKeySpec(java.util.Base64.getDecoder().decode(saved.getString("private"))))
+            )
+        }.getOrNull()
+        if (!create) return null
+        val generated = KeyPairGenerator.getInstance("EC").run {
+            initialize(ECGenParameterSpec("secp256r1"))
+            generateKeyPair()
+        }
+        vault.put(softwareRecord, JSONObject()
+            .put("public", java.util.Base64.getEncoder().encodeToString(generated.public.encoded))
+            .put("private", java.util.Base64.getEncoder().encodeToString(generated.private.encoded)))
+        return generated
+    }
 
     @Suppress("DEPRECATION")
     private fun pair(create: Boolean): KeyPair? {
-        if (Build.VERSION.SDK_INT < 31) return null
+        if (Build.VERSION.SDK_INT < 31) return software(create)
         val provider = "AndroidKeyStore"
         val store = KeyStore.getInstance(provider).apply { load(null) }
         val entry = store.getEntry(alias, null) as? KeyStore.PrivateKeyEntry
@@ -101,5 +128,6 @@ internal class NotificationKeys(context: Context, prefix: String) {
     fun reset(store: KeyStore) {
         trust.edit().clear().apply()
         if (Build.VERSION.SDK_INT >= 31) store.deleteEntry(alias)
+        vault.put(softwareRecord, null)
     }
 }

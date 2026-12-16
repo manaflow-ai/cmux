@@ -49,6 +49,15 @@ import kotlin.random.Random
 
 private val transientFolderFailures = setOf("offline", "timeout", "error", "protocol")
 
+/** The one DEBUG first-use scene shows iOS's consent note. */
+internal fun workspaceDemoFolderFirstUse(demo: Boolean, scene: String): Boolean =
+    demo && scene == "workspace-new-folders"
+
+/** Post-consent DEBUG scenes force consent so their captures begin in the requested
+ * loaded/loading/error state, independent of persisted demo preferences. */
+internal fun workspaceDemoFolderConsent(demo: Boolean, scene: String): Boolean =
+    demo && scene.startsWith("workspace-new-folders-") && scene != "workspace-new-folders-older"
+
 internal fun workspaceFolderPath(text: String): String? {
     val trimmed = text.trim()
     if (trimmed.isEmpty()) return null
@@ -83,6 +92,8 @@ internal fun WorkspaceFolderDialog(
     open: (String) -> Unit,
     folders: suspend (String, Boolean, Boolean) -> WorkspaceFolderListing,
     openAgent: ((String) -> Unit)? = null,
+    demoConsent: Boolean = false,
+    demoFirstUse: Boolean = false,
 ) {
     if (!browse) {
         WorkspacePathEntry(mac.name, false, back, open)
@@ -90,8 +101,15 @@ internal fun WorkspaceFolderDialog(
     }
     val prefs = LocalPrefs.current
     val accessKey = "folderAccess.${mac.id}"
-    fun access() = settingsFolderMode(mac.id, prefs.getString(accessKey, null), prefs.getBoolean("folderAllowAll", false))
-    var mode by remember(prefs, accessKey) { mutableStateOf(access()) }
+    var demoConsentAnswered by rememberSaveable(mac.id, browse, demoConsent, demoFirstUse) {
+        mutableStateOf(demoConsent)
+    }
+    fun access() = when {
+        demoConsent -> "allow"
+        demoFirstUse && !demoConsentAnswered -> "askFirst"
+        else -> settingsFolderMode(mac.id, prefs.getString(accessKey, null), prefs.getBoolean("folderAllowAll", true), prefs.contains("folderAllowAll"))
+    }
+    var mode by remember(prefs, accessKey, demoConsent) { mutableStateOf(access()) }
     DisposableEffect(prefs, accessKey) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
             if (changed == null || changed == accessKey || changed == "folderAllowAll") mode = access()
@@ -100,13 +118,14 @@ internal fun WorkspaceFolderDialog(
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     when (mode) {
-        "ask" -> AlertDialog(
+        "askFirst" -> AlertDialog(
             onDismissRequest = back,
             title = { Text("“cmux” Can See Folders on “${mac.name}”") },
             text = { Text("Browse the folders cmux can open on ${mac.name} and start a workspace in any of them. You can change this in Settings > Folders on Macs.") },
             confirmButton = {
                 TextButton({
-                    if (access() == "ask") prefs.edit().putString(accessKey, "allow").apply()
+                    if (access() == "askFirst") prefs.edit().putString(accessKey, "allow").apply()
+                    demoConsentAnswered = true
                     mode = access()
                 }, Modifier.testTag("folders.ask.ok")) { Text("OK") }
             },

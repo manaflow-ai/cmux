@@ -284,7 +284,12 @@ private fun StreamConnection(
     val input = remember(rtc, viewOnly) { StreamInput(viewOnly, rtc::sendImageChunk) { rtc.send(it) } }
     val track by rtc.video.collectAsState()
     val ready by rtc.ready.collectAsState()
-    DisposableEffect(rtc) { onDispose { rtc.close() } }
+    DisposableEffect(rtc) {
+        onDispose {
+            input.close()
+            rtc.close()
+        }
+    }
     LaunchedEffect(rtc) {
         try {
             rtc.run()

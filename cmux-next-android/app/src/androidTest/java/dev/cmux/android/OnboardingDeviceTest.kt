@@ -7,13 +7,13 @@ import android.widget.EditText
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -68,7 +68,7 @@ class OnboardingDeviceTest {
 
     private fun expectText(value: String) {
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty()
+            compose.onNodeWithText(value).isDisplayed()
         }
         compose.onNodeWithText(value).assertIsDisplayed()
     }
@@ -161,7 +161,8 @@ class OnboardingDeviceTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Close").performClick()
         compose.onNodeWithText("Continue with email").performClick()
-        compose.onNodeWithText("What's your email?").assertIsDisplayed()
+        // The compact sheet may still be animating after it enters the semantics tree.
+        expectText("What's your email?")
         compose.onNodeWithText("Continue").assertIsNotEnabled()
         checkAddressKeyboard()
     }
@@ -242,6 +243,7 @@ class OnboardingDeviceTest {
             compose.onNodeWithText("Sign-in is unavailable in the demo.", substring = true).assertIsDisplayed()
         }
         compose.onNodeWithText("Continue with email").performClick()
-        compose.onNodeWithText("What's your email?").assertIsDisplayed()
+        // The compact sheet may still be animating after it enters the semantics tree.
+        expectText("What's your email?")
     }
 }

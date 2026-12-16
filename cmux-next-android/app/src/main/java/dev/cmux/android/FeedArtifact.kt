@@ -227,6 +227,9 @@ internal val feedArtifactSamples = listOf(
         }
     """.trimIndent()),
     FeedArtifact("https://cmux.com", FeedArtifactKind.Link, "Linked in the answer"),
+    // Stable Feed fixtures at the end preserve the original preview indices.
+    FeedArtifact("index.html", FeedArtifactKind.Html, "Generated", text = "<!doctype html><html><body><h1>cmux-next</h1></body></html>"),
+    FeedArtifact("transport-report.pdf", FeedArtifactKind.Pdf, "Generated"),
 )
 
 /** Exact terminal references emitted by the iOS and Android parity demos. */

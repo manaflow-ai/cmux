@@ -125,4 +125,22 @@ class FeedArtifactTest {
         assertEquals(8000L, feedRetryDelay(17, 0.5))
         assertEquals(10_000L, feedRetryDelay(100, 1.0))
     }
+
+    @Test fun feedRowsAreScopedToSelectedMacAndDeduplicated() {
+        val row = AgentRow("r-a", AgentRowKind.RESPONSE, "/tmp/main.kt https://example.com\n/tmp/main.kt")
+        val other = AgentRow("r-b", AgentRowKind.RESPONSE, "/tmp/other.kt")
+        fun post(id: String, mac: String, value: AgentRow) = FeedPost(
+            id, mac, "Workspace", "tab", "Agent", value, 0L, sourceMac = mac,
+        )
+        val selected = feedArtifactsFromPosts(
+            listOf(post("a", "mac-a", row), post("b", "mac-b", other)), "mac-a",
+        )
+        // The iOS extractor keeps the first occurrence, then ArtifactsBrowser
+        // presents references in descending order. A duplicate does not promote a path.
+        assertEquals(listOf("https://example.com", "/tmp/main.kt"), selected.map { it.reference })
+        assertEquals("/tmp/main.kt", selected.last().pathOnMac)
+        assertNull(selected.first().pathOnMac)
+        assertTrue(selected.all { it.macId == "mac-a" })
+    }
+
 }

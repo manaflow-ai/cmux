@@ -55,4 +55,60 @@ class AgentMarkdownTest {
         assertEquals(1, end.start)
         assertEquals(2, end.end)
     }
+
+    @Test fun shellTextStaysLiteralAndEquationsDoNotBecomeScripts() {
+        for (value in listOf("\$PWD; F=a/b/c\$", "\$HOME/x\$", "\$a && b\$", "\$a/b/c\$")) {
+            assertEquals(value, agentInline(value, "", Color.Transparent).text)
+        }
+        val payload = "</script><img src='https://example.invalid'>"
+        val html = equationDocument("", payload, 0x123456, 18f)
+        assertFalse(html.contains(payload))
+        assertTrue(html.contains("default-src 'none'"))
+        assertTrue(html.contains("trust:false"))
+        assertTrue(html.contains("#123456"))
+    }
+
+    @Test fun displayMathRendersCommonLatexAndKeepsScriptsStyled() {
+        val source = "Backoff:\n\n${'$'}${'$'}\n" +
+            "d_n = \\min\\left(d_{\\max},\\; d_0 \\cdot 2^{n}\\right) " +
+            "\\cdot (1 + \\epsilon), \\quad \\epsilon \\sim \\mathcal{U}(-0.2, 0.2)\n${'$'}${'$'}"
+        val blocks = agentMarkdownBlocks(source)
+        assertEquals(AgentBlock.Paragraph("Backoff:"), blocks.first())
+        val math = blocks[1] as AgentBlock.Math
+        assertEquals("dn = min(dmax,  d0 · 2n) · (1 + ε),   ε ∼ U(-0.2, 0.2)", agentMathPlainText(math.source))
+        assertTrue(agentMathRuns(math.source).any { it.script == AgentMathScript.SUBSCRIPT })
+        assertTrue(agentMathRuns(math.source).any { it.script == AgentMathScript.SUPERSCRIPT })
+    }
+
+    @Test fun inlineMathMapsTextAndCodeButDoesNotRewriteCodeOrQuotes() {
+        val marked = agentInline("value ${'$'}d_0${'$'} and ${'$'}x^2${'$'}", "", Color.Transparent)
+        assertEquals("value d0 and x2", marked.text)
+        assertEquals("value dn", agentInline("value \\(d_n\\)", "", Color.Transparent).text)
+        assertEquals("d0", agentMathPlainText("d_0"))
+
+        val blocks = agentMarkdownBlocks("> ${'$'}${'$'}\n> a_b\n> ${'$'}${'$'}\n\n```\n${'$'}${'$'}\nraw\\_code\n${'$'}${'$'}\n```")
+        assertTrue(blocks[0] is AgentBlock.Quote)
+        assertTrue(blocks[1] is AgentBlock.Code)
+        assertTrue((blocks[1] as AgentBlock.Code).text.contains("${'$'}${'$'}"))
+    }
+
+    @Test fun spacingCommandsConsumeTheirDelimitersOnly() {
+        assertEquals("a  b", agentMathPlainText("a\\quad   b"))
+        assertEquals("a    b", agentMathPlainText("a\\qquad\nb"))
+        assertEquals("a  +b", agentMathPlainText("a\\quad+b"))
+    }
+
+    @Test fun partialDisplayMathRemainsVisibleWhileStreaming() {
+        val source = "${'$'}${'$'}\nd_n = \\min(d_0"
+        assertEquals(listOf(AgentBlock.Paragraph("${'$'}${'$'}\nd_n = \\min(d_0")), agentMarkdownBlocks(source))
+    }
+    @Test fun mathParserBoundsDeepNestingAndLargeRemoteInput() {
+        val deep = (1..128).joinToString("") { "^{" } + "x" + (1..128).joinToString("") { "}" }
+        val deepText = agentMathPlainText(deep)
+        assertTrue(deepText.isNotEmpty())
+        val commands = "\\sqrt".repeat(2_000) + "x"
+        assertTrue(agentMathPlainText(commands).endsWith("x"))
+        val large = agentMathPlainText("x".repeat(100_000))
+        assertTrue(large.length <= 16_384)
+    }
 }

@@ -324,6 +324,9 @@ private fun AppRoot(
         LocalContentColor provides palette.onBackground,
     ) {
         MaterialTheme(colorScheme = palette) {
+            if (FcmRuntime.enabled && !demo && accountPrefs != null && entry != "loading") {
+                key(accountPrefs) { FcmAppRegistrationEffect() }
+            }
             val root = if (BuildConfig.DEBUG && scene != null) Modifier.testTag("demo.entry.$entry") else Modifier
             Box(root.fillMaxSize().background(palette.background).navigationBarsPadding().imePadding()) {
                 when {

@@ -37,7 +37,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun FeedRoute(start: String, menu: () -> Unit, open: (String) -> Unit) {
@@ -72,6 +74,18 @@ internal fun FeedRoute(start: String, menu: () -> Unit, open: (String) -> Unit) 
             onDispose { context.demoCount = null }
         }
     }
+    var feedArtifactRefs by remember { mutableStateOf(emptyList<FeedArtifact>()) }
+    LaunchedEffect(page, model?.posts, model?.mac, demo) {
+        if (!page.startsWith("feed-artifact")) {
+            feedArtifactRefs = emptyList()
+        } else {
+            val posts = model?.posts.orEmpty()
+            val macId = model?.mac ?: if (demo) "demo-mac" else null
+            feedArtifactRefs = withContext(Dispatchers.Default) {
+                feedArtifactsFromPosts(posts, macId)
+            }
+        }
+    }
     val detail = selected != null || page.startsWith("feed-artifact") || page.startsWith("feed-diff") || page.startsWith("feed-notifications")
     val immersive = LocalImmersive.current
     DisposableEffect(immersive, page) {
@@ -93,6 +107,7 @@ internal fun FeedRoute(start: String, menu: () -> Unit, open: (String) -> Unit) 
             page.startsWith("feed-artifact") -> FeedArtifacts(
                 page, returnToList,
                 if (page.endsWith("-upload")) FeedArtifactSurface.Attachments else FeedArtifactSurface.Feed,
+                references = feedArtifactRefs,
             )
             page.startsWith("feed-diff") -> {
                 val candidate = model?.posts?.firstOrNull {
@@ -369,7 +384,10 @@ private fun Timeline(
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Outlined.WarningAmber, null, tint = muted)
                                 Text(explanation, Modifier.weight(1f).padding(start = 8.dp), color = muted, fontSize = 13.sp)
-                                TextButton(onClick = { shell.launch { model.refresh() } }) { Text(stringResource(R.string.ios_design_recovery_retry)) }
+                                TextButton(
+                                    onClick = { shell.launch { model.retry() } },
+                                    modifier = Modifier.testTag("feed.retry"),
+                                ) { Text(stringResource(R.string.ios_design_recovery_retry)) }
                                 IconButton(onClick = { model.clearError() }) { Icon(Icons.Outlined.Close, "Dismiss") }
                             }
                         }

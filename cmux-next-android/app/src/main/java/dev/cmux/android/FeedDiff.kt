@@ -33,7 +33,9 @@ import kotlin.math.roundToInt
 private const val VIEWED = "cmuxMobile.diff.viewed"
 
 @Composable
-internal fun FeedDiff(start: String, back: () -> Unit, changes: List<FeedDiffFile> = emptyList()) {
+internal fun FeedDiff(
+    start: String, back: () -> Unit, changes: List<FeedDiffFile> = emptyList(), initialFile: Int = -1,
+) {
     val demo = LocalDemo.current
     val prefs = LocalPrefs.current
     val palette = MaterialTheme.colorScheme
@@ -43,7 +45,9 @@ internal fun FeedDiff(start: String, back: () -> Unit, changes: List<FeedDiffFil
         else -> remember(start) { feedDemoDiff(start.endsWith("-report")) }
     }
     val direct = demo && start.substringAfterLast('-') in setOf("file", "split", "search", "viewed", "expanded")
-    var selected by rememberSaveable(start) { mutableIntStateOf(if (direct) 0 else -1) }
+    var selected by rememberSaveable(start, initialFile) {
+        mutableIntStateOf(if (direct) 0 else initialFile.takeIf { it in files.indices } ?: -1)
+    }
     val file = files.getOrNull(selected)
     val backOne: () -> Unit = { if (file != null && !direct) selected = -1 else back() }
     BackHandler { backOne() }
@@ -181,7 +185,7 @@ internal fun diffInk(marker: Char): Color {
 }
 
 @Composable
-private fun DiffCounts(added: Int, removed: Int, graph: Boolean = false) {
+internal fun DiffCounts(added: Int, removed: Int, graph: Boolean = false) {
     val plus = diffInk('+')
     val minus = diffInk('-')
     Row(

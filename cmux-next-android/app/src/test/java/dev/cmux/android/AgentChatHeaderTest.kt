@@ -7,7 +7,7 @@ import org.junit.Test
 
 class AgentChatHeaderTest {
     @Test fun directPhoneChatAndTabHostedConversationHaveDistinctOwners() {
-        for (scene in listOf("agent", "agent-incoming", "agent-markdown")) {
+        for (scene in listOf("agent", "agent-incoming", "agent-markdown", "agent-list", "agent-list-refreshing")) {
             assertTrue(pushedAgentScene(scene, scene, demo = true, wide = false, embedded = false))
             assertFalse(pushedAgentScene(scene, scene, demo = true, wide = false, embedded = true))
             assertFalse(pushedAgentScene(scene, scene, demo = true, wide = true, embedded = false))

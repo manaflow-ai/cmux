@@ -47,6 +47,8 @@ class AndroidRouteTests(unittest.TestCase):
                      "cmux-next-android/scripts/build-link-ffi.sh", "cmux-next-ios/rust/Cargo.lock",
                      "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift",
                      "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/Resources/Localizable.xcstrings",
+                     "cmux-next-ios/Symbols/Symbols.xcassets/cmux.agent.codex.symbolset/cmux.agent.codex.svg",
+                     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/Resources/web/temml.min.js",
                      "cmux-tui/crates/cmux-mobile-ffi/src/lib.rs", "cmux-tui/crates/cmux-mobile-core/src/lib.rs",
                      "cmux-tui/crates/cmux-rd-core/src/lib.rs", "cmux-tui/crates/cmux-cloud-wire/Cargo.toml",
                      "schemas/deeplinks/fixtures.json", "web/public/ghostty-vt.wasm", "ci/android_route.py"):

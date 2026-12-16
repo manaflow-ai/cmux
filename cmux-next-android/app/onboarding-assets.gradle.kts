@@ -32,3 +32,24 @@ val onboardingResources = tasks.register<Sync>("syncOnboardingResources") {
     }
 }
 tasks.named("preBuild") { dependsOn(onboardingResources) }
+
+// Use the same scalable agent artwork in the directory, chat and Feed.
+val symbolCatalog = iosApp.resolve("Symbols/Symbols.xcassets")
+val symbolDrawables = layout.buildDirectory.dir("generated/agent-symbols/res/drawable")
+val importAgentSymbols by tasks.registering(Exec::class) {
+    val bridge = rootProject.file("scripts/resources/agent_symbols.py")
+    inputs.file(bridge)
+    inputs.files(fileTree(symbolCatalog) { include("cmux.agent.*.symbolset/*.svg") })
+    outputs.dir(symbolDrawables)
+    commandLine("python3", bridge, symbolCatalog, symbolDrawables.get().asFile)
+}
+tasks.named("preBuild") { dependsOn(importAgentSymbols) }
+
+// MathML uses the exact formatter, font and licenses shipped with the Swift app.
+val syncMobileMath by tasks.registering(Sync::class) {
+    from(iosApp.resolve("CmuxMobileKit/Sources/CmuxMobileMarkdown/Resources/web")) {
+        include("temml.min.js", "Temml-Local.css", "Temml.woff2", "THIRD_PARTY.txt")
+    }
+    into(layout.buildDirectory.dir("generated/math/assets/temml"))
+}
+tasks.named("preBuild") { dependsOn(syncMobileMath) }

@@ -359,7 +359,13 @@ internal class LiveSession(
         val daemon = LiveDaemon(LiveLines(channel))
         val reader = launch { daemon.listen(event) }
         try {
-            val info = LiveRpc.info(identity.deviceId(), Build.MODEL.take(64).ifBlank { "Android" })
+            val info = LiveRpc.info(
+                identity.deviceId(), Build.MODEL.take(64).ifBlank { "Android" },
+                WorkspaceListCapabilities.forSettings(
+                    prefs.getString("devswitch.workspaces.omitEmpty", "auto"),
+                    prefs.getString("devswitch.workspaces.slim", "auto"),
+                ),
+            )
             daemon.request("set-client-info", info)
             block(daemon)
         } finally {

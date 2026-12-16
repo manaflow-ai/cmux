@@ -78,6 +78,10 @@ internal data class WorkspaceFolderListing(
     val home: String,
     val entries: List<WorkspaceFolderEntry>,
     val truncated: Boolean = false,
+    /** The Mac's parent path, null at `/`, carried for parity with MacFolderListing. */
+    val parent: String? = null,
+    /** Whether cmux on the Mac has Full Disk Access for protected folders. */
+    val fullDisk: Boolean = false,
 )
 
 internal data class WorkspaceFolderEntry(
@@ -167,6 +171,10 @@ internal suspend fun browseWorkspaceFolderListing(
         }
     }
     permission()
+    val parent = if (listing.has("parent") && !listing.isNull("parent")) {
+        listing.optString("parent").takeIf { it.isNotEmpty() }
+    } else null
     return WorkspaceFolderListing(root, listing.optString("home", ""), entries,
-        listing.optBoolean("truncated", false))
+        listing.optBoolean("truncated", false), parent,
+        listing.optBoolean("full_disk", false))
 }

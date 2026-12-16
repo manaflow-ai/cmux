@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Only a chat pushed onto another screen's stack owns its own navigation bar. */
-internal class AgentChatOrigin(
+internal data class AgentChatOrigin(
     val back: () -> Unit,
     val fromFeed: Boolean = false,
     val workspace: String? = null,
@@ -39,7 +39,8 @@ internal class AgentChatOrigin(
 // A workspace preview can instead embed these same transcripts in a real tab.
 internal fun pushedAgentScene(start: String, route: String, demo: Boolean, wide: Boolean, embedded: Boolean): Boolean =
     demo && !wide && !embedded && route == start &&
-        (route == "agent" || route == "agent-incoming" || route == "agent-markdown")
+        (route == "agent" || route == "agent-incoming" || route == "agent-markdown" ||
+            route == "agent-list" || route.startsWith("agent-list-"))
 
 internal enum class AgentHeaderAction {
     Artifacts, Edits, Info, Copy, Find, Turns, Display, Model, Actions, Share, Stop,

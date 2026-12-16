@@ -117,6 +117,32 @@ def contracts(path: Path) -> tuple[list[dict], str]:
     return rows, " ".join(variants)
 
 
+def png_orientation(raw: bytes) -> int:
+    """iOS can store landscape captures as portrait pixels with a TIFF orientation."""
+    offset = 8
+    while offset + 12 <= len(raw):
+        length, kind = struct.unpack_from(">I4s", raw, offset)
+        if kind == b"eXIf":
+            data = memoryview(raw)[offset + 8:offset + 8 + length]
+            endian = {b"II": "<", b"MM": ">"}.get(bytes(data[:2]))
+            if not endian or len(data) < 8:
+                break
+            magic, pos = struct.unpack_from(endian + "HI", data, 2)
+            if magic != 42 or pos + 2 > len(data):
+                break
+            count, = struct.unpack_from(endian + "H", data, pos)
+            for index in range(count):
+                item = pos + 2 + index * 12
+                if item + 12 > len(data):
+                    break
+                tag, field_type, size, value = struct.unpack_from(endian + "HHIH", data, item)
+                if tag == 0x112 and field_type == 3 and size == 1 and 1 <= value <= 8:
+                    return value
+            break
+        offset += length + 12
+    return 1
+
+
 def inspect_media(raw: bytes, suffix: str) -> dict:
     """Reject empty, truncated or mislabeled media before reporting coverage."""
     if suffix == ".png" and raw.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -133,6 +159,8 @@ def inspect_media(raw: bytes, suffix: str) -> dict:
             elif kind == b"IDAT" and length:
                 seen_image = True
             elif kind == b"IEND" and width and height and seen_image and end + 4 == len(raw):
+                if png_orientation(raw) in (5, 6, 7, 8):
+                    width, height = height, width
                 return dict(mime="image/png", width=width, height=height)
             offset = end + 4
     if suffix in {".mp4", ".mov", ".m4v"}:
@@ -387,9 +415,18 @@ def compact_image(raw: bytes, encoder: str, cache: Path | None) -> bytes:
     """Keep the original if 8-bit WebP cannot reproduce its native samples."""
     if raw[24] > 8 or max(struct.unpack_from(">II", raw, 16)) > 16383:
         return raw
+    oriented = png_orientation(raw) != 1
+    if oriented:
+        # cwebp drops the orientation, even with lossless pixels. Keep the
+        # original PNG if ImageMagick cannot apply the rotation before encoding.
+        magick = shutil.which("magick")
+        if magick is None:
+            return raw
+        encoder = magick
     if cache is not None:
         cache.mkdir(exist_ok=True, parents=True)
-        key = cache / f"lossless-m3-{hashlib.sha256(raw).hexdigest()}"
+        prefix = "oriented-m3" if oriented else "lossless-m3"
+        key = cache / f"{prefix}-{hashlib.sha256(raw).hexdigest()}"
         if key.is_file() and not key.is_symlink():
             contents = key.read_bytes()
             if contents == b"keep-png":
@@ -402,7 +439,7 @@ def compact_image(raw: bytes, encoder: str, cache: Path | None) -> bytes:
     if Path(encoder).name == "cwebp":
         args = ["-quiet", "-lossless", "-exact", "-m", "3", "-metadata", "icc", "-o", "-", "--", "-"]
     else:
-        args = ["png:-", "-define", "webp:lossless=true", "-define", "webp:exact=true",
+        args = ["png:-", "-auto-orient", "-define", "webp:lossless=true", "-define", "webp:exact=true",
                 "-define", "webp:method=3", "webp:-"]
     converted = subprocess.run([encoder, *args], input=raw, stdout=subprocess.PIPE, check=True).stdout
     if not converted.startswith(b"RIFF") or converted[8:12] != b"WEBP" or b"VP8L" not in converted:

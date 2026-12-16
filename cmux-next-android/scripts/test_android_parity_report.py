@@ -317,6 +317,18 @@ class OfflineReviewTests(unittest.TestCase):
         next(cache.iterdir()).write_bytes(b"truncated")
         self.assertEqual(REPORT["compact_image"](source, encoder, cache), webp)
 
+    def test_landscape_orientation_is_not_stripped_by_the_compact_encoder(self):
+        for order, signature in ((">", b"MM"), ("<", b"II")):
+            image = png(9)
+            directory = struct.pack(order + "HIHHHIHI", 42, 8, 1, 0x112, 3, 1, 8, 0)
+            exif = b"eXIf" + signature + directory
+            with_exif = (image[:33] + struct.pack(">I", len(exif) - 4) + exif
+                         + struct.pack(">I", zlib.crc32(exif)) + image[33:])
+            self.assertEqual(REPORT["png_orientation"](with_exif), 8)
+            with patch("shutil.which", return_value=None):
+                self.assertEqual(REPORT["compact_image"](with_exif, "cwebp", None), with_exif)
+        self.assertEqual(REPORT["png_orientation"](image), 1)
+
     def test_apk_and_source_stamps_use_actual_file_hashes(self):
         apk = self.root / "test.apk"
         apk.write_bytes(b"test package bytes")

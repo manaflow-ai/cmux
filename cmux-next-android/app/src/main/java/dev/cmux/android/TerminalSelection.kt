@@ -206,7 +206,18 @@ const terminalSelection=(()=>{
   function begin(e){
     cancel();ignoreTap=false;
     if(e.touches.length!==1 || !main.firstChild)return;
-    const p=e.touches[0],h=handles.find(el=>el.contains(e.target));
+    const p=e.touches[0];
+    // A composited WebView can deliver the touch to the underlying row.
+    // Prefer the actual target, then the closest visible handle in the hit area.
+    const distance=el=>{
+      const r=el.getBoundingClientRect();
+      if(!r.width || !r.height || p.clientX<r.left || p.clientX>r.right ||
+          p.clientY<r.top || p.clientY>r.bottom)return Infinity;
+      return Math.hypot(p.clientX-r.left-r.width/2,p.clientY-(el===startHandle?r.top+6:r.bottom-6));
+    };
+    const h=handles.find(el=>el.contains(e.target)) ||
+        (holdSelection && visual && handles.filter(el=>Number.isFinite(distance(el)))
+          .sort((a,b)=>distance(a)-distance(b))[0]);
     if(!h && !main.contains(e.target))return;
     finger={x:p.clientX,y:p.clientY,time:performance.now(),start:e.timeStamp,drag:!!h};
     if(h && head){
@@ -242,6 +253,14 @@ const terminalSelection=(()=>{
     if(!finger)return;
     if(!finger.drag && e.timeStamp-finger.start>=450)press();
     if(finger.drag){
+      // WebView can coalesce the final motion sample into touchend.
+      // A stationary long press still owns the entire original word.
+      const p=e.changedTouches?.[0];
+      if(p && !finger.initial && (p.clientX!==finger.x || p.clientY!==finger.y)){
+        finger.x=p.clientX;finger.y=p.clientY;
+        head=at(finger.x,finger.y);
+        show();
+      }
       e.preventDefault();ignoreTap=true;
       const [a,b]=ends(),link=selectedLink(a,b);
       if(!copy && link)Phone.link(link,false);

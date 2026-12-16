@@ -49,6 +49,7 @@ class AgentDirectoryDeviceTest {
     }
 
     private fun checkHeader(status: String?) {
+        ui.onNodeWithTag("agentChats.header").assertIsDisplayed()
         val search = ui.onNodeWithTag("agentChats.search").getUnclippedBoundsInRoot()
         val first = ui.onNodeWithTag("agentChats.row.agent").assertIsDisplayed()
         val top = first.getUnclippedBoundsInRoot().top
@@ -114,6 +115,17 @@ class AgentDirectoryDeviceTest {
             ui.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasText(label))
         }
         return ui.onNode(match).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun emptyHistoryShowsThePromptOnlyAfterTheSessionHasLoaded() {
+        launch("agent-empty", "dark") {
+            ui.onNodeWithText("What should Claude do?").assertIsDisplayed()
+            ui.onNodeWithTag("agent.transcript").assertDoesNotExist()
+        }
+        launch("agent-loading", "dark") {
+            ui.onNodeWithTag("agentChat.emptyState").assertDoesNotExist()
+            ui.onNodeWithText("Loading chat…").assertIsDisplayed()
+        }
     }
 
     @Test fun unstartedTabOpensWithoutVerticalShiftOnColdAndWarmFrames() {

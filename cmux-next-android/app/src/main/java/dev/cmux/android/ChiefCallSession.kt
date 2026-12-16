@@ -122,9 +122,12 @@ internal class ChiefCallSession(
                 { message -> if (run == generation) event(message) },
                 { if (run == generation) end(ChiefCallFailure.CONNECTION) },
             )
-            transport?.connect(key, model, owner.getString("id"))
+            val session = chiefVoiceConfiguration(voice, fallback, title).getJSONObject("session")
+            transport?.connect(key, model, owner.getString("id"), session)
         } catch (e: CancellationException) {
             throw e
+        } catch (error: ChiefCallTransportError) {
+            if (run == generation) end(chiefCallFailure(error.code))
         } catch (_: Exception) {
             if (run == generation) end(ChiefCallFailure.CONNECTION)
         }
@@ -184,7 +187,8 @@ internal class ChiefCallSession(
 
     private fun event(message: JSONObject) {
         when (message.optString("type")) {
-            "session.created" -> send(chiefVoiceConfiguration(voice, fallback, title))
+            // The WebRTC SDP exchange sends this configuration before the data channel opens.
+            "session.created" -> Unit
             "session.updated" -> {
                 if (stage == CallStage.CONNECTING) {
                     stage = CallStage.LIVE

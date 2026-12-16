@@ -1319,19 +1319,31 @@ private fun SetupPlansBody(
     }
 }
 
-private val folderModes = mapOf(
-    "ask" to "Default",
+private val folderModes = linkedMapOf(
     "allow" to "Allow",
+    "askFirst" to "Ask First",
     "deny" to "Don’t Allow",
 )
 
-internal fun settingsFolderMode(id: String?, ownChoice: String?, all: Boolean): String = when {
+/** Resolve the phone-side folder scope. Missing Allow All is the T99 default-on state.
+ * The old `ask` value was the pre-T99 Default choice. It follows the new default when
+ * Allow All was never persisted, and remains Ask First when an old explicit Allow All
+ * value existed. */
+internal fun settingsFolderMode(
+    id: String?, ownChoice: String?, all: Boolean, allWasSaved: Boolean = false,
+): String = when {
     id.isNullOrBlank() -> "deny"
+    ownChoice == "ask" -> if (!allWasSaved && all) "allow" else "askFirst"
     ownChoice != null && ownChoice in folderModes -> ownChoice
     ownChoice != null -> "deny"
     all -> "allow"
-    else -> "ask"
+    else -> "askFirst"
 }
+
+/** Whether a saved per-Mac value is an effective own choice. The pre-T99 `ask` value
+ * was only an own Ask First choice when Allow All had previously been persisted. */
+internal fun settingsFolderHasOwnChoice(ownChoice: String?, all: Boolean, allWasSaved: Boolean): Boolean =
+    ownChoice != null && !(ownChoice == "ask" && !allWasSaved && all)
 
 @Composable
 private fun MacFolderPreferences() {
@@ -1339,7 +1351,7 @@ private fun MacFolderPreferences() {
     val identity = LocalIdentity.current
     val demo = LocalDemo.current
     val live = LocalLive.current
-    val all = prefs.getBoolean("folderAllowAll", false)
+    val all = prefs.getBoolean("folderAllowAll", true)
     var macs by remember { mutableStateOf<List<IdentityMac>?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var shown by remember { mutableStateOf<IdentityMac?>(null) }
@@ -1347,9 +1359,11 @@ private fun MacFolderPreferences() {
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf<Set<String>>(emptySet()) }
     var failed by remember { mutableStateOf<Set<String>>(emptySet()) }
+    fun own(id: String) = prefs.getString("folderAccess.$id", null)
     fun mode(id: String) = settingsFolderMode(
-        id, prefs.getString("folderAccess.$id", null), prefs.getBoolean("folderAllowAll", false),
+        id, own(id), prefs.getBoolean("folderAllowAll", true), prefs.contains("folderAllowAll"),
     )
+    fun hasOwn(id: String) = settingsFolderHasOwnChoice(own(id), all, prefs.contains("folderAllowAll"))
     fun revoke(id: String) {
         if (demo || id in pending || mode(id) == "allow") return
         pending = pending + id
@@ -1396,8 +1410,9 @@ private fun MacFolderPreferences() {
         ) {
             Text("Allow All Macs", Modifier.weight(1f), fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
             Switch(all, enabled = macs != null, onCheckedChange = { enabled ->
-                prefs.edit().putBoolean("folderAllowAll", enabled).apply()
-                if (!enabled) macs.orEmpty().filterNot { prefs.contains("folderAccess." + it.id) }.forEach { revoke(it.id) }
+                (if (enabled) prefs.edit().remove("folderAllowAll")
+                else prefs.edit().putBoolean("folderAllowAll", false)).apply()
+                if (!enabled) macs.orEmpty().filterNot { hasOwn(it.id) }.forEach { revoke(it.id) }
             })
         }
     }

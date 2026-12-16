@@ -50,8 +50,9 @@ class NotificationTrustTest {
         assertFalse(result.previews)
         assertTrue(result.fresh(1900))
         assertFalse(result.fresh(1901))
-        assertFalse(result.fresh(999))
-        assertFalse(checkNotNull(trust.open(notice(JSONObject().put("postedAt", "1000")), ::testApprovalBytes)).fresh(1100))
+        assertTrue(result.fresh(999))
+        // An absent optional timestamp is accepted, a malformed wire value is not.
+        assertNull(trust.open(notice(JSONObject().put("postedAt", "1000")), ::testApprovalBytes))
     }
 
     @Test fun rejectedEnvelopeCannotFallBackToUnsealedContent() {
@@ -101,7 +102,8 @@ class NotificationTrustTest {
         assertEquals(NoticeKind.QUESTION, opened.kind)
         assertEquals("Which branch?", opened.body)
         assertNull(opened.target)
-        assertFalse(opened.fresh(1000))
+        assertNull(opened.postedAt)
+        assertTrue(opened.fresh(1000))
     }
 
     @Test fun replyRequiresSameShownMessageAndStrictByteAndTimeBounds() {

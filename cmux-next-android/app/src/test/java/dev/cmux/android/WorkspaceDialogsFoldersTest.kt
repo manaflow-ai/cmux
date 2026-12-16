@@ -6,6 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WorkspaceDialogsFoldersTest {
+    @Test fun folderCaptureScenesStartWithConsentButProductionDoesNot() {
+        assertTrue(workspaceDemoFolderFirstUse(true, "workspace-new-folders"))
+        assertTrue(!workspaceDemoFolderConsent(true, "workspace-new-folders"))
+        assertTrue(workspaceDemoFolderConsent(true, "workspace-new-folders-full-disk"))
+        assertTrue(workspaceDemoFolderConsent(true, "workspace-new-folders-loading"))
+        assertTrue(workspaceDemoFolderConsent(true, "workspace-new-folders-off"))
+        assertTrue(workspaceDemoFolderConsent(true, "workspace-new-folders-terminal"))
+        assertTrue(!workspaceDemoFolderConsent(true, "workspace-new-folders-older"))
+        assertTrue(!workspaceDemoFolderFirstUse(false, "workspace-new-folders"))
+        assertTrue(!workspaceDemoFolderConsent(false, "workspace-new-folders-full-disk"))
+    }
+
     @Test fun typedFolderDropsSurroundingWhitespaceAndTrailingSlashes() {
         assertEquals("~/code/app", workspaceFolderPath("  ~/code/app/ "))
         assertEquals("/", workspaceFolderPath("///"))

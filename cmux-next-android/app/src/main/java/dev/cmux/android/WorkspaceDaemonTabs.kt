@@ -67,6 +67,40 @@ internal fun closingTerminals(slots: Map<Long, WorkspaceSlot>, closed: Set<Long>
     return ended - retained
 }
 
+/** Resolve terminals whose slim-v2 row intentionally omits terminal identity. The
+ * daemon returns every tab showing the terminal, so a terminal is ended only when
+ * all of those tabs are in the same close operation. Refusals leave daemon reaping
+ * unchanged, matching the iOS close path. */
+internal suspend fun resolveClosingTerminals(
+    daemon: LiveDaemon,
+    slots: Map<Long, WorkspaceSlot>,
+    closed: Set<Long>,
+    supportsTabResolution: Boolean,
+): Map<String, String?> {
+    val ended = closingTerminals(slots, closed).toMutableMap()
+    if (!supportsTabResolution) return ended
+    val closingTabs = slots.filterKeys { it in closed }.values.mapNotNull { it.record.text("tab_resource_id") }.toSet()
+    if (closingTabs.isEmpty()) return ended
+    for (slot in slots.filterKeys { it in closed }.values) {
+        val tab = slot.record
+        if (tab.text("kind") != "pty" || tab.text("terminal_id") != null) continue
+        val resource = tab.text("tab_resource_id") ?: continue
+        val reply = try {
+            daemon.request("resolve-terminal", JSONObject().put("tab", resource))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: LiveError) {
+            continue
+        }
+        val id = reply.text("terminal_id") ?: continue
+        if (reply.text("lifecycle") in setOf("exited", "tombstoned")) continue
+        val shown = reply.optJSONArray("tabs") ?: continue
+        if (shown.length() == 0 || (0 until shown.length()).any { shown.optString(it) !in closingTabs }) continue
+        ended.putIfAbsent(id, reply.text("terminal_incarnation"))
+    }
+    return ended
+}
+
 internal suspend fun endWorkspaceTerminals(daemon: LiveDaemon, ended: Map<String, String?>) {
     for ((id, incarnation) in ended) {
         val params = JSONObject().put("terminal_id", id).put("terminal_incarnation", incarnation)
@@ -172,7 +206,10 @@ internal suspend fun updateWorkspaceTabs(
         return daemon.openTab(old, added.single(), slots)
     }
     if (removed.isNotEmpty()) {
-        val ended = closingTerminals(slots, removed.mapTo(hashSetOf()) { it.number() })
+        val ended = resolveClosingTerminals(
+            daemon, slots, removed.mapTo(hashSetOf()) { it.number() },
+            WorkspaceListCapabilities.TERMINAL_BY_TAB in daemon.capabilities,
+        )
         for (tab in removed) daemon.request("close-surface", tab.address())
         endWorkspaceTerminals(daemon, ended)
         return null

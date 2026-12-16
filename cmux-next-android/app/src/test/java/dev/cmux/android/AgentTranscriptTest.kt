@@ -64,6 +64,45 @@ class AgentTranscriptTest {
     }
 
     @Test
+    fun incomingHeaderTagsDoNotRepeatClaimsAndKeepEditedOrUnverifiedState() {
+        fun row(provenance: JSONObject, text: String = "hello"): AgentRow {
+            val records = AgentRecords()
+            records.append(JSONObject().put("dir", "mux").put("kind", "user_message").put("at", 1L)
+                .put("msg", JSONObject().put("turnId", "t").put("promptId", "p").put("text", text)
+                    .put("_meta", JSONObject().put("provenance", provenance))))
+            return records.rows.single()
+        }
+        val named = row(JSONObject().put("kind", "agent_message").put("from", "fromAgent")
+            .put("fromName", "lane-a").put("editedBy", JSONObject().put("actor", "owner")))
+        assertEquals("lane-a", named.sender)
+        assertFalse(named.incomingUnverified)
+        assertTrue(named.incomingEdited)
+        val chief = row(JSONObject().put("kind", "session_message").put("from", "acp:chief")
+            .put("fromName", "Ops Chief").put("fromChief", "agent_ops"))
+        assertTrue(chief.chief)
+        val unverified = row(JSONObject().put("kind", "unverified"), "[coord-deputy] merged the fix")
+        assertEquals("coord-deputy", unverified.sender)
+        assertEquals("merged the fix", unverified.text)
+        assertTrue(unverified.incomingUnverified)
+        fun claim(words: String) = row(JSONObject().put("kind", "unverified"), words)
+        listOf("[someone!] keep this", "[Avery] hello", "[Request interrupted] pending", "[lane-a]  ").forEach { message ->
+            val card = claim(message)
+            assertEquals("Unverified sender", card.sender)
+            assertEquals(message.trim(), card.text)
+            assertFalse(card.chief)
+            assertTrue(card.incomingUnverified)
+        }
+        assertEquals("Ops · Build", claim("[from Ops › Build] hello").sender)
+        assertEquals("build/lane-3", claim("From build/lane-3: hello").sender)
+        val source = JSONObject().put("kind", "session_message").put("from", "studio/lane-a")
+        assertEquals("studio/lane-a", row(source, "[lane-a] go").sender)
+        assertEquals("go", row(source, "[lane-a] go").text)
+        val person = row(JSONObject().put("kind", "person_message"), "[lane-a] hello")
+        assertNull(person.sender)
+        assertEquals("[lane-a] hello", person.text)
+    }
+
+    @Test
     fun answersRequireEveryItemAndKeepOptionOrder() {
         val items = AgentExamples.questions
         val first = AgentAnswer().toggle(items[0], "webrtc")

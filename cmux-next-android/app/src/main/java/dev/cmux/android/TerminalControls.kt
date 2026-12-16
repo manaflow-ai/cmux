@@ -3,12 +3,11 @@ package dev.cmux.android
 import android.content.SharedPreferences
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -30,8 +29,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -483,11 +481,53 @@ private fun TerminalCap(
     }
 }
 
+/** Tracks just the finger that started the gesture. A release may be the only
+ * sample beyond the dead zone, but must never add a key to an existing drag. */
+internal class TerminalJoystickDrag(private val density: Float) {
+    var offset by mutableStateOf(Offset.Zero)
+        private set
+    var held by mutableStateOf<String?>(null)
+        private set
+    private var origin = Offset.Zero
+    private var sent = false
+    var pointer = -1
+        private set
+
+    fun begin(id: Int, x: Float, y: Float) {
+        cancel()
+        pointer = id
+        origin = Offset(x, y)
+    }
+
+    fun sample(id: Int, x: Float, y: Float, release: Boolean = false): String? {
+        if (pointer < 0 || id != pointer) return null
+        try {
+            if (release && sent) return null
+            offset = Offset(x, y) - origin
+            val direction = terminalDirection(offset.x / density, offset.y / density)
+            if (held == direction) return null
+            held = direction
+            if (direction != null) sent = true
+            return direction
+        } finally {
+            if (release) cancel()
+        }
+    }
+
+    fun cancel() {
+        pointer = -1
+        offset = Offset.Zero
+        held = null
+        sent = false
+    }
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    var held by remember { mutableStateOf<String?>(null) }
     val density = LocalDensity.current.density
+    val drag = remember(enabled, density) { TerminalJoystickDrag(density) }
+    val held = drag.held
     val emit by rememberUpdatedState(send)
     val palette = LocalTerminalPalette.current
     LaunchedEffect(held, enabled) {
@@ -496,7 +536,7 @@ private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
         delay(400)
         while (true) {
             emit(direction)
-            delay(terminalRepeatDelay(offset.getDistance() / density))
+            delay(terminalRepeatDelay(drag.offset.getDistance() / density))
         }
     }
     Box(
@@ -509,42 +549,33 @@ private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
                     CustomAccessibilityAction("Move $direction") { if (enabled) emit(direction); enabled }
                 }
             }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                awaitEachGesture {
-                    // Accept a down already observed by an ancestor, and observe
-                    // movement before parents such as scroll containers.
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    down.consume()
-                    var sent = false
-                    try {
-                        while (true) {
-                            val change = awaitPointerEvent(PointerEventPass.Initial)
-                                .changes.firstOrNull { it.id == down.id } ?: break
-                            // A brief flick can be coalesced into just down and up. Use the
-                            // release position only if no motion has emitted a key yet.
-                            if (!change.pressed && (sent || change.isConsumed)) break
-                            offset = change.position - down.position
-                            val direction = terminalDirection(offset.x / density, offset.y / density)
-                            if (direction != held) {
-                                held = direction
-                                if (direction != null) {
-                                    sent = true
-                                    emit(direction)
-                                }
+            .pointerInteropFilter { event ->
+                if (!enabled) return@pointerInteropFilter false
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> drag.begin(event.getPointerId(0), event.x, event.y)
+                    MotionEvent.ACTION_MOVE -> {
+                        val id = drag.pointer
+                        val index = event.findPointerIndex(id)
+                        if (index < 0) drag.cancel() else {
+                            // Android can batch a whole short excursion into one move.
+                            for (h in 0 until event.historySize) {
+                                drag.sample(id, event.getHistoricalX(index, h), event.getHistoricalY(index, h))?.let(emit)
                             }
-                            if (direction != null) change.consume()
-                            if (!change.pressed) break
+                            drag.sample(id, event.getX(index), event.getY(index))?.let(emit)
                         }
-                    } finally {
-                        offset = Offset.Zero
-                        held = null
                     }
+                    MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                        val i = event.actionIndex
+                        drag.sample(event.getPointerId(i), event.getX(i), event.getY(i), release = true)?.let(emit)
+                    }
+                    MotionEvent.ACTION_CANCEL -> drag.cancel()
                 }
+                true
             },
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(12.dp).graphicsLayer {
+            val offset = drag.offset
             val factor = (14.dp.toPx() / offset.getDistance().coerceAtLeast(1f)).coerceAtMost(1f)
             translationX = offset.x * factor
             translationY = offset.y * factor
@@ -602,7 +633,7 @@ private fun TerminalKeySheet(
                 }
                 if (custom.size < 64) SettingsItem("New custom key", "+") { edit = custom.size }
             }
-            CompositionLocalProvider(LocalSettingsRevision provides revision) { SettingsTerminal("key-bar") {} }
+            CompositionLocalProvider(LocalSettingsRevision provides revision) { SettingsTerminal("key-bar", go = {}) }
         }
     }
     edit?.let { index ->

@@ -376,6 +376,7 @@ class SceneCaptureTest {
             check(automation.rootInActiveWindow?.packageName == app.packageName)
             signalRecorder(directory, "start")
             try {
+                awaitRecorderMarker(directory, "first-frame")
                 timing.appendLine("start ${SystemClock.elapsedRealtime()}")
                 waitForFrame(500)
                 collect(timing)
@@ -397,6 +398,23 @@ class SceneCaptureTest {
                 directory.listFiles()?.filter { it.extension == "png" || it.name == "timeline" }
                     ?.forEach { it.delete() }
             }
+        }
+    }
+
+    @Suppress("DEPRECATION") // The File overload needs API 29.
+    private fun awaitRecorderMarker(directory: File, action: String) {
+        val ack = CountDownLatch(1)
+        val observer = object : FileObserver(directory.path, FileObserver.CREATE) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path == action) ack.countDown()
+            }
+        }
+        observer.startWatching()
+        try {
+            if (File(directory, action).exists()) ack.countDown()
+            check(ack.await(30, TimeUnit.SECONDS)) { "Recorder did not produce $action" }
+        } finally {
+            observer.stopWatching()
         }
     }
 

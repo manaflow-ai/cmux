@@ -27,11 +27,15 @@ internal data class AgentRow(
     val attachmentPaths: List<String> = emptyList(),
     val turnId: String? = null,
     val sender: String? = null,
+    /** Harness family supplied by acpmux provenance for incoming agent messages. */
+    val senderHarness: String? = null,
     val toolImages: List<AgentToolImage> = emptyList(),
     val toolCommand: String? = null,
     val childRows: List<AgentRow> = emptyList(),
     val chief: Boolean = false,
     val incomingParts: List<Pair<String, String>> = emptyList(),
+    val incomingUnverified: Boolean = false,
+    val incomingEdited: Boolean = false,
     val sentAt: Long? = null,
     val promptImage: AgentToolImage? = null,
     val recordedImages: List<AgentRecordedImage> = emptyList(),
@@ -39,6 +43,8 @@ internal data class AgentRow(
     val permissionOptions: Map<String, String> = emptyMap(),
     val toolCallId: String? = null,
     val outputCut: AgentToolOutputCut? = null,
+    // A completed answer can lack timestamps in a joined or paged event stream.
+    val turnCompleted: Boolean = false,
 )
 
 internal data class AgentAsk(

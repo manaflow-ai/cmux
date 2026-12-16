@@ -47,6 +47,7 @@ internal class TerminalSession(
     private val deviceId: String,
     private val hybrid: Boolean = false,
     private val resume: TerminalHybridCursor? = null,
+    private val reattaching: Boolean = false,
 ) {
     val viewport = MutableStateFlow<TerminalGrid?>(null)
     val sizing = MutableStateFlow<TerminalSizingState?>(null)
@@ -126,13 +127,18 @@ internal class TerminalSession(
             daemon.request("set-client-info", terminalClientInfo(hybrid).put("device_id", deviceId))
             val features = terminalCapabilities(daemon.request("identify"))
             val identity = requested.terminal?.takeIf { it.startsWith("term_") && "attach-identity-v1" in features }
+            val tabIdentity = requested.tabResource?.takeIf { WorkspaceListCapabilities.TERMINAL_BY_TAB in features }
             suspend fun resolve() {
-                val answer = daemon.request("resolve-terminal", JSONObject().put("terminal_id", identity))
+                val params = if (identity != null) JSONObject().put("terminal_id", identity)
+                else JSONObject().put("tab", tabIdentity)
+                val answer = daemon.request("resolve-terminal", params)
                 place = requested.resolve(answer)
                 stream.set(TerminalStream(place.surface))
                 if (place != requested) session.refresh()
             }
-            if (identity != null && place.generation == null) resolve()
+            // A fresh list can name a parked shell that starts only at first attach.
+            // Reattachments must verify the surface before accepting a replay.
+            if ((identity != null || tabIdentity != null) && (reattaching || place.generation == null)) resolve()
             suspend fun attachPage(allowance: Int?, cursor: TerminalHybridCursor? = null): JSONObject {
                 val initial = viewport.value?.hostSize()
                 val eligible = cursor?.takeIf { hybrid && requested == place }
@@ -149,7 +155,7 @@ internal class TerminalSession(
                 if (!rejected) throw error
                 // A terminal may have moved when the Mac restarted. Never strip its
                 // identity on retry. A legacy lane can also refuse the history field.
-                if (identity != null) resolve()
+                if (identity != null || tabIdentity != null) resolve()
                 else if (resume == null && (history == null || "attach-replay-history-rows-v1" !in features)) throw error
                 attachPage(null)
             }
@@ -168,7 +174,7 @@ internal class TerminalSession(
                             // Never send the surviving tail of an expired command.
                             if (item.stale) throw LiveError("input_expired")
                             val listed = TerminalPlace.from(session.workspaces.value, place.mac, place.surface.toString())
-                            if (listed?.copy(cwd = place.cwd, generation = listed.generation ?: place.generation) != place) {
+                            if (!place.matchesListing(listed)) {
                                 throw TerminalEnded()
                             }
                             val params = try {
