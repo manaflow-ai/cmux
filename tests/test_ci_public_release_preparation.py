@@ -232,5 +232,220 @@ class TagRoute(unittest.TestCase):
         self.assertIn("needs.pick-sign-runner.outputs.tag_route == 'build'", jobs["publish-release"]["if"])
 
 
+
+class TagPreparedReuseBridge(unittest.TestCase):
+    """Deterministic replay tests for full/partial prepared candidate reuse on version tag push."""
+
+    def setUp(self):
+        import public_release_tag as router
+        self.router = router
+        self.sha = "a" * 40
+        self.tag = "v2.0.1"
+        self.ref = "refs/tags/" + self.tag
+        self.env = dict(
+            GITHUB_REPOSITORY=prep.REPO,
+            GITHUB_EVENT_NAME="push",
+            GITHUB_REF=self.ref,
+            GITHUB_REF_PROTECTED="true",
+            GITHUB_SHA=self.sha,
+            GITHUB_WORKFLOW_SHA=self.sha,
+            GITHUB_WORKFLOW_REF=f"{prep.REPO}/.github/workflows/release.yml@{self.ref}",
+        )
+        self.event = dict(
+            ref=self.ref,
+            before="0" * 40,
+            after="b" * 40,
+            created=True,
+            deleted=False,
+            forced=False,
+            repository=dict(id=1144115288),
+        )
+        self.manifest = "c" * 64
+        self.run = dict(
+            id=23,
+            run_attempt=2,
+            event="workflow_dispatch",
+            workflow_id=227907677,
+            path=".github/workflows/release.yml",
+            head_branch="rc/v2.0.1-latest",
+            head_sha=self.sha,
+            head_repository=dict(id=1144115288),
+            display_title="Prepare public v2.0.1 draft 19 all",
+        )
+        self.runs = [self.run]
+        self.jobs = []
+        self.artifacts = []
+        self.zips = {}
+        self.draft_assets = []
+        self.dmg_bytes = {}
+        for idx, arch in enumerate(("arm64", "x86_64", "universal")):
+            dmg_name = router.DMG_FOR_ARCH[arch]
+            dmg_raw = f"signed-notarized-{arch}-dmg".encode("utf-8")
+            self.dmg_bytes[arch] = dmg_raw
+            dmg_fp = dict(size=len(dmg_raw), digest="sha256:" + hashlib.sha256(dmg_raw).hexdigest())
+            self.draft_assets.append(dict(name=dmg_name, state="uploaded", size=dmg_fp["size"], digest=dmg_fp["digest"]))
+
+            # Package artifact ZIP (cmux-release-variant-<arch>)
+            pkg_buf = io.BytesIO()
+            with zipfile.ZipFile(pkg_buf, "w") as z:
+                z.writestr(dmg_name, dmg_raw)
+                z.writestr(f"appcast-{arch}.xml", f"<rss><channel><item>{arch}</item></channel></rss>")
+            pkg_raw = pkg_buf.getvalue()
+            pkg_id = 300 + idx
+            pkg_digest = "sha256:" + hashlib.sha256(pkg_raw).hexdigest()
+            self.zips[pkg_id] = pkg_raw
+            self.artifacts.append(dict(id=pkg_id, name="cmux-release-variant-" + arch, expired=False,
+                                       digest=pkg_digest, size_in_bytes=len(pkg_raw)))
+
+            # Receipt artifact ZIP (cmux-release-receipt-<arch>-<attempt>)
+            rec = dict(
+                run="23",
+                attempt="2",
+                source=self.sha,
+                tag=self.tag,
+                draft="19",
+                build="118",
+                arch=arch,
+                manifest=self.manifest,
+                artifact_id=str(pkg_id),
+                artifact_digest=pkg_digest,
+                assets={dmg_name: dmg_fp},
+            )
+            rec_buf = io.BytesIO()
+            with zipfile.ZipFile(rec_buf, "w") as z:
+                z.writestr("release-receipt.json", json.dumps(rec))
+            rec_raw = rec_buf.getvalue()
+            rec_id = 200 + idx
+            rec_digest = "sha256:" + hashlib.sha256(rec_raw).hexdigest()
+            self.zips[rec_id] = rec_raw
+            self.artifacts.append(dict(id=rec_id, name=f"cmux-release-receipt-{arch}-2", expired=False,
+                                       digest=rec_digest, size_in_bytes=len(rec_raw)))
+            self.jobs.append(dict(
+                run_id=23,
+                run_attempt=2,
+                head_sha=self.sha,
+                conclusion="success",
+                steps=[dict(name="Retain the prepared public release receipt for " + arch, conclusion="success")],
+            ))
+
+        self.draft = dict(id=19, draft=True, tag_name=self.tag, target_commitish=self.sha, assets=self.draft_assets)
+        self.latest = dict(
+            draft=False,
+            prerelease=False,
+            assets=[
+                dict(name=n, state="uploaded", size=len(n), digest="sha256:" + hashlib.sha256(n.encode()).hexdigest())
+                for n in router.FEEDS
+            ],
+        )
+        self.sha_at_tag = self.sha
+
+    def read(self, path):
+        if path == "git/ref/tags/" + self.tag:
+            return dict(ref=self.ref, object=dict(type="tag", sha=self.event["after"]))
+        if path == "commits/" + self.ref:
+            return dict(sha=self.sha_at_tag)
+        if path.startswith("actions/workflows/227907677/runs?"):
+            return dict(total_count=len(self.runs), workflow_runs=self.runs)
+        if path == "releases/19":
+            return self.draft
+        if path == "actions/runs/23/attempts/2/jobs?per_page=100":
+            return dict(total_count=len(self.jobs), jobs=self.jobs)
+        if path == "actions/runs/23/artifacts?per_page=100":
+            return dict(total_count=len(self.artifacts), artifacts=self.artifacts)
+        if path == "releases/latest":
+            return self.latest
+        raise AssertionError("unexpected read: " + path)
+
+    def test_full_prepared_hit_routes_straight_to_publish_only(self):
+        plan = self.router.plan_tag_reuse(self.env, self.event, self.read, self.zips.__getitem__)
+        self.assertEqual(plan["route"], "prepared")
+        self.assertEqual(plan["prepared_variants"], ["arm64", "x86_64", "universal"])
+        self.assertEqual(plan["missing_variants"], [])
+        self.assertEqual(plan["candidate"]["draft"], "19")
+        self.assertEqual(plan["candidate"]["build"], "118")
+        self.assertEqual(set(plan["candidate"]["receipts"]), {"arm64", "x86_64", "universal"})
+
+    def test_partial_hit_arm_ready_intel_missing_builds_missing_only_and_restores_verified_arm(self):
+        # Simulate ARM64 + universal ready while Intel (x86_64) failed -> build x86_64 only.
+        self.jobs[1]["conclusion"] = "failure"
+        plan = self.router.plan_tag_reuse(self.env, self.event, self.read, self.zips.__getitem__)
+        self.assertEqual(plan["route"], "partial")
+        self.assertEqual(plan["prepared_variants"], ["arm64", "universal"])
+        self.assertEqual(plan["missing_variants"], ["x86_64"])
+        self.assertEqual(set(plan["packages"]), {"arm64", "universal"})
+
+        # Simulate ARM64-only prepared (Intel and universal missing) -> build x86_64 and universal only.
+        self.jobs[2]["conclusion"] = "failure"
+        plan_arm_only = self.router.plan_tag_reuse(self.env, self.event, self.read, self.zips.__getitem__)
+        self.assertEqual(plan_arm_only["route"], "partial")
+        self.assertEqual(plan_arm_only["prepared_variants"], ["arm64"])
+        self.assertEqual(plan_arm_only["missing_variants"], ["x86_64", "universal"])
+
+        # Replay restore_prepared_variants on verified ARM64 package ZIP.
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "release-stage"
+            restored = self.router.restore_prepared_variants(plan_arm_only, dest, download=self.zips.__getitem__)
+            self.assertEqual(restored, ["arm64"])
+            self.assertEqual((dest / "cmux-macos-arm64.dmg").read_bytes(), self.dmg_bytes["arm64"])
+
+            # Tampered DMG inside package ZIP is refused.
+            bad_plan = json.loads(json.dumps(plan_arm_only))
+            bad_plan["packages"]["arm64"]["assets"]["cmux-macos-arm64.dmg"]["digest"] = "sha256:" + "0" * 64
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                self.router.restore_prepared_variants(bad_plan, Path(tmp) / "bad", download=self.zips.__getitem__)
+
+    def test_version_tag_or_commit_or_draft_mismatch_refuses_reuse(self):
+        # Draft targeting wrong commit SHA -> refused.
+        with patch.dict(self.draft, target_commitish="f" * 40), self.assertRaisesRegex(ValueError, "draft"):
+            self.router.plan_tag_reuse(self.env, self.event, self.read, self.zips.__getitem__)
+
+        # Draft targeting wrong version tag -> refused.
+        with patch.dict(self.draft, tag_name="v2.0.0"), self.assertRaisesRegex(ValueError, "draft"):
+            self.router.plan_tag_reuse(self.env, self.event, self.read, self.zips.__getitem__)
+
+        # Published (non-draft) release -> refused.
+        with patch.dict(self.draft, draft=False), self.assertRaisesRegex(ValueError, "draft"):
+            self.router.plan_tag_reuse(self.env, self.event, self.read, self.zips.__getitem__)
+
+        # Tampered DMG digest on pinned draft -> refused.
+        with patch.dict(self.draft_assets[0], digest="sha256:" + "0" * 64), self.assertRaisesRegex(ValueError, "draft asset digest mismatch"):
+            self.router.plan_tag_reuse(self.env, self.event, self.read, self.zips.__getitem__)
+
+        # Tag pointing to a different commit SHA -> refused.
+        self.sha_at_tag = "e" * 40
+        with self.assertRaisesRegex(ValueError, "tag moved"):
+            self.router.plan_tag_reuse(self.env, self.event, self.read, self.zips.__getitem__)
+        self.sha_at_tag = self.sha
+
+        # Preparation exists only for a different version tag -> no prepared reuse (falls back cleanly to build).
+        with patch.dict(self.run, display_title="Prepare public v2.0.0 draft 19 all"):
+            plan = self.router.plan_tag_reuse(self.env, self.event, self.read, self.zips.__getitem__)
+        self.assertEqual(plan["route"], "build")
+        self.assertEqual(plan["prepared_variants"], [])
+        self.assertEqual(plan["missing_variants"], ["arm64", "x86_64", "universal"])
+
+    def test_reuse_bridge_cli_and_release_workflow_wiring(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {k: str(Path(tmp) / k) for k in ("GITHUB_EVENT_PATH", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY")}
+            Path(files["GITHUB_EVENT_PATH"]).write_text(json.dumps(self.event))
+            self.jobs[1]["conclusion"] = "failure"
+            with patch.dict(os.environ, {**self.env, **files}),                     patch.object(sys, "argv", ["tag", "--reuse-bridge"]),                     patch.object(self.router, "get", side_effect=self.read),                     patch.object(self.router, "receipt_zip", side_effect=self.zips.__getitem__):
+                self.router.main()
+            out = dict(line.split("=", 1) for line in Path(files["GITHUB_OUTPUT"]).read_text().splitlines())
+            self.assertEqual(out["route"], "build")
+            self.assertEqual(out["reuse_mode"], "partial")
+            self.assertEqual(out["prepared_variants"], "arm64 universal")
+            self.assertEqual(out["missing_variants"], "x86_64")
+            parsed = json.loads(out["prepared_plan"])
+            self.assertEqual(parsed["route"], "partial")
+
+        jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+        self.assertIn("--reuse-bridge", jobs["pick-sign-runner"]["steps"][1]["run"])
+        self.assertEqual(jobs["resolve-variants"]["needs"], "pick-sign-runner")
+        self.assertIn("needs.pick-sign-runner.outputs.tag_route == 'build'", jobs["resolve-variants"]["if"])
+        self.assertEqual(jobs["resolve-variants"]["steps"][0]["env"]["REUSE_MODE"], "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
+        self.assertIn("--restore-plan", "\n".join(s.get("run", "") for s in jobs["publish-release"]["steps"]))
+
+
 if __name__ == "__main__":
     unittest.main()
