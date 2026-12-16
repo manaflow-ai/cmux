@@ -51,6 +51,7 @@ class Relay(unittest.TestCase):
         e.pop("CI_INFRA_SHA", None)
         e.pop("CI_INFRA_RUN_REF", None)
         e.pop("GITHUB_ENV", None)
+        e.pop("GITHUB_SHA", None)
         e.update(env)
         return subprocess.run(["bash", str(STEPS / "relay-infra-overlay.sh")], env=e, text=True,
                               capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=300)
@@ -71,12 +72,12 @@ class Relay(unittest.TestCase):
         self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "pinned\n")
         self.assertNotIn("::warning", r.stdout)
 
-    def test_a_tooling_dir_that_is_not_git_warns_by_name(self) -> None:
+    def test_a_mirror_served_tooling_without_git_warns_and_leaves_pinned_files(self) -> None:
         subprocess.run(["mv", str(self.tool / ".git"), str(self.tmp / "gone")], check=True)
         r = self.run_relay(CI_INFRA_SHA=SHA)
-        self.assertIn("::warning title=infra overlay lost::", r.stdout)
         self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "pinned\n")
-
+        self.assertFalse((self.ws / "scripts/ci/new_in_infra.py").exists())
+        self.assertIn("::warning title=infra overlay lost::", r.stdout)
 
     def test_a_tooling_dir_with_no_git_relays_against_the_workflow_commit(self) -> None:
         # The host-mirror checkout serves .publish-tooling with no .git (keep-git: false). `git status` there read the
