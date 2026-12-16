@@ -13,6 +13,7 @@ mod alerts;
 mod ax;
 mod capture;
 mod cgwindows;
+mod clicked_field;
 mod displays;
 mod idle;
 mod input;
@@ -51,10 +52,6 @@ pub struct MacDesktop {
     opened: Mutex<Option<menus::Opened>>,
     /// Read-backs the engine asks for after an action settled.
     checks: Mutex<readback::Checks>,
-    /// The text input the last background point click landed on, and its
-    /// window: a type_text without element_id types there when the app's
-    /// focus is in another of its windows ([`roles::unnamed_type_target`]).
-    clicked_text: Mutex<Option<(u32, Ax)>>,
 }
 
 impl MacDesktop {
@@ -66,7 +63,6 @@ impl MacDesktop {
             menu_policy: Mutex::new(crate::menus::MenuPolicy::default()),
             opened: Mutex::new(None),
             checks: Mutex::new(readback::Checks::default()),
-            clicked_text: Mutex::new(None),
         }
     }
 
@@ -900,9 +896,8 @@ impl Desktop for MacDesktop {
         })
     }
 
-    // The person's focus is the active app (NSWorkspace): a non-activating
-    // panel (Spotlight, Raycast) holding the keyboard does not change it,
-    // and restoring "focus" to the panel's app would activate it.
+    // The person's focus is the active app (NSWorkspace): a non-activating panel (Spotlight,
+    // Raycast) holding the keyboard does not change it; restoring it would activate that app.
     fn focus_snapshot(&self) -> Option<FocusSnapshot> {
         let pid = active_pid()?;
         let app_id =

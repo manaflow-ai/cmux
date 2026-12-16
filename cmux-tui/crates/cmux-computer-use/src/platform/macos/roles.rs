@@ -1671,34 +1671,6 @@ pub fn is_key_equivalent(value: &str) -> bool {
     keys == 1 || (keys == 0 && !value.is_empty())
 }
 
-/// Where a type_text without element_id types.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UnnamedTypeTarget {
-    /// The app's focused element, which is in the target window.
-    Focused,
-    /// The text input a background click in the target window landed on,
-    /// treated as named: focused through accessibility, or written as a web
-    /// field's value, so keys never depend on the window being key.
-    Clicked,
-    /// Whatever has the keys, through the key-window gate.
-    None,
-}
-
-/// The app's focus in the target window wins; else the field the agent last
-/// clicked there. Two agents each in their own window of one app (two
-/// browser windows) click and type: only one window can be key, and the
-/// other agent's keys were refused although its field was known.
-pub fn unnamed_type_target(
-    focused_in_window: bool,
-    clicked_text_in_window: bool,
-) -> UnnamedTypeTarget {
-    match (focused_in_window, clicked_text_in_window) {
-        (true, _) => UnnamedTypeTarget::Focused,
-        (false, true) => UnnamedTypeTarget::Clicked,
-        (false, false) => UnnamedTypeTarget::None,
-    }
-}
-
 /// Target is key, or the only standard window with no other unminimized key window.
 pub fn keys_reach_target(
     is_key: bool,

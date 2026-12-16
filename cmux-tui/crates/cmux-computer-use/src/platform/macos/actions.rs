@@ -196,7 +196,7 @@ impl MacDesktop {
     /// The route for key events. Keys posted to a process go to its key
     /// window, so in the background they are sent only when the target is
     /// that window or the app's only window.
-    fn key_route(&self, t: &Target, delivery: Delivery) -> DResult<Route> {
+    pub(super) fn key_route(&self, t: &Target, delivery: Delivery) -> DResult<Route> {
         // Which window has the keys is read again for a moment when the app
         // did not answer (it may be activating); nothing is sent meanwhile.
         crate::reread::reread_result(crate::reread::REREAD_WAIT, || {
@@ -335,34 +335,10 @@ impl MacDesktop {
     }
 
     /// The window's focused element, when it is inside this window.
-    fn focused_in(&self, t: &Target) -> Option<Ax> {
+    pub(super) fn focused_in(&self, t: &Target) -> Option<Ax> {
         let (app, win) = self.ax_window(t).ok()?;
         let el = app.element("AXFocusedUIElement")?;
         el.element("AXWindow").filter(|w| w.same(&win)).map(|_| el)
-    }
-
-    /// After a background click at `at`: the text input there, if any, is
-    /// kept as the window's field. A background click gives the field its
-    /// window's focus without making the window key, so while another
-    /// window of the app is key the app's focused element is not it.
-    fn remember_clicked_text(&self, t: &Target, at: Point, delivery: Delivery) {
-        let window = if delivery == Delivery::Background { self.ax_window(t).ok() } else { None };
-        let found = window.and_then(|(app, win)| {
-            let el = app.element_at(at.x, at.y)?;
-            let in_window = el.element("AXWindow").is_some_and(|w| w.same(&win));
-            (in_window && is_text_element(&el)).then_some(el)
-        });
-        *self.clicked_text.lock().unwrap_or_else(|e| e.into_inner()) =
-            found.map(|el| (t.window.id, el));
-    }
-
-    /// The text input the last background click in this window landed on,
-    /// still in it and still a text input.
-    fn clicked_text_in(&self, t: &Target) -> Option<Ax> {
-        let kept = self.clicked_text.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let (_, el) = kept.filter(|(w, _)| *w == t.window.id)?;
-        let (_, win) = self.ax_window(t).ok()?;
-        (el.element("AXWindow").is_some_and(|w| w.same(&win)) && is_text_element(&el)).then_some(el)
     }
 
     /// Whether the window's app is the frontmost app, where the person's
@@ -522,7 +498,7 @@ fn menu_role_once(el: &Ax) -> DResult<Option<String>> {
 /// Whether the element is, or sits inside, web content (an `AXWebArea`),
 /// read strictly: a read that fails on the way, or a walk past its bound,
 /// is `Unknown`, which each caller takes on its safe side.
-fn in_web_area(el: &Ax) -> roles::Web {
+pub(super) fn in_web_area(el: &Ax) -> roles::Web {
     roles::web_content(web_walk(el))
 }
 
@@ -655,12 +631,11 @@ fn click_point(
     let pid = t.window.pid;
     unprimed(route, |p| {
         let flags = keymap::flags(&spec.modifiers);
-        // Read under the posting lock, right before the post; readings that
-        // disagree post nothing.
+        // Read under the posting lock, right before the post; readings that disagree post nothing.
         let front = super::aimed(pid)?;
         input::click(p, at, spec.button, spec.count, flags, spec.gap, front)
     })?;
-    d.remember_clicked_text(t, at, spec.delivery);
+    super::clicked_field::remember(d, t, at, spec.delivery);
     Ok(ActionOutcome::delivered(route.name()).at(at))
 }
 
@@ -1146,8 +1121,7 @@ fn ax_scroll_run(
         }
         out
     };
-    // At the end it scrolls toward, wanted == before: the read-back states
-    // no change.
+    // At the end it scrolls toward, wanted == before: the read-back states no change.
     out.expect = d.keep_check(Some(check));
     Ok(Some(out.showing("scroll").at(at)))
 }
@@ -1432,7 +1406,11 @@ const FOCUS_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
 /// a rich editor, a text area, or a tiny or hidden proxy (a terminal's or a
 /// code editor's input helper), whose value is not the content. A field out
 /// of view is scrolled into view only when the fallback is taken.
-fn web_value_eligible(t: &Target, el: &Ax, text: &str) -> Result<roles::WebField, &'static str> {
+pub(super) fn web_value_eligible(
+    t: &Target,
+    el: &Ax,
+    text: &str,
+) -> Result<roles::WebField, &'static str> {
     if text.chars().any(char::is_control) {
         return Err(
             "this web field could not be focused for keys in the background, and the text has Enter, Tab or other keys, which are never typed into its value; send the plain text, then press the keys with delivery foreground",
@@ -1450,7 +1428,7 @@ fn web_value_eligible(t: &Target, el: &Ax, text: &str) -> Result<roles::WebField
 /// selection through accessibility (no keystrokes, so the page's key
 /// handlers do not run), read back as exactly the value it should make. An
 /// unreadable value or selection writes nothing.
-fn web_value_write(
+pub(super) fn web_value_write(
     d: &MacDesktop,
     t: &Target,
     el: &Ax,
@@ -1770,8 +1748,7 @@ fn web_field(el: &Ax, window: &Rect) -> Option<roles::WebField> {
     let frame = el.frame()?;
     let kids = el.try_count("AXChildren").ok()?;
     let hidden = el.try_bool("AXHidden").ok()?.unwrap_or(false);
-    // A length limit, where the web content exposes one (Safari on macOS
-    // 27.0.1 does not).
+    // A length limit, where the web content exposes one (Safari on macOS 27.0.1 does not).
     let limited = matches!(el.try_number("AXMaxLength"), Ok(Some(n)) if n > 0.0);
     Some(roles::WebField {
         kind: roles::web_kind(&role, kids),
@@ -2424,20 +2401,9 @@ pub(super) fn type_text(
     delivery: Delivery,
 ) -> DResult<ActionOutcome> {
     let t = d.target(window_id)?;
-    // Without element_id: the app's focused element when it is in this
-    // window, else the text input a background click in this window landed
-    // on, typed into as if named (that click left another window key).
     let (target, named) = match element_id {
         Some(id) => (Some(d.element(&t, id)?), true),
-        None => {
-            let focused = d.focused_in(&t);
-            let clicked = if focused.is_none() { d.clicked_text_in(&t) } else { None };
-            match roles::unnamed_type_target(focused.is_some(), clicked.is_some()) {
-                roles::UnnamedTypeTarget::Focused => (focused, false),
-                roles::UnnamedTypeTarget::Clicked => (clicked, true),
-                roles::UnnamedTypeTarget::None => (None, false),
-            }
-        }
+        None => super::clicked_field::unnamed_target(d, &t),
     };
     let has_keys = text.contains(['\n', '\r', '\t']);
     // Plain text typed into a text element shows in its value; into
@@ -2486,22 +2452,12 @@ pub(super) fn type_text(
         if delivery == Delivery::Foreground {
             d.refuse_other_menus(&t)?;
         }
-        // Keys go to the focused element: focus this one first (it changes
-        // focus inside the app, not which app is in front).
+        // Keys go to the focused element: focus it first (inside the app, not which app is in front).
         if named {
-            // The route first: a refusal must not move focus.
-            let routed = d.key_route(&t, delivery);
-            // A web field in a window that is not its app's key window (two
-            // agents in two windows of one browser: only one can be key):
-            // keys would reach the key window, a plain input's value is its own.
-            if delivery == Delivery::Background
-                && matches!(routed, Err(DesktopError::Unsupported(_)))
-                && in_web_area(el) == roles::Web::In
-                && let Ok(field) = web_value_eligible(&t, el, text)
-            {
-                return web_value_write(d, &t, el, text, &field);
+            // The route first (a refusal must not move focus); a web field of a non-key window: its value.
+            if let Some(out) = super::clicked_field::route_or_value(d, &t, el, text, delivery)? {
+                return Ok(out);
             }
-            routed?;
             // Web content in a background app: the field is given its
             // page's focus without the app activating itself, and keys go
             // only where the web keys guard proves they land. When it
@@ -2567,8 +2523,7 @@ pub(super) fn type_text(
     if d.menu_open_in(t.window.pid) {
         return Err(DesktopError::Unsupported(menus::OPEN_MENU_KEYS_REFUSAL.into()));
     }
-    // Foreground keys go where the keyboard is: a menu left open in another
-    // app may hold it.
+    // Foreground keys go where the keyboard is: a menu left open in another app may hold it.
     if delivery == Delivery::Foreground {
         d.refuse_other_menus(&t)?;
     }
@@ -2930,8 +2885,7 @@ fn press_keys_inner(
                 if !notes.is_empty() {
                     super::activation::append_note(&mut out.note, &notes);
                 }
-                // Command-A in a text element selects all of it: read back
-                // after the settle.
+                // Command-A in a text element selects all of it: read back after the settle.
                 if let Some(check) = select_all {
                     out = out.showing("selection");
                     out.expect = d.keep_check(Some(check));
@@ -3568,8 +3522,7 @@ fn pick_closed(
     }
     let title = item.info.title.clone();
     let before = el.value_text();
-    // The baseline before the press (one already showing the item states
-    // no change).
+    // The baseline before the press (one already showing the item states no change).
     let check = readback::Check::title(el, &title);
     item.el.perform("AXPress").map_err(|e| ax_error(e, &format!("the item {title:?}")))?;
     // Some pop-ups show the item a little after the press.
