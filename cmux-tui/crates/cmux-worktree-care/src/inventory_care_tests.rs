@@ -90,6 +90,7 @@ fn a_dropped_merge_tree_claim_is_free_while_a_forked_child_keeps_its_descriptor(
 
 fn git_in(root: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
         .args(args)
         .current_dir(root)
@@ -192,7 +193,12 @@ fn parallel_scan_preserves_order_dedups_shared_heads_and_reuses_walk_memo() {
     use std::process::Command;
 
     let run = |dir: &Path, args: &[&str]| {
-        let out = Command::new("git").current_dir(dir).args(args).output().expect("git must run");
+        let out = Command::new("git")
+            .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("git must run");
         assert!(
             out.status.success(),
             "git {:?} failed: {}",

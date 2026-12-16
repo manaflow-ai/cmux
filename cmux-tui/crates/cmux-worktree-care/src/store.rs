@@ -173,6 +173,18 @@ pub fn new_id(now_ms: u64, path: &Path) -> String {
 pub(crate) mod care_tests {
     use super::*;
 
+    /// A fresh empty folder under `/tmp` with a short path, for a test that binds a Unix socket
+    /// in it: a socket path must fit `SUN_LEN` (104 bytes on macOS, 108 on Linux), and a runner's
+    /// `TMPDIR` can take most of that before [`scratch`]'s name is added.
+    pub(crate) fn short_scratch(name: &str) -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = PathBuf::from("/tmp").join(format!("cwc-{name}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     /// A fresh empty folder for one test.
     pub(crate) fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

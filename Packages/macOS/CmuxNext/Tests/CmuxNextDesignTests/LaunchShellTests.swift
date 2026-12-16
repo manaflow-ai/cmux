@@ -42,6 +42,9 @@ struct LaunchShellTests {
         let stage0 = LaunchShellWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), title: "stage 0")
         let real = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
                             backing: .buffered, defer: false)
+        // A window closed by hand must not release itself too: `close()` would free it, then ARC's release
+        // over-frees it in the autorelease pool (signal 11, cmux-next swift test shard 6, run 49412285673).
+        real.isReleasedWhenClosed = false
         defer { stage0.close(); real.close() }
         let moved = try #require(LaunchShellReplay.event(try key("é", window: stage0), to: real))
         #expect(moved.windowNumber == real.windowNumber)
@@ -59,6 +62,7 @@ struct LaunchShellTests {
         let stage0 = LaunchShellWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), title: "stage 0")
         let other = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
                              backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
         defer { stage0.close(); other.close() }
         #expect(LaunchShell.handsKey(from: stage0, keyWindow: stage0))
         #expect(LaunchShell.handsKey(from: stage0, keyWindow: nil))
@@ -146,6 +150,7 @@ struct LaunchShellTests {
             backing: .buffered,
             defer: false
         )
+        real.isReleasedWhenClosed = false
         defer { real.close() }
         #expect(!real.isVisible)
         #expect(!shell.willPresent(real))

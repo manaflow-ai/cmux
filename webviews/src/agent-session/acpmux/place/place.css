@@ -1,6 +1,5 @@
-/* PlaceControl.tsx and MoveProgress.tsx: where a chat runs, and its move. Borderless flat tonal fills
-   (the Cloud hint's), tokens only. */
-.acpmux-place,
+/* MoveProgress.tsx and EvacuateControl.tsx: a chat's move and fleet evacuation. Borderless flat
+   tonal fills (the Cloud hint's), tokens only. */
 .acpmux-move {
   --place-fill: var(--ds-surface-card);
   --place-fill-strong: color-mix(in srgb, var(--agent-text) 9%, transparent);
@@ -11,124 +10,6 @@
   letter-spacing: var(--text-detail--letter-spacing);
   line-height: 16px;
   color: var(--agent-muted);
-}
-
-/* The control. */
-.acpmux-place-seg-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-2, 8px);
-  min-width: 0;
-}
-.acpmux-place-seg {
-  display: inline-flex;
-  flex: none;
-  padding: var(--grid-half-step);
-  gap: var(--grid-half-step);
-  border-radius: var(--ds-radius-xl);
-  background: var(--place-fill);
-}
-.acpmux-place-segbtn,
-.acpmux-place-rowbtn,
-.acpmux-place-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-1);
-  border: 0;
-  background: transparent;
-  color: var(--agent-muted);
-  font: inherit;
-  cursor: default;
-}
-.acpmux-place-segbtn {
-  min-height: 24px;
-  padding: 0 var(--ds-space-2, 8px);
-  border-radius: var(--ds-radius-control, 8px);
-  white-space: nowrap;
-}
-.acpmux-place-segbtn:hover,
-.acpmux-place-rowbtn:hover,
-.acpmux-place-chip:hover {
-  background: var(--place-fill-hover);
-  color: var(--agent-text);
-}
-.acpmux-place-segbtn[data-on="true"] {
-  background: var(--place-fill-strong);
-  color: var(--agent-text);
-}
-.acpmux-place-segbtn[data-here="true"]::after {
-  content: "";
-  width: var(--ds-space-1);
-  height: var(--ds-space-1);
-  border-radius: 50%; /* radius-allow: a status dot, not a button corner */
-  background: currentColor;
-}
-.acpmux-place-seg-wrap[data-moving="true"] .acpmux-place-segbtn {
-  opacity: 0.6;
-}
-.acpmux-place-rule {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--agent-muted);
-}
-.acpmux-place-seg-wrap > .acpmux-place-rule {
-  max-width: 34em;
-}
-.acpmux-place-chip {
-  min-height: 24px;
-  padding: 0 var(--ds-space-2, 8px);
-  border-radius: var(--ds-radius-control, 8px);
-  background: var(--place-fill);
-  color: var(--agent-text);
-}
-.acpmux-place-chip-icon {
-  display: inline-flex;
-}
-.acpmux-place-chip-text[data-moving="true"] {
-  color: var(--agent-muted);
-}
-.acpmux-place-rows {
-  display: flex;
-  flex-direction: column;
-  gap: var(--grid-half-step);
-  width: min(100%, 420px);
-  padding: var(--grid-half-step);
-  border-radius: var(--ds-radius-xl);
-  background: var(--place-fill);
-}
-.acpmux-place-rowbtn {
-  align-items: flex-start;
-  padding: var(--ds-space-1) var(--ds-space-2, 8px);
-  border-radius: var(--ds-radius-control, 8px);
-  text-align: start;
-}
-.acpmux-place-rowbtn[data-on="true"] {
-  background: var(--place-fill-strong);
-  color: var(--agent-text);
-}
-.acpmux-place-row-text {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
-}
-.acpmux-place-rowbtn .acpmux-place-rule {
-  white-space: normal;
-}
-.acpmux-place-here {
-  align-self: center;
-  width: var(--ds-space-1);
-  height: var(--ds-space-1);
-  border-radius: 50%;
-  background: var(--agent-text);
-}
-.acpmux-place button:focus-visible,
-.acpmux-place-chip:focus-visible,
-.acpmux-move button:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--agent-text) 40%, transparent);
-  outline-offset: 1px;
 }
 
 /* The move. */
@@ -285,11 +166,6 @@
   background: var(--place-fill-hover);
 }
 
-/* The menu's Auto rule wraps like the rows' (the popup is narrow; one long line was cut). */
-.acpmux-place-row-text > .acpmux-place-rule {
-  max-width: 26em;
-  white-space: normal;
-}
 
 /* EvacuateControl.tsx: the visible button, and the progress of several chats. */
 .acpmux-evac-btn {
