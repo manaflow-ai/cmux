@@ -21,7 +21,7 @@ import { Switch } from "../../../ui/Switch";
 import { agentDisplayName } from "../../../agent-session/acpmux/agents";
 import { installName, oneRowPerInstall } from "../../../agent-session/acpmux/harnessInstalls";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
-import { useRowState, useSettingsState, useStore } from "../context";
+import { useRowState, useSettingsSelector, useStore } from "../context";
 import {
   accountRows,
   accountsFor,
@@ -109,7 +109,7 @@ function authLine(family: string, account: ProviderAccount): string {
 
 function Row({ row, family }: { row: HarnessRow; family: string | null }) {
   const store = useStore();
-  const { harnesses } = useSettingsState();
+  const harnesses = useSettingsSelector((state) => state.harnesses);
   const accounts = family ? accountsFor(harnesses, family) : null;
   const primary = primaryAccount(accounts);
   const name = row.name ?? agentDisplayName(row.id);
@@ -239,7 +239,7 @@ function Row({ row, family }: { row: HarnessRow; family: string | null }) {
 
 export function HarnessesCard() {
   const store = useStore();
-  const { harnesses } = useSettingsState();
+  const harnesses = useSettingsSelector((state) => state.harnesses);
   // A harness that runs Particle's inference is left out while its release flag is off (experiments/particleGate.ts).
   const particleOn = useReleaseFlag("particleInferenceRelease");
   const listed = (harnesses?.harnesses ?? []).filter((row) => particleOn || !isParticle(row));

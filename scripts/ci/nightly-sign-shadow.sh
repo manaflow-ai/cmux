@@ -45,7 +45,9 @@ if [ ! -x "$shim" ]; then
   printf '#!/bin/sh\nexec /usr/bin/python3 -I %q codesign "$@"\n' "$client" > "$shim"
   chmod +x "$shim"
 fi
-python3 -I "$client" codesign --help >/dev/null 2>&1 \
+# The client passes a non-signing call (--help, -v, -d) through to /usr/bin/codesign, whose --help exits 2, so look
+# for the /v1/codesign call in its source instead of running it.
+grep -q '/v1/codesign' "$client" \
   || { echo "nightly-sign-shadow: $client has no codesign command (/v1/codesign); build-fleet/signer/install.py apply" >&2; exit 2; }
 
 input_sha="$(shasum -a 256 "$CMUX_CI_PREPARED_APP" | awk '{print $1}')"

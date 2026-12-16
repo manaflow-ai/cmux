@@ -90,8 +90,11 @@ class PkgInOne(unittest.TestCase):
         self.assertIn('echo "uploaded=true" >>"$GITHUB_OUTPUT"', text)
 
     def test_note_linked(self) -> None:
+        # The job keeps one `# Why: jobs/<job>.md` line; its step and key notes are linked from that file (#83375).
         self.assertTrue(NOTE.exists())
-        self.assertIn(NOTE.name, job_block("nightly-next-one"))
+        job_notes = NOTE.parent / "jobs/nightly-next-one.md"
+        linked = job_block("nightly-next-one") + (job_notes.read_text() if job_notes.exists() else "")
+        self.assertIn(NOTE.name, linked)
 
 
 if __name__ == "__main__":

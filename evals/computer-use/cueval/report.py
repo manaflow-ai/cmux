@@ -9,6 +9,7 @@ import json
 import os
 from collections import defaultdict
 
+from .pairing import matched_trials
 from .stats import median, newcombe_diff, wilson
 
 
@@ -58,6 +59,54 @@ def summarize(rows: list[dict]) -> dict:
     return out
 
 
+def _matched_report(rows: list[dict], arms: list[str]) -> list[str]:
+    if "cmux-cu" not in arms or len(arms) < 2:
+        return []
+    by_run = defaultdict(list)
+    for r in rows:
+        run_id = r.get("run_id")
+        by_run[run_id if isinstance(run_id, str) else ""].append(r)
+    parts = ["<h2>Matched trial comparisons (per run)</h2>",
+             "<p class=mut>Descriptive outcomes for uniquely matched observed trials. "
+             "Missing partners and duplicate or invalid records are excluded from the matched denominator. "
+             "A trial absent from both arms cannot be inferred from result rows.</p>",
+             "<table><tr><th>Run</th><th>Other arm</th><th>Pairs</th><th>Both pass</th>"
+             "<th>cmux only passes</th><th>Other only passes</th><th>Both fail</th>"
+             "<th>cmux unmatched</th><th>Other unmatched</th><th>Duplicate keys / rows</th>"
+             "<th>Invalid rows</th><th>Matched success difference</th>"
+             "<th>Newcombe 95% (independent proportions)</th></tr>"]
+    for run_id, rs in sorted(by_run.items()):
+        for other in arms:
+            if other == "cmux-cu":
+                continue
+            relevant = [r for r in rs if r["arm"] in ("cmux-cu", other)]
+            if not relevant:
+                continue
+            m = matched_trials(relevant, "cmux-cu", other)
+            n = m["matched"]
+            diff = (f"{100 * (m['left_only_pass'] - m['right_only_pass']) / n:+.0f} pts"
+                    if n else "–")
+            # Retain the existing independent-proportions metric for a single
+            # run/design with complete observed pairing; it is not a paired CI.
+            complete = n and not any(m[k] for k in ("left_unmatched", "right_unmatched",
+                                                     "duplicate_keys", "invalid_rows"))
+            designs = {(r.get("agent"), r.get("model"), r.get("platform"), r.get("prereg"))
+                       for r in relevant} if complete else set()
+            interval = "–"
+            if complete and len(designs) == 1:
+                _, lo, hi = newcombe_diff(m["both_pass"] + m["left_only_pass"], n,
+                                           m["both_pass"] + m["right_only_pass"], n)
+                interval = f"[{100 * lo:+.0f}, {100 * hi:+.0f}]"
+            parts.append(f"<tr><td>{html.escape(run_id or '(unknown)')}</td>"
+                         f"<td>{html.escape(other)}</td><td>{n}</td><td>{m['both_pass']}</td>"
+                         f"<td>{m['left_only_pass']}</td><td>{m['right_only_pass']}</td><td>{m['both_fail']}</td>"
+                         f"<td>{m['left_unmatched']}</td><td>{m['right_unmatched']}</td>"
+                         f"<td>{m['duplicate_keys']} / {m['duplicate_rows']}</td><td>{m['invalid_rows']}</td>"
+                         f"<td>{diff}</td><td>{interval}</td></tr>")
+    parts.append("</table>")
+    return parts
+
+
 CSS = """
 :root{--bg:#fff;--fg:#1d1d1f;--mut:#6e6e73;--line:#d2d2d7;--ok:#1a7f37;--bad:#cf222e;--acc:#0A84FF}
 @media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--fg:#f5f5f7;--mut:#a1a1a6;--line:#3a3a3c;--ok:#3fb950;--bad:#f85149}}
@@ -96,14 +145,7 @@ def render(out_dir: str, title: str = "cmux Computer Use evals", run_ids: list[s
                          f"<td>{_num(v['tokens'])}</td><td>{_num(v['cost'], '${:.3f}')}</td><td>{v['errors']}</td></tr>")
         parts.append("</table>")
         arms = sorted(s)
-        if "cmux-cu" in s and len(arms) > 1:
-            for other in arms:
-                if other == "cmux-cu":
-                    continue
-                a, b = s["cmux-cu"], s[other]
-                d, lo, hi = newcombe_diff(a["success"], a["n"], b["success"], b["n"])
-                parts.append(f"<p>Success difference cmux-cu − {html.escape(other)}: <b>{100 * d:+.0f} pts</b> "
-                             f"<span class=ci>[{100 * lo:+.0f}, {100 * hi:+.0f}] (Newcombe 95%)</span></p>")
+        parts.extend(_matched_report(rows, arms))
         tasks = sorted({r["task"] for r in rows})
         parts.append("<h2>Per task</h2><table><tr><th>Task</th><th>Split</th>" +
                      "".join(f"<th>{html.escape(a)}</th>" for a in arms) + "</tr>")
@@ -183,26 +225,9 @@ def text_summary(out_dir: str, run_ids: list[str] | None = None) -> str:
                    key=str)
     out.append("runs: " + ", ".join(sorted({r["run_id"] for r in rows})))
     out.append("agent/model: " + "; ".join(f"claude {a} model {m} (--model {mm})" for a, m, mm in metas))
-    hdr = (f"{'task':28} {'ok':>5} {'p50 wall':>8} {'p50 agent':>9} {'p50 think':>9} {'p50 tool':>8} {'p50 calls':>9} "
-           f"{'p50 turns':>9} {'p50 tok':>8} {'p50 img tok':>11} {'no_eff':>6} {'rep':>4} {'cost':>7}")
-    out += ["", hdr, "-" * len(hdr)]
-    tasks = sorted({r["task"] for r in rows})
-    tot = defaultdict(list)
-    for t in tasks + ["ALL"]:
-        rs = [r for r in rows if r["task"] == t] if t != "ALL" else rows
-        ok = sum(r["success"] for r in rs)
-        tok = [(r.get("input_tokens") or 0) + (r.get("output_tokens") or 0) for r in rs if r.get("input_tokens") is not None]
-        line = (f"{t:28} {ok:>2}/{len(rs):<2} {_f(_q([r['wall_s'] for r in rs], .5), '{:.1f}'):>8} "
-                f"{_f(_q([r.get('agent_wall_s') for r in rs], .5), '{:.1f}'):>9} "
-                f"{_f(_q([r.get('think_time_s') for r in rs], .5), '{:.1f}'):>9} "
-                f"{_f(_q([r.get('tool_time_s') for r in rs], .5), '{:.1f}'):>8} "
-                f"{_f(_q([r['steps'] for r in rs], .5)):>9} {_f(_q([r.get('turns') for r in rs], .5)):>9} "
-                f"{_f(_q(tok, .5)):>8} {_f(_q([r.get('image_est_tokens') for r in rs], .5)):>11} "
-                f"{sum(r.get('no_effect') or 0 for r in rs):>6} {sum(r.get('repeats') or 0 for r in rs):>4} "
-                f"{_f(sum(r.get('cost_usd') or 0 for r in rs), '${:.2f}'):>7}")
-        if t == "ALL":
-            out.append("-" * len(hdr))
-        out.append(line)
+    from .arm_summary import task_tables
+    out.extend(task_tables(rows))
+    out += ["", "Pooled tool diagnostics for selected runs (descriptive only):"]
     # per tool
     by = defaultdict(list)
     for c in calls:

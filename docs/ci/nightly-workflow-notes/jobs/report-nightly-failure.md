@@ -7,3 +7,4 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 - `runs-on`: [2026-11-26-report-nightly-failure-3.md](../2026-11-26-report-nightly-failure-3.md)
 - `actions`: [2026-11-28-report-nightly-failure-comments.md](../2026-11-28-report-nightly-failure-comments.md)
 - step `Mint the cmux bot App token for the report`: [2026-12-13-report-nightly-failure-l9280.md](../2026-12-13-report-nightly-failure-l9280.md)
+- `environment`: [nightly-workflow-notes.md#note-56](../../nightly-workflow-notes.md#note-56)

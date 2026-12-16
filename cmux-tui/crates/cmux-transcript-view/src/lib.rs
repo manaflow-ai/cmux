@@ -102,7 +102,7 @@ impl Row {
 
 /// The page's glyph advances, in CSS px: printable ASCII measured once by the Worker's canvas, and one
 /// width for every other character.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Advance {
     ascii: [f32; 95],
     other: f32,
@@ -145,6 +145,8 @@ pub struct Line<'a> {
 #[derive(Debug, Default)]
 pub struct Transcript {
     rows: VecDeque<Row>,
+    /// Glyph metrics used by every cached wrap, including currently hidden rows.
+    wrap_advance: Option<Advance>,
 }
 
 impl Transcript {
@@ -259,6 +261,13 @@ impl Transcript {
     /// The lines the viewport shows, top to bottom: the newest row's last line sits `pad` above the
     /// bottom, each row `gap` below the one before it.
     pub fn layout(&mut self, view: &View, advance: &Advance) -> Vec<Line<'_>> {
+        // A new measurement can change wrapping without changing the viewport's width.
+        if self.wrap_advance.as_ref() != Some(advance) {
+            self.wrap_advance = Some(advance.clone());
+            for row in &mut self.rows {
+                row.wrap = None;
+            }
+        }
         let width = (view.width - 2.0 * view.pad).max(view.line_height);
         let bits = width.to_bits();
         let mut out = Vec::new();
