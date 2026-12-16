@@ -120,7 +120,8 @@ class ResolveReleaseClientTest(unittest.TestCase):
         job = m.group(1)
         self.assertRegex(job, r"(?m)^      actions: write$")
         self.assertIn("run: scripts/cmux-next/release-resolve-cmux-tui-client.sh", job)
-        self.assertRegex(job, r"GH_TOKEN: \$\{\{ github\.token \}\}")
+        self.assertRegex(job, r"GH_TOKEN: \$\{\{ env\.CI_POOL_GH_TOKEN \|\| github\.token \}\}")
+        self.assertRegex(job, r"GH_TOKEN_SPARES: \$\{\{ env\.CI_POOL_GH_TOKEN_SPARES \}\} \$\{\{ github\.token \}\}")
         self.assertNotIn("pin-cmux-tui.sh resolve-exact", job, "the job must not wait without requesting")
 
     def test_every_release_source_checkout_is_pinned_to_event_commit(self) -> None:

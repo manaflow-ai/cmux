@@ -121,10 +121,16 @@ pub(super) fn signed_out_refusal(
     signed_in_on_file: Option<bool>,
 ) -> Option<String> {
     let lower = message.to_ascii_lowercase();
-    (family == "gemini"
+    // With `NO_BROWSER=true`, Gemini CLI rejects stale/invalid cached OAuth creds with
+    // "Manual authorization is required..." or "Failed to authenticate with user code."
+    // even while `oauth_creds.json` is still on disk (`signed_in_on_file == Some(true)`).
+    let gemini_manual_auth = family == "gemini"
+        && (lower.contains("manual authorization is required")
+            || lower.contains("failed to authenticate with user code"));
+    let gemini_missing_key = family == "gemini"
         && signed_in_on_file != Some(true)
-        && lower.contains("gemini api key is missing"))
-    .then(|| {
+        && lower.contains("gemini api key is missing");
+    (gemini_manual_auth || gemini_missing_key).then(|| {
         "Authentication required: Gemini CLI is not signed in. Run `gemini` and sign in with \
          Google."
             .to_owned()
