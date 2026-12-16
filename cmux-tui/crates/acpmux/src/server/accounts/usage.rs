@@ -276,6 +276,7 @@ async fn antigravity(
     let signed_in = tokio::task::spawn_blocking(move || {
         check.join("antigravity-cli/antigravity-oauth-token").is_file()
             || check.join("antigravity-acp/acp_token.json").is_file()
+            || crate::agent_login::antigravity_keychain::present(&check)
     })
     .await
     .map_err(|e| RpcError::internal(e.to_string()))?;
