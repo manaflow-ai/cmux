@@ -1324,7 +1324,7 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_runner_label_policy.py
 
-      - name: Validate glaeda-* runner-label deprecation ratchet
+      - name: Validate glaeda-* -> mac-* runner-label deprecation ratchet
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_glaeda_label_ratchet.py
 
