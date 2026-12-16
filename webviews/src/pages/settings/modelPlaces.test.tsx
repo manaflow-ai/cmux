@@ -225,3 +225,19 @@ test("two ChatGPT workspaces with the same email and plan have independent contr
   expect(stack!.items.map(stackItemPlace)).toEqual(["both", "local"]);
   expect(stack!.items.map((row) => row.members?.length)).toEqual([1, 1]);
 });
+
+test("Cloud filters unsupported routes even though the internal bridge is absent from the visible harnesses", async () => {
+  page = await renderPage({
+    path: "/settings/cloud",
+    setup: (provider) => {
+      provider.harnesses = { ...provider.harnesses, cloudBridge: true, harnesses: [] };
+      provider.models = structuredClone(chosen);
+    },
+  });
+  const cloud = card(page, "cloudModels");
+  expect(places(cloud).chatgpt).toBe("both");
+  expect(cloud.querySelector('[data-connection="openrouter-key"]')).toBeNull();
+  await click(cloud.querySelector("[data-models-add]")!);
+  expect(document.querySelector('[data-models-choice="chatgpt"]')).not.toBeNull();
+  expect(document.querySelector('[data-models-choice="copilot"]')).toBeNull();
+});

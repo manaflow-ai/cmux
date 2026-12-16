@@ -69,7 +69,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   // Particle is left out while its release flag is off: the Included models section, and every connection
   // that runs Particle's inference (an endpoint the person added at Particle's API; experiments/particleGate.ts).
   const cloudOn = useReleaseFlag("cloudRelease");
-  const bridge = harnesses?.harnesses.some((h) => h.id === "cloud-v2") ?? false;
+  const bridge = harnesses?.cloudBridge === true;
   const particleOn = useReleaseFlag("particleInferenceRelease");
   const search = useSearch({ strict: false }) as SettingsSearch;
   const { open } = search;

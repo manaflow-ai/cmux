@@ -117,6 +117,8 @@ public final class SettingsHarnesses {
             "nativeUsage": .object(Dictionary(uniqueKeysWithValues: Self.nativeUsageIds.compactMap { id in
                 accountUsage[id].map { (id, $0) }
             })),
+            // Models needs the routing capability even though the internal harness stays hidden.
+            "cloudBridge": .bool(rows.contains { $0.isCloudBridge }),
             // The Cloud bridge is no harness a person set up (``AcpmuxHarnessRow/isCloudBridge``).
             "harnesses": .array(rows.filter { !$0.isCloudBridge && !$0.hiddenByReleaseGate(particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")) }.map { row -> JSONValue in
                 let health = health[row.id]
