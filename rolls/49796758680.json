@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49796758680",
+  "recorded_at": "2026-12-16T12:42:04Z",
+  "reason": "cmux-tui fcabeaff359f changes the image's cmux-tui (pinned a24f4b4083e7)",
+  "dry_run": false,
+  "cmux_tui": "fcabeaff359ff3761a0366ea04c4aa8473a2ace3",
+  "fixes": [
+    {
+      "sha": "67318e36aee0bcf3496d0b1fbd6312ed0cfdfe1d",
+      "mergedAt": "2026-12-16T12:02:21Z",
+      "subject": "base red: hosts.txt names cmux INTERNAL like privacy.md (#85190)"
+    },
+    {
+      "sha": "5cf1ed85f3673ef5e0976d94a35c8651fc8ff4e7",
+      "mergedAt": "2026-12-16T03:55:49-08:00",
+      "subject": "acpmux: track Gemini CLI subagents and Antigravity subagent lifecycle (#85277)"
+    },
+    {
+      "sha": "9201bcb273f9c45f8cd3790bf55ca3e7181a3b3a",
+      "mergedAt": "2026-12-16T11:53:19Z",
+      "subject": "Move update health verdict into Rust (#85382)"
+    },
+    {
+      "sha": "0e6d3408b3b1df03ab61424040f14a2d7e39e2f8",
+      "mergedAt": "2026-12-16T03:52:52-08:00",
+      "subject": "test(acpmux): add cross-harness contract and prompt-purity doctor suite (#85469)"
+    },
+    {
+      "sha": "3b5d0c30fc7cd3c940d7022daeab725949bcf7f0",
+      "mergedAt": "2026-12-16T03:48:01-08:00",
+      "subject": "Computer Use: the agent cursor draws again on macOS 27 (the Dock window no longer hides it) (#85582)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T12:42:04Z",
+    "snapshot_id": "sh-99de31831e764a1f866c92dfd33d280c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49796758680): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a9cdd736878929443cc6041cf899ee5460ea7fe0",
+    "image": "cloud-native-auto-fcabeaff-49796758680-1",
+    "revision": "ci-49796758680-1",
+    "at": "2026-12-16T12:42:04Z"
+  },
+  "rolled_back": false
+}
