@@ -3908,6 +3908,8 @@ inputs = [
   "scripts/ci/cmux-tui-test-target.sh",
   "tests/test_ci_daemon_pr_member_steps.py",
   "cmux-tui/crates/cmux-tui-core/*",
+  "cmux-tui/crates/cmux-paste-pacing/*",
+  "cmux-tui/crates/cmux-paste-pacing/src/*",
   "cmux-tui/crates/cmux-tui-core/data/*",
   "cmux-tui/crates/cmux-tui-core/examples/*",
   "cmux-tui/crates/cmux-tui-core/src/*",

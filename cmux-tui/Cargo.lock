@@ -2881,6 +2881,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-paste-pacing"
+version = "0.1.0"
+
+[[package]]
 name = "cmux-phone-core"
 version = "0.1.0"
 dependencies = [
@@ -3948,6 +3952,7 @@ dependencies = [
  "cmux-output-paint",
  "cmux-palette-ranker",
  "cmux-panic-log",
+ "cmux-paste-pacing",
  "cmux-presence",
  "cmux-process",
  "cmux-projection",

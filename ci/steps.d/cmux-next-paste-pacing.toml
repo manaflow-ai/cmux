@@ -1,0 +1,39 @@
+[step.cmux-next-paste-pacing]
+job = "linux"
+tier = "push"
+land_gate = true
+alone = true
+timeout = 300
+title = "Terminal paste pacing unit tests"
+about = "execute the relocated fake-clock tests without compiling the daemon"
+needs = ["rust"]
+inputs = [
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/crates/cmux-paste-pacing/*",
+  "cmux-tui/crates/cmux-paste-pacing/src/*",
+]
+run = '''
+set -euo pipefail
+cd cmux-tui
+# An intact legacy tree can be selected by base comparison; partial relocation must fail.
+if [ ! -f crates/cmux-paste-pacing/Cargo.toml ]; then
+  if [ -f crates/cmux-tui-core/src/paste_pacing.rs ] && [ -f crates/cmux-tui-core/src/paste_pacing_tests.rs ]; then
+    echo "Legacy paste pacing layout"
+    exit 0
+  fi
+  echo "Missing paste pacing crate and legacy tests" >&2
+  exit 1
+fi
+tree="$(cargo tree --locked -p cmux-paste-pacing --prefix none)"
+printf '%s\n' "$tree"
+if [ "$(printf '%s\n' "$tree" | wc -l | tr -d ' ')" -ne 1 ]; then
+  echo "Paste pacing must remain dependency-free" >&2
+  exit 1
+fi
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+cargo test --locked -p cmux-paste-pacing --lib 2>&1 | tee "$log"
+grep -Eq 'test result: ok\. ([7-9]|[1-9][0-9]+) passed; 0 failed; 0 ignored' "$log"
+'''
