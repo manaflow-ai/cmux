@@ -25,7 +25,7 @@ final class OnDeviceLinuxUITests: XCTestCase {
                           "\(look): Linux on this iPhone opens\n\(app.debugDescription)")
             capture("loading", look)
             // The tab strip names the terminal's program; the composer sends to the guest's shell.
-            let composer = app.textViews["Message"].exists ? app.textViews["Message"] : app.textFields["Message"]
+            let composer = app.textViews["terminal.composer.field"].firstMatch
             XCTAssertTrue(composer.waitForExistence(timeout: 30), "\(look): the terminal's composer\n\(app.debugDescription)")
             // Booting: the kernel's log streams in, then the bootstrap clears it for the welcome and prompt.
             if waitForScreen(app, containing: "Linux version", timeout: 60) { capture("booting", look) }
@@ -53,10 +53,7 @@ final class OnDeviceLinuxUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["What should Agent do?"].waitForExistence(timeout: 20),
                           "\(look): the agent tab opens as a new chat\n\(app.debugDescription)")
             capture("agent-empty", look)
-            let field = app.textViews.firstMatch
-            field.tap()
-            field.typeText("List the files in my home folder.")
-            app.buttons["Send"].firstMatch.tap()
+            sendToAgent(app, "List the files in my home folder.")
             // The mock account has no Cloud session: the chat's failed card says so, with Retry.
             XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 60), "\(look): the failed turn offers Retry\n\(app.debugDescription)")
             capture("agent-error", look)
@@ -77,10 +74,7 @@ final class OnDeviceLinuxUITests: XCTestCase {
             let agentTab = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Linux on this'")).firstMatch
             if agentTab.waitForExistence(timeout: 10) { agentTab.tap() } else { app.swipeLeft() }
             XCTAssertTrue(app.staticTexts["What should Agent do?"].waitForExistence(timeout: 20))
-            let field = app.textViews.firstMatch
-            field.tap()
-            field.typeText("Look around, then write and run a Fibonacci script in Lua.")
-            app.buttons["Send"].firstMatch.tap()
+            sendToAgent(app, "Look around, then write and run a Fibonacci script in Lua.")
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'uname -sr'")).firstMatch
                 .waitForExistence(timeout: 60), "\(look): the first command's card\n\(app.debugDescription)")
             capture("agent-running", look)
@@ -90,7 +84,7 @@ final class OnDeviceLinuxUITests: XCTestCase {
             // The person's shell sees the agent's file: the same machine.
             let shTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'sh'")).firstMatch
             if shTab.waitForExistence(timeout: 10) { shTab.tap() } else { app.swipeRight() }
-            let composer = app.textViews["Message"].exists ? app.textViews["Message"] : app.textFields["Message"]
+            let composer = app.textViews["terminal.composer.field"].firstMatch
             XCTAssertTrue(composer.waitForExistence(timeout: 30))
             composer.tap()
             composer.typeText("lua /root/fib.lua | tr ' ' +")
@@ -99,6 +93,24 @@ final class OnDeviceLinuxUITests: XCTestCase {
                           "\(look): the agent's file runs in the person's shell (screen: \(screen(app)))")
             capture("agent-file-in-shell", look)
         }
+    }
+
+    /// Types into the agent chat's composer (its field, or the collapsed capsule that opens it) and sends.
+    @MainActor
+    private func sendToAgent(_ app: XCUIApplication, _ text: String) {
+        let field = app.textViews["chat.composer.field"].firstMatch
+        if field.waitForExistence(timeout: 5), field.isHittable {
+            field.tap()
+        } else {
+            let capsule = app.descendants(matching: .any)["agentChat.composer.collapsed"].firstMatch
+            XCTAssertTrue(capsule.waitForExistence(timeout: 10), "no agent composer\n\(app.debugDescription)")
+            capsule.tap()
+        }
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the agent composer's field")
+        field.typeText(text)
+        let send = app.buttons["Send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "the agent composer's Send")
+        send.tap()
     }
 
     /// The terminal's rows as text (DEBUG `-cmux-mobile-terminal-text-probe`, TerminalTextProbe).
