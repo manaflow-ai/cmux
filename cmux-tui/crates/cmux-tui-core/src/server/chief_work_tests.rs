@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 fn session(id: &str, tags: Value) -> Value {
     json!({"sessionId": id, "name": id, "status": "idle", "tags": tags})

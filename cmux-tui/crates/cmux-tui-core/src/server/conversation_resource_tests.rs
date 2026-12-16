@@ -6,6 +6,7 @@
 use super::super::*;
 use super::events::{Step, step};
 use crate::conversation_store::ConversationEvent;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 
 struct Conn {

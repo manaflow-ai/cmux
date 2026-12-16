@@ -13,6 +13,7 @@
 
 use super::*;
 use crate::panic_free::RecoverPoison;
+use crate::server::MuxClientRegistryExt as _;
 
 /// The commands hostd's Cloud ACP adapter sends (`cloud_acp.rs`, `services.rs`
 /// `cloud_mobile_handshake`), and the read verbs the remote Cloud mobile path already allows.

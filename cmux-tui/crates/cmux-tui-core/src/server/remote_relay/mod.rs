@@ -36,6 +36,7 @@ use super::{ClientTransport, Command, MessageWriter, Mux, Response};
 use crate::remote_relay_state::{
     BindRefused, LinkPeer, RelayLock, StreamPolicy, lock_checked, remote_participant,
 };
+use crate::server::MuxClientRegistryExt as _;
 
 pub use gate::ConversationGate;
 

@@ -15,6 +15,7 @@ use super::page_files;
 use super::*;
 use crate::net_keepalive::{WebSocketKeepalive, enable_tcp_keepalive};
 use crate::pairing::CredentialMatch;
+use crate::server::MuxClientRegistryExt as _;
 
 /// A running opt-in WebSocket listener. Dropping it stops accepts and closes clients.
 pub struct WebSocketServer {

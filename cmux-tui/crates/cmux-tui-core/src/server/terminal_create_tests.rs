@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// The prelaunched host runs the program the create commits, so it
 /// resolves `terminal-frontend-shell-integration-v1` the same way.

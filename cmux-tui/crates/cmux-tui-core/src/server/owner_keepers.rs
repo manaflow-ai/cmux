@@ -73,6 +73,7 @@
 use super::*;
 use crate::event_bus::MuxEventReceiver;
 use crate::panic_free::RecoverPoison;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::orphan_shutdown::MuxOrphanShutdownExt;
 
 /// How long live terminals alone keep an owner no client has reached. A

@@ -46,6 +46,7 @@ use super::agent_session_start::app_tab::{app_host_valid, app_tab_startable};
 use super::agent_session_start::{acpmux_reason, connect, store_host, vm_word};
 use super::{MessageWriter, Refusal, SurfaceId, ok, refuse, refuse_with_data};
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::state::conversation_tabs_store::ConversationTabRecord;

@@ -8,6 +8,7 @@ mod info;
 #[cfg(unix)]
 pub(super) mod machine_catalog;
 mod port;
+pub(crate) use port::MuxClientRegistryExt;
 mod record;
 pub(super) use facts::ClientFacts;
 pub(super) use record::ClientRecord;

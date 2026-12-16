@@ -25,6 +25,7 @@ use crate::SurfaceId;
 use crate::clipboard_read_signal::{CompleteRead, HostRead, HostSignal};
 use crate::request_origin::{ORIGIN_FORBIDDEN, RequestOrigin};
 use crate::resource::TerminalPublicId;
+use crate::server::MuxClientRegistryExt as _;
 
 pub(super) const CAPABILITY: &str = "terminal-clipboard-read-v1";
 /// The longest terminal list one subscribe carries (input validation of one request).

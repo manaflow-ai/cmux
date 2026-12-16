@@ -9,6 +9,7 @@
 //! The count is a count of serializations, so a loaded host does not change it.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use crate::state::conversation_tabs_store::{
     AGENT_SESSION_TABS_CAPABILITY, CLOSED_CONVERSATION_TABS_CAPABILITY,

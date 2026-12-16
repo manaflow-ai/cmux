@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::origin_gate::role_for_test;
 use crate::server::*;
 

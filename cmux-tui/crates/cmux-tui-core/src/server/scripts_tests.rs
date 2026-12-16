@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::SurfaceOptions;
 use crate::scripts::router::{DaemonRouter, STREAMS};
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::{BoundedOutbound, ClientTransport, QueuedSink};
 
 /// A connection over `transport`, bound to an agent when `agent`.

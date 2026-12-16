@@ -2,6 +2,7 @@
 //! dial reaches the chat verbs only, stamped with the member the token names; its prompts steer
 //! like the owner's; answers, held-prompt decisions, starts, shares and terminals stay the owner's.
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach_tests::{Client, FakeAcpmux, Fixture, SESSION, agent_tab};
 

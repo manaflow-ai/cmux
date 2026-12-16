@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 pub(super) struct ImagePasteRequest {
     pub surface: SurfaceId,

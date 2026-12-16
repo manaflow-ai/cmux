@@ -15,6 +15,7 @@ use super::loopback_forward::{
     REMOTE_EGRESS_CAPABILITY, classify_egress_host, classify_target, egress_ip_allowed,
 };
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::loopback_forward::MuxLoopbackForwardExt;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 

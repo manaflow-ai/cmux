@@ -22,6 +22,7 @@ use super::{MessageWriter, Mux};
 use crate::request_origin::page_router_table::{self, Routed};
 use crate::request_origin::{HelloRole, OriginClaim, RequestOrigin, forbidden};
 use crate::resource::{PROTOCOL, RequestId, ResourceError, ResponseEnvelope};
+use crate::server::MuxClientRegistryExt as _;
 use std::sync::Arc;
 
 /// A routed request's envelope: the catalog envelope's members (no launch

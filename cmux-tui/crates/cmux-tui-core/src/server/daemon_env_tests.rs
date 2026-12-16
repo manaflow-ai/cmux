@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 const CAPABILITY: &str = "terminal-frontend-shell-integration-v1";
 const SHIM_DIR: &str = "/daemon/cmux-tui/shims";

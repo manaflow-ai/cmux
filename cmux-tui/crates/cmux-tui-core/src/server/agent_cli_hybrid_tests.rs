@@ -16,6 +16,7 @@ use super::tests::captured_writer;
 use super::{
     BoundedOutbound, ClientTransport, Command, MessageWriter, disconnect_client, handle_command,
 };
+use crate::server::MuxClientRegistryExt as _;
 use crate::{Mux, Surface, SurfaceOptions};
 
 fn command(value: Value) -> Command {

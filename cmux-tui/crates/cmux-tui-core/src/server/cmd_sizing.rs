@@ -18,6 +18,7 @@ use crate::SurfaceId;
 use crate::WorkspaceId;
 use crate::mux::clamp_terminal_size;
 use crate::mux::host_policy::HostSizeMode;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::sizing_policy::TerminalSizingPolicy;
 use serde_json::Value;

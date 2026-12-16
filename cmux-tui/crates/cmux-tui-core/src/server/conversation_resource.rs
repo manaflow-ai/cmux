@@ -32,6 +32,7 @@ use crate::server::remote_relay::MuxRemoteRelayExt;
 #[path = "conversation_events.rs"]
 mod events;
 
+use crate::server::MuxClientRegistryExt as _;
 use ResourceOperation as Operation;
 
 pub(super) const fn handles(operation: ResourceOperation) -> bool {

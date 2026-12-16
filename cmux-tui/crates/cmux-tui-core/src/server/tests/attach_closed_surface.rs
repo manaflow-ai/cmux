@@ -14,6 +14,7 @@
 //! test-category: guard why=a definite attach refusal must stay distinguishable from a transient one
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// The reply to one `attach-surface` line of a new connection (a stream's
 /// events come before it and are skipped).

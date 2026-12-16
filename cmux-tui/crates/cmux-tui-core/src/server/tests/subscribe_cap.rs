@@ -4,6 +4,7 @@
 //! loop must not grow the daemon's threads without bound.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 const CAP: usize = EVENT_SUBSCRIPTIONS_PER_CLIENT_CAPACITY;
 

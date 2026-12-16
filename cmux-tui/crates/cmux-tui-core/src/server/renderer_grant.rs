@@ -12,6 +12,7 @@
 
 use super::*;
 use crate::request_origin::RequestOrigin;
+use crate::server::MuxClientRegistryExt as _;
 use crate::terminal_host_runtime::RendererGrantFailure;
 
 const FORBIDDEN: &str = "origin.forbidden";

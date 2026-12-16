@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach_tests::agent_tab;
 use crate::server::line_value::LineValue;
 use crate::server::remote_relay::revocation::MuxRevocationExt;

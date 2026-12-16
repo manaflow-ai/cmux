@@ -30,7 +30,14 @@ pub(super) const ASKABLE_FILE: &str = "agent-transfer-receives.json";
 /// and the calls that may be making more.
 const MAX_ASKABLE: usize = MAX_RECEIVES + MAX_SETTLED + MAX_CALLS;
 
-impl AskableReceive {
+/// `server`'s methods on [`AskableReceive`] (RFD 0174 step 5c: another crate may not add inherent methods to
+/// `AskableReceive`, so they are a trait `server` implements).
+pub(super) trait AskableReceiveExt {
+    fn well_formed(&self) -> bool;
+    fn fresh(&self, now: u64) -> bool;
+}
+
+impl AskableReceiveExt for AskableReceive {
     fn well_formed(&self) -> bool {
         is_plain_id(&self.receive) && is_plain_id(&self.transfer) && is_plain_id(&self.session)
     }

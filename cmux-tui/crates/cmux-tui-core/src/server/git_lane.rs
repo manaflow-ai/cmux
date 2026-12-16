@@ -86,6 +86,7 @@ use crate::diagnostics::request_log;
 use crate::panic_free::RecoverPoison;
 use crate::resource::{ResourceError, ResourceOperation};
 use crate::resource_router::ParsedResourceRequest;
+use crate::server::MuxClientRegistryExt as _;
 use crate::stream_interrupt::StreamInterrupt;
 
 /// Git reads that run at one time, in the whole daemon. Small and fixed:

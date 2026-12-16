@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 use super::{LinkShare, MAX_SAVED_BYTES, MAX_SHARES, fits, room};
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
+use crate::server::agent_transfer::AgentTransfersMoveExt as _;
 use crate::server::agent_transfer::state_file::{read_trusted, save};
 use serde_json::Value;
 use std::path::Path;

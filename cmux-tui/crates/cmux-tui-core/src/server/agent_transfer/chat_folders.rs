@@ -25,6 +25,7 @@ use serde_json::{Map, Value, json};
 
 use crate::mux::Mux;
 use crate::panic_free::JsonFields;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach::agent_session_link::{AcpmuxLink, NotMac, mac_rules};
 use crate::server::agent_transfer::MuxAgentTransferExt;
 use crate::server::remote_relay::MuxRemoteRelayExt;

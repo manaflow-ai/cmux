@@ -26,6 +26,7 @@
 use std::io::Read;
 use std::sync::OnceLock;
 
+use crate::server::MuxClientRegistryExt as _;
 use cmux_link::app_caller::PeerToken;
 /// The proof math, for clients and tests of other crates.
 pub use cmux_local_auth::frontend_proof;

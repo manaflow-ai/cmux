@@ -18,6 +18,7 @@ use super::get_surface;
 use super::require_browser;
 use crate::Mux;
 use crate::SurfaceId;
+use crate::server::MuxClientRegistryExt as _;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;

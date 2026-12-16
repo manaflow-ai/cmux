@@ -9,6 +9,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::{MessageWriter, Mux, PageParams, Refusal, attach, refuse};
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 
 pub const AGENT_SESSION_OBSERVE_CAPABILITY: &str = "agent-session-observe-v1";

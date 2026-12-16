@@ -75,6 +75,7 @@ use super::{
     mark_client_attached, require_pty, rollback_failed_attach,
     spawn_attach_notification_stream_gated, terminal_colors_json,
 };
+use crate::server::MuxClientRegistryExt as _;
 use crate::stream_interrupt::StreamInterrupt;
 use crate::surface::snapshot_attach::{
     DEFAULT_VIEWER_BACKLOG_BYTES, LocalReadySnapshot, SNAPSHOT_DIGEST_IDLE, SnapshotAdmission,

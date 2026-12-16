@@ -19,6 +19,7 @@ use crate::resource::{
     BrowserPublicId, ClientPublicId, ContentPublicId, ResourceError, Selector, SessionPublicId,
     TerminalPublicId,
 };
+use crate::server::MuxClientRegistryExt as _;
 use crate::{MuxEvent, SurfaceId, SurfaceKind};
 
 pub(super) fn resource_session_id(

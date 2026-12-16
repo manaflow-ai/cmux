@@ -1,5 +1,6 @@
 //! Link shares: the owner's verbs, redeem, the guest binding, expiry and a restart.
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach_tests::{
     Client, FakeAcpmux, Fixture, SESSION, WAIT, agent_tab, assert_code, mux_with, terminal_pane,
 };

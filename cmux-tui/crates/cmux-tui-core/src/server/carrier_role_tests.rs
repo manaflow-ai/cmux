@@ -2,6 +2,7 @@
 //! person's own frames after it cannot replace or raise it.
 use super::super::*;
 use crate::server::AgentStartHost;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach::Refusal;
 use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;

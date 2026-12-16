@@ -97,6 +97,7 @@ pub(super) fn scope(
 
 // The shares' owner check reads it for a Drive grant (agent_session_shares.rs `handle`).
 use super::agent_session_link::mac_rules;
+use crate::server::MuxClientRegistryExt as _;
 
 pub(super) fn author(mux: &Mux, client: u64) -> Option<Value> {
     let authors = &mux.control_clients().agent_sessions.proxy_authors;

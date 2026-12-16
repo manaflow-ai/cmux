@@ -5,6 +5,7 @@
 //! terminal pane.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 struct Wire {

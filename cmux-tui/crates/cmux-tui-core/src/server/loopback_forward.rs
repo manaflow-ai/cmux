@@ -41,6 +41,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{MessageWriter, OutboundStream, Response, send_response};
+use crate::server::MuxClientRegistryExt as _;
 use crate::stream_interrupt::StreamInterrupt;
 use crate::{mux::Mux, panic_free::RecoverPoison};
 

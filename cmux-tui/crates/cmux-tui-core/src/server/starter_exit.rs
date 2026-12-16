@@ -19,6 +19,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// How often a stop that found another handoff running (a client's
 /// `shutdown-daemon`, a version handoff) tries again, until that handoff

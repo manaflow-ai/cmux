@@ -13,6 +13,7 @@
 extern crate self as cmux_tui_core;
 
 mod access_request_store;
+mod activity_stream;
 mod agent_hook_question;
 mod agent_hooks;
 pub mod agent_launch;
@@ -50,6 +51,7 @@ mod lock_rank;
 pub mod machine_state_push;
 pub mod remote_host;
 /// `list-workspaces {since}` state that `Mux` holds; the request side is `server::list_workspaces_delta`.
+mod share_fork_mask;
 pub(crate) mod workspace_delta;
 /// The cloud conversations proxy; its own crate, re-exported at the old path.
 pub use cmux_tui_cloud_conversations as cloud_conversations;

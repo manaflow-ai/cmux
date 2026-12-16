@@ -1,6 +1,7 @@
 //! Workspace selector conflicts, provider-managed locking, identify capabilities, protocol key input and window titles.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]

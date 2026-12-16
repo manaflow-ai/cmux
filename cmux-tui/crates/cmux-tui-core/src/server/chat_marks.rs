@@ -10,18 +10,27 @@ use serde_json::{Value, json};
 use super::{AcpmuxLink, LinkError};
 use crate::chat_mark_error::ChatMarkError;
 use crate::mux::chat_index::{PIN_TAG, PINNED};
+use crate::server::MuxClientRegistryExt as _;
 
 /// How long a mark waits for acpmux: it answers once the change is on disk.
 const MARK_TIMEOUT: Duration = Duration::from_secs(10);
 
-impl crate::mux::Mux {
+/// `server`'s methods on [`Mux`] (RFD 0174 step 5c: another crate may not add inherent methods to
+/// `Mux`, so they are a trait `server` implements).
+pub(crate) trait MuxChatMarksExt {
     /// `_acpmux/markRead {sessionId}`: clears the chat's unread mark and count.
-    pub(crate) fn acp_chat_mark_read(&self, chat: &str) -> Result<(), ChatMarkError> {
+    fn acp_chat_mark_read(&self, chat: &str) -> Result<(), ChatMarkError>;
+    /// Pins or unpins the chat: acpmux's [`PIN_TAG`] session tag.
+    fn acp_chat_pin(&self, chat: &str, pinned: bool) -> Result<(), ChatMarkError>;
+    fn acp_chat_call(&self, method: &str, params: Value) -> Result<(), ChatMarkError>;
+}
+
+impl MuxChatMarksExt for crate::mux::Mux {
+    fn acp_chat_mark_read(&self, chat: &str) -> Result<(), ChatMarkError> {
         self.acp_chat_call("_acpmux/markRead", json!({"sessionId": chat}))
     }
 
-    /// Pins or unpins the chat: acpmux's [`PIN_TAG`] session tag.
-    pub(crate) fn acp_chat_pin(&self, chat: &str, pinned: bool) -> Result<(), ChatMarkError> {
+    fn acp_chat_pin(&self, chat: &str, pinned: bool) -> Result<(), ChatMarkError> {
         let params = if pinned {
             json!({"sessionId": chat, "set": {PIN_TAG: PINNED}})
         } else {

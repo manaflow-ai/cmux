@@ -1,6 +1,7 @@
 //! Per-client watch leases and their cancellation/acknowledgement fence.
 use super::*;
 use crate::panic_free::JsonFields;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::{Response, send_response};
 use std::collections::HashMap;
 use std::path::PathBuf;

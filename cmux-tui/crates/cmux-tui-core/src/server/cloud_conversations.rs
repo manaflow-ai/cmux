@@ -19,6 +19,7 @@ use crate::conversation_store::LOCAL_USER;
 
 pub(super) use crate::cloud_conversations::CLOUD_CONVERSATIONS_CAPABILITY as CAPABILITY;
 pub(super) use crate::cloud_conversations::CLOUD_SELFHOST_CAPABILITY as SELFHOST_CAPABILITY;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::feed_client_ops::MuxFeedClientOpsExt;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 

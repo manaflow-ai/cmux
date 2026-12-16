@@ -13,6 +13,7 @@ use super::super::agent_session_link::{
 };
 use super::{RECONNECT_PAUSE, RECONNECT_WAIT, Refusal};
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 
 /// A link to acpmux, starting it once when nothing listens (also an
 /// `agent-update-apply`, `agent_update.rs`).

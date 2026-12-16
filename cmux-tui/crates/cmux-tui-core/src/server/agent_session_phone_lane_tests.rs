@@ -5,6 +5,7 @@
 //! own Full access (acpmux `tests/phone_lane.rs`). Every other connection's links are unchanged.
 
 use crate::server::AgentStartHost;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach::proxy::shares::guest::expire_grants;
 use crate::server::agent_session_attach_tests::{

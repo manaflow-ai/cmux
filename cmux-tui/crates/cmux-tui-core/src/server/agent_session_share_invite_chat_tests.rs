@@ -3,6 +3,7 @@
 use super::room::Timing;
 use super::room::tests::{FakeRoom, OWNER_TOKEN};
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach_tests::{
     Client, FakeAcpmux, SESSION, agent_tab, assert_code, mux_with, terminal_pane,
 };

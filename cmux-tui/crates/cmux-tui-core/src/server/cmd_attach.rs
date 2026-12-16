@@ -58,6 +58,7 @@ use crate::SurfaceId;
 use crate::SurfaceKind;
 use crate::browser::BrowserPointerOwner;
 use crate::resource::TerminalPublicId;
+use crate::server::MuxClientRegistryExt as _;
 use crate::sizing_policy::TerminalDetachActor;
 use crate::sizing_policy::detach_reason;
 use crate::stream_interrupt::StreamInterrupt;

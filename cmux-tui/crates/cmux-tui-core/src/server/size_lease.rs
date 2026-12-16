@@ -24,6 +24,7 @@
 //! releases a size reported after it.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use std::collections::HashMap;
 use std::sync::Condvar;
 use std::sync::Mutex;

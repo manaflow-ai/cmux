@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::event_bus::MAX_PENDING_EVENTS;
+use crate::server::MuxClientRegistryExt as _;
 
 type Conn = (u64, MessageWriter, Arc<BoundedOutbound>, Arc<ConnectionSurfaceScheduler>);
 

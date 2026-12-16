@@ -16,6 +16,7 @@
 #![cfg(unix)]
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use base64::Engine;
 use std::sync::mpsc;
 use std::time::Instant;

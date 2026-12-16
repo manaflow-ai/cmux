@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 use super::agent_session_attach_tests::{Client, assert_code, run};
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 pub(super) struct Owner {
     socket: PathBuf,

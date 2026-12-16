@@ -4,6 +4,7 @@
 use super::*;
 use crate::diagnostics::ConnectionStats;
 use crate::diagnostics::LongConnectionsFull;
+use crate::server::MuxClientRegistryExt as _;
 
 const LANE: u64 = MAX_TERMINAL_CONNECTIONS as u64;
 const LONG: u64 = message_writer::long_connection::MAX_LONG_TERMINAL_CONNECTIONS;

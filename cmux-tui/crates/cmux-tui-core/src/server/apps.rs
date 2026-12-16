@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 use super::{MessageWriter, Response, send_response};
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 
 // A sibling file (server/extension_updates.rs), declared here to keep server.rs under its size cap.
 #[cfg(unix)]

@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::origin_gate::{
     advance_origin_clock_for_test, jump_origin_wall_clock_for_test, set_local_peer_for_test,
     set_peer_key_for_test, set_role_for_test, set_verified_app_for_test,

@@ -35,6 +35,7 @@ use serde_json::{Value, json};
 use super::{ClientTransport, Mux};
 use crate::remote_host::agent_share;
 use crate::request_origin::{HelloRole, RequestOrigin};
+use crate::server::MuxClientRegistryExt as _;
 
 const ORIGIN_FORBIDDEN: &str = "origin.forbidden";
 const UNAVAILABLE: &str = "remote_host_unavailable";

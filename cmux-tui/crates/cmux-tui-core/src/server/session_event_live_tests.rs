@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::server::ClientTransport;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::tests::captured_writer;
 use std::time::{Duration, Instant};
 

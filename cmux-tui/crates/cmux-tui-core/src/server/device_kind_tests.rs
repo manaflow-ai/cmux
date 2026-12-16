@@ -3,6 +3,7 @@
 
 use super::tests::{attach_test_view, captured_writer, drain_json, json_command, test_mux};
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// `linux` and `windows` reach clients that sent `open-device-kinds-v1`.
 /// Older clients decode a closed set of kinds, so they read both as

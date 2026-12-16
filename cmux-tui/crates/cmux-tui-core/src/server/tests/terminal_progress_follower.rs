@@ -8,6 +8,7 @@
 //! is no row (`mux/terminal_live.rs`).
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 fn journal_head(mux: &Mux) -> u64 {
     mux.session_journal_head().unwrap()
