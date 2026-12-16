@@ -212,6 +212,7 @@ pub fn new_account(
     let base = match family {
         "codex" => "ChatGPT",
         "claude" => "Claude",
+        "antigravity" => "Antigravity",
         other => other,
     };
     let mut n = accounts
@@ -468,7 +469,7 @@ fn agent_of(family: &str) -> Option<Agent> {
 /// An agent that keeps one login of its own and lists no accounts: a sign-in names its family
 /// and adds no account home (GitHub's add names its login only at finish).
 fn one_login(agent: Agent) -> bool {
-    matches!(agent, Agent::Github | Agent::Antigravity | Agent::OpenCode)
+    matches!(agent, Agent::Github | Agent::OpenCode)
 }
 
 pub(super) async fn handle(
@@ -976,11 +977,14 @@ fn fallback_default_in_config(
     let (dir, state) = routes::places(config);
     let bindings = routes::bindings(&state);
     let builtin_excluded = excluded_id == super::accounts::CLAUDE_LOGIN_ID
+        || excluded_id == super::accounts::ANTIGRAVITY_LOGIN_ID
         || excluded_id == routes::CODEX_LOGIN_ROUTE_ID;
     let was_global_default = bindings.global.as_deref() == Some(excluded_id);
     if !force_was_default {
         let builtin_active = if excluded_id == super::accounts::CLAUDE_LOGIN_ID {
             super::accounts::claude_login_enabled(&bindings)
+        } else if excluded_id == super::accounts::ANTIGRAVITY_LOGIN_ID {
+            super::accounts::antigravity_login_enabled(&bindings)
         } else if excluded_id == routes::CODEX_LOGIN_ROUTE_ID {
             routes::find(dir.as_deref(), excluded_id).is_ok_and(|r| !r.file.disabled)
         } else {
@@ -1008,6 +1012,7 @@ fn fallback_default_in_config(
         if route.id == excluded_id
             || route.id == routes::CODEX_LOGIN_ROUTE_ID
             || route.id == super::accounts::CLAUDE_LOGIN_ID
+            || route.id == super::accounts::ANTIGRAVITY_LOGIN_ID
             || route.file.disabled
             || !route.serves(family)
         {
@@ -1025,6 +1030,9 @@ fn fallback_default_in_config(
                         folder.as_deref().is_some_and(|p| login::signed_in_at(Agent::Claude, p))
                             || super::accounts::claude_login(folder.as_deref()).signed_in
                     }
+                    "antigravity" => folder
+                        .as_deref()
+                        .is_some_and(|p| login::signed_in_at(Agent::Antigravity, p)),
                     _ => false,
                 }
             }
@@ -1082,6 +1090,18 @@ fn fallback_default_in_config(
             order(super::accounts::CLAUDE_LOGIN_ID),
             0,
             super::accounts::CLAUDE_LOGIN_ID.to_owned(),
+            None,
+        ));
+    }
+    if family == "antigravity"
+        && excluded_id != super::accounts::ANTIGRAVITY_LOGIN_ID
+        && super::accounts::antigravity_login_enabled(&bindings)
+        && super::accounts::antigravity_login(None).signed_in
+    {
+        candidates.push((
+            order(super::accounts::ANTIGRAVITY_LOGIN_ID),
+            0,
+            super::accounts::ANTIGRAVITY_LOGIN_ID.to_owned(),
             None,
         ));
     }

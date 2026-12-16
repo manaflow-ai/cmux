@@ -170,8 +170,8 @@ enum Target {
     Read(PathBuf),
     /// A Claude login: in this folder, or the CLI's own (None).
     Claude(Option<PathBuf>),
-    /// Antigravity's own login: agy answers for it (`antigravity_usage.rs`).
-    Antigravity,
+    /// Antigravity's login (default or per-account home): agy answers for it (`antigravity_usage.rs`).
+    Antigravity(Option<PathBuf>),
     Skip(&'static str),
 }
 
@@ -206,7 +206,7 @@ pub(super) async fn handle(
     let home = match target {
         Target::Skip(why) => return Ok(json!({"id": id, "usageLimits": null, "skipped": why})),
         Target::Claude(home) => return claude(hub, id, home, params).await,
-        Target::Antigravity => return antigravity(hub, id).await,
+        Target::Antigravity(home) => return antigravity(hub, id, home).await,
         Target::Read(home) => home,
     };
     let read = async { read(configured, &home).await.map_err(|e| e.message) };
@@ -254,7 +254,7 @@ async fn claude(
 
 /// Antigravity's own login's usage: agy's answer, read again only after [`FRESH`]. agy not
 /// installed, signed out, or agent launches turned off answer `skipped` and start nothing.
-async fn antigravity(hub: &Arc<Hub>, id: String) -> Result<Value, RpcError> {
+async fn antigravity(hub: &Arc<Hub>, id: String, account_home: Option<PathBuf>) -> Result<Value, RpcError> {
     use crate::agent_login::Agent;
     if crate::launch_policy::agent_launch_disabled() {
         return Ok(json!({"id": id, "usageLimits": null, "skipped": "launchesOff"}));
@@ -266,7 +266,7 @@ async fn antigravity(hub: &Arc<Hub>, id: String) -> Result<Value, RpcError> {
     let Some(cli) = cli else {
         return Ok(json!({"id": id, "usageLimits": null, "skipped": "notInstalled"}));
     };
-    let store = cli.store(Agent::Antigravity);
+    let store = account_home.clone().unwrap_or_else(|| cli.store(Agent::Antigravity));
     // A Google sign-in only: a Gemini key has no plan quota to read.
     let check = store.clone();
     let signed_in = tokio::task::spawn_blocking(move || {
@@ -281,7 +281,7 @@ async fn antigravity(hub: &Arc<Hub>, id: String) -> Result<Value, RpcError> {
     let read = async {
         let _turn = READS.acquire().await.map_err(|e| e.to_string())?;
         let home = dirs::home_dir().unwrap_or_else(|| store.clone());
-        antigravity_usage::read(&cli, &home).await.map_err(|e| e.message)
+        antigravity_usage::read(&cli, &home, account_home.as_deref()).await.map_err(|e| e.message)
     };
     cached(&id, store.clone(), read, None).await
 }
@@ -292,7 +292,7 @@ fn target(dir: Option<&Path>, id: &str) -> Result<Target, RpcError> {
         return Ok(Target::Claude(None));
     }
     if id == antigravity_usage::LOGIN_ID {
-        return Ok(Target::Antigravity);
+        return Ok(Target::Antigravity(None));
     }
     let route = routes::find(dir, id).map_err(|e| crate::hub::route_error(&e))?;
     let builtin = id == routes::CODEX_LOGIN_ROUTE_ID;
@@ -305,6 +305,9 @@ fn target(dir: Option<&Path>, id: &str) -> Result<Target, RpcError> {
         [f] if f == "codex" => {}
         [f] if f == "claude" => {
             return Ok(Target::Claude(route.file.account_home.clone().map(PathBuf::from)));
+        }
+        [f] if f == "antigravity" => {
+            return Ok(Target::Antigravity(route.file.account_home.clone().map(PathBuf::from)));
         }
         _ if builtin => {}
         _ => return Err(RpcError::invalid_params(format!("{id} is not an account"))),

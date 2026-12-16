@@ -21,6 +21,7 @@ pub fn home_var(family: &str) -> Option<&'static str> {
     match family {
         "claude" => Some("CLAUDE_CONFIG_DIR"),
         "codex" => Some("CODEX_HOME"),
+        "antigravity" => Some("GEMINI_HOME"),
         _ => None,
     }
 }
@@ -88,7 +89,7 @@ pub fn validate(file: &RouteFile) -> Result<(), RouteError> {
     }
     if !matches!(file.families.as_slice(), [family] if home_var(family).is_some()) {
         return Err(RouteError::BadParams(
-            "a route with accountHome serves one family: claude or codex".into(),
+            "a route with accountHome serves one family: claude, codex or antigravity".into(),
         ));
     }
     if !Path::new(home).is_absolute()
@@ -99,7 +100,7 @@ pub fn validate(file: &RouteFile) -> Result<(), RouteError> {
         return Err(RouteError::BadParams(format!("accountHome {home:?} is not an absolute path")));
     }
     // The CLI's own folder is its default login, never a second account.
-    let default = [".claude", ".codex"].map(|d| dirs::home_dir().map(|h| h.join(d)));
+    let default = [".claude", ".codex", ".gemini"].map(|d| dirs::home_dir().map(|h| h.join(d)));
     if default.iter().flatten().any(|d| d == Path::new(home)) {
         return Err(RouteError::BadParams(format!(
             "accountHome {home:?} is the CLI's own folder; pick a new folder for another account"

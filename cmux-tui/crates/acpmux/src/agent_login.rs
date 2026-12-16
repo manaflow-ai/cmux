@@ -292,10 +292,11 @@ impl Agent {
         match self {
             Agent::Claude => Some("CLAUDE_CONFIG_DIR"),
             Agent::Codex => Some("CODEX_HOME"),
+            Agent::Antigravity => Some("GEMINI_HOME"),
             Agent::Grok => Some("GROK_HOME"),
             Agent::Github => Some("GH_CONFIG_DIR"),
             // OpenCode's store follows XDG_DATA_HOME, which names its parent, not the store.
-            Agent::Gemini | Agent::Antigravity | Agent::Cursor | Agent::OpenCode => None,
+            Agent::Gemini | Agent::Cursor | Agent::OpenCode => None,
         }
     }
 
@@ -399,7 +400,12 @@ impl Cli {
         .unwrap_or_else(|| self.home().join(agent.home_dir_name()))
     }
 
-    /// Reads just the presence of the CLI's own sign-in.
+    /// The email of an Antigravity sign-in stored directly under `store`, if any.
+pub fn antigravity_email_at(store: &Path) -> Option<String> {
+    google_account::antigravity_email_at(store)
+}
+
+/// Reads just the presence of the CLI's own sign-in.
     pub(crate) fn has_stored_sign_in(&self, agent: Agent) -> bool {
         stored_sign_in(agent, &self.store(agent), &self.home(), false)
     }
@@ -1315,18 +1321,31 @@ pub async fn start_in_flow(
     }
     let folder = Folder::new(agent)
         .map_err(|e| LoginError::new(reason::FAILED, format!("make a temp folder: {e}")))?;
+    let mut owned_args: Vec<String> = Vec::new();
     let args: &[&str] = match agent {
         Agent::Claude => &["auth", "login", "--claudeai"],
         Agent::Codex if browser => &["login"],
         Agent::Codex | Agent::Grok => &["login", "--device-auth"],
-        Agent::Antigravity => &["acp", "--login"],
+        Agent::Antigravity => {
+            if let Some(dir) = cli.var("GEMINI_HOME").filter(|v| !v.is_empty()) {
+                owned_args = vec!["acp".into(), "--login".into(), "--gemini-dir".into(), dir.to_owned()];
+                &[]
+            } else {
+                &["acp", "--login"]
+            }
+        }
         Agent::Gemini => &["-p", "ok"],
         Agent::Cursor => &["login"],
         Agent::Github => &GITHUB_LOGIN_ARGS,
         // Refused above (`signs_in_by_link`).
         Agent::OpenCode => &[],
     };
-    let mut cmd = cli.command(args, &folder.0);
+    let arg_refs: Vec<&str> = if owned_args.is_empty() {
+        args.to_vec()
+    } else {
+        owned_args.iter().map(String::as_str).collect()
+    };
+    let mut cmd = cli.command(&arg_refs, &folder.0);
     if agent == Agent::Claude {
         let shim = folder.browser_shim().map_err(|e| {
             LoginError::new(reason::FAILED, format!("make the sign-in's browser: {e}"))

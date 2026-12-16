@@ -66,6 +66,9 @@ pub const CODEX_LOGIN_ROUTE_ID: &str = "codex-login";
 /// The built-in route id for the Claude Code CLI's own signed-in login.
 pub const CLAUDE_LOGIN_ROUTE_ID: &str = "claude-login";
 
+/// The built-in route id for the Antigravity CLI's own signed-in login.
+pub const ANTIGRAVITY_LOGIN_ROUTE_ID: &str = "antigravity-login";
+
 /// Whether the Codex CLI is signed in in `home` (its `CODEX_HOME`), else in `~/.codex`: an
 /// `auth.json` with tokens or an API key, never an empty or broken one.
 pub fn codex_signed_in(home: Option<&Path>) -> bool {
@@ -1200,6 +1203,7 @@ pub(crate) fn remove_with<T, E>(
     if route.path.as_os_str().is_empty()
         || route.id == CODEX_LOGIN_ROUTE_ID
         || route.id == CLAUDE_LOGIN_ROUTE_ID
+        || route.id == ANTIGRAVITY_LOGIN_ROUTE_ID
     {
         return Err(route_error(RouteError::BadParams("built-in routes cannot be removed".into())));
     }
@@ -1254,6 +1258,7 @@ fn cleanup_unused_account_home(dir: Option<&Path>, route: &Route, accounts_root:
     if route.file.kind != RouteKind::DirectSubscription
         || route.id == CODEX_LOGIN_ROUTE_ID
         || route.id == CLAUDE_LOGIN_ROUTE_ID
+        || route.id == ANTIGRAVITY_LOGIN_ROUTE_ID
     {
         return;
     }

@@ -49,7 +49,9 @@ fn params_of(file: &routes::RouteFile) -> Value {
 }
 
 fn is_builtin_route_id(id: &str) -> bool {
-    id == routes::CODEX_LOGIN_ROUTE_ID || id == routes::CLAUDE_LOGIN_ROUTE_ID
+    id == routes::CODEX_LOGIN_ROUTE_ID
+        || id == routes::CLAUDE_LOGIN_ROUTE_ID
+        || id == routes::ANTIGRAVITY_LOGIN_ROUTE_ID
 }
 
 fn enrich_route_view(
