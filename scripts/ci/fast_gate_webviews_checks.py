@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import contextlib
 import json
 import os
 from collections import Counter
@@ -555,6 +556,49 @@ def bun_install(cwd: Path) -> int:
 # removes the holders whose owner is gone, as fast-gates-base-* and ci-receipt-* do (tests/test_ci_holder_sweep.py).
 HOLDER_PREFIX = "fast-gate-webviews-base-"
 
+CHANGED_FILES_ENV = "CMUX_WEB_LINT_CHANGED_FILES"
+
+
+@contextlib.contextmanager
+def changed_files_scope(repo: Path, base: str):
+    """Scope PR checks to files changed from BASE, while leaving push checks as full scans."""
+    if not base:
+        yield
+        return
+    listed = subprocess.run(
+        ["git", "-C", str(repo), "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", base, "HEAD"],
+        capture_output=True,
+        text=True,
+    )
+    if listed.returncode != 0:
+        safe_print(f"webviews checks: could not list files changed from {base[:12]}; running the full scan", flush=True)
+        yield
+        return
+    handle, path = tempfile.mkstemp(prefix="web-lint-changed-", suffix=".txt")
+    previous = os.environ.get(CHANGED_FILES_ENV)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as output:
+            output.write(listed.stdout)
+        os.environ[CHANGED_FILES_ENV] = path
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop(CHANGED_FILES_ENV, None)
+        else:
+            os.environ[CHANGED_FILES_ENV] = previous
+        Path(path).unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def full_scan_scope():
+    """Base comparisons must scan every source file, independent of the PR's changed-file list."""
+    previous = os.environ.pop(CHANGED_FILES_ENV, None)
+    try:
+        yield
+    finally:
+        if previous is not None:
+            os.environ[CHANGED_FILES_ENV] = previous
+
 
 def sweep_dead_holders(prefix: str) -> int:
     """ci_scratch.sweep (one sweep for every holder of this kind), with its worktree prune."""
@@ -634,6 +678,9 @@ def main(argv: list[str] | None = None) -> int:
     infra: list[str] = []  # killed twice (crash_retried()): infra reds, not findings
     shown: dict[str, list[str]] = {}  # a failed check's findings, for --advisory-out
     try:
+        scope = changed_files_scope(repo, args.base)
+        scope.__enter__()
+        scope_active = True
         # The checks are independent reads of the one installed tree: run them side by side (the serial sum was
         # 280 s of 35 checks on 2026-11-28, the longest 63 s), then judge them in CHECKS order so the output and
         # the base comparison read as before. WEBVIEWS_CHECKS_JOBS=1 restores the serial order.
@@ -667,13 +714,14 @@ def main(argv: list[str] | None = None) -> int:
                 if check == "check:refresh-exports" and not (base_webviews / "scripts/check-refresh-exports.mjs").is_file():
                     continue
                 base_to_run.append(check)
-            if len(base_to_run) > 1 and jobs > 1:
-                base_pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(base_to_run)))
-                base_futures = {c: base_pool.submit(run_check, base_webviews, c) for c in submit_order(base_to_run)}
-                base_done = {c: base_futures[c].result() for c in base_to_run}
-                base_pool.shutdown(wait=True)
-            else:
-                base_done = {c: run_check(base_webviews, c) for c in submit_order(base_to_run)}
+            with full_scan_scope():
+                if len(base_to_run) > 1 and jobs > 1:
+                    base_pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(base_to_run)))
+                    base_futures = {c: base_pool.submit(run_check, base_webviews, c) for c in submit_order(base_to_run)}
+                    base_done = {c: base_futures[c].result() for c in base_to_run}
+                    base_pool.shutdown(wait=True)
+                else:
+                    base_done = {c: run_check(base_webviews, c) for c in submit_order(base_to_run)}
         for check in checks:
             orig_code, orig_output = done[check]
             code, output, killed, retry_output = merge_judged[check]
@@ -738,6 +786,8 @@ def main(argv: list[str] | None = None) -> int:
                 safe_print(f"  {line}", flush=True)
                 safe_print(f"::{'warning' if advisory else 'error'} title=webviews {check}::{line}", flush=True)
     finally:
+        if 'scope_active' in locals() and scope_active:
+            scope.__exit__(None, None, None)
         pool.shutdown(wait=True, cancel_futures=True)
         if base_pool is not None:
             base_pool.shutdown(wait=True, cancel_futures=True)
