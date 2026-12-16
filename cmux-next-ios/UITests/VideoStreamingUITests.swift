@@ -207,8 +207,9 @@ final class VideoStreamingUITests: XCTestCase {
         var args: [Any] = ["Video, \(length)"]
         if let messageID { format += " AND identifier == %@"; args.append("conversation.message.\(messageID)") }
         let row = app.cells.matching(NSPredicate(format: format, argumentArray: args)).firstMatch
-        // The demo writes its recording on first launch (tens of seconds on a simulator).
-        try require(row.waitForExistence(timeout: 120), "the \(length) video's row", app)
+        // The demo writes its 30 MB recording on the first launch: about a minute on a warm
+        // simulator, over two on one made fresh for the run.
+        try require(row.waitForExistence(timeout: 300), "the \(length) video's row", app)
         pause(1.0)
         return row
     }
