@@ -2324,6 +2324,9 @@ FAKE_BUN = textwrap.dedent("""\
     if [ "$2" = check:bundle-matrix ] && [ -n "$BUNDLE_LOG" ]; then
         printf '%s\\n' "$*" >> "$BUNDLE_LOG"
     fi
+    if [ "$2" = check:stable-ref-reads ] && [ -n "$SCOPE_LOG" ]; then
+        if [ -n "$CMUX_WEB_LINT_CHANGED_FILES" ]; then cat "$CMUX_WEB_LINT_CHANGED_FILES" >> "$SCOPE_LOG"; else echo full-scan >> "$SCOPE_LOG"; fi
+    fi
     f="findings/$2"
     [ -s "$f" ] || { echo "$2: ok"; exit 0; }
     echo "$2: found"; cat "$f"; exit 1
@@ -2689,6 +2692,20 @@ class WebviewsChecksGate(unittest.TestCase):
         self.assertIn("check:bundle-matrix fails on the base", result.stdout)
         self.assertEqual((self.tmp / "bundle.log").read_text().splitlines(),
                          ["run check:bundle-matrix --no-install"] * 2)
+
+    def test_pr_scope_is_passed_to_merge_and_base_keeps_a_full_scan(self):
+        red = {"check:stable-ref-reads": "  src/a.ts: unstable read\\n"}
+        base = self.findings(red, "base")
+        self.findings(red, "merge")
+        env = {**os.environ, "SCOPE_LOG": str(self.tmp / "scope.log")}
+        result = subprocess.run(
+            [sys.executable, str(WEBVIEWS_CHECKS), "--base", base, "--repo", str(self.repo),
+             "--only", "check:stable-ref-reads"],
+            capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.tmp / "scope.log").read_text().splitlines(),
+                         ["webviews/findings/check:stable-ref-reads", "webviews/marker.txt", "full-scan"])
 
     def test_a_tool_killed_on_the_merge_and_the_base_is_an_infra_red_not_a_finding(self):
         # #68407's push, 2026-11-30: the cgroup's OOM killer stopped tsgolint on the merge and on the base; the two
