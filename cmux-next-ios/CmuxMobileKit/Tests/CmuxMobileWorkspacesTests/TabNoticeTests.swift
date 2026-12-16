@@ -83,7 +83,8 @@ import Testing
             .filter { $0.pathExtension == "swift" }
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
-            #expect(!text.contains("doing: \""), "\(file.lastPathComponent)")
+            // Any quote inside the verb argument, a ternary of two strings included (`pinned ? "pin" : "unpin"`).
+            #expect(text.range(of: #"doing: [^,]*""#, options: .regularExpression) == nil, "\(file.lastPathComponent)")
             #expect(!text.contains("onMac(\""), "\(file.lastPathComponent)")
             #expect(!text.contains("verb: \""), "\(file.lastPathComponent)")
         }
