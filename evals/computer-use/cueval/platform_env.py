@@ -253,6 +253,23 @@ def mac_close_window(window_id: str) -> None:
         {"action": "perform_action", "perform": "press", "target": {"role": "close_button"}}]})
 
 
+# Windows this harness opened and could not close (by app id): the next start_app of that app closes them
+# again before it decides what is foreign, so one scenario's leftovers never fail the next one.
+_LEFT_OPEN: dict[str, set[str]] = {}
+
+
+def mac_close_windows(app_id: str, ids: set[str], timeout: float = 5.0) -> set[str]:
+    """Close these windows of the app and wait until they are gone; returns the ones still open."""
+    left = set(ids) & mac_window_ids(app_id)
+    deadline = time.monotonic() + timeout
+    while left and time.monotonic() < deadline:
+        for wid in left:
+            mac_close_window(wid)
+        time.sleep(0.3)
+        left &= mac_window_ids(app_id)
+    return left
+
+
 def _pids(proc_name: str) -> set[int]:
     r = subprocess.run(["pgrep", "-x", proc_name], capture_output=True, text=True)
     return {int(x) for x in r.stdout.split()}
@@ -263,6 +280,8 @@ def start_app(app: str, arg, work: str, own: set[str] | frozenset = frozenset())
     windows this trial already opened (an earlier web fixture's browser window), which are not foreign."""
     if platform_name() == "macos":
         bundle, proc, app_id = MAC_APPS[app]
+        if _LEFT_OPEN.get(app_id):
+            _LEFT_OPEN[app_id] = mac_close_windows(app_id, _LEFT_OPEN[app_id])
         before = _pids(proc)
         wins = mac_window_ids(app_id)
         foreign = wins - {str(w) for w in own}
@@ -281,7 +300,14 @@ def stop_app(handle: dict) -> None:
     plat = platform_name()
     app = handle["app"]
     if plat == "macos":
+        # The trial's windows are closed first, also in a copy it started and quits next: a quit app
+        # restores the windows it had at its next launch (Safari's "Failed to open page" for a fixture
+        # port that is gone), and those read as someone else's to the next scenario.
+        mine = mac_window_ids(handle["app_id"]) - handle["windows_before"]
+        left = mac_close_windows(handle["app_id"], mine) if mine else set()
         new = _pids(handle["proc"]) - handle["pids_before"]
+        if left and not new:
+            _LEFT_OPEN.setdefault(handle["app_id"], set()).update(left)
         if new:  # a copy this trial started: quit it
             for pid in new:
                 subprocess.run(["kill", str(pid)], capture_output=True)
@@ -291,9 +317,6 @@ def stop_app(handle: dict) -> None:
                 time.sleep(0.1)
             for pid in _pids(handle["proc"]) & new:
                 subprocess.run(["kill", "-9", str(pid)], capture_output=True)
-        else:  # an app that was already running (Finder, Safari): close only the windows this trial opened
-            for wid in mac_window_ids(handle["app_id"]) - handle["windows_before"]:
-                mac_close_window(wid)
         return
     p = handle.get("popen")
     if p and p.poll() is None:
