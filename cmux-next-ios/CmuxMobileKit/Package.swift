@@ -476,7 +476,8 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
         .package(url: "https://github.com/apple/swift-crypto.git", exact: "3.15.1"),
     ]
     let cryptoTargets: Set<String> = [
-        "CmuxMobileNotifications", "CmuxMobileNotificationsTests", "CmuxMobileTransport", "CmuxMobileTransportTests",
+        "CmuxMobileModel", "CmuxMobileNotifications", "CmuxMobileNotificationsTests", "CmuxMobileTransport",
+        "CmuxMobileTransportTests",
     ]
     for target in package.targets where cryptoTargets.contains(target.name) {
         target.dependencies.append(.product(name: "Crypto", package: "swift-crypto"))
