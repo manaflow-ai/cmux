@@ -141,6 +141,13 @@ fn tailnet_ingress_accepts_device_credentials_but_never_dashboard_phone_or_daemo
     assert!(request_admission(&h, NAME, &req).is_none());
 }
 
+#[test]
+fn tailnet_ingress_admits_the_listener_whois_proof_without_an_app_credential() {
+    let h = hub();
+    let req = format!("wss://{NAME}/").into_client_request().unwrap();
+    assert!(matches!(request_admission(&h, NAME, &req), Some(TailnetAdmission::WhoIs)));
+}
+
 fn certificates() -> (Arc<rustls::ServerConfig>, Arc<rustls::ClientConfig>) {
     let key = rcgen::KeyPair::generate().unwrap();
     let cert = rcgen::CertificateParams::new(vec![NAME.into()]).unwrap().self_signed(&key).unwrap();
@@ -242,6 +249,23 @@ async fn tailnet_ingress_wss_redeems_once_and_reconnects_as_the_paired_device() 
     assert_eq!(close, Message::Close(None), "explicit tailnet stop is not service restart");
     tokio::time::timeout(Duration::from_secs(2), run).await.unwrap().unwrap().unwrap();
     assert_eq!(h.pairing.list()["devices"][0]["connections"], 0);
+}
+
+#[tokio::test]
+async fn tailnet_ingress_wss_serves_a_whois_admitted_connection_as_a_peer() {
+    let h = hub();
+    let req = format!("wss://{NAME}/").into_client_request().unwrap();
+    let (stop, stopped) = watch::channel(false);
+    let (opened, run) = connect(h, req, NAME, stopped).await;
+    let mut ws = opened.unwrap();
+    let hello = rpc(&mut ws, "initialize", json!({"protocolVersion":1})).await;
+    assert_eq!(hello["result"]["_meta"]["acpmux"]["auth"], "peerToken");
+    assert_eq!(hello["result"]["_meta"]["acpmux"]["origin"], "peer");
+    stop.send_replace(true);
+    let close =
+        tokio::time::timeout(Duration::from_secs(2), ws.next()).await.unwrap().unwrap().unwrap();
+    assert_eq!(close, Message::Close(None));
+    tokio::time::timeout(Duration::from_secs(2), run).await.unwrap().unwrap().unwrap();
 }
 
 #[tokio::test]
