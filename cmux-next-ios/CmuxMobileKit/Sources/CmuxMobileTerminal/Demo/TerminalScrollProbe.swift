@@ -28,6 +28,14 @@ import QuartzCore
 ///   reads are background; `leadingEmptyRowsMax`: the longest run of them from the top of the
 ///   page; `topGapMaxPt`: how far below the top bar the document's first row rested.
 ///
+/// - **A fling that crosses a rebuild.** With `tracksTop`, the line at the top of the page is
+///   read on every frame of a deceleration (the fake Mac's history lines are numbered, one a
+///   row), so where the page is does not depend on the screen's own row numbers, which a
+///   rebuild replaces. `fling`: frames in which the rows went back the way they came
+///   (`backFrames`), moved further than a decelerating page can (`jumpFrames`), or were
+///   elsewhere once the page rested (`endJumps`), and the rebuilds placed mid-deceleration
+///   (`rebuildsCrossed`).
+///
 /// Counters the screen reports besides (`count`): what it did on the main thread per frame
 /// while a finger or a fling owned the page. `note` keeps a timeline of what the screen did
 /// (a fetch asked, a reset, a replay parsed, a place restored), in the report's `timeline`.
@@ -66,6 +74,15 @@ public final class TerminalScrollProbe {
         public var held = false
         /// The document's height in content points (its first row is at 0).
         public var contentHeight: CGFloat = 0
+        /// UIKit's deceleration moves the page (no finger on it).
+        public var decelerating = false
+        /// A mirror is being rebuilt and its rows are not placed yet: no row is where its number says.
+        public var rebuilding = false
+        /// How far rebuilds have moved the content under the page so far (points, summed).
+        public var contentMoved: CGFloat = 0
+        /// `tracksTop`: the number of the line at the top of the band a person reads, and that row's
+        /// top below the band's (points). Nil when that row is not a numbered line.
+        public var topLine: (number: Int, below: CGFloat)?
 
         public init(phase: Phase, skip: Bool, offsetY: CGFloat, bottomY: CGFloat, cellHeight: CGFloat, presentedTop: Int,
                     surfaceMinY: CGFloat, legibleTop: CGFloat, legibleBottom: CGFloat, immutableBelow: Int, blank: Bool,
@@ -153,6 +170,25 @@ public final class TerminalScrollProbe {
     private var recent: [String] = []
     private var traceLog: [String] = []
     private var traceAfter = 0
+    /// `-CmuxMobileFloodBenchScrollTrackTop`: the screen reads the line at the top of the page on
+    /// every frame of a deceleration (`Sample.topLine`).
+    public var tracksTop = false
+
+    /// Decelerations as a person sees them, by the numbered line at the top of the page.
+    private struct Fling {
+        var frames = 0, backFrames = 0, jumpFrames = 0, endJumps = 0, rebuildsCrossed = 0
+        var backMaxPt = 0.0, jumpMaxPt = 0.0, endJumpMaxPt = 0.0
+    }
+    private var fling = Fling()
+    private var flingLog: [String] = []
+    /// The deceleration in progress: where the page was in its last tracked frame (points down
+    /// the numbered lines), that frame's move and how long it took, the time since, the way
+    /// the page goes (+1: toward newer rows), how far it has been past an edge and how far it
+    /// has come back.
+    private var flingNow: (at: Double, move: Double, seconds: Double, since: Double, way: Double, past: Double, back: Double)?
+    /// Where the last deceleration left the page, until the page is seen at rest.
+    private var flingEnded: (at: Double, frames: Int)?
+    private var flingMoved: CGFloat = 0
     /// Callers waiting for the gesture in progress to end (`settled`).
     private var settleWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -185,6 +221,11 @@ public final class TerminalScrollProbe {
     public func note(_ text: String) {
         guard timeline.count < 600 else { return }
         timeline.append(String(format: "%.3f %@%@ %@", CACurrentMediaTime() - startedAt, flooding ? "F" : "-", step.isEmpty ? "" : " [\(step)]", text))
+    }
+
+    /// How many of the timeline's notes hold `text`.
+    public func notes(containing text: String) -> Int {
+        timeline.filter { $0.contains(text) }.count
     }
 
     /// Returns once the page is committed with no finger, fling or glide on it.
@@ -249,6 +290,7 @@ public final class TerminalScrollProbe {
         } else {
             swap.bareRunMs = 0
         }
+        if tracksTop, let sample { trackFling(sample, seconds: frame.interval) }
         guard let sample, !sample.skip, sample.cellHeight > 0 else {
             lastReading = nil
             lastTopRow = nil
@@ -386,6 +428,70 @@ public final class TerminalScrollProbe {
         }
     }
 
+    /// One frame of a deceleration, or the first frames at rest after one (`tracksTop`).
+    private func trackFling(_ sample: Sample, seconds: Double) {
+        defer { flingMoved = sample.contentMoved }
+        let height = Double(sample.cellHeight)
+        guard height > 0 else { return }
+        // Where the page is, in points down the numbered lines: the same line is the same place
+        // before a rebuild and after it.
+        let at = sample.rebuilding ? nil : sample.topLine.map { Double($0.number) * height - Double($0.below) }
+        guard sample.decelerating else {
+            flingNow = nil
+            // At rest on the rows the fling reached: they are where its last frame left them.
+            guard var ended = flingEnded else { return }
+            flingEnded = nil
+            guard sample.phase == .reading else { return }
+            guard let at else {
+                ended.frames += 1
+                if ended.frames < 20 { flingEnded = ended }
+                return
+            }
+            let moved = abs(at - ended.at)
+            if moved > 1 {
+                fling.endJumps += 1
+                fling.endJumpMaxPt = max(fling.endJumpMaxPt, moved)
+                if flingLog.count < 24 { flingLog.append(String(format: "[%@] at rest %.1f pt from where the fling ended (off=%.1f)", step, at - ended.at, sample.offsetY)) }
+            }
+            return
+        }
+        fling.frames += 1
+        if sample.contentMoved != flingMoved { fling.rebuildsCrossed += 1 }
+        // Past an edge the page is on its rubber band: it comes back by as much as it went out.
+        let past = max(0, Double(-sample.legibleTop), Double(sample.offsetY - sample.bottomY))
+        guard var now = flingNow else {
+            if let at { flingNow = (at, 0, 0, 0, 0, past, 0) }
+            return
+        }
+        now.since += seconds
+        now.past = max(now.past, past)
+        guard let at else {
+            flingNow = now
+            return
+        }
+        let move = at - now.at
+        if now.way == 0, abs(move) > 2 { now.way = move > 0 ? 1 : -1 }
+        if now.way != 0, move * now.way < -1 {
+            now.back += abs(move)
+            if now.back > now.past + 1 {
+                fling.backFrames += 1
+                fling.backMaxPt = max(fling.backMaxPt, now.back - now.past)
+                if flingLog.count < 24 { flingLog.append(String(format: "[%@] back %.1f pt mid-fling (off=%.1f, %.1f past an edge before)", step, abs(move), sample.offsetY, now.past)) }
+            }
+        } else if now.seconds > 0, now.past == 0 {
+            // A decelerating page moves no faster than it did: 1.6 times the last frame's speed
+            // (a late frame is timed by the display link, the move by UIKit's own clock) and three rows.
+            let most = 1.6 * abs(now.move) / now.seconds * now.since + 3 * height
+            if abs(move) > most {
+                fling.jumpFrames += 1
+                fling.jumpMaxPt = max(fling.jumpMaxPt, abs(move) - most)
+                if flingLog.count < 24 { flingLog.append(String(format: "[%@] moved %.1f pt in %.0f ms mid-fling, %.1f at most (off=%.1f)", step, move, now.since * 1000, most, sample.offsetY)) }
+            }
+        }
+        flingNow = (at, move, now.since, 0, now.way, now.past, now.back)
+        flingEnded = (at, 0)
+    }
+
     /// Of the legible rows inside the document: how many, how many show only background, and the
     /// run of those from the top. Nil without a pixel read.
     private static func emptyRows(_ sample: Sample) -> (rows: Int, empty: Int, leading: Int)? {
@@ -486,8 +592,14 @@ public final class TerminalScrollProbe {
             "bareBlankFrames": swap.bareBlankFrames, "ms": swap.ms.rounded(), "bareMs": swap.bareMs.rounded(),
             "longestBareMs": swap.longestBareMs.rounded(),
         ]
+        let flung: [String: Any] = [
+            "frames": fling.frames, "backFrames": fling.backFrames, "jumpFrames": fling.jumpFrames, "endJumps": fling.endJumps,
+            "rebuildsCrossed": fling.rebuildsCrossed, "backMaxPt": (fling.backMaxPt * 10).rounded() / 10,
+            "jumpMaxPt": (fling.jumpMaxPt * 10).rounded() / 10, "endJumpMaxPt": (fling.endJumpMaxPt * 10).rounded() / 10,
+            "log": flingLog,
+        ]
         return ["phases": phases, "gestures": byGesture, "counters": counters, "misplaced": misplacedLog, "blank": blankLog,
-                "rebuilt": rebuilt, "timeline": timeline,
+                "rebuilt": rebuilt, "timeline": timeline, "fling": flung,
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog,
                 "followLag": followLagLog]
     }
