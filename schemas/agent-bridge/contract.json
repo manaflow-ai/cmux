@@ -73,6 +73,7 @@
     "cloud.environment.update": "cloud.environment.update",
     "cloud.folderEnv.read": "cloud.folderEnv.read",
     "cloud.github.setAuthMode": "cloud.github.setAuthMode",
+    "cloud.hybrid.keepCount": "cloud.hybrid.keepCount",
     "cloud.inference.consent": "cloud.inference.consent",
     "cloud.limit.ask": "cloud.limit.ask",
     "cloud.plan.subscribe": "cloud.plan.subscribe",

@@ -69,5 +69,7 @@ extension DevSwitches {
         .terminalDeflateStream,
         .chatStackStill,
         .ondeviceLinux,
+        .composeIcons,
+        .composeGlyphs,
     ]
 }

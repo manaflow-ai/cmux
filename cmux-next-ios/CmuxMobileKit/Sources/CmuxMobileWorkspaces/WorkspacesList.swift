@@ -51,6 +51,14 @@ public struct WorkspacesList: View {
     /// Reloads the failed team/Mac discovery, not just already-connected workspaces.
     var retryLoad: (() async -> Void)?
     @State private var query = ""
+    /// Counts the bar's Search tab taps (``ShellModel``'s `openWorkspacesSearch`): each new count
+    /// opens the search field, focused, keyboard up (``openSearch()``).
+    var searchRequest = 0
+    /// The last ``searchRequest`` acted on, so a list built after the tap (its first visit) opens
+    /// the field once, and one shown again later does not.
+    @State private var handledSearchRequest = 0
+    @State private var searchPresented = false
+    @FocusState private var searchFocused: Bool
     /// Offline Macs whose rows are unfolded (this session).
     @State private var unfolded: Set<String> = []
     /// Holds "Updating…" until a refresh over the rows has run ``QuietStatusGate/threshold``
@@ -123,6 +131,7 @@ public struct WorkspacesList: View {
                 filter: MacFilter = MacFilter(),
                 selectedWorkspaceID: String? = nil,
                 updating: Binding<Bool>? = nil,
+                searchRequest: Int = 0,
                 open: @escaping (Workspace) -> Void) {
         self.store = store
         self.updatingNotice = updating
@@ -137,6 +146,7 @@ public struct WorkspacesList: View {
         self.terminal = terminal
         _filter = State(initialValue: filter)
         self.selectedWorkspaceID = selectedWorkspaceID
+        self.searchRequest = searchRequest
         self.open = open
     }
 
@@ -623,7 +633,7 @@ public struct WorkspacesList: View {
                 .navigationSubtitle(subtitle(nil))
         case .failed(let offline):
             EmptyState(symbol: offline ? "wifi.slash" : "cloud", title: "Couldn't load workspaces",
-                       message: offline ? "This iPhone is offline. Workspaces load when it's back online."
+                       message: offline ? "This \(CmuxMobileDevice.name) is offline. Workspaces load when it's back online."
                            : "cmux couldn't reach the service. It tries again on its own.",
                        // The offline pill is status only: Retry stays here (the one on screen).
                        retry: retryLoad == nil ? nil : retry)
@@ -668,8 +678,11 @@ public struct WorkspacesList: View {
     private func list(_ inbox: WorkspaceInbox) -> some View {
         WorkspacesCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, control: listControl,
                              membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
-            // Under the bars, as the Feed's list: UIKit insets the content by them.
-            .ignoresSafeArea(.container, edges: .vertical)
+            // Under the bars, as the Feed's list: UIKit insets the content by them. Under the
+            // keyboard too: the list's bottom inset follows it (`WorkspacesListController.setBottomRoom`),
+            // so the keyboard never resizes the list (a resize in its spring drew the rows 164 pt up
+            // as search opened on iOS 27).
+            .ignoresSafeArea(edges: .vertical)
             .overlay(alignment: .topLeading) { closeAnchor }
             .overlay {
                 // Loading with no Mac line yet: the page's one skeleton (`content`) covers the list.
@@ -677,7 +690,9 @@ public struct WorkspacesList: View {
                     emptyState(inbox)
                 }
             }
-            .cmuxMobilePullDownSearch(text: $query)
+            .cmuxMobilePullDownSearch(text: $query, isPresented: $searchPresented)
+            .searchFocused($searchFocused)
+            .onChange(of: searchRequest) { _, _ in openSearch() }
             // A filter change is the person's: the list animates it.
             .animation(theme.motion.smooth.animation.unlessReduceMotion, value: inbox.scope)
             // verify/fast-connect.md: a Mac's rows turn live (one check for the list, not one per row).
@@ -692,6 +707,7 @@ public struct WorkspacesList: View {
             }
             .onAppear {
                 isShown = true
+                openSearch()
                 if let request = store.revealRequest, request.id != revealedRequest { reveal(request.workspaceID) }
             }
             .onDisappear { isShown = false }
@@ -1089,6 +1105,20 @@ public struct WorkspacesList: View {
         renamingGroup = GroupTarget(group: group, macID: macID)
     }
 
+    /// The bar's Search tab asked for the search (a ``searchRequest`` not yet acted on): the field
+    /// comes out of its tuck under the bar, takes focus, and the keyboard comes up. The query
+    /// stays as the person left it.
+    private func openSearch() {
+        guard searchRequest != handledSearchRequest else { return }
+        handledSearchRequest = searchRequest
+        searchPresented = true
+        Task { @MainActor in
+            // The field takes focus once the search controller is active, a turn later.
+            await Task.yield()
+            searchFocused = true
+        }
+    }
+
     /// Brings a workspace's row into the middle of the list and flashes it (the Mac's Reveal
     /// Workspace in Sidebar). A row in a closed fold or behind the filter shows first.
     func reveal(_ workspaceID: String) {
@@ -1442,7 +1472,7 @@ public struct WorkspacesList: View {
             EmptyState(
                 symbol: "bolt.horizontal.circle",
                 title: "Can't connect to \(displayName(mac))",
-                message: "\(displayName(mac)) is online, but this iPhone can't reach it.",
+                message: "\(displayName(mac)) is online, but this \(CmuxMobileDevice.name) can't reach it.",
                 primaryTitle: reconnect == nil ? nil : "Retry",
                 primary: reconnect.map { reconnect in { reconnect(mac.id) } }
             )

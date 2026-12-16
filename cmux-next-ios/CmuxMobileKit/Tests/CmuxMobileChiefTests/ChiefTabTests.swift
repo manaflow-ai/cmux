@@ -87,6 +87,10 @@ import Testing
     @Test func theHeaderSitsOnTheNavigationBarsRow() {
         // iPhone 17 Pro: the status bar ends at 62, the bar at 116: the header rises a bar's height.
         #expect(ChiefConversationContainer.barLift(shownTop: 116, windowTop: 62) == 54)
+        // On iPad the floating root tabs occupy their own row above the navigation bar.
+        #expect(ChiefConversationContainer.barLift(shownTop: 144, windowTop: 32, navigationTop: 90) == 54)
+        #expect(ChiefConversationContainer.barLift(shownTop: 86, windowTop: 32, navigationTop: 32) == 54)
+        #expect(ChiefConversationContainer.barLift(shownTop: 86, windowTop: 32, navigationTop: 100) == 0)
         // No bar (hidden): it stays.
         #expect(ChiefConversationContainer.barLift(shownTop: 62, windowTop: 62) == 0)
         #expect(ChiefConversationContainer.barLift(shownTop: 20, windowTop: 62) == 0)
