@@ -98,7 +98,8 @@ def sigterm_attributed(owners: dict[int, int | None], app_pid: int) -> list[int]
     sent to, in order."""
     sent = []
     for p, owner in sorted(owners.items()):
-        if owner != app_pid or p == app_pid:
+        # Asked again now: a pid that ended since `owners` was read and was reused is no longer attributed to the app.
+        if owner != app_pid or p == app_pid or responsible_for(p) != app_pid:
             continue
         try:
             os.kill(p, signal.SIGTERM)
@@ -206,7 +207,9 @@ _round = q.Gamut.round
 
 def round_(self, path: str, state: str, update_bundle, staged=None) -> dict:
     self._recorder = None
+    # This round's quit fills these; a round that never quit (not run, another path) reports none, not the last one's.
     _attribution.clear()
+    _before_quit.clear()
     row: dict = {}
     try:
         row = _round(self, path, state, update_bundle, staged)
