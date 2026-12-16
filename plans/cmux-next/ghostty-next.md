@@ -497,9 +497,18 @@ reattaches only on a user tap.
   a terminal built again from a VT replay (a daemon restart, a parked
   mirror) holds none until the shell's next prompt, and then pulls as a
   shell without OSC 133 does. Before, a split and its close left 49 rows
-  twice and ten single-row steps of a divider drag dropped ten rows. A
-  change of the column count is not covered: the program lays its picture
-  out again, and rows of the old layout stay in scrollback.
+  twice and ten single-row steps of a divider drag dropped ten rows.
+- A change of the column count keeps the rows of such a picture too, once
+  the program has answered one resize with a repaint that began on the top
+  row (ghostty-next ccec94a0c, under the same option). The terminal then
+  keeps each row of the screen as one row (cut at a narrower width), and
+  the program's repaint lays it out again. Without it each narrower width
+  wrapped the wide rows (a table border, a rule), the top rows of the
+  picture became scrollback, and the repaint showed them again: one more
+  copy per step of a divider drag. A shell prompt mark (OSC 133) ends it.
+  A terminal built again from a VT replay has not learned it: a phone's
+  terminal, and a mirror between two host resizes, rewrap as before, and
+  take the host's rows with the next replay.
 
 ## 8. Latency budget
 
