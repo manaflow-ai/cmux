@@ -30,6 +30,7 @@ export const settingsKeys = {
   harnesses: ["settings", "harnesses"] as const,
   devices: ["settings", "devices"] as const,
   models: ["settings", "models"] as const,
+  harnessModels: ["settings", "harnessModels"] as const,
   themeColors: ["settings", "theme-colors"] as const,
   write: ["settings", "write"] as const,
 };

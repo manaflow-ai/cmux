@@ -421,7 +421,14 @@ export class SettingsStore {
     });
     // Any cache change is a new page state.
     this.unsubscribers.push(
-      this.queryClient.getQueryCache().subscribe(() => {
+      this.queryClient.getQueryCache().subscribe((event) => {
+        if (
+          event.type === "updated" &&
+          event.action.type === "success" &&
+          (event.query.queryKey === settingsKeys.harnesses || event.query.queryKey === settingsKeys.models)
+        ) {
+          void this.queryClient.invalidateQueries({ queryKey: settingsKeys.harnessModels });
+        }
         this.cacheChanged = true;
         this.emit();
       }),

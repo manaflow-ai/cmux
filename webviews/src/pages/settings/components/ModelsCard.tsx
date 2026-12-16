@@ -503,6 +503,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     : dialogModels;
   return (
     <div className="models" data-card={cloud ? "cloudModels" : "models"} aria-busy={locked || loading}>
+      {!cloud && <HarnessModels />}
       <section className="group" data-models-section="personal" tabIndex={reveal ? -1 : undefined} ref={section}>
         <GroupHeader
           title={t(cloud ? "settingsWindow.cloud.models.title" : "settingsWindow.models.personal.title")}
@@ -677,7 +678,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       />
       {/* Included models sit directly under Your connections on Models, not under Cloud. */}
       {!cloud && particleOn && <IncludedModelsSection />}
-      {!cloud && <HarnessModels />}
     </div>
   );
 }

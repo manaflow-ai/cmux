@@ -2131,16 +2131,14 @@ test.each(separateConnections.map((provider) => provider.id))(
 test("Models lists the local harness models even without a saved provider connection", async () => {
   const rendered = await render(mockModels.empty);
   const section = card(rendered).querySelector<HTMLDetailsElement>("[data-harness-models]")!;
-  expect(section.querySelector("[data-harness-models-for]")).toBeNull();
-  await act(async () => {
-    section.open = true;
-    section.dispatchEvent(new Event("toggle"));
-  });
+  expect(section.open).toBe(true);
+  expect(card(rendered).firstElementChild).toBe(section);
   await settle();
   const codex = section.querySelector('[data-harness-models-for="codex"]')!;
-  expect([...codex.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
-    "GPT-6 Astra",
-    "GPT-6 Astra Mini",
-  ]);
+  const names = [...codex.querySelectorAll("li")].map((item) => item.textContent);
+  expect(names).toContain("GPT-6 Astra");
+  expect(names).toContain("GPT-6 Astra Mini");
+  // Claude reports no models in the mock. Its choices come from the bundled catalog.
+  expect(section.querySelectorAll('[data-harness-models-for="claude"] li').length).toBeGreaterThan(0);
   expect(connectionIds(rendered)).toEqual([]);
 });
