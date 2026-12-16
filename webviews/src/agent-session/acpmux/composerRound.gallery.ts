@@ -2,7 +2,7 @@
 // The composer's corner and its hat's (the running tray over it), three ways (ask-2351b8cf41,
 // Leo 2026-11-22: "we should consider rounding off our composer and its hat a bit more maybe see
 // chatgpt too"). Each corner is concentric with what sits in the box (composerLocation.css
-// --grid-composer-radius): the selected `moderate` is the + chip's corner plus the inset (16, Claude Code's
+// --grid-composer-corner): the selected `moderate` is the + chip's corner plus the inset (16, Claude Code's
 // corner; ask-7e26f58612, Leo 2026-11-23: "now the composer is a bit too round i think"), `large` half a round
 // control plus the inset (22), `pill` half the one-line box (24).
 import { agentPaneEntry, type AgentPaneVariant } from "../../gallery/format";

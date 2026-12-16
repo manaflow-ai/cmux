@@ -74,11 +74,11 @@ test("the shared tint is the popups' transient share the composer's card takes, 
 
 test("the shared box is the one-line composer's height and corner (grid.md 5.1)", () => {
   expect(declaration(material, "--composer-material-height")).toContain("var(--grid-composer-box");
-  expect(declaration(material, "--composer-material-radius")).toContain("var(--grid-composer-radius");
+  expect(declaration(material, "--composer-material-radius")).toContain("var(--grid-composer-corner");
   expect(declaration(desktop, "--grid-composer-box")).toContain("48px");
   // The composer's box takes the same corner token.
   expect(read("agent-session/acpmux/composerLocation.css")).toContain(
-    "--acpmux-composer-radius: var(--grid-composer-radius)",
+    "--acpmux-composer-radius: var(--grid-composer-corner)",
   );
 });
 

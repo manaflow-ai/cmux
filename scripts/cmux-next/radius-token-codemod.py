@@ -24,8 +24,9 @@ A declaration check-concentric-containers.py lists (its baseline keys a site by 
 literal: that debt is fixed by deriving the corner from --ds-radius-control, not by a swap.
 
 Only whole px words in a radius declaration are swapped (`6px`, `6px 6px 0 0`, `8px / 4px`); a value with
-a function (calc, var, max, ...) is left alone, and so are 14px and 18px (their tokens, --ds-radius-card
-and --ds-radius-composer, are named for a planned move, so the swap would not be a pure variable swap).
+a function (calc, var, max, ...) is left alone, and so is 14px (its token, --ds-radius-card, is named for a
+planned move, so the swap would not be a pure variable swap). 18px has no token since RFD 0207 deleted the
+composer's stale 18 for one --grid-composer-corner.
 
   radius-token-codemod.py --root REPO            apply
   radius-token-codemod.py --root REPO --check    dry run: print the safe set and counts, write nothing

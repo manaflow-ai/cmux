@@ -76,7 +76,7 @@
 {"file":"agent-session/acpmux/cloudStart.css","kind":"token-copy","property":"border-radius","values":{"14px":1}}
 {"file":"agent-session/acpmux/cloudStart.css","kind":"token-copy","property":"margin","values":{"2px":1}}
 {"file":"agent-session/acpmux/composer/dropOverlay.css","kind":"height","property":"height","values":{"18px":1}}
-{"file":"agent-session/acpmux/composer/dropOverlay.css","kind":"radius","property":"border-radius","values":{"calc(var(--acpmux-drop-ring-radius, var(--ds-radius-composer)) + 2px)":1}}
+{"file":"agent-session/acpmux/composer/dropOverlay.css","kind":"radius","property":"border-radius","values":{"calc(var(--acpmux-drop-ring-radius, var(--acpmux-drop-column-radius)) + 2px)":1}}
 {"file":"agent-session/acpmux/composer/dropOverlay.css","kind":"spacing","property":"inset","values":{"-2px":1}}
 {"file":"agent-session/acpmux/composer/SourceBadge.gallery.tsx","kind":"spacing","property":"margin-top","values":{"28px":1}}
 {"file":"agent-session/acpmux/composer/SourceBadge.gallery.tsx","kind":"spacing","property":"padding","values":{"20px":1}}

@@ -68,7 +68,7 @@ const HOOKS: Hook[] = [
     file: "agent-session/acpmux/subagents/subagents.css",
     property: "--acpmux-tray-radius",
     token: "--cmux-composer-hat-radius",
-    today: "var(--acpmux-composer-radius, var(--grid-composer-radius))",
+    today: "var(--acpmux-composer-radius, var(--grid-composer-corner))",
   },
   {
     file: "agent-session/acpmux/TaskGoalStrip.css",

@@ -63,7 +63,7 @@ final class SidebarUpdatedCardHost: NSView {
     private var pointerHover: PointerHover?
     /// The frost behind the page: the card and its open preview, at the composer's corner. Only the
     /// material: the page paints the composer's tint over it.
-    let glass = GlassPanelView(cornerRadius: LayoutGrid.composerRadius) // glass-level-allow: the material only; the page paints the composer's popover-level tint over it
+    let glass = GlassPanelView(cornerRadius: LayoutGrid.composerCorner) // glass-level-allow: the material only; the page paints the composer's popover-level tint over it
     /// The glass's frame for the preview height it was last laid out at.
     private(set) var glassFrame = NSRect.zero
     /// The glass's frame before a close that is still running: the preview still shows there, so the
@@ -523,7 +523,7 @@ final class SidebarUpdatedCardHost: NSView {
         // second panel under it was a glass back the card should not have (Leo 2026-11-27, ask-d2dd4431bf).
         defer { glass.isHidden = card == nil || tall <= 0 || !drawn || !frosts(preview: preview) }
         // The composer's corner at the page's zoom: the page's corner grows with the interface scale.
-        glass.cornerRadius = LayoutGrid.composerRadius * (island?.zoom ?? 1) // concentric-allow: the composer's own corner under the page's card, which wears it too
+        glass.cornerRadius = LayoutGrid.composerCorner * (island?.zoom ?? 1) // concentric-allow: the composer's own corner under the page's card, which wears it too
         guard next != glassFrame else { return }
         defer { pointerHover?.refresh() }
         let moves = preview != glassPreview && window != nil && !glassFrame.isEmpty
