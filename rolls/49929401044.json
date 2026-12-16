@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49929401044",
+  "recorded_at": "2026-12-16T23:29:09Z",
+  "reason": "cmux-tui 8579b8cede1c changes the image's cmux-tui (pinned 36c218464708)",
+  "dry_run": false,
+  "cmux_tui": "8579b8cede1c4a8fac2fd3e4c8993c722325f5a4",
+  "fixes": [
+    {
+      "sha": "7f9e28ad1484b79c8adcd0750ea99ef3f33b7ede",
+      "mergedAt": "2026-12-16T22:50:31Z",
+      "subject": "[RFD 0207] Unify composer radius token readers (#85745)"
+    },
+    {
+      "sha": "38570d538961460707320a80ffe2ef2b744036bb",
+      "mergedAt": "2026-12-16T22:42:50Z",
+      "subject": "acpmux pick: a refusal of the request never benches the host (#85959)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T23:29:09Z",
+    "snapshot_id": "sh-ce99873c33fb449b9cb3c5e71d9c13da",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49929401044): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5af7345a54e1bc5a11c31dcb2b42742201001d1e",
+    "image": "cloud-native-auto-8579b8ce-49929401044-1",
+    "revision": "ci-49929401044-1",
+    "at": "2026-12-16T23:29:09Z"
+  },
+  "rolled_back": false
+}
