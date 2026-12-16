@@ -948,6 +948,30 @@ jobs:
           # a local-path binaryTarget, so it must exist before package resolve.
           ./scripts/ensure-ghosttykit.sh
 
+      - name: Seed this Mac's SwiftPM binary artifacts
+        # xcodebuild downloads the iOS graph's binary targets (sentry-cocoa's
+        # xcframework zips) itself, into ~/Library/Caches/org.swift.swiftpm,
+        # with no stall bound, so one slow download can time the job out.
+        # The prefetcher keeps each artifact in this Mac's checksum-keyed store
+        # (one download per Mac, the way ci-ios-ghosttykit keeps GhosttyKit),
+        # changes route when a download stalls, and links the file in at
+        # SwiftPM's cache name, so xcodebuild only reads it. The remote pins
+        # are the workspace's Package.resolved, which no package directory
+        # holds: a manifest-only root carries it. Fails soft (xcodebuild
+        # downloads what the seed missed).
+        if: ${{ runner.os == 'macOS' }}
+        continue-on-error: true
+        env:
+          # Why: 2026-11-26-mac-github-403.md
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pins="$PWD/.ci-ios-pin-root"
+          mkdir -p "$pins"
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "CmuxIOSPins")' > "$pins/Package.swift"
+          cp ios/cmux.xcworkspace/xcshareddata/swiftpm/Package.resolved "$pins/Package.resolved"
+          python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path "$pins" --package-path ios/CmuxiOS
+
       - name: Pick build simulator
         env:
           DEVICE_FAMILY: ${{ github.event_name == 'workflow_dispatch' && inputs.device_family == 'ipad' && 'ipad' || 'iphone' }}
@@ -982,13 +1006,29 @@ jobs:
             offline=(-skipPackageUpdates)
           fi
           rm -f "$stamp"
+          # Which route a download not in the seeded cache takes: the runner's
+          # HTTPS proxy when it is set and answers, else the direct line.
+          proxy="${HTTPS_PROXY:-${https_proxy:-}}"
+          route=direct
+          if [ -n "$proxy" ]; then
+            hostport="${proxy#*://}"; hostport="${hostport%%/*}"
+            if /usr/bin/nc -z -G 2 "${hostport%:*}" "${hostport##*:}" >/dev/null 2>&1; then
+              route="proxy $hostport"
+            else
+              route="direct (proxy $hostport set but not answering)"
+            fi
+          fi
+          echo "resolve: downloads go $route" | tee "$IOS_DERIVED_DATA/logs/resolve-route.log"
           xcodebuild -workspace ios/cmux.xcworkspace \
             -scheme cmux-ios \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             -derivedDataPath "$IOS_DERIVED_DATA" \
             -clonedSourcePackagesDirPath "$IOS_SPM_CACHE" \
             ${offline[@]+"${offline[@]}"} \
-            -resolvePackageDependencies
+            -resolvePackageDependencies \
+            2>&1 | tee "$IOS_DERIVED_DATA/logs/resolve.log"
+          # The producer-log upload keeps resolve.log, so a failed resolve
+          # (exit 74) names the artifact URL and host it could not fetch.
           if [ -n "${IOS_OWNED_STORE:-}" ]; then
             printf '%s\n' "$resolved_sha" > "$stamp"
             echo "IOS_PACKAGES_RESOLVED=1" >> "$GITHUB_ENV"
