@@ -128,6 +128,38 @@ describe("model layout: DateLine and SinceDivider take zero height and shift not
     });
     expect(nextDrawnRow([footer, withRecap, worked], 0)).toBe(withRecap);
   });
+
+  test("layoutConversation preserves known remembered heights across inserted DATE and recap-less SINCE_DIVIDER", () => {
+    const u1 = makeRow("u1", "user", { text: "Hello", at: BASE_AT });
+    const a1 = makeRow("a1", "assistant", { text: "Answer.", at: BASE_AT + 1_000 });
+    const f1 = makeRow("f1", "turnSummary", {
+      status: "completed",
+      text: "5s",
+      durationMs: 5_000,
+      at: BASE_AT + 2_000,
+    });
+    const w2 = makeRow("w2", "worked", { text: "Worked for 5s", at: BASE_AT + 2 * 36e5 });
+    const plain = [u1, a1, f1, w2];
+    const known = new WeakMap<AcpmuxRow, never>();
+
+    // Record a real measured height on f1 that differs from its default estimate (50 vs 32).
+    const base = layoutConversation(plain, WIDTH, undefined, (row) => (row === f1 ? 50 : undefined), known);
+    expect(base.heights[2]).toBe(50);
+
+    // Inserting DATE and recap-less SINCE_DIVIDER between f1 and w2 must keep f1's edge key stable so
+    // layoutConversation reuses its remembered height instead of snapping back to the estimate.
+    const withDividers = [u1, a1, f1, sinceRow(42), dateRow("date-w2"), w2];
+    const next = layoutConversation(withDividers, WIDTH, undefined, undefined, known);
+    expect(next.heights[2]).toBe(50);
+    expect(next.totalHeight).toBe(base.totalHeight);
+    expect(next.tops[5]).toBe(base.tops[3]);
+
+    // Incremental layout with previous must also match exactly.
+    const inc = layoutConversation(withDividers, WIDTH, undefined, undefined, known, { rows: plain, layout: base });
+    expect(inc.heights[2]).toBe(50);
+    expect(inc.totalHeight).toBe(base.totalHeight);
+    expect(inc.tops[5]).toBe(base.tops[3]);
+  });
 });
 
 describe("useChatVirtualizer: gap sync prevents double-gap or collapse when dividers insert, move, or leave", () => {
@@ -275,6 +307,125 @@ describe("useChatVirtualizer: gap sync prevents double-gap or collapse when divi
     act(() => root!.render(<Harness items={plain} token={{}} version={4} probe={probe} />));
     expect({ r0: startOf("r0"), r1: startOf("r1"), r2: startOf("r2") }).toEqual(baseStarts);
     expect(probe.current!.handle.api.getTotalSize()).toBe(baseTotal);
+  });
+
+  test("inserting and removing DATE above a scrolled viewport syncs gaps before setOptions (single render, zero scroll jump)", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const base: Item[] = Array.from({ length: 10 }, (_, index) => ({
+      id: `r${index}`,
+      body: 100,
+      gapBelow: index === 1 ? 32 : 8,
+    }));
+    const snapshots: Array<{ r5Start: number; totalSize: number; scrollTop: number }> = [];
+    let scrollerNode: HTMLDivElement | null = null;
+    let handle!: ChatVirtualizerHandle;
+    const nodes = new Map<string, HTMLElement>();
+
+    function ScrolledHarness({ items, token }: { items: readonly Item[]; token: number }) {
+      const scrollerRef = useRef<HTMLDivElement>(null);
+      const virtualizer = useChatVirtualizer({
+        count: items.length,
+        getScrollElement: () => scrollerRef.current,
+        estimateSize: (index) => items[index]!.body,
+        getItemKey: (index) => items[index]!.id,
+        getItemGap: (index) => items[index]!.gapBelow,
+        itemGapToken: token,
+        // Drawn height differs from estimate so itemSizeCache holds real measured entries.
+        measureElement: (el) => items[Number(el.getAttribute("data-index"))]!.body + 10,
+        followOnAppend: false,
+        scrollEndThreshold: -1,
+        overscan: 5,
+        paddingStart: 32,
+        paddingEnd: 16,
+        initialRect: { width: WIDTH, height: 300 },
+      });
+      handle = virtualizer;
+      const r5Index = items.findIndex((item) => item.id === "r5");
+      if (r5Index >= 0 && virtualizer.measurementsCache[r5Index]) {
+        snapshots.push({
+          r5Start: virtualizer.measurementsCache[r5Index]!.start,
+          totalSize: virtualizer.totalSize,
+          scrollTop: scrollerRef.current?.scrollTop ?? 0,
+        });
+      }
+      return (
+        <div
+          ref={(el) => {
+            scrollerRef.current = el;
+            scrollerNode = el;
+          }}
+          style={{ height: 300, overflow: "auto" }}
+        >
+          {items.map((item, index) => (
+            <div
+              key={item.id}
+              data-index={index}
+              ref={(el) => {
+                if (el) nodes.set(item.id, el);
+                else nodes.delete(item.id);
+              }}
+            />
+          ))}
+        </div>
+      );
+    }
+
+    const host = dom.window.document.createElement("div");
+    dom.window.document.body.append(host);
+    const localRoot = createRoot(host);
+    try {
+      act(() => localRoot.render(<ScrolledHarness items={base} token={1} />));
+      act(() => {
+        for (const node of nodes.values()) handle.api.measureElement(node);
+        Object.defineProperty(scrollerNode!, "clientHeight", { configurable: true, value: 300 });
+        Object.defineProperty(scrollerNode!, "scrollHeight", { configurable: true, get: () => handle.totalSize });
+        scrollerNode!.scrollTop = 500;
+        handle.api.syncOffset(500);
+      });
+
+      const baselineStart = handle.measurementsCache[5]!.start;
+      const baselineTotal = handle.totalSize;
+      const baselineScreenY = baselineStart - scrollerNode!.scrollTop;
+
+      // Insert DATE between r1 and r2 (above the scrolled viewport): r1 gap moves 32 -> 0, DATE carries 32.
+      snapshots.length = 0;
+      const withDate: Item[] = [
+        base[0]!,
+        { ...base[1]!, gapBelow: 0 },
+        { id: "date-r2", body: 0, gapBelow: 32 },
+        ...base.slice(2),
+      ];
+      act(() => localRoot.render(<ScrolledHarness items={withDate} token={2} />));
+
+      // Single render pass with zero intermediate double-gap and zero scrollTop jump.
+      expect(snapshots).toHaveLength(1);
+      expect(snapshots[0]).toEqual({ r5Start: baselineStart, totalSize: baselineTotal, scrollTop: 500 });
+      expect(scrollerNode!.scrollTop).toBe(500);
+      expect(handle.measurementsCache[6]!.start - scrollerNode!.scrollTop).toBe(baselineScreenY);
+
+      // In-place gap swap via itemGapToken alone (same count and edge keys): updates on render 1.
+      snapshots.length = 0;
+      const swapped: Item[] = [
+        base[0]!,
+        { ...base[1]!, gapBelow: 16 },
+        { id: "date-r2", body: 0, gapBelow: 16 },
+        ...base.slice(2),
+      ];
+      act(() => localRoot.render(<ScrolledHarness items={swapped} token={3} />));
+      expect(snapshots).toHaveLength(1);
+      expect(snapshots[0]).toEqual({ r5Start: baselineStart, totalSize: baselineTotal, scrollTop: 500 });
+
+      // Remove DATE above the scrolled viewport: single render pass, zero collapsed-gap jump.
+      snapshots.length = 0;
+      act(() => localRoot.render(<ScrolledHarness items={base} token={4} />));
+      expect(snapshots).toHaveLength(1);
+      expect(snapshots[0]).toEqual({ r5Start: baselineStart, totalSize: baselineTotal, scrollTop: 500 });
+      expect(scrollerNode!.scrollTop).toBe(500);
+      expect(handle.measurementsCache[5]!.start - scrollerNode!.scrollTop).toBe(baselineScreenY);
+    } finally {
+      act(() => localRoot.unmount());
+      host.remove();
+    }
   });
 });
 

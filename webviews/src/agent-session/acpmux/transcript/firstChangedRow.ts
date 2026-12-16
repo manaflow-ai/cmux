@@ -19,11 +19,7 @@ export function firstChangedRow(
 /// The exact common suffix outside the unchanged prefix. Older-page prepends often keep every
 /// loaded row at the end; the producer already recorded that span. A conservative note is
 /// extended by identity so the caller's changed middle remains identical to the full walk.
-export function unchangedRowSuffix(
-  previous: readonly unknown[],
-  rows: readonly unknown[],
-  from: number,
-): number {
+export function unchangedRowSuffix(previous: readonly unknown[], rows: readonly unknown[], from: number): number {
   const limit = Math.min(previous.length, rows.length) - from;
   if (limit <= 0) return 0;
   let count = Math.min(limit, keptSuffix(previous, rows));

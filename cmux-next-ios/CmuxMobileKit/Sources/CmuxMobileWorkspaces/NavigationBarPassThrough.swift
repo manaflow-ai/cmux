@@ -98,8 +98,12 @@ struct NavigationBarPassThroughMarker: UIViewControllerRepresentable {
         override func loadView() {
             #if DEBUG
             let view = DebugView()
-            view.isAccessibilityElement = true
-            view.accessibilityIdentifier = "workspace.navPassThrough"
+            // The debug counter covers the detail column. Exposing it to
+            // accessibility there intercepts hits on cards and the terminal.
+            if UIDevice.current.userInterfaceIdiom != .pad {
+                view.isAccessibilityElement = true
+                view.accessibilityIdentifier = "workspace.navPassThrough"
+            }
             #else
             let view = UIView()
             view.isAccessibilityElement = false
