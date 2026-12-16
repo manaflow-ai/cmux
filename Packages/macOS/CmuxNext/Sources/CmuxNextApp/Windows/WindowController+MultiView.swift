@@ -37,7 +37,7 @@ extension WindowController {
         let listed = Set(members)
         let alive = { (id: String) in id == shown || (listed.contains(id) && self.services.machines.workspace(id: id) != nil) }
         var docks = docking ? state.docks : WindowDocks()
-        let creatingRight = dockState.pending.first { $0.value.edge == .right && $0.value.isSidebarPanel }?.key
+        let creatingRight = dockState.pending.first(where: { $0.value.edge == .right && $0.value.isSidebarPanel })?.key
         dockState.drain(into: &docks, docking: docking, alive: alive)
         let home = frameHome
         docks.prune { alive($0) && $0 != home } // Home never docks as a workspace (an older build's record may hold it)
