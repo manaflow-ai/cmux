@@ -653,6 +653,8 @@ impl Engine {
                     .map(|r| format!("[{}] {}", r.id, r.summary))
                     .collect::<Vec<_>>()
                     .join(", ");
+                // retry-prompt-ok: the caller must pick which replacement it meant; retrying with a guessed
+                // id would act on an element it never chose
                 let mut out = stale(format!(
                     "element [{n}] ({what}) is no longer in window {}: it closed or was replaced after the state you read it from. Matching element now in this window: {list}. Retry with that id if it is what you meant, or call get_ui_tree.",
                     window.id
