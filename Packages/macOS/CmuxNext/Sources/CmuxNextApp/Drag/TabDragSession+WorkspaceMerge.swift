@@ -80,8 +80,8 @@ enum WorkspaceMerge {
         }
     }
 
-    /// A workspace a move empties is never refilled while its tabs move (a drag, a merge, Move Pane to Workspace…).
-    /// A Dock's workspace is never claimed nor closed: emptied, it shows the empty Dock page (`keepsEmpty`).
+    /// A workspace a move empties is never refilled while its tabs move (a drag, a merge, Move Pane to Workspace…); a
+    /// Dock's is never claimed nor closed: emptied, it shows the empty Dock page (`keepsEmpty`).
     static func claimClosing(_ workspace: WorkspaceModel, services: AppServices) {
         guard let key = workspace.key, !services.windows.holdsDock(workspace.id) else { return }
         repair(for: workspace, services: services).beginClosing(key)
@@ -103,7 +103,6 @@ enum WorkspaceMerge {
     }
 
     private static func repair(for workspace: WorkspaceModel, services: AppServices) -> EmptyWorkspaceRepair {
-        let machine = services.machines.daemon(forWorkspace: workspace.id)?.machineID
-        return services.machines.emptyWorkspaceRepair(machine, local: services.emptyWorkspaces)
+        services.machines.emptyWorkspaceRepair(services.machines.daemon(forWorkspace: workspace.id)?.machineID, local: services.emptyWorkspaces)
     }
 }
