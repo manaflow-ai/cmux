@@ -260,8 +260,22 @@ extension FFIMacLink: BrowserStreamOpening {
         handle.warmMedia()
     }
 
+    func openLocalhost(port: UInt16, host: String?) async throws -> any LinkChannel {
+        var args = ["port": String(port)]
+        if let host, !host.isEmpty { args["host"] = host }
+        return try await openChannel(service: "localhost", args: args)
+    }
+
     func openLocalhost(port: UInt16) async throws -> any LinkChannel {
-        try await openChannel(service: "localhost", args: ["port": String(port)])
+        try await openLocalhost(port: port, host: nil)
+    }
+
+    func openLocalhost(port: UInt16, machine: String) async throws -> any LinkChannel {
+        try await openChannel(service: "localhost", args: ["port": String(port), "machine": machine])
+    }
+
+    func openSiteData(tab: String, url: String) async throws -> any LinkChannel {
+        try await openSiteData(tab: tab, url: url, trigger: "open_on_iphone")
     }
 
     func openSiteData(tab: String, url: String, trigger: String) async throws -> any LinkChannel {

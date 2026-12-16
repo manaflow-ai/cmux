@@ -16,6 +16,8 @@ public final class WorkspaceFirstTabBrowser implements WireValue, WorkspaceFirst
     private final String engine;
     private final Field<String> faviconUrl;
     private final Field<String> idempotencyKey;
+    /** The Cloud machine whose pages this frontend browser tab shows. */
+    private final Field<String> machine;
     private final Field<String> owner;
     private final Field<String> profileId;
     private final Field<Integer> rows;
@@ -29,6 +31,7 @@ public final class WorkspaceFirstTabBrowser implements WireValue, WorkspaceFirst
         this.engine = Wire.nonNull(builder.engine, "engine");
         this.faviconUrl = builder.faviconUrl;
         this.idempotencyKey = builder.idempotencyKey;
+        this.machine = builder.machine;
         this.owner = builder.owner;
         this.profileId = builder.profileId;
         this.rows = builder.rows;
@@ -45,6 +48,7 @@ public final class WorkspaceFirstTabBrowser implements WireValue, WorkspaceFirst
     public Field<String> faviconUrl() { return faviconUrl; }
     public Field<String> idempotencyKey() { return idempotencyKey; }
     public String kind() { return "browser"; }
+    public Field<String> machine() { return machine; }
     public Field<String> owner() { return owner; }
     public Field<String> profileId() { return profileId; }
     public Field<Integer> rows() { return rows; }
@@ -74,6 +78,10 @@ public final class WorkspaceFirstTabBrowser implements WireValue, WorkspaceFirst
         }
         Object rawKind = Wire.required(object, "kind");
         ProtocolSupport.literal(rawKind, "browser", "WorkspaceFirstTabBrowser.kind");
+        Object rawMachine = Wire.optional(object, "machine");
+        if (!Wire.isMissing(rawMachine)) {
+            builder.machine(rawMachine == null ? null : Wire.string(rawMachine, "WorkspaceFirstTabBrowser.machine"));
+        }
         Object rawOwner = Wire.optional(object, "owner");
         if (!Wire.isMissing(rawOwner)) {
             builder.owner(rawOwner == null ? null : Wire.string(rawOwner, "WorkspaceFirstTabBrowser.owner"));
@@ -104,6 +112,7 @@ public final class WorkspaceFirstTabBrowser implements WireValue, WorkspaceFirst
         Wire.put(object, "favicon_url", faviconUrl);
         Wire.put(object, "idempotency_key", idempotencyKey);
         Wire.put(object, "kind", "browser");
+        Wire.put(object, "machine", machine);
         Wire.put(object, "owner", owner);
         Wire.put(object, "profile_id", profileId);
         Wire.put(object, "rows", rows);
@@ -115,11 +124,11 @@ public final class WorkspaceFirstTabBrowser implements WireValue, WorkspaceFirst
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof WorkspaceFirstTabBrowser that)) return false;
-        return Objects.equals(activate, that.activate) && Objects.equals(cols, that.cols) && Objects.equals(engine, that.engine) && Objects.equals(faviconUrl, that.faviconUrl) && Objects.equals(idempotencyKey, that.idempotencyKey) && Objects.equals(owner, that.owner) && Objects.equals(profileId, that.profileId) && Objects.equals(rows, that.rows) && Objects.equals(title, that.title) && Objects.equals(url, that.url);
+        return Objects.equals(activate, that.activate) && Objects.equals(cols, that.cols) && Objects.equals(engine, that.engine) && Objects.equals(faviconUrl, that.faviconUrl) && Objects.equals(idempotencyKey, that.idempotencyKey) && Objects.equals(machine, that.machine) && Objects.equals(owner, that.owner) && Objects.equals(profileId, that.profileId) && Objects.equals(rows, that.rows) && Objects.equals(title, that.title) && Objects.equals(url, that.url);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(activate, cols, engine, faviconUrl, idempotencyKey, owner, profileId, rows, title, url); }
+    public int hashCode() { return Objects.hash(activate, cols, engine, faviconUrl, idempotencyKey, machine, owner, profileId, rows, title, url); }
 
     @Override
     public String toString() { return "WorkspaceFirstTabBrowser" + toWire(); }
@@ -131,6 +140,7 @@ public final class WorkspaceFirstTabBrowser implements WireValue, WorkspaceFirst
         private boolean engineSet;
         private Field<String> faviconUrl = Field.omitted();
         private Field<String> idempotencyKey = Field.omitted();
+        private Field<String> machine = Field.omitted();
         private Field<String> owner = Field.omitted();
         private Field<String> profileId = Field.omitted();
         private Field<Integer> rows = Field.omitted();
@@ -157,6 +167,10 @@ public final class WorkspaceFirstTabBrowser implements WireValue, WorkspaceFirst
         }
         public Builder idempotencyKey(String value) {
             this.idempotencyKey = Field.ofNullable(value);
+            return this;
+        }
+        public Builder machine(String value) {
+            this.machine = Field.ofNullable(value);
             return this;
         }
         public Builder owner(String value) {

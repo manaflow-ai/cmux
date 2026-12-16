@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "5c072a134dd7c7598d8ccee8b61f3c724ed92fc7b4ff6868f93f6b3107a66c6e";
+inline constexpr std::string_view kProtocolIrSha256 = "011292d722133ece197d60b79ada3b76e77c7e162f5373c831a4aa80b16751a3";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -3001,6 +3001,7 @@ struct WorkspaceFirstTabBrowser {
     std::string engine{};
     Field<std::string> favicon_url{};
     Field<std::string> idempotency_key{};
+    Field<std::string> machine{};
     Field<std::string> owner{};
     Field<std::string> profile_id{};
     Field<std::uint16_t> rows{};
@@ -4157,6 +4158,7 @@ struct Tab {
     Field<std::string> browser_engine{};
     Field<std::string> browser_error{};
     Field<bool> browser_frames_stalled{};
+    Field<std::string> browser_machine{};
     Field<std::string> browser_owner{};
     Field<std::string> browser_profile_id{};
     Field<TabBrowserRenderer> browser_renderer{};
@@ -4537,6 +4539,7 @@ struct NewFrontendBrowserTabRequest {
     std::string engine{};
     Field<std::string> favicon_url{};
     Field<std::string> idempotency_key{};
+    Field<std::string> machine{};
     Field<std::string> owner{};
     Field<Id> pane{};
     Field<TabPlace> place{};

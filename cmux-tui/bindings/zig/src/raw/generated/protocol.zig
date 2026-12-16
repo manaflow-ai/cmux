@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "5c072a134dd7c7598d8ccee8b61f3c724ed92fc7b4ff6868f93f6b3107a66c6e";
+pub const ir_sha256 = "011292d722133ece197d60b79ada3b76e77c7e162f5373c831a4aa80b16751a3";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -3007,6 +3007,8 @@ pub const Tab = struct {
     browser_engine: wire.Field([]const u8) = .absent,
     browser_error: wire.Field([]const u8) = .absent,
     browser_frames_stalled: wire.Field(bool) = .absent,
+    /// The Cloud machine whose pages a frontend browser tab shows.
+    browser_machine: wire.Field([]const u8) = .absent,
     /// The frontend that owns the browser.
     browser_owner: wire.Field([]const u8) = .absent,
     /// A frontend browser's profile.
@@ -4079,6 +4081,8 @@ pub const WorkspaceFirstTabBrowser = struct {
     engine: []const u8,
     favicon_url: wire.Field([]const u8) = .absent,
     idempotency_key: wire.Field([]const u8) = .absent,
+    /// The Cloud machine whose pages this frontend browser tab shows.
+    machine: wire.Field([]const u8) = .absent,
     owner: wire.Field([]const u8) = .absent,
     profile_id: wire.Field([]const u8) = .absent,
     rows: wire.Field(u16) = .absent,
@@ -8565,6 +8569,8 @@ pub const NewFrontendBrowserTabRequest = struct {
     engine: []const u8,
     favicon_url: wire.Field([]const u8) = .absent,
     idempotency_key: wire.Field([]const u8) = .absent,
+    /// The Cloud machine whose pages this frontend browser tab shows.
+    machine: wire.Field([]const u8) = .absent,
     owner: wire.Field([]const u8) = .absent,
     pane: wire.Field(Id) = .absent,
     /// Where the tab goes in the strip of pane; it wins over after. Needs pane; refused with workspace or split.
@@ -8596,6 +8602,7 @@ pub fn newFrontendBrowserTab(client: anytype, request: NewFrontendBrowserTabRequ
             .since = 12,
             .capability = "frontend-browser-tabs-v1",
             .fields = &.{
+                .{ .name = "machine", .since = null, .capability = "frontend-browser-machine-v1" },
                 .{ .name = "place", .since = null, .capability = "tab-create-place-v1" },
                 .{ .name = "split", .since = null, .capability = "frontend-browser-tab-split-v1" },
                 .{ .name = "transaction", .since = null, .capability = "tab-create-place-v1" },

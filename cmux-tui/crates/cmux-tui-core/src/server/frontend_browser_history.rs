@@ -111,6 +111,9 @@ pub(crate) struct NewTabParams {
     /// Install id of the hosting app (the record's only writer).
     #[serde(default)]
     owner: Option<String>,
+    /// `frontend-browser-machine-v1`: the Cloud machine the tab shows (RFD 0089).
+    #[serde(default)]
+    machine: Option<String>,
     #[serde(default)]
     idempotency_key: Option<String>,
     #[serde(default)]
@@ -162,6 +165,7 @@ pub(super) fn create(mux: &Arc<Mux>, client: u64, params: NewTabParams) -> anyho
         favicon_url,
         profile_id,
         owner,
+        machine,
         idempotency_key,
         cols,
         rows,
@@ -200,6 +204,7 @@ pub(super) fn create(mux: &Arc<Mux>, client: u64, params: NewTabParams) -> anyho
         favicon_url,
         profile_id,
         owner,
+        machine,
     };
     let size = paired_surface_size("new-frontend-browser-tab", cols, rows)?;
     let actor = origin_gate::connection_actor(mux, client);
@@ -368,3 +373,7 @@ mod split_tests;
 #[cfg(test)]
 #[path = "workspace_first_tab_tests.rs"]
 mod workspace_first_tab_tests;
+
+#[cfg(test)]
+#[path = "frontend_browser_machine_tests.rs"]
+mod machine_tests;

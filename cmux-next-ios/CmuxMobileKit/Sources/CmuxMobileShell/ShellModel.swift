@@ -695,9 +695,22 @@ final class ShellModel {
             }
             // Their `localhost:<port>` pages, forwarded to the Mac when it serves `localhost`.
             NativeBrowserTabs.shared.forwarder = StreamedBrowserDirectory.shared.localhost
+            PhonePageChannel.answer = { method, params, macID in
+                await NativeBrowserTabs.shared.answerPageVerb(method: method, params: params, macID: macID)
+                    .mapError { PhonePageChannel.PageError(code: $0.code, message: $0.message) }
+            }
             // Nil until the Mac's `version` answers on this launch's link.
             NativeBrowserTabs.shared.macForwardsLocalhost = { [store] macID in
                 macID.flatMap { store.macCapabilities[$0] }.map { $0.contains(NativeBrowserTabs.forwardCapability) }
+            }
+            NativeBrowserTabs.shared.machineOfTab = { [store] key in
+                NativeBrowserTabs.machine(ofKey: key, in: store.workspaces)
+            }
+            NativeBrowserTabs.shared.macForwardsPrivateHost = { [store] macID in
+                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.privateHostForwardCapability) ?? false
+            }
+            NativeBrowserTabs.shared.macForwardsMachines = { [store] macID in
+                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.machineForwardCapability) ?? false
             }
             // A tab Automatic put on the phone whose page can't load here shows its Mac's page.
             NativeBrowserTabs.shared.mirrorAvailable = { _ in StreamedBrowserDirectory.shared.isLive }
@@ -720,6 +733,11 @@ final class ShellModel {
             StreamedBrowserDirectory.shared.macOpener = nil
             StreamedBrowserDirectory.shared.browserTabsListed = nil
             NativeBrowserTabs.shared.readMacHTML = nil
+            PhonePageChannel.answer = nil
+            NativeBrowserTabs.shared.machineOfTab = { _ in nil }
+            NativeBrowserTabs.shared.macForwardsLocalhost = { _ in false }
+            NativeBrowserTabs.shared.macForwardsPrivateHost = { _ in false }
+            NativeBrowserTabs.shared.macForwardsMachines = { _ in false }
             NativeBrowserTabs.shared.siteData = nil
             NativeBrowserTabs.shared.macHandsSiteData = { _ in false }
             NativeBrowserTabs.shared.macHasSiteDataSwitch = { _ in false }

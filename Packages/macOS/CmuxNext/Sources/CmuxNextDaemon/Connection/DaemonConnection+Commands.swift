@@ -15,7 +15,6 @@ extension DaemonConnection {
     }
 
     // Workspaces
-
     @discardableResult
     public func createWorkspace(name: String? = nil, key: WorkspaceKey = .generate()) async throws -> WorkspaceMutationResult {
         try await request(CreateWorkspaceRequest(name: name, key: key, mutation: mutation()))
@@ -98,10 +97,10 @@ extension DaemonConnection {
     /// Closes `surfaces` in one daemon commit (`batch-close-v1`). With
     /// `endTerminals`, each terminal whose tabs all close ends too, unless kept.
     @discardableResult
-    public func closeTabs(_ surfaces: [SurfaceID], endTerminals: Bool = true, transaction: ClientTransactionID? = nil,
-                          reason: CloseReason? = nil, closeSizing: CloseSizingPolicy? = nil) async throws -> CloseTabsResult {
-        try await ExtraWire.sendNew(CloseTabsRequest(surfaces: surfaces, endTerminals: endTerminals, transaction: transaction,
-                                                     mutation: mutation(), reason: reason), closeSizing: closeSizing, on: self)
+    public func closeTabs(_ surfaces: [SurfaceID], endTerminals: Bool = true,
+                          transaction: ClientTransactionID? = nil, reason: CloseReason? = nil) async throws -> CloseTabsResult {
+        try await requestNew(CloseTabsRequest(surfaces: surfaces, endTerminals: endTerminals, transaction: transaction,
+                                              mutation: mutation(), reason: reason))
     }
 
     // Terminals, tabs, panes, columns, screens
@@ -171,7 +170,7 @@ extension DaemonConnection {
         if let tab {
             // `before` puts the moved tab's pane on the near edge, as it does a new pane (#38602 review F2).
             let edge: PaneEdge = direction == .right ? (before ? .left : .right) : (before ? .top : .bottom)
-            let moved = try await moveTabToSplit(tab, pane: pane, edge: edge, sizing: options.sizing)
+            let moved = try await moveTabToSplit(tab, pane: pane, edge: edge)
             return SurfaceCreated(surface: moved.surface ?? tab)
         }
         if supportsPlacementEnv {
@@ -219,9 +218,9 @@ extension DaemonConnection {
         try await request(NewScreenRequest(workspace: workspace, size: size))
     }
 
-    public func closeTab(_ surface: SurfaceID, closeSizing: CloseSizingPolicy? = nil) async throws { _ = try await ExtraWire.send(CloseTabRequest(surface: surface), closeSizing: closeSizing, on: self) }
-    public func closePane(_ pane: PaneID, endTerminals: Bool = false, closeSizing: CloseSizingPolicy? = nil) async throws {
-        _ = try await ExtraWire.send(ClosePaneRequest(pane: pane, endTerminals: endTerminals), closeSizing: closeSizing, on: self)
+    public func closeTab(_ surface: SurfaceID) async throws { _ = try await request(CloseTabRequest(surface: surface)) }
+    public func closePane(_ pane: PaneID, endTerminals: Bool = false) async throws {
+        _ = try await request(ClosePaneRequest(pane: pane, endTerminals: endTerminals))
     }
     public func closeScreen(_ screen: ScreenID, endTerminals: Bool = false) async throws {
         _ = try await request(CloseScreenRequest(screen: screen, endTerminals: endTerminals))
@@ -247,12 +246,12 @@ extension DaemonConnection {
     /// without that capability gets `missingCapabilities` and no request, never a tab in `pane`.
     public func newFrontendBrowserTab(url: String, engine: BrowserEngine, in pane: PaneID?, title: String? = nil, profileID: String? = nil,
                                       activate: Bool? = nil, after: SurfaceID? = nil,
-                                      split: ConversationTabSplit? = nil) async throws -> NewFrontendBrowserTabRequest.Response {
+                                      split: ConversationTabSplit? = nil, machine: String? = nil) async throws -> NewFrontendBrowserTabRequest.Response {
         if split != nil, identity?.supports(DaemonCapability.frontendBrowserTabSplit.rawValue) != true {
             throw DaemonError.missingCapabilities([DaemonCapability.frontendBrowserTabSplit.rawValue])
         }
         return try await NewFrontendBrowserTabRequest(url: url, engine: engine, pane: pane, title: title, profileID: profileID,
-                                                      activate: activate, after: after, split: ExtraWire.sanitize(split, on: identity)).send(on: self)
+                                                      activate: activate, after: after, split: ExtraWire.sanitize(split, on: identity), machine: machine).send(on: self)
     }
 
     /// App-rendered browser tab in workspace `workspace` itself (`frontend-browser-tab-workspace-v1`): in its pane, or in a
@@ -286,8 +285,8 @@ extension DaemonConnection {
 
     // Layout
 
-    public func setSplitRatio(_ split: SplitID, ratio: Double, transaction: UInt64? = nil, expectedLayoutRevision: UInt64? = nil) async throws {
-        _ = try await ExtraWire.send(SetSplitRatioRequest(split: split, ratio: ratio, transaction: transaction), expectedLayoutRevision: expectedLayoutRevision, on: self)
+    public func setSplitRatio(_ split: SplitID, ratio: Double, transaction: UInt64? = nil) async throws {
+        _ = try await request(SetSplitRatioRequest(split: split, ratio: ratio, transaction: transaction))
     }
 
     /// `set-divider-visible`: needs `split-divider-visibility-v1`; a daemon without it gets
@@ -299,8 +298,8 @@ extension DaemonConnection {
         _ = try await request(SetDividerVisibleRequest(split: split, visible: visible))
     }
 
-    public func setColumnWidth(of pane: PaneID, width: Double, transaction: UInt64? = nil, expectedLayoutRevision: UInt64? = nil) async throws {
-        _ = try await ExtraWire.send(SetColumnWidthRequest(pane: pane, width: width, transaction: transaction), expectedLayoutRevision: expectedLayoutRevision, on: self)
+    public func setColumnWidth(of pane: PaneID, width: Double, transaction: UInt64? = nil) async throws {
+        _ = try await request(SetColumnWidthRequest(pane: pane, width: width, transaction: transaction))
     }
 
     /// `set-column-dock` for the column holding `pane`; nil unpins it.

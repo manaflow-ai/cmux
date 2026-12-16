@@ -1845,6 +1845,17 @@
      "since": 12,
      "description": "The frontend that owns the browser."
     },
+    "browser_machine": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": true,
+     "since": 12,
+     "capability": "frontend-browser-machine-v1",
+     "description": "The Cloud machine whose pages a frontend browser tab shows."
+    },
     "url": {
      "type": {
       "kind": "scalar",
@@ -5068,6 +5079,17 @@
        "presence": "optional",
        "nullable": true,
        "default": null
+      },
+      "machine": {
+       "type": {
+        "kind": "scalar",
+        "name": "string"
+       },
+       "presence": "optional",
+       "nullable": true,
+       "default": null,
+       "capability": "frontend-browser-machine-v1",
+       "description": "The Cloud machine whose pages this frontend browser tab shows."
       },
       "idempotency_key": {
        "type": {
@@ -22279,6 +22301,17 @@
       "presence": "optional",
       "nullable": true,
       "default": null
+     },
+     "machine": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "frontend-browser-machine-v1",
+      "description": "The Cloud machine whose pages this frontend browser tab shows."
      },
      "idempotency_key": {
       "type": {
