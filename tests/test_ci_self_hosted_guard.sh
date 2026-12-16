@@ -278,7 +278,7 @@ check_signing_intermediate_imports() {
     exit 1
   fi
 
-  for file in "$ROOT_DIR/.github/workflows/nightly.yml" "$ROOT_DIR/.github/workflows/release.yml"; do
+  for file in "$ROOT_DIR/.github/workflows/nightly.yml" "$ROOT_DIR/.github/workflows/nightly-build-app.yml" "$ROOT_DIR/.github/workflows/release.yml"; do
     if ! awk '
       /^[[:space:]]*(- )?name: Import signing cert$/ { in_step=1; next }
       in_step && /^[[:space:]]*- (name:|&)/ { in_step=0 }
@@ -448,7 +448,7 @@ check_sentry_cli_install_portability() {
     exit 1
   fi
 
-  for file in "$ROOT_DIR/.github/workflows/nightly.yml" "$ROOT_DIR/.github/workflows/release.yml"; do
+  for file in "$ROOT_DIR/.github/workflows/nightly.yml" "$ROOT_DIR/.github/workflows/nightly-build-app.yml" "$ROOT_DIR/.github/workflows/release.yml"; do
     if grep -Fq 'brew install getsentry/tools/sentry-cli' "$file"; then
       echo "FAIL: $(basename "$file") must not require Homebrew for sentry-cli on self-hosted signing runners"
       exit 1
@@ -1589,8 +1589,11 @@ PYTHON
   local nightly_only_tail="vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}"
   strip_nightly_only_tail() {
     local workflow="$1" text="$2"
-    if [[ ( "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" || "$workflow" == "$ROOT_DIR/.github/workflows/nightly-build-app.yml" ) && "$text" == *"$nightly_only_tail" ]]; then
+    if [[ "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" && "$text" == *"$nightly_only_tail" ]]; then
       text="${text%"$nightly_only_tail"}}}"
+    elif [[ "$workflow" == "$ROOT_DIR/.github/workflows/nightly-build-app.yml" ]]; then
+      # The extracted reusable workflow receives its runner choice from nightly.yml's guarded inputs.
+      text="${text//vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only'/}"
     fi
     printf '%s\n' "$text"
   }
@@ -1653,6 +1656,7 @@ PYTHON
   # owned-pool predicates; retries fall through to Blacksmith.
   local nightly_main_trusted_selector="github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL"
   local nightly_next_side_selector="github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/nightly-next' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SIDE_LANE_RUNNER"
+  local release_nightly_only_selector="github.run_attempt == 1 && (vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only')"
   # #80376: an rc/** run's first Intel-bearing app build takes the owned XL builders, scoped by repository, rc ref,
   # attempt 1, no Xcode-verify run and an x86_64 compile arch. Only this exact nightly.yml operand is exempt; the bare
   # label, another ref or a looser guard stays refused.
@@ -1694,6 +1698,8 @@ PYTHON
       # These reusable nightly workflows receive runner choices from nightly.yml's guarded selectors.
       # Ignore only the repository comparison and scan both runner choices.
       content="${content/"$next_repository_guard"/}"
+    elif [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/release.yml" ]]; then
+      content="${content/"$release_nightly_only_selector"/}"
     fi
     # A pull request workflow keeps the exemption only while its fork pull
     # request branch comes first on the line; base autofix runs on push only.
