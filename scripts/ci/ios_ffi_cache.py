@@ -117,6 +117,7 @@ CLAIM_SUFFIX = ".claim"  # <key>.claim beside the exports: the key this step cla
 # stores nothing). Not $CI_JOB_DIR itself: a lent worker's job dir is read-only to the step (2026-11-28 probe:
 # "[Errno 13] Permission denied: .../steps/0f623e84.../.ios-ffi-claim"); the worker skips files there.
 WORKSPACE = "cmux-next-ios/rust"
+CARGO_ROOT = "cmux-tui"  # the phone crates' Cargo workspace and lock (RFD 0240)
 XCFRAMEWORK = "cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework"
 SWIFT = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
 OUTPUTS = (XCFRAMEWORK, SWIFT)
@@ -203,17 +204,18 @@ def path_packages(root):
 
 def input_paths(root):
     """The workspace, each path package outside it, and any .cargo config above the workspace."""
-    paths = {WORKSPACE}
+    paths = {WORKSPACE, CARGO_ROOT + "/Cargo.toml", CARGO_ROOT + "/Cargo.lock", CARGO_ROOT + "/rust-toolchain.toml"}
     for d in path_packages(root):
         if d != WORKSPACE and not d.startswith(WORKSPACE + "/"):
             paths.add(d)
-    parts = WORKSPACE.split("/")
-    for i in range(len(parts)):
-        base = "/".join(parts[:i])
-        for name in ("config", "config.toml"):
-            rel = (base + "/" if base else "") + ".cargo/" + name
-            if (root / rel).exists():
-                paths.add(rel)
+    for workspace in (WORKSPACE, CARGO_ROOT):
+        parts = workspace.split("/")
+        for i in range(len(parts) + 1):
+            base = "/".join(parts[:i])
+            for name in ("config", "config.toml"):
+                rel = (base + "/" if base else "") + ".cargo/" + name
+                if (root / rel).exists():
+                    paths.add(rel)
     return sorted(paths)
 
 
