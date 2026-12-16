@@ -224,6 +224,7 @@ jobs:
         if: inputs.resume_run != '' || inputs.resume_attempt != '' || inputs.source_sha != '' || inputs.dmg_sha256 != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNING_SDK_FLOOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
           RESUME_RUN: ${{ inputs.resume_run }}
           RESUME_ATTEMPT: ${{ inputs.resume_attempt }}
           BUILD: ${{ inputs.build }}
@@ -237,7 +238,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: stable-restored-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/verified-stable/
+          path: ${{ runner.temp }}/${{ steps.resume.outputs.folder }}/
           compression-level: 0
           if-no-files-found: error
           retention-days: 3  # retention-class: report

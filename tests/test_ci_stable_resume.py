@@ -2,6 +2,7 @@
 """Replay a failed publish run with a signed local archive. No network or release credentials."""
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,11 +10,18 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from fork_reach import eval_if  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("resume", ROOT / ".github/scripts/stable_resume.py")
+resume = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(resume)
 REPO = "manaflow-ai/cmux"
 PATH = ".github/workflows/stable-next.yml"
 HEAD = "1" * 40
@@ -29,10 +37,11 @@ class StableResume(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.archive = self.root / "archive"
         self.out = self.root / "output"
         self.responses = self.root / "responses"
+        self.downloads = 0
         stub = self.root / "gh"
         stub.write_text("""#!/usr/bin/env python3
 import json, pathlib, sys
@@ -55,6 +64,7 @@ else:
         (self.root / NAME).write_bytes(dmg)
         sig = openssl("pkeyutl", "-sign", "-inkey", "key", "-rawin", "-in", NAME)
         self.env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+                        GITHUB_RUN_ID="90", GITHUB_RUN_ATTEMPT="3", SIGNING_SDK_FLOOR="27",
                         GITHUB_REPOSITORY=REPO, GITHUB_REF="refs/heads/nightly-next", MODE="publish",
                         GITHUB_EVENT_NAME="workflow_dispatch", BUILD="101", RESUME_RUN="42", RESUME_ATTEMPT="2", SOURCE_SHA=COMMIT,
                         DMG_SHA256=sha(dmg), STABLE_FEED_BASE="https://files-next.cmux.com/nightly-next/stable",
@@ -71,7 +81,7 @@ else:
         repo = {"full_name": REPO, "id": 1144115288}
         self.run = dict(id=42, repository=repo, head_repository=repo, path=PATH, workflow_id=401342480, run_attempt=2, head_sha=HEAD,
                         event="workflow_dispatch", head_branch="nightly-next", status="completed", conclusion="failure")
-        self.artifact = dict(id=19, expired=False, name="stable-next-signed", digest="sha256:" + zipped,
+        self.artifact = dict(id=19, expired=False, size_in_bytes=self.archive.stat().st_size, name="stable-next-signed", digest="sha256:" + zipped,
                              workflow_run=dict(id=42, head_sha=HEAD, head_branch="nightly-next",
                                                repository_id=1144115288, head_repository_id=1144115288))
         self.jobs = [dict(name="publish", conclusion="skipped", steps=[], status="completed",
@@ -87,9 +97,11 @@ else:
 
         job(1, "plan", ["Pick the candidate build", "Resolve the commit the build was compiled from"],
             [f"build 101 was compiled from {COMMIT}", "short_version=2.0.0-nightly.101"])
-        job(2, "sign", ["Re-sign the build as cmux NEXT Stable", "Notarize and staple the cmux NEXT Stable DMG",
+        job(2, "sign", ["Select Xcode", "Re-sign the build as cmux NEXT Stable", "Notarize and staple the cmux NEXT Stable DMG",
                         "Generate the Sparkle item", "Hand the DMG to the smoke and publish jobs"],
             ["  BUILD: 101", f"  COMMIT: {COMMIT}", "  SIGN: developer-id",
+             "  CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 27", "/Xcode/SDKs/MacOSX27.2.sdk",
+             "  STABLE_DMG_PREFIX: cmux-nightly-next-macos-stable-arm64-",
              "Artifact stable-next-signed successfully finalized. Artifact ID 19",
              f"SHA256 digest of uploaded artifact is {zipped}"])
         for major in (26, 27):
@@ -97,16 +109,55 @@ else:
                 [f"SHA256 digest of downloaded artifact is {zipped}", "  SIGNED: true", f"  DMG: stable-signed/{NAME}",
                  f"  EXPECT_SHA256: {sha(dmg)}", f"launch smoke passed: {sha(dmg)}"])
 
+    def read(self, path, output=None):
+        if path == "actions/artifacts/19/zip":
+            self.downloads += 1
+            output.write(self.archive.read_bytes())
+        elif path.endswith("/logs"):
+            return self.data[path].encode()
+        else:
+            return json.dumps(self.data[path]).encode()
+
     def replay(self, success=False):
+        self.out.unlink(missing_ok=True)
+        with mock.patch.object(resume, "read", self.read):
+            if success:
+                resume.restore(self.env)
+            else:
+                with self.assertRaises((ValueError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile)):
+                    resume.restore(self.env)
+        self.assertEqual(self.out.exists(), success)
+
+    def outputs(self):
+        return dict(line.split("=", 1) for line in self.out.read_text().splitlines())
+
+    def assert_smokes(self, *expected):
+        jobs = yaml.safe_load((ROOT / PATH).read_text())["jobs"]
+        ctx = {"needs.plan.result": "success", "needs.sign.result": "skipped",
+               "needs.plan.outputs.go": "true", "needs.plan.outputs.archive": "123",
+               "needs.plan.outputs.restored": "true"}
+        for major in (26, 27):
+            key = f"tested_{major}"
+            ctx["needs.plan.outputs." + key] = self.outputs().get(key, "")
+            cond = jobs[f"smoke-{major}"]["if"].replace("cancelled()", "false")
+            self.assertEqual(eval_if(cond, lambda path: [ctx[".".join(path)]]), [major in expected])
+
+    def repin_zip(self):
+        old = self.artifact["digest"].split(":")[1]
+        new = sha(self.archive.read_bytes())
+        self.artifact.update(digest="sha256:" + new, size_in_bytes=self.archive.stat().st_size)
+        for key in self.data:
+            if key.endswith("/logs"):
+                self.data[key] = self.data[key].replace(old, new)
+
+    def test_selected_bytes_survive_feed_rotation_without_a_feed_read(self):
+        # Keep one end-to-end CLI run. All other cases mock the same API boundary in-process.
         self.responses.write_text(json.dumps(self.data))
         result = subprocess.run([sys.executable, "-I", ".github/scripts/stable_resume.py"], cwd=ROOT,
                                 env=self.env, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode == 0, success, result.stderr)
-        self.assertEqual(self.out.exists(), success)
-
-    def test_selected_bytes_survive_feed_rotation_without_a_feed_read(self):
-        self.replay(True)
-        fields = dict(line.split("=", 1) for line in self.out.read_text().splitlines())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fields = self.outputs()
+        self.assert_smokes()
         self.assertEqual(fields["commit"], COMMIT)
         self.assertEqual(fields["verified"], "true")
         for key in ["sha256", "tested_26", "tested_27"]:
@@ -201,9 +252,127 @@ else:
             self.data["actions/runs/42/attempts/1" + suffix] = self.data.pop("actions/runs/42/attempts/2" + suffix)
         del self.data["actions/jobs/27/logs"]
         self.replay(True)
-        fields = dict(line.split("=", 1) for line in self.out.read_text().splitlines())
+        fields = self.outputs()
         self.assertEqual(fields["tested_26"], self.env["DMG_SHA256"])
         self.assertNotIn("tested_27", fields)
+        self.assert_smokes(27)
+
+    def test_missing_job_requires_a_complete_page_and_never_implies_a_pass(self):
+        self.jobs.pop(3)
+        self.replay()  # A truncated response is not evidence of absence.
+        self.data["actions/runs/42/attempts/2/jobs?per_page=100"]["total_count"] = len(self.jobs)
+        self.replay(True)
+        self.assert_smokes(26)
+        self.data["actions/jobs/27/logs"] += "\n2026-12-15T00:00:01Z launch smoke passed: " + "0" * 64
+        self.replay()
+
+    def test_warm_zip_requires_matching_receipts_and_cache_identity(self):
+        self.replay(True)
+        key = "actions/jobs/2/logs"
+        sign = self.data[key]
+        for source, bad in [("arm64", "x86_64"), ("arm64", "universal"), (COMMIT, "f" * 40),
+                            ("MacOSX27.2", "MacOSX26.4"), ("MacOSX27.2", "unknown")]:
+            with self.subTest(mismatch=bad):
+                self.data[key] = sign.replace(source, bad)
+                self.replay()
+        self.data[key] = sign.replace("MacOSX27.2", "MacOSX26.4").replace("SDK_MAJOR: 27", "SDK_MAJOR: 26")
+        self.replay()  # The issuer accepted 26, but this recovery needs 27.
+        self.data[key] = sign.replace("MacOSX27.2", "MacOSX27.3")
+        self.replay(True)
+        self.assertEqual(self.downloads, 2)
+        self.assertEqual(len(list(self.root.glob("stable-*.zip"))), 2)
+
+    def test_private_staging_and_targeted_cache_repair(self):
+        def snapshot(path):
+            return {f.relative_to(path): (f.stat().st_ino, f.read_bytes()) for f in path.rglob("*") if f.is_file()}
+
+        def restored(run, attempt):
+            self.env.update(GITHUB_RUN_ID=run, GITHUB_RUN_ATTEMPT=attempt)
+            self.replay(True)
+            folder = self.root / self.outputs()["folder"]
+            self.assertTrue(folder.parent.name.startswith(f"stable-{run}-{attempt}-"))
+            self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ["appcast-arm64.xml", NAME])
+            self.assertEqual((folder / NAME).read_bytes(), b"signed sample")
+            return folder
+
+        sibling = restored("89", "3")
+        prior = restored("90", "2")
+        current = restored("90", "3")
+        before = [snapshot(p) for p in (sibling, prior, current)]
+        entries = {p: (p.stat().st_ino, p.read_bytes()) for p in self.root.glob("stable-*.zip")}
+        self.assertEqual(len(entries), 3)
+        self.assertNotEqual(restored("90", "3"), current)
+        self.assertEqual(self.downloads, 3)
+        target, = self.root.glob("stable-90-3-*.zip")
+        target.write_bytes(b"!" * target.stat().st_size)
+        restored("90", "3")
+        self.assertEqual(self.downloads, 4)
+        for path, (inode, data) in entries.items():
+            self.assertEqual(path.read_bytes(), data)
+            if path != target:
+                self.assertEqual(path.stat().st_ino, inode)
+        target.write_bytes(b"truncated")
+        self.archive.write_bytes(b"bad refresh")
+        self.replay()
+        self.assertEqual(target.read_bytes(), b"truncated")
+        self.assertEqual([snapshot(p) for p in (sibling, prior, current)], before)
+        for path, (inode, data) in entries.items():
+            if path != target:
+                self.assertEqual((path.stat().st_ino, path.read_bytes()), (inode, data))
+
+    def test_refuse_linked_cache_and_paths_outside_staging(self):
+        self.replay(True)
+        target, = self.root.glob("stable-*.zip")
+        with tempfile.TemporaryDirectory() as other:
+            outside = Path(other) / "untouched"
+            outside.write_bytes(target.read_bytes())
+            target.unlink()
+            target.symlink_to(outside)
+            self.replay()
+            self.assertTrue(target.is_symlink())
+            target.unlink()
+            (self.root / "redirect").symlink_to(other)
+            for key, value in [("RUNNER_TEMP", str(self.root / "redirect")),
+                               ("GITHUB_STEP_SUMMARY", str(self.root / "redirect/untouched")),
+                               ("GITHUB_RUN_ID", "../escape"), ("RESUME_ATTEMPT", "../../1")]:
+                with self.subTest(key=key), mock.patch.dict(self.env, {key: value}):
+                    self.replay()
+            self.assertEqual(list(Path(other).iterdir()), [outside])
+            self.assertEqual(outside.read_bytes(), self.archive.read_bytes())
+
+    def test_refuse_unsafe_zip_members_and_bad_inner_hash_after_outer_hash_matches(self):
+        with zipfile.ZipFile(self.archive) as archive:
+            feed = archive.read("appcast-arm64.xml")
+        link = zipfile.ZipInfo(NAME)
+        link.external_attr = 0o120777 << 16
+        for member, content in [(link, b"signed sample"), ("../outside", b"signed sample"),
+                                (NAME.replace("arm64", "x86_64"), b"signed sample"), (NAME, b"changed bytes")]:
+            with self.subTest(member=member):
+                with zipfile.ZipFile(self.archive, "w") as archive:
+                    archive.writestr(member, content)
+                    archive.writestr("appcast-arm64.xml", feed)
+                self.repin_zip()
+                self.replay()
+        self.archive.write_bytes(b"not a ZIP")
+        self.repin_zip()
+        self.replay()
+        self.assertFalse(list(self.root.glob("stable-*")))
+        self.assertFalse((self.root / "outside").exists())
+
+    def test_readback_detects_damage_before_handoff(self):
+        rename = Path.rename
+
+        def damage(path, dst):
+            result = rename(path, dst)
+            (dst / NAME).write_bytes(b"changed")
+            return result
+
+        with mock.patch.object(resume, "read", self.read), mock.patch.object(Path, "rename", damage):
+            with self.assertRaisesRegex(ValueError, "DMG readback"):
+                resume.restore(self.env)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(list(self.root.glob("stable-*")))
 
     def test_cancelled_during_publication_cannot_resume(self):
         self.run["conclusion"] = self.jobs[0]["conclusion"] = "cancelled"
