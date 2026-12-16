@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import random
@@ -359,6 +360,43 @@ class NightlyPrebuildDeltaHandoffTests(unittest.TestCase):
             got = self.pb._fetch_basis_via_peer(basis, self.dir / "basis-fetch")
         self.assertIsNotNone(got)
         self.assertEqual(got.read_bytes(), payload)
+
+    def test_builder_packs_full_when_its_store_lost_the_basis_archive(self) -> None:
+        """A delta whose basis archive no LAN peer serves sends the cold signer to GitHub, so the builder packs full."""
+        from unittest.mock import patch
+        import node_product_cache as cache
+
+        builder_cache = self.dir / "builder-cache"
+        archive1 = self.dir / "s1" / self.pb.ARCHIVE_NAME
+        with patch.dict(os.environ, self._env("4001", self.SOURCE_1, builder_cache)):
+            manifest1 = self.pb.pack_handoff(self.prod1, archive1)
+        self.assertEqual(manifest1["format"], self.pb.HANDOFF_FORMAT_ZSTD_FULL)
+
+        store_root = self.dir / "store"
+        (store_root / "objects").mkdir(parents=True)
+
+        class FakeStore:
+            root = store_root
+
+        def pack(run_id: str) -> dict:
+            out = self.dir / f"s{run_id}" / self.pb.ARCHIVE_NAME
+            with patch.dict(os.environ, self._env(run_id, self.SOURCE_2, builder_cache)), \
+                    patch.object(self.pb, "_confirm_basis_available", return_value=True), \
+                    patch.object(cache, "configured_existing_store", return_value=FakeStore()):
+                return self.pb.pack_handoff(self.prod2, out)
+
+        self.assertEqual(pack("4002")["format"], self.pb.HANDOFF_FORMAT_ZSTD_FULL)
+
+        entry = store_root / "objects" / "ab" / ("ab" + "0" * 62)
+        entry.mkdir(parents=True)
+        (entry / cache.OBJECT_NAME).write_bytes(archive1.read_bytes())
+        (entry / cache.METADATA_NAME).write_text(json.dumps(
+            {"object_digest": manifest1["sha256"], "size": archive1.stat().st_size}))
+        with patch.object(cache, "configured_existing_store", return_value=FakeStore()):
+            self.assertTrue(self.pb._basis_held_by_store({"archive_sha256": manifest1["sha256"]}))
+            self.assertFalse(self.pb._basis_held_by_store({"archive_sha256": "1" * 64}))
+        with patch.object(cache, "configured_existing_store", return_value=None):
+            self.assertIsNone(self.pb._basis_held_by_store({"archive_sha256": manifest1["sha256"]}))
 
     def test_a_stalled_direct_lan_take_is_taken_again_not_compiled(self) -> None:
         """Run 49839665616: the LAN hit, one basis download stalled the whole budget, and the signer had no app."""

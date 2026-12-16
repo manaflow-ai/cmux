@@ -1567,6 +1567,38 @@ def _confirm_basis_available(meta: dict, repo: str) -> bool:
     )
 
 
+def _basis_held_by_store(meta: dict) -> bool | None:
+    """Whether this host's node product store holds the basis archive, which LAN peers serve by digest.
+
+    None when the host has no store (nothing to tell). A cold signer rebuilds a zstd-patch handoff from the basis
+    archive; when the builder's store has evicted it and no peer holds it, the signer falls back to GitHub's artifact
+    store, which stalled to the 600 s bound (2026-12-16: basis run 49784878368, "no peer has it" of 11 peers, while
+    the builder still kept the basis tar in its BasisCache).
+    """
+    digest = str(meta.get("archive_sha256", "")).strip().lower()
+    if not HEX64_RE.fullmatch(digest):
+        return False
+    try:
+        import node_product_cache as cache
+
+        store = cache.configured_existing_store()
+        if store is None:
+            return None
+        for metadata_path in (store.root / "objects").glob(f"*/*/{cache.METADATA_NAME}"):
+            try:
+                metadata = json.loads(metadata_path.read_text())
+            except (OSError, ValueError):
+                continue
+            if not isinstance(metadata, dict) or str(metadata.get("object_digest", "")).lower() != digest:
+                continue
+            obj = metadata_path.with_name(cache.OBJECT_NAME)
+            if obj.is_file() and obj.stat().st_size == metadata.get("size"):
+                return True
+        return False
+    except (OSError, ImportError, AttributeError):
+        return None
+
+
 def pack_handoff(products: Path, out: Path, *, cache: BasisCache | None = None) -> dict:
     """Pack unsigned Release products for builder->signer handoff.
 
@@ -1612,6 +1644,10 @@ def pack_handoff(products: Path, out: Path, *, cache: BasisCache | None = None) 
                     continue
                 basis_tar, basis_meta = verified
                 if not _confirm_basis_available(basis_meta, repo):
+                    continue
+                if _basis_held_by_store(basis_meta) is False:
+                    print(f"::notice title=nightly prebuild::basis run {basis_meta.get('run_id')} is no longer in this "
+                          "host's node store, so no LAN peer can serve it; packing a full archive", flush=True)
                     continue
                 cache.mark_confirmed(basis_sha)
                 delta_tmp = tmp / "delta.zst"
