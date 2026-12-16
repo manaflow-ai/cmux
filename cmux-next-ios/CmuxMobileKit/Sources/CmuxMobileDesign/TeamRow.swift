@@ -35,6 +35,13 @@ public struct SidebarTeamRow: View {
         theme.metrics.sideMargin + theme.metrics.teamAvatar + avatarGap
     }
 
+    /// What VoiceOver reads after the team's name: "1 of 2 Macs online",
+    /// "0 of 1 Mac online", "No Macs", in the reader's language.
+    public static func presenceValue(online: Int, total: Int) -> String {
+        guard total > 0 else { return MacPresenceDots.noMacs }
+        return String(localized: "mobile.teams.macsOnline \(online) \(total)", bundle: .module)
+    }
+
     public var body: some View {
         let expanded = CmuxMobileDevice.isPad && typeSize.isAccessibilitySize
         HStack(spacing: Self.avatarGap) {
@@ -59,7 +66,7 @@ public struct SidebarTeamRow: View {
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(name))
-        .accessibilityValue(Text(dots.isEmpty ? "No Macs" : "\(onlineCount) of \(dots.count + overflow) Macs online"))
+        .accessibilityValue(Text(Self.presenceValue(online: onlineCount, total: dots.count + overflow)))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
@@ -70,6 +77,10 @@ public struct MacPresenceDots: View {
     let dots: [Bool]
     let overflow: Int
 
+    static var noMacs: String {
+        String(localized: "mobile.teams.noMacs", defaultValue: "No Macs", bundle: .module)
+    }
+
     public init(dots: [Bool], overflow: Int) {
         self.dots = dots
         self.overflow = overflow
@@ -78,7 +89,7 @@ public struct MacPresenceDots: View {
     public var body: some View {
         HStack(spacing: theme.metrics.macDotSpacing) {
             if dots.isEmpty {
-                Text("No Macs").font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                Text(verbatim: Self.noMacs).font(theme.type.meta).foregroundStyle(theme.colors.label2)
             }
             ForEach(Array(dots.enumerated()), id: \.offset) { _, online in
                 Circle()
