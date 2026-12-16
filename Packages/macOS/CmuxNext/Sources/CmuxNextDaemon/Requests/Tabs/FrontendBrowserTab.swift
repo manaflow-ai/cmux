@@ -1,9 +1,5 @@
 import Foundation
 
-public enum BrowserEngine: String, Sendable, Hashable, Codable {
-    case webkit, cef
-}
-
 /// Browser tab the app renders itself (`frontend-browser-tabs-v1`). The
 /// daemon persists and restores it but never attaches or renders it.
 public struct NewFrontendBrowserTabRequest: DaemonRequest {

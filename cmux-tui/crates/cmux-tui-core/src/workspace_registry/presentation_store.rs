@@ -41,6 +41,7 @@ pub(crate) use saved_tab_groups::{
 };
 
 mod frontend_browser_history;
+mod frontend_browser_machine;
 mod frontend_browser_profiles;
 pub(crate) use frontend_browser_profiles::clear_frontend_browser_profile;
 mod icon;
@@ -114,8 +115,7 @@ pub(crate) fn create_presentation_schema(transaction: &Transaction<'_>) -> anyho
            profile_id TEXT
          );",
     )?;
-    migrate_frontend_browser_add_owner(transaction)?;
-    migrate_frontend_browser_add_machine(transaction)?;
+    frontend_browser_machine::migrate(transaction)?;
     migrate_workspace_presentation_add_pinned(transaction)?;
     migrate_workspace_presentation_add_marked_unread(transaction)?;
     workspace_notes::migrate_workspace_presentation_add_notes(transaction)?;
@@ -124,37 +124,6 @@ pub(crate) fn create_presentation_schema(transaction: &Transaction<'_>) -> anyho
     crate::state::tab_state_store::add_tab_pinned_url_column(transaction)?;
     super::feed_local_store::create_feed_local_schema(transaction)?;
     frontend_browser_history::create_frontend_browser_history_schema(transaction)
-}
-
-/// Add the hosting app's install id to frontend browser records of
-/// registries created before the column existed (unknown owner: NULL).
-fn migrate_frontend_browser_add_owner(transaction: &Transaction<'_>) -> anyhow::Result<()> {
-    let has_owner = transaction
-        .prepare("PRAGMA table_info(frontend_browser_tabs)")?
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<Vec<_>, _>>()?
-        .iter()
-        .any(|column| column == "owner");
-    if !has_owner {
-        transaction.execute_batch("ALTER TABLE frontend_browser_tabs ADD COLUMN owner TEXT;")?;
-    }
-    Ok(())
-}
-
-/// Add the Cloud machine a frontend browser shows (RFD 0089,
-/// `frontend-browser-machine-v1`) to registries created before the column
-/// existed (a tab of this computer: NULL).
-fn migrate_frontend_browser_add_machine(transaction: &Transaction<'_>) -> anyhow::Result<()> {
-    let has_machine = transaction
-        .prepare("PRAGMA table_info(frontend_browser_tabs)")?
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<Vec<_>, _>>()?
-        .iter()
-        .any(|column| column == "machine");
-    if !has_machine {
-        transaction.execute_batch("ALTER TABLE frontend_browser_tabs ADD COLUMN machine TEXT;")?;
-    }
-    Ok(())
 }
 
 /// Add the sidebar pin to registries created before the column existed.
@@ -642,24 +611,10 @@ impl FrontendBrowserRecord {
             crate::state::window_record_store::validate_key("owner", owner)?;
         }
         if let Some(machine) = &self.machine {
-            validate_frontend_browser_machine(machine)?;
+            frontend_browser_machine::validate(machine)?;
         }
         Ok(())
     }
-}
-
-/// A Cloud machine id, as hostd's `cloud.port.forward` accepts it: 1-128
-/// ASCII letters, digits, `-` or `_`.
-pub fn validate_frontend_browser_machine(value: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !value.is_empty()
-            && value.len() <= 128
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'),
-        "bad request: machine must be 1-128 ASCII letters, digits, '-' or '_'"
-    );
-    Ok(())
 }
 
 pub fn validate_frontend_browser_url(label: &str, value: &str) -> anyhow::Result<()> {
@@ -699,31 +654,6 @@ fn validate_browser_public_id(browser_id: &str) -> anyhow::Result<()> {
         "bad request: invalid browser id {browser_id}"
     );
     Ok(())
-}
-
-fn read_frontend_browser(
-    connection: &Connection,
-    browser_id: &str,
-) -> anyhow::Result<Option<FrontendBrowserRecord>> {
-    Ok(connection
-        .query_row(
-            "SELECT engine, url, title, favicon_url, profile_id, owner, machine
-             FROM frontend_browser_tabs
-             WHERE browser_id = ?1",
-            [browser_id],
-            |row| {
-                Ok(FrontendBrowserRecord {
-                    engine: row.get(0)?,
-                    url: row.get(1)?,
-                    title: row.get(2)?,
-                    favicon_url: row.get(3)?,
-                    profile_id: row.get(4)?,
-                    owner: row.get(5)?,
-                    machine: row.get(6)?,
-                })
-            },
-        )
-        .optional()?)
 }
 
 impl PresentationSnapshot {
@@ -1296,7 +1226,7 @@ impl WorkspaceRegistry {
         validate_browser_public_id(browser_id)?;
         let db = self.connection.get();
         let tx = db.unchecked_transaction()?;
-        let before = read_frontend_browser(&tx, browser_id)?
+        let before = frontend_browser_machine::read(&tx, browser_id)?
             .ok_or_else(|| anyhow::anyhow!("browser {browser_id} is not frontend-rendered"))?;
         let mut record = before.clone();
         if let Some(url) = url {
