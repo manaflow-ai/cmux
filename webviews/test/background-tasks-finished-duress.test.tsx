@@ -83,6 +83,22 @@ function makeCommands(count: number) {
   }));
 }
 
+async function waitForCondition(check: () => boolean, label: string, maxTurns = 100): Promise<void> {
+  for (let turn = 0; turn < maxTurns; turn += 1) {
+    if (check()) return;
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        if (typeof dom.window.requestAnimationFrame === "function") {
+          dom.window.requestAnimationFrame(() => setTimeout(resolve, 0));
+        } else {
+          setTimeout(resolve, 0);
+        }
+      });
+    });
+  }
+  throw new Error(`Timed out waiting for condition: ${label}`);
+}
+
 describe("Finished 50,000+ background commands zip-bomb defense", () => {
   test("finishedWindowRange clamps mounted window to <= 30 rows for 50,000 items", () => {
     const top = finishedWindowRange(50_000, 0, 640, 0);
@@ -134,8 +150,11 @@ describe("Finished 50,000+ background commands zip-bomb defense", () => {
     await act(async () => {
       scroller.scrollTop = 10_000 * FINISHED_ROW_PX;
       scroller.dispatchEvent(new dom.window.Event("scroll"));
-      await new Promise((resolve) => setTimeout(resolve, 40));
     });
+    await waitForCondition(
+      () => host.querySelector(".acpmux-bg__item .acpmux-bg__label")?.textContent !== firstRowBefore,
+      "virtualized scroll window update",
+    );
     const mountedAfterScroll = host.querySelectorAll(".acpmux-bg__item").length;
     const firstRowAfter = host.querySelector(".acpmux-bg__item .acpmux-bg__label")?.textContent;
     expect(mountedAfterScroll).toBeLessThanOrEqual(30);
@@ -215,8 +234,8 @@ describe("Finished 50,000+ background commands zip-bomb defense", () => {
     // Request next page progressively.
     await act(async () => {
       state.loadMoreFinished?.();
-      await new Promise((resolve) => setTimeout(resolve, 10));
     });
+    await waitForCondition(() => state.processes.length === PROCESS_LIST_RECENT + 100, "next finished page loaded");
     expect(pagedCalls.length).toBe(1);
     expect(pagedCalls[0]?.limit).toBe(100);
     expect(state.processes.length).toBe(PROCESS_LIST_RECENT + 100);

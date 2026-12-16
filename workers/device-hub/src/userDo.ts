@@ -422,6 +422,13 @@ function str(v: unknown, field: string, max = 200): string {
 }
 
 /**
+ * A list of ids in a query, bound as one JSON array parameter (`JSON.stringify(ids)`). SQLite in a
+ * Durable Object takes at most 100 bound parameters, and one `?` per id threw past that, a 500
+ * on every share between Macs with many live ids (one per build that ran there).
+ */
+const IN_IDS = "(SELECT value FROM json_each(?))";
+
+/**
  * One per user (idFromName(userId)). The single writer of the user's devices,
  * permissions, relays, sessions and audit log. Every device keeps a hibernating
  * WebSocket here, tagged with its device id.
@@ -497,11 +504,13 @@ export class UserDO extends DurableObject<Env> {
   private permission(hostId: string, viewerId: string): PermissionScope {
     const hosts = this.sameMachine(hostId);
     const viewers = this.sameMachine(viewerId);
+    // Each Mac's ids go in as one JSON array (`inIds`), never one `?` per id: a Mac that ran many
+    // builds has hundreds of live ids, past the query's 100 bound parameters.
     const row = this.sql
       .exec(
-        `SELECT scope FROM permissions WHERE host_id IN (${hosts.map(() => "?").join(",")}) AND viewer_id IN (${viewers.map(() => "?").join(",")}) ORDER BY updated_at DESC LIMIT 1`,
-        ...hosts,
-        ...viewers,
+        `SELECT scope FROM permissions WHERE host_id IN ${IN_IDS} AND viewer_id IN ${IN_IDS} ORDER BY updated_at DESC LIMIT 1`,
+        JSON.stringify(hosts),
+        JSON.stringify(viewers),
       )
       .toArray()[0];
     return (row?.scope as PermissionScope | undefined) ?? OWN_DEVICE_DEFAULT;
@@ -551,6 +560,18 @@ export class UserDO extends DurableObject<Env> {
 
   private online(deviceId: string): boolean {
     return this.liveSockets(deviceId).length > 0;
+  }
+
+  /** Returns the live device ids with one Durable Object socket enumeration. */
+  private onlineDeviceIds(): Set<string> {
+    const now = Date.now();
+    const ids = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (!this.isLive(ws, now)) continue;
+      const [deviceId] = this.ctx.getTags(ws);
+      if (deviceId) ids.add(deviceId);
+    }
+    return ids;
   }
 
   /** Closes a device's sockets and marks them closed so they stop counting as online at once. */
@@ -778,7 +799,8 @@ export class UserDO extends DurableObject<Env> {
     if (a === "devices") {
       if (n === 1 && m === "GET") {
         const rows = this.sql.exec("SELECT * FROM devices WHERE removed_at IS NULL ORDER BY created_at").toArray() as unknown as DeviceRow[];
-        return json({ devices: rows.map((r) => publicDevice(r, this.online(r.id))) });
+        const online = this.onlineDeviceIds();
+        return json({ devices: rows.map((r) => publicDevice(r, online.has(r.id))) });
       }
       if (n === 2 && m === "PATCH") return this.renameDevice(b!, this.parse(raw));
       if (n === 2 && m === "DELETE") return this.removeDevice(b!);
@@ -1233,9 +1255,9 @@ export class UserDO extends DurableObject<Env> {
       if (scope === "none" || rank(scope) < rank(before)) {
         const open = this.sql
           .exec(
-            `SELECT * FROM sessions WHERE state != 'ended' AND host_id IN (${hosts.map(() => "?").join(",")}) AND viewer_id IN (${viewers.map(() => "?").join(",")})`,
-            ...hosts,
-            ...viewers,
+            `SELECT * FROM sessions WHERE state != 'ended' AND host_id IN ${IN_IDS} AND viewer_id IN ${IN_IDS}`,
+            JSON.stringify(hosts),
+            JSON.stringify(viewers),
           )
           .toArray() as unknown as SessionRow[];
         for (const s of open) {

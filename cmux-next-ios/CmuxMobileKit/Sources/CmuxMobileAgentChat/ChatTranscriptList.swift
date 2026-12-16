@@ -554,6 +554,17 @@ final class ChatRowAttributes: UICollectionViewLayoutAttributes {
 /// changed the content height).
 @MainActor
 final class ChatTranscriptCollectionView: UICollectionView {
+    /// A pull on a composer bar moves the keyboard (`MobileComposerPull`, this chat's or another screen's
+    /// in the same window): the offset and bounds moves it makes are a finger's, so the motion log leaves
+    /// them out as it does a drag's (each logged move symbolicates its callers, which took the pull's
+    /// frames to 50 to 90 ms in DEBUG).
+    ///
+    /// The same holds for the moves that carry the content with the composer stack as SwiftUI draws it,
+    /// once a frame (`followsStack`): after a pull lets go, the stack collapses over the keyboard's
+    /// 0.38 s and those frames fell to 20 a second.
+    private var fingerMovesKeyboard: Bool { MobileComposerPull.active != nil || followsStack }
+    /// Set by the controller around its per-frame stack follow (`ChatTranscriptController.stackHeightFrame`).
+    var followsStack = false
     var didLayout: (() -> Void)?
     /// The content is about to take a new height (before UIKit clamps the offset to it): a following
     /// transcript keeps its offset in range there (`ChatTranscriptController`).
@@ -619,7 +630,7 @@ final class ChatTranscriptCollectionView: UICollectionView {
         willSet { settingOffset = true }
         didSet {
             settingOffset = false
-            guard ChatMotionLog.isOn, !isTracking, abs(contentOffset.y - oldValue.y) > 0.01 else { return }
+            guard ChatMotionLog.isOn, !isTracking, !fingerMovesKeyboard, abs(contentOffset.y - oldValue.y) > 0.01 else { return }
             let head = String(format: "agent write %.2f->%.2f dec=%d inh=%.3f by ", oldValue.y, contentOffset.y,
                               isDecelerating ? 1 : 0, UIView.inheritedAnimationDuration)
             ChatMotionLog.note(head + ChatMotionLog.callers())
@@ -632,7 +643,7 @@ final class ChatTranscriptCollectionView: UICollectionView {
 
     override dynamic var bounds: CGRect {
         didSet {
-            guard ChatMotionLog.isOn, !settingOffset, !isTracking, abs(bounds.minY - oldValue.minY) > 0.01 else { return }
+            guard ChatMotionLog.isOn, !settingOffset, !isTracking, !fingerMovesKeyboard, abs(bounds.minY - oldValue.minY) > 0.01 else { return }
             let head = String(format: "agent bounds %.2f->%.2f dec=%d inh=%.3f by ", oldValue.minY, bounds.minY,
                               isDecelerating ? 1 : 0, UIView.inheritedAnimationDuration)
             ChatMotionLog.note(head + ChatMotionLog.callers())
@@ -2207,8 +2218,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             ChatPerfSignal.gauge("chat.turnsOnDiskNewer", Double(store.newerOnDisk))
         }
         layout.trailingGap = ChatTranscriptBuilder.trailingGap(after: built.last?.rows.last)
-        if ids.count + heldRows.count + waitingRows < rows.count {
-            var live = Set(ids).union(heldRows)
+        // The newest turns kept warm below the window are not the list's to let go (`warmNewest`); once the
+        // list reaches them they are its own rows.
+        if !endsBeforeNewest, !warmIDs.isEmpty { stopWarm() }
+        if ids.count + heldRows.count + waitingRows + warmIDs.count < rows.count {
+            var live = Set(ids).union(heldRows).union(warmIDs)
             for turnID in waitingTurns { live.formUnion(shownTurns[turnID]?.ids ?? []) }
             steady?.retain(live)
             rows = rows.filter { live.contains($0.key) }
@@ -2223,6 +2237,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             committedTurns.formIntersection(turnIDs)
             heldOnce.formIntersection(turnIDs)
         }
+        scheduleWarmNewest()
         applies += 1
         lastReconfigured = changed.count
         let anchor = steady != nil || surface.following || !loaded ? nil : layout.firstRow(below: collectionView.contentOffset.y + collectionView.adjustedContentInset.top)
@@ -2635,6 +2650,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         streamUnmeasured = nil
         // Exact heights for the rows in the list that lack one.
         let start = CACurrentMediaTime()
+        let visible = collectionView.bounds
         let cellWidth = layout.columnWidth
         var budget = Self.steadySyncRows
         var late: [String] = []
@@ -2667,6 +2683,18 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     late.append(id)
                     continue
                 }
+                // A row of a turn already in the list that changed (a turn ending under a streaming chat) keeps the
+                // height it shows and is measured with the waiting rows when it is screens away from the reader (its
+                // height lands off screen, where the held rows keep what they see), or when its long agent message is
+                // laid out off the main thread from now. Measured here, three such SwiftUI rows took 20 ms of one
+                // frame of a fling (the chat bench's stream pass), and a long message's layout 13 to 18 ms.
+                if committedTurns.contains(turnID), let shown = layout.height(of: id), let top = layout.top(of: id),
+                   top + shown < visible.minY - 2 * screen || top > visible.maxY + 2 * screen || !steady.bodyIsReady(row, width: cellWidth) {
+                    turn.items[position].estimate = shown
+                    late.append(id)
+                    ChatPerfSignal.count("chat.bodyLate")
+                    continue
+                }
                 budget -= 1
                 var item = turn.items[position]
                 if lookup.eligible(row), let native = lookup.layouts.makeNow(row, revision: item.revision, expanded: lookup.expanded(id)) {
@@ -2683,6 +2711,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 turn.items[position] = item
                 turn.unready.remove(id)
                 ChatPerfSignal.count("chat.measuredNow")
+                measuredNowRows += 1
                 ChatPerfSignal.count(committedTurns.contains(turnID) ? "chat.measuredNowOld" : "chat.measuredNowNew")
             }
             shownTurns[turnID] = turn
@@ -2764,6 +2793,150 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         return (ids, items, boundary, end)
     }
 
+    // MARK: The newest turns kept warm
+
+    /// Rows of the chat's newest turns, held in memory below the reader's window while they read history
+    /// (`AgentChatStore.newestTurns`): built, laid out and measured ahead while the list rests, so a jump to the
+    /// newest row (`showNewest`) finds their rows, heights and layouts and only puts them in. Built and measured
+    /// in the jump's own frame, 25 rows took 9 to 14 ms of measuring and 8 to 9 of building (the chat bench's
+    /// jumpToBottom, 37 to 49 ms frames in its idle and stream passes).
+    private var warmIDs: Set<String> = []
+    /// Rows measured on the main thread inside a reload (tests: a jump to warm newest turns measures none).
+    private(set) var measuredNowRows = 0
+    /// Rows of the newest turns kept warm (tests).
+    var warmRows: Int { warmIDs.count }
+    /// Warm rows whose height is not known yet: what a jump to them would measure in its frame (tests).
+    var warmWaiting: Int {
+        guard let steady else { return warmIDs.count }
+        return warmIDs.filter { id in
+            guard let row = rows[id] else { return false }
+            let revision = revisions[id] ?? 0
+            let fold = lookup.fold(row)
+            if steadyHosted(row, revision: revision) {
+                return steady.height(id, ChatSteadyHeights.State(revision: revision, fold: fold, hosted: true)) == nil
+            }
+            return lookup.layouts.height(id, revision: revision, expanded: lookup.expanded(id)) == nil
+                && steady.height(id, ChatSteadyHeights.State(revision: revision, fold: fold, hosted: false)) == nil
+        }.count
+    }
+    /// SwiftUI rows among them still to measure, a slice a frame.
+    private var newestQueue: [String] = []
+    private var newestScheduled = false
+    private var newestBuiltRevision = -1
+    private var newestOffset: CGFloat?
+    /// How long the list rests before the warm-up works (its frames are the reader's while it moves).
+    static let warmDelay: TimeInterval = 0.2
+    /// The most a frame spends measuring warm rows.
+    static let warmSliceSeconds: Double = 0.003
+
+    private func scheduleWarmNewest(after delay: TimeInterval = ChatTranscriptList.warmDelay) {
+        guard steady != nil, loaded, endsBeforeNewest, !newestScheduled else { return }
+        newestScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.newestScheduled = false
+            self.warmNewest()
+        }
+    }
+
+    private func stopWarm() {
+        warmIDs = []
+        newestQueue = []
+        newestBuiltRevision = -1
+        builder.alsoKeeps = []
+    }
+
+    private func warmNewest() {
+        guard let steady, loaded, endsBeforeNewest, !reloading, !surface.pageOffScreen, lookup.layouts.environment != nil else { return }
+        // Only while the list rests: under a finger, a fling or a jump its frames are the reader's.
+        let offset = collectionView.contentOffset.y
+        defer { newestOffset = offset }
+        guard let was = newestOffset, abs(was - offset) < 0.5, !collectionView.isDragging, !collectionView.isDecelerating else {
+            return scheduleWarmNewest()
+        }
+        if newestBuiltRevision != store.revision {
+            newestBuiltRevision = store.revision
+            let newest = Array(store.newestTurns)
+            let window = Set(store.shownTurns.map(\.id))
+            // Built as the list builds them once it is these turns (`collapseToNewest`, then `reload`): no turns on
+            // disk after them, some before.
+            builder.alsoKeeps = window
+            let built = builder.build(turns: newest, pendingPermission: store.pendingPermission,
+                                      askOpen: store.pendingPermission != nil || store.pendingQuestion != nil,
+                                      permissionBarHidden: surface.permissionBarHidden, earlierHistory: source.pagesHistory,
+                                      startLabels: store.startLabels,
+                                      folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
+            builder.alsoKeeps = Set(newest.map(\.id))
+            var ids: Set<String> = []
+            var jobs: [ChatNativeLayouts.Job] = []
+            newestQueue = []
+            for turn in built {
+                for row in turn.rows {
+                    // A row the list shows or holds (the first turn's `session-start`) stays the list's.
+                    if rows[row.id] != nil, !warmIDs.contains(row.id) { continue }
+                    ids.insert(row.id)
+                    if rows[row.id] != row {
+                        lookup.revisions.bump(row.id)
+                        lookup.rows[row.id] = row
+                    }
+                    let revision = revisions[row.id] ?? 0
+                    if !steadyHosted(row, revision: revision), let job = lookup.job(for: row.id) {
+                        jobs.append(job)
+                    } else {
+                        newestQueue.append(row.id)
+                    }
+                }
+            }
+            // Rows the newest turns no longer have.
+            for id in warmIDs.subtracting(ids) {
+                lookup.rows[id] = nil
+            }
+            warmIDs = ids
+            if !jobs.isEmpty {
+                lookup.layouts.prepare(jobs, urgent: false) { [weak self] ready in self?.warmLanded(ready) }
+            }
+        }
+        let start = CACurrentMediaTime()
+        let width = layout.columnWidth
+        var tries = newestQueue.count
+        while tries > 0, !newestQueue.isEmpty, CACurrentMediaTime() - start < Self.warmSliceSeconds {
+            tries -= 1
+            let id = newestQueue.removeFirst()
+            guard warmIDs.contains(id), let row = rows[id] else { continue }
+            let revision = revisions[id] ?? 0
+            let fold = lookup.fold(row)
+            guard steadyHosted(row, revision: revision) else { continue }
+            let state = ChatSteadyHeights.State(revision: revision, fold: fold, hosted: true)
+            guard steady.height(id, state) == nil else { continue }
+            // Its long agent message is laid out off the main thread first.
+            guard steady.bodyIsReady(row, width: width) else {
+                newestQueue.append(id)
+                continue
+            }
+            let height = steady.measure(row, context: lookup.context, width: width)
+            steady.note(id, state, height: height)
+            layout.seed(id, revision: revision, fold: fold, height: height, width: width)
+            ChatPerfSignal.count("chat.warmMeasured")
+        }
+        if !newestQueue.isEmpty { scheduleWarmNewest(after: 1.0 / 60) }
+    }
+
+    /// Native layouts of warm rows landed: their heights are noted, as the list notes its own (`reload`); one
+    /// with none (math) is measured as SwiftUI.
+    private func warmLanded(_ ids: [String]) {
+        guard let steady else { return }
+        for id in ids where warmIDs.contains(id) {
+            guard let row = rows[id] else { continue }
+            let revision = revisions[id] ?? 0
+            if let height = lookup.layouts.height(id, revision: revision, expanded: lookup.expanded(id)) {
+                steady.note(id, ChatSteadyHeights.State(revision: revision, fold: lookup.fold(row), hosted: false), height: height)
+            } else {
+                newestQueue.append(id)
+            }
+        }
+        if !newestQueue.isEmpty { scheduleWarmNewest() }
+    }
+
     /// Native layouts (attributed text and frames) are kept for the rows around the reader. A row
     /// farther away keeps its height only (`ChatSteadyHeights`), and is laid out again off the main
     /// thread as the reader nears it (`steadyWarmNear`, and the list's prefetch).
@@ -2776,6 +2949,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var keep = Set(shownIDs[from..<to])
         // Rows not in the list yet keep theirs: they are about to go in.
         for (turnID, turn) in shownTurns where !committedTurns.contains(turnID) { keep.formUnion(turn.ids) }
+        keep.formUnion(warmIDs)
         lookup.layouts.retain(keep)
     }
 

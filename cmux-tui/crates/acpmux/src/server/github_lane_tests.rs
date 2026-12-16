@@ -31,7 +31,12 @@ fn only_what_never_ran_or_is_safe_twice_moves_to_the_next_owner() {
     for lost in ["client.ended", "client.timeout"] {
         assert_eq!(failover(&req(GithubAction::Read), &err(lost)), Next::Try);
         assert_eq!(failover(&req(GithubAction::Token), &err(lost)), Next::Try);
-        for once in [GithubAction::Issue, GithubAction::Comment, GithubAction::DraftPr] {
+        for once in [
+            GithubAction::Issue,
+            GithubAction::Comment,
+            GithubAction::DraftPr,
+            GithubAction::PrCreate,
+        ] {
             assert_eq!(failover(&req(once), &err(lost)), Next::Stop, "{once:?} {lost}");
         }
     }

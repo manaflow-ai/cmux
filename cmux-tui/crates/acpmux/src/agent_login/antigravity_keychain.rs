@@ -81,7 +81,8 @@ pub(crate) fn email(store: &Path) -> Option<String> {
     })
 }
 
-#[cfg(all(test, target_os = "macos", acpmux_tests_rest))]
+// Keep the shard-gated macOS test visible as a standalone test item.
+#[cfg(all(test, target_os = "macos"))]
 #[cfg(acpmux_tests_rest)]
 #[test]
 fn antigravity_private_keychain_only_login_and_disconnect() {

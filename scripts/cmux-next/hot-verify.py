@@ -1963,9 +1963,15 @@ def run_steps(steps: list, pid: int, sock: str, app: Path, out: Path, shoot: Sho
                 ok, answer = False, {"error": f"a {kind} step needs the capture kit (--kit)"}
         except (OSError, ValueError, KeyError, LookError, subprocess.SubprocessError) as error:
             ok, answer = False, {"error": str(error)[:500]}
+        if not ok and kind in ("action", "rpc") and still_running(json.dumps(answer, default=str)):
+            # The app took the step and is still doing it (action.run answers in_progress after about 2 s), as
+            # arrive() already reads it: wait it out and go on. cmux#85486's look (2026-12-16) counted the default
+            # walk's Settings this way as failed, and captures-identical threw away the whole look.
+            ok, entry["in_progress"] = True, True
+            time.sleep(IN_PROGRESS_SETTLE)
         entry["ok"] = ok
         entry["ms"] = round((time.monotonic() - started) * 1000)
-        if answer is not None and (step.get("record") or not ok):
+        if answer is not None and (step.get("record") or not ok or entry.get("in_progress")):
             entry["answer"] = json.dumps(answer, default=str)[:4000]
         results.append(entry)
     return results
@@ -2030,7 +2036,8 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
     return results
 
 
-def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, engine: str):
+def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, engine: str,
+                     flow_fake=None):
     """Use the capture kit's preflight inside this copy, never the worker account's home.
 
     Launch Services does not inherit the caller's HOME. Return the exact environment to give both `open --env`
@@ -2044,14 +2051,21 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     files = root / "kit"
     files.mkdir(exist_ok=True)
     fake = kit._load("hot_verify_fake_harness", kit_path / "fake_harness.py")
-    spec = fake.normalize(data.get("fakeHarness"))
+    # The steps file's fakeHarness, else the look flow's (look_flow.py: a flow's chat runs on the test agent).
+    wanted = data.get("fakeHarness") if isinstance(data, dict) and data.get("fakeHarness") else flow_fake
+    spec = fake.normalize(wanted)
     if spec is not None:
         # The head's test agent speaks the same protocol as the daemon under test. Its data files are versioned
         # alongside it; fake.prepare rejects missing required siblings rather than running a real harness.
         (files / "fake_harness.json").write_text(json.dumps(spec))
-        (files / "fake_agent.py").write_text(git(repo, "show", f"{head}:{fake.AGENT_PATH}") + "\n")
+        agent_source = git(repo, "show", f"{head}:{fake.AGENT_PATH}")
+        (files / "fake_agent.py").write_text(agent_source + "\n")
         folder = fake.AGENT_PATH.rsplit("/", 1)[0]
-        for name in fake.SIBLINGS:
+        # The names come from the agent's own source (the kit's siblings_of), so a data file the head's agent starts
+        # reading is carried without a list to keep; an older kit without siblings_of still has its SIBLINGS list.
+        # Reading only SIBLINGS failed every chat look once hq#59733 dropped the list (cmux#80864, 2026-12-16).
+        siblings_of = getattr(fake, "siblings_of", None)
+        for name in siblings_of(agent_source) if callable(siblings_of) else fake.SIBLINGS:
             if git(repo, "cat-file", "-t", f"{head}:{folder}/{name}", check=False) == "blob":
                 (files / name).write_text(git(repo, "show", f"{head}:{folder}/{name}") + "\n")
     env = {**os.environ, **side.env(), "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
@@ -4073,7 +4087,15 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             side.run("remove", timeout=300)
         side.run(*side_make_args(app), timeout=600)
         if kit is not None:
-            step_env, prepared = prepare_kit_home(kit, home_state, repo, planned["head"], side, engine)
+            step_env, prepared = prepare_kit_home(
+                kit,
+                home_state,
+                repo,
+                planned["head"],
+                side,
+                engine,
+                flow_fake=None if args.state else (flow or {}).get("fakeHarness"),
+            )
             side.remember(capture_kit=str(Path(kit.__file__).parent))
             receipt["preparation"] = prepared.notes
         set_browser_engine(Path(side.env()["CMUX_NEXT_CONFIG_FILE"]), engine)
@@ -4898,6 +4920,8 @@ def command_run(args) -> int:
     result = {"schema": 1, "side": side.name, "from": str(the_app), "app": app_info(the_app), "plan": None,
               "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None}
     scratch = None
+    # Preparation can fail while an earlier try is still running. Only clean up a copy this run changed.
+    side_mutation_started = False
     golden_held = contextlib.ExitStack()  # the cached golden app's in-use lock, until the copy is made
     # A checkout's published web, looked up and fetched while the plan and side phases run (WebPrefetch).
     prefetch = WebPrefetch(prefetch_source_tree(args.source)) if sys.platform == "darwin" else None
@@ -4956,7 +4980,11 @@ def command_run(args) -> int:
                 if remake is None and layers in ([], ["web"]) and side.running_pid() is not None:
                     result["copy_kept_running"] = True
                 else:
-                    side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                    stop_errors = side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                    if stop_errors:
+                        raise LookError("could not stop existing copy: " + "; ".join(stop_errors))
+                    # A failed stop must preserve the record for retry, not trigger another stop.
+                    side_mutation_started = True
             if remake is None:
                 golden_held.close()
                 result["copy_reused"] = True
@@ -4964,9 +4992,11 @@ def command_run(args) -> int:
                 result["copy_reused"] = False
                 result["remade_because"] = remake
                 if side.exists():
+                    side_mutation_started = True
                     side.run("remove", "--keep-sign-in", timeout=300)
                 make = ["make", "--from", str(built_app or the_app), "--label", label]
                 try:
+                    side_mutation_started = True
                     side.run(*make, timeout=600)
                 finally:
                     golden_held.close()
@@ -4981,6 +5011,7 @@ def command_run(args) -> int:
                 owner_pid = None
             if owner_pid is not None and not 0 < owner_pid <= 2**31 - 1:
                 owner_pid = None
+            side_mutation_started = True
             side.remember(try_source=args.source, try_repo=str(repo), try_head=planned["head"],
                           try_fork=planned["fork"], try_from=str(the_app),
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
@@ -5021,8 +5052,9 @@ def command_run(args) -> int:
         return emit(result, phases, began, EXIT_LOOKED)
     except (LookError, OSError, ValueError, subprocess.SubprocessError) as error:
         result["errors"].append(f"{type(error).__name__}: {str(error)[:error_chars(error)]}")
-        with phases("stop"):
-            result["errors"] += side.stop()
+        if side_mutation_started:
+            with phases("stop"):
+                result["errors"] += side.stop()
         if scratch is not None:
             shutil.rmtree(scratch, ignore_errors=True)
         return emit(result, phases, began, EXIT_FAILED)

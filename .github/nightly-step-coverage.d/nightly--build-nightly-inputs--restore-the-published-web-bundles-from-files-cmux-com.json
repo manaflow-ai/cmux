@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-inputs",
+  "step": "Restore the published web bundles from files.cmux.com",
+  "plumbing": true,
+  "note": "Restores the SHA-256-verified published web bundles from Cloudflare R2 (files.cmux.com) before rebuilding or uploading an artifact handoff"
+}
