@@ -1281,7 +1281,7 @@ jobs:
           name: ui-proof-${{ inputs.pr }}-${{ inputs.head }}
           path: ${{ runner.temp }}/ui-proof
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3  # retention-class: report
       # The dispatch below ran on github.token alone, and gh_budget_wait.sh slept out its spent hour (default 3600 s):
       # 2026-11-26 13-19Z, 212 of 373 post the look runs spent over 400 s (job 139931240089: 2,654 s), a Linux runner
       # held for one API call. It goes out on the pools first, then the job's cmux-bot spare (actions: write, minted
