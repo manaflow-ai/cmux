@@ -26,10 +26,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/swiftpm_prefetch_binary_artifacts.py"
-SPEC = importlib.util.spec_from_file_location("swiftpm_prefetch", SCRIPT)
-PREFETCH = importlib.util.module_from_spec(SPEC)
-sys.modules["swiftpm_prefetch"] = PREFETCH
-SPEC.loader.exec_module(PREFETCH)
+sys.path.insert(0, str(SCRIPT.parent))
+import swiftpm_prefetch_binary_artifacts as PREFETCH  # by name: one module object per file (tests/test_script_module_loads.py)
 
 URL = "https://github.com/getsentry/sentry-cocoa/releases/download/9.28.0/Sentry.xcframework.zip"
 BODY = b"zip bytes" * 1000
@@ -273,11 +271,12 @@ class DownloadsThroughTheControllerWhileGitHubRefuses(unittest.TestCase):
     "binary target 'CCmuxAppFFI' could not be mapped"; the worker then names the controller's release proxy."""
 
     PROXY = {"CMUX_CI_GITHUB_RELEASE_PROXY": "http://ctl:18765/v1/github-release/"}
+    OFF = {"CMUX_CI_GITHUB_RELEASE_PROXY": ""}  # set and empty: no proxy (unset reads the host's controller)
 
     def test_a_release_url_maps_onto_the_proxy(self) -> None:
         self.assertEqual(PREFETCH.release_proxy_url(URL, self.PROXY),
                          "http://ctl:18765/v1/github-release/getsentry/sentry-cocoa/9.28.0/Sentry.xcframework.zip")
-        self.assertIsNone(PREFETCH.release_proxy_url(URL, {}))
+        self.assertIsNone(PREFETCH.release_proxy_url(URL, self.OFF))
         self.assertIsNone(PREFETCH.release_proxy_url("https://example.com/a.zip", self.PROXY))
 
     def test_the_proxy_goes_first_and_github_is_the_fallback(self) -> None:
@@ -287,13 +286,13 @@ class DownloadsThroughTheControllerWhileGitHubRefuses(unittest.TestCase):
             seen.append(args[-1])
             raise PREFETCH.subprocess.CalledProcessError(22, args)
 
-        def github(url, destination, environ, run):
+        def github(url, destination, environ, run, deadline=None):
             seen.append(url)
 
         PREFETCH.curl_download(URL, Path("/nonexistent"), environ=self.PROXY, run=run, fetch=github)
         self.assertEqual(seen, [PREFETCH.release_proxy_url(URL, self.PROXY), URL])
         seen.clear()
-        PREFETCH.curl_download(URL, Path("/nonexistent"), environ={}, run=run, fetch=github)
+        PREFETCH.curl_download(URL, Path("/nonexistent"), environ=self.OFF, run=run, fetch=github)
         self.assertEqual(seen, [URL])
 
 

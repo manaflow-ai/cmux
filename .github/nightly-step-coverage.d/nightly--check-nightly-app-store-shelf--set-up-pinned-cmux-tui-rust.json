@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "check-nightly-app-store-shelf",
+  "step": "Set up pinned cmux-tui Rust",
+  "plumbing": true
+}

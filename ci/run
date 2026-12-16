@@ -55,8 +55,23 @@ def ensure_python(version=None, execv=os.execv, environ=None):
     sys.exit(2)
 
 
+def enable_fast_yaml(environ=None, fast_yaml_dir=None):
+    """Prepend ci/fast_yaml to PYTHONPATH so child Python steps use libyaml CSafeLoader."""
+    environ = os.environ if environ is None else environ
+    if environ.get("CMUX_FAST_YAML") == "0":
+        return
+    target = Path(fast_yaml_dir) if fast_yaml_dir is not None else (Path(__file__).resolve().parent / "fast_yaml")
+    if not (target / "sitecustomize.py").is_file():
+        return
+    entry = str(target)
+    existing = [p for p in environ.get("PYTHONPATH", "").split(os.pathsep) if p]
+    if entry not in existing:
+        environ["PYTHONPATH"] = os.pathsep.join([entry, *existing]) if existing else entry
+
+
 if __name__ == "__main__":
     ensure_python()
+    enable_fast_yaml()
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
     import ci_steps  # noqa: E402
 

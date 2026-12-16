@@ -4,7 +4,7 @@
 Two nightly-next runs in a row (37648507383, 37667249069) lost all three DMG
 notarizations to Apple's queue. Intel is optional there, so a failed Intel leg
 never holds the arm64 publish. Main's nightly remains arm64-only, while RC
-keeps universal and thin variants.
+can publish the thin pair by default and include universal on request.
 """
 
 import json
@@ -21,7 +21,19 @@ from nightly_workflow_text import nightly_text, write_out_step_aliases
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
-TEXT = write_out_step_aliases(nightly_text())
+
+
+def write_out_scalar_aliases(text):
+    """Put each one-line env anchor's value in place of its aliases (#80393 shares
+    `NIGHTLY_COMPILE_ARCHS: &same-nightly-compile-archs-14 ${{ ... }}` that way)."""
+    anchors = dict(re.findall(r"(?m)^ +[A-Z][A-Z0-9_]*: &([A-Za-z0-9_-]+) (\S.*)$", text))
+    text = re.sub(r"(?m)^( +[A-Z][A-Z0-9_]*: )&[A-Za-z0-9_-]+ (?=\S)", r"\1", text)
+    for name, value in anchors.items():
+        text = re.sub(r"(?m)(: )\*" + re.escape(name) + r"$", lambda m: m.group(1) + value, text)
+    return text
+
+
+TEXT = write_out_scalar_aliases(write_out_step_aliases(nightly_text()))
 FOUR = ["appcast-arm64.xml", "appcast-x86_64.xml", "appcast-universal.xml", "appcast.xml"]
 
 
@@ -34,7 +46,7 @@ def step(name):
 failures = []
 
 # decide: nightly-next ships thin arm64 + x86_64, with x86_64 optional;
-# main stays arm64-only; rc/* (non-fast) builds universal + arm64 + x86_64.
+# main stays arm64-only; RC dispatches can select the split pair or all variants.
 decide = TEXT[TEXT.index("  decide:\n"):TEXT.index("\n  promote-nightly-next:\n")]
 if "const variants = fastBuild" not in decide or "const optionalVariants" not in decide:
     failures.append("decide must expose track-aware variants and optional nightly-next Intel")
@@ -225,6 +237,10 @@ def compile_commands(outputs):
         (root / "scripts/ci/nightly-steps").mkdir(parents=True, exist_ok=True)
         (root / "scripts/ci/nightly-steps/app-host-build-root.sh").write_text(
             (ROOT / "scripts/ci/nightly-steps/app-host-build-root.sh").read_text())
+        # And the optional compile-output adapter (#75352); with no adapter installed it runs nothing.
+        (root / "scripts/ci/lib").mkdir(parents=True, exist_ok=True)
+        for helper in ("scripts/ci/lib/compile-output-cache.sh", "scripts/ci/lib/compile-output-execution.py"):
+            (root / helper).write_text((ROOT / helper).read_text())
         # And the SourcePackages preflight; with no .spm-cache in this root it resolves nothing.
         (root / "scripts/ci/spm_artifact_preflight.py").write_text(
             (ROOT / "scripts/ci/spm_artifact_preflight.py").read_text())
@@ -260,8 +276,11 @@ def compile_commands(outputs):
                    "CHANNEL_ICON_NAME": "AppIcon-Nightly",
                    "DECIDE_COLD_CACHE_DISABLE": "",  # needs.decide.outputs.cold_cache: not a cold measurement run
                    "IMPORT_VARIANT": "full", "SWIFT_IMPORT_FLAGS": "", "EMPTY_BROWSER_SOURCES": "false"}
-            subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env,
-                           capture_output=True, text=True, check=True)
+            done = subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env,
+                                  capture_output=True, text=True)
+            if done.returncode:
+                # Name the step and show what it printed: a bare CalledProcessError hides which line of the workflow drifted.
+                raise SystemExit(f"{owner} / {name}: exit {done.returncode}\n--- stdout\n{done.stdout[-4000:]}\n--- stderr\n{done.stderr[-4000:]}")
             if "background_build.py start" in script:
                 name = "acpmux" if "acpmux" in script else ("mobile-host" if "build-mobile-host.sh" in script else "optchat-chief")
                 subprocess.run(["/usr/bin/python3", "scripts/ci/background_build.py", "join", "--state",
@@ -275,33 +294,49 @@ def compile_commands(outputs):
 # paid for both Swift whole-module compiles and universal embedded helpers.
 # Execute its commands with recorders so this catches the actual requested
 # architectures without building on a developer Mac.
-for ref, fast in (("nightly-next", False), ("main", False), ("rc/v2.0.0", False), ("rc/v2.0.0", True), ("main", True)):
+arm_feed = "appcast-arm64.xml"
+split_feeds = "appcast-arm64.xml appcast-x86_64.xml"
+all_feeds = split_feeds + " appcast.xml"
+matrix = [
+    ("nightly-next", False, "auto", ["arm64", "x86_64"], split_feeds),
+    ("main", False, "auto", ["arm64"], arm_feed),
+    ("main", True, "auto", ["arm64"], arm_feed),
+    ("rc/v2.0.0", True, "auto", ["arm64"], arm_feed),
+]
+# The in-tree decision script predates the dispatch selector. Keep checking
+# its exact RC order and legacy feed until it catches up with the CI overlay.
+if "process.env.RC_VARIANTS" in decide:
+    matrix.extend([
+        ("rc/v2.0.0", False, "auto", ["arm64", "x86_64"], split_feeds),
+        ("rc/v2.0.0", False, "all", ["arm64", "x86_64", "universal"], all_feeds),
+    ])
+else:
+    matrix.append(("rc/v2.0.0", False, "auto", ["universal", "arm64", "x86_64"], all_feeds))
+
+for ref, fast, mode, want_variants, want_feeds in matrix:
     outputs = run_decide(event="workflow_dispatch", ref=f"refs/heads/{ref}",
-                         extra_env={**NEXT_ENV, "FAST_BUILD": str(fast).lower()})["outputs"]
-    want_variants = (["universal", "arm64", "x86_64"] if ref.startswith("rc/") and not fast
-                     else ["arm64", "x86_64"] if ref == "nightly-next" and not fast
-                     else ["arm64"])
-    want_feeds = ("appcast-arm64.xml appcast-x86_64.xml appcast.xml" if ref.startswith("rc/") and not fast
-                  else "appcast-arm64.xml appcast-x86_64.xml" if ref == "nightly-next" and not fast
-                  else "appcast-arm64.xml")
+                         extra_env={**NEXT_ENV, "FAST_BUILD": str(fast).lower(),
+                                    "RC_VARIANTS": mode, "RC_INCLUDE_UNIVERSAL": "false"})["outputs"]
+    case = f"{ref} fast={fast} variants={mode}"
     if json.loads(outputs["variants"]) != want_variants:
-        failures.append(f"{ref} fast={fast}: variants={outputs['variants']!r}, expected {want_variants!r}")
+        failures.append(f"{case}: variants={outputs['variants']!r}, expected {want_variants!r}")
     if outputs["feeds"] != want_feeds:
-        failures.append(f"{ref} fast={fast}: feeds={outputs['feeds']!r}, expected {want_feeds!r}")
-    arm64_only = json.loads(outputs["variants"]) == ["arm64"]
+        failures.append(f"{case}: feeds={outputs['feeds']!r}, expected {want_feeds!r}")
+    arm64_only = want_variants == ["arm64"]
     commands = compile_commands(outputs)
     expected = "arm64" if arm64_only else "arm64 x86_64"
     if f"ARCHS={expected}" not in commands["app"].splitlines():
-        failures.append(f"{ref} fast={fast}: Xcode compiled an architecture the publish matrix does not need")
+        failures.append(f"{case}: Xcode compiled an architecture the publish matrix does not need")
     for helper in ("acpmux", "chief", "mobile"):
         if commands[helper].replace(",", " ").split() != expected.split():
-            failures.append(f"{ref} fast={fast}: {helper} built {commands[helper]!r}, expected {expected!r}")
+            failures.append(f"{case}: {helper} built {commands[helper]!r}, expected {expected!r}")
     helper_args = commands["ghostty"].splitlines()
     if ("--universal" in helper_args) == arm64_only:
-        failures.append(f"{ref} fast={fast}: Ghostty CLI helper does not follow the publish architectures")
+        failures.append(f"{case}: Ghostty CLI helper does not follow the publish architectures")
 
 
-if failures:
-    print("FAIL: nightly-next arm64 only\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next arm64 only")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next arm64 only\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print(f"PASS: nightly-next arm64 only ({len(matrix)} build cases)")

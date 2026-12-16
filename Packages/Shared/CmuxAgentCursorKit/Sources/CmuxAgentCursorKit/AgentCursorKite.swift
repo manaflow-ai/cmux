@@ -16,7 +16,7 @@ public import QuartzCore
 ///   both hosts show the same pixels.
 ///
 /// Motion: a glide is one keyframe animation on the render server along a critically damped,
-/// straight plan (`GlideMotion.codexPlan`), with a fading comet trail behind it. Nothing runs
+/// straight plan (`GlideMotion.codexPlan`). Nothing runs
 /// while the agent is idle: no display link, no timer but each effect's one-shot removal and the
 /// chip's display time. `animated` false (Reduce Motion, animations off) applies every change at
 /// once and draws no pulse; `speed` is the app's animation speed.
@@ -273,11 +273,10 @@ public final class AgentCursorKite {
     }
 
     /// Glides the tip to `point` (host coordinates) from where it is: the straight, critically
-    /// damped Computer Use motion with a comet trail. Unplaced, or with `animated` false, it moves
-    /// at once. Already there or on its way there, a running glide plays on. Returns the seconds
-    /// until the pointer arrives (0 when it jumped).
+    /// damped Computer Use motion. Unplaced, or with `animated` false, it moves at once. Already
+    /// there or on its way there, a running glide plays on. Returns the seconds until arrival.
     @discardableResult
-    public func glide(to point: CGPoint, animated: Bool, speed: Double) -> CFTimeInterval {
+    public func glide(to point: CGPoint, animated: Bool, speed: Double, trail: Bool = false) -> CFTimeInterval {
         guard let from = tip, animated else {
             place(at: point)
             return 0
@@ -285,16 +284,15 @@ public final class AgentCursorKite {
         guard hypot(from.x - point.x, from.y - point.y) >= 1 else { return timeToArrival }
         let start = (body.presentation() ?? body).position
         let plan = GlideMotion().codexPlan(fromX: start.x, fromY: start.y, toX: point.x, toY: point.y, endHeading: 0)
-        return play(plan, from: start, animated: true, speed: speed)
+        return play(plan, from: start, animated: true, speed: speed, trail: trail)
     }
 
     /// Plays `plan` (host coordinates; its samples end at the new tip) from `start`. A host with
-    /// its own plan (a traced human path) uses this; ``glide(to:animated:speed:)`` makes one.
-    /// `trail` false draws no comet (a streamed human path: one short segment per sample).
+    /// its own plan (a traced human path) uses this; ``glide(to:animated:speed:trail:)`` makes one.
     /// Returns the seconds it plays.
     @discardableResult
     public func play(_ plan: GlidePlan, from start: CGPoint, animated: Bool, speed: Double,
-                     trail: Bool = true) -> CFTimeInterval {
+                     trail: Bool = false) -> CFTimeInterval {
         guard let last = plan.samples.last else { return 0 }
         let end = CGPoint(x: last.x, y: last.y)
         place(at: end)

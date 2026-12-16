@@ -13,12 +13,15 @@ public enum ConversationAccessibilityText {
     ///   - senderName: Display name of an incoming message's sender.
     ///   - reactorName: Display name for a participant id; return nil for me.
     ///   - time: Spoken time; defaults to the short time of `sentAt`.
+    ///   - speaksReactions: False where tapbacks are not shown (the iPhone,
+    ///     `ConversationFeatures.iOSTapbacks`): the label leaves them out.
     public static func messageLabel(
         _ message: ConversationMessage,
         isOutgoing: Bool,
         senderName: String?,
         reactorName: (String) -> String?,
-        time: String? = nil
+        time: String? = nil,
+        speaksReactions: Bool = true
     ) -> String {
         var parts: [String] = []
         if isOutgoing {
@@ -53,7 +56,7 @@ public enum ConversationAccessibilityText {
                 }
             }
         }
-        for mark in message.reactions {
+        for mark in message.reactions where speaksReactions {
             parts.append(reactionPhrase(mark.reaction, by: reactorName(mark.participantID)))
         }
         parts.append(time ?? message.sentAt.formatted(date: .omitted, time: .shortened))
@@ -103,6 +106,15 @@ public enum ConversationAccessibilityText {
     }
 
     /// Spoken when a message from someone else lands in the open conversation.
+    /// Whether a message that arrived below the window is spoken. A window away from the newest
+    /// messages (a reader far up a long history) gets no row for a message that arrives, and a
+    /// row's arrival is what VoiceOver speaks: there the newest message itself is, once, when
+    /// it is newer than the last one heard of and not mine.
+    public static func speaksArrivalBelowWindow(isAtNewest: Bool, newestSeq: Int?, heardSeq: Int?, isMine: Bool) -> Bool {
+        guard !isAtNewest, !isMine, let newestSeq, let heardSeq else { return false }
+        return newestSeq > heardSeq
+    }
+
     public static func receivedAnnouncement(senderName: String?, text: String) -> String {
         let body = [senderName, text.isEmpty ? nil : text].compactMap { $0 }.joined(separator: ", ")
         return String(format: String(localized: "conversation.ax.received", defaultValue: "Message received: %@", bundle: .module), body)

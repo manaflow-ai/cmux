@@ -36,6 +36,12 @@ final class NewTabButtonView: NSView {
         get { look.segment == .leading }
         set { look.segment = newValue ? .leading : .alone }
     }
+    /// Points the + glyph leans toward the box's leading side while the ⌄ shows inside the box
+    /// (``NewTabChooserInPlus``); 0 centers it.
+    var glyphLean: CGFloat {
+        get { look.glyphLean }
+        set { look.glyphLean = newValue }
+    }
     /// The ⌄ beside it is under the pointer (the split look's shared hover).
     var siblingHovered = false {
         didSet { if oldValue != siblingHovered { applyState(animated: true) } }

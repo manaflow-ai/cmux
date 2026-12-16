@@ -4,6 +4,7 @@
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { installDom } from "./testDom";
+import { actTurn, until } from "../../../test/support/until";
 
 const restore = installDom();
 afterAll(() => restore());
@@ -44,7 +45,8 @@ test("a read the host never answers ends after the bound in an error with Retry;
       },
     });
     expect(checking(page)).not.toBeNull();
-    await act(async () => await new Promise((resolve) => setTimeout(resolve, 60)));
+    // The bound (30 ms) runs out with no answer.
+    await until(() => checking(page) === null, actTurn);
     expect(checking(page)).toBeNull();
     expect(problem(page)?.getAttribute("data-tokens-problem")).toBe("tokens.read.timeout");
     expect(retry(page)).not.toBeNull();
@@ -86,7 +88,8 @@ test("a failed read reads again by itself while the card is shown, with no click
     await settle();
     expect(problem(page)).not.toBeNull();
     delete failing["cmux.settings.tokens.state"];
-    await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)));
+    // The card reads again by itself (againMs) and the read now answers.
+    await until(() => problem(page) === null, actTurn);
     await settle();
     expect(problem(page)).toBeNull();
     expect(page.container.querySelector('[data-tokens-group="me"]')).not.toBeNull();

@@ -62,15 +62,15 @@ impl Hub {
         child.all_tools.store(all, std::sync::atomic::Ordering::Relaxed);
         // Codex's answer for the person's own `cmux` entry, asked once for this start (its tool
         // rows', `record_spawn_inputs`, or its pool spec's) off the runtime.
-        let codex = crate::agent_tools::is_codex(meta, Some(profile)).then_some(
-            crate::agent_tools::CodexLaunch {
-                cwd: &meta.cwd,
-                argv: &profile.argv,
-                answer: Some(answer),
-            },
-        );
-        let http = crate::agent_tools::takes_http(init.get("agentCapabilities"));
-        let servers = crate::agent_tools::acp_servers_for(
+        use crate::agent_tools as tools;
+        let codex = tools::is_codex(meta, Some(profile)).then_some(tools::CodexLaunch {
+            cwd: &meta.cwd,
+            argv: &profile.argv,
+            answer: Some(answer),
+        });
+        let http = tools::takes_http(init.get("agentCapabilities"));
+        let family = tools::harness_family(meta, Some(profile));
+        let servers = tools::acp_servers_for(
             meta.remote_origin,
             &profile.env,
             id,
@@ -78,20 +78,17 @@ impl Hub {
             http,
             &meta.cwd,
             codex,
+            family.as_deref(),
         );
-        // A harness whose ACP server refuses per-session servers (OpenClaw's bridge) gets none:
-        // its `session/new` would fail whole.
-        let servers = if crate::agent_tools::takes_session_mcp(&meta.harness, profile) {
-            // A harness that scrubs its MCP children's env (Hermes) gets the routing env inline.
-            crate::agent_tools::with_routing_env(servers, &meta.harness, profile, &profile.env)
+        // OpenClaw refuses per-session servers; Hermes scrubs MCP child envs.
+        let servers = if tools::takes_session_mcp(&meta.harness, profile) {
+            tools::with_routing_env(servers, &meta.harness, profile, &profile.env)
         } else {
             json!([])
         };
         *child.given_servers.lock().unwrap_or_else(|e| e.into_inner()) = Some(servers.clone());
-        // The person's own stdio `cmux` entry learns which chat starts it, where cmux gives none.
-        let entry_env = codex.and_then(|launch| {
-            crate::agent_tools::person_entry_env(&servers, launch, &profile.env, id)
-        });
+        let entry_env =
+            codex.and_then(|launch| tools::person_entry_env(&servers, launch, &profile.env, id));
         let mut params = json!({"cwd": meta.cwd, "mcpServers": servers});
         crate::agent_tools::send_person_entry_env(&mut params, entry_env);
         if let Some(dirs) = super::additional_dirs::acp_value(meta) {
@@ -879,9 +876,28 @@ impl Hub {
         // Antigravity with no key in its launch: the person's own one from `~/.gemini/.env`, where
         // the Cloud sign-in card saves it; `agy` reads only its environment (acp_key_auth.rs).
         let family = crate::config::derive_family(&meta.harness, &p);
-        crate::acp_key_auth::fill_key_from_gemini_dotenv(&mut p.env, &family, |k| {
-            std::env::var(k).ok()
-        });
+        if family == "antigravity"
+            && let Some(store) = p.env.get("GEMINI_HOME")
+            && (account_home.is_some() || meta.chat_store.as_deref() == Some(Path::new(store)))
+        {
+            let store = store.clone();
+            p.argv.extend(["--gemini-dir".to_owned(), store.clone()]);
+            // agy reads a Google sign-in from the person's keychain before `--gemini-dir`: the
+            // account's private home has none, so agy runs on this account's own token
+            // (agent_login/antigravity_home.rs), never the default login's.
+            let env = crate::agent_login::antigravity_home::account_env(Path::new(&store))
+                .map_err(|e| {
+                    RpcError::internal(format!("Antigravity account home {store}: {e}"))
+                })?;
+            p.env.extend(env.map(|(k, v)| (k.to_owned(), v)));
+            // Never let a machine-wide key take precedence over the selected OAuth account.
+            p.env.insert("GEMINI_API_KEY".into(), String::new());
+            p.env.insert("GOOGLE_API_KEY".into(), String::new());
+        } else {
+            crate::acp_key_auth::fill_key_from_gemini_dotenv(&mut p.env, &family, |k| {
+                std::env::var(k).ok()
+            });
+        }
         if meta.remote_origin {
             // Validate every executable after expansion and launcher
             // substitution. The Codex bridge replaces argv0 with CODEX_PATH
@@ -979,11 +995,34 @@ impl Hub {
         // `agents.sandbox.mode` `workspaceWrite` (agent_sandbox.rs): Claude Code starts with its
         // sandbox on. A remote chain refuses a profile `--settings` and keeps its own sandbox.
         if profile.kind == crate::config::HarnessKind::ClaudeStdio && !meta.remote_origin {
-            crate::agent_sandbox::claude_argv(
-                crate::agent_sandbox::Sandbox::current(),
-                &mut p.argv,
-                Path::new(&meta.cwd),
-            );
+            let cwd = Path::new(&meta.cwd);
+            crate::agent_sandbox::claude_argv_for_session(&mut p.argv, cwd, &meta.id);
+        }
+        // Hook entries of Claude Code's user settings a registered hook provider owns
+        // (hook_owned_settings.rs): the chat loads the user settings without them, so a settings
+        // file that drifted back to them runs nothing beside the provider. Last of the
+        // `--settings` writers, so it merges under their one value. A remote chain refuses a
+        // profile `--settings`; a launcher of its own may pass a `--settings` over this one.
+        // A wrapper launcher gets the same settings as a file named in its env instead.
+        if profile.kind == crate::config::HarnessKind::ClaudeStdio && !meta.remote_origin {
+            let home = crate::config::home();
+            let owns = crate::hook_providers::owned_patterns(&crate::hook_providers::load(&home));
+            if !owns.is_empty()
+                && let Some(dir) = crate::hook_owned_settings::config_dir(&p.env)
+            {
+                let cwd = Path::new(&meta.cwd);
+                let left_out = if crate::claude_cloud_auth::launches_claude_itself(&p.argv) {
+                    crate::hook_owned_settings::apply(&mut p.argv, cwd, &dir, &owns)
+                } else {
+                    crate::hook_owned_settings::export_for_wrapper(
+                        &mut p.env, &home, cwd, &dir, &owns,
+                    )
+                };
+                if left_out > 0 {
+                    crate::gauges::hook_owned().left_out(left_out);
+                    tracing::info!(session = %meta.id, left_out, "hook providers: owned entries left out of the user settings");
+                }
+            }
         }
         // The MCP servers this chat turned off (`tools.rs`): Claude Code never calls their tools.
         if profile.kind == crate::config::HarnessKind::ClaudeStdio {

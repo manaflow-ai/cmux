@@ -125,8 +125,10 @@ struct CloudMachineIOTests {
     @Test func aChangeThatMayHaveRunIsReportedSo() async throws {
         var api = CloudDaemon.workerMachines(baseURL: URL(string: "https://machines.standin.invalid") ?? URL(fileURLWithPath: "/"),
                                                 accessToken: { "session-access" }, teamID: { "team_cmux" })
+        // A started child that gave no answer is a `timedOut` (the op may have run, so it is never sent again), named
+        // as the machine not answering (cmux#71830: "It may still be starting", never "Check your network").
         api.daemonCall = { _, _ in throw CloudMachineIO.NoAnswer(dispatched: true) }
-        await #expect(throws: CloudAPIError.transport("cmux did not answer; the mkdir may have run")) {
+        await #expect(throws: CloudAPIError.timedOut(CloudDaemon.machineNotAnswering)) {
             try await api.makeDirectory("vm_abcdefghij0123456789", path: "/a")
         }
         api.daemonCall = { _, _ in throw CloudMachineIO.NoAnswer(dispatched: false) }

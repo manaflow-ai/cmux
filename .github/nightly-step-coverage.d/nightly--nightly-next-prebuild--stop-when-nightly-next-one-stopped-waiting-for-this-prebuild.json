@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-prebuild",
+  "step": "Stop when nightly-next-one stopped waiting for this prebuild",
+  "nightly_only": "stops when this run's nightly-next-one job no longer waits for the prebuild (prebuild-gate.sh); a pull request runs no nightly-next-one"
+}

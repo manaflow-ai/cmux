@@ -51,6 +51,11 @@ pub struct RetentionRequest {
     /// uses now, open or closed, however recent: the one pass a log written before the tap left
     /// them out needs (hq#19257). Each compacted log must read back the same chat first.
     pub unread_only: bool,
+    /// Also the chats that are not closed: an open chat, with its agent running or a client
+    /// attached, whose own turn, queue, watch, move and import are idle. Only the store-pressure
+    /// pass sets it (`store_pressure.rs`), after the closed chats and the cold archive took what
+    /// they could: a chat that stays open for days is otherwise the one log nothing ever bounds.
+    pub live_idle: bool,
 }
 
 #[derive(Default)]
@@ -105,7 +110,20 @@ impl Hub {
     async fn retention_loop(hub: std::sync::Weak<Self>, wake: Arc<tokio::sync::Notify>) {
         {
             let mut last: Option<std::time::Instant> = None;
-            let mut pressure = store_pressure::PressureClock::default();
+            // The pass clock outlives the daemon: kept in memory only, every start measured at
+            // once and began the backoff again at CHECK_EVERY. A developer Mac whose disk sat
+            // under the free floor from files acpmux does not hold, 2026-12-08..10: 45 starts,
+            // 310 passes that freed nothing, 4.6 h of walking the store, where the backoff
+            // allows about 60.
+            let clock_file = hub.upgrade().and_then(|hub| hub.pressure_clock_path());
+            let mut pressure = clock_file
+                .as_deref()
+                .map_or_else(Default::default, store_pressure::PressureClock::load);
+            // The walk the daemon before this one kept: no walk at this start while it still
+            // bounds the store (`store_pressure.rs`, cmux#85724).
+            if let Some(hub) = hub.upgrade() {
+                hub.adopt_kept_walk(&pressure);
+            }
             let mut archive = store_pressure::ArchivePressure::default();
             loop {
                 {
@@ -174,6 +192,10 @@ impl Hub {
                             }
                         };
                         pressure.measured(std::time::Instant::now(), still_over, freed);
+                        hub.keep_walk(&mut pressure);
+                        if let Some(path) = &clock_file {
+                            pressure.save(path);
+                        }
                         false
                     } else {
                         true
@@ -189,6 +211,14 @@ impl Hub {
     /// `retention_running`. Blocking.
     pub(super) fn retain_logs_any_age(self: &Arc<Self>) -> Result<Value, RpcError> {
         self.retain_logs(std::time::Duration::ZERO, &RetentionRequest::default(), None)
+    }
+
+    /// Compacts every open chat's log that nothing is using this instant, whatever its age, as
+    /// [`Self::retain_logs_any_age`] does the closed ones (`RetentionRequest::live_idle`). The
+    /// caller holds `retention_running`. Blocking.
+    pub(super) fn retain_logs_live_idle(self: &Arc<Self>) -> Result<Value, RpcError> {
+        let req = RetentionRequest { live_idle: true, ..RetentionRequest::default() };
+        self.retain_logs(std::time::Duration::ZERO, &req, None)
     }
 
     /// Runs one pass (`_acpmux/retention`).
@@ -251,13 +281,14 @@ impl Hub {
                 *report.skipped.entry("shutdown").or_default() += 1;
                 break;
             }
-            let seen = match self.retainable(&session, cutoff, &hosted, req.unread_only) {
-                Ok(seen) => seen,
-                Err(why) => {
-                    *report.skipped.entry(why).or_default() += 1;
-                    continue;
-                }
-            };
+            let seen =
+                match self.retainable(&session, cutoff, &hosted, req.unread_only, req.live_idle) {
+                    Ok(seen) => seen,
+                    Err(why) => {
+                        *report.skipped.entry(why).or_default() += 1;
+                        continue;
+                    }
+                };
             let staged = match self.store.stage_compaction(&session.id, mode) {
                 Ok(Some(staged)) => staged,
                 Ok(None) => {
@@ -280,7 +311,7 @@ impl Hub {
             // log longer, and the store refuses it (`commit_compaction`).
             let committed = {
                 let _order = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
-                if self.untouched(&session, seen, cutoff, req.unread_only) {
+                if self.untouched(&session, seen, cutoff, req.unread_only, req.live_idle) {
                     self.store.commit_compaction(&session.id, staged)
                 } else {
                     Ok(false)
@@ -338,11 +369,12 @@ impl Hub {
         cutoff: u64,
         hosted: &std::collections::HashSet<String>,
         unread_only: bool,
+        live_idle: bool,
     ) -> Result<u64, &'static str> {
         let meta = session.meta();
         // An unread-only pass changes no record a reader takes: an open chat nothing uses now
         // is let in too.
-        if meta.status != SessionStatus::Closed && !unread_only {
+        if meta.status != SessionStatus::Closed && !unread_only && !live_idle {
             return Err("open");
         }
         // Its log is in its cold archive (`cold_archive.rs`): a rewrite would rehydrate it.
@@ -355,10 +387,10 @@ impl Hub {
         }
         // A chat whose agent is being started holds this lock: it counts as running.
         let no_agent = session.child.try_lock().is_ok_and(|child| child.is_none());
-        if !no_agent || hosted.contains(&session.id) {
+        if (!no_agent || hosted.contains(&session.id)) && !live_idle {
             return Err("agent");
         }
-        if session.attached.load(Ordering::SeqCst) > 0 {
+        if session.attached.load(Ordering::SeqCst) > 0 && !live_idle {
             return Err("attached");
         }
         if !self.session_log_loaded(session) {
@@ -405,16 +437,23 @@ impl Hub {
     /// since, whose records still wait for this lock, leave it changed: the chat is left whole.
     /// A status write that set its status but has not logged it yet is still under way
     /// (`status_writes`), and one logged since the pass looked makes the log new again (`age`).
-    fn untouched(&self, session: &Session, seen: u64, cutoff: u64, unread_only: bool) -> bool {
+    fn untouched(
+        &self,
+        session: &Session,
+        seen: u64,
+        cutoff: u64,
+        unread_only: bool,
+        live_idle: bool,
+    ) -> bool {
         let meta = session.meta();
-        (meta.status == SessionStatus::Closed || unread_only)
+        (meta.status == SessionStatus::Closed || unread_only || live_idle)
             && meta.updated_at == seen
             && session.status_writes.load(Ordering::SeqCst) == 0
             && self.age(session, &meta) <= cutoff
             && session.turn().is_none()
             && session.queued() == 0
-            && session.child.try_lock().is_ok_and(|child| child.is_none())
-            && session.attached.load(Ordering::SeqCst) == 0
+            && (live_idle || session.child.try_lock().is_ok_and(|child| child.is_none()))
+            && (live_idle || session.attached.load(Ordering::SeqCst) == 0)
             && !session.purged.load(Ordering::SeqCst)
             && !session.replaced.load(Ordering::SeqCst)
             && !session.loading.load(Ordering::SeqCst)

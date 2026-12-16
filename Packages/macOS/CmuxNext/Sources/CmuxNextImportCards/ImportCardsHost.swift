@@ -20,11 +20,6 @@ public struct ImportCardsHost {
     /// twice) and its toast. Reports the share of classic workspaces handled, 0...1, on the main
     /// actor. Returns how many workspaces this run opened, nil when the person declined the preview.
     public var importClassic: (@escaping @MainActor (Double) -> Void) async throws -> Int?
-    /// Runs Import from Conductor: the daemon's dry run (`conductor_import.plan`), its preview and
-    /// confirmation, then each live workspace adopted in place,
-    /// recorded in the import's ledger (so nothing comes over twice). Reports progress and
-    /// returns as `importClassic` does.
-    public var importConductor: (@escaping @MainActor (Double) -> Void) async throws -> Int?
     /// What Classic file metadata and the accepted-import ledger say is available.
     public var classicAvailability: () async -> ClassicImportAvailability
 
@@ -32,13 +27,11 @@ public struct ImportCardsHost {
                 importedProfiles: @escaping () async -> Set<String>,
                 openSettings: @escaping (String) -> Void,
                 importClassic: @escaping (@escaping @MainActor (Double) -> Void) async throws -> Int?,
-                importConductor: @escaping (@escaping @MainActor (Double) -> Void) async throws -> Int?,
                 classicAvailability: @escaping () async -> ClassicImportAvailability) {
         self.runImport = runImport
         self.importedProfiles = importedProfiles
         self.openSettings = openSettings
         self.importClassic = importClassic
-        self.importConductor = importConductor
         self.classicAvailability = classicAvailability
     }
 }

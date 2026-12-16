@@ -126,10 +126,7 @@ pub(super) fn run_args(args: &[String]) -> Option<i32> {
 /// A status set routed to another session (`--socket`, `--session`) cannot
 /// name the caller's terminal, which belongs to the caller's session: drop
 /// the defaults `workspace status set` filled from `CMUX_TUI_TERMINAL_ID`.
-pub(super) fn drop_caller_terminal_when_routed(
-    global: &GlobalArgs,
-    plan: &mut super::command::RequestPlan,
-) {
+pub(super) fn drop_caller_terminal_when_routed(global: &GlobalArgs, plan: &mut RequestPlan) {
     use cmux_tui_core::resource::ResourceOperation;
     let routed = global.socket.is_some() || global.session.is_some();
     let is_set = matches!(
@@ -138,17 +135,13 @@ pub(super) fn drop_caller_terminal_when_routed(
     );
     let (true, true, Some(caller)) = (routed, is_set, caller_terminal()) else { return };
     let Some(params) = plan.params.as_object_mut() else { return };
-    if params.get("target_terminal").and_then(serde_json::Value::as_str) == Some(caller.as_str()) {
+    if params.get("target_terminal").and_then(Value::as_str) == Some(caller.as_str()) {
         params.remove("target_terminal");
     }
-    let owner_is_caller = params
-        .get("owner")
-        .and_then(|owner| owner.get("terminal"))
-        .and_then(serde_json::Value::as_str)
-        == Some(caller.as_str());
-    if owner_is_caller
-        && let Some(owner) = params.get_mut("owner").and_then(serde_json::Value::as_object_mut)
-    {
+    let owner_is_caller =
+        params.get("owner").and_then(|owner| owner.get("terminal")).and_then(Value::as_str)
+            == Some(caller.as_str());
+    if owner_is_caller && let Some(owner) = params.get_mut("owner").and_then(Value::as_object_mut) {
         owner.remove("terminal");
         if owner.is_empty() {
             params.remove("owner");
@@ -345,7 +338,7 @@ fn send(global: &GlobalArgs, words: &[String]) -> i32 {
         Ok(plan)
     });
     match plan {
-        Ok(CommandPlan::Protocol(request)) => super::wire::run(global.clone(), *request),
+        Ok(CommandPlan::Protocol(request)) => wire::run(global.clone(), *request),
         Ok(_) => super::app::failure(
             "usage.invalid",
             "cmux: status is a daemon request",

@@ -858,6 +858,9 @@
         "list-personal": {
           "name": "ListPersonalRequest",
           "order": [],
+          "omit": [
+            "known"
+          ],
           "response": "PersonalState"
         },
         "set-profile-follows": {
@@ -1663,6 +1666,9 @@
         },
         "list-workspaces": {
           "name": "ListWorkspacesRequest",
+          "omit": [
+            "have"
+          ],
           "fields": {
             "known": {
               "type": "JSONValue"
