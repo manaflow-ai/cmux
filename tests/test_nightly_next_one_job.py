@@ -192,12 +192,51 @@ class NightlyNextOneJobTests(unittest.TestCase):
                     self.assertIn(message, result.stdout)
                     self.assertEqual("compared compare" in result.stdout, wait == 0)
 
+    def check_encrypted_retry(self, step: dict) -> None:
+        # No download on the signing path. A failed-job retry can recover only
+        # this push's attempt-one ciphertext, never a caller-supplied artifact.
+        self.assertEqual(step["uses"], "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131")
+        self.assertEqual(one_line(step["if"]), (
+            "github.run_attempt > 1 && env.NIGHTLY_BUILD == format('{0}01', github.run_id) && "
+            "github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && "
+            "github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.track == 'nightly-next' && "
+            "needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && "
+            "steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT"))
+        self.assertEqual(step["with"], {
+            "name": "nightly-sealed-arm64-${{ github.run_id }}-1",
+            "path": "${{ runner.temp }}/nightly-checkpoint-${{ github.run_attempt }}",
+        })
+        following = self.job["steps"][self.job["steps"].index(step) + 1]
+        self.assertEqual(following["id"], "checkpoint")
+        self.assertEqual(following["if"], "steps.checkpoint-download.outcome == 'success' && !env.LEFT_SLOT")
+        self.assertFalse(following.get("continue-on-error"))
+        self.assertEqual(following["run"], 'node "$PUBLISH_TOOLING/nightly/signed-checkpoint.cjs" restore')
+        for name in ("Codesign apps", "Notarize app ticket through final DMG"):
+            sign = next(s for s in self.job["steps"] if s.get("name") == name)
+            self.assertEqual(sign["if"], "steps.checkpoint.outputs.restored != 'true' && !env.LEFT_SLOT")
+
+    def test_reject_unbound_checkpoint_downloads(self) -> None:
+        # This guard ships before the product workflow. Exercise its negative
+        # cases on either revision, including the one without the optional hop.
+        download = next((s for s in self.job["steps"] if s.get("id") == "checkpoint-download"), None)
+        if download is None:
+            self.assertFalse(any("nightly-sealed-arm64" in str(s) for s in self.job["steps"]))
+            return
+        for change in ({"name": "cmux-signed-app"}, {"run-id": "1"}, {"path": "."}):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                self.check_encrypted_retry({**download, "with": {**download["with"], **change}})
+        with self.assertRaises(AssertionError):
+            self.check_encrypted_retry({**download, "if": "always()"})
+
     def test_no_artifact_carries_the_app_into_or_out_of_it(self) -> None:
         for step in self.job.get("steps") or []:
             if "signer shadow" in str(step.get("name") or "").lower():
                 continue
             uses = str(step.get("uses") or "")
-            self.assertNotIn("download-artifact", uses, f"{step.get('name')}: the one job downloads nothing")
+            if step.get("id") == "checkpoint-download":
+                self.check_encrypted_retry(step)
+            else:
+                self.assertNotIn("download-artifact", uses, f"{step.get('name')}: unexpected artifact download")
             run = str(step.get("run") or "")
             self.assertNotRegex(run, r"download-run-artifact|fetch_run_artifact|resume-unsigned-nightly",
                                 f"{step.get('name')}: the one job fetches no artifact")
