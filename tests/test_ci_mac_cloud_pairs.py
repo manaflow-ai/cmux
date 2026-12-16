@@ -167,7 +167,7 @@ dir="$(dirname "$0")"
 case "$1 $2" in
   "daemon run") echo '{"ready":true,"listen":"127.0.0.1:9"}'; exec sleep 30 ;;
   "machine add") exit 0 ;;
-  "machine status") touch "$dir/used"; echo '[{"name":"cloud","reachable":true,"build":"b"}]' ;;
+  "machine status") touch "$dir/used"; echo '[{"name":"cloud","state":"connected","reachable":true,"build":"b"}]' ;;
   "machine ls") if [ -f "$dir/used" ]; then s=connected; else s=idle; fi
     echo "{\\"peers\\":[{\\"name\\":\\"cloud\\",\\"state\\":\\"$s\\",\\"remoteBuild\\":\\"b\\"}]}" ;;
 esac
