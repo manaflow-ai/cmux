@@ -70,6 +70,9 @@ def _items(data):
 def _downloads(feeds, tag, build):
     require(set(feeds) == set(NAMES) and re.fullmatch(r"v[0-9]+(?:\.[0-9]+){2,3}", tag), "bad release or feed set")
     base = RELEASES + "download/" + tag + "/"
+    # Sparkle 2.8.1 cannot filter items by architecture.
+    _, first = next(_items(feeds["appcast.xml"]))
+    require(first.find("enclosure").get("url") == base + "cmux-macos.dmg", "universal must be first")
     sizes = {}
     for data in feeds.values():
         for version, item in _items(data):

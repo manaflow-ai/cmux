@@ -56,8 +56,8 @@ def dispatch(env, c):
             and all(re.fullmatch("[1-9][0-9]{0,18}", c[k]) for k in ("run", "attempt", "build", "draft"))
             and re.fullmatch(r"v[0-9]+(?:\.[0-9]+){2,3}", c["tag"]) and re.fullmatch("[a-f0-9]{40}", c["source"]),
             "wrong release pins")
-    require(set(c["receipts"]) in (set(DMGS), {"arm64", "x86_64"}, {"universal"}),
-            "public latest requires universal or both thin packages")
+    require(set(c["receipts"]) in (set(DMGS), {"universal"}),
+            "public latest requires a universal archive for Sparkle 2.8.1")
     require(set(c["previous"]) == set(feeds.NAMES)
             and all(re.fullmatch("[a-f0-9]{64}", v) for v in c["previous"].values()), "missing feed pins")
 
@@ -166,12 +166,7 @@ def compose(records):
     # The producer has already marked the ARM item. Add the requirement only once.
     arm = records["arm64"]["feed"].replace("<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>", "")
     intel = records["x86_64"]["feed"]
-    if "universal" in records:
-        legacy, arm = composer.compose(records["universal"]["feed"], arm, intel)
-    else:
-        arm = records["arm64"]["feed"]
-        item = composer.single_item(intel, DMGS["x86_64"], "x86_64")
-        legacy = arm.replace("</channel>", item.group(0) + "</channel>")
+    legacy, arm = composer.compose(records["universal"]["feed"], arm, intel)
     return {name: data.encode() for name, data in zip(feeds.NAMES, (arm, intel, legacy))}
 
 

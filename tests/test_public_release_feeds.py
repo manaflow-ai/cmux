@@ -82,12 +82,12 @@ class PublicReleaseFeeds(unittest.TestCase):
         self.run_phase(p.preflight)
         self.assertEqual(self.run_phase(p.publish)["feeds_written"], 0)
 
-    def test_split_and_universal_use_only_their_own_downloads(self):
+    def test_refuse_split_and_use_the_universal_download_once(self):
         self.candidate["appcast.xml"] = feed("-arm64", "-x86_64")
         self.github = self.candidate.copy()
-        self.run_phase(p.publish)
-        self.assertCountEqual(self.downloads, ["cmux-macos-arm64.dmg", "cmux-macos-x86_64.dmg"])
-        self.downloads.clear()
+        with self.assertRaisesRegex(ValueError, "universal"):
+            self.run_phase(p.publish)
+        self.assertEqual((self.downloads, self.writes), ([], []))
         self.origin = dict.fromkeys(p.NAMES, feed("", build=113))
         self.candidate = self.github = dict.fromkeys(p.NAMES, feed(""))
         self.run_phase(p.publish)
