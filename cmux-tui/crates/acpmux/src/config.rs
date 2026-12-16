@@ -1467,7 +1467,7 @@ pub struct Config {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::hub::auto_resume::delays_from_config"
+        deserialize_with = "crate::hub_parts::auto_resume_delays::delays_from_config"
     )]
     pub auto_resume_delays_ms: Option<Vec<u64>>,
     /// `capacityFallbackAfter`: after this many capacity attempts on one cut prompt (HTTP 529,

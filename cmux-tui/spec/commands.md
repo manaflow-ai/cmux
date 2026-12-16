@@ -7495,6 +7495,21 @@ Result:
 object{personal_revision:uint64, sessions:[Session], profiles:[Room], pins:[Pin], groups:[PersonalGroup], workspaces:[PersonalWorkspace], terminals:[PersonalTerminal], browser_profiles?:[BrowserProfile]}
 ```
 
+With `list-personal-known-v1`, a request with `known` (an object, `{}` from a
+client that holds nothing) gets the result above with one more field,
+`registry_id`: the registry the result is from. A client that holds such a
+result sends its `{registry_id, personal_revision}` back as `known`. When both
+are this daemon's now, the result is
+`{unchanged: true, registry_id, personal_revision}` and the client keeps the
+result it holds; a field missing or different gets the whole result. A request
+without `known` gets the result above, byte for byte.
+
+Params:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `known` | object | no | `list-personal-known-v1`: the registry and `personal_revision` of the reply the client holds |
+
 `terminals` (capability `personal-terminals-v1`, sorted by `session_id` then
 `terminal_key`) holds the own theme of each session-qualified terminal that
 has one; older servers omit it.

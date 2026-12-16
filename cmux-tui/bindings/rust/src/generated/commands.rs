@@ -2237,6 +2237,8 @@ pub type ListNotificationsResult = T::JsonValue;
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ListPersonalRequest {
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub known: Optional<T::ListPersonalKnown>,
 }
 
 #[rustfmt::skip]
@@ -5434,6 +5436,10 @@ impl CmuxClient {
     }
 
     pub fn list_personal(&mut self, request: ListPersonalRequest) -> Result<ListPersonalResult> {
+        if !request.known.is_missing() {
+            self.require_protocol_field("list-personal", 12)?;
+            self.require_capability_field("list-personal", "list-personal-known-v1")?;
+        }
         self.execute(&LIST_PERSONAL_METADATA, &request)
     }
 

@@ -212,3 +212,23 @@ async fn a_channel_closed_before_its_first_byte_reads_as_a_refused_forward() {
         assert_eq!(errors.finish().await, class, "sends {sends}");
     }
 }
+
+#[tokio::test]
+async fn a_write_to_a_channel_closed_before_its_first_byte_reads_as_a_refused_forward() {
+    // The WebSocket upgrade is written before anything is read: a master that could not reach
+    // the port fails that write (a broken pipe), and it must say "refused" as a read would.
+    let (ours, master) = tokio::net::UnixStream::pair().unwrap();
+    let Some(super::Opened::Stream(_carrier, mut stream, errors)) = super::channel(ours) else {
+        panic!("a channel");
+    };
+    drop(master);
+    let mut wrote = Ok(());
+    for _ in 0..64 {
+        wrote = stream.write_all(&[0u8; 4096]).await;
+        if wrote.is_err() {
+            break;
+        }
+    }
+    assert!(wrote.is_err(), "a write to a closed channel fails");
+    assert_eq!(errors.finish().await, Some(crate::peer::ssh_errors::FORWARD_REFUSED));
+}
