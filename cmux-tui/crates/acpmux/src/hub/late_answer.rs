@@ -18,7 +18,8 @@ impl Hub {
         let late = child.await_unclaimed_prompt_answer().await;
         self.append_unknown_outcome(session, failed.clone());
         let (hub, session) = (self.clone(), session.clone());
-        tokio::spawn(async move {
+        // The hub's scope owns it: a closing hub ends the wait.
+        self.scope.spawn_named("late-answer", async move {
             if let Ok(answer) = late.await {
                 hub.settle_late_answer(&session, &failed, &answer);
             }
