@@ -367,6 +367,10 @@ def run(env, c, client, write, read=get):
                      finalize_seconds=finalized-staged, total_seconds=time.monotonic()-start,
                      verified_to_public_seconds=time.time()-ready)
         times["under_five_minutes"] = times["verified_to_public_seconds"] < 300
+        if env.get("HOMEBREW_RECEIPT"):
+            receipt = dict(mode="publish", run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
+                           id=rid, tag=c["tag"], source=c["source"], assets=assets)
+            Path(env["HOMEBREW_RECEIPT"]).write_text(json.dumps(receipt))
         return times
 
 

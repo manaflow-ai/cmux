@@ -69,6 +69,7 @@ jobs:
           permission-actions: read
       - name: Verify the prepared assets and finalize only in publish mode
         env:
+          HOMEBREW_RECEIPT: ${{ runner.temp }}/homebrew.json
           MODE: ${{ inputs.mode }}
           CANDIDATE: ${{ inputs.candidate }}
           GH_APP_TOKEN: ${{ steps.publish-app-token.outputs.token }}
@@ -78,3 +79,13 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: python3 -I scripts/public_release_publish.py
+      - name: Retain the verified publication for Homebrew
+        if: inputs.mode == 'publish'
+        # A tap handoff outage must not turn a completed publication red.
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: homebrew-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/homebrew.json
+          if-no-files-found: error
+          retention-days: 7

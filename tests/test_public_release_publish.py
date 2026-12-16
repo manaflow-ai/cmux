@@ -129,6 +129,7 @@ class Handoff(unittest.TestCase):
 
     def promote(self, write=True):
         return p.run(self.env, self.c, self, write, self.read)
+
     def test_homebrew_publication(self):
         import tempfile
 
@@ -144,6 +145,12 @@ class Handoff(unittest.TestCase):
 
             run = dict(self.run_data, id=91, workflow_id=455842988, head_branch="main",
                        head_sha="c"*40, path=".github/workflows/publish-prepared-release.yml", conclusion="success")
+            comparison = {"status": "ahead"}
+            self.api[f"compare/{run['head_sha']}...main?per_page=1"] = comparison
+            publisher = yaml.safe_load((ROOT / run["path"]).read_text())
+            steps = [dict(name=s["name"], conclusion="success") for s in publisher["jobs"]["finalize"]["steps"][-2:]]
+            job = dict(name="finalize", run_id=91, run_attempt=2, conclusion="success", head_sha=run["head_sha"], steps=steps)
+            self.api["actions/runs/91/attempts/2/jobs"] = {"jobs": [job]}
             name = "homebrew-91-2"
             self.archive(300, name, {"homebrew.json": receipt.read_bytes()})
             meta = self.api["actions/artifacts/300"]
@@ -153,6 +160,7 @@ class Handoff(unittest.TestCase):
             self.latest["assets"] = [dict(name=k, **v) for k, v in self.files.items()]
             self.assertEqual(gate.verify(run, self.read), ("v2.0.1", pin(b"signed")["digest"][7:]))
             for obj, key, bad in (
+                (comparison, "status", "diverged"), (job, "run_attempt", 1), (steps[-1], "conclusion", "skipped"),
                 (run, "workflow_id", 1), (run, "event", "pull_request"), (run, "head_branch", "rc/2"),
                 (run, "conclusion", "failure"), (run, "path", p.PRODUCER),
                 (run, "head_repository", {"full_name": "fork/cmux", "id": 2}),
@@ -167,6 +175,82 @@ class Handoff(unittest.TestCase):
             page["artifacts"] = []
             self.assertIsNone(gate.verify(run, self.read))
 
+
+    def test_homebrew_steps(self):
+        """Execute the consumer shell with a fixture DMG and a local-only tap."""
+        import os
+        import subprocess
+        import tempfile
+
+        jobs = yaml.safe_load((ROOT / ".github/workflows/update-homebrew.yml").read_text())["jobs"]
+        steps = jobs["update-cask"]["steps"]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            out = folder / "output"
+            env = dict(PATH=tmp + os.pathsep + os.environ["PATH"], HOME=tmp, GITHUB_OUTPUT=str(out),
+                       GITHUB_REPOSITORY=p.REPO, GITHUB_SERVER_URL="https://github.com", GITHUB_RUN_ID="9")
+            for name, script in {
+                "curl": 'truncate -s 1000001 cmux.dmg; echo 200',
+                "gh": '''case "$1" in
+                  api) if test -f "$HOME/open"; then echo existing; fi ;;
+                  pr) test "$2" = create && test "$4" = manaflow-ai/homebrew-cmux || exit 2
+                      test -f "$HOME/allow" || exit 1
+                      echo "$@" >> "$HOME/open" ;;
+                  *) exit 2 ;;
+                esac''',
+            }.items():
+                (folder / name).write_text("#!/bin/bash\n" + script)
+                (folder / name).chmod(0o755)
+
+            def run(*args, **extra):
+                return subprocess.run(args, cwd=folder, env={**env, **extra}, capture_output=True,
+                                      text=True, check=True).stdout.strip()
+
+            def shell(step, **extra):
+                out.write_text("")
+                run("bash", "-e", "-c", step["run"], **extra)
+                return dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+            version = next(s for s in steps if s.get("id") == "version")
+            self.assertEqual(version["env"]["PUBLISHED_TAG"], "${{ needs.gate.outputs.tag }}")
+            tag = shell(version, PUBLISHED_TAG="v2.0.1", HEAD_BRANCH="main", EVENT_NAME="workflow_run")
+            self.assertEqual(tag["version"], "2.0.1")
+            self.assertEqual(shell(version, INPUT_VERSION="v1.2.3", EVENT_NAME="workflow_dispatch")["version"], "1.2.3")
+            self.assertEqual(shell(version, HEAD_BRANCH="v1.2.3", EVENT_NAME="workflow_run")["version"], "1.2.3")
+            env.update(VERSION=tag["version"], PREPARED="true")
+            download = next(s for s in steps if s.get("id") == "sha")
+            with self.assertRaises(subprocess.CalledProcessError):
+                shell(download, EXPECTED_SHA="0"*64)
+            digest = hashlib.sha256(bytes(1000001)).hexdigest()
+            env.update(SHA256=shell(download, EXPECTED_SHA=digest)["sha256"])
+
+            run("git", "init", "--bare", "-b", "main", "remote")
+
+            def git(*args):
+                return run("git", "-C", "homebrew-cmux", *args)
+
+            for attempt in range(3):
+                run("git", "clone", "remote", "homebrew-cmux")
+                tap = folder / "homebrew-cmux"
+                if attempt == 0:
+                    (tap / "Casks").mkdir()
+                    (tap / "Casks/cmux.rb").write_text('  version "0.64.25"\n')
+                    git("add", ".")
+                    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "-m", "base")
+                    git("push", "origin", "main")
+                    base = git("rev-parse", "HEAD")
+                for step in steps[-3:-1]:
+                    shell(step)
+                if attempt == 0:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        shell(steps[-1])
+                    (folder / "allow").touch()
+                else:
+                    shell(steps[-1])
+                tap.rename(folder / str(attempt))
+            self.assertEqual(run("git", "-C", "remote", "rev-parse", "main"), base)
+            self.assertIn(digest, run("git", "-C", "remote", "show", "update-cmux-2.0.1:Casks/cmux.rb"))
+            self.assertEqual(len((folder / "open").read_text().splitlines()), 1)
 
     def test_fast_path_and_retry(self):
         self.lanes(["arm64", "x86_64", "universal"])
@@ -367,8 +451,11 @@ class Handoff(unittest.TestCase):
         self.assertEqual(mint_step["with"]["private-key"], "${{ secrets.CMUX_RELEASE_APP_KEY }}")
         self.assertEqual(mint_step["with"]["permission-contents"], "write")
         self.assertEqual(mint_step["with"]["permission-actions"], "read")
-        self.assertEqual(job["steps"][-1]["env"]["GH_APP_TOKEN"], "${{ steps.publish-app-token.outputs.token }}")
-        self.assertEqual(job["steps"][-1]["env"]["GH_TOKEN"], "${{ github.token }}")
+        upload = job["steps"][-1]
+        self.assertEqual(upload["if"], "inputs.mode == 'publish'")
+        self.assertEqual(upload["with"]["path"], job["steps"][-2]["env"]["HOMEBREW_RECEIPT"])
+        self.assertEqual(job["steps"][-2]["env"]["GH_APP_TOKEN"], "${{ steps.publish-app-token.outputs.token }}")
+        self.assertEqual(job["steps"][-2]["env"]["GH_TOKEN"], "${{ github.token }}")
         self.assertEqual(job["permissions"], {"actions": "read", "contents": "write"})
         self.assertEqual(job["steps"][0]["with"]["ref"], "${{ github.workflow_sha }}")
 
