@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::app::cu_upgrade;
 use super::{GlobalArgs, MachineFlag, scan_globals};
 
-const HELP: &str = "Usage: cmux computer-use <status|doctor|displays|tools|call|screenshot|record|approvals|machines|alerts|upgrade>\n\ncmux Computer Use is built into cmux: agents get it in the cmux MCP server as the cu_* tools (scripted in cmux_exec as cu.click({...})). These commands reach the same worker.\n\n  cmux computer-use status [--machine M]        Platform, permissions, mode and denied apps\n  cmux computer-use tools                        The tools and their arguments\n  cmux computer-use mcp [--primary]              Serve the tools alone as an MCP stdio server (cmux-computer-use, for other MCP clients;\n                                                 --primary: the client's only Computer Use, never presented as a second choice)\n  cmux computer-use call TOOL [--args JSON] [--machine M]\n                                                 Run one tool (arguments as a JSON object). Element ids one call shows act in the next\n                                                 (session `cli`, or `cli:NAME` with CMUX_COMPUTER_USE_SESSION=NAME; ends after 30 min idle)\n  cmux computer-use screenshot --out FILE [--window ID | --display ID] [--machine M]\n                                                 Save a PNG of a window, or of a display (default: the main one)\n  cmux computer-use record --out FILE --seconds N [--display ID] [--fps N] [--machine M]\n                                                 Record a display to an MP4 (H.264) for N seconds\n  cmux computer-use record start [--max-seconds N] [--display ID] [--machine M]\n  cmux computer-use record stop --out FILE       Start a recording and return; stop it later and save the file\n  cmux computer-use displays [--machine M]      The displays: id (what --display takes), frame, scale, main\n  cmux computer-use doctor [--machine M] [--json]\n                                                 Whether capture and input would work, and what fixes each failure (read-only, no prompts; exit 0 when all pass)\n  cmux computer-use upgrade [--from nightly|PR|SHA] [--dry-run]\n                                                 Hot-upgrade only the Computer Use engine (the signed helper) to that build's; the app and its sessions keep running\n  cmux computer-use upgrade --undo               Put back the helper from before the last upgrade (once)\n  cmux computer-use approvals list               Apps saved as Always allow or Never\n  cmux computer-use approvals forget APP         Forget APP's saved answer (needs the cmux app; use Settings > Computer Use)\n  cmux computer-use approvals revoke-sessions    End every agent session's approvals now\n  cmux computer-use machines                     Your other machines and whether Computer Use is on there\n  cmux computer-use alerts [--json] [--machine M]\n                                                 System alerts on screen: owner, text, buttons, class (needs computerUse.alerts)\n  cmux computer-use alerts dismiss ID --button TITLE [--machine M]\n                                                 Put one alert off with one of its put_off buttons (never one that allows or opens)\n\nSettings (mode, denied apps, other machines) are in Settings > Computer Use and `cmux settings get|set computerUse.<key>`.\n";
+const HELP: &str = "Usage: cmux computer-use <status|doctor|displays|tools|call|screenshot|record|approvals|machines|alerts|upgrade>\n\ncmux Computer Use is built into cmux: agents get it in the cmux MCP server as the cu_* tools (scripted in cmux_exec as cu.click({...})). These commands reach the same worker.\n\n  cmux computer-use status [--machine M]        Platform, permissions, mode and denied apps\n  cmux computer-use tools                        The tools and their arguments\n  cmux computer-use mcp [--primary]              Serve the tools alone as an MCP stdio server (cmux-computer-use, for other MCP clients;\n                                                 --primary: the client's only Computer Use, never presented as a second choice)\n  cmux computer-use call TOOL [--args JSON] [--machine M]\n                                                 Run one tool (arguments as a JSON object). Element ids one call shows act in the next\n                                                 (session `cli`, or `cli:NAME` with CMUX_COMPUTER_USE_SESSION=NAME; ends after 30 min idle)\n  cmux computer-use screenshot --out FILE [--window ID | --display ID] [--machine M]\n                                                 Save a PNG of a window, or of a display (default: the main one)\n  cmux computer-use record --out FILE --seconds N [--display ID] [--fps N] [--machine M]\n                                                 Record a display to an MP4 (H.264) for N seconds\n  cmux computer-use record start [--max-seconds N] [--display ID] [--machine M]\n  cmux computer-use record stop --out FILE       Start a recording and return; stop it later and save the file\n  cmux computer-use displays [--machine M]      The displays: id (what --display takes), frame, scale, main\n  cmux computer-use doctor [--machine M] [--json]\n                                                 Whether capture and input would work, and what fixes each failure (read-only, no prompts; exit 0 when all pass)\n  cmux computer-use upgrade [--from nightly|PR|SHA] [--dry-run]\n                                                 Hot-upgrade only the Computer Use engine (the signed helper) to that build's; the app and its sessions keep running.\n                                                 A signed app is refused: it updates as a whole (`cmux nightly install latest`)\n  cmux computer-use upgrade --undo               Put back the helper from before the last upgrade (once)\n  cmux computer-use approvals list               Apps saved as Always allow or Never\n  cmux computer-use approvals forget APP         Forget APP's saved answer (needs the cmux app; use Settings > Computer Use)\n  cmux computer-use approvals revoke-sessions    End every agent session's approvals now\n  cmux computer-use machines                     Your other machines and whether Computer Use is on there\n  cmux computer-use alerts [--json] [--machine M]\n                                                 System alerts on screen: owner, text, buttons, class (needs computerUse.alerts)\n  cmux computer-use alerts dismiss ID --button TITLE [--machine M]\n                                                 Put one alert off with one of its put_off buttons (never one that allows or opens)\n\nSettings (mode, denied apps, other machines) are in Settings > Computer Use and `cmux settings get|set computerUse.<key>`.\n";
 
 /// The daemon command for saved approvals (served with the worker's host).
 const APPROVALS_CMD: &str = "computer-use-approvals";
@@ -313,13 +313,11 @@ fn caller(global: &GlobalArgs) -> Caller<CliDaemon> {
     Caller::new(CliDaemon { global: global.clone() }, key, "cmux CLI".into()).detached()
 }
 
-/// One tool call from this process, then the session idles (its cursor hides; its element ids
-/// and last looks stay for the next call).
+/// One tool call from this process. The worker auto-hides a detached CLI session's cursor after
+/// `DETACHED_CURSOR_IDLE` (keeping its element ids and last looks until `DETACHED_IDLE`), instead
+/// of immediately sending `session/idle` and wiping the cursor before its animation can render.
 fn call_once(global: &GlobalArgs, tool: &str, args: &Value) -> Outcome {
-    let caller = caller(global);
-    let outcome = caller.call(tool, args, &new_call_id());
-    caller.idle();
-    outcome
+    caller(global).call(tool, args, &new_call_id())
 }
 
 fn with_machine(mut args: Value, machine: Option<&str>) -> Value {
@@ -327,6 +325,19 @@ fn with_machine(mut args: Value, machine: Option<&str>) -> Value {
         map.insert("machine".into(), json!(machine));
     }
     args
+}
+
+/// Formats a tool outcome body for CLI output: in human mode, a look result carrying a non-empty
+/// `tree` outline prints that multi-line outline directly instead of flattening the nested JSON
+/// `root` tree onto escaped single-line rows; JSON output keeps the full structured body.
+pub(super) fn display_body(body: Value, output: super::OutputMode) -> Value {
+    if output == super::OutputMode::Human
+        && let Some(tree) = body.get("tree").and_then(Value::as_str)
+        && !tree.trim().is_empty()
+    {
+        return Value::String(tree.to_owned());
+    }
+    body
 }
 
 /// Prints an outcome; exit 1 for a tool error or a failure.
@@ -340,6 +351,7 @@ fn print(global: &GlobalArgs, outcome: Outcome) -> i32 {
                     json!("png (use `cmux computer-use screenshot --out FILE` to save it)"),
                 );
             }
+            let body = display_body(body, global.output);
             super::wire::print_local_success(&body, global.output)
         }
         Outcome::Output(out) => {

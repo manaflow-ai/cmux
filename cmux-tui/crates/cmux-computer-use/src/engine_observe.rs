@@ -136,6 +136,18 @@ impl Engine {
         window_id: &str,
         options: TreeOptions,
     ) -> Result<UiTree, DesktopError> {
+        self.walk_tree_with_limit(session, window_id, options).map(|(tree, _)| tree)
+    }
+
+    /// Also returns the effective node limit of this walk, including any
+    /// remembered reach. A caller can widen a truncated read only if it
+    /// would actually increase coverage.
+    pub(super) fn walk_tree_with_limit(
+        &self,
+        session: Option<&str>,
+        window_id: &str,
+        options: TreeOptions,
+    ) -> Result<(UiTree, usize), DesktopError> {
         let window_lock =
             lock(&self.observe.walking).entry(window_id.to_string()).or_default().clone();
         let _walking = lock(&window_lock);
@@ -176,7 +188,7 @@ impl Engine {
             drop(reg);
             lock(&self.observe.walked).insert((session.to_string(), window_id.to_string()), fps);
         }
-        Ok(tree)
+        Ok((tree, options.max_nodes))
     }
 
     /// The agent's view of the window is unknown (a retried call's first
@@ -189,6 +201,15 @@ impl Engine {
         lock(&self.observe.seen).retain(|(s, _), _| s != session);
         lock(&self.observe.shown).retain(|(s, _), _| s != session);
         lock(&self.observe.walked).retain(|(s, _), _| s != session);
+    }
+
+    /// Discard every session's prior view on a machine-wide revocation.
+    /// Keep the desktop's element registry and the acting-call retry journal
+    /// separate from the session-specific observation history.
+    pub(super) fn forget_all_session_seen(&self) {
+        lock(&self.observe.seen).clear();
+        lock(&self.observe.shown).clear();
+        lock(&self.observe.walked).clear();
     }
 
     /// Records the fingerprints of the window's latest walk as shown to the
@@ -209,6 +230,19 @@ impl Engine {
                 ids.iter().filter_map(|id| w.fingerprint(*id).map(|f| (*id, f))).collect()
             }
         };
+        self.record_shown_fps(session, window_id, ids, fps);
+    }
+
+    /// Merges already-snapshotted `fps` into `shown` for `(session, window_id)`
+    /// without consuming `observe.walked`.
+    fn record_shown_fps(
+        &self,
+        session: &str,
+        window_id: &str,
+        ids: &[u32],
+        fps: Vec<(u32, ids::Fingerprint)>,
+    ) {
+        let key = (session.to_string(), window_id.to_string());
         // What is still worth checking: ids the registry still has (current,
         // or carried past a cut walk or for the menus); gone ids are refused
         // by the registry anyway.
@@ -313,7 +347,8 @@ impl Engine {
     pub(super) fn window_changes(&self, window_id: &str, before: &[String]) -> Vec<String> {
         let Some(after) = self.window_ids_over_target(window_id) else { return Vec::new() };
         let mut lines = Vec::new();
-        for id in after.iter().filter(|id| !before.contains(id)) {
+        let (opened, closed) = crate::desktop::window_id_delta(before, &after);
+        for id in opened {
             // A window the call opened is its session's ([`crate::leases`]).
             crate::leases::adopt(id);
             let title = self.desktop.window(id).ok().flatten().map(|w| w.title).unwrap_or_default();
@@ -324,7 +359,7 @@ impl Engine {
             };
             lines.push(format!("+ window {id}{title} opened over it (window_id {id})"));
         }
-        for id in before.iter().filter(|id| !after.contains(id)) {
+        for id in closed {
             lines.push(format!("- window {id} closed"));
         }
         lines
@@ -347,17 +382,20 @@ impl Engine {
         menu_only: Option<u32>,
         pixels: Pixels,
     ) {
-        let opts = look.outline_options();
-        let new = outline::build(root, truncated, &opts);
-        let key = (session.to_string(), window_id.to_string());
-        let menus = menu_only.map(|acted| open_menus(root, acted)).unwrap_or_default();
-        // What the model reads becomes its last look: not a script's JSON,
-        // and not a menu-only look, which showed only the menu.
-        let old = if look.json || !menus.is_empty() {
-            self.last_seen(&key.0, &key.1)
-        } else {
-            self.record_seen(&key.0, &key.1, new.clone())
-        };
+        // JSON-only callers need the tree and its shown ids, but no text
+        // outline or previous text snapshot.
+        let text_outline = (!look.json).then(|| {
+            let opts = look.outline_options();
+            let new = outline::build(root, truncated, &opts);
+            let menus = menu_only.map(|acted| open_menus(root, acted)).unwrap_or_default();
+            // A menu-only look does not replace the model's last whole look.
+            let old = if !menus.is_empty() {
+                self.last_seen(session, window_id)
+            } else {
+                self.record_seen(session, window_id, new.clone())
+            };
+            (opts, new, menus, old)
+        });
         // The JSON tree stays in the result for direct callers (the CLI, a
         // bench); the MCP result a model reads drops it when it has the
         // outline (ToolOutput::to_mcp).
@@ -377,12 +415,12 @@ impl Engine {
         }
         walk(root, &mut shown_ids);
         self.record_shown(session, window_id, &shown_ids);
-        if look.json {
+        let Some((opts, new, menus, old)) = text_outline else {
             if !windows.is_empty() {
                 body.insert("windows_changed".into(), json!(windows));
             }
             return;
-        }
+        };
         // The evidence in a fixed shape beside the text, for an outcome
         // (confirmed / no_effect / uncertain) to be decided from: what changed
         // in the elements, the windows over the target, and the pixels.
@@ -439,15 +477,15 @@ impl Engine {
                         None => {
                             let elements = if truncated {
                                 format!(
-                                    "No change in the part of window {window_id} this look read; past the element limit it is unknown (get_ui_tree with a larger max_nodes reads further)"
+                                    "No change in window {window_id}'s read elements; limit reached (raise max_nodes in get_ui_tree)."
                                 )
                             } else {
-                                format!("No change in window {window_id}'s elements since your last look")
+                                format!("No change in window {window_id}'s elements")
                             };
                             let pixels = match pixels {
-                                Pixels::Changed => ", but its pixels changed (see the screenshot): something the tree does not describe moved, such as scrolled or drawn content. Effects outside this window (another app, a file, the clipboard) are not seen here.",
-                                Pixels::Same => ", and its pixels look the same as in your last screenshot of it. Effects outside this window (another app, a file, the clipboard) are not seen here.",
-                                Pixels::Unknown => "; whether its pixels changed is unknown (no earlier screenshot of it to compare). Effects outside this window (another app, a file, the clipboard) are not seen here.",
+                                Pixels::Changed => "; pixels changed (see screenshot): scrolled or drawn content may differ. This look excludes outside-window effects.",
+                                Pixels::Same => "; pixels look the same as last screenshot. This look excludes outside-window effects.",
+                                Pixels::Unknown => "; whether its pixels changed is unknown (no prior screenshot). This look excludes outside-window effects.",
                                 Pixels::NotRead => " (full: true shows the whole tree). Effects outside this window are not seen here.",
                             };
                             parts.push(format!("{elements}{pixels}"));
@@ -584,10 +622,50 @@ impl Engine {
                 self.check_shown(session, window, n)?;
                 Ok(e.platform_id)
             }
-            ids::Resolved::Gone(what) => Err(stale(format!(
-                "element [{n}] ({what}) is no longer in window {}: it closed or was replaced after the state you read it from. Use an id from the latest state of this window, or call get_ui_tree.",
-                window.id
-            ))),
+            ids::Resolved::Gone(what) => {
+                // Surface live replacement candidates from the fresh walk we
+                // just performed and record them as shown to this session so
+                // the agent can retry directly without an extra get_ui_tree.
+                let (replacements, fps): (Vec<ids::Replacement>, Vec<(u32, ids::Fingerprint)>) = {
+                    let reg = lock(&self.observe.ids);
+                    match reg.window(&window.id) {
+                        Some(w) => {
+                            let cands = w.replacements(n, 3);
+                            let fps = cands
+                                .iter()
+                                .filter_map(|r| w.fingerprint(r.id).map(|f| (r.id, f)))
+                                .collect();
+                            (cands, fps)
+                        }
+                        None => (Vec::new(), Vec::new()),
+                    }
+                };
+                if replacements.is_empty() {
+                    return Err(stale(format!(
+                        "element [{n}] ({what}) is no longer in window {}: it closed or was replaced after the state you read it from. Use an id from the latest state of this window, or call get_ui_tree.",
+                        window.id
+                    )));
+                }
+                let shown_ids: Vec<u32> = replacements.iter().map(|r| r.id).collect();
+                self.record_shown_fps(session, &window.id, &shown_ids, fps);
+                let list = replacements
+                    .iter()
+                    .map(|r| format!("[{}] {}", r.id, r.summary))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                // retry-prompt-ok: the caller must pick which replacement it meant; retrying with a guessed
+                // id would act on an element it never chose
+                let mut out = stale(format!(
+                    "element [{n}] ({what}) is no longer in window {}: it closed or was replaced after the state you read it from. Matching element now in this window: {list}. Retry with that id if it is what you meant, or call get_ui_tree.",
+                    window.id
+                ));
+                let rows: Vec<Value> = replacements
+                    .iter()
+                    .map(|r| json!({"id": r.id, "role": r.role, "name": r.name}))
+                    .collect();
+                set_key(&mut out.body, "replacements", Value::Array(rows));
+                Err(out)
+            }
             ids::Resolved::Carried(_) | ids::Resolved::Unknown => {
                 let owner = lock(&self.observe.ids).owner(n).map(str::to_string);
                 Err(stale(match owner {
@@ -887,3 +965,7 @@ fn size(e: &Element) -> usize {
 fn size_outside_menus(e: &Element) -> usize {
     1 + e.children.iter().filter(|c| c.role != ids::MENU_BAR).map(size).sum::<usize>()
 }
+
+#[cfg(test)]
+#[path = "engine_stale_replacement_tests.rs"]
+mod stale_replacement_tests;

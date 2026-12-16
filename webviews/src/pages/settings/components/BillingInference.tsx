@@ -15,11 +15,10 @@ import { useT } from "../../../agent-session/acpmux/i18n";
 import { useCardWindow, windowGap } from "../cardWindow";
 import type { AccountUsage, AccountUsageBar } from "../ops";
 import { locale, t } from "../strings";
+import { isModelBar, ownBars } from "./billingUsage";
 
 const whole = (value: number) => intl.NumberFormat(locale(), { maximumFractionDigits: 0 }).format(value);
 
-/** The model bars only: machine meters are the card's own rows. */
-const isModelBar = (bar: AccountUsageBar) => bar.kind === "inference_zdr" || bar.kind === "inference_retained";
 const share = (bar: AccountUsageBar) => (bar.limit > 0 ? Math.max(0, Math.min(1, bar.used / bar.limit)) : 1);
 
 function windowWords(bar: AccountUsageBar): string {
@@ -122,22 +121,23 @@ function MemberRows({
 }) {
   const keys = useMemo(() => members.map((member) => member.id), [members]);
   // The first row has no space above it: a kind of its own, so its height stands for no other row.
-  const rowWindow = useCardWindow(keys, MEMBER_ROW_ESTIMATE, (index) => (index === 0 ? "first" : ""));
-  const { items: windowRows } = rowWindow;
+  const {
+    items: windowRows,
+    list: listRef,
+    padBottom,
+    onFocus,
+    onBlur,
+    measure: measureRow,
+  } = useCardWindow(keys, MEMBER_ROW_ESTIMATE, (index) => (index === 0 ? "first" : ""));
   return (
-    <div
-      ref={rowWindow.list}
-      style={{ paddingBottom: rowWindow.padBottom }}
-      onFocus={rowWindow.onFocus}
-      onBlur={rowWindow.onBlur}
-    >
+    <div ref={listRef} style={{ paddingBottom: padBottom }} onFocus={onFocus} onBlur={onBlur}>
       {windowRows.map(({ index, key, gap }) => {
         const member = members[index]!;
         return (
           <Fragment key={key}>
             {windowGap(gap)}
             <div
-              ref={rowWindow.measure}
+              ref={measureRow}
               data-index={index}
               className={`flex items-baseline justify-between gap-4${index > 0 ? " pt-1" : ""}`}
               data-billing-member={member.id}
@@ -168,14 +168,6 @@ function creditBalance(usage: AccountUsage): { balance: number; canBuy: boolean;
     canBuy: true,
     expiresAt: expiries.length > 0 ? Math.min(...expiries) : null,
   };
-}
-
-/** The reader's own model bars of the data tier their calls count against now. */
-function ownBars(usage: AccountUsage): AccountUsageBar[] {
-  const own = usage.bars.filter((bar) => isModelBar(bar) && !bar.member);
-  const kind = usage.retained.active ? "inference_retained" : "inference_zdr";
-  const mine = own.filter((bar) => bar.kind === kind);
-  return mine.length > 0 ? mine : own;
 }
 
 function useModelWords() {
@@ -245,15 +237,6 @@ export function BillingExtraMinutes({ usage }: { usage: AccountUsage }) {
     <span className="row-help m-0 flex-none tabular-nums" data-machine-credits-balance="">
       {p("cloudIncluded.settings.billingExtraMinutes", { minutes: whole(minutes) })}
     </span>
-  );
-}
-
-/** Whether Details has anything of the account's usage to show. */
-export function hasUsageDetails(usage: AccountUsage): boolean {
-  return (
-    ownBars(usage).length > 1 ||
-    (usage.plan.per_seat && !!usage.seats) ||
-    usage.bars.some((bar) => isModelBar(bar) && bar.member)
   );
 }
 

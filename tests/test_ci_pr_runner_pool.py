@@ -544,9 +544,8 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(mint["with"]["permission-administration"], "read")
         # The minis are org runners (glaeda-minis), listed with the org permission.
         self.assertEqual(mint["with"]["permission-organization-self-hosted-runners"], "read")
-        # e4491c9598b2: cmux-bot mints it when its App is set, the controller's App only otherwise.
-        self.assertEqual(mint["with"]["private-key"],
-                         "${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}")
+        # cmux-bot's installation lacks administration, so the routing App mints it (test_app_token_admin_mints).
+        self.assertEqual(mint["with"]["private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
         self.assertEqual(steps[ids.index("macos-pool")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
         self.assert_repo_fallback_mint(steps, "read")
         late = yaml.safe_load((WORKFLOWS / "ci-macos.yml").read_text())
@@ -2134,7 +2133,7 @@ class SpreadFirstAdmission(unittest.TestCase):
         self.assertEqual(pool.runner_member("cmux7s-glaeda"), "cmux7s")
         self.assertEqual(pool.runner_member("cmux7s-glaeda-2"), "cmux7s")
         self.assertEqual(pool.runner_member("mini-a-glaeda-12"), "mini-a")
-        for name in ("", "cmux15", "glaeda", "-glaeda", "cmux7s-glaeda-x"):
+        for name in ("", "blacksmith-6vcpu-macos-26", "glaeda", "-glaeda", "cmux7s-glaeda-x"):
             self.assertEqual(pool.runner_member(name), "", name)
 
     def test_spreads_to_an_empty_mini(self):
@@ -2230,8 +2229,8 @@ class SpreadFirstAdmission(unittest.TestCase):
         self.assertEqual(spread(runners)[0], "glaeda-runner-mini-b-glaeda")
         self.assertEqual(spread(runners[:1]), ("", False))
         # A runner named outside glaeda's scheme has no known mini.
-        stray = {"name": "cmux15", "status": "online", "busy": False,
-                 "labels": [{"name": ROOT_MINI}, {"name": "glaeda-runner-cmux15"}]}
+        stray = {"name": "blacksmith-6vcpu-macos-26", "status": "online", "busy": False,
+                 "labels": [{"name": ROOT_MINI}, {"name": "glaeda-runner-blacksmith-6vcpu-macos-26"}]}
         self.assertEqual(spread([stray]), ("", False))
 
 
@@ -4227,8 +4226,8 @@ class IrohReleaseGateWiring(unittest.TestCase):
     def test_the_tailscale_job_asks_for_cmux_mac_and_no_picker_runs(self):
         self.assertNotIn("runner", self.jobs)
         job = self.jobs["tailscale-version-skew"]
-        # #78543 (RFD 0284 step 2): the job lays cmux-infra's ci-stable scripts/ci, so it also needs the overlay.
-        self.assertEqual(job["needs"], ["ci-infra-overlay", "resolve-ref"])
+        # It lays ci-stable itself (.github/actions/ci-infra-lay, RFD 0284), so it waits only for the ref.
+        self.assertEqual(job["needs"], ["resolve-ref"])
         self.assertEqual(job["if"], "${{ !cancelled() && needs.resolve-ref.result == 'success' }}")
         self.assertEqual(runs_on_of(job), "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}")
         self.assertNotIn("CMUX_CI_XCODE_APP", env_of(job))

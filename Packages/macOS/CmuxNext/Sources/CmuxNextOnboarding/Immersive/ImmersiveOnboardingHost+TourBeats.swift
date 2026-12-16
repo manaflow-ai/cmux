@@ -5,11 +5,8 @@ extension ImmersiveOnboardingHostImpl {
     // MARK: - Beat 1 / 4
 
     public func runTourBeat1(onCompleted: (@MainActor () -> Void)? = nil) async {
-        stopCursorDemo()
-        shortcutTask?.cancel()
-        shortcutTask = nil
-        urlWatchTask?.cancel()
-        urlWatchTask = nil
+        beat4JumpRequested = false; stopCursorDemo()
+        shortcutTask?.cancel(); shortcutTask = nil; urlWatchTask?.cancel(); urlWatchTask = nil
         guard !Task.isCancelled, !isClosingForExit else { return }
         guard await waitForAppAndDaemon(maxAttempts: 250, intervalMs: 40) else { return }
         setPersonalizeBackgroundComposerHidden(false)
@@ -122,11 +119,8 @@ extension ImmersiveOnboardingHostImpl {
     // MARK: - Beat 2 / 4
 
     public func runTourBeat2(onStepCompleted: @escaping @MainActor (String) -> Void) async {
-        stopCursorDemo()
-        shortcutTask?.cancel()
-        shortcutTask = nil
-        urlWatchTask?.cancel()
-        urlWatchTask = nil
+        beat4JumpRequested = false; stopCursorDemo()
+        shortcutTask?.cancel(); shortcutTask = nil; urlWatchTask?.cancel(); urlWatchTask = nil
         didSendTerminalWelcome = false
         guard !Task.isCancelled, !isClosingForExit else { return }
         guard await waitForAppAndDaemon(maxAttempts: 250, intervalMs: 40) else { return }
@@ -231,7 +225,7 @@ extension ImmersiveOnboardingHostImpl {
         runCalculatorDemo: @escaping @MainActor () async -> Bool,
         onCompleted: @escaping @MainActor () -> Void
     ) async {
-        stopCursorDemo()
+        beat4JumpRequested = false; stopCursorDemo()
         computerUseTask?.cancel()
         computerUseTask = nil
         urlWatchTask?.cancel()
@@ -438,11 +432,7 @@ extension ImmersiveOnboardingHostImpl {
 
     public func runTourBeat4(onUserJumped: @escaping @MainActor () -> Void) async {
         stopCursorDemo()
-        computerUseTask?.cancel()
-        computerUseTask = nil
-        jumpWatchTask?.cancel()
-        jumpWatchTask = nil
-
+        computerUseTask?.cancel(); computerUseTask = nil; jumpWatchTask?.cancel(); jumpWatchTask = nil
         guard !Task.isCancelled, !isClosingForExit else { return }
         guard await waitForAppAndDaemon(maxAttempts: 250, intervalMs: 40) else { return }
         setPersonalizeBackgroundComposerHidden(false)
@@ -451,43 +441,45 @@ extension ImmersiveOnboardingHostImpl {
         ensureSidebarVisible()
 
         if workspaceIDByName["webapp"] == nil || workspaceIDByName["checkout-api"] == nil {
+            let requestedEarly = beat4JumpRequested
             await runTourBeat1()
+            beat4JumpRequested = beat4JumpRequested || requestedEarly
         }
-
-        if let webappID = workspaceIDByName["webapp"] {
-            _ = await selectWorkspaceAndWait(webappID)
-        }
+        if !beat4JumpRequested, let webappID = workspaceIDByName["webapp"] { _ = await selectWorkspaceAndWait(webappID) }
 
         guard !Task.isCancelled, !isClosingForExit, let targetID = workspaceIDByName["checkout-api"] else { return }
-        if let pendingApi = apiConfirmTask {
-            _ = await pendingApi.value
-            apiConfirmTask = nil
-        }
+        if let pendingApi = apiConfirmTask { _ = await pendingApi.value; apiConfirmTask = nil }
         guard !Task.isCancelled, !isClosingForExit else { return }
         await prewarmCheckoutApiInBackground(apiID: targetID)
 
-        await OnboardingClock.pause(milliseconds: 350)
+        if !beat4JumpRequested {
+            await OnboardingClock.pause(milliseconds: 350)
+            guard !Task.isCancelled, !isClosingForExit else { return }
+            if !beat4JumpRequested {
+                adapter.sendDaemonNotification(
+                    inWorkspace: targetID,
+                    title: "checkout-api finished",
+                    body: "Tax rounding fixed · 14 tests passed & server up on :8080"
+                )
+            }
+        }
+        if beat4JumpRequested, adapter.activeWorkspaceID() != targetID || adapter.isShowingTopPage() { _ = await selectWorkspaceAndWait(targetID) }
         guard !Task.isCancelled, !isClosingForExit else { return }
 
-        adapter.sendDaemonNotification(
-            inWorkspace: targetID,
-            title: "checkout-api finished",
-            body: "Tax rounding fixed · 14 tests passed & server up on :8080"
-        )
-
         if adapter.activeWorkspaceID() == targetID && !adapter.isShowingTopPage() {
-            onUserJumped()
-            await setupCheckoutApiLayout(apiID: targetID)
-            await focusCheckoutApiNewMessage()
+            beat4JumpRequested = false; onUserJumped()
+            await setupCheckoutApiLayout(apiID: targetID); await focusCheckoutApiNewMessage()
             return
         }
 
         jumpWatchTask = Task { [weak self] in
             while let self, !Task.isCancelled, !self.isClosingForExit {
+                if self.beat4JumpRequested, self.adapter.activeWorkspaceID() != targetID || self.adapter.isShowingTopPage() {
+                    _ = await self.selectWorkspaceAndWait(targetID)
+                }
                 if self.adapter.activeWorkspaceID() == targetID && !self.adapter.isShowingTopPage() {
-                    onUserJumped()
-                    await self.setupCheckoutApiLayout(apiID: targetID)
-                    await self.focusCheckoutApiNewMessage()
+                    self.beat4JumpRequested = false; onUserJumped()
+                    await self.setupCheckoutApiLayout(apiID: targetID); await self.focusCheckoutApiNewMessage()
                     return
                 }
                 await OnboardingClock.pause(milliseconds: 20)
@@ -496,13 +488,10 @@ extension ImmersiveOnboardingHostImpl {
     }
 
     private func focusCheckoutApiNewMessage() async {
-        let script = "return Boolean(window.__cmuxOnbFocusNewMessage && window.__cmuxOnbFocusNewMessage());"
-        for delayMs in [60, 220, 480] {
-            guard !Task.isCancelled, !isClosingForExit else { return }
-            await OnboardingClock.pause(milliseconds: delayMs)
-            guard !Task.isCancelled, !isClosingForExit, isTrackedDemoWorkspace(adapter.mountedWorkspaceID()) else { return }
-            _ = await adapter.callAgentChatScript(script, arguments: [:], inPaneID: nil, timeoutMs: 400)
-        }
+        await NewMessageSpotlightCircle.focusAndMeasure(adapter: adapter, isAlive: { [weak self] in
+            guard let self, !self.isClosingForExit else { return false }
+            return self.isTrackedDemoWorkspace(self.adapter.mountedWorkspaceID())
+        }, onMeasured: { [weak self] circle in self?.onNewMessageSpotlight?(circle) })
     }
 
     private func setupCheckoutApiLayout(apiID: String) async {
@@ -784,18 +773,12 @@ extension ImmersiveOnboardingHostImpl {
                 performInternalAction("newSurface")
             }
         case "jumpToUnread":
-            adapter.focusRealWindow()
-            performInternalAction("jumpToUnread")
-            if let apiID = workspaceIDByName["checkout-api"],
-               adapter.activeWorkspaceID() != apiID {
-                Task { [weak self] in
-                    guard let self else { return }
-                    await OnboardingClock.pause(milliseconds: 60)
-                    guard !self.isClosingForExit, self.workspaceIDByName["checkout-api"] == apiID else { return }
-                    if self.adapter.activeWorkspaceID() != apiID {
-                        _ = await self.selectWorkspaceAndWait(apiID)
-                    }
-                }
+            beat4JumpRequested = true; adapter.focusRealWindow(); shortcutTask?.cancel()
+            shortcutTask = Task { [weak self] in
+                guard let self, !self.isClosingForExit else { return }
+                if let pending = self.apiConfirmTask { _ = await pending.value; self.apiConfirmTask = nil }
+                guard !Task.isCancelled, !self.isClosingForExit, let apiID = self.workspaceIDByName["checkout-api"] else { return }
+                _ = await self.selectWorkspaceAndWait(apiID)
             }
         default:
             performInternalAction(actionID)

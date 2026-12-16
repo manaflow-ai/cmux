@@ -18,7 +18,7 @@ import { continuesTurn, opensTurn } from "../turnStart";
 import { RowMemo } from "../../shared/rowMemo";
 import { AFTER_SEND, findRowIndex } from "./chatFind";
 import { cutLongRuns } from "./runParts";
-import { keptPrefix, PrefixFilter, noteKeptPrefix } from "./prefixFlatMap";
+import { keptPrefix, keptSuffix, PrefixFilter, noteKeptPrefix, noteKeptSuffix } from "./prefixFlatMap";
 import { renderCall } from "./renderCall";
 import { compactShortTurnsOn } from "./compactShortTurns";
 import { hasTimestamp, showsTimestamp, type TurnTimes } from "./timestamps";
@@ -67,7 +67,7 @@ import { turnWork, wallSpan } from "./waterfallSpans";
 import { isVisiblyEmptyMessage, isVisiblyEmptyText } from "./visibleMessage";
 import { agentCall } from "./agentCalls";
 import { hidesEveryCall } from "./mcpPresentation";
-import { isThought, isQuietThought, thoughtDuration } from "./thoughts";
+import { hasThoughtHeading, isThought, isQuietThought, thoughtDuration } from "./thoughts";
 import { SILENT_MS } from "./thinkingModel";
 import {
   BACKGROUND_TURN,
@@ -123,7 +123,7 @@ export function liveLineFrame(prompt: AcpmuxRow): string {
 }
 /// The older live line at a running turn's bottom (`below`, WorkingFor.tsx). The turn's header is a running-phase WORKED row (`turnHeaderId`), never this kind.
 export const WORKING = "working";
-/// Row per render call of an ended turn (renderCall.ts), above its answer: the render card with the call as its item.
+/// Row per completed render call (renderCall.ts), above its answer: the render card with the call as its item.
 export const RENDER = "render";
 /// Row for an ended turn whose answer ends on one tagged ask (nextStepAsk.ts): a card with buttons (NextStepCard.tsx) under the answer, which drops the ask's lines. `nextStep` carries the ask; `settleNextSteps` adds a later prompt's pick or folds it when a later card takes over.
 export const NEXT_STEP = "nextStep";
@@ -279,6 +279,8 @@ const footerSays = (row: AcpmuxRow) =>
 /// buttons shold also leav eif they expired").
 export const isEmptyFooter = (row: AcpmuxRow) =>
   row.kind === "turnSummary" &&
+  // The turn that just ended keeps the live line's slot until it is off screen (turnEndKeep.ts).
+  row.turnEndKept !== true &&
   !row.text &&
   !row.githubConnect &&
   (failureExpired(row) || (row.status !== "failed" && row.status !== "error" && !endsOnWork(row)));
@@ -360,6 +362,24 @@ const firstSummaryFrom = (rows: readonly AcpmuxRow[], from: number) => {
 export function retryScanOf(rows: readonly AcpmuxRow[], last?: RetryScan): RetryScan {
   if (last && last.rows === rows) return last;
   const kept = last ? keptPrefix(last.rows, rows) : 0;
+  if (last && kept === 0) {
+    const suffix = keptSuffix(last.rows, rows);
+    const delta = rows.length - last.rows.length;
+    if (suffix > 0 && delta > 0) {
+      const prevSuffixStart = last.rows.length - suffix;
+      if (last.prompt >= prevSuffixStart) {
+        const nextPrompt = last.prompt + delta;
+        const nextFooter = last.footer >= prevSuffixStart ? last.footer + delta : -1;
+        return retryScanFrom(rows, nextPrompt, nextFooter, last);
+      }
+      if (last.prompt < 0) {
+        const prependEnd = rows.length - suffix;
+        for (let at = prependEnd - 1; at >= 0; at -= 1)
+          if (isRetryablePrompt(rows[at]!)) return retryScanFrom(rows, at, firstSummaryFrom(rows, at + 1), last);
+        return retryScanFrom(rows, -1, -1, last);
+      }
+    }
+  }
   // A retryable prompt in the new rows is the last one; its footer is past it too.
   for (let at = rows.length - 1; at >= kept; at -= 1)
     if (isRetryablePrompt(rows[at]!)) return retryScanFrom(rows, at, firstSummaryFrom(rows, at + 1), last);
@@ -547,6 +567,7 @@ const retainVisibleReplies = (
   heldFromAt = Number.NEGATIVE_INFINITY,
 ): readonly AcpmuxRow[] => {
   if (!previous) return rows;
+  if (rows.length >= previous.length && keptSuffix(previous, rows) === previous.length) return rows;
   const changedAt = Math.max(0, keptPrefix(previous, rows) - 1);
   const changedRows = rows.slice(changedAt);
   if (!changedRows.some((row) => row.kind === "activity")) return rows;
@@ -790,6 +811,30 @@ export function turnViewFrom(
     // A turn paged in without its prompt ends on acpmux's bare summary, with no answer: give its footer
     // the reply and turn to copy that `shapeTurn` gives once the prompt pages in, so paging the prompt in
     // moves nothing (Leo, 2026-11-14: "it happens often when scrolling up and stuff loads").
+    const end = out.findIndex((row) => row.kind === "turnSummary");
+    const turnId = out[end]?.turnId;
+    if (turnId && out.some((row, at) => at < end && row.kind === "activity" && row.foldId !== undefined)) {
+      const anchor: AcpmuxRow = {
+        id: `row-${turnId}`,
+        turnId,
+        version: 1,
+        at: out[0]!.at,
+        kind: "user",
+      };
+      const body = shapeTurn(
+        anchor,
+        out.slice(0, end + 1),
+        expanded,
+        expanded.has(turnHeaderId(anchor.id)),
+        false,
+        end === rows.length - 1,
+        false,
+        false,
+        clockOffset,
+        agentFamily,
+      );
+      out = [...body, ...withRenderRows(out.slice(end + 1))];
+    } else out = withRenderRows(out);
     out = foldBackgroundRuns(foldBackgroundTurns(withTailAnswers(out, NO_ENDED_BACKGROUND), expanded), expanded);
     lead = index;
     starts = [];
@@ -825,12 +870,64 @@ export function turnViewFrom(
   // Unread messages from other agents go to the end group only in its arm; in `arrival` they draw at
   // their `seq` like the person's steer.
   const groupWaiting = experimentArm(waitingMessagesOrder) === "group";
+  // Check if this is an older-page prepend preserving a trailing suffix of `previous.source`.
+  // When static options match and `reuse === 0`, we only scan and shape the prepended turns up to
+  // the first clean suffix boundary, then splice the untouched suffix turns in O(suffixTurns)
+  // without re-running `shapeTurn` / `foldSegments` / `afterSends` over already-loaded history.
+  let suffixPrependDelta = 0;
+  let suffixPrevTurn0 = -1;
+  let suffixNewSourceStart = -1;
+  let suffixTurnOffset = -1;
+  const canReuseSuffix =
+    reuse === 0 &&
+    previous !== undefined &&
+    previous.starts.length >= 2 &&
+    previous.expanded === expanded &&
+    previous.clockOffset === clockOffset &&
+    previous.turnStartedAtMs === turnStartedAtMs &&
+    previous.agentFamily === agentFamily &&
+    previous.messageBreaks === messageBreaks &&
+    previous.working === working &&
+    previous.waitingSteers === waitingSteers &&
+    previous.trayAgents === trayAgents &&
+    sameIds(foldedBackground, previous.foldedBackground);
+  if (canReuseSuffix) {
+    const suffixLen = keptSuffix(previous!.source, rows);
+    const delta = rows.length - previous!.source.length;
+    if (suffixLen > 0 && delta > 0) {
+      const prevSuffixStart = previous!.source.length - suffixLen;
+      let lo = 0;
+      let hi = previous!.starts.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (previous!.starts[mid]! < prevSuffixStart) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo < previous!.starts.length) {
+        suffixPrependDelta = delta;
+        suffixPrevTurn0 = lo;
+        suffixNewSourceStart = previous!.starts[lo]! + delta;
+      }
+    }
+  }
+
   // A turn runs from its prompt's index to the next accepted prompt. Unaccepted prompts (sent mid-turn,
   // or refused) sort among its rows by send time and neither end nor fold into it. A steer stays with
   // its turn (``continuesTurn``). Indexes, not arrays: a snapshot copies only changed turns' rows
   // (shapedTurn).
   // ends: each pass takes `index` up by one at least (`start = index++`), to rows.length
   while (index < rows.length) {
+    if (suffixPrevTurn0 >= 0 && index === suffixNewSourceStart) {
+      suffixTurnOffset = starts.length - suffixPrevTurn0;
+      const prevStarts = previous!.starts;
+      const prevTimes = previous!.times;
+      for (let t = suffixPrevTurn0; t < prevStarts.length; t += 1) {
+        starts.push(prevStarts[t]! + suffixPrependDelta);
+        times.push(prevTimes[t]!);
+      }
+      index = rows.length;
+      break;
+    }
     const start = index++;
     let answerAt: number | undefined;
     // ends: `index` rises by one each pass, to rows.length
@@ -883,7 +980,69 @@ export function turnViewFrom(
       previous,
       Math.min(...[retryAt, previous!.retryAt].filter((at) => at >= 0 && at < first)),
     );
+  // Track where a kept suffix of `previous.rows` was spliced into `out` so we can publish `noteKeptSuffix`.
+  let splicedSuffixOutStart = -1;
+  let splicedSuffixPrevStart = -1;
+  const suffixRetryMatches =
+    suffixTurnOffset >= 0 && (retryAt < 0 ? previous!.retryAt < 0 : retryAt === previous!.retryAt + suffixTurnOffset);
+  const endsWithBareWorked = (row: AcpmuxRow | undefined, before: AcpmuxRow | undefined) =>
+    (row?.workedRun !== undefined && !row.foldOpen) ||
+    (row?.kind === "turnSummary" && before?.workedRun !== undefined && !before.foldOpen);
+
   for (let at = first; at < starts.length; at += 1) {
+    if (suffixRetryMatches && at >= suffixTurnOffset + Math.max(1, suffixPrevTurn0)) {
+      const prevTurn = at - suffixTurnOffset;
+      const prevBoundary = previous!.ends[prevTurn - 1];
+      const prevOwnEnd = previous!.ends[prevTurn];
+      if (
+        prevBoundary !== undefined &&
+        prevOwnEnd !== undefined &&
+        prevOwnEnd.visible === prevTurn &&
+        openRun === prevBoundary.openRun &&
+        !endsWithBareWorked(out.at(-1), out.at(-2)) &&
+        !endsWithBareWorked(prevBoundary.row, prevBoundary.before) &&
+        previous!.dated[prevTurn] ===
+          showsTimestamp(times[at]!, visible === undefined ? undefined : times[visible], now, fromStart)
+      ) {
+        const prevOutStart = prevBoundary.count;
+        const outOffset = out.length - prevOutStart;
+        splicedSuffixOutStart = out.length;
+        splicedSuffixPrevStart = prevOutStart;
+        const prevRows = previous!.rows;
+        for (let r = prevOutStart; r < prevRows.length; r += 1) out.push(prevRows[r]!);
+        for (let t = prevTurn; t < previous!.dated.length; t += 1) dated[t + suffixTurnOffset] = previous!.dated[t]!;
+        let carriedWentOn = lastWentOn;
+        for (let t = prevTurn; t < previous!.ends.length; t += 1) {
+          const e = previous!.ends[t]!;
+          if (e.wentOn >= 0) carriedWentOn = Math.max(carriedWentOn, e.wentOn + outOffset);
+          ends.push({
+            count: e.count + outOffset,
+            row: e.row,
+            before: e.before,
+            visible: e.visible !== undefined ? e.visible + suffixTurnOffset : undefined,
+            ...(e.openRun && { openRun: e.openRun }),
+            wentOn: carriedWentOn,
+          });
+        }
+        lastWentOn = carriedWentOn;
+        firstVisible ??= at;
+        visible = ends.at(-1)?.visible;
+        openRun = ends.at(-1)?.openRun;
+        for (const card of previous!.nextSteps) {
+          if (card.at >= prevOutStart) nextSteps.push({ ...card, at: card.at + outOffset });
+        }
+        for (const failAt of previous!.failures) {
+          if (failAt >= prevOutStart) failures.push(failAt + outOffset);
+        }
+        for (const sw of previous!.harnessSwitches) {
+          if (sw.at >= prevOutStart) harnessSwitches.push({ at: sw.at + outOffset, from: sw.from });
+        }
+        if (previous!.pending.length > 0) {
+          for (const pRow of previous!.pending) pending.push(pRow);
+        }
+        break;
+      }
+    }
     const start = starts[at]!;
     const end = at + 1 < starts.length ? starts[at + 1]! : rows.length;
     // Only the last turn can still be running.
@@ -991,7 +1150,7 @@ export function turnViewFrom(
         continue;
       }
       drawn = [inWorkedRun(bare, [bare.id]), ...(bareTurn.footer ? [bareTurn.footer] : [])];
-    } else {
+    } else if (expanded.size > 0) {
       const head = drawn.findIndex(
         (row) => row.kind === WORKED && row.foldOpen && expanded.has(workedRunOpenKey(row.id)),
       );
@@ -1045,6 +1204,17 @@ export function turnViewFrom(
         break;
       }
     noteKeptPrefix(out, previous!.rows, kept);
+  } else if (splicedSuffixOutStart >= 0 && previous) {
+    let keptStart = splicedSuffixOutStart;
+    const outOffset = splicedSuffixOutStart - splicedSuffixPrevStart;
+    for (const card of nextSteps) {
+      if (card.at >= keptStart && out[card.at] !== previous.rows[card.at - outOffset]) keptStart = card.at + 1;
+    }
+    for (const failAt of failures) {
+      if (failAt >= keptStart && out[failAt] !== previous.rows[failAt - outOffset]) keptStart = failAt + 1;
+    }
+    const suffixCount = out.length - keptStart;
+    if (suffixCount > 0) noteKeptSuffix(out, previous.rows, suffixCount);
   }
   return {
     source: rows,
@@ -1142,8 +1312,7 @@ const wentOn = (row: AcpmuxRow) =>
 /// A call or a thought with text: the model answering (a late result held for an unseen call is not).
 const spoke = (item: AcpmuxActivity) => (item.tool ? !item.tool.awaitingCall : /\S/.test(item.text ?? ""));
 function modelSpoke(rows: readonly AcpmuxRow[], from: number, to: number) {
-  for (let at = from; at < to; at += 1)
-    if (rows[at]!.kind === "activity" && rows[at]!.items?.some(spoke)) return true;
+  for (let at = from; at < to; at += 1) if (rows[at]!.kind === "activity" && rows[at]!.items?.some(spoke)) return true;
   return false;
 }
 
@@ -1388,7 +1557,16 @@ export function waitingAsks(view: Pick<TurnView, "nextSteps" | "rows">): readonl
     // Answered, or the person spoke after it: nothing pins; its card stays answerable.
     if (step.answer !== undefined || spoke) return NO_ASKS;
     // The newest card counts only once a turn came after it: before that it is the chat's last row.
-    if (index === nextSteps.length - 1 && !rows.slice(at + 1).some((row) => row.kind === "user")) return NO_ASKS;
+    if (index === nextSteps.length - 1) {
+      let hasLaterUser = false;
+      for (let i = at + 1; i < rows.length; i += 1) {
+        if (rows[i]!.kind === "user") {
+          hasLaterUser = true;
+          break;
+        }
+      }
+      if (!hasLaterUser) return NO_ASKS;
+    }
     return [card];
   }
   return NO_ASKS;
@@ -1536,10 +1714,13 @@ function shapedTurn(
   const user = rows[start]!;
   // A running turn changes with every event: never cached, so it needs no open-fold key and a streamed token does no work for it.
   const open = live ? "" : openFolds(rows, start, end, expanded);
-  const background = openBackgroundTurns(rows, start + 1, end, expanded);
+  const background = live ? "" : openBackgroundTurns(rows, start + 1, end, expanded);
   const messageRuns = live ? "" : openMessageRuns(rows, start + 1, end, expanded);
   const backgroundRuns = live ? "" : openBackgroundRuns(rows, start + 1, end, expanded);
-  const source = rows.slice(start + 1, end).filter((row) => !hiddenInBackground(row, foldedBackground));
+  const source =
+    foldedBackground.size === 0
+      ? rows.slice(start + 1, end)
+      : rows.slice(start + 1, end).filter((row) => !hiddenInBackground(row, foldedBackground));
   // The person's own prompt opened the next turn: a turn with no summary ended there (`supersededFooters`).
   // Part of the cache key, since that prompt is not in `source`.
   const opener = rows[end];
@@ -1575,12 +1756,17 @@ function shapedTurn(
   // The person's in-flight steer (the pane's row, before acpmux's record) draws where sent, as the record will: rows
   // that came in after the send draw under it, never over it (Leo, 2026-11-22: "Why did it display nothing then copy buttons then you sent stuff then my
   // STEER WENT UNDER IT"). Held after the body, it sat under every earlier row.
-  const sentHere = (row: AcpmuxRow) => live && sentSteer(row);
-  const kept = source.filter(
-    (row, at) =>
-      (row.kind !== "user" || sentHere(row) || (continuesTurn(row) && row.incoming?.kind !== "hidden")) &&
-      !hidesContinuedSummary(source, at, last),
-  );
+  const kept: AcpmuxRow[] = [];
+  const held: AcpmuxRow[] = [];
+  for (let at = 0; at < source.length; at += 1) {
+    const row = source[at]!;
+    if (row.kind === "user") {
+      if ((live && sentSteer(row)) || (continuesTurn(row) && row.incoming?.kind !== "hidden")) kept.push(row);
+      else if (!continuesTurn(row) && !(live && sentSteer(row))) held.push(row);
+    } else if (!(row.kind === "turnSummary" && row.continued && hidesContinuedSummary(source, at, last))) {
+      kept.push(row);
+    }
+  }
   // A turn the agent ran on its own after this one ended (no prompt) draws in its tail: a quiet or running one as one line (backgroundTurns.ts).
   // A harness burst after a stretch ended, starting no turn, is that stretch's work (`harnessIntoStretches`), held by a "Worked for":
   // a family drawing runs in place has no fold, so it draws where it came.
@@ -1591,7 +1777,6 @@ function shapedTurn(
   );
   // Ended (summary in, even before the session reads ready), a steer the agent was finishing draws over the answer (`lateSteersLast`); running, rows draw as they came.
   const turn = lateSteersLast(answering, live);
-  const held = source.filter((row) => row.kind === "user" && !continuesTurn(row) && !sentHere(row));
   const visibleTurn =
     !isVisiblyEmptyMessage(user) || turn.some((row) => row.kind !== "turnSummary" && !isVisiblyEmptyMessage(row));
   const date = dated && visibleTurn ? [{ id: `${DATE}-${user.id}`, version: 1, at: user.at, kind: DATE }] : [];
@@ -2085,7 +2270,9 @@ function foldStarts(rows: readonly AcpmuxRow[], start: number, end: number): num
 /// as its first entry (Leo, 2026-11-07, on received messages: "fold ... into the worked for as well? Like the nearest one?").
 export function foldSegments(opener: AcpmuxRow, rows: readonly AcpmuxRow[], inOrder = false): FoldSegment[] {
   const drawn = rows.filter((row) => row.kind !== "typing");
-  const pieces: { anchor: AcpmuxRow; rows: AcpmuxRow[] }[] = [{ anchor: opener, rows: [] }];
+  const pieces: { anchor: AcpmuxRow; rows: AcpmuxRow[]; hasReply: boolean }[] = [
+    { anchor: opener, rows: [], hasReply: false },
+  ];
   for (const row of drawn) {
     const piece = pieces.at(-1)!;
     // A compaction that ended under the person's steer (direct.ts puts its note where its live line stood)
@@ -2094,13 +2281,19 @@ export function foldSegments(opener: AcpmuxRow, rows: readonly AcpmuxRow[], inOr
     const parent = pieces.at(-2);
     if (inOrder && parent && row.kind === "compaction" && !piece.rows.length && isOwnSteer(piece.anchor)) {
       parent.rows.push(row);
+      if (!parent.hasReply && repliesInFold(row)) parent.hasReply = true;
       continue;
     }
-    if (!inOrder || !startsFold(row, piece.rows.some(repliesInFold))) piece.rows.push(row);
-    else if (isOwnSteer(row)) {
+    if (!inOrder || !startsFold(row, piece.hasReply)) {
       piece.rows.push(row);
-      pieces.push({ anchor: row, rows: [] });
-    } else pieces.push({ anchor: row, rows: [row] });
+      if (inOrder && !piece.hasReply && repliesInFold(row)) piece.hasReply = true;
+    } else if (isOwnSteer(row)) {
+      piece.rows.push(row);
+      if (!piece.hasReply && repliesInFold(row)) piece.hasReply = true;
+      pieces.push({ anchor: row, rows: [], hasReply: false });
+    } else {
+      pieces.push({ anchor: row, rows: [row], hasReply: repliesInFold(row) });
+    }
   }
   // The turn's answer is read over the whole turn, as one fold reads it: the fold holding it ends on
   // it, and later work in that fold folds with the earlier work.
@@ -2503,7 +2696,7 @@ function shapeTurn(
           drawnTurn(expanded, live),
         )
       : last
-        ? turn.flatMap(withoutDrafts)
+        ? withRenderRows(turn.flatMap(withoutDrafts))
         : settledWithoutSummary(turn);
   // A live pass of an ended turn draws the agent's own tail (`liveTurn` below), and the pane's bypass
   // compares its drawing with this shape. Without noting it, the shape was the running prompt's ("Working
@@ -2903,10 +3096,12 @@ function shapeTurn(
             // quiet (Leo, 2026-10-29: replies keep their action row).
             ...(replies.has(row.id) && row !== said && !flat && { foldedReply: true }),
             // A folded run draws otherwise, so its version moves (memos compare versions).
-            ...(row.kind === "activity" && {
-              foldRun: true,
-              version: row.version * RUN_STATES + 3,
-            }),
+            // A call row the turn's end keeps (turnEndKeep.ts) draws as the live turn drew it until off screen.
+            ...(row.kind === "activity" &&
+              row.turnEndKept !== true && {
+                foldRun: true,
+                version: row.version * RUN_STATES + 3,
+              }),
             // A steered turn's run lines open with its Worked for (`runsOpen`): the open fold's state doubled,
             // so the run redraws without a sixth `RUN_STATES` (`OPEN_RUN_STATES`).
             ...(runsOpen &&
@@ -2934,8 +3129,10 @@ function shapeTurn(
             : // An unfolded segment's rows draw as they ran; its edits draw in the card (`editsCard`),
               // and an Agent call whose subagent's row is in sight draws as that row alone.
               unlabeled
-              ? withoutDrafts(row).filter((part) => !isEdit(part) && !onlySpawnsShownAgents(part, shown))
-              : renderRows([row], version),
+              ? withRenderRows(
+                  withoutDrafts(row).filter((part) => !isEdit(part) && !onlySpawnsShownAgents(part, shown)),
+                )
+              : renderRows(row),
       );
     // Closed over a turn that spoke before its answer, `answer` folds those replies with the work;
     // `replies` keeps them in order under Worked for, as chatgpt.com does: no tool call shows beside a
@@ -3393,6 +3590,7 @@ function endedTail(rows: readonly AcpmuxRow[]): AcpmuxRow[] {
       items.length > 0 &&
       !items.some((item) => awaitsPermission(item.tool) || (keepsOwnRow(item.tool) && isRunning(item.tool!)));
     for (const drawn of folds ? earlierRun(row, undefined) : withoutDrafts(row)) out.push(drawn);
+    if (row.kind === "activity") out.push(...renderRows(row));
   }
   return out;
 }
@@ -3439,9 +3637,12 @@ export const BACKGROUND_END = "backgroundEnd";
 /// say (backgroundTurns.ts `foldsBackground`), and inline quiet ones whose calls draw where they ran
 /// (`hiddenInBackground`) but not their reply. Running turns and quiet ones folded to their line draw none.
 function endedBackgroundTurns(rows: readonly AcpmuxRow[]): ReadonlySet<string> {
-  const ended = new Set<string>();
-  for (const row of rows) if (endsDrawingRows(row)) ended.add(row.background!.id);
-  return ended;
+  let ended: Set<string> | undefined;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.kind === BACKGROUND_TURN && endsDrawingRows(row)) (ended ??= new Set()).add(row.background!.id);
+  }
+  return ended ?? NO_ENDED_BACKGROUND;
 }
 
 /// `tail` with a footer (copy, fork, pin, read aloud, time) under the reply of each self-run turn (a
@@ -3536,25 +3737,38 @@ function workKey(runs: readonly AcpmuxActivity[]): number {
   return 1 + ((hash >>> 0) % (WORK_SPAN - 1));
 }
 
-/// One render card per render call in `body`, in call order.
-function renderRows(body: readonly AcpmuxRow[], version: number): AcpmuxRow[] {
-  return body.flatMap((row) =>
-    row.kind === "activity"
-      ? (row.items ?? []).flatMap((item, index) =>
-          item.tool && renderCall(item.tool)
-            ? [
-                {
-                  id: `${RENDER}-${item.tool.id || `${row.id}-${index}`}`,
-                  version,
-                  at: row.at,
-                  kind: RENDER,
-                  items: [item],
-                },
-              ]
-            : [],
-        )
-      : [],
-  );
+// A live turn can revisit the same long run on every token. Keep its cards (including an
+// empty result) with the immutable activity row, independent of how its work is folded.
+const cardsByActivity = new WeakMap<AcpmuxRow, AcpmuxRow[]>();
+function renderRows(row: AcpmuxRow): AcpmuxRow[] {
+  if (row.kind !== "activity") return [];
+  const cached = cardsByActivity.get(row);
+  if (cached) return cached;
+  const cards: AcpmuxRow[] = [];
+  row.items?.forEach((item, index) => {
+    if (!item.tool || !renderCall(item.tool)) return;
+    cards.push({
+      id: `${RENDER}-${item.tool.id || `${row.id}-${index}`}`,
+      version: row.version,
+      at: row.at,
+      kind: RENDER,
+      items: [item],
+    });
+  });
+  cardsByActivity.set(row, cards);
+  return cards;
+}
+
+function withRenderRows(rows: AcpmuxRow[]): AcpmuxRow[] {
+  let out: AcpmuxRow[] | undefined;
+  for (let at = 0; at < rows.length; at++) {
+    const row = rows[at]!;
+    out?.push(row);
+    if (row.kind !== "activity") continue;
+    const cards = renderRows(row);
+    if (cards.length) (out ??= rows.slice(0, at + 1)).push(...cards);
+  }
+  return out ?? rows;
 }
 
 /// One edited-files card per ended turn: its edit rows merged into the first (keeps its id so View
@@ -3630,7 +3844,10 @@ const backgroundTurnRows = new PrefixFilter<AcpmuxRow>((row) => row.kind === BAC
 /// messages"). Its edits still close as one card with Undo.
 function settledWithoutSummary(turn: AcpmuxRow[]): AcpmuxRow[] {
   const rows = turn.filter((row) => row.kind !== "typing");
-  return [...rows.filter((row) => !isEdit(row)).flatMap(withoutDrafts), ...editsCard(rows.filter(isEdit))];
+  return [
+    ...withRenderRows(rows.filter((row) => !isEdit(row)).flatMap(withoutDrafts)),
+    ...editsCard(rows.filter(isEdit)),
+  ];
 }
 
 /// The person's own message into a running turn that the agent took (a landed steer, or one sent
@@ -3704,6 +3921,7 @@ function supersededFooters(
   // when the next prompt ends it without a summary.
   for (let index = 0; (!stacked || live) && index < turn.length; index += 1) {
     const row = turn[index]!;
+    if (row.kind !== "user") continue;
     // A waiting steer is the person's too: while the turn runs its footer comes with it. Unread means
     // acpmux's record (`waiting`) or the pane's own row still in flight (`sentSteer`).
     const unread = row.steer === "waiting" ? personCameIn({ ...row, steer: "landed" }) : live && sentSteer(row);
@@ -3850,11 +4068,15 @@ function notedLiveShape(
   drawnOf: (shaped: AcpmuxRow[]) => AcpmuxRow[],
 ): AcpmuxRow[] {
   const shaped = shapeOf(turn);
+  const snapshot = shaped.slice();
+  let drawn: readonly AcpmuxRow[] | undefined;
   liveShape = {
     user,
     turn: turn.slice(),
     shapeOf: (rows) => drawnOf(shapeOf(rows)),
-    shaped: drawnOf(shaped),
+    get shaped(): readonly AcpmuxRow[] {
+      return (drawn ??= drawnOf(snapshot));
+    },
     stamp: liveStamp,
   };
   return shaped;
@@ -3966,9 +4188,23 @@ function shapeLiveTurn(
   foldsPrompt = false,
   workOpen = false,
 ): AcpmuxRow[] {
-  const all = turn.filter((row) => row.kind !== "typing" && !isVisiblyEmptyMessage(row) && !hidesEveryCall(row));
-  const kept = withoutReadWork(all);
-  const worked = all.some((row) => row.kind === "activity" && row.inBackground === undefined);
+  const all: AcpmuxRow[] = [];
+  let worked = false;
+  for (let i = 0; i < turn.length; i += 1) {
+    const row = turn[i]!;
+    const kind = row.kind;
+    if (kind === "typing") continue;
+    if (kind === "activity") {
+      if (hidesEveryCall(row)) continue;
+      if (!worked && row.inBackground === undefined) worked = true;
+    } else if ((kind === "assistant" || kind === "user" || kind === "questionRecord") && isVisiblyEmptyMessage(row)) {
+      continue;
+    }
+    all.push(row);
+  }
+  // Cards are output, even when reopening hides the calls read at attach. Project them
+  // before that filter and the live work fold, using the same keys as the settled turn.
+  const kept = withoutReadWork(withRenderRows(all));
   // The agent's wrap-up call draws as its card the moment the call returns, not once the turn ends:
   // the turn ends only after one more model request (6 s and more), and the card waited that long
   // (Leo, 2026-11-19, on the Needs your input cards: "plus it's not instant yet"). Same id as the
@@ -4089,11 +4325,11 @@ function shapeLiveRows(
   workOpen = false,
   clockRows: readonly AcpmuxRow[] = drawn,
 ): AcpmuxRow[] {
-  // A started chat's card with no row after it is not the latest step. That step is read before the
+  // A started chat or render card is output, not the latest step. That step is read before the
   // Codex-style runs fold, since its call is what the live line names.
   let last: AcpmuxRow | undefined;
   for (let index = drawn.length - 1; index >= 0 && !last; index -= 1)
-    if (drawn[index]!.kind !== STARTED_SESSIONS) last = drawn[index];
+    if (drawn[index]!.kind !== STARTED_SESSIONS && drawn[index]!.kind !== RENDER) last = drawn[index];
   // The Codex-style live line names the call in flight; a command still running in an earlier run
   // (a parallel `cp`) leaves its run for the line too.
   const named = last ? lineCall(drawn, last) : undefined;
@@ -4420,10 +4656,40 @@ export function turnClock(
 /// then (acpmux who-else steers one in) set nothing going; a who-else notice 7 s before a 6m 44s
 /// turn's answer read "Worked for 7s". The call must start at or after the reply: a history page can
 /// place an earlier-started call later in the rows.
+type ContStartCache = {
+  rows: readonly AcpmuxRow[];
+  len: number;
+  start: number;
+  from: number;
+  replied: number | undefined;
+};
+let lastContStart: ContStartCache | undefined;
+
 export function continuationStart(rows: readonly AcpmuxRow[], start: number): number {
   let from = start;
   let replied: number | undefined;
-  for (const row of rows) {
+  let begin = 0;
+  const prev = lastContStart;
+  if (prev && prev.start === start && prev.len > 0 && rows.length >= prev.len) {
+    const prevRows = prev.rows;
+    const prevLen = prev.len;
+    if (rows[prevLen - 1] === prevRows[prevLen - 1] && rows[0] === prevRows[0]) {
+      let same = true;
+      for (let i = 1; i < prevLen - 1; i += 1) {
+        if (rows[i] !== prevRows[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        from = prev.from;
+        replied = prev.replied;
+        begin = prevLen;
+      }
+    }
+  }
+  for (let i = begin; i < rows.length; i += 1) {
+    const row = rows[i]!;
     if (row.kind === "assistant" && !isVisiblyEmptyMessage(row)) replied = row.at;
     else if (
       replied !== undefined &&
@@ -4443,6 +4709,7 @@ export function continuationStart(rows: readonly AcpmuxRow[], start: number): nu
       replied = undefined;
     }
   }
+  if (rows.length > 0) lastContStart = { rows, len: rows.length, start, from, replied };
   return from;
 }
 
@@ -4684,80 +4951,393 @@ export { AFTER_SEND };
 /// within neeeds to be settling night instantly without extraneous movement").
 /// Only that one command moves: every other call going then is drawn in its run already, and taking
 /// it out would move the rows above as much.
-export function afterSends(rows: AcpmuxRow[], clockOffset = 0): AcpmuxRow[] {
-  let out: AcpmuxRow[] | undefined;
-  const emptied = new Set<AcpmuxRow>();
-  for (let at = 1; at < (out ?? rows).length; at += 1) {
-    const list = out ?? rows;
-    const sent = list[at]!;
-    const note = sent.kind === "backgroundTask";
-    if (!note && (!sentByPerson(sent) || sent.failed)) continue;
-    const sentAt = sentTime(sent, clockOffset);
-    const lined = note ? linedAt(list, at, sentAt) : undefined;
-    if (note && !lined) continue;
-    const goes = (item: NonNullable<AcpmuxRow["items"]>[number]) => (lined ? item === lined : goingAt(item, sentAt));
-    const moved: NonNullable<AcpmuxRow["items"]> = [];
-    let source: AcpmuxRow | undefined;
-    // Every row an item came from: Find and a count's reveal name them (`joined`, chatFind.ts
-    // findRowIndex), so a change in any one (a background call ending) changes the run.
-    const members: string[] = [];
-    let version = 0;
-    for (let before = 0; before < at; before += 1) {
-      const row = list[before]!;
-      if (row.kind !== "activity" || !row.items?.some(goes)) continue;
-      out ??= [...rows];
-      const stays = row.items.filter((item) => !goes(item));
-      moved.push(...row.items.filter(goes));
-      source ??= row;
-      for (const id of row.joined ?? [row.id]) if (!members.includes(id)) members.push(id);
-      version = mixVersion(version, row.version);
-      const kept = {
-        ...row,
-        items: stays,
-        version: mixVersion(row.version, stays.length),
-      };
-      if (!stays.some((item) => item.tool || item.kind === "thought")) emptied.add(kept);
-      out[before] = kept;
-    }
-    if (!source) continue;
-    out!.splice(at + 1, 0, {
-      ...source,
-      id: `${source.id.split(AFTER_SEND)[0]}${AFTER_SEND}${sent.id}`,
-      joined: members,
-      items: moved,
-      version: mixVersion(version, moved.length),
-      ...(source.toolCount !== undefined && {
-        toolCount: moved.filter((item) => item.tool).length,
-      }),
-    });
-  }
-  return out ? (emptied.size ? out.filter((row) => !emptied.has(row)) : out) : rows;
+type ActivityItem = NonNullable<AcpmuxRow["items"]>[number];
+
+type ActivitySlot = {
+  /// Logical order in the post-splice list: `i * 2` for original row `i`, `i * 2 + 1` for
+  /// the synthetic `AFTER_SEND` row inserted directly after send `i`.
+  readonly order: number;
+  row: AcpmuxRow;
+  /// Max end time across `row.items` (`Infinity` if any tool is still running, `-Infinity` if none).
+  maxEnd: number;
+  /// True when any item in `row.items` is a running tool (handles non-finite `sentAt` edge cases).
+  hasRunning: boolean;
+  /// Max end time across eligible foreground-shell items in `row.items` (tracked when a note exists).
+  shellMaxEnd: number;
+  shellHasRunning: boolean;
+};
+
+function isSendRow(row: AcpmuxRow): boolean {
+  return row.kind === "backgroundTask" || (row.kind === "user" && sentByPerson(row) && !row.failed);
 }
 
-/// The command the live line named when the row at `at` came (`lineCall`'s fallback then): the newest
-/// shell before it that ran in the foreground at `sentAt` and is going still or ended after it.
-function linedAt(
-  rows: readonly AcpmuxRow[],
-  at: number,
-  sentAt: number,
-): NonNullable<AcpmuxRow["items"]>[number] | undefined {
-  for (let before = at - 1; before >= 0; before -= 1) {
-    const row = rows[before]!;
-    if (row.kind === "user" && !row.incoming) return undefined;
-    if (row.kind !== "activity") continue;
-    const items = row.items ?? [];
+function isForegroundShell(item: ActivityItem): boolean {
+  const tool = item.tool;
+  return (
+    tool !== undefined && tool.kind === "execute" && !isDraftCall(tool) && !awaitsPermission(tool) && !keepsOwnRow(tool)
+  );
+}
+
+function itemEndTime(item: ActivityItem): number {
+  if (item.tool)
+    return isRunning(item.tool) ? Number.POSITIVE_INFINITY : (item.tool.endedAt ?? Number.NEGATIVE_INFINITY);
+  return item.kind === "thought" ? (item.endedAt ?? Number.NEGATIVE_INFINITY) : Number.NEGATIVE_INFINITY;
+}
+
+function slotGoingAt(maxEnd: number, hasRunning: boolean, sentAt: number): boolean {
+  return maxEnd > sentAt || (hasRunning && sentAt === Number.POSITIVE_INFINITY);
+}
+
+/// Binary max-heap ordered by `maxEnd` descending (with `hasRunning` above finite values).
+function heapGreater(a: ActivitySlot, b: ActivitySlot): boolean {
+  if (a.hasRunning !== b.hasRunning) return a.hasRunning;
+  return a.maxEnd > b.maxEnd;
+}
+
+function heapPush(heap: ActivitySlot[], slot: ActivitySlot): void {
+  let idx = heap.length;
+  heap.push(slot);
+  while (idx > 0) {
+    const parent = (idx - 1) >> 1;
+    const p = heap[parent]!;
+    if (!heapGreater(slot, p)) break;
+    heap[idx] = p;
+    idx = parent;
+  }
+  heap[idx] = slot;
+}
+
+function heapPop(heap: ActivitySlot[]): ActivitySlot {
+  const top = heap[0]!;
+  const last = heap.pop()!;
+  const len = heap.length;
+  if (len > 0) {
+    let idx = 0;
+    const half = len >> 1;
+    while (idx < half) {
+      let child = (idx << 1) + 1;
+      const right = child + 1;
+      if (right < len && heapGreater(heap[right]!, heap[child]!)) child = right;
+      const c = heap[child]!;
+      if (!heapGreater(c, last)) break;
+      heap[idx] = c;
+      idx = child;
+    }
+    heap[idx] = last;
+  }
+  return top;
+}
+
+function summarizeActivity(
+  order: number,
+  row: AcpmuxRow,
+  trackShells: boolean,
+  minSent: number,
+  minNote: number,
+): ActivitySlot | undefined {
+  const items = row.items;
+  if (!items || items.length === 0) return undefined;
+  let maxEnd = Number.NEGATIVE_INFINITY;
+  let hasRunning = false;
+  let shellMaxEnd = Number.NEGATIVE_INFINITY;
+  let shellHasRunning = false;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const end = itemEndTime(item);
+    const running = item.tool !== undefined && isRunning(item.tool);
+    if (running) hasRunning = true;
+    if (end > maxEnd) maxEnd = end;
+    if (trackShells && isForegroundShell(item)) {
+      if (running) shellHasRunning = true;
+      if (end > shellMaxEnd) shellMaxEnd = end;
+    }
+  }
+  if (
+    !slotGoingAt(maxEnd, hasRunning, minSent) &&
+    (!trackShells || !slotGoingAt(shellMaxEnd, shellHasRunning, minNote))
+  ) {
+    return undefined;
+  }
+  return { order, row, maxEnd, hasRunning, shellMaxEnd, shellHasRunning };
+}
+
+/// Finds the newest eligible foreground shell still going at `sentAt` among the active shell slots
+/// since the last non-incoming user row (`shellSlots` is maintained in ascending `slot.order`).
+function findLinedShell(shellSlots: readonly ActivitySlot[], sentAt: number): ActivityItem | undefined {
+  for (let s = shellSlots.length - 1; s >= 0; s -= 1) {
+    const slot = shellSlots[s]!;
+    if (!slotGoingAt(slot.shellMaxEnd, slot.shellHasRunning, sentAt)) continue;
+    const items = slot.row.items;
+    if (!items) continue;
     for (let index = items.length - 1; index >= 0; index -= 1) {
       const item = items[index]!;
-      const tool = item.tool;
-      if (!tool || tool.kind !== "execute" || isDraftCall(tool) || awaitsPermission(tool) || keepsOwnRow(tool))
-        continue;
-      if (!goingAt(item, sentAt)) continue;
-      // A shell already in the background at the note was drawn in its run, not on the line: Claude
-      // Code answers a backgrounded call at once, so it ended before the note.
-      return item;
+      if (!isForegroundShell(item)) continue;
+      if (goingAt(item, sentAt)) return item;
     }
   }
   return undefined;
+}
+
+export function afterSends(rows: AcpmuxRow[], clockOffset = 0): AcpmuxRow[] {
+  const n = rows.length;
+  if (n < 2) return rows;
+
+  // Fast pass: detect whether any send row exists at all (zero allocations on the common no-send path).
+  let lastSend = -1;
+  let hasNote = false;
+  for (let i = 1; i < n; i += 1) {
+    const row = rows[i]!;
+    if (row.kind === "backgroundTask") {
+      lastSend = i;
+      hasNote = true;
+    } else if (row.kind === "user" && sentByPerson(row) && !row.failed) {
+      lastSend = i;
+    }
+  }
+  if (lastSend < 0) return rows;
+
+  // Suffix-min sent timestamps prune finished activity rows from ever entering or staying in the
+  // max-heap while staying 100% exact even under non-monotonic / clock-skewed send timestamps.
+  const limit = lastSend + 1;
+  const suffixMinSentAt = new Float64Array(limit + 1);
+  suffixMinSentAt[limit] = Number.POSITIVE_INFINITY;
+  const suffixMinNoteAt = hasNote ? new Float64Array(limit + 1) : undefined;
+  if (suffixMinNoteAt) suffixMinNoteAt[limit] = Number.POSITIVE_INFINITY;
+  let minSent = Number.POSITIVE_INFINITY;
+  let minNote = Number.POSITIVE_INFINITY;
+  for (let i = lastSend; i >= 1; i -= 1) {
+    const row = rows[i]!;
+    if (isSendRow(row)) {
+      const t = sentTime(row, clockOffset);
+      if (t < minSent) minSent = t;
+      if (suffixMinNoteAt && row.kind === "backgroundTask" && t < minNote) minNote = t;
+    }
+    suffixMinSentAt[i] = minSent;
+    if (suffixMinNoteAt) suffixMinNoteAt[i] = minNote;
+  }
+  suffixMinSentAt[0] = minSent;
+  if (suffixMinNoteAt) suffixMinNoteAt[0] = minNote;
+
+  const heap: ActivitySlot[] = [];
+  const shellSlots: ActivitySlot[] = [];
+  const popped: ActivitySlot[] = [];
+  const modified = new Map<number, AcpmuxRow>();
+  const insertedAfter = new Map<number, AcpmuxRow>();
+  const emptiedSlots = new Set<number>();
+
+  // Seed slot 0 (`at` starts at 1 in the reference loop, so row 0 is only ever a `before` row).
+  const firstRow = rows[0]!;
+  if (firstRow.kind === "activity") {
+    const slot = summarizeActivity(
+      0,
+      firstRow,
+      hasNote,
+      suffixMinSentAt[1]!,
+      suffixMinNoteAt ? suffixMinNoteAt[1]! : Number.POSITIVE_INFINITY,
+    );
+    if (slot) {
+      if (slotGoingAt(slot.maxEnd, slot.hasRunning, suffixMinSentAt[1]!)) heapPush(heap, slot);
+      if (suffixMinNoteAt && slotGoingAt(slot.shellMaxEnd, slot.shellHasRunning, suffixMinNoteAt[1]!)) {
+        shellSlots.push(slot);
+      }
+    }
+  }
+
+  for (let i = 1; i <= lastSend; i += 1) {
+    const sent = rows[i]!;
+    const note = sent.kind === "backgroundTask";
+    const isSend = note || (sent.kind === "user" && sentByPerson(sent) && !sent.failed);
+    const nextMinSent = suffixMinSentAt[i + 1]!;
+    const nextMinNote = suffixMinNoteAt ? suffixMinNoteAt[i + 1]! : Number.POSITIVE_INFINITY;
+
+    let syntheticSlot: ActivitySlot | undefined;
+    if (isSend && heap.length > 0) {
+      const sentAt = sentTime(sent, clockOffset);
+      const lined = note ? findLinedShell(shellSlots, sentAt) : undefined;
+      if (!note || lined !== undefined) {
+        popped.length = 0;
+        while (heap.length > 0 && slotGoingAt(heap[0]!.maxEnd, heap[0]!.hasRunning, sentAt)) {
+          popped.push(heapPop(heap));
+        }
+        if (popped.length > 1) popped.sort((a, b) => a.order - b.order);
+
+        let moved: ActivityItem[] | undefined;
+        let source: AcpmuxRow | undefined;
+        const members: string[] = [];
+        let memberSet: Set<string> | undefined;
+        let version = 0;
+        let movedToolCount = 0;
+        let synMaxEnd = Number.NEGATIVE_INFINITY;
+        let synHasRunning = false;
+        let synShellMaxEnd = Number.NEGATIVE_INFINITY;
+        let synShellHasRunning = false;
+
+        for (let p = 0; p < popped.length; p += 1) {
+          const slot = popped[p]!;
+          const items = slot.row.items;
+          if (!items || items.length === 0) continue;
+
+          // Single-pass scan to check if any item moves before allocating `stays`.
+          let anyMoved = false;
+          if (lined !== undefined) {
+            for (let k = 0; k < items.length; k += 1) {
+              if (items[k] === lined) {
+                anyMoved = true;
+                break;
+              }
+            }
+          } else {
+            for (let k = 0; k < items.length; k += 1) {
+              if (goingAt(items[k]!, sentAt)) {
+                anyMoved = true;
+                break;
+              }
+            }
+          }
+
+          if (!anyMoved) {
+            if (slotGoingAt(slot.maxEnd, slot.hasRunning, nextMinSent)) heapPush(heap, slot);
+            continue;
+          }
+
+          const stays: ActivityItem[] = [];
+          moved ??= [];
+          let staysMaxEnd = Number.NEGATIVE_INFINITY;
+          let staysHasRunning = false;
+          let staysShellMaxEnd = Number.NEGATIVE_INFINITY;
+          let staysShellHasRunning = false;
+          let staysHasToolOrThought = false;
+
+          for (let k = 0; k < items.length; k += 1) {
+            const item = items[k]!;
+            const goes = lined !== undefined ? item === lined : goingAt(item, sentAt);
+            const end = itemEndTime(item);
+            const running = item.tool !== undefined && isRunning(item.tool);
+            if (goes) {
+              moved.push(item);
+              if (item.tool) movedToolCount += 1;
+              if (running) synHasRunning = true;
+              if (end > synMaxEnd) synMaxEnd = end;
+              if (hasNote && isForegroundShell(item)) {
+                if (running) synShellHasRunning = true;
+                if (end > synShellMaxEnd) synShellMaxEnd = end;
+              }
+            } else {
+              stays.push(item);
+              if (item.tool || item.kind === "thought") staysHasToolOrThought = true;
+              if (running) staysHasRunning = true;
+              if (end > staysMaxEnd) staysMaxEnd = end;
+              if (hasNote && isForegroundShell(item)) {
+                if (running) staysShellHasRunning = true;
+                if (end > staysShellMaxEnd) staysShellMaxEnd = end;
+              }
+            }
+          }
+
+          source ??= slot.row;
+          const rowMembers = slot.row.joined;
+          if (rowMembers) {
+            for (let m = 0; m < rowMembers.length; m += 1) {
+              const id = rowMembers[m]!;
+              if (memberSet) {
+                if (!memberSet.has(id)) {
+                  memberSet.add(id);
+                  members.push(id);
+                }
+              } else if (!members.includes(id)) {
+                members.push(id);
+                if (members.length === 8) memberSet = new Set(members);
+              }
+            }
+          } else {
+            const id = slot.row.id;
+            if (memberSet) {
+              if (!memberSet.has(id)) {
+                memberSet.add(id);
+                members.push(id);
+              }
+            } else if (!members.includes(id)) {
+              members.push(id);
+              if (members.length === 8) memberSet = new Set(members);
+            }
+          }
+
+          version = mixVersion(version, slot.row.version);
+          const kept: AcpmuxRow = {
+            ...slot.row,
+            items: stays,
+            version: mixVersion(slot.row.version, stays.length),
+          };
+          const rowIdx = slot.order >> 1;
+          if ((slot.order & 1) === 0) modified.set(rowIdx, kept);
+          else insertedAfter.set(rowIdx, kept);
+          if (!staysHasToolOrThought) emptiedSlots.add(slot.order);
+
+          slot.row = kept;
+          slot.maxEnd = staysMaxEnd;
+          slot.hasRunning = staysHasRunning;
+          slot.shellMaxEnd = staysShellMaxEnd;
+          slot.shellHasRunning = staysShellHasRunning;
+          if (slotGoingAt(staysMaxEnd, staysHasRunning, nextMinSent)) heapPush(heap, slot);
+        }
+
+        if (source && moved) {
+          const splitAt = source.id.indexOf(AFTER_SEND);
+          const baseId = splitAt >= 0 ? source.id.slice(0, splitAt) : source.id;
+          const synthetic: AcpmuxRow = {
+            ...source,
+            id: `${baseId}${AFTER_SEND}${sent.id}`,
+            joined: members,
+            items: moved,
+            version: mixVersion(version, moved.length),
+            ...(source.toolCount !== undefined && { toolCount: movedToolCount }),
+          };
+          insertedAfter.set(i, synthetic);
+          syntheticSlot = {
+            order: (i << 1) | 1,
+            row: synthetic,
+            maxEnd: synMaxEnd,
+            hasRunning: synHasRunning,
+            shellMaxEnd: synShellMaxEnd,
+            shellHasRunning: synShellHasRunning,
+          };
+        }
+      }
+    }
+
+    // A non-incoming user row acts as a barrier for `linedAt` of later backgroundTask notes;
+    // any synthetic `AFTER_SEND` row inserted after it sits below the barrier.
+    if (hasNote && sent.kind === "user" && !sent.incoming) {
+      shellSlots.length = 0;
+    }
+    if (syntheticSlot) {
+      if (slotGoingAt(syntheticSlot.maxEnd, syntheticSlot.hasRunning, nextMinSent)) {
+        heapPush(heap, syntheticSlot);
+      }
+      if (hasNote && slotGoingAt(syntheticSlot.shellMaxEnd, syntheticSlot.shellHasRunning, nextMinNote)) {
+        shellSlots.push(syntheticSlot);
+      }
+    }
+    if (sent.kind === "activity") {
+      const slot = summarizeActivity(i << 1, sent, hasNote, nextMinSent, nextMinNote);
+      if (slot) {
+        if (slotGoingAt(slot.maxEnd, slot.hasRunning, nextMinSent)) heapPush(heap, slot);
+        if (hasNote && slotGoingAt(slot.shellMaxEnd, slot.shellHasRunning, nextMinNote)) {
+          shellSlots.push(slot);
+        }
+      }
+    }
+  }
+
+  if (insertedAfter.size === 0) return rows;
+
+  const result: AcpmuxRow[] = [];
+  for (let i = 0; i < n; i += 1) {
+    if (!emptiedSlots.has(i << 1)) result.push(modified.get(i) ?? rows[i]!);
+    const ins = insertedAfter.get(i);
+    if (ins !== undefined && !emptiedSlots.has((i << 1) | 1)) result.push(ins);
+  }
+  return result;
 }
 
 /// When a live turn's current stretch of thinking began and when the turn last heard anything, on
@@ -4766,6 +5346,16 @@ function linedAt(
 /// that is no thought (a call that ended, a reply, the prompt), or later at the first thought after
 /// a silence of SILENT_MS, which the line drew as "Waiting" (Thinking.tsx), so the time beside
 /// "Thinking" never counts a wait as thought.
+type LiveClockCache = {
+  rows: readonly AcpmuxRow[];
+  len: number;
+  start: number;
+  step: number;
+  heard: number;
+  thoughts: { from: number; to: number }[];
+};
+let lastLiveClock: LiveClockCache | undefined;
+
 export function liveClock(
   rows: readonly AcpmuxRow[],
   start: number,
@@ -4775,7 +5365,28 @@ export function liveClock(
   let heard = start;
   // A thought is one span, first chunk to latest: a streaming thought is never silent inside, so
   // only a gap between spans can start a new stretch.
-  const thoughts: { from: number; to: number }[] = [];
+  let thoughts: { from: number; to: number }[] = [];
+  let begin = 0;
+  const prev = lastLiveClock;
+  if (prev && prev.start === start && prev.len > 0 && rows.length >= prev.len) {
+    const prevRows = prev.rows;
+    const prevLen = prev.len;
+    if (rows[prevLen - 1] === prevRows[prevLen - 1] && rows[0] === prevRows[0]) {
+      let same = true;
+      for (let i = 1; i < prevLen - 1; i += 1) {
+        if (rows[i] !== prevRows[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        step = prev.step;
+        heard = prev.heard;
+        thoughts = prev.thoughts.length ? prev.thoughts.slice() : [];
+        begin = prevLen;
+      }
+    }
+  }
   const dated = (at: number | undefined): at is number => at !== undefined && hasTimestamp(at);
   const note = (at: number | undefined) => {
     if (!dated(at)) return;
@@ -4789,27 +5400,53 @@ export function liveClock(
     if (last > heard) heard = last;
     thoughts.push({ from: first, to: last });
   };
-  for (const row of rows) {
-    const items = row.kind === "activity" ? (row.items ?? []) : [];
+  for (let i = begin; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.kind !== "activity") {
+      note(row.at);
+      continue;
+    }
+    const items = row.items;
+    if (!items || items.length === 0) {
+      note(row.at);
+      continue;
+    }
+    let allThought = true;
+    for (let j = 0; j < items.length; j += 1) {
+      if (!isThought(items[j]!)) {
+        allThought = false;
+        break;
+      }
+    }
     // An activity row starts at its first item; a row of only thoughts is no step.
-    if (items.length > 0 && items.every(isThought)) think(row.at, row.at);
+    if (allThought) think(row.at, row.at);
     else note(row.at);
-    for (const item of items) {
+    for (let j = 0; j < items.length; j += 1) {
+      const item = items[j]!;
       if (isThought(item)) think(item.startedAt, item.endedAt);
       else {
         note(item.startedAt);
         note(item.endedAt);
       }
-      note(item.tool?.startedAt);
-      note(item.tool?.endedAt);
+      const tool = item.tool;
+      if (tool) {
+        note(tool.startedAt);
+        note(tool.endedAt);
+      }
     }
   }
+  if (rows.length > 0) lastLiveClock = { rows, len: rows.length, start, step, heard, thoughts };
   let phase = step;
-  let last = step;
-  for (const span of thoughts.filter((span) => span.to > step).sort((a, b) => a.from - b.from)) {
-    const from = Math.max(span.from, step);
-    if (from - last >= SILENT_MS) phase = from;
-    if (span.to > last) last = span.to;
+  if (thoughts.length > 0) {
+    let last = step;
+    const afterStep = thoughts.filter((span) => span.to > step);
+    if (afterStep.length > 1) afterStep.sort((a, b) => a.from - b.from);
+    for (let i = 0; i < afterStep.length; i += 1) {
+      const span = afterStep[i]!;
+      const from = Math.max(span.from, step);
+      if (from - last >= SILENT_MS) phase = from;
+      if (span.to > last) last = span.to;
+    }
   }
   return { phaseAt: phase + clockOffset, heardAt: heard + clockOffset };
 }
@@ -4894,13 +5531,18 @@ type LineCall = {
   earlier?: true;
 };
 
+const isRunningLineCommand = (call: NonNullable<AcpmuxActivity["tool"]>) =>
+  call.kind === "execute" && !call.background && !isDraftCall(call);
+
 /// The call the Codex-style live line names: the newest running in the turn's latest step, else the
 /// newest running command anywhere in the turn, so a command never runs under "Thinking"
 /// (Leo, 2026-10-22: "the ran thing basiclly replcaes the thinking usually").
 function lineCall(drawn: readonly AcpmuxRow[], last: AcpmuxRow): LineCall | undefined {
   // A call whose own row stays in its run (awaiting permission, or the `row` arm's file changes) is
   // never drawn on the line too.
-  const lineable = (call: NonNullable<AcpmuxActivity["tool"]>) => !awaitsPermission(call) && !keepsOwnRow(call);
+  const rowPerCall = experimentArm(oneRowPerCall) === "row";
+  const lineable = (call: NonNullable<AcpmuxActivity["tool"]>) =>
+    !awaitsPermission(call) && !(rowPerCall && isEditTool(call));
   const latest = runningCall(last, lineable);
   if (latest) return { tool: latest, at: last.at };
   // The person sent into the turn while a call ran: the call stays on the line under the prompt,
@@ -4917,7 +5559,8 @@ function lineCall(drawn: readonly AcpmuxRow[], last: AcpmuxRow): LineCall | unde
     }
   for (let index = drawn.length - 1; index >= 0; index -= 1) {
     const row = drawn[index]!;
-    const tool = runningCall(row, (call) => call.kind === "execute" && !call.background && !isDraftCall(call));
+    if (row.kind !== "activity") continue;
+    const tool = runningCall(row, isRunningLineCommand);
     if (tool) return { tool, at: row.at, earlier: true };
   }
   return undefined;
@@ -5084,12 +5727,13 @@ function liveFoldHidesWork(rows: AcpmuxRow[], named: string | undefined): boolea
   let latest = rows.length - 1;
   // ends: `latest` falls by one each pass, to 0 at most
   while (latest > 0 && rows[latest]!.kind === STARTED_SESSIONS) latest -= 1;
+  const rowPerCall = experimentArm(oneRowPerCall) === "row";
   const shows = (row: AcpmuxRow) => !hidesEveryCall(row);
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
     if (row.kind === "turnSummary") return false;
-    // Not activity, or a run keeping its own row (`keepsRow`): `line` draws it as `open` does.
-    if (row.kind !== "activity" || keepsRow(row)) continue;
+    // Not activity, or a run keeping its own row (`keepsRowWith`): `line` draws it as `open` does.
+    if (row.kind !== "activity" || keepsRowWith(row, rowPerCall)) continue;
     if (index !== latest) {
       if (earlierRun(row, named, false).some(shows)) return true;
       continue;
@@ -5106,9 +5750,18 @@ function liveFoldHidesWork(rows: AcpmuxRow[], named: string | undefined): boolea
 }
 
 /// A run with a file change awaiting permission, or a call that keeps its own row while running:
-/// `codexRuns` leaves it as is under every arm.
-const keepsRow = (row: AcpmuxRow) =>
-  (row.items ?? []).some((item) => awaitsPermission(item.tool) || (keepsOwnRow(item.tool) && isRunning(item.tool!)));
+/// `codexRuns` leaves it as is under every arm. `rowPerCall` is `experimentArm(oneRowPerCall) === "row"`,
+/// hoisted out of per-row loops.
+function keepsRowWith(row: AcpmuxRow, rowPerCall: boolean): boolean {
+  const items = row.items;
+  if (!items) return false;
+  for (let i = 0; i < items.length; i += 1) {
+    const tool = items[i]!.tool;
+    if (!tool) continue;
+    if (awaitsPermission(tool) || (rowPerCall && isEditTool(tool) && isRunning(tool))) return true;
+  }
+  return false;
+}
 
 /// The latest run's steps (`codexRuns`): what is happening now goes to the live line, so the run
 /// holds only finished steps and never stacks live rows (Leo 2026-10-20: "rows pile up instead of
@@ -5143,8 +5796,11 @@ function latestRunSteps(
     // A thought that is the run's first step waits out its first chunks (FIRST_THOUGHT_MS, by their
     // own times): its run arrives with the Working line (`shapeLiveTurn`) and the reply's last text,
     // and both rows landing in one frame moved rows above by 29 px (test/turn-transition-jumps.test.ts
-    // burst-thought). One step later it arrives alone.
-    (steps(false).length > 0 || (thoughtDuration(tail) ?? FIRST_THOUGHT_MS) >= FIRST_THOUGHT_MS);
+    // burst-thought). One step later it arrives alone. A single-chunk structured thought summary
+    // (Gemini's `**Heading**` emitted in one chunk, duration 0) arrives complete and draws at once.
+    (steps(false).length > 0 ||
+      (thoughtDuration(tail) ?? FIRST_THOUGHT_MS) >= FIRST_THOUGHT_MS ||
+      (thoughtDuration(tail) === 0 && hasThoughtHeading(tail.text)));
   return steps(thinking);
 }
 
@@ -5162,41 +5818,43 @@ function codexRuns(
   let ended = -1;
   if (lineOnly || open)
     for (let at = rows.length - 1; at >= 0 && ended < 0; at -= 1) if (rows[at]!.kind === "turnSummary") ended = at;
-  // One pass that pushes, not a `flatMap`: a running turn of thousands of rows is shaped on every
-  // record, and a one-row array per row was most of the pass's cost.
-  const shape = (row: AcpmuxRow, index: number): AcpmuxRow[] => {
-    if (row.kind !== "activity") return [row];
-    // A run that edited is shaped like the others; the edited-files card lists its edits when the turn
-    // ends. One with a file change awaiting permission stays as is, keeping the change in sight (an
-    // ended turn's folded run too: TurnRows.tsx `staysInSight`).
-    if (keepsRow(row)) {
-      let own = keptRuns.get(row);
-      if (!own) keptRuns.set(row, (own = { ...row, foldRun: false, version: row.version * RUN_STATES }));
-      return [own];
-    }
-    if (lineOnly && index > ended) return [];
-    // Under `open` a run of the running stretch keeps every call on its own line.
-    const fold = !open || index <= ended;
-    if (index !== latest) return earlierRun(row, named, fold);
-    const items = latestRunSteps(row.items ?? [], named, carried);
-    if (!items.length) return [];
-    // Whether it shows its thought is the row's own (text and chunk times, not the clock), so the
-    // version says it: state 1 either way, never an ended fold's 3.
-    return [
-      {
-        ...row,
-        items,
-        settled: true,
-        foldRun: fold,
-        version: row.version * RUN_STATES + 1,
-      },
-    ];
-  };
+  const rowPerCall = experimentArm(oneRowPerCall) === "row";
+  // One pass that pushes directly, avoiding per-row closures and single-element arrays.
   const out: AcpmuxRow[] = [];
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index]!;
-    if (row.kind !== "activity") out.push(row);
-    else for (const shaped of shape(row, index)) out.push(shaped);
+    if (row.kind !== "activity") {
+      out.push(row);
+      continue;
+    }
+    // A run that edited is shaped like the others; the edited-files card lists its edits when the turn
+    // ends. One with a file change awaiting permission stays as is, keeping the change in sight (an
+    // ended turn's folded run too: TurnRows.tsx `staysInSight`).
+    if (keepsRowWith(row, rowPerCall)) {
+      let own = keptRuns.get(row);
+      if (!own) keptRuns.set(row, (own = { ...row, foldRun: false, version: row.version * RUN_STATES }));
+      out.push(own);
+      continue;
+    }
+    if (lineOnly && index > ended) continue;
+    // Under `open` a run of the running stretch keeps every call on its own line.
+    const fold = !open || index <= ended;
+    if (index !== latest) {
+      const earlier = earlierRun(row, named, fold);
+      for (let i = 0; i < earlier.length; i += 1) out.push(earlier[i]!);
+      continue;
+    }
+    const items = latestRunSteps(row.items ?? [], named, carried);
+    if (!items.length) continue;
+    // Whether it shows its thought is the row's own (text and chunk times, not the clock), so the
+    // version says it: state 1 either way, never an ended fold's 3.
+    out.push({
+      ...row,
+      items,
+      settled: true,
+      foldRun: fold,
+      version: row.version * RUN_STATES + 1,
+    });
   }
   return out;
 }
@@ -5371,7 +6029,10 @@ export function mergeShortNotes(
   edits = false,
   joinNotes = true,
 ): AcpmuxRow[] {
-  const run = (row: AcpmuxRow | undefined) => isRun(row) || (edits && row?.kind === "activity");
+  // A call row the turn that just ended keeps as its live turn drew it (turnEndKeep.ts) joins no run
+  // until it is off screen: the join took a line out from under the reader.
+  const run = (row: AcpmuxRow | undefined) =>
+    row?.turnEndKept !== true && (isRun(row) || (edits && row?.kind === "activity"));
   const out: AcpmuxRow[] = [];
   // The stretch being joined at `out`'s end: its calls and member ids grow in place and go on its row
   // once it ends, so a live turn copies each call once, not once per note.

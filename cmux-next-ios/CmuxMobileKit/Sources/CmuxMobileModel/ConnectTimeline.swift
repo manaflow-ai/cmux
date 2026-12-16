@@ -1,6 +1,8 @@
 import CmuxTelemetryUplink
 import Foundation
+#if canImport(OSLog)
 import OSLog
+#endif
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "timing")
 
@@ -41,19 +43,23 @@ public final class ConnectTimeline: @unchecked Sendable {
     private let clock: ForegroundClock
     private let recorder: LatencyRecorder
     private let submit: @Sendable (TelemetryRecord) -> Void
+    /// The session timeline's gate (``SessionTimeline/isOn``): the steps only the team sends.
+    private let team: @Sendable () -> Bool
     private var attemptTick: TimeInterval
     /// This attempt's telemetry is over (usable reached, or the attempt ended).
     private var attemptDone = false
     private var facts = LaunchFacts()
 
     init(processStart: Date? = nil, clock: ForegroundClock = .shared, recorder: LatencyRecorder = .shared,
-         submit: @escaping @Sendable (TelemetryRecord) -> Void = { TelemetryUplink.shared.submit($0) }) {
+         submit: @escaping @Sendable (TelemetryRecord) -> Void = { TelemetryUplink.shared.submit($0) },
+         team: @escaping @Sendable () -> Bool = { SessionTimeline.shared.isOn }) {
         let start = processStart ?? Self.processStartDate() ?? Date()
         self.processStart = start
         attemptStart = start
         self.clock = clock
         self.recorder = recorder
         self.submit = submit
+        self.team = team
         attemptTick = clock.now() - max(0, Date().timeIntervalSince(start))
         clock.addObserver { [weak self] foreground in
             if !foreground { self?.endAttempt() }
@@ -67,6 +73,8 @@ public final class ConnectTimeline: @unchecked Sendable {
     public static func followApplicationState() {
         _ = shared
         TelemetryLifecycle.start()
+        // Each Workspaces list load (WorkspaceListLoad) as a `workspace_list_fetch` record and `ttu` samples.
+        WorkspaceListLoadTelemetry.shared.start()
     }
 
     /// What the next `launch` record will say about the phone.
@@ -125,6 +133,14 @@ public final class ConnectTimeline: @unchecked Sendable {
         switch step {
         case "workspace_row_cached": op = "cached_rows"
         case "link_connected": op = "link_connected"
+        // The Mac's daemon channel opened on the link, and its setup (the list's first page) answered.
+        // Team only (the session timeline's gate): everyone else sends the steps they sent before.
+        case "daemon_channel_open":
+            guard team() else { return nil }
+            op = "daemon_channel_open"
+        case "first_daemon_response":
+            guard team() else { return nil }
+            op = "first_daemon_response"
         case "workspace_row_live":
             op = "usable"
             usable = true
@@ -204,11 +220,15 @@ public final class ConnectTimeline: @unchecked Sendable {
     }
 
     private static func processStartDate() -> Date? {
+        #if canImport(Darwin)
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
         guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0 else { return nil }
         let start = info.kp_proc.p_starttime
         return Date(timeIntervalSince1970: TimeInterval(start.tv_sec) + TimeInterval(start.tv_usec) / 1_000_000)
+        #else
+        return nil
+        #endif
     }
 }

@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Regression tests that the nightly CI-script overlay does not fetch remotely."""
+"""Detector: NIGHTLY's hand-off jobs still get their CI scripts when the host's git mirror route stalls.
+
+Runs 48488239188 and 48494361771 (2026-12-10) failed when every git try stalled. The networked cmux-infra overlay
+step (nightly.yml &ci-infra-scripts) that bounded each git try and fell back to codeload is gone since
+manaflow-ai/cmux#79728 ("nightly use checked-in ci scripts"): the hand-off jobs now check out .publish-tooling at
+${{ github.sha }}. This keeps the fallback coverage on that replacement: a bounded, fail-soft host-mirror checkout
+is always followed by GitHub's actions/checkout of the same ref and path when the mirror did not serve it, and
+every hand-off job has a GitHub checkout route for its scripts.
+"""
 from __future__ import annotations
 
-import os
-import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,92 +17,56 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WF = ROOT / ".github/workflows/nightly.yml"
-SHA = "c" * 40
+TOOLING = ".publish-tooling"
+MIRROR = "./.github/actions/mirror-checkout"
+HANDOFF_JOBS = ("nightly-next-one", "nightly-next-prebuild", "nightly-next-build", "nightly-next-hedge")
 
 
-def step_script() -> str:
-    doc = yaml.safe_load(WF.read_text(encoding="utf-8"))
-    for job in doc["jobs"].values():
-        for step in job.get("steps", []) or []:
-            if isinstance(step, dict) and str(step.get("name", "")).startswith("Run cmux-infra's CI scripts"):
-                return step["run"]
-    raise AssertionError("the &ci-infra-scripts step is gone from nightly.yml")
+def jobs() -> dict:
+    return yaml.safe_load(WF.read_text(encoding="utf-8"))["jobs"]
+
+
+def is_github_checkout(step: dict) -> bool:
+    return str(step.get("uses", "")).startswith("actions/checkout@")
+
+
+def tooling(step: dict) -> bool:
+    return (step.get("with") or {}).get("path") == TOOLING
 
 
 class CiScriptsFetchFallback(unittest.TestCase):
-    def test_the_overlay_has_no_remote_fetch_fallback(self) -> None:
-        script = step_script()
-        for forbidden in ("git fetch", "git init", "remote add", "curl", "codeload.github.com", "sleep "):
-            self.assertNotIn(forbidden, script)
-        self.assertIn('src="$GITHUB_WORKSPACE/scripts/ci"', script)
-        self.assertIn('pin="$GITHUB_WORKSPACE/.github/ci-infra.pin"', script)
+    def test_the_removed_overlay_step_stays_removed(self):
+        for name, job in jobs().items():
+            for step in job.get("steps", []) or []:
+                self.assertFalse(str(step.get("name", "")).startswith("Run cmux-infra's CI scripts"), name)
 
-    def test_a_local_pin_and_copy_are_used_without_git_or_curl(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_name:
-            tmp = Path(tmp_name)
-            ws = tmp / "ws"
-            source = ws / "scripts/ci"
-            source.mkdir(parents=True)
-            (source / "tool.py").write_text("new\n")
-            (ws / ".github").mkdir()
-            (ws / ".github/ci-infra.pin").write_text(SHA + "\n")
-            checkout = ws / "a/scripts/ci"
-            checkout.mkdir(parents=True)
-            (checkout / "tool.py").write_text("old\n")
-            bin_dir = tmp / "bin"
-            bin_dir.mkdir()
-            calls = tmp / "calls"
-            for name in ("git", "curl"):
-                wrapper = bin_dir / name
-                wrapper.write_text(f"#!/bin/sh\necho {name} >> {calls!s}\nexit 99\n")
-                wrapper.chmod(0o755)
-            runtime = tmp / "runtime"
-            runtime.mkdir()
-            env = {
-                **os.environ,
-                "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                "GITHUB_WORKSPACE": str(ws),
-                "RUNNER_TEMP": str(runtime),
-                "GITHUB_ENV": str(tmp / "env"),
-                "GITHUB_STEP_SUMMARY": str(tmp / "summary"),
-            }
-            result = subprocess.run(
-                ["bash", "-c", step_script()],
-                cwd=ws,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual((checkout / "tool.py").read_text(), "new\n")
-            self.assertIn("CI_INFRA_SHA=" + SHA, (tmp / "env").read_text())
-            self.assertFalse(calls.exists(), "the overlay invoked a network tool")
+    def test_a_mirror_checkout_of_the_scripts_falls_back_to_github(self):
+        seen = 0
+        for name, job in jobs().items():
+            steps = job.get("steps", []) or []
+            for i, step in enumerate(steps):
+                if not (tooling(step) and step.get("uses") == MIRROR):
+                    continue
+                seen += 1
+                self.assertTrue(step.get("continue-on-error"), f"{name}: a stalled mirror must not fail the job")
+                self.assertTrue(step.get("timeout-minutes"), f"{name}: the mirror try must be bounded")
+                sid = step.get("id")
+                self.assertTrue(sid, name)
+                fallback = [s for s in steps[i + 1:] if tooling(s) and is_github_checkout(s)]
+                self.assertTrue(fallback, f"{name}: no actions/checkout fallback after {sid}")
+                self.assertEqual(fallback[0]["with"].get("ref"), step["with"].get("ref"), name)
+                self.assertIn(f"steps.{sid}.outputs.served != 'true'", str(fallback[0].get("if", "")), name)
+        self.assertGreater(seen, 0, "no job checks out the scripts from the host mirror; drop this test")
 
-    def test_a_missing_pin_is_fail_soft_without_network_access(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_name:
-            tmp = Path(tmp_name)
-            ws = tmp / "ws"
-            (ws / "scripts/ci").mkdir(parents=True)
-            runtime = tmp / "runtime"
-            runtime.mkdir()
-            env = {
-                **os.environ,
-                "GITHUB_WORKSPACE": str(ws),
-                "RUNNER_TEMP": str(runtime),
-                "GITHUB_ENV": str(tmp / "env"),
-                "GITHUB_STEP_SUMMARY": str(tmp / "summary"),
-            }
-            result = subprocess.run(
-                ["bash", "-c", step_script()],
-                cwd=ws,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("no checked-in pin", result.stdout + result.stderr)
+    def test_every_handoff_job_has_a_github_route_for_its_scripts(self):
+        all_jobs = jobs()
+        for name in HANDOFF_JOBS:
+            routes = [s for s in all_jobs[name]["steps"] if tooling(s) and is_github_checkout(s)]
+            self.assertTrue(routes, name)
+            for s in routes:
+                self.assertEqual(s["with"].get("ref"), "${{ github.sha }}", name)
+                self.assertFalse(s["with"].get("persist-credentials", True), name)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -32,10 +32,11 @@ extension CEFTab {
                 machine.apply(.finished(navigation))
             }
             withdrawsAdoptedAddress(loading: loading, visible: visible)
+            if loading, !chromiumLoading { reassertSeeThrough(.loadStart) } // a new load: maybe a new render process
             (loadingStopped, chromiumLoading) = (!loading, loading)
             if !hasDocument { host.lifecycleTrace.record(id, "cef-loading \(loading)") } // the ready-for-keys signals (lead on STATUS 8457)
             if !loading {
-                zoomLoadEnded()
+                CEFZoomSync.loadEnded(on: self)
                 documentMayTakeKeys() // CEF reports this after every load end and error of the load
                 clearTitleBeforeCommit()
                 // A load that ends without OnLoadEnd (stopped, aborted) also leaves the page area to its document,
@@ -46,6 +47,7 @@ extension CEFTab {
         case .loadStart(_, let url, let fromPost):
             // A new document: the link the pointer was over is gone (Chrome clears its bubble too).
             if linkStatus != nil { linkStatus = nil }
+            let previousURL = state.url
             if navigation == nil || !state.isLoading {
                 let id = makeNavigationID()
                 navigation = id
@@ -58,7 +60,7 @@ extension CEFTab {
             if let title = titleBeforeCommit { machine.apply(.titleChanged(title)) }
             clearTitleBeforeCommit()
             committedURL = URL(string: url)
-            zoomDocumentCommitted(committedURL)
+            CEFZoomSync.documentCommitted(on: self, url: committedURL, previousStateURL: previousURL)
             adoptedAddress = nil
             adoptedCommitCheck?.cancel()
             adoptedCommitCheck = nil
@@ -78,6 +80,7 @@ extension CEFTab {
             // nothing on an ordinary navigation: the memo already matches.
             reapplyColorScheme()
             if PageBackground.isRealPage(URL(string: url)) { reachedFirstRealPage() }
+            reassertSeeThrough(.commit) // a committed document, maybe in a new render process (`SeeThroughReassert`)
         case .loadEnd:
             if PageBackground.isRealPage(committedURL) || blankIsDocument { documentLoaded = true } // its script ran: a focused field and listeners exist
             if !hasDocument { host.lifecycleTrace.record(id, "cef-load-end loaded=\(documentLoaded) painted=\(documentPainted) loading=\(chromiumLoading)") }
@@ -117,12 +120,13 @@ extension CEFTab {
                 if error.engineShowsPage { reachedFirstRealPage() }
             }
         case .address(_, let url):
+            let previousURL = state.url
             let next = URL(string: url)
             let changed = next != state.url
             machine.apply(.urlChanged(next))
             // Chromium reports an address only at a commit: a tab adopted after its first load start never
             // heard that commit, and its zoom waits for one.
-            if !zoomSync.committed { zoomDocumentCommitted(next) }
+            if !zoomSync.committed { CEFZoomSync.documentCommitted(on: self, url: next, previousStateURL: previousURL) }
             if changed, documentSettled, PageBackground.isRealPage(next) { samplePageBackdrop(); PageChromeSamplingState.schedule(for: self, delay: .milliseconds(180)) }
         case .title(_, let title):
             offerTitle(title.isEmpty ? nil : title)
@@ -146,7 +150,10 @@ extension CEFTab {
             findRequests.result(count: count, active: active, isFinal: isFinal)
         case .closeRequested:
             emit(.close)
-        case .navigationReroute(_, let url, _): if let url = URL(string: url) { emit(.rerouteStore(url)) }
+        case .navigationReroute(_, let url, _):
+            if let url = URL(string: url) {
+                if delegate != nil { emit(.rerouteStore(url)) } else { pendingRerouteURL = url }
+            }
         case .localFileHandoff(_, let url): if let url = URL(string: url) { emit(.openLocalFile(url)) }
         case .externalURL(_, let url, let userGesture): if let url = URL(string: url) { BrowserExternalApps.shared.open(url, from: committedURL, engine: engineKind, userGesture: userGesture, firstPage: firstCommittedURL ?? committedURL, requestedPage: firstRequestedURL, tab: ObjectIdentifier(self), close: { [weak self] in self?.closeAfterHandoff() }, ask: enqueuePrompt) }
         case .keyUnhandled(_, let keyCode, let shift):
@@ -159,6 +166,7 @@ extension CEFTab {
             emit(.takeFocus(forward: forward))
         case .renderTerminated(_, let status, let code, _):
             rendererTerminated(.cef(status: status, code: code))
+            reassertSeeThrough(.rendererGone)
         case .renderUnresponsive: machine.apply(.unresponsiveChanged(true)); hiddenHangChanged()
         case .renderResponsive: machine.apply(.unresponsiveChanged(false)); hiddenHangChanged()
         case .permissionPrompt, .permissionDismissed, .passwordPrompt: CEFPermissionPrompts(tab: self).handle(event)
@@ -377,5 +385,16 @@ extension CEFTab {
     func clearTitleBeforeCommit() {
         titleBeforeCommit = nil
         capturesTitleBeforeCommit = false
+    }
+
+    /// Holds a cross-store navigation reroute emitted before this page joined a daemon tab.
+    public func rememberPendingReroute(_ url: URL) {
+        pendingRerouteURL = url
+    }
+
+    /// Consumes a held cross-store navigation reroute once the tab is mounted in `TabContentCache`.
+    public func takePendingRerouteURL() -> URL? {
+        defer { pendingRerouteURL = nil }
+        return pendingRerouteURL
     }
 }

@@ -69,11 +69,12 @@ class Relay(unittest.TestCase):
         self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "pinned\n")
         self.assertNotIn("::warning", r.stdout)
 
-    def test_a_tooling_dir_that_is_not_git_warns_by_name(self) -> None:
+    def test_a_mirror_served_tooling_without_git_warns_and_leaves_pinned_files(self) -> None:
         subprocess.run(["mv", str(self.tool / ".git"), str(self.tmp / "gone")], check=True)
         r = self.run_relay(CI_INFRA_SHA=SHA)
-        self.assertIn("::warning title=infra overlay lost::", r.stdout)
         self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "pinned\n")
+        self.assertFalse((self.ws / "scripts/ci/new_in_infra.py").exists())
+        self.assertIn("::warning", r.stdout)
 
 
 class Wiring(unittest.TestCase):
@@ -81,7 +82,6 @@ class Wiring(unittest.TestCase):
         text = (STEPS / "warm-checkout.sh").read_text()
         self.assertIn("relay-infra-overlay.sh", text)
         self.assertLess(text.index('git reset -q --hard "$BUILD_SHA"'), text.index("relay-infra-overlay.sh"))
-
 
 if __name__ == "__main__":
     unittest.main()

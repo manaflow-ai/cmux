@@ -45,13 +45,14 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     private let callKeys = OpenAIKeyModel.shared
     private let callPreferences = VoiceCallPreferences.shared
     private let accentTheme = CmuxMobileAccentTheme.shared
-    @Bindable private var macTheme = CmuxMobileMacTheme.shared
-    @State private var confirmsSignOut = false
     @State private var editingTeam: Team?
     /// One device list for the "Devices" count here and the Devices page.
     @State private var deviceList = SettingsDeviceList()
     @State private var notificationPermission: NotificationPermission?
+    /// The search field's text (Search Settings, at the bottom).
+    @State private var query = ""
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
     // The v1-hidden features' developer switches (UnfinishedFeature): read so a flip redraws the rows.
     @AppStorage(UnfinishedFeature.chiefCalls.switchKey) private var chiefCallsSwitch = ""
     @AppStorage(UnfinishedFeature.voice.switchKey) private var voiceSwitch = ""
@@ -75,7 +76,6 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     }
 
     public var body: some View {
-        @Bindable var settings = settings
         #if DEBUG
         let _ = SettingsScrollProbe.noteBody()
         #endif
@@ -83,6 +83,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         NavigationStack(path: pathAccess.binding) {
             ScrollViewReader { proxy in
             List {
+              if searchText.isEmpty {
                 accountSection.id("top")
                 // Plan: the current plan and the App Store plans screen; nothing
                 // when the root injected no billing model (billing off in v1,
@@ -92,8 +93,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     Section {
                         NavigationLink(value: SettingsRoute.team) {
                             // The avatar centered on the icon column: the name at the other titles' x.
-                            CmuxMobileGutterRow {
-                                SettingsTeamAvatar(team: team, size: 28)
+                            CmuxMobileGutterRow(.fixed(SettingsTileMetrics.column(typeSize))) {
+                                // At the tiles' side, not SettingsTeamAvatar's own scale: same 2D size as every tile.
+                                TeamAvatar(name: team.name, colorHex: team.appearance.colorHex,
+                                           emoji: team.appearance.emoji, size: SettingsTileMetrics.side(typeSize),
+                                           transparent: team.appearance.isTransparent)
                             } content: {
                                 UnbrokenText(team.name)
                             }
@@ -101,162 +105,130 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     }
                 }
                 Section {
+                    // The Macs as a count badge, as other terminal apps count their remote hosts.
                     NavigationLink(value: SettingsRoute.devices) {
-                        SettingsLabel("Devices", symbol: "laptopcomputer.and.iphone", value: devicesValue)
+                        tileLabel("Devices", SettingsSearchIndex.devices, badge: devicesValue)
                     }
                     .accessibilityIdentifier("settings.devices")
+                    // "Connection", never Transport/WireGuard: TransportKind's note (App Review, 2026-12-05).
+                    NavigationLink(value: SettingsRoute.transport) {
+                        SettingsTileLabel(verbatim: TransportPage.title, symbol: SettingsSearchIndex.connection.symbol,
+                                          tint: SettingsSearchIndex.connection.tint, value: transportValue)
+                    }
+                    .accessibilityIdentifier("settings.transport")
                     if screenSharing != nil {
                         NavigationLink(value: SettingsRoute.screenSharing) {
-                            SettingsLabel("Screen Sharing", symbol: "rectangle.on.rectangle")
+                            tileLabel("Screen Sharing", SettingsSearchIndex.screenSharing)
                         }
                         .accessibilityIdentifier("settings.screenSharing")
                     }
-                } header: {
-                    Text("Connection")
                 }
                 if let cloudPages, CloudGate.enabled {
                     // The Mac's Automations and Artifacts pages and Connect GitHub, with this account's own sign-in.
                     Section {
                         NavigationLink(value: SettingsRoute.cloudMachines) {
-                            SettingsLabel("Cloud Machines", symbol: "cloud")
+                            tileLabel("Cloud Machines", SettingsSearchIndex.cloudMachines)
                         }
                         .accessibilityIdentifier("settings.cloudMachines")
                         NavigationLink(value: SettingsRoute.automations) {
-                            SettingsLabel("Automations", symbol: "clock.badge.checkmark")
+                            tileLabel("Automations", SettingsSearchIndex.automations)
                         }
                         .accessibilityIdentifier("settings.automations")
                         cloudPages.connectGitHub()
-                    } header: {
-                        Text("Cloud")
+                            .labelStyle(SettingsTileLabelStyle(symbol: "link", tint: .graphite))
                     }
                 }
                 Section {
-                    if showsChiefCalls {
-                        NavigationLink(value: SettingsRoute.chiefCalls) {
-                            SettingsLabel("Chief Calls", symbol: "phone",
-                                          value: callKeys.hasKey ? callPreferences.model.title : String(localized: "Not set up"))
-                        }
-                        .accessibilityIdentifier("settings.chiefCalls.row")
+                    NavigationLink(value: SettingsRoute.general) {
+                        tileLabel("General", SettingsSearchIndex.general)
                     }
+                    .accessibilityIdentifier("settings.general")
+                    NavigationLink(value: SettingsRoute.appearance) {
+                        tileLabel("Appearance", SettingsSearchIndex.appearance, value: appearanceValue)
+                    }
+                    .accessibilityIdentifier("settings.appearancePage")
                     NavigationLink(value: SettingsRoute.terminal) {
-                        SettingsLabel("Terminal", symbol: "apple.terminal", value: "\(settings.terminalFontSize) pt")
+                        tileLabel("Terminal", SettingsSearchIndex.terminal, value: "\(settings.terminalFontSize) pt")
                     }
+                    .accessibilityIdentifier("settings.terminal")
                     NavigationLink(value: SettingsRoute.browser) {
-                        SettingsLabel("Browser", symbol: "globe", value: settings.browserOpenDefault.shortTitle)
+                        tileLabel("Browser", SettingsSearchIndex.browser,
+                                  value: settings.browserOpenDefault == .phone && CmuxMobileDevice.isPad
+                                    ? String(localized: "On iPad") : settings.browserOpenDefault.shortTitle)
                     }
                     .accessibilityIdentifier("settings.browser.row")
                     NavigationLink(value: SettingsRoute.composer) {
-                        SettingsLabel("Composer", symbol: "keyboard", value: settings.followUp.title)
+                        tileLabel("Composer", SettingsSearchIndex.composer, value: settings.followUp.title)
                     }
-                    // The Mac's Compact Workspace List: one line per workspace.
-                    Toggle(isOn: $settings.compactWorkspaceList) {
-                        SettingsLabel("Compact workspace list", symbol: "rectangle.grid.1x2")
-                    }
-                    .accessibilityIdentifier("settings.compactWorkspaceList")
-                    // Rows features register (SettingsFeatureRowCatalog.swift), each in its own file.
-                    SettingsFeatureRowList(placement: .general, context: rowContext)
-                    if showsLongPressMenus {
-                        NavigationLink(value: SettingsRoute.longPressMenus) {
-                            SettingsLabel("Long-Press Menus", symbol: "contextualmenu.and.cursorarrow")
+                    .accessibilityIdentifier("settings.composer")
+                    if showsChiefCalls {
+                        NavigationLink(value: SettingsRoute.chiefCalls) {
+                            tileLabel("Chief Calls", SettingsSearchIndex.chiefCalls,
+                                      value: callKeys.hasKey ? callPreferences.model.title : String(localized: "Not set up"))
                         }
-                        .accessibilityIdentifier("settings.longPressMenus")
+                        .accessibilityIdentifier("settings.chiefCalls.row")
                     }
-                } header: {
-                    // Every section below the account and team rows has a header; this one had none.
-                    Text("General")
-                }
-                Section {
-                    // cmux windows on the Mac, the chosen one the key window (I39, Aziz 2026-12-04).
-                    AppearanceCards(selection: $settings.appearance)
-                        .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
-                    // ask-87d30da8e5: the accent (until one is picked) and the terminals take the Mac's theme;
-                    // the app's own backgrounds stay the stock ones.
-                    if showsMatchMacTheme {
-                        Toggle(isOn: $macTheme.matchesMac) {
-                            SettingsLabel("Match Mac theme", symbol: "macbook.and.iphone")
-                        }
-                        .accessibilityIdentifier("settings.matchMacTheme")
-                    }
-                    NavigationLink(value: SettingsRoute.accentColor) {
-                        SettingsLabel("Accent color", symbol: "paintpalette", value: AccentColorPage.title(accentTheme))
-                    }
-                    .accessibilityIdentifier("settings.accentColor")
-                    Toggle(isOn: $settings.hapticsEnabled) {
-                        SettingsLabel("Haptic feedback", symbol: "iphone.radiowaves.left.and.right")
-                    }
-                } header: {
-                    Text("Appearance")
                 }
                 .id("appearance")
                 Section {
                     NavigationLink(value: SettingsRoute.notifications) {
-                        SettingsLabel("Notifications", symbol: "bell",
-                                      value: notificationPermission?.rootValue(push: BuildCapabilities.current.push))
+                        tileLabel("Notifications", SettingsSearchIndex.notifications,
+                                  value: notificationPermission?.rootValue(push: BuildCapabilities.current.push))
                     }
-                    // Which Macs' folders this iPhone may browse (Browse Folders…'s first-use alert, Aziz 2026-12-04).
-                    NavigationLink(value: SettingsRoute.folderAccess) {
-                        SettingsLabel("Folders on Macs", symbol: "folder",
-                                      value: FolderAccessPage.value(.shared, macs: MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)))
+                    .accessibilityIdentifier("settings.notifications")
+                    NavigationLink(value: SettingsRoute.privacy) {
+                        tileLabel("Privacy & Security", SettingsSearchIndex.privacy,
+                                  value: settings.requireFaceID ? String(localized: "Face ID") : nil)
                     }
-                    .accessibilityIdentifier("settings.folderAccess")
-                    Toggle(isOn: $settings.requireFaceID) {
-                        SettingsLabel("Require Face ID", symbol: "faceid")
-                    }
-                } header: {
-                    Text("Privacy & notifications")
-                } footer: {
-                    Text("Require Face ID or passcode to open cmux on this device.")
+                    .accessibilityIdentifier("settings.privacy")
                 }
-                Section {
-                    // "Connection", never Transport/WireGuard: TransportKind's note (App Review, 2026-12-05).
-                    NavigationLink(value: SettingsRoute.transport) {
-                        SettingsLabel(verbatim: TransportPage.title, symbol: "antenna.radiowaves.left.and.right", value: transportValue)
+                if showsDeveloper || InternalSettings.isAvailable {
+                    Section {
+                        if showsDeveloper {
+                            NavigationLink(value: SettingsRoute.developer) {
+                                tileLabel("Developer", SettingsSearchIndex.developer)
+                            }
+                            .accessibilityIdentifier("settings.developer")
+                        }
+                        // Only in cmux INTERNAL, the team's own TestFlight build: one row to its own page.
+                        if InternalSettings.isAvailable {
+                            NavigationLink(value: SettingsRoute.internalSettings) {
+                                SettingsTileLabel(verbatim: InternalSettingsPage.title, symbol: SettingsSearchIndex.internalSettings.symbol,
+                                                  tint: SettingsSearchIndex.internalSettings.tint)
+                            }
+                            .accessibilityIdentifier("settings.internal")
+                        }
                     }
-                } header: {
-                    Text("Advanced")
                 }
-                // Only in cmux INTERNAL, the team's own TestFlight build.
-                if InternalSettings.isAvailable { InternalSection() }
-                #if DEBUG
-                DeveloperSection(auth: auth, store: store, context: rowContext)
-                #endif
                 Section {
                     // Help, Troubleshooting and Support, Send feedback, Diagnostics and Copy Logs: one nested page.
                     NavigationLink(value: SettingsRoute.help) {
-                        SettingsLabel("Help", symbol: "questionmark.circle")
+                        tileLabel("Help", SettingsSearchIndex.help)
                     }
                     .accessibilityIdentifier("settings.help")
-                    LinkRow("Join the cmux Discord", symbol: "bubble.left.and.bubble.right", url: "https://discord.gg/xsgFEVrWCZ")
-                    LinkRow("Follow @cmux on X", symbol: "at", url: "https://x.com/cmux")
-                    LinkRow("cmux on GitHub", symbol: "chevron.left.forwardslash.chevron.right", url: "https://github.com/manaflow-ai/cmux")
-                    LinkRow("Terms of Use", symbol: "doc.text", url: "https://cmux.com/terms-of-service")
-                    LinkRow("Privacy Policy", symbol: "hand.raised", url: "https://cmux.com/privacy-policy")
-                    NavigationLink(value: SettingsRoute.acknowledgements) {
-                        SettingsLabel("Acknowledgements", symbol: "info.circle")
+                    NavigationLink(value: SettingsRoute.about) {
+                        tileLabel("About", SettingsSearchIndex.about, value: VersionFooter.version)
                     }
-                } header: {
-                    Text("About")
+                    .accessibilityIdentifier("settings.about")
                 }
                 Section {
-                    Button(role: .destructive) {
-                        confirmsSignOut = true
-                    } label: {
-                        CmuxMobileGutterRow {
-                            SettingsIcon("rectangle.portrait.and.arrow.right").accessibilityHidden(true)
-                        } content: {
-                            Text("Sign out").font(theme.type.rowTitle)
-                        }
-                        .foregroundStyle(theme.colors.danger)
-                    }
-                    .accessibilityIdentifier("settings.logout")
-                    .confirmationDialog("Sign out of cmux?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
-                        Button("Sign out", role: .destructive) { Task { await auth.signOut() } }
-                        Button("Cancel", role: .cancel) {}
-                    }
+                    SignOutRow(auth: auth)
                 } footer: {
                     VersionFooter().id("bottom")
                 }
+              } else {
+                // Search: every page and setting this launch can show, each pushing the pages that hold it.
+                SettingsSearchResults(results: SettingsSearchIndex.results(searchText, in: SettingsSearchIndex.entries(searchAvailability)),
+                                      query: searchText) { entry in
+                    path = entry.path
+                }
+              }
             }
+            .searchable(text: $query, placement: .toolbar, prompt: Text("Search Settings"))
+            // 20 pt from the search field to the first card (SPEC 2.3: the inset groups' 20 pt margin, on
+            // the 4 pt grid). The margin adds to the list's own top inset, so it is the difference.
+            .contentMargins(.top, SettingsRootMetrics.searchToFirstCard - SettingsRootMetrics.listTopInset,
+                            for: .scrollContent)
             .onChange(of: scrollRequest) { _, target in
                 guard let target else { return }
                 withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(target, anchor: target == "bottom" ? .bottom : .top) }
@@ -267,8 +239,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             .listStyle(.insetGrouped)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
+            .settingsListWidth()
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
-            .navigationTitle("Settings")
+            .navigationTitle(MobileNavigationText.settings)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { leading() }
             .navigationDestination(for: SettingsRoute.self) { route in
@@ -311,6 +284,36 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     /// Settings > Long-Press Menus (UnfinishedFeature.longPressMenus, hidden for v1).
     private var showsLongPressMenus: Bool { UnfinishedFeature.longPressMenus.isEnabled(stored: longPressMenusSwitch) }
 
+    /// The query, trimmed: empty draws the root, anything else the results.
+    private var searchText: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The rows this launch shows, so search never leads to a hidden page.
+    private var searchAvailability: SettingsSearchAvailability {
+        SettingsSearchAvailability(
+            team: store.activeTeam?.name, screenSharing: screenSharing != nil, chiefCalls: showsChiefCalls,
+            longPressMenus: showsLongPressMenus, matchMacTheme: showsMatchMacTheme, cloud: cloudPages != nil && CloudGate.enabled,
+            internalSettings: InternalSettings.isAvailable, developer: showsDeveloper,
+            diagnosticsChoice: HelpPage.currentSharing == .choice)
+    }
+
+    /// Settings → Developer: always in DEBUG, else only for an account granted the session timeline.
+    private var showsDeveloper: Bool { DeveloperPage.isAvailable }
+
+    /// Appearance's root value: the mode the cards pick.
+    private var appearanceValue: String {
+        switch settings.appearance {
+        case .light: String(localized: "Light")
+        case .dark: String(localized: "Dark")
+        case .system: String(localized: "Automatic")
+        }
+    }
+
+    /// A root row with its tile.
+    private func tileLabel(_ title: LocalizedStringResource, _ icon: (symbol: String, tint: SettingsTint),
+                           value: String? = nil, badge: String? = nil) -> SettingsTileLabel {
+        SettingsTileLabel(title, symbol: icon.symbol, tint: icon.tint, value: value, badge: badge)
+    }
+
     /// The Devices page's Mac rows, counted; no value until they load.
     private var devicesValue: String? {
         SettingsDeviceRows.rootValue(service: deviceList.devices, hasService: directory != nil,
@@ -334,8 +337,10 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         if let user = auth.user {
             Section {
                 NavigationLink(value: SettingsRoute.account) {
-                    HStack(spacing: 14) {
-                        UserInitials(user.initials, size: 40)
+                    // The initials on a tile in the icon column, so the name starts at every other title's x.
+                    CmuxMobileGutterRow(.fixed(SettingsTileMetrics.column(typeSize))) {
+                        SettingsInitialsTile(initials: user.initials)
+                    } content: {
                         VStack(alignment: .leading, spacing: 2) {
                             UnbrokenText(user.name, weight: .semibold)
                             if let email = user.email {
@@ -380,6 +385,14 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             cloudPages?.automations()
         case .longPressMenus:
             LongPressMenusPage()
+        case .general: GeneralPage(settings: settings, context: rowContext)
+        case .appearance: AppearancePage(settings: settings, accents: accentTheme)
+        case .privacy: PrivacyPage(settings: settings, store: store)
+        case .developer:
+            if showsDeveloper { DeveloperPage(auth: auth, store: store, context: rowContext) }
+        case .about: AboutPage()
+        case .internalSettings:
+            if InternalSettings.isAvailable { InternalSettingsPage() }
         case .devSwitches:
             #if DEBUG
             DevSwitchesPage()
@@ -424,10 +437,15 @@ public enum SettingsRoute: Hashable, Sendable {
     case cloudMachines
     /// Cloud → Automations (the account's Cloud automations).
     case automations
-    /// Long-Press Menus: the menu items the person hid.
+    /// Long-Press Menus: the menu items the person hid (General → Long-Press Menus).
     case longPressMenus
+    /// The root's section pages: General (lists, haptics), Appearance (mode, accent), Privacy & Security
+    /// (Face ID, Folders on Macs, diagnostics), Developer (DEBUG, or a granted session timeline) and About.
+    case general, appearance, privacy, developer, about
     /// Developer → Switches: every developer switch (``DevSwitches``) with its picker (DEBUG and Demo builds).
     case devSwitches
+    /// Internal: the choices only cmux INTERNAL offers (``InternalSettings``), its own page.
+    case internalSettings
     /// A registered feature's own page (``SettingsFeatureRows/destination``), by its id.
     case feature(String)
 
@@ -445,7 +463,8 @@ public enum SettingsRoute: Hashable, Sendable {
         }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
                                     .folderAccess, .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
-                                    .longPressMenus, .devSwitches, .help]
+                                    .longPressMenus, .devSwitches, .help, .internalSettings,
+                                    .general, .appearance, .privacy, .developer, .about]
         guard let route = all.first(where: { "\($0)" == name }) else {
             // A registered feature's page, by its id (SettingsFeatureRows).
             guard SettingsFeatureRows.page(name) != nil else { return nil }
@@ -457,56 +476,94 @@ public enum SettingsRoute: Hashable, Sendable {
         // The other v1-hidden pages the same way.
         if route == .chiefCalls, !UnfinishedFeature.chiefCalls.isEnabled(), !UnfinishedFeature.voice.isEnabled() { return nil }
         if route == .longPressMenus, !UnfinishedFeature.longPressMenus.isEnabled() { return nil }
+        // Internal only where the build offers it (cmux INTERNAL).
+        if route == .internalSettings, !InternalSettings.isAvailable { return nil }
         // No Cloud on the iPhone for now (CloudGate).
         if route == .cloudMachines || route == .automations, !CloudGate.enabled { return nil }
         self = route
     }
 }
 
-/// A settings row icon: 17 pt line symbol in a 22 pt frame, both growing with
+/// A settings row icon: a line symbol fitted in a 19 pt square, in the 22 pt column, both growing with
 /// Dynamic Type up to twice their size.
 struct SettingsIcon: View {
-    let symbol: String
+    let glyph: SettingsGlyph
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 17
     @Environment(\.dynamicTypeSize) private var typeSize
 
     init(_ symbol: String) {
-        self.symbol = symbol
+        self.glyph = .symbol(symbol)
+    }
+
+    init(_ glyph: SettingsGlyph) {
+        self.glyph = glyph
     }
 
     var body: some View {
         // The grouped lists' icon column, the one header and footer text start after.
-        Image(systemName: symbol)
-            .font(.system(size: min(size, 34)))
+        // Fitted into one square box rather than set at a font size, so a wide symbol (Haptic feedback's)
+        // takes the same 2D bounds as a compact one and every icon in a list reads as one size.
+        let box = min(size, 34) * 1.12
+        glyph.image
+            .resizable()
+            .scaledToFit()
+            .frame(width: box, height: box)
             .frame(width: CmuxMobileListColumn.grouped(typeSize).mark)
     }
 }
 
-/// A settings row label: icon, title, trailing value. At accessibility text
-/// sizes the value goes under the title, as in iOS Settings, so the title
-/// never breaks mid-word.
+/// The Settings root's own spacing.
+enum SettingsRootMetrics {
+    /// From the search field's bottom to the first card's top.
+    static let searchToFirstCard: CGFloat = 20
+    /// The inset-grouped list's own gap under the search field, measured on iOS 27.2 (11 pt with no
+    /// margin; a 20 pt `contentMargins(.top:)` gave 30).
+    static let listTopInset: CGFloat = 11
+}
+
+/// A row label on a pushed Settings page, in the pages' plain style: the title at the row's edge, an
+/// optional one-line-or-more detail under it in the secondary color (what a footer said, inside the row),
+/// and a trailing value. No icon: the root's tiles name the sections; inside them the titles carry the row.
+/// An action row (opens a link, copies, invites, signs out) passes `action:` and gets a line icon before
+/// the title. At accessibility text sizes the value goes under the title, so the title never breaks mid-word.
 struct SettingsLabel: View {
     let title: String
-    let symbol: String
+    let glyph: SettingsGlyph?
     let value: String?
+    let detail: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    init(_ title: LocalizedStringResource, symbol: String, value: String? = nil) {
-        self.title = String(localized: title)
-        self.symbol = symbol
-        self.value = value
+    init(_ title: LocalizedStringResource, value: String? = nil, detail: LocalizedStringResource? = nil) {
+        self.init(verbatim: String(localized: title), value: value, detail: detail.map { String(localized: $0) })
     }
 
-    /// A title already in the person's language (a catalog's own localized title).
-    init(verbatim title: String, symbol: String, value: String? = nil) {
+    init(verbatim title: String, value: String? = nil, detail: String? = nil) {
         self.title = title
-        self.symbol = symbol
+        self.glyph = nil
         self.value = value
+        self.detail = detail
+    }
+
+    init(_ title: LocalizedStringResource, action symbol: String, value: String? = nil) {
+        self.init(verbatim: String(localized: title), action: symbol, value: value)
+    }
+
+    init(verbatim title: String, action symbol: String, value: String? = nil) {
+        self.init(verbatim: title, action: .symbol(symbol), value: value)
+    }
+
+    init(verbatim title: String, action glyph: SettingsGlyph, value: String? = nil) {
+        self.title = title
+        self.glyph = glyph
+        self.value = value
+        self.detail = nil
     }
 
     var body: some View {
         HStack(spacing: CmuxMobileListColumn.groupedGap) {
-            SettingsIcon(symbol).foregroundStyle(theme.colors.label)
+            if let glyph {
+                SettingsIcon(glyph).foregroundStyle(theme.colors.label)
+            }
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 2) {
                     UnbrokenText(title).foregroundStyle(theme.colors.label)
@@ -514,14 +571,28 @@ struct SettingsLabel: View {
                         // Unbroken like the title: at AX5 the root's Browser value broke as "Automat-" / "ic".
                         UnbrokenText(value).foregroundStyle(theme.colors.label2)
                     }
+                    detailText
                 }
             } else {
-                Text(verbatim: title).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: title).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
+                    detailText
+                }
                 if let value {
                     Spacer(minLength: 8)
                     Text(value).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2).lineLimit(1)
                 }
             }
+        }
+        .padding(.vertical, detail == nil ? 0 : 3)
+    }
+
+    @ViewBuilder private var detailText: some View {
+        if let detail {
+            Text(verbatim: detail)
+                .font(.footnote)
+                .foregroundStyle(theme.colors.label2)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -673,13 +744,18 @@ extension NotificationPermission {
 
 struct LinkRow: View {
     let title: LocalizedStringResource
-    let symbol: String
+    let glyph: SettingsGlyph
     let url: String
     @Environment(\.openURL) private var openURL
 
     init(_ title: LocalizedStringResource, symbol: String, url: String) {
+        self.init(title, glyph: .symbol(symbol), url: url)
+    }
+
+    /// A brand's logo (About → Community) as the row's icon, drawn as the line icons are.
+    init(_ title: LocalizedStringResource, glyph: SettingsGlyph, url: String) {
         self.title = title
-        self.symbol = symbol
+        self.glyph = glyph
         self.url = url
     }
 
@@ -688,9 +764,9 @@ struct LinkRow: View {
             if let url = URL(string: url) { openURL(url) }
         } label: {
             HStack {
-                SettingsLabel(title, symbol: symbol)
+                SettingsLabel(verbatim: String(localized: title), action: glyph)
                 Spacer()
-                Image(systemName: "chevron.right")
+                Image(systemName: "arrow.up.right")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(theme.colors.label3)
             }
@@ -727,10 +803,10 @@ struct UserInitials: View {
 }
 
 #if DEBUG
-/// Settings → Developer (DEBUG and Demo builds): demo toggles read at launch,
+/// Settings → Developer's rows (DEBUG and Demo builds; ``DeveloperPage``): demo toggles read at launch,
 /// so a phone demo needs no launch arguments. Relay only lives on the
 /// Transport page.
-private struct DeveloperSection: View {
+struct DeveloperSection: View {
     let auth: CmuxMobileAuthModel
     let store: AppStore
     /// What registered developer rows read (``SettingsFeatureRows``).
@@ -752,13 +828,13 @@ private struct DeveloperSection: View {
         Section {
             TransportDetails(store: store)
             Toggle(isOn: Binding(get: { mock.on }, set: { mockData = $0 })) {
-                SettingsLabel("Mock (layout only)", symbol: "theatermasks")
+                SettingsLabel("Mock (layout only)")
             }
             .disabled(mock.forced)
             .accessibilityIdentifier("settings.developer.mock")
             // Mock approvals wait 2 s, so "Sending…" can be seen.
             Toggle(isOn: $slowApproval) {
-                SettingsLabel("Slow mock approval", symbol: "hourglass")
+                SettingsLabel("Slow mock approval")
             }
             .disabled(!mock.on)
             Picker(selection: $launchDemo) {
@@ -767,13 +843,13 @@ private struct DeveloperSection: View {
                     Text(verbatim: demo.title).tag(demo.id)
                 }
             } label: {
-                SettingsLabel("Demo at next launch", symbol: "play.rectangle")
+                SettingsLabel("Demo at next launch")
             }
             .pickerStyle(.menu)
             // Rows features register (SettingsFeatureRowCatalog.swift; Switches among them), each in its own file.
             SettingsFeatureRowList(placement: .developer, context: context)
             HStack {
-                SettingsLabel("Service", symbol: "server.rack")
+                SettingsLabel("Service")
                 Spacer()
                 Text(verbatim: auth.apiBaseURL?.host() ?? (auth.isMock ? "Mock" : "None"))
                     .foregroundStyle(theme.colors.label3)
@@ -782,7 +858,7 @@ private struct DeveloperSection: View {
             // No Cloud on the iPhone for now (CloudGate): no Cloud backend to name.
             if CloudGate.enabled {
                 HStack {
-                    SettingsLabel("Cloud backend", symbol: "cloud")
+                    SettingsLabel("Cloud backend")
                     Spacer()
                     Text(verbatim: cloudBackend?.label ?? "None")
                         .foregroundStyle(theme.colors.label3)
@@ -795,7 +871,7 @@ private struct DeveloperSection: View {
                 Button(role: .destructive) {
                     exit(0)
                 } label: {
-                    SettingsLabel("Quit to apply", symbol: "arrow.clockwise")
+                    SettingsLabel("Quit to apply", action: "arrow.clockwise")
                 }
             }
         } header: {
@@ -813,12 +889,21 @@ private struct DeveloperSection: View {
 
 /// "Version 1.0 (123) · tag", centered, text only.
 struct VersionFooter: View {
-    var body: some View {
+    /// The marketing version alone ("1.0"): the root's About value.
+    static var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+    }
+
+    /// "Version 1.0 (123) · tag".
+    static var line: String {
         let info = Bundle.main.infoDictionary ?? [:]
-        let version = info["CFBundleShortVersionString"] as? String ?? "1.0"
         let build = info["CFBundleVersion"] as? String ?? "1"
         let tag = (info["CmuxMobileTag"] as? String).flatMap { $0.isEmpty ? nil : $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
-        Text(verbatim: "Version \(version) (\(build))" + (tag.map { " · \($0)" } ?? ""))
+        return "Version \(version) (\(build))" + (tag.map { " · \($0)" } ?? "")
+    }
+
+    var body: some View {
+        Text(verbatim: Self.line)
             .font(theme.type.legal)
             .foregroundStyle(theme.colors.label3)
             .multilineTextAlignment(.center)

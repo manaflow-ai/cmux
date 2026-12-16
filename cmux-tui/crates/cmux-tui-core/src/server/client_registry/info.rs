@@ -8,7 +8,6 @@ use super::super::ClientIdentityWire;
 use super::super::GUARDED_BROWSER_POINTER_CAPABILITY;
 use super::super::HOST_GRID_VIEW_CAPABILITY;
 use super::super::LOOPBACK_FORWARD_CAPABILITY;
-use super::super::loopback_forward::REMOTE_EGRESS_CAPABILITY;
 use super::super::OPEN_DEVICE_KINDS_CAPABILITY;
 use super::super::SHARED_SIZING_CAPABILITY;
 use super::super::SIZING_VIEW_DETACH_CAPABILITY;
@@ -20,6 +19,7 @@ use super::super::VIEW_ATTACHMENT_LEASE_CAPABILITY;
 #[cfg(unix)]
 use super::super::agent_session_attach;
 use super::super::conversation_tabs_wire;
+use super::super::loopback_forward::REMOTE_EGRESS_CAPABILITY;
 use super::{ClientRegistry, ClientTransport, clamp_client_label};
 use crate::mux::ClientSizingIdentity;
 use crate::panic_free::RecoverPoison;
@@ -141,6 +141,10 @@ impl ClientRegistry {
                     || capability == super::super::SCREEN_DEVICE_IDENTITY_CAPABILITY
                     || capability == super::super::AGENT_PRESENCE_REPLAY_CAPABILITY
                     || capability == super::super::TREE_SELECTION_DELTAS_CAPABILITY
+                    // The sidebar document's changed rows on `subscribe` (server/sidebar_doc_follow.rs).
+                    || capability == super::super::cmd_subscribe::SIDEBAR_DOC_DELTAS_CAPABILITY
+                    // The personal rows' change set on `personal-changed` (server/personal_follow.rs).
+                    || capability == super::super::cmd_subscribe::PERSONAL_DELTAS_CAPABILITY
                     || capability == super::super::FRONTEND_BROWSER_TABS_CAPABILITY
                     || (capability == super::super::conversation_runs::CONVERSATION_RUNS_CAPABILITY
                         || capability
@@ -163,18 +167,26 @@ impl ClientRegistry {
                     || capability == "cloud-mobile-chat-v1"
                     // A paired phone's daemon lane, as the Mac's mobile host marks it
                     // (`AcpmuxSocket::for_client`): its agent verbs reach acpmux as the phone.
-                    || capability == agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY
+                    || capability == super::PHONE_LANE_CAPABILITY
                     // A phone opens a link a program asks for (server/phone_link.rs).
                     || capability == super::super::phone_link::CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_SLIM_CAPABILITY
+                    || capability == super::super::LIST_WORKSPACES_SLIM_V2_CAPABILITY
+                    || capability == super::super::LIST_WORKSPACES_ROW_DIGEST_CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_SNAPSHOT_CAPABILITY
             }));
             record.writer.negotiate_conversation_tabs(record.capabilities.iter());
             let declared =
                 |name: &str| record.capabilities.iter().any(|capability| capability == name);
             record.writer.set_row_shape(
-                if declared(super::super::LIST_WORKSPACES_SLIM_CAPABILITY) {
+                if declared(super::super::LIST_WORKSPACES_SLIM_V2_CAPABILITY)
+                    && declared(super::super::LIST_WORKSPACES_ROW_DIGEST_CAPABILITY)
+                {
+                    super::super::tree_json::RowShape::Slim2Stamped
+                } else if declared(super::super::LIST_WORKSPACES_SLIM_V2_CAPABILITY) {
+                    super::super::tree_json::RowShape::Slim2
+                } else if declared(super::super::LIST_WORKSPACES_SLIM_CAPABILITY) {
                     super::super::tree_json::RowShape::Slim
                 } else if declared(super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY) {
                     super::super::tree_json::RowShape::OmitEmpty
@@ -227,11 +239,11 @@ impl ClientRegistry {
     /// mobile host first declared [`PHONE_LANE_CAPABILITY`] on it ([`Self::note_phone_lane`]).
     /// None for any other client.
     ///
-    /// [`PHONE_LANE_CAPABILITY`]: agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY
+    /// [`PHONE_LANE_CAPABILITY`]: super::PHONE_LANE_CAPABILITY
     pub(crate) fn phone_lane_device(&self, client: u64) -> Option<String> {
         let state = self.state.lock().recover_poison();
         let record = state.clients.get(&client)?;
-        let lane = agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY;
+        let lane = super::PHONE_LANE_CAPABILITY;
         if !record.capabilities.contains(lane) {
             return None;
         }
@@ -241,11 +253,11 @@ impl ClientRegistry {
     /// Records, once, the phone a daemon lane serves: the device id the connection had when it
     /// first declared [`PHONE_LANE_CAPABILITY`]. A later `set-client-info` names no other phone.
     ///
-    /// [`PHONE_LANE_CAPABILITY`]: agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY
+    /// [`PHONE_LANE_CAPABILITY`]: super::PHONE_LANE_CAPABILITY
     pub(in crate::server) fn note_phone_lane(&self, client: u64) {
         let mut state = self.state.lock().recover_poison();
         let Some(record) = state.clients.get_mut(&client) else { return };
-        let lane = agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY;
+        let lane = super::PHONE_LANE_CAPABILITY;
         if record.phone_lane.is_none() && record.capabilities.contains(lane) {
             record.phone_lane = Some(record.identity.device_id.clone().unwrap_or_default());
         }

@@ -181,9 +181,9 @@ async fn session_info(client: Option<&Client>, id: &str) -> SessionInfo {
 }
 
 // On every platform (process_owner, which Windows builds too, reads them); kept here by name.
-pub(crate) use crate::process_owner::refused_as_no_session;
 #[cfg(all(test, acpmux_tests_cli))] // only the census tests (mod tests below) name it here
 pub(crate) use crate::process_owner::is_no_session;
+pub(crate) use crate::process_owner::refused_as_no_session;
 
 /// The most of one argument a trimmed census row keeps, and the most arguments it keeps.
 const ARG_KEEP_BYTES: usize = 256;
