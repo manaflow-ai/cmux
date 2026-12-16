@@ -94,15 +94,16 @@ async fn an_earlier_port_the_predecessor_still_holds_is_served_once_it_lets_go()
     drop(predecessor);
     g.keep("chat-h", launch(home.path())).unwrap();
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "harness"}}});
+    // Waits on the gateway's own record of the port, not a probe connection of the test's own.
     let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if tokio::net::TcpStream::connect(("127.0.0.1", stranded)).await.is_ok() {
-            let answer = rpc_at(&g, stranded, "chat-h", init).await;
-            assert_eq!(answer.pointer("/result/serverInfo/name"), Some(&json!("fake")));
-            assert_eq!(g.recovered_ports(), vec![stranded], "served once it was let go");
-            return;
-        }
-        assert!(Instant::now() < deadline, "the old port never answered: ECONNREFUSED");
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    while g.recovered_ports() != vec![stranded] {
+        assert!(Instant::now() < deadline, "the old port was never bound again: ECONNREFUSED");
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    let answer = rpc_at(&g, stranded, "chat-h", init).await;
+    assert_eq!(
+        answer.pointer("/result/serverInfo/name"),
+        Some(&json!("fake")),
+        "the old port answers once it is let go, instead of ECONNREFUSED"
+    );
 }
