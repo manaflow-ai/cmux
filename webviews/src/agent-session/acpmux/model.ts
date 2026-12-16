@@ -1499,6 +1499,8 @@ export type AcpmuxSnapshot = {
     approvedPlan?: ApprovedPlan;
     /// A Cloud v2 chat's thread as its bridge last said it (cloudV2.ts `cloudV2Meta`); unset for every other chat.
     cloudV2?: import("./cloudV2").CloudV2Meta;
+    /** Inference mode originally authorized for this chat. It persists across a resume or history fork. */
+    inferenceMode?: "free" | "free_zdr" | "zdr";
     harness?: string;
     /// Harness family acpmux files the session under (`codex`, `opencode`, ...), if stated.
     family?: string;

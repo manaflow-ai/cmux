@@ -106,13 +106,36 @@ pub fn params_rule_violation(
     {
         return Some("_meta.acpmux.peer is not a machine name".into());
     }
+    // Only the three cmux routes can be pinned. The daemon also checks the resolved
+    // destination (and, for set_model, the existing session's harness).
+    if let Some(mode) = acpmux.get("inferenceMode") {
+        let harness = match method {
+            "session/new" => acpmux.get("harness"),
+            "acp.session.fork" if params.get("live") == Some(&Value::Bool(true)) => {
+                params.get("harness")
+            }
+            _ => None,
+        };
+        if !matches!(mode.as_str(), Some("free" | "free_zdr" | "zdr"))
+            || (method != "session/set_model"
+                && !matches!(
+                    harness.and_then(Value::as_str),
+                    Some("cmux" | "cmux-models" | "cloud-v2")
+                ))
+        {
+            return Some("invalid _meta.acpmux.inferenceMode".into());
+        }
+    }
     // A start's model is a spawn parameter (Claude Code's `--model`, `${model}`
     // in a harness's argv or env): one model id, never a flag or anything else.
     if method != "session/new" {
         return None;
     }
     let harness = acpmux.get("harness").and_then(Value::as_str).unwrap_or_default();
-    if acpmux.get("model").is_some_and(|m| m.as_str().is_none_or(|id| !is_model_id(id, Some(harness)))) {
+    if acpmux
+        .get("model")
+        .is_some_and(|m| m.as_str().is_none_or(|id| !is_model_id(id, Some(harness))))
+    {
         return Some("_meta.acpmux.model is not a model id".into());
     }
     acpmux

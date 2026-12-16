@@ -19,7 +19,7 @@ import type {
   SessionOptions,
   ToolContent,
 } from "@cloud-ts/protocol";
-import { SIZES } from "@cloud-ts/protocol";
+import { changesInferenceMode, isInferenceMode, NEW_INFERENCE_CHAT, SIZES } from "@cloud-ts/protocol";
 import { GITHUB_NS, type GithubProxyRequest } from "@cloud-ts/protocol/ext/github";
 import {
   MODEL_LOGIN_EVENT,
@@ -142,13 +142,13 @@ export function keptHarnesses(statePath: string, baseUrl: string): HarnessInfo[]
  */
 export function withIncludedModels<M extends { id: string; name: string }>(
   models: readonly M[],
-  offers: readonly { agent: string; model: string; name?: string }[],
+  offers: readonly { agent: string; model: string; name?: string; creditsRequired?: boolean }[],
   agents: readonly string[],
 ): (M | { id: string; name: string })[] {
   const out: (M | { id: string; name: string })[] = [...models];
   for (const offer of offers) {
     const id = `${offer.agent}/${offer.model}`;
-    if (!agents.includes(offer.agent) || out.some((m) => m.id === id)) continue;
+    if (offer.creditsRequired || !agents.includes(offer.agent) || out.some((m) => m.id === id)) continue;
     out.push({ id, name: offer.name ?? offer.model });
   }
   return out;
@@ -369,7 +369,8 @@ export class Bridge {
   // ---------- ACP: requests from cmux ----------
 
   private async onRequest(method: string, p: Json): Promise<unknown> {
-    this.log(`<- ${method} ${JSON.stringify(p).slice(0, 4000)}`);
+    // Request bodies can contain prompts, credentials, file contents and tool results.
+    this.log(`<- ${method}`);
     return this.t.span(method, () => this.route(method, p));
   }
 
@@ -421,7 +422,7 @@ export class Bridge {
   }
 
   private onNotify(method: string, p: Json) {
-    this.log(`<- (notify) ${method} ${JSON.stringify(p).slice(0, 500)}`);
+    this.log(`<- (notify) ${method}`);
     if (method === "session/cancel") this.cancel(String(p.sessionId ?? ""));
   }
 
@@ -496,8 +497,10 @@ export class Bridge {
     const id = `cv2_${crypto.randomUUID().replaceAll("-", "")}`;
     const explicitChat = explicitChatOf(p);
     const chat = explicitChat ?? this.chat;
+    const inferenceMode = inferenceModeOf(p);
     const rec: SessionRecord = {
       agent: this.o.agent,
+      ...(inferenceMode ? { inferenceMode } : {}),
       mode: "default",
       // The person's default size (Settings, Default Machine Size) when the environment names none; a pick of
       // the chat's own replaces it (`cloud_machine_size`).
@@ -590,7 +593,8 @@ export class Bridge {
     const id = `cv2_${crypto.randomUUID().replaceAll("-", "")}`;
     const rec: SessionRecord = {
       agent: thread.agent,
-      model: parent.model,
+      model: thread.model ?? parent.model,
+      inferenceMode: routeMode(thread.inferenceMode) ?? parent.inferenceMode,
       effort: parent.effort,
       mode: parent.mode,
       size: parent.size,
@@ -645,8 +649,16 @@ export class Bridge {
     try {
       thread = await this.within(this.client.thread(before.record.threadId!), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread");
     } catch (e) {
-      // A thread Cloud no longer has: the chat starts again, from its transcript.
-      if (e instanceof CloudError && e.status === 404 && !cloudOff(e)) return blocks;
+      // A deleted thread can be restored from its transcript only under its previous restriction.
+      if (e instanceof CloudError && e.status === 404 && !cloudOff(e)) {
+        if (before.record.inferenceMode) {
+          if (changesInferenceMode(before.record.inferenceMode, s.inferenceMode)) throw new RpcError(-32602, NEW_INFERENCE_CHAT);
+          s.inferenceMode = before.record.inferenceMode;
+          s.model ??= before.record.model;
+          this.persist(s);
+        }
+        return blocks;
+      }
       throw e;
     }
     this.log(`rejoin: ${s.id} goes on in ${thread.id} (was ${before.id})`);
@@ -664,28 +676,34 @@ export class Bridge {
     return s;
   }
 
-  private includedOffers?: { at: number; offers: { agent: string; model: string; name?: string; efforts?: string[]; defaultEffort?: string }[] };
+  private includedOffers?: { at: number; offers: { agent: string; model: string; name?: string; efforts?: string[]; defaultEffort?: string; inferenceMode?: SessionRecord["inferenceMode"]; creditsRequired?: boolean }[] };
   /**
    * Whether a picked model is one the plan includes (the control plane's offer). Included models are named by their
    * provider (`particle-ai/particle-1`), so a harness's own model names are never asked about.
    */
   private async includedPick(agent: string, model: string): Promise<boolean> {
+    return !!(await this.includedOffer(agent, model));
+  }
+
+  private async includedOffer(agent: string, model: string) {
     const name = model.startsWith(`${agent}/`) ? model.slice(agent.length + 1) : model;
-    if (!name.includes("/")) return false;
+    if (!name.includes("/")) return undefined;
     if (!this.includedOffers || Date.now() - this.includedOffers.at > 60_000) {
       await this.readIncludedOffers();
     }
-    return this.includedOffers!.offers.some((o) => o.agent === agent && o.model === name);
+    return this.includedOffers!.offers.find((o) => o.agent === agent && o.model === name);
   }
 
   private async readIncludedOffers() {
-    const said = await this.client.call<{ offer?: { agent?: unknown; model?: unknown; name?: unknown; efforts?: unknown; default_effort?: unknown }[] }>("GET", "/v1/model-route/inference").catch(() => undefined);
+    const said = await this.client.call<{ offer?: { agent?: unknown; model?: unknown; name?: unknown; efforts?: unknown; default_effort?: unknown; inference_mode?: unknown; credits_required?: unknown }[] }>("GET", "/v1/model-route/inference").catch(() => undefined);
     const offers = (Array.isArray(said?.offer) ? said.offer : []).flatMap((o) =>
       typeof o.agent === "string" && typeof o.model === "string"
         ? [
             {
               agent: o.agent,
               model: o.model,
+              ...(routeMode(o.inference_mode) ? { inferenceMode: routeMode(o.inference_mode) } : {}),
+              ...(o.credits_required === true ? { creditsRequired: true } : {}),
               ...(typeof o.name === "string" && o.name ? { name: o.name } : {}),
               ...(Array.isArray(o.efforts) && o.efforts.every((e) => typeof e === "string") && o.efforts.length ? { efforts: o.efforts as string[], defaultEffort: typeof o.default_effort === "string" ? o.default_effort : (o.efforts[0] as string) } : {}),
             },
@@ -910,12 +928,20 @@ export class Bridge {
     const s = this.session(p);
     if (!value) throw new RpcError(-32602, `no ${key} given`);
     if (key === "size" && s.threadId) throw new RpcError(-32602, "the chat's machine size is fixed once it has started");
-    const before = { agent: s.agent, model: s.model, effort: s.effort, mode: s.mode, size: s.size, config: s.config };
+    const before = { agent: s.agent, model: s.model, inferenceMode: s.inferenceMode, effort: s.effort, mode: s.mode, size: s.size, config: s.config };
     let sent = value;
     if (key === "mode") s.mode = value as PermissionMode;
     else if (key === "model") {
       // `<agent>/<model>` picks the agent too; `<agent>/default` is the agent's own default model.
       const [agent, model] = splitModel(value);
+      const offer = model ? await this.includedOffer(agent ?? s.agent, model) : undefined;
+      const selected = inferenceModeOf(p);
+      const sameModel = (agent ?? s.agent) === s.agent && model === s.model;
+      // Replaying a selection after restore must not silently replace a free trial with retained data or credits.
+      const hasContext = !!(s.threadId || s.forkOf);
+      if (hasContext && changesInferenceMode(s.inferenceMode, selected)) throw new RpcError(-32602, NEW_INFERENCE_CHAT);
+      const keep = hasContext || sameModel || !s.model ? s.inferenceMode : undefined;
+      if (offer?.creditsRequired && !keep && selected !== "free" && selected !== "free_zdr") throw new RpcError(-32602, "This model requires a confirmed prepaid credit selection.");
       if (agent && agent !== s.agent) {
         if (s.threadId) throw new RpcError(-32602, `this chat runs ${s.agent}; start a new chat for ${agent}`);
         s.agent = agent;
@@ -923,18 +949,19 @@ export class Bridge {
         s.config = undefined;
       }
       s.model = model;
+      s.inferenceMode = selected ?? keep ?? offer?.inferenceMode;
       sent = model ?? "";
     } else if (key === "effort") s.effort = value as Effort;
     else if (key === "config") s.config = { ...s.config, [configId]: value };
     else s.size = value as MachineSize;
     // The pick the chat has already (cmux says the mode again whenever it opens a chat): nothing to
     // send, and no reason to wake a paused machine or to wait on one that is gone.
-    const same = key === "config" ? before.config?.[configId] === value : key !== "size" && key !== "model" ? before[key] === value : key === "model" && before.agent === s.agent && before.model === s.model;
+    const same = key === "config" ? before.config?.[configId] === value : key !== "size" && key !== "model" ? before[key] === value : key === "model" && before.agent === s.agent && before.model === s.model && before.inferenceMode === s.inferenceMode;
     if (s.threadId && sent && key !== "size" && !same) {
       // A running thread's pick changes on the machine. What the harness refuses is said, and
       // the picker stays where it was.
       try {
-        await this.configure(s, key === "config" ? { config: { [configId]: sent } } : { [key]: sent });
+        await this.configure(s, key === "config" ? { config: { [configId]: sent } } : key === "model" ? { model: sent, inferenceMode: s.inferenceMode } : { [key]: sent });
       } catch (e) {
         Object.assign(s, before);
         throw e;
@@ -945,7 +972,7 @@ export class Bridge {
   }
 
   /** `POST /v1/threads/:id/config`, then the machine's answer: a `config` event, with `error` events for what it refused. */
-  private async configure(s: Session, patch: { model?: string; effort?: string; mode?: string; config?: Record<string, string> }) {
+  private async configure(s: Session, patch: { model?: string; inferenceMode?: SessionRecord["inferenceMode"]; effort?: string; mode?: string; config?: Record<string, string> }) {
     try {
       if (!s.subscribed) this.subscribe(s, await this.within(this.lastSeq(s), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread"));
       const answered = new Promise<void>((resolve, reject) => {
@@ -1000,6 +1027,7 @@ export class Bridge {
     s.threadId = thread.id;
     s.thread = thread;
     s.agent = thread.agent;
+    s.inferenceMode = routeMode(thread.inferenceMode) ?? s.inferenceMode;
     this.byThread.set(thread.id, s);
     const repo = thread.repo ?? s.repo;
     this.extras.github.bindThread(thread.id, {
@@ -1062,7 +1090,7 @@ export class Bridge {
           brings && s.cwd ? this.t.span("start.folder", () => folderStart(this.client, s.cwd!, (l) => this.log(l), { statePath: this.o.statePath, env: this.o.env })) : undefined;
         reading?.catch(() => {});
         // The person's own model login, as the first Cloud sends it with an agent's start (model-login.ts).
-        const login = this.t.span("start.login", () => this.logins.forStart(s.id, s.agent, s.model));
+        const login = this.t.span("start.login", async () => s.inferenceMode ? undefined : this.logins.forStart(s.id, s.agent, s.model));
         login.catch(() => {});
         // The thread's events come over a socket: opened now, it is up by the time the thread exists.
         void this.auth.ready(0).then((signedIn) => signedIn && s.turn === turn && this.connect());
@@ -1109,6 +1137,7 @@ export class Bridge {
           prompt: text,
           agent: s.agent,
           model: s.model,
+          ...(s.inferenceMode ? { inferenceMode: s.inferenceMode } : {}),
           effort: s.effort,
           // "default" is the harness's own default mode (a harness may have no modes at all).
           ...(s.mode !== "default" ? { mode: s.mode } : {}),
@@ -1120,6 +1149,7 @@ export class Bridge {
           // The chat's own id: another computer, or this one without its state file, finds the thread by it.
           clientRef: s.id,
           ...extra,
+          ...(s.forkOf ? { forkSourceThreadId: s.forkOf.threadId } : {}),
           ...(forked ? { context: forked } : {}),
         };
         // The account's token reaches the model route before the thread's first model call.
@@ -1136,6 +1166,7 @@ export class Bridge {
         this.extras.started(thread, extra, s.repo);
         s.threadId = thread.id;
         s.thread = thread;
+        s.inferenceMode = routeMode(thread.inferenceMode) ?? s.inferenceMode;
         s.agent = thread.agent;
         // The thread's own first stage, until its events say where it is.
         if (s.stage === "prepare") s.stage = "machine";
@@ -1150,7 +1181,7 @@ export class Bridge {
         seen?.catch(() => {});
         // A control plane that restarted since the start holds no login for this thread: it gets it again first,
         // while the thread's place in its log is read.
-        const delivered = this.t.span("prompt.login", () => this.logins.deliver(s.id, s.threadId!, s.agent, s.model));
+        const delivered = this.t.span("prompt.login", async () => s.inferenceMode ? false : this.logins.deliver(s.id, s.threadId!, s.agent, s.model));
         if (seen) this.subscribe(s, await seen);
         await delivered;
         await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
@@ -1291,6 +1322,7 @@ export class Bridge {
             threadId: found.id,
             agent: found.agent,
             model: found.model ?? undefined,
+            inferenceMode: routeMode(found.inferenceMode),
             effort: found.effort ?? undefined,
             mode: found.mode ?? rec?.mode ?? "default",
             repo: found.repo ?? undefined,
@@ -1309,6 +1341,7 @@ export class Bridge {
     if (s.threadId) {
       try {
         s.thread = await this.within(this.client.thread(s.threadId), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread");
+        s.inferenceMode = routeMode(s.thread.inferenceMode) ?? s.inferenceMode;
       } catch (e) {
         // A thread Cloud no longer has (deleted, or another account's) is said as that, not as "not found".
         if (e instanceof CloudError && e.status === 404 && !cloudOff(e)) {
@@ -1379,6 +1412,10 @@ export class Bridge {
         const s = this.byThread.get(m.threadId);
         if (!s || !s.subscribed) return;
         s.thread = m.thread;
+        if (m.thread.inferenceMode && m.thread.inferenceMode !== s.inferenceMode) {
+          s.inferenceMode = m.thread.inferenceMode;
+          this.persist(s);
+        }
         const loading = s.loading;
         s.loading = undefined;
         // A load replays the log as history; any other snapshot (the first subscribe of a new
@@ -1397,6 +1434,10 @@ export class Bridge {
         if (!s || !s.subscribed) return;
         const was = s.thread;
         s.thread = m.thread;
+        if (m.thread.inferenceMode && m.thread.inferenceMode !== s.inferenceMode) {
+          s.inferenceMode = m.thread.inferenceMode;
+          this.persist(s);
+        }
         const repo = m.thread.repo ?? s.repo;
         this.extras.github.bindThread(m.thread.id, {
           sessionId: m.thread.sessionId,
@@ -1541,7 +1582,7 @@ export class Bridge {
         // The control plane no longer holds this chat's model login (it restarted) and the agent's model call is
         // waiting for it: send it again (protocol ext/model-route.ts MODEL_LOGIN_EVENT).
         if (ev.kind === MODEL_LOGIN_EVENT) {
-          if (live && s.threadId) void this.logins.deliver(s.id, s.threadId, s.agent, s.model);
+          if (live && s.threadId && !s.inferenceMode) void this.logins.deliver(s.id, s.threadId, s.agent, s.model);
           return;
         }
         // What the machine had no event for, as the harness sent it: a session update it does
@@ -1889,6 +1930,15 @@ export function promptText(blocks: unknown): string {
 }
 
 const obj = (v: unknown): Json | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : undefined);
+
+/** Only a restrictive mode is accepted from ACP. A model id alone cannot authorize spending credits. */
+const routeMode = (value: unknown): SessionRecord["inferenceMode"] => isInferenceMode(value) ? value : undefined;
+export function inferenceModeOf(p: Json): SessionRecord["inferenceMode"] {
+  const mode = obj(obj(p._meta)?.acpmux)?.inferenceMode;
+  if (mode === undefined) return undefined;
+  if (!isInferenceMode(mode)) throw new RpcError(-32602, "Unknown inference mode");
+  return mode;
+}
 
 /** Explicit acpmux chat id sent on `session/new`, `session/load` or `session/resume` (`_meta.acpmux.chatId`). */
 function explicitChatOf(p: Json): string | undefined {

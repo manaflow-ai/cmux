@@ -44,6 +44,10 @@ export default componentEntry<Props>({
       note: "Shared-data mode free for everyone signed in: the title says free, the lead says cmux keeps prompts and outputs to train models, and no multiple is shown.",
       props: { ...base, view: { ...base.view, free: true, multiplier: null } },
     },
+    "trial-ended": {
+      note: "A new chat after the free ZDR trial. Sharing needs a separate opt-in.",
+      props: { ...base, view: { ...base.view, free: true, trialEnded: true, multiplier: null } },
+    },
     "team-admin": {
       note: "A team admin's press also turns the mode on for the team; each member still agrees for themselves.",
       props: { ...base, view: { ...base.view, team: "admin_enables" } },

@@ -13,6 +13,8 @@ public nonisolated struct CloudIncludedInference: Sendable {
     public nonisolated enum Change: String, Sendable, CaseIterable {
         /// The person agrees to shared-data mode.
         case agree
+        /// A team admin agrees for themselves and enables the team in the same request.
+        case agreeTeam = "agree:team"
         /// The person goes back to zero data retention.
         case revoke
         /// A team admin allows shared-data mode for the team.
@@ -22,12 +24,13 @@ public nonisolated struct CloudIncludedInference: Sendable {
 
         /// Whether the change widens what leaves the person's hands (prompts may be kept by a provider): only the
         /// person's own press may ask for it. The other two only narrow.
-        public var widens: Bool { self == .agree || self == .teamOn }
+        public var widens: Bool { self == .agree || self == .agreeTeam || self == .teamOn }
 
         /// `PUT /v1/model-route/retention`'s body (cloud-ts protocol `InferenceRetentionChange`).
         public var body: JSONValue {
             switch self {
             case .agree: ["consent": true]
+            case .agreeTeam: ["consent": true, "team_enabled": true]
             case .revoke: ["consent": false]
             case .teamOn: ["team_enabled": true]
             case .teamOff: ["team_enabled": false]
@@ -62,9 +65,18 @@ public nonisolated struct CloudIncludedInference: Sendable {
     public static let checkoutPath = "v1/model-route/credits/checkout"
 
     private let call: Call
+    private let verify: @Sendable () async -> Void
 
-    /// - Parameter call: The control plane's calls as the signed-in person.
+    /// The control plane's calls as the signed-in person, on a host without device verification.
     public init(call: @escaping Call) {
+        self.init(verify: {}, call: call)
+    }
+
+    /// - Parameters:
+    ///   - verify: Recheck free eligibility on this Mac when a successful agreement requires device verification.
+    ///   - call: The control plane's calls as the signed-in person.
+    public init(verify: @escaping @Sendable () async -> Void, call: @escaping Call) {
+        self.verify = verify
         self.call = call
     }
 
@@ -75,7 +87,11 @@ public nonisolated struct CloudIncludedInference: Sendable {
 
     /// Sends `change`, then answers the status after it. A refused change throws and nothing is read.
     public func set(_ change: Change) async throws -> JSONValue {
-        _ = try await Self.object(call("PUT", Self.retentionPath, JSONEncoder().encode(change.body)))
+        let saved = try await Self.object(call("PUT", Self.retentionPath, JSONEncoder().encode(change.body)))
+        if change == .agree || change == .agreeTeam, saved["active"]?.boolValue == true,
+           saved["hardware_attestation_required"]?.boolValue == true {
+            await verify()
+        }
         return try await status()
     }
 

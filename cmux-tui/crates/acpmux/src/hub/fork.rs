@@ -396,6 +396,10 @@ impl Hub {
             }
             None => (None, None),
         };
+        // Validate before any history is copied or a child process starts.
+        let next = target.as_ref().map_or(parent_meta.harness.as_str(), |t| t.agent.as_str());
+        let mut session_env = session_env;
+        crate::session_env::inference::fork(&parent_meta.session_env, next, &mut session_env)?;
         // These forks do not carry the source's model connection. Refuse before copying
         // history that the new agent would otherwise replay on the machine's default.
         if !empty

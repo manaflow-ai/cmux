@@ -44,7 +44,7 @@ pub const CMUX_MODELS_DEFAULT_MODEL: &str = "particle-ai/particle-1";
 /// "particle must also be able to run on cmux as well... also on local"). It is the profile
 /// Settings > Agents > Add > Endpoint > cmux models writes: Claude Code (`claude` on PATH, `None`:
 /// nothing added) at `<platform>/v1/inference`, each request signed with a short-lived cmux access
-/// token through `cmux auth token` (`apiKeyHelper`), so no key or token is in the profile, an env
+/// token through `cmux auth token --inference` (`apiKeyHelper`), so no key or token is in the profile, an env
 /// or on disk; a signed-out person's turn is refused with the sign-in fix, and the router admits
 /// only a cmux client's token (the install grant). `platform` is the cmux platform the app runs
 /// against (`CMUX_PLATFORM_ORIGIN`, which the app sets from its Cloud selection): only one of the
@@ -179,6 +179,11 @@ pub fn bundled_cloud_v2(argv: &[String]) -> bool {
 /// installed: `claude`, `codex`, `gemini`... A new session's start reads PATH again only
 /// for such a name (`hub/rediscover.rs`); any other name (a typo) keeps its refusal at once.
 pub fn discoverable(head: &str) -> bool {
+    // Installing Claude Code also makes the built-in endpoint discoverable. The rescan still
+    // requires the app's own platform and never overrides an existing profile.
+    if head == CMUX_MODELS_PROFILE {
+        return true;
+    }
     static NAMES: std::sync::OnceLock<std::collections::BTreeSet<String>> =
         std::sync::OnceLock::new();
     NAMES

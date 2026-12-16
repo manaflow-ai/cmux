@@ -1014,8 +1014,12 @@ export function ModelPicker(given: ModelPickerProps) {
   refreshCloudServedRef.current = refreshCloudServed;
   const shown = open || quickOpen;
   useRefreshOnPickerOpen(shown);
+  const onPickerOpen = useRef(props.onPickerOpen);
+  onPickerOpen.current = props.onPickerOpen;
   useEffect(() => {
-    if (shown) refreshCloudServedRef.current?.();
+    if (!shown) return;
+    refreshCloudServedRef.current?.();
+    onPickerOpen.current?.();
   }, [shown]);
   if (modelsNeeded && !hasOpened) setHasOpened(true);
   const [openHeight, setOpenHeight] = useState<number>();
@@ -2853,7 +2857,11 @@ export function ModelPicker(given: ModelPickerProps) {
                 )}
                 {selected && !searching && !starredView && missingHere(selected) ? (
                   <>
-                    <div className={emptyNote}>{t("harnesses.notInstalledNamed", { agent: selected.name })}</div>
+                    <div className={emptyNote}>
+                      {t("harnesses.notInstalledNamed", {
+                        agent: selected.id === "cmux" ? agentDisplayName("claude") : selected.name,
+                      })}
+                    </div>
                     {(installHere(selected) ?? onAddAgent) && (
                       <Button
                         bare

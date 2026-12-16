@@ -68,14 +68,15 @@ public nonisolated struct CmuxFeatureFlag: Sendable, Hashable {
         defaultBool: false
     )
 
-    // FLAG(key: particle-inference-release, owner: austinywang, reviewBy: 2027-03-09, defaultWhenUnavailable: false)
-    /// Shows Particle, cmux's free hosted non-ZDR inference: the composer's included models, the inference consent
-    /// sheet, the cmux models endpoint preset, and the AI models usage meter.
+    // FLAG(key: particle-inference-release, owner: austinywang, reviewBy: 2027-03-09, defaultWhenUnavailable: true)
+    /// Shows Particle's standard and zero-data-retention options, the composer's included models, the inference consent
+    /// sheet, the cmux models endpoint preset, and the AI models usage meter. Particle is available to ordinary
+    /// users when the public flag is absent. An explicit server or local false still closes it.
     public static let particleInference = CmuxFeatureFlag(
         key: "particle-inference-release",
         owner: "austinywang",
         reviewBy: "2027-03-09",
-        defaultBool: false
+        defaultBool: true
     )
 
     // FLAG(key: pricing-release, owner: austinywang, reviewBy: 2027-03-09, defaultWhenUnavailable: false)

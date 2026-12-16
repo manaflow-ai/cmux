@@ -50,6 +50,8 @@ export type ModelPickerProps = {
   /// The delivered catalog's search words (modelQuery.ts `SearchWords`): other spellings of efforts and
   /// modes, and models' other names, added to the built-in ones.
   searchWords?: SearchWords;
+  /** Both the compact menu and the full picker may open from a shortcut. */
+  onPickerOpen?(): void;
   onLand(model: string, effort?: string): void;
   onEffort(value: string): void;
   fastMode?: {

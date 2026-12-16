@@ -10,7 +10,7 @@ import { type CatalogAnswer, catalogAsk, readCatalog, references, resolveRefs } 
 import { type GithubPicker, GithubLogin, ghAccountsSoon, githubPicker, useMyGitHubLogin } from "./github.ts";
 import { type MachineList, machineList, machinePick, machinesAsk, wakeForStart } from "./machines.ts";
 import { hostIdOf, serveChats } from "./host.ts";
-import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
+import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, checkMovePolicy, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
 import { PREWARM_ASK_WAIT_MS, Prewarmer, prewarmTarget } from "./prewarm.ts";
 import type { SessionRecord, SessionStore } from "./state.ts";
 
@@ -289,6 +289,8 @@ export class Extras {
     if (value !== "here" && value !== "auto" && value !== "cloud") throw new Error(`cloud_policy takes here, auto or cloud, not ${value}`);
     const entry = this.registry.find(s.id) ?? (s.movedChat ? this.registry.find(s.movedChat) : undefined);
     if (!entry) throw new Error("this chat started in Cloud and stays there");
+    // Allow disabling AutoCloud at the current location without requiring a transfer.
+    if (value === "auto" || (value === "here" ? "local" : "cloud") !== entry.place) await checkMovePolicy(this.deps, entry);
     const r = await setPolicy(this.host.client, entry.chatId, value);
     this.registry.put({ ...entry, policy: r.chat.policy });
     if (r.action.action === "bring_back" && value === "here") this.move(s, "here");

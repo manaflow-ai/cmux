@@ -94,6 +94,11 @@ impl Hub {
         });
         let mut params = json!({"cwd": meta.cwd, "mcpServers": servers});
         crate::agent_tools::send_person_entry_env(&mut params, entry_env);
+        if meta.harness == crate::config::CLOUD_V2_PROFILE
+            && let Some(mode) = meta.session_env.get(crate::session_env::inference::KEY)
+        {
+            super::merge_mux_meta(&mut params, json!({"inferenceMode": mode}));
+        }
         if let Some(dirs) = super::additional_dirs::acp_value(meta) {
             params.set(super::additional_dirs::FIELD, dirs);
         }
@@ -311,7 +316,10 @@ impl Hub {
         }
         let requested_claude_team = launch_requires_claude_team(meta) && ci_model_stub.is_none();
         for (k, v) in &meta.session_env {
-            if requested_claude_team && k == "CMUX_CLAUDE_AUTH" {
+            if k == crate::session_env::inference::KEY
+                || k == crate::session_env::inference::HISTORY
+                || (requested_claude_team && k == "CMUX_CLAUDE_AUTH")
+            {
                 continue;
             }
             p.env.insert(k.clone(), v.clone());
@@ -1029,6 +1037,7 @@ impl Hub {
         if super::policy_mode::asks_opencode(meta, profile, default_policy) {
             p.env.insert(crate::opencode_ask::MARKER.to_owned(), "1".to_owned());
         }
+        crate::session_env::inference::apply(&meta.session_env, &meta.harness, &mut p)?;
         Ok((p, digest, account_home))
     }
 

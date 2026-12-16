@@ -5,7 +5,7 @@ import { CloudError } from "@cloud-ts/client";
 import type { AgentKind, MachineSize, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import { type BringBackResult, type MoveChat, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, getChat, moveToCloud, presence, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
-import type { LocalChats } from "./acpmux.ts";
+import type { LocalChat, LocalChats } from "./acpmux.ts";
 
 // Move to Cloud, Bring Back and AutoCloud for cmux chats, on Cloud v2.
 //
@@ -118,6 +118,26 @@ export function stepper(now: () => number = () => performance.now()): { step: Mo
 
 const runStep = <T>(d: { step?: MoveStep }, name: string, work: () => Promise<T>): Promise<T> => (d.step ? d.step(name, work) : work());
 
+// MoveManifest v1 resumes the whole harness transcript but carries no inference restriction.
+// A destination's default could share a private history or charge a free chat.
+const moveRefusal = "Moving this chat would lose its privacy or billing settings. Start a new chat at the destination instead.";
+function checkRoute(chat: Pick<LocalChat, "inferenceMode">) {
+  if (chat.inferenceMode !== undefined) throw new Error(moveRefusal);
+}
+
+async function checkCloudRoute(d: MoveDeps, entry: MoveEntry) {
+  const threadId = entry.threadId ?? (await getChat(d.client, entry.chatId)).chat.threadId;
+  if (!threadId) throw new Error(moveRefusal);
+  checkRoute(await d.client.thread(threadId));
+}
+
+/** The picker and the CLI must both check the current holder before enabling a transfer. */
+export async function checkMovePolicy(d: MoveDeps, entry: MoveEntry) {
+  if (entry.place === "cloud") return checkCloudRoute(d, entry);
+  if (!entry.local) throw new Error(moveRefusal);
+  checkRoute(await d.local.get(entry.local));
+}
+
 export type MoveDeps = {
   client: CloudClient;
   registry: MoveRegistry;
@@ -159,6 +179,7 @@ export function failureOf(e: unknown): MoveFailure {
  */
 export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: MovePolicy; interrupt?: boolean; prompt?: string } = {}): Promise<{ entry: MoveEntry; thread: ThreadInfo; skipped: string[] }> {
   const chat = await runStep(d, "local_get", () => d.local.get(sessionId));
+  checkRoute(chat);
   if (chat.working && !o.interrupt) throw new CloudError(409, "a turn is running in this chat; wait for it to end, then move the chat");
   await runStep(d, "local_stop", () => d.local.stop(sessionId, { interrupt: o.interrupt }));
   try {
@@ -197,13 +218,24 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
  * the local harness resumes the session. A folder that changed here refuses (`conflict`, with
  * the files) unless `force`, which keeps the old state under a backup ref.
  */
-export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boolean; interrupt?: boolean; chat?: MoveChat } = {}): Promise<{ entry: MoveEntry; result: BringBackResult }> {
-  const result = await bringBack(d.client, entry.chatId, { cwd: entry.cwd, home: d.home, force: o.force, interrupt: o.interrupt, step: d.step, ...(o.chat ? { chat: o.chat } : {}) });
+export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boolean; interrupt?: boolean; chat?: MoveChat } = {}): Promise<{ status: "moved" | "already"; entry: MoveEntry; result: BringBackResult }> {
+  const chat = o.chat ?? (await runStep(d, "register", () => getChat(d.client, entry.chatId))).chat;
+  if (chat.place === "cloud") {
+    if (!chat.threadId) throw new Error(moveRefusal);
+    checkRoute(await d.client.thread(chat.threadId));
+  }
+  const result = await bringBack(d.client, entry.chatId, { cwd: entry.cwd, home: d.home, force: o.force, interrupt: o.interrupt, step: d.step, chat });
+  // Two movers can commit the same copy successfully. If AutoCloud already brought this
+  // session home, keep its registry entry and let that mover alone wake the local harness.
+  const current = d.registry.find(entry.chatId);
+  if (entry.place === "cloud" && current?.place === "local" && current.agentSessionId === entry.agentSessionId) {
+    return { status: "already", entry: current, result };
+  }
   const next = d.registry.put({ ...entry, place: "local", policy: result.chat.policy });
   // The local harness loads its session again, now with the turns made in Cloud.
   if (entry.local) await runStep(d, "local_resume", () => d.local.resume(entry.local!)).catch((e) => d.log?.(`resume ${entry.local}: ${(e as Error).message}`));
   d.log?.(`brought ${entry.chatId} back${result.backupRef ? ` (previous local state: ${result.backupRef})` : ""}`);
-  return { entry: next, result };
+  return { status: "moved", entry: next, result };
 }
 
 /** Make sure a `cloud-v2` chat shows the entry's thread: the one that did before, or a new one the daemon opens. */
@@ -267,6 +299,7 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
     // The policy call answers the chat as a read would: the bring back starts from it, one round trip fewer.
     let chat: MoveChat | undefined;
     if (entry.policy !== "here") {
+      if (entry.place === "cloud") await checkCloudRoute(d, entry);
       chat = (await runStep(d, "set_policy", () => setPolicy(d.client, entry!.chatId, "here"))).chat;
       // The answer says where the chat is now. An Auto chat comes home by itself while this computer is awake
       // (AutoCloud, in another process): it may be home already though the entry read before said Cloud.
@@ -275,7 +308,7 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
     if (entry.place === "local") return out("already", entry);
     try {
       const back = await comeBack(d, entry, { ...o, ...(chat ? { chat } : {}) });
-      return out("moved", back.entry, { backupRef: back.result.backupRef });
+      return out(back.status, back.entry, { backupRef: back.result.backupRef });
     } catch (e) {
       // AutoCloud brought it home between the policy call and the bring back: it is where it was asked to be.
       // Chat move readback run 49103734711 failed "the chat does not run in Cloud" this way (its bring back ended
@@ -296,6 +329,7 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
   // auto: here while this computer is awake, in Cloud while it is away.
   if (!entry) {
     const chat = await d.local.get(target);
+    checkRoute(chat);
     const s = { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId };
     const r = await registerChat(d.client, s, "auto");
     entry = d.registry.put({ chatId: r.chat.id, agent: chat.agent, agentSessionId: chat.agentSessionId, cwd: chat.cwd, local: target, policy: "auto", place: r.chat.place, threadId: r.chat.threadId ?? undefined, updatedAt: 0 });
@@ -303,6 +337,7 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
     await checkpoint(d.client, s, { home: d.home, hostId: d.hostId }).catch((e) => d.log?.(`checkpoint: ${(e as Error).message}`));
     return out("set", entry);
   }
+  await checkMovePolicy(d, entry);
   const r = await setPolicy(d.client, entry.chatId, "auto");
   entry = d.registry.put({ ...entry, policy: r.chat.policy });
   return out("set", entry);
@@ -341,9 +376,12 @@ export class AutoCloud {
     const autos = d.registry.all().filter((e) => e.policy === "auto");
     if (!autos.length) return [];
     const local = [];
+    const restricted = new Set<string>();
     for (const e of autos.filter((x) => x.place === "local" && x.local)) {
       const chat = await d.local.get(e.local!).catch(() => undefined);
-      if (chat) local.push({ entry: e, working: chat.working });
+      // An old Auto registration must neither upload a checkpoint nor let an older one take over.
+      if (chat?.inferenceMode !== undefined) restricted.add(e.chatId);
+      if (chat) local.push({ entry: e, working: chat.working && !restricted.has(e.chatId) });
     }
     const r = await presence(d.client, { hostId: d.hostId, state, chats: local.map((c) => ({ id: c.entry.chatId, working: c.working })) });
     const out: TickResult = [];
@@ -351,6 +389,7 @@ export class AutoCloud {
       const entry = d.registry.find(a.chatId);
       if (!entry) continue;
       try {
+        if (restricted.has(entry.chatId) && a.action !== "none" && a.action !== "wait_turn_end") throw new Error(moveRefusal);
         if (a.action === "move_to_cloud" && entry.local) {
           const working = local.find((c) => c.entry.chatId === entry.chatId)?.working;
           const moved = await toCloud(d, entry.local, { interrupt: true, prompt: working ? "Continue." : undefined });
@@ -423,7 +462,7 @@ export class AutoCloud {
     for (const e of this.d.registry.all()) {
       if (e.policy !== "auto" || e.place !== "local" || !e.local) continue;
       const chat = await this.d.local.get(e.local).catch(() => undefined);
-      if (chat?.working) await this.d.local.stop(e.local, { interrupt: true }).catch(() => {});
+      if (chat?.working && chat.inferenceMode === undefined) await this.d.local.stop(e.local, { interrupt: true }).catch(() => {});
     }
   }
 

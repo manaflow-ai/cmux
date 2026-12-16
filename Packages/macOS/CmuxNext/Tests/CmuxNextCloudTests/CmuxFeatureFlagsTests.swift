@@ -74,7 +74,7 @@ struct CmuxFeatureFlagsTests {
         #expect(paths == ["evaluate"])
     }
 
-    @Test func releaseGatesAreClosedOnReleaseChannelsUntilTheServerOpensThem() async {
+    @Test func releaseChannelsUseEachGatesDefaultWhenAbsent() async {
         let cloudKey = CmuxFeatureFlag.cloudEnvironments.key
         let transport = CmuxFeatureFlagsTransport { req in
             let json = """
@@ -86,24 +86,63 @@ struct CmuxFeatureFlagsTests {
         for channel in ["stable", "nightly", "rc"] {
             let store = CmuxFeatureFlagsStore(apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") }, channel: channel,
                                               defaults: freshDefaults(), environment: [:], transport: transport)
-            // Nothing fetched or cached: every gate closed, and every gate is sent explicitly.
-            #expect(store.releaseGateValues() == ["cloudRelease": false, "particleInferenceRelease": false, "pricingRelease": false])
+            // Nothing fetched or cached: Particle uses its public fallback, and every gate is sent explicitly.
+            #expect(store.releaseGateValues() == ["cloudRelease": false, "particleInferenceRelease": true, "pricingRelease": false])
             #expect(await store.refresh())
             #expect(store.released(.cloudEnvironments))
-            #expect(!store.released(.particleInference))
+            #expect(store.released(.particleInference))
             #expect(!store.released(.pricing))
         }
     }
 
-    /// cmux NEXT ships as the cmux app (`com.cmuxterm.app`, the 2.0.0 track), as cmux NEXT, and on nightly: every one
-    /// is a release channel whose gates start closed. Only a DEV build (`.debug`) opens them without the server.
+    @Test(arguments: ["stable", "nightly", "rc", "dev"])
+    func particleUsesItsPublicFallbackOnlyWhenTheFlagIsMissing(channel: String) async {
+        let particle = CmuxFeatureFlag.particleInference.key
+        let cloud = CmuxFeatureFlag.cloudEnvironments.key
+        let pricing = CmuxFeatureFlag.pricing.key
+        let decisions = [("not_found", "false", true), ("rule_match", "false", false), ("override", "false", false),
+                         ("fallthrough", "false", false), ("rule_match", "true", true), ("rule_match", "null", false)]
+        for (reason, value, expected) in decisions {
+            let defaults = freshDefaults()
+            let token = reason == "override" ? "test-account" : nil
+            let transport = CmuxFeatureFlagsTransport { request in
+                #expect(request.credential == (token ?? ""))
+                let json = """
+                {"env":"production","etag":"fixture","evaluatedAt":"2026-12-15T00:00:00Z","ttlSeconds":300,
+                 "flags":{
+                    "\(particle)":{"key":"\(particle)","value":\(value),"reason":"\(reason)","revision":\(reason == "not_found" ? 0 : 4)},
+                    "\(cloud)":{"key":"\(cloud)","value":false,"reason":"rule_match","revision":1},
+                    "\(pricing)":{"key":"\(pricing)","value":false,"reason":"rule_match","revision":1}},
+                 "featureFlags":{"\(particle)":\(value)}}
+                """
+                return (200, Data(json.utf8))
+            }
+            let store = CmuxFeatureFlagsStore(apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") },
+                                              accessToken: { token }, channel: channel, defaults: defaults,
+                                              environment: [:], transport: transport)
+            #expect(await store.refresh())
+            #expect(store.released(.particleInference) == expected)
+            #expect(store.bool(.particleInference) == expected)
+            #expect(store.released(.cloudEnvironments) == (channel == "dev"))
+            #expect(store.released(.pricing) == (channel == "dev"))
+            let cached = CmuxFeatureFlagsStore(apiBaseURL: { nil }, channel: channel, defaults: defaults, environment: [:])
+            #expect(cached.releaseGateValues()["particleInferenceRelease"] == expected)
+            let disabled = CmuxFeatureFlagsStore(apiBaseURL: { nil }, channel: channel, defaults: defaults,
+                                                 environment: ["CMUX_FEATURE_FLAGS": "\(particle)=false"])
+            #expect(!disabled.released(.particleInference))
+        }
+    }
+
+    /// Every shipped bundle uses release defaults. Only a DEV build opens Cloud and pricing without the server.
     @Test func everyShippedBundleIsAReleaseChannel() {
         for id in ["com.cmuxterm.app", "com.cmuxterm.app.next", "com.cmuxterm.app.nightly", "com.cmuxterm.app.nightly.cmux-next",
                    "com.cmuxterm.app.nightly.cmux-next-stable", "com.cmuxterm.app.rc", "com.cmuxterm.app.staging"] {
             let channel = CmuxFeatureFlagsStore.detectChannel(bundleID: id)
             #expect(channel != "dev", "\(id)")
             let store = CmuxFeatureFlagsStore(apiBaseURL: { nil }, channel: channel, defaults: freshDefaults(), environment: [:])
-            #expect(store.releaseGateValues().values.allSatisfy { !$0 }, "\(id)")
+            #expect(!store.released(.cloudEnvironments), "\(id) cloud")
+            #expect(store.released(.particleInference), "\(id) particle fallback")
+            #expect(!store.released(.pricing), "\(id) pricing")
         }
         #expect(CmuxFeatureFlagsStore.detectChannel(bundleID: "com.cmuxterm.app.debug.my-tag") == "dev")
     }

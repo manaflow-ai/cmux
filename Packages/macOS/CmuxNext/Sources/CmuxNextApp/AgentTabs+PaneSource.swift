@@ -14,7 +14,7 @@ import Foundation
     /// the app starts the daemon with no dev origin and no `--dev`
     /// (``AcpmuxEnvironment/resolve(build:bundledBinDirectory:environment:userHome:uid:isExecutable:launchEnvironment:)``). Only the
     /// browser dev slot, with no host, still needs both (dev-slot.sh). `daemons`: the app's local daemons.
-    static func resolvePane(build: BuildIdentity?, environment: [String: String], showcase: Bool, daemons: AcpmuxLocalDaemons, peerApprover: AgentPanePeerApprover?, secondCopy: Bool = false)
+    static func resolvePane(build: BuildIdentity?, environment: [String: String], showcase: Bool, daemons: AcpmuxLocalDaemons, peerApprover: AgentPanePeerApprover?, secondCopy: Bool = false, platformOrigin: URL? = nil)
         -> (source: AgentPaneSource?, host: any AgentPaneHostProviding) {
         #if DEBUG
         let allowsDevServer = true
@@ -40,6 +40,8 @@ import Foundation
             AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: environment,
                                       launchEnvironment: launch.terminalEnvironment).map { own in
                 var resolved = attach.map { own.attached(to: $0) } ?? (secondCopy ? own.forSecondCopy(build: build) : own)
+                // LaunchIdentity predates Cloud bootstrap. Only the resolved runtime knows this launch's platform.
+                resolved.selectPlatform(platformOrigin)
                 if let chiefMuxHome { resolved.childEnvironment[AcpmuxEnvironment.chiefMuxHomeKey] = chiefMuxHome }
                 return resolved
             }

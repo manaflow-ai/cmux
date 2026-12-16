@@ -7,128 +7,128 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "متوقف. قد يحتفظ cmux و{provider} بسجل المحادثات لتدريب النماذج وتحسينها. تسري إعادة التفعيل بدءًا من رسالتك التالية."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Isključeno. cmux i {provider} mogu čuvati historiju razgovora radi obuke i poboljšanja modela. Ako ponovo uključite ovu opciju, promjena će važiti od vaše sljedeće poruke."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Slået fra. cmux og {provider} kan gemme chathistorikken for at træne og forbedre modeller. Hvis du slår funktionen til igen, gælder ændringen fra din næste besked."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Aus. cmux und {provider} können Chatverläufe zum Trainieren und Verbessern von Modellen speichern. Das erneute Aktivieren gilt ab deiner nächsten Nachricht."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "value" : "Off. cmux and {provider} may retain chat history to train and improve models. Turning this back on applies from your next message."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Desactivado. cmux y {provider} pueden conservar el historial del chat para entrenar y mejorar modelos. Si lo reactivas, se aplicará a partir del próximo mensaje."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Désactivé. cmux et {provider} peuvent conserver l’historique des discussions pour entraîner et améliorer les modèles. La réactivation s’applique dès votre prochain message."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Disattivata. cmux e {provider} possono conservare la cronologia delle chat per addestrare e migliorare i modelli. Se riattivi questa opzione, la modifica avrà effetto dal tuo prossimo messaggio."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "オフ。{provider} は、そのモデルを使うチャットのプロンプト、出力、ファイルを保存し、利用することがあります。オンに戻すと次のメッセージから反映されます。"
+            "value" : "オフ。cmux と {provider} はモデルのトレーニングと改善のため、チャット履歴を保存することがあります。オンに戻すと次のメッセージから適用されます。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "បានបិទ។ cmux និង {provider} អាចរក្សាទុកប្រវត្តិជជែក ដើម្បីបណ្ដុះបណ្ដាល និងកែលម្អម៉ូដែល។ ប្រសិនបើអ្នកបើកមុខងារនេះឡើងវិញ ការផ្លាស់ប្ដូរនឹងមានប្រសិទ្ធភាពចាប់ពីសារបន្ទាប់របស់អ្នក។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "꺼짐. cmux와 {provider}에서 모델 학습 및 개선을 위해 채팅 기록을 보관할 수 있습니다. 다시 켜면 다음 메시지부터 적용됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Av. cmux og {provider} kan lagre samtalehistorikken for å trene og forbedre modeller. Hvis du slår dette på igjen, gjelder endringen fra neste melding du sender."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Wyłączono. cmux i {provider} mogą przechowywać historię czatów w celu trenowania i ulepszania modeli. Po ponownym włączeniu tej opcji zmiana zacznie obowiązywać od następnej wysłanej wiadomości."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Desativada. O cmux e o provedor {provider} podem armazenar o histórico de conversas para treinar e aprimorar modelos. Se você reativar esta opção, a mudança valerá a partir da próxima mensagem que enviar."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Выключено. cmux и {provider} могут сохранять историю чатов для обучения и улучшения моделей. Если вы снова включите эту функцию, изменение вступит в силу со следующего сообщения."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "ปิดอยู่ cmux และ {provider} อาจเก็บประวัติแชทเพื่อฝึกและปรับปรุงโมเดล หากเปิดตัวเลือกนี้อีกครั้ง การเปลี่ยนแปลงจะมีผลตั้งแต่ข้อความถัดไปที่คุณส่ง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Kapalı. cmux ve {provider}, modelleri eğitmek ve geliştirmek için sohbet geçmişini saklayabilir. Bu ayarı yeniden açarsanız değişiklik bir sonraki mesajınızdan itibaren geçerli olur."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Вимкнено. cmux і {provider} можуть зберігати історію чатів для навчання та вдосконалення моделей. Якщо знову ввімкнути цей параметр, зміна набуде чинності з вашого наступного повідомлення."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "Đã tắt. cmux và {provider} có thể lưu giữ lịch sử trò chuyện để huấn luyện và cải thiện các mô hình. Nếu bạn bật lại tùy chọn này, thay đổi sẽ có hiệu lực từ tin nhắn tiếp theo của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "已关闭。cmux 和 {provider} 可能会保留聊天记录来训练和改进模型。重新开启后将从下一条消息开始生效。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+            "state" : "translated",
+            "value" : "已關閉。cmux 和 {provider} 可能會保留對話記錄來訓練及改進模型。重新開啟後將從下一則訊息開始生效。"
           }
         }
       }

@@ -335,6 +335,12 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
+        case "cloud.inference.status", "cloud.inference.verify":
+            guard object["params"] == nil || params?.isEmpty == true, let action = AgentPaneInferenceAction(rawValue: method) else {
+                self = .unsupported(method)
+                return
+            }
+            self = .cloudInference(action)
         case "cloud.inference.consent": self = AgentPaneInferenceConsent(params: params).map(Self.cloudInferenceConsent) ?? .unsupported(method)
         case "cloud.limit.ask": self = AgentPaneCloudLimitAsk(params: params).map(Self.cloudLimitAsk) ?? .unsupported(method)
         case "share.op":

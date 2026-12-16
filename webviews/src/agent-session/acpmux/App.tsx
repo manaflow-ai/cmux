@@ -153,12 +153,13 @@ import { cloudV2MachinePick, cloudV2MachinesCall } from "./cloudV2Machines";
 import {
   CLOUD_INFERENCE_OPTION,
   cloudInference,
-  includedNeedsConsent,
+  isLocalCmuxId,
   includedOffer,
   includedIsDefault,
   useCloudInference,
   useCloudInferenceKnown,
 } from "./cloudV2Inference";
+import { inferenceBridge } from "./inferenceBridge";
 import { InferenceConsentHost } from "./InferenceConsentHost";
 import { watchCloudV2Setup } from "./cloudV2SetupWatch";
 import {
@@ -5640,56 +5641,62 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Included inference (cloudV2Inference.ts): the bridge's `cloud_inference` option, asked on a session nobody
   /// sees. Its consent sheet, the picker's included row and the limit card's switches all go through this store.
   useEffect(() => {
-    cloudInference.connect({
-      ask: (value, pressed) =>
-        directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_INFERENCE_OPTION, value, 0, pressed) ??
-        Promise.reject(new Error("")), // l10n-allow: never shown.
-      ticket: (value) =>
-        postNative<{ ticket?: string }>("transport.gesture", {
-          intent: { method: "session/set_config_option", params: { configId: CLOUD_INFERENCE_OPTION, value } },
-        }).then(
-          (reply) => reply?.ticket,
-          () => undefined,
-        ),
-    });
+    cloudInference.connect(
+      inferenceBridge({
+        ask: (value, pressed) =>
+          directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_INFERENCE_OPTION, value, 0, pressed) ??
+          Promise.reject(new Error("")), // l10n-allow: never shown.
+        ticket: (value) =>
+          postNative<{ ticket?: string }>("transport.gesture", {
+            intent: { method: "session/set_config_option", params: { configId: CLOUD_INFERENCE_OPTION, value } },
+          }).then(
+            (reply) => reply?.ticket,
+            () => undefined,
+          ),
+      }),
+    );
     return () => cloudInference.connect(undefined);
   }, []);
   const cloudIncluded = useCloudInference();
-  const cloudV2Picked = cloudPicked && cloudV2On(snapshot.catalog);
+  const cloudIncludedKnown = useCloudInferenceKnown();
+  const inferenceOn = useReleaseFlag("particleInferenceRelease");
+  const bridgeListed = cloudV2On(snapshot.catalog);
+  const cloudV2Picked = cloudPicked && bridgeListed;
+  const readsInference =
+    inferenceOn &&
+    (cloudV2Picked ||
+      isCloudV2Chat(snapshot.summary) ||
+      (!onOtherMachinePage &&
+        snapshot.origin !== "remote" &&
+        snapshot.origin !== "peer" &&
+        !snapshot.summary?.peer &&
+        !snapshot.summary?.host &&
+        (bridgeListed || snapshot.catalog.some((entry) => entry.endpoint && isLocalCmuxId(entry.id)))));
   const cloudIncludedOffer = useMemo(
-    () => (cloudV2Picked ? includedOffer(cloudIncluded) : undefined),
-    [cloudV2Picked, cloudIncluded],
+    () => (cloudV2Picked && cloudIncludedKnown ? includedOffer(cloudIncluded) : undefined),
+    [cloudV2Picked, cloudIncludedKnown, cloudIncluded],
   );
   useEffect(() => {
-    if (!cloudV2Picked) return;
-    // Cloud was just picked (a press): the status is asked while that press still stands. With none (a page that
-    // opened on Cloud) the ask is refused and the picker's own open asks again.
-    void cloudInference.refresh();
-  }, [cloudV2Picked]);
+    if (readsInference) void cloudInference.refresh();
+  }, [readsInference]);
+  // Account usage changes after a turn, including the last free ZDR prompt. Refresh once when it settles.
+  const includedChat = isLocalCmuxId(snapshot.summary?.harness) || isCloudV2Chat(snapshot.summary);
+  useEffect(() => {
+    if (readsInference && includedChat && promptCount > 0 && !snapshot.isWorking) void cloudInference.refresh();
+  }, [readsInference, includedChat, promptCount, snapshot.isWorking]);
   /// The included model is the new Cloud chat's model for everyone it is offered to, until they pick one for
   /// Cloud themselves (`includedIsDefault`): held as the page's Cloud pick, never remembered (it is the backend's
   /// default, not theirs). Before paint, so the chip never draws another agent first once the offer is known.
-  const includedOfferId = cloudIncludedOffer?.id;
   useLayoutEffect(() => {
     if (!cloudIncludedOffer || !includedIsDefault(cloudIncludedOffer, cloudAgentPick() ?? rememberedCloudAgentPick()))
       return;
-    includedPreselectedHere.current = true;
+    if (cloudIncludedOffer.tier === "retained" && !cloudInference.get()?.retention?.active) return;
+    cloudInference.pin(cloudIncludedOffer, "cloud");
     holdCloudAgentPick({ harness: cloudIncludedOffer.agent, model: cloudIncludedOffer.model }, { remember: false });
   }, [cloudIncludedOffer]);
-  /// The person picked the included model themselves and it runs in shared-data mode they have not agreed to: the
-  /// consent sheet asks at the pick. (The backend's own default is not their pick: its start asks instead.)
-  const includedPreselectedHere = useRef(false);
-  /// The page showed the offer while something else was picked: only a pick made after that is the person's own
-  /// here (a pick remembered from an earlier page asks at its start instead, never as the page opens).
-  const includedSeenUnpicked = useRef(false);
-  const includedPicked =
-    cloudIncludedOffer !== undefined &&
-    cloudAgentPicked?.harness === cloudIncludedOffer.agent &&
-    cloudAgentPicked.model === cloudIncludedOffer.model;
   /// The zero data retention hint over the composer (includedZdrHintModel.ts): how many times more included usage
   /// shared-data mode gives, for a Cloud chat on the plan's included model; undefined when the hint does not show.
   const includedZdrHintClosed = useIncludedZdrHintClosed();
-  const cloudIncludedKnown = useCloudInferenceKnown();
   const includedZdrTimes = includedZdrHintTimes({
     cloud: cloudV2Picked || isCloudV2Chat(snapshot.summary),
     // Only the backend's own answer says the mode is on: a guess kept from an earlier page may be of a mode since
@@ -5702,31 +5709,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         : undefined,
     dismissed: includedZdrHintClosed,
   });
-  useEffect(() => {
-    if (!includedPicked) {
-      includedPreselectedHere.current = false;
-      if (includedOfferId) includedSeenUnpicked.current = true;
-      return;
-    }
-    if (includedPreselectedHere.current || !includedSeenUnpicked.current) return;
-    if (includedNeedsConsent(cloudInference.get(), includedOffer(cloudInference.get())))
-      void cloudInference.askConsent();
-  }, [includedPicked, includedOfferId]);
-  // A press in the chips row while Cloud's included models are not known yet: asked on that press (the host lets
-  // the ask through only on one).
-  // The same press asks again when the answer held is a guess or not fresh, in a new Cloud chat and a started one:
-  // a mode changed in Settings or another window then shows at the next look at the picker (2026-12-06: a chat
-  // kept saying zero data retention, and an old model name, after shared-data mode had been turned on).
-  const cloudV2Asks = cloudV2Picked || isCloudV2Chat(snapshot.summary);
-  useEffect(() => {
-    if (!cloudV2Asks) return;
-    const pressed = (event: MouseEvent) => {
-      if (event.target instanceof Element && event.target.closest(".acpmux-chips"))
-        void cloudInference.refreshIfOlder(15_000);
-    };
-    document.addEventListener("click", pressed, true);
-    return () => document.removeEventListener("click", pressed, true);
-  }, [cloudV2Asks]);
   useEffect(() => {
     if (!cloudV2Picked) return;
     void refreshCloudEnvironments(postNative, 10_000);

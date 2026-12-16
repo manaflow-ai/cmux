@@ -11,6 +11,7 @@ import React, {
   useState,
 } from "react";
 import { AgentMark } from "../shared/AgentMark";
+import { agentDisplayName } from "./agents";
 import {
   builtinConnectionIdForFamily,
   defaultAccountLabel,
@@ -797,7 +798,7 @@ export function QuickModelMenu({
           {query
             ? t(families ? "picker.noMatchesFor" : "picker.noMatchesForQuery", { query })
             : shown?.setUp
-              ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
+              ? t("harnesses.notInstalledNamed", { agent: shown.id === "cmux" ? agentDisplayName("claude") : (shownTab?.name ?? shown.name) })
               : (shown?.note ?? (ownModel ? t("picker.chiefOwnModel") : t("picker.noModels")))}
         </MenuItem>
       ) : (
@@ -806,7 +807,7 @@ export function QuickModelMenu({
         shown?.note &&
         shown.setUp && (
           <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
-            {t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })}
+            {t("harnesses.notInstalledNamed", { agent: shown.id === "cmux" ? agentDisplayName("claude") : (shownTab?.name ?? shown.name) })}
           </MenuItem>
         )
       )}

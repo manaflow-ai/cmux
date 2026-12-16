@@ -386,14 +386,16 @@ async function inferenceStatus(c: CloudContext): Promise<Json> {
   return {
     ok: true,
     state: st.state,
-    // The tier a call for a model only the retained provider serves would use now. Every other model: zero data retention.
     tier: st.tier,
+    default: st.default,
+    offer: st.offer,
+    ...(st.zdr_trial ? { zdr_trial: st.zdr_trial } : {}),
     plan: "plan" in inc ? inc.plan : null,
     // Said only where the deployment's zero data retention route runs on another kind of key for now.
     ..."zdr_key" in inc && inc.zdr_key ? { zdr_key: inc.zdr_key } : {},
     zdr: "monthly_usd" in inc ? { used_usd: inc.used_usd, monthly_usd: inc.monthly_usd, used_today_usd: inc.used_today_usd, daily_usd: inc.daily_usd, resets_at: inc.resets_at } : null,
     retained: r
-      ? { available: r.available, providers: r.providers, models: r.models.map((m) => m.id), agreed: r.consented_at !== null, agreed_at: r.consented_at, team_required: r.team_required, team_enabled: r.team_enabled, active: r.active, quota: r.quota }
+      ? { available: r.available, ...(r.free ? { free: true } : {}), providers: r.providers, models: r.models.map((m) => m.id), agreed: r.consented_at !== null, agreed_at: r.consented_at, team_required: r.team_required, team_enabled: r.team_enabled, active: r.active, quota: r.quota }
       : null,
     overage: r?.overage ?? null,
     exit: EXIT.ok,
@@ -409,13 +411,13 @@ async function inferenceConsent(c: CloudContext, a: Json): Promise<Json> {
   if (revoke && a.yes === true) throw new OpError("usage", "--yes and --revoke do not go together", EXIT.usage);
   const st = await asAccount<InferenceStatus>(c, "GET", "/v1/model-route/inference");
   const r = st.state === "unavailable" ? null : st.retention;
-  if (!r?.available && !revoke) throw new OpError("inference.retention.unavailable", "no provider that retains data is offered to this account: every included model call is zero data retention", EXIT.unavailable);
+  if (!r?.available && !revoke) throw new OpError("inference.retention.unavailable", "Shared-data mode is unavailable for this account right now. Check your inference status and try again.", EXIT.unavailable);
   const providers = r?.providers.join(", ") || "the provider";
   if (!revoke && a.yes !== true)
     return {
       ok: false,
       code: "inference.consent.unconfirmed",
-      error: `${providers} may retain and use your prompts and outputs for models only it serves (${r?.models.map((m) => m.name).join(", ")}). Zero data retention stays the default for every other model. Agree with --yes; take it back with --revoke.`,
+      error: `In shared-data mode, cmux and ${providers} may retain your prompts and outputs and use them to train and improve models. This applies to ${r?.models.map((m) => m.name).join(", ")}.${r?.free ? " Shared-data usage is free within your account limits." : ""} Agree with --yes or withdraw consent with --revoke.`,
       providers: r?.providers ?? [],
       exit: EXIT.usage,
     };
@@ -635,7 +637,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
   {
     tool: "cloud_inference_consent",
     cli: [["inference", "consent"]],
-    summary: "Agree (--yes) that the named provider may retain and use your prompts and outputs for the models only it serves, or take that back (--revoke, from the next model call). Zero data retention stays the default for everything else.",
+    summary: "Agree (--yes) that cmux and the named provider may retain prompts and outputs to train and improve models in shared-data mode. Withdraw consent with --revoke from the next call.",
     props: { yes: b("Agree. Without it the command says what would be agreed to and changes nothing."), revoke: b("Take the agreement back.") },
     kind: "write",
     run: inferenceConsent,

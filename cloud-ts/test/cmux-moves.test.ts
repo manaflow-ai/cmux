@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ChatEvent, CreateThreadRequest } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
-import type { CreateTokenResponse, SessionResponse } from "@cloud-ts/protocol/ext/accounts";
+import type { CreateTokenResponse, SessionResponse } from "@cloud-ts/protocol/ext/auth";
 import type { LocalChat, LocalChats } from "../apps/cmux-bridge/src/acpmux.ts";
 import { Bridge } from "../apps/cmux-bridge/src/bridge.ts";
 import { CLOUD } from "../apps/cmux-bridge/src/extras.ts";
@@ -125,6 +125,7 @@ class Local implements LocalChats {
     throw new Error("no bridge");
   };
   opened: string[] = [];
+  resumes = 0;
   private host() {
     return new AcpHost("claude", join(localHome, "chats"), { ...process.env, CLOUD_TS_HOME: localHome });
   }
@@ -154,6 +155,7 @@ class Local implements LocalChats {
     c.working = false;
   }
   async resume(sessionId: string) {
+    this.resumes++;
     const c = this.chats.get(sessionId)!;
     if (c.session) return;
     const { session } = await this.host().start({ sessionId: newId("s"), cwd: c.cwd, load: { agentSessionId: c.agentSessionId } }, (e) => c.evs.push(e));
@@ -386,14 +388,16 @@ test("`--on local` while AutoCloud brings the Auto chat home in another process 
     return call(method, path, body);
   };
   try {
-    // .../back/commit: the other process's bring back begins after ours, so Cloud drops our copy and ours finds
-    // none to finish (no_transfer; readback run 49257583997).
-    for (const when of [/^PUT .*\/policy$/, /^POST .*\/back\/begin$/, /^POST .*\/back\/commit$/]) {
+    // AutoCloud can win during the inference check, policy update, export or commit. Cloud
+    // may acknowledge both commits for a shared copy. Only the first mover should wake it.
+    for (const when of [/^GET \/v1\/threads\//, /^PUT .*\/policy$/, /^POST .*\/back\/begin$/, /^POST .*\/back\/commit$/]) {
       expect(await place(b.deps, chat, "cloud")).toMatchObject({ status: "moved", place: "cloud" });
       expect(await place(b.deps, chat, "auto")).toMatchObject({ status: "set", place: "cloud", policy: "auto" });
+      const resumes = local.resumes;
       at = when;
       expect(await place(b.deps, chat, "local")).toMatchObject({ status: "already", place: "local", policy: "here" });
       expect(at).toBeNull();
+      expect(local.resumes).toBe(resumes + 1);
       expect((await client.call<{ chat: { place: string; policy: string } }>("GET", `/v1/move/chats/${b.deps.registry.find(chat)!.chatId}`)).chat).toMatchObject({ place: "local", policy: "here" });
       expect(await local.say(chat, "home")).toMatch(/: home$/);
     }

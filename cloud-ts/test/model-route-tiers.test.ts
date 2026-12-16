@@ -11,7 +11,7 @@ import { RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { resolve } from "node:path";
 import { tierRefusal } from "../server/control/src/features/model-route/tiers.ts";
 import { jwtExpiry } from "../server/control/src/features/model-route/upstream.ts";
-import { includedOffers } from "../server/control/src/features/model-route.ts";
+import { includedOffers } from "../server/control/src/features/model-route/offers.ts";
 import { FEATURES } from "../server/control/src/features/index.ts";
 import { start } from "../server/control/src/main.ts";
 
@@ -40,6 +40,8 @@ const RESET = Date.UTC(2027, 0, 1);
 const credits = { balance: 0, grants: new Set<string>() };
 const balance = () => ({ balance: credits.balance, granted: 0, spent: 0, expires_at: null });
 const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[], spends: [] as { credits: number; apply?: boolean }[], pool: true, shop: true, twoKinds: false, checkouts: [] as unknown[], zdrKey: "" as "" | "temporary_shared" };
+type Included = Exclude<IncludedModels, { state: "unavailable" }>;
+let account: { included?: Partial<Included>; retention?: Partial<InferenceRetention>; unavailable?: boolean } = {};
 const retention = (): InferenceRetention => ({
   available: true,
   providers: ["Particle"],
@@ -86,8 +88,9 @@ const router = Bun.serve({
     const url = new URL(req.url);
     const auth = req.headers.get("authorization");
     if (!auth?.startsWith("Bearer ") || jwtExpiry(auth.slice(7)) === null) return Response.json({ error: { code: "auth.unauthorized", message: "sign in" } }, { status: 401 });
-    if (url.pathname === "/v1/inference/included") return Response.json(state.zdrKey ? { ...included, zdr_key: state.zdrKey } : included);
-    if (url.pathname === "/v1/inference/retention" && req.method === "GET") return Response.json(retention());
+    if (url.pathname === "/v1/inference/included") return Response.json({ ...included, ...account.included, ...(state.zdrKey ? { zdr_key: state.zdrKey } : {}) });
+    if (url.pathname === "/v1/inference/retention" && req.method === "GET")
+      return account.unavailable ? new Response("unavailable", { status: 503 }) : Response.json({ ...retention(), ...account.retention });
     if (url.pathname === "/v1/inference/retention" && req.method === "PUT") {
       const b = (await req.json()) as { consent?: boolean; overage_cap_usd?: number | null };
       state.puts.push(b);
@@ -200,6 +203,10 @@ test("the router's refusals in the card's codes", () => {
   const body = (code: string, details?: Record<string, unknown>) => JSON.stringify({ error: { code, message: "words", ...(details ? { details } : {}) } });
   expect(tierRefusal(403, body("inference.retention.consent_needed"))).toEqual({ code: INFERENCE_CONSENT_CODE, message: "words", details: { reason: "consent" } });
   expect(tierRefusal(403, body("inference.retention.team_off"))?.details).toEqual({ reason: "team" });
+  const exhausted = { zdr_trial_exhausted: true, zdr_trial_limit: 7, zdr_trial_used: 7 };
+  expect(tierRefusal(403, body("inference.retention.consent_needed", exhausted))?.details).toEqual({ reason: "consent", ...exhausted });
+  expect(tierRefusal(403, body("inference.retention.team_off", exhausted))?.details).toEqual({ reason: "team", ...exhausted });
+  expect(tierRefusal(429, body("inference.free.daily_total"))).toEqual({ code: INFERENCE_UNAVAILABLE_CODE, message: "words", details: { retryable: true } });
   expect(tierRefusal(402, body("inference.retained.window", { window_hours: 168, limit_usd: 18, resets_at: 5 }))).toEqual({
     code: INFERENCE_LIMIT_CODE,
     message: "words",
@@ -373,11 +380,24 @@ test("the commands: status, agreeing only with --yes, taking it back, the cap", 
     state.zdrKey = "temporary_shared";
     expect(await run("cloud_inference_status")).toMatchObject({ ok: true, zdr_key: "temporary_shared" });
     state.zdrKey = "";
+    account = { included: { plan: "free", zdr_trial: { limit: 7, used: 1, remaining: 6 } }, retention: { free: true } };
+    try {
+      expect(await run("cloud_inference_status")).toMatchObject({ plan: "free", zdr_trial: { limit: 7, used: 1, remaining: 6 }, retained: { free: true } });
+    } finally {
+      account = {};
+    }
     // Without --yes: what would be agreed to, and nothing sent.
     const asked = await run("cloud_inference_consent");
     expect(asked).toMatchObject({ ok: false, code: "inference.consent.unconfirmed" });
-    expect(String(asked.error)).toContain("Particle may retain and use your prompts and outputs");
+    expect(String(asked.error)).toContain("cmux and Particle may retain your prompts and outputs and use them to train and improve models");
     expect(state.puts).toEqual([]);
+    account.unavailable = true;
+    try {
+      await expect(run("cloud_inference_consent", { yes: true })).rejects.toMatchObject({ code: "inference.retention.unavailable" });
+      expect(state.puts).toEqual([]);
+    } finally {
+      account = {};
+    }
     expect(await run("cloud_inference_consent", { yes: true })).toMatchObject({ ok: true, agreed: true, active: true });
     expect(await run("cloud_inference_status")).toMatchObject({ tier: "retained", retained: { agreed: true } });
     expect(await run("cloud_inference_consent", { revoke: true })).toMatchObject({ ok: true, agreed: false, active: false });
@@ -587,21 +607,101 @@ test("the offer lists every included model with its own tier, the default first"
     ],
   } as Exclude<IncludedModels, { state: "unavailable" }>;
   const retention = { available: true, models: [{ id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" }] } as InferenceRetention;
-  expect(includedOffers(read, retention, "particle-ai/particle-1", false)).toEqual([
-    { id: "included:particle-ai/particle-1", agent: "claude", model: "particle-ai/particle-1", name: "Particle-1", provider: "Particle", tier: "zdr", rank: 0, preselect: "no_login", efforts: ["none", "low", "medium", "high"], default_effort: "medium" },
-    { id: "included:deepseek-ai/deepseek-v41-flash-1017", agent: "claude", model: "deepseek-ai/deepseek-v41-flash-1017", name: "DeepSeek V4.1 Flash", provider: "Particle", tier: "zdr", rank: 1 },
+  expect(includedOffers(read, retention, "particle-ai/particle-1")).toEqual([
+    { id: "included:particle-ai/particle-1", agent: "claude", model: "particle-ai/particle-1", name: "Particle-1", provider: "Particle", tier: "zdr", inference_mode: "zdr", rank: 0, preselect: "no_login", efforts: ["none", "low", "medium", "high"], default_effort: "medium" },
+    { id: "included:deepseek-ai/deepseek-v41-flash-1017", agent: "claude", model: "deepseek-ai/deepseek-v41-flash-1017", name: "DeepSeek V4.1 Flash", provider: "Particle", tier: "zdr", inference_mode: "zdr", rank: 1 },
     { id: "included:moonshotai/kimi-k3.1-pro", agent: "claude", model: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", provider: "Particle", tier: "retained", rank: 2 },
   ]);
+  const unrelated = { id: "anthropic/claude-opus-5.5", name: "Claude Opus 5.5", via: "Anthropic", zdr: true };
+  expect(includedOffers({ ...read, models: [unrelated] }, null, unrelated.id)[0]).not.toHaveProperty("inference_mode");
   // A router that says neither (an earlier one): only the default is offered.
   const earlier = { ...read, models: read.models.map(({ id, name }) => ({ id, name })) };
-  expect(includedOffers(earlier, retention, "particle-ai/particle-1", false).map((o) => [o.model, o.tier])).toEqual([["particle-ai/particle-1", "zdr"]]);
+  expect(includedOffers(earlier, retention, "particle-ai/particle-1").map((o) => [o.model, o.tier])).toEqual([["particle-ai/particle-1", "zdr"]]);
   // No shared-data mode here: nothing is offered that zero data retention does not serve.
-  expect(includedOffers(read, null, "particle-ai/particle-1", false).map((o) => o.model)).toEqual(["particle-ai/particle-1", "deepseek-ai/deepseek-v41-flash-1017"]);
+  expect(includedOffers(read, null, "particle-ai/particle-1").map((o) => o.model)).toEqual(["particle-ai/particle-1", "deepseek-ai/deepseek-v41-flash-1017"]);
   // The free tier: a model shared-data mode serves is offered as that, even where zero data retention (paid) serves it.
   const both = { available: true, models: [{ id: "particle-ai/particle-1", name: "Particle-1" }, { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" }] } as InferenceRetention;
-  expect(includedOffers(read, both, "particle-ai/particle-1", true, true).map((o) => [o.model, o.tier])).toEqual([
+  expect(includedOffers({ ...read, plan: "free" }, both, "particle-ai/particle-1").map((o) => [o.model, o.tier])).toEqual([
     ["particle-ai/particle-1", "retained"],
     ["deepseek-ai/deepseek-v41-flash-1017", "zdr"],
     ["moonshotai/kimi-k3.1-pro", "retained"],
   ]);
+});
+
+test("a free shared-data offer never moves a paid account off ZDR until consent is active", async () => {
+  const token = await jwt("tiers-paid-dual");
+  const status = () => get<InferenceStatus>(token, "/v1/model-route/inference", { [MODEL_ROUTE_ACCOUNT_HEADER]: token });
+  const row = { id: "particle-ai/particle-1", name: "Particle-1", via: "Particle", zdr: true };
+  account = {
+    included: { plan: "next_plus", default_model: row.id, models: [row] },
+    retention: { free: true, active: false, consented_at: null },
+  };
+  try {
+    expect(await status()).toMatchObject({
+      default: { tier: "zdr", consent_needed: false },
+      offer: [{ model: row.id, tier: "zdr", inference_mode: "zdr" }],
+      retention: { free: true, retained_multiplier: null },
+    });
+    account.retention = { free: true, active: true, consented_at: 123 };
+    expect(await status()).toMatchObject({ default: { tier: "retained", consent_needed: false }, offer: [{ tier: "retained", inference_mode: "free" }] });
+    account.unavailable = true;
+    expect(await status()).toEqual({ state: "unavailable", reason: "upstream" });
+  } finally {
+    account = {};
+  }
+});
+
+test("a free account sees only usable offers, with the platform's trial, consent and credit requirements", async () => {
+  const token = await jwt("tiers-free-dual");
+  const read = async () => {
+    const result = await get<InferenceStatus>(token, "/v1/model-route/inference", { [MODEL_ROUTE_ACCOUNT_HEADER]: token });
+    if (result.state !== "included") throw new Error(`unexpected inference status: ${result.state}`);
+    return result;
+  };
+  const one = { id: "particle-ai/particle-1", name: "Particle-1", via: "Particle", zdr: true };
+  const two = { id: "particle-ai/glm-5.3-flash", name: "GLM 5.3 Flash", via: "Particle", zdr: true };
+  const other = { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", via: "Particle", zdr: false };
+  const free = { plan: "free", plan_label: "Free", default_model: one.id, monthly_usd: 0, daily_usd: 0, models: [one, two, other] };
+  const retained = { free: true, active: false, consented_at: null, models: [one], zdr_quota: [] };
+  account = { included: free, retention: retained };
+  try {
+    // Having credits never bypasses the free consent offer or preselects a credits-only model.
+    const before = await read();
+    expect(before.default).toMatchObject({ tier: "retained", consent_needed: true });
+    expect(before.offer.map((m) => [m.model, m.tier, m.credits_required, m.preselect])).toEqual([
+      [one.id, "retained", undefined, "no_login"],
+      [two.id, "zdr", true, undefined],
+    ]);
+    expect(before).not.toHaveProperty("zdr_trial");
+    const trial = { limit: 8, used: 7, remaining: 1 };
+    account.included = { ...free, zdr_trial: trial, hardware_verified: true, hardware_attestation_required: false };
+    expect(await read()).toMatchObject({
+      default: { tier: "zdr", consent_needed: false },
+      offer: [{ tier: "zdr", inference_mode: "free_zdr" }, { tier: "zdr", inference_mode: "free_zdr" }],
+      included: { hardware_verified: true, hardware_attestation_required: false },
+      zdr_trial: trial,
+    });
+    account.retention = { ...retained, active: true, consented_at: 123 };
+    expect(await read()).toMatchObject({ default: { tier: "retained", consent_needed: false }, offer: [{ inference_mode: "free" }, { inference_mode: "free_zdr" }] });
+    account.included = { ...free, models: [{ ...one, zdr: false }, { ...two, zdr: false }, other] };
+    account.retention = { ...retained, models: [one, two, other], zdr_trial: { limit: 8, used: 8, remaining: 0 } };
+    const exhausted = await read();
+    expect(exhausted.zdr_trial?.remaining).toBe(0);
+    expect(exhausted.default).toMatchObject({ tier: "retained", consent_needed: true });
+    expect(exhausted.offer.map((m) => [m.model, m.tier])).toEqual([one, two, other].map((m) => [m.id, "retained"]));
+    const usage = await get<AccountUsage>(token, "/v1/account/usage");
+    expect(usage.plan).toMatchObject({ id: "free", price_usd: 0 });
+    expect(usage.retained.free).toBe(true);
+    expect(usage.bars.some((bar) => bar.kind === "inference_zdr")).toBe(false);
+    account.included = { ...free, models: [one] };
+    account.retention = { ...retained, available: false, models: [] };
+    const only = await read();
+    expect(only.offer[0]).toMatchObject({ tier: "zdr", credits_required: true });
+    expect(only.offer[0]).not.toHaveProperty("preselect");
+    expect(only.offer[0]).not.toHaveProperty("inference_mode");
+    account.included = { ...free, models: [{ ...one, zdr: false }] };
+    expect(await get<InferenceStatus>(token, "/v1/model-route/inference")).toMatchObject({ state: "none", offer: [] });
+  } finally {
+    account = {};
+  }
 });

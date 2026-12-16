@@ -36,6 +36,7 @@ final class AgentPageChats {
     var environments: (any AgentPaneEnvironmentStoring)?
     /// The signed-in person's platform environment API, through the existing install mint and Rust transport.
     var cloudEnvironment: (@MainActor (AgentPaneCloudEnvironmentRequest) async -> [String: Any])?
+    var cloudInference: (@MainActor (AgentPaneInferenceAction) async -> [String: Any])?
     var cloudSignIn: (@MainActor () async -> Bool)?
     var cloudSignedIn: (@MainActor () -> Bool)?
     var cloudSetup: CloudSetup?
@@ -87,6 +88,7 @@ final class AgentPageChats {
         view.model.startFolders.environments = environments
         view.model.sendIsIncognito = { [weak self, weak view] in view.flatMap { self?.isIncognito?($0) } ?? true }
         view.model.onCloudEnvironment = cloudEnvironment
+        view.model.onCloudInference = cloudInference
         view.model.onCloudSignIn = cloudSignIn
         view.model.onCloudSignedIn = cloudSignedIn
         view.model.useCloudSetup(cloudSetup)
@@ -126,6 +128,12 @@ final class AgentPageChats {
         setup.connectInPlace = { action in await connector.connectInPlace(action.rawValue) }
         tabs.pageChats.cloudSetup = setup
         tabs.pageChats.gitHub = .live(CloudGitHubPicker(auth: services.cloud.auth, identity: services.cloud.installIdentity), settings: services.settings) { LinkRouter.shared.openGitHubConnect($0) }
+        tabs.pageChats.cloudInference = { [weak services] action in
+            guard let services, !services.registry.disabledFeatures.contains(.cloud) else {
+                return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled")
+            }
+            return await services.cloud.inferenceReply(action)
+        }
         tabs.pageChats.cloudEnvironment = { [weak services] request in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
             return await services.cloudPlatformAccess.run(request)

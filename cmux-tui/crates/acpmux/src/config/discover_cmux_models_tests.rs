@@ -23,7 +23,7 @@ fn signed_in_cmux_models_are_built_in_on_the_platform_the_app_runs_against() {
             byo_endpoint::cmux_models_settings(&helper)
         ]
     );
-    assert!(cmux.argv[2].contains("auth token"), "{:?}", cmux.argv);
+    assert_eq!(helper, "'/App/bin/cmux' auth token --inference");
     let base = byo_endpoint::cmux_models_base(Backend::Production.platform());
     assert!(byo_endpoint::is_cmux_models_url(&base));
     assert_eq!(cmux.env["ANTHROPIC_BASE_URL"], base);
@@ -60,6 +60,7 @@ fn nothing_is_added_without_claude_or_a_known_cmux_platform() {
     let mut found = BTreeMap::new();
     add_cmux_models(&mut found, None, "cmux", prod());
     assert!(found.is_empty());
+    assert!(discoverable(CMUX_MODELS_PROFILE));
     // No platform named (an app that could not read its Cloud selection), a local stack, or any
     // other origin: no router to sign into, so nothing is offered.
     for platform in

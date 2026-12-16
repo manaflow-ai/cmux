@@ -753,7 +753,7 @@ fn contains_settings_secret(value: &Value, sensitive: bool) -> bool {
     }
 }
 
-fn team_settings_map(
+pub(crate) fn team_settings_map(
     flag: Option<&Map<String, Value>>,
     pair: &[(String, String); 2],
     headers: &str,

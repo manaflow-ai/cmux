@@ -428,7 +428,7 @@ impl Hub {
     /// or refuses it: its folder (`cwd`, else its own) under a root, spelled canonically; its
     /// family from this daemon's profile; no policy is `ask` (the person's own move keeps none: this
     /// daemon's default), and under `web` its policy,
-    /// rules, mode and options asking; no preset, session env, store roots, argv or tags, and a remote origin (no
+    /// rules, mode and options asking; no preset, process env, store roots, argv or tags, and a remote origin (no
     /// preset args, no cmux MCP servers); a model only when the profile declares it; a Claude
     /// profile only when configured; and its agent store files exactly its session's. It keeps
     /// its agent session only with its file, which must not be here already unless it is the
@@ -503,7 +503,10 @@ impl Hub {
             self.web_guard_modes(&meta)?;
         }
         meta.preset = None;
-        meta.session_env.clear();
+        // No process variables cross this boundary. Keep only the checked billing and
+        // retention choice that the receiving daemon would accept on session/new.
+        meta.session_env =
+            crate::session_env::inference::for_transfer(&meta.session_env, &meta.harness)?;
         meta.workspace_id = None;
         meta.harness_roots.clear();
         meta.harness_argv.clear();

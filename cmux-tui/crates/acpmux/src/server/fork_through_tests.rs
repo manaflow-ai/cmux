@@ -138,7 +138,8 @@ fn a_switch_model_is_one_model_id() {
     assert!(retarget(&with("provider/model:tag")).is_ok());
     let pair = r#"["deepseek-account","deepseek-flash"]"#;
     assert!(retarget(&with(pair)).is_err());
-    let deepseek = |model: &str| json!({"_meta": {"acpmux": {"harness": "deepseek", "model": model}}});
+    let deepseek =
+        |model: &str| json!({"_meta": {"acpmux": {"harness": "deepseek", "model": model}}});
     assert_eq!(retarget(&deepseek(pair)).unwrap().unwrap().model.as_deref(), Some(pair));
     for bad in [
         "m;id",
@@ -225,4 +226,19 @@ async fn a_working_chats_cut_is_refused_not_widened_and_a_live_fork_keeps_its_na
     hub.cancel(&chat).await.unwrap();
     let _ = turn.await;
     hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn a_cloud_or_local_cmux_retarget_carries_its_route_to_the_owner() {
+    let hub = hub_with_a_peer_chat();
+    for target in ["cmux", "cmux-models", "cloud-v2"] {
+        let mut params = json!({
+            "sessionId": "hb/peer-chat-1", "live": true, "harness": target,
+            "_meta": {"acpmux": {"inferenceMode": "free_zdr"}}
+        });
+        let method = as_session_fork(&hub, method::ACP_SESSION_FORK, &mut params).await.unwrap();
+        assert_eq!(method, method::SESSION_FORK);
+        assert_eq!(params["_meta"]["acpmux"]["inferenceMode"], "free_zdr");
+        assert_eq!(params["_meta"]["acpmux"]["harness"], target);
+    }
 }

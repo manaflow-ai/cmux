@@ -1106,6 +1106,9 @@ impl Hub {
         let mut extras: Vec<(&'static str, Value)> = Vec::with_capacity(24);
         extras.push(("qualifiedSessionId", Value::String(receipt.qualified_id())));
         extras.push(("sessionReceipt", receipt.to_value()));
+        if let Some(mode) = crate::session_env::inference::stored(&m.session_env) {
+            extras.push((crate::session_env::inference::FIELD, json!(mode)));
+        }
         // Peers need the placement to list terminal chats. Do not export any
         // other session environment, or mistake a terminal ID for a tab ID.
         if let Some(workspace) = m.session_env.get("CMUX_WORKSPACE_ID") {

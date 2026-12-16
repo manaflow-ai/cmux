@@ -1,5 +1,213 @@
 [
  {
+  "name": "inferenceMode on local free",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "_meta": {
+     "acpmux": {
+      "harness": "cmux",
+      "inferenceMode": "free"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
+ },
+ {
+  "name": "inferenceMode on saved cmux endpoint on a trial",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "_meta": {
+     "acpmux": {
+      "harness": "cmux-models",
+      "inferenceMode": "free_zdr"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
+ },
+ {
+  "name": "inferenceMode on Cloud paid ZDR",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "_meta": {
+     "acpmux": {
+      "harness": "cloud-v2",
+      "inferenceMode": "zdr"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
+ },
+ {
+  "name": "inferenceMode on other harness",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "_meta": {
+     "acpmux": {
+      "harness": "claude",
+      "inferenceMode": "free"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
+  "name": "inferenceMode on injected header",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "_meta": {
+     "acpmux": {
+      "harness": "cmux",
+      "inferenceMode": "free\r\nOther: value"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
+  "name": "inferenceMode on Cloud model change",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/set_model",
+   "params": {
+    "sessionId": "s1",
+    "modelId": "cmux/particle-ai/particle-1",
+    "_meta": {
+     "acpmux": {
+      "inferenceMode": "free_zdr"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
+ },
+ {
+  "name": "inferenceMode on null mode on model change",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/set_model",
+   "params": {
+    "sessionId": "s1",
+    "modelId": "cmux/particle-ai/particle-1",
+    "_meta": {
+     "acpmux": {
+      "inferenceMode": null
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
+  "name": "inferenceMode on a cmux fork with live=true",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "acp.session.fork",
+   "params": {
+    "sessionId": "s1",
+    "live": true,
+    "harness": "cmux",
+    "_meta": {
+     "acpmux": {
+      "inferenceMode": "zdr"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
+ },
+ {
+  "name": "inferenceMode on a cloud-v2 fork with live=true",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "acp.session.fork",
+   "params": {
+    "sessionId": "s1",
+    "live": true,
+    "harness": "cloud-v2",
+    "_meta": {
+     "acpmux": {
+      "inferenceMode": "zdr"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
+ },
+ {
+  "name": "inferenceMode on a claude fork with live=true",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "acp.session.fork",
+   "params": {
+    "sessionId": "s1",
+    "live": true,
+    "harness": "claude",
+    "_meta": {
+     "acpmux": {
+      "inferenceMode": "zdr"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
+  "name": "inferenceMode on a cmux-models fork with live=false",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "acp.session.fork",
+   "params": {
+    "sessionId": "s1",
+    "live": false,
+    "harness": "cmux-models",
+    "_meta": {
+     "acpmux": {
+      "inferenceMode": "zdr"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
   "name": "known params pass",
   "frame": {
    "jsonrpc": "2.0",

@@ -12,7 +12,9 @@ test("every page of the session list is read", async () => {
   };
   const rows = await wholeSessionList(async (p) => {
     asked.push(p);
-    return pages[(p.cursor as string) ?? ""];
+    const page = pages[(p.cursor as string) ?? ""];
+    if (!page) throw new Error("unexpected session cursor");
+    return page;
   });
   expect(rows.map((r) => r.sessionId)).toEqual(["a", "b", "c"]);
   expect(asked).toEqual([{}, { cursor: "c1" }, { cursor: "c2" }]);

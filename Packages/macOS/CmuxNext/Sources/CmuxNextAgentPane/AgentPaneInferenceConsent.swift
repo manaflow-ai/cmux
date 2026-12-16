@@ -1,6 +1,12 @@
 public import CmuxNextDesign
 public import Foundation
 
+/// These two methods carry no credentials or consent. Only the app may obtain a device proof.
+public nonisolated enum AgentPaneInferenceAction: String, Sendable {
+    case status = "cloud.inference.status"
+    case verify = "cloud.inference.verify"
+}
+
 /// `cloud.inference.consent {title, lines, agree, decline, value}`: the page asks the person, in the app's own
 /// dialog, whether an included model's provider may retain and use their prompts and outputs (shared-data mode;
 /// webviews `InferenceConsentHost.tsx`). The page words it (its catalog has the strings, and the numbers are the

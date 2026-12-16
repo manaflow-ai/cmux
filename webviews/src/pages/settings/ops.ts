@@ -947,7 +947,7 @@ export interface AllotmentView {
 export type AllotmentPosition = AllotmentDecision["position"];
 
 /** What Settings > Models > Included models can change (`cmux.settings.cloud.inference.set`). */
-export type CloudInferenceChange = "agree" | "revoke" | "team:on" | "team:off";
+export type CloudInferenceChange = "agree" | "agree:team" | "revoke" | "team:on" | "team:off";
 
 /** Answer of `cmux.settings.cloud.plan.get`: active team's Cloud plan limits for Default Machine Size. */
 export type CloudPlanLimits = {

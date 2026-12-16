@@ -8,7 +8,7 @@
 // (`_meta["cmux.cloud"].machines.inference`). `hear` takes either.
 import { useSyncExternalStore } from "react";
 import { CLOUD_INCLUDED_KEPT_KEY, keepCloudIncluded, keptCloudIncluded } from "./cloudIncludedKept";
-import { CLOUD_INFERENCE_OPTION, consentView, type ConsentPort, type InferenceTiers } from "./inferenceConsent";
+import { CLOUD_INFERENCE_OPTION, consentView, zdrTrialOf, type ConsentPort, type InferenceTiers } from "./inferenceConsent";
 import type { StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
@@ -42,6 +42,7 @@ export type IncludedOffer = {
   more?: number;
   /// The backend names it the default of a new Cloud chat (`includedIsDefault`).
   preselect: boolean;
+  inferenceMode?: "free" | "free_zdr" | "zdr";
   /// The model's reasoning levels, lowest first, and the one it runs at with none picked. The agent that runs it
   /// offers none for it, so these are the picker's.
   efforts?: string[];
@@ -49,14 +50,15 @@ export type IncludedOffer = {
 };
 /// Every included model the backend offers, in its order (the lowest rank leads): each names its agent and model.
 export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer[] {
-  if (!tiers || tiers.state === "unavailable") return [];
+  if (tiers?.state !== "included") return [];
   // The backend's offer says which route can serve each model. A person in shared-data mode runs every model that
   // mode serves in it, so those rows say shared-data, never zero data retention, and how much more usage it gives.
   const r = tiers.retention;
   const sharedOn = new Set(r?.available && r.active ? r.models.map((model) => model.id) : []);
   const times = typeof r?.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null;
   return [...(tiers.offer ?? [])]
-    .filter((entry) => entry.agent && entry.model && entry.name)
+    // A prepaid-only row needs a separate, explicit paid action. An ordinary model pick never spends credits.
+    .filter((entry) => entry.agent && entry.model && entry.name && !entry.credits_required)
     .sort((left, right) => left.rank - right.rank)
     .map((entry) => ({
       id: entry.id,
@@ -64,6 +66,9 @@ export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer
       model: entry.model!,
       name: entry.name,
       provider: entry.provider,
+      ...(entry.inference_mode === "free" || entry.inference_mode === "free_zdr" || entry.inference_mode === "zdr"
+        ? { inferenceMode: entry.inference_mode }
+        : {}),
       tier: sharedOn.has(entry.model!) ? ("retained" as const) : entry.tier,
       ...(sharedOn.has(entry.model!) && times !== null ? { more: times } : {}),
       // Any value names it the default: the page no longer narrows it to people with no login ("no_login").
@@ -132,7 +137,12 @@ export function includedAsk(
   agent: string | undefined,
   model: string | undefined,
 ): { agent: string; mark: string; model: string } | undefined {
-  const offer = onCloud ? includedOfferFor(includedOffers(tiers), agent, model) : undefined;
+  const offers = includedOffers(tiers);
+  const offer = onCloud
+    ? includedOfferFor(offers, agent, model)
+    : isLocalCmuxId(agent)
+      ? offers.find((entry) => entry.model === model)
+      : undefined;
   return offer ? { agent: INCLUDED_NAME, mark: INCLUDED_MARK, model: includedRowName(offer) } : undefined;
 }
 
@@ -156,6 +166,18 @@ export const includedNoteKey = (tier: "zdr" | "retained"): StringKey =>
 /// Whether picking `offer` must ask first: a shared-data model the person has not agreed to (or whose team has it off).
 export function includedNeedsConsent(tiers: InferenceTiers | undefined, offer: IncludedOffer | undefined): boolean {
   return offer?.tier === "retained" && consentView(tiers).show;
+}
+
+/** A private thread cannot contribute its history to the shared route, even after a separate account
+ * agreement. A switch to a paid ZDR route also needs a new chat when the original choice was free. */
+export function needsNewInferenceChat(mode: IncludedOffer["inferenceMode"], offer: IncludedOffer): boolean {
+  if (!mode) return false;
+  if (mode !== "free" && offer.tier === "retained") return true;
+  return !!offer.inferenceMode && mode !== offer.inferenceMode;
+}
+
+export function expiredZdrChat(tiers: InferenceTiers | undefined, mode: IncludedOffer["inferenceMode"]): boolean {
+  return mode === "free_zdr" && zdrTrialOf(tiers)?.remaining === 0;
 }
 
 type PickerModel = { id: string; name?: string; shortName?: string; included?: string; includedTitle?: string };
@@ -182,8 +204,12 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
   note: (tier: "zdr" | "retained", more?: number) => IncludedNote,
   /// What the entry's account corner names in place of a harness login ("Included with your plan").
   account?: string,
+  // The Cloud machine can run these even when this Mac has no local launcher or personal account.
+  machineAgents?: ReadonlySet<string>,
 ): E[] {
-  const runs = offers.filter((offer) => entries.some((entry) => entry.id === offer.agent));
+  const runs = offers.filter(
+    (offer) => machineAgents?.has(offer.agent) || entries.some((entry) => entry.id === offer.agent),
+  );
   if (runs.length === 0) return [...entries];
   const led = new Map<string, E>();
   for (const offer of runs) {
@@ -335,6 +361,15 @@ export function withLocalCmuxEntry<
     };
     if (!offers) return [base];
     const existing = entry.models ?? [];
+    // Discovery can only seed a static model. The built-in endpoint runs exactly the account's live list,
+    // in rank order, including models added since this version shipped. Keep manual endpoints' own rows.
+    if (entry.id === BUILT_IN_CMUX_ID) {
+      const models = offers.map((offer) => ({
+        ...existing.find((row) => row.id === offer.model),
+        ...offerRow(offer),
+      }));
+      return [{ ...base, models }];
+    }
     if (existing.length === 0) {
       if (offers.length === 0) return [];
       return [{ ...base, models: offers.map(offerRow) }];
@@ -396,6 +431,21 @@ export type ConsentAsk = {
 
 export class CloudInferenceStore {
   private tiers: InferenceTiers | undefined;
+  // The press fixes the chosen privacy and billing mode until the launcher receives it. Another pane
+  // agreeing to sharing, or a trial ending between pick and first Send, must not change that choice.
+  private picks: Partial<Record<"local" | "cloud", IncludedOffer>> = {};
+  pin(offer: IncludedOffer, place: "local" | "cloud") {
+    this.picks[place] = offer;
+  }
+  modeFor(place: "local" | "cloud", model: string | undefined): IncludedOffer["inferenceMode"] {
+    if (!releaseFlagOn("particleInferenceRelease")) return;
+    const matches = (offer: IncludedOffer) =>
+      (place === "local" ? offer.model : offer.agent + "/" + offer.model) === model;
+    const picked = this.picks[place];
+    if (picked && (matches(picked) || (!model && place === "local"))) return picked.inferenceMode;
+    if (!model || !this.known()) return;
+    return includedOffers(this.get()).find(matches)?.inferenceMode;
+  }
   private asked: ConsentAsk | undefined;
   private bridge: InferenceBridge | undefined;
   private reading: Promise<InferenceTiers | undefined> | undefined;
@@ -435,6 +485,7 @@ export class CloudInferenceStore {
       const tiers = lastKept();
       if (!tiers || JSON.stringify(tiers) === JSON.stringify(this.tiers)) return;
       this.tiers = tiers;
+      this.revision++;
       this.heardAt = Date.now();
       this.changed();
     };
@@ -446,11 +497,14 @@ export class CloudInferenceStore {
     const tiers = cloudInferenceOf(answer);
     if (!tiers) return false;
     this.tiers = tiers;
+    this.revision++;
     this.heardAt = Date.now();
     if (this.kept) keepLast(tiers);
     this.changed();
     return true;
   }
+  // A late status read must not undo a newer reply, especially consent or revocation.
+  private revision = 0;
   private heardAt: number | undefined;
   /// Whether the answer held is one the backend gave while this page was open (heard here, or by another page of
   /// the app meanwhile), never the first guess kept from an earlier page. What the page says about the data tier
@@ -480,11 +534,13 @@ export class CloudInferenceStore {
   refresh(force = false): Promise<InferenceTiers | undefined> {
     const bridge = this.bridge;
     if (!bridge || (!force && this.failures >= 2)) return Promise.resolve(this.tiers);
+    const revision = this.revision;
     this.reading ??= bridge
       .ask("status")
       .then(
         (answer) => {
-          this.failures = this.hear(answer) ? 0 : this.failures + 1;
+          if (revision === this.revision && bridge === this.bridge)
+            this.failures = this.hear(answer) ? 0 : this.failures + 1;
         },
         () => {
           this.failures += 1;
@@ -504,8 +560,10 @@ export class CloudInferenceStore {
         // l10n-allow: never shown (the sheet says its own words).
         if (!this.bridge) throw new Error("no bridge");
         const answer = await this.bridge.ask(value, to.ticket);
+        const inference = cloudInferenceOf(answer);
+        if (!inference?.retention?.active) throw new Error(""); // l10n-allow: the dialog shows its own error.
         this.hear(answer);
-        return { inference: cloudInferenceOf(answer) };
+        return { inference };
       },
     };
   }
@@ -633,6 +691,7 @@ export class CloudInferenceStore {
   resetForTests() {
     this.follow(false);
     this.tiers = undefined;
+    this.picks = {};
     this.heardAt = undefined;
     this.asked = undefined;
     this.bridge = undefined;

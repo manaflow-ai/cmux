@@ -509,6 +509,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public var cloudMachines: AgentPaneCloudMachines? { didSet { cloudMachines?.follow(self) } }
     /// Runs when the account's active team changes (``AgentPaneCloudMachines/publishTeamChange()``): the view tells its page.
     @ObservationIgnored var onCloudTeamChange: (() -> Void)?
+    @ObservationIgnored public var onCloudInference: (@MainActor (AgentPaneInferenceAction) async -> [String: Any])?
     @ObservationIgnored public var onCloudEnvironment: (@MainActor (AgentPaneCloudEnvironmentRequest) async -> [String: Any])?
     @ObservationIgnored public var onIMessage: (@MainActor (AgentPaneIMessageAction) async -> [String: Any])?
     /// Asks the user to confirm a config option that is not free (the view's native sheet).
@@ -598,7 +599,7 @@ public final class AgentPaneModel {
         case .featureTips(.claim), .featureTips(.keep(id: _, state: "closed")): break
         case .reply(let reply) where reply.isPassive: break
         case .cloudEnvironment(let request) where request.action != "update": break
-        case .cloudFolderEnv: break
+        case .cloudFolderEnv, .cloudInference: break
         case .imessage(let action) where action.isPassive: break
         default:
             if let updated = AgentPaneRequest.appendTouchCase(request.touchCaseName, to: touchedBy) {
@@ -810,6 +811,9 @@ public final class AgentPaneModel {
         case .cloudPlanSubscribe(let plan): return subscribeToCloudPlan(plan)
         // The shared-data consent in the app's own dialog: the view asks and answers (a ticket only on the
         // person's own click of Agree). No view (a pane not on screen): the page draws its own sheet.
+        case .cloudInference(let action):
+            guard let onCloudInference else { return Self.unsupported(action.rawValue) }
+            return await onCloudInference(action)
         case .cloudInferenceConsent(let ask):
             guard let onInferenceConsent else { return Self.unsupported(AgentPaneInferenceConsent.method) }
             return await onInferenceConsent(ask)

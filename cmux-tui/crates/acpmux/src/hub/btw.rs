@@ -397,7 +397,13 @@ impl Hub {
                     remote: meta.remote_origin,
                     vm_boundary: meta.vm_boundary,
                     // The answer of the Mac that started its chat (`cmux_tools_answer.rs`).
-                    env: super::cmux_tools_answer::inherited(Default::default(), &meta.session_env),
+                    env: super::cmux_tools_answer::inherited(
+                        crate::session_env::inference::inherited(
+                            &meta.session_env,
+                            target_harness.as_deref().unwrap_or(&meta.harness),
+                        ),
+                        &meta.session_env,
+                    ),
                     // The side chat works in its chat's workspace (agent_displays.rs).
                     workspace_id: meta.workspace_id.clone(),
                     // Never the start mode (it may be full access): read-only is set below.

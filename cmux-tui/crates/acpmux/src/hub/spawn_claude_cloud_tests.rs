@@ -479,3 +479,49 @@ async fn a_remote_origin_claude_at_the_vm_boundary_takes_the_joined_route_as_a_l
     hub.config.write().await.vm_host = Some(false);
     assert!(sandboxed(&boundary, hub.vm_boundary_unsandboxed(&boundary).await));
 }
+
+#[tokio::test]
+async fn a_restored_local_cmux_chat_pins_its_route_at_the_spawn_boundary() {
+    use crate::session_env::inference::{HISTORY, KEY};
+    use cmux_cloud_client::backend::Backend;
+
+    let home = tempfile::tempdir().unwrap();
+    let hub = hub(home.path());
+    hub.set_vm_marker_root(home.path().into());
+    let mut found = std::collections::BTreeMap::new();
+    crate::config::add_cmux_models(
+        &mut found,
+        Some("/bin/claude".into()),
+        "/App/bin/cmux",
+        Some(Backend::Production.platform().to_owned()),
+    );
+    let profile = found.remove("cmux").unwrap();
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": META_SCHEMA, "id": "restored", "name": "restored", "harness": "cmux",
+        "cwd": home.path(), "status": "idle", "createdAt": 1, "updatedAt": 1,
+        "sessionEnv": {(KEY): "free_zdr"}
+    }))
+    .unwrap();
+    let defaults = std::collections::BTreeMap::from([
+        ("ANTHROPIC_AUTH_TOKEN".into(), "other-account".into()),
+        ("ANTHROPIC_CUSTOM_HEADERS".into(), "x-cmux-inference-mode: free".into()),
+    ]);
+    let result = hub.spawn_profile_for(&meta, &profile, &defaults).await.unwrap();
+    for key in [KEY, HISTORY, "ANTHROPIC_AUTH_TOKEN"] {
+        assert!(!result.env.contains_key(key));
+    }
+    assert_eq!(result.env["ANTHROPIC_CUSTOM_HEADERS"], "x-cmux-inference-mode: free_zdr");
+    let settings =
+        crate::claude_cloud_auth::flag_settings(&result.argv, home.path()).unwrap().unwrap();
+    assert_eq!(settings["env"]["ANTHROPIC_CUSTOM_HEADERS"], "x-cmux-inference-mode: free_zdr");
+    assert_eq!(settings["apiKeyHelper"], "'/App/bin/cmux' auth token --inference");
+    // A model-only replay from the Mac picker keeps the launch header. A different
+    // explicit mode must fail even if the model itself did not change.
+    let session = hub.make_session(meta);
+    let model = "particle-ai/particle-1";
+    crate::hub::start_defaults::model_applied(&session, model);
+    hub.client_set_model(&session, model, false).await.unwrap();
+    let result = hub.client_set_model_with_inference(&session, model, false, Some("free")).await;
+    assert!(result.is_err());
+    assert_eq!(session.meta().session_env[KEY], "free_zdr");
+}

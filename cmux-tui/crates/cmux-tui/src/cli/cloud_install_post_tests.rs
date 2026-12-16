@@ -193,3 +193,51 @@ fn a_request_may_name_its_attempt_timeout_capped_and_a_resend_is_reported() {
         run(json!({"api": format!("http://127.0.0.1:{port}"), "path": "v1/ops", "body": "{}"}));
     assert!(once.get("resent").is_none());
 }
+
+#[test]
+fn mac_inference_is_limited_to_an_authenticated_platform_call_and_is_never_replayed() {
+    let api = cmux_cloud_client::backend::Backend::Production.platform();
+    for path in [RETENTION, CHALLENGE, ATTEST] {
+        let body = if path == RETENTION { "" } else { "{}" };
+        let input = json!({"api": api, "path": path, "body": body, "bearer": "install"});
+        let parsed = request(input.to_string().as_bytes()).unwrap();
+        assert_eq!(parsed.url, format!("{api}/{path}"));
+        assert_eq!(replay(path, r#"{"idempotency_key":"not-a-replay"}"#), Replay::Never);
+        for bad in [
+            json!({"api": "https://elsewhere.invalid", "path": path, "bearer": "install"}),
+            json!({"api": "http://localhost", "path": path, "bearer": "install"}),
+            json!({"api": api, "path": path}),
+        ] {
+            assert!(request(bad.to_string().as_bytes()).is_err());
+        }
+    }
+    for bad in [
+        json!({"api": api, "path": RETENTION, "body": "{}", "bearer": "install"}),
+        json!({"api": api, "path": "v1/inference/keys", "bearer": "install"}),
+    ] {
+        assert!(request(bad.to_string().as_bytes()).is_err());
+    }
+}
+
+#[test]
+fn the_platform_eligibility_read_is_a_bodyless_get() {
+    // Only the test substitutes a mock listener after origin validation.
+    let platform = cmux_cloud_client::backend::Backend::Production.platform();
+    let input = json!({"api": platform, "path": RETENTION, "bearer": "install"});
+    let mut parsed = request(input.to_string().as_bytes()).unwrap();
+    let (origin, seen) = api(200, "{}");
+    parsed.url = format!("{origin}/{RETENTION}");
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let response = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(attempt(&parsed))
+        .unwrap();
+    assert_eq!(response.0, 200);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].starts_with("GET /v1/inference/retention "));
+    assert!(seen[0].to_ascii_lowercase().contains("authorization: bearer install"));
+    assert!(seen[0].ends_with("\r\n\r\n"));
+}

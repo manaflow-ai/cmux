@@ -52,17 +52,22 @@ export function InferenceConsentDialog({
       onOpenChange={(open) => {
         if (!open && !pending) onClose();
       }}
-      initialFocus={notNow}
+      // Base UI resolves a callback after the popup mounts. Passing the ref object itself can
+      // leave focus on the dialog in WebKit and in the test DOM, so make the default action
+      // explicit while preserving the ref for the button.
+      initialFocus={() => notNow.current}
       className="ui-glass ui-glass-floats acpmux-inference-consent"
     >
       <DialogTitle>
         {warn
           ? t("inferenceConsent.warnTitle")
-          : view.free
-            ? t("inferenceConsent.titleFree", { provider: view.provider })
-            : view.multiplier !== null
-              ? t("inferenceConsent.titleMore", { times: view.multiplier })
-              : t("inferenceConsent.title", { provider: view.provider })}
+          : view.trialEnded
+            ? t("inferenceConsent.trialEndedTitle")
+            : view.free
+              ? t("inferenceConsent.titleFree", { provider: view.provider })
+              : view.multiplier !== null
+                ? t("inferenceConsent.titleMore", { times: view.multiplier })
+                : t("inferenceConsent.title", { provider: view.provider })}
       </DialogTitle>
       {/* The ask is one short paragraph: who may keep the data, and where it is turned off. The warning from
           Settings' switch keeps the full list, with the two modes' usage side by side. */}
@@ -77,7 +82,9 @@ export function InferenceConsentDialog({
       )}
       {warn && (
         <ul data-testid="inference-consent-points">
-          <li>{t("inferenceConsent.sent", { provider: view.provider, models: view.models.join(", ") })}</li>
+          {view.models.length > 0 && (
+            <li>{t("inferenceConsent.appliesTo", { models: view.models.join(", ") })}</li>
+          )}
           {view.multiplier !== null && (
             <li data-testid="inference-consent-more">
               {view.prompts !== null
@@ -90,7 +97,6 @@ export function InferenceConsentDialog({
               {t("inferenceConsent.quotas", { zdr: view.promptsZdr, shared: view.prompts })}
             </li>
           )}
-          <li>{t("inferenceConsent.zdrStays")}</li>
           <li>{t("inferenceConsent.revoke")}</li>
         </ul>
       )}

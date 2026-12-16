@@ -13,7 +13,7 @@ import { useQuery } from "@tanstack/react-query";
 import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
 import { INCLUDED_MARK } from "../../../agent-session/acpmux/cloudV2Inference";
-import { consentView, type ConsentPort, type InferenceTiers } from "../../../agent-session/acpmux/inferenceConsent";
+import { consentView, zdrTrialOf, type ConsentPort, type InferenceTiers } from "../../../agent-session/acpmux/inferenceConsent";
 import { InferenceConsentDialog } from "../../../agent-session/acpmux/InferenceConsentDialog";
 import { intl } from "../../../ui/intl";
 import { Switch } from "../../../ui/Switch";
@@ -122,7 +122,8 @@ export function IncludedModelsView({
   const t = useT();
   const sharedId = useId();
   const teamId = useId();
-  const offer = [...(tiers.offer ?? [])].sort((left, right) => left.rank - right.rank);
+  const offer = [...(tiers.offer ?? [])].filter((entry) => !entry.credits_required).sort((left, right) => left.rank - right.rank);
+  const trial = zdrTrialOf(tiers);
   const r = tiers.retention;
   if (offer.length === 0 && !r?.available) return null;
   // One row per provider (e.g. "Particle" covering all of Particle's models) rather than one row per model.
@@ -153,7 +154,11 @@ export function IncludedModelsView({
     <section className="group" data-card="cloudIncluded" data-included-tier={tier} aria-busy={busy}>
       <GroupHeader
         title={t("cloudIncluded.settings.title")}
-        help={t(r?.free ? "cloudIncluded.settings.helpFree" : "cloudIncluded.settings.help")}
+        help={
+          trial && !r?.active
+            ? t("cloudIncluded.zdrTrial", { remaining: trial.remaining, limit: trial.limit })
+            : t(r?.free ? "cloudIncluded.settings.helpFree" : "cloudIncluded.settings.help")
+        }
       />
       <div className="rows">
         {providers.map((entry) => (
@@ -164,7 +169,9 @@ export function IncludedModelsView({
                 <span>{entry.name}</span>
               </div>
               <span className="row-help m-0" data-included-model-tier={entry.tier}>
-                {t(entry.tier === "retained" ? "cloudIncluded.settings.tierShared" : "cloudIncluded.settings.tierZdr")}
+                {entry.tier === "retained" && !r?.active
+                  ? t("cloudIncluded.review")
+                  : t(entry.tier === "retained" ? "cloudIncluded.settings.tierShared" : "cloudIncluded.settings.tierZdr")}
               </span>
             </div>
           </div>
@@ -179,7 +186,7 @@ export function IncludedModelsView({
                     ? t("cloudIncluded.settings.teamOff")
                     : r.active
                       ? t("cloudIncluded.settings.zdrOff", { provider })
-                      : r.free
+                      : r.free && !trial?.remaining
                         ? t("cloudIncluded.settings.zdrOnFree", { provider })
                         : times
                           ? t("cloudIncluded.settings.zdrOnMore", { times })

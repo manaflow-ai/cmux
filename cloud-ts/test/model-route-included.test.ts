@@ -38,9 +38,9 @@ async function jwt(claims: Record<string, unknown>) {
 
 // The cmux platform's model router, as far as this route uses it: Messages as the signed-in person
 // (`pay: included`), the plan's read, and a 402 once the month's credits are used.
-type Seen = { path: string; auth: string | null; body: Record<string, unknown>; effort: string | null };
+type Seen = { path: string; auth: string | null; body: Record<string, unknown>; effort: string | null; mode: string | null };
 const seen: Seen[] = [];
-const plan = { used: 0, monthly: 1_000, byDefault: undefined as string | undefined };
+const plan = { used: 0, monthly: 1_000, byDefault: undefined as string | undefined, sharedOnly: false };
 const included = (): IncludedModels => ({
   state: "included",
   plan: "next_pro",
@@ -69,10 +69,15 @@ const router = Bun.serve({
     const auth = req.headers.get("authorization");
     if (!auth?.startsWith("Bearer ") || jwtExpiry(auth.slice(7)) === null)
       return Response.json({ error: { code: "auth.unauthorized", message: "sign in" } }, { status: 401 });
+    if (plan.sharedOnly) {
+      const models = [{ id: "particle-ai/particle-1", name: "Particle-1", via: "Particle", zdr: false }];
+      if (url.pathname === "/v1/inference/included") return Response.json({ ...included(), plan: "free", models });
+      if (url.pathname === "/v1/inference/retention") return Response.json({ available: true, free: true, active: true, models });
+    }
     if (url.pathname === "/v1/inference/included" && req.method === "GET") return Response.json(included());
     if (url.pathname === "/v1/inference/v1/messages" && req.method === "POST") {
       const body = (await req.json()) as Record<string, unknown>;
-      seen.push({ path: url.pathname, auth, body, effort: req.headers.get("x-cmux-effort") });
+      seen.push({ path: url.pathname, auth, body, effort: req.headers.get("x-cmux-effort"), mode: req.headers.get("x-cmux-inference-mode") });
       if (plan.used >= plan.monthly)
         return Response.json(
           { error: { code: "inference.included.reached", message: "this team used the model usage included with Pro for this month", type: "insufficient_quota" } },
@@ -150,11 +155,11 @@ async function until<T>(f: () => T | undefined | false | null | Promise<T | unde
 const as = (token: string) => ({ authorization: `Bearer ${token}` });
 const threadsOf = async (token: string) => ((await (await fetch(`${app.url}/v1/threads`, { headers: as(token) })).json()) as { threads: ThreadInfo[] }).threads;
 /** A Claude Code call from the thread's machine, with the route env the machine got (never a token of the person's). */
-const fromMachine = (thread: ThreadInfo, model: string) =>
+const fromMachine = (thread: ThreadInfo, model: string, threadId: string | null = thread.id) =>
   app.control.exec(thread.machineId!, [
     "/bin/sh",
     "-c",
-    `curl -sS -w '\\n%{http_code}' "$ANTHROPIC_BASE_URL/v1/messages" -H "authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -H "${MODEL_ROUTE_THREAD_HEADER}: ${thread.id}" -H "content-type: application/json" -d '{"model":"${model}","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}'`,
+    `curl -sS -w '\\n%{http_code}' "$ANTHROPIC_BASE_URL/v1/messages" -H "authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -H "x-cmux-inference-mode: credits" ${threadId ? `-H "${MODEL_ROUTE_THREAD_HEADER}: ${threadId}"` : ""} -H "content-type: application/json" -d '{"model":"${model}","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}'`,
   ]);
 
 test("the full flow: the bridge's account token runs a keyless Claude chat on the plan's included models", async () => {
@@ -192,6 +197,7 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     expect(seen.map((s) => s.body.model)).toEqual(["anthropic/claude-opus-5.5", "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "particle-ai/particle-1"]);
     // As the person: their own cmux token, at the router's Messages path.
     expect(seen.every((s) => s.auth === `Bearer ${token}` && s.path === "/v1/inference/v1/messages")).toBe(true);
+    expect(seen.every((s) => s.mode === null)).toBe(true);
     // Each call names the chat's reasoning level, which the router lets win over the request's own: none picked is
     // the model's default, and a level picked mid-chat is on the next call.
     expect(seen.every((s) => s.effort === "default")).toBe(true);
@@ -220,6 +226,19 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     expect((await fromMachine(thread!, "claude-haiku-4-5")).stdout).toContain('"model":"particle-ai/particle-1"');
     plan.byDefault = undefined;
 
+    // A shared-only deployment has no default_model. Its picker and agent aliases must still reach the same model.
+    plan.sharedOnly = true;
+    try {
+      const shared = await (await fetch(`${app.url}/v1/model-route/inference`, { headers: as(token) })).json();
+      expect(shared).toMatchObject({ default: { model: "particle-ai/particle-1", tier: "retained", consent_needed: false } });
+      for (const alias of ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-4-5"])
+        expect((await fromMachine(thread!, alias)).stdout).toContain('"model":"particle-ai/particle-1"');
+      expect(seen.slice(-3).map((s) => s.mode)).toEqual(["free", "free", "free"]);
+      expect((await threadsOf(token))[0]?.inferenceMode).toBe("free");
+    } finally {
+      plan.sharedOnly = false;
+    }
+
     // The month's credits used up: the router's 402 reaches the harness as it is, with its words.
     plan.used = plan.monthly;
     const over = await fromMachine(thread!, "claude-opus-5-5");
@@ -229,6 +248,80 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     b.stop();
     plan.used = 0;
     plan.byDefault = undefined;
+  }
+});
+
+test("the owner's Cloud route survives a settings change and machine headers never choose a billing or retention mode", async () => {
+  const token = await jwt({ sub: "cmux-mode-pin", email: "mode-pin@example.com", email_verified: true });
+  const model = "particle-ai/particle-1";
+  const client = new CloudClient({ baseUrl: app.url, token });
+  const auth = { ...as(token), "x-cmux-account-token": token };
+  await fetch(`${app.url}/v1/model-route/inference`, { headers: auth });
+  // An echo session exercises the real machine-to-control model route without a provider credential.
+  const started = await client.createThread({ agent: "echo", prompt: "route test", model, inferenceMode: "free_zdr" });
+  const ready = await until(() => {
+    const t = app.control.getThread(started.id);
+    return t?.machineId && t.marks.turn_end !== undefined ? t : null;
+  });
+  try {
+    const check = async (mode: string, thread = ready) => {
+      const out = await fromMachine(thread, "claude-opus-5-5");
+      expect(out.stdout.trim().endsWith("200")).toBe(true);
+      expect(seen.at(-1)).toMatchObject({ mode, body: { model } });
+    };
+    await check("free_zdr");
+    // The trial is over and shared data has become active. Reopening the old chat cannot select that route.
+    plan.sharedOnly = true;
+    await fetch(`${app.url}/v1/model-route/inference`, { headers: auth });
+    await client.configure(ready.id, { model });
+    expect((await client.thread(ready.id)).inferenceMode).toBe("free_zdr");
+    await check("free_zdr");
+    const teammate = { kind: "user" as const, userId: "another-member", teamId: ready.teamId!, role: "member" as const };
+    await expect(app.control.configure(ready.id, { model, inferenceMode: "zdr" }, teammate)).rejects.toThrow("Only the chat owner");
+    await expect(client.configure(ready.id, { model, inferenceMode: "free" })).rejects.toThrow("Start a new chat");
+    await client.configure(ready.id, { model: "particle-ai/another-model" });
+    expect((await client.thread(ready.id)).inferenceMode).toBe("free_zdr");
+    await expect(client.createThread({ agent: "echo", model, forkSourceThreadId: ready.id, inferenceMode: "free" })).rejects.toThrow("Start a new chat");
+    await expect(client.createThread({ agent: "echo", model, inferenceMode: "credits" as never })).rejects.toThrow("Unknown inference mode");
+    const shared = await client.createThread({ agent: "echo", prompt: "new shared chat", model, machineId: ready.machineId!, inferenceMode: "free" });
+    const sharedReady = await until(() => {
+      const t = app.control.getThread(shared.id);
+      return t?.machineId && t.marks.turn_end !== undefined ? t : null;
+    });
+    expect(sharedReady.machineId).toBe(ready.machineId);
+    const count = seen.length;
+    for (const id of [null, "unknown-thread"]) {
+      const result = await fromMachine(ready, "claude-opus-5-5", id);
+      expect(result.stdout.trim().endsWith("400")).toBe(true);
+    }
+    expect(seen.length).toBe(count);
+    await check("free", sharedReady);
+    plan.sharedOnly = false;
+    await fetch(`${app.url}/v1/model-route/inference`, { headers: auth });
+    await check("free", sharedReady);
+    // A free chat cannot become chargeable through an in-place model change or a fork.
+    for (const thread of [ready, sharedReady]) {
+      await expect(client.configure(thread.id, { model, inferenceMode: "zdr" })).rejects.toThrow("Start a new chat");
+      await expect(client.createThread({ agent: "echo", model, forkSourceThreadId: thread.id, inferenceMode: "zdr" })).rejects.toThrow("Start a new chat");
+    }
+    await check("free", sharedReady);
+    await client.configure(ready.id, { model });
+    await check("free_zdr");
+    const paid = await client.createThread({ agent: "echo", prompt: "new private chat", model, machineId: ready.machineId!, inferenceMode: "zdr" });
+    const paidReady = await until(() => {
+      const t = app.control.getThread(paid.id);
+      return t?.machineId && t.marks.turn_end !== undefined ? t : null;
+    });
+    plan.sharedOnly = true;
+    await fetch(`${app.url}/v1/model-route/inference`, { headers: auth });
+    await expect(client.configure(paid.id, { model, inferenceMode: "free" })).rejects.toThrow("Start a new chat");
+    await client.configure(paid.id, { model: "particle-ai/another-model" });
+    expect((await client.thread(paid.id)).inferenceMode).toBe("zdr");
+    await client.configure(paid.id, { model });
+    await check("zdr", paidReady);
+  } finally {
+    plan.sharedOnly = false;
+    plan.used = 0;
   }
 });
 

@@ -19,8 +19,11 @@ if (verb && !verb.startsWith("-")) {
 const debug = process.env.CMUX_CLOUD_V2_DEBUG;
 const log = debug ? (line: string) => appendFileSync(debug, `${new Date().toISOString()} ${line}\n`) : undefined;
 const peer = new RpcPeer((line) => {
-  // The Cloud browser route's secret (browser.ts) stays out of the log.
-  log?.(`-> ${line.slice(0, 2000).trimEnd().replace(/("password":")[^"]*/g, "$1…")}`);
+  // Keep method-level diagnostics, never the response, tool payload or streamed reply.
+  if (log) {
+    const message = JSON.parse(line) as { method?: string; error?: unknown };
+    log(`-> ${message.method ?? (message.error ? "error" : "result")}`);
+  }
   process.stdout.write(line);
 });
 // A build whose environment names no backend takes the one its account is on (config.ts `backendEnv`).

@@ -278,6 +278,7 @@ impl Hub {
                 t
             }
             None => {
+                let inherited = crate::session_env::inference::inherited(&sm.session_env, &profile);
                 let t = self
                     .new_session(NewRequest {
                         harness: Some(profile),
@@ -296,10 +297,7 @@ impl Hub {
                         // The target sees what the source saw (`additional_dirs.rs`).
                         additional_directories: sm.additional_directories.clone(),
                         // The answer of the Mac that started the source (`cmux_tools_answer.rs`).
-                        env: crate::hub::cmux_tools_answer::inherited(
-                            Default::default(),
-                            &sm.session_env,
-                        ),
+                        env: crate::hub::cmux_tools_answer::inherited(inherited, &sm.session_env),
                         // The same work goes on: the target keeps the source's stop condition.
                         stop_condition: sm.stop_condition.clone(),
                         ..Default::default()

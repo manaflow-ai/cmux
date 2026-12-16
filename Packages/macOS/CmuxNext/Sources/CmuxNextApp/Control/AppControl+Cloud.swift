@@ -42,12 +42,17 @@ extension AppControl {
         registerCloudEnvironmentMethods(services)
         registerVMAgentKeyMethods(services)
         // `cmux auth token` (cmux-platform#111) and `cmux auth handoff`: methods in CmuxNextControl, Cloud calls in CmuxNextCloud and cmux-tui.
-        let identity = services.cloud.installIdentity, origin = services.cloud.configuration.ownerAPIBaseURL(), auth = services.cloud.auth
+        let cloud = services.cloud, identity = cloud.installIdentity, origin = cloud.configuration.ownerAPIBaseURL(), auth = cloud.auth
         service?.router.register([ControlMethod.authToken(
             disabledFeatures: { services.registry.disabledFeatures }, isSignedIn: { services.cloud.isSignedIn },
             mint: { asked in
                 do {
-                    let token = try await asked.machineRoutes ? auth.machineRoutesAccessToken(identity: identity) : auth.accessToken(requested: asked.team, identity: identity)
+                    let token: CloudAccessToken
+                    switch asked.purpose {
+                    case .machineRoutes: token = try await auth.machineRoutesAccessToken(identity: identity)
+                    case .inference: token = try await cloud.inferenceAccessToken()
+                    case nil: token = try await auth.accessToken(requested: asked.team, identity: identity)
+                    }
                     return AuthTokenGrant(accessToken: token.accessToken, team: token.team, user: token.user, expiresAt: token.expiresAt, apiOrigin: origin)
                 } catch let refused as CloudAccessToken.Refusal { throw AuthTokenRefusal(code: refused.failure.code, detail: refused.failure.detail, team: refused.team) }
             }),

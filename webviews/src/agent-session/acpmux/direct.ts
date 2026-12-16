@@ -269,8 +269,8 @@ import { AskTracker, pendingReader, SIDE_SESSION_METHOD } from "./needsYou/asks"
 import { BTW_INLINE_HERE } from "./btwCapability";
 import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
-import { cloudV2Admission, cloudV2Meta, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
-import { cloudInference } from "./cloudV2Inference";
+import { CLOUD_V2_HARNESS, cloudV2Admission, cloudV2Meta, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
+import { cloudInference, isLocalCmuxId } from "./cloudV2Inference";
 import { cloudV2Meta as cloudV2MoveMeta, type CloudV2Meta as CloudV2MoveMeta } from "./cloudV2Moves";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
@@ -12502,6 +12502,9 @@ export class AcpmuxDirectClient {
           goal: taskGoal(summary.goal),
           approvedPlan: approvedPlanOf(summary.approvedPlan),
           harness: summary.harness,
+          ...(summary.inferenceMode === "free" || summary.inferenceMode === "free_zdr" || summary.inferenceMode === "zdr"
+            ? { inferenceMode: summary.inferenceMode }
+            : {}),
           family: typeof summary.family === "string" ? summary.family : undefined,
           agentInfo:
             summary.agentInfo && typeof summary.agentInfo === "object" && !Array.isArray(summary.agentInfo)
@@ -15648,7 +15651,23 @@ export class AcpmuxDirectClient {
     // The new chat's trace: the request carries its id, so acpmux's start lands beside it.
     const trace = actionTrace.begin("new_chat");
     const meta = (params._meta as Record<string, unknown> | undefined) ?? {};
-    const traced = trace ? { ...params, _meta: { ...meta, traceparent: traceparentOf(trace.traceId) } } : params;
+    const start = meta.acpmux as { harness?: string; model?: string; peer?: string; adopt?: unknown } | undefined;
+    const local = start && !start.peer && !start.adopt && isLocalCmuxId(start.harness);
+    const place = local ? "local" : start?.harness === CLOUD_V2_HARNESS ? "cloud" : undefined;
+    // A restored local pick may reach Send before the initial status read. Only that endpoint waits.
+    if (local && !cloudInference.known()) await cloudInference.refresh(true);
+    const inferenceMode = place && cloudInference.modeFor(place, start?.model);
+    const traced =
+      trace || inferenceMode
+        ? {
+            ...params,
+            _meta: {
+              ...meta,
+              ...(inferenceMode ? { acpmux: { ...start, inferenceMode } } : {}),
+              ...(trace ? { traceparent: traceparentOf(trace.traceId) } : {}),
+            },
+          }
+        : params;
     try {
       const result = await this.request("session/new", traced);
       actionTrace.step(trace, "request_to_session", LOCAL_ROUND_TRIP_FLOOR_US);
@@ -17293,11 +17312,14 @@ export class AcpmuxDirectClient {
     this.forkCancelToken = cancelToken;
     this.emit();
     try {
+      const place = isLocalCmuxId(target.harness) ? "local" : target.harness === CLOUD_V2_HARNESS ? "cloud" : undefined;
+      const inferenceMode = place && cloudInference.modeFor(place, target.model);
       const result = await this.request(FORK_OP, {
         sessionId,
         live: true,
         harness: target.harness,
         ...(target.model ? { model: target.model } : {}),
+        ...(inferenceMode ? { _meta: { acpmux: { inferenceMode } } } : {}),
         ...this.forkRequestId(),
         cancelToken,
       });
@@ -17493,7 +17515,14 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/context_override", { sessionId, ...change });
   }
   async setModel(modelId: string): Promise<void> {
-    if (this.actingSessionId) await this.request("session/set_model", { sessionId: this.actingSessionId, modelId });
+    if (!this.actingSessionId) return;
+    // Cloud's model id names the agent as well. Local sessions bind the mode at launcher startup.
+    const inferenceMode = this.summary?.harness === CLOUD_V2_HARNESS ? cloudInference.modeFor("cloud", modelId) : undefined;
+    await this.request("session/set_model", {
+      sessionId: this.actingSessionId,
+      modelId,
+      ...(inferenceMode ? { _meta: { acpmux: { inferenceMode } } } : {}),
+    });
   }
   /// `ticket`: a gesture ticket from a held pick (pane-native transport, `transport.gesture`); sent
   /// as `_meta.cmuxGesture`, stripped by the host before acpmux.

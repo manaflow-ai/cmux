@@ -205,7 +205,7 @@ export type ToControl =
   | { op: "prompt"; threadId: string; text: string; content?: PromptPart[]; steer?: boolean }
   | { op: "cancel"; threadId: string }
   | { op: "permission"; threadId: string; requestId: string; optionId: string }
-  | { op: "config"; threadId: string; model?: string; effort?: Effort; mode?: PermissionMode; config?: Record<string, string> }
+  | { op: "config"; threadId: string; model?: string; inferenceMode?: InferenceMode; effort?: Effort; mode?: PermissionMode; config?: Record<string, string> }
   | { op: "answer"; threadId: string; requestId: string; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
   | { op: "unqueue"; threadId: string; promptId: string }
   // `threadId`: the chat whose terminal this is; it opens in the chat's folder on the machine, not at home.
@@ -244,6 +244,13 @@ export type MachineInfo = {
 /** Where a thread's start is: getting a machine, cloning its repo, bringing the person's folder, or starting the harness. */
 export type StartStage = "machine" | "clone" | "folder" | "harness";
 
+/** A chat's inference restriction, including the context it carries into a fork. */
+export type InferenceMode = "free" | "free_zdr" | "zdr";
+export const isInferenceMode = (mode: unknown): mode is InferenceMode => mode === "free" || mode === "free_zdr" || mode === "zdr";
+// A selection constrains both billing and retention. A missing field on an older client keeps the prior choice.
+export const changesInferenceMode = (prior?: InferenceMode, selected?: InferenceMode) =>
+  prior !== undefined && selected !== undefined && prior !== selected;
+export const NEW_INFERENCE_CHAT = "Start a new chat to change the inference mode.";
 export type ThreadInfo = {
   id: string;
   title: string;
@@ -251,6 +258,8 @@ export type ThreadInfo = {
   sessionId: string;
   agent: AgentKind;
   model: string | null;
+  /** Bound to the model selection, kept on resume and never passed to the machine. */
+  inferenceMode?: InferenceMode;
   createdAt: number;
   lastSeq: number;
   status: "starting" | "ready" | "working" | "idle" | "error";
@@ -281,6 +290,9 @@ export type CreateThreadRequest = {
   prompt?: string;
   agent?: AgentKind;
   model?: string;
+  inferenceMode?: InferenceMode;
+  /** When a fork carries previous messages, enforce its source thread's retention restriction again at creation. */
+  forkSourceThreadId?: string;
   machineId?: string; // reuse a machine (warm path)
   size?: MachineSize;
   usePool?: boolean; // default true

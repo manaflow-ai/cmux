@@ -37,6 +37,7 @@ final class CloudService {
     /// This Mac's Cloud install principal (cx-wb5.64): install tokens for the credential relay;
     /// registered at sign-in, revoked at sign-out.
     @ObservationIgnored let installIdentity: MacInstallIdentity
+    @ObservationIgnored let inferenceVerification = MacInferenceVerification()
     /// Guest link owner tokens per share room API.
     @ObservationIgnored let shareInstalls: ShareInstalls
     /// `phone.cloudReplica`: this Mac's workspace list for phones while it is off.
@@ -164,6 +165,7 @@ final class CloudService {
             for await accountScope in ObservationStream({ self.auth.isSignedIn ? "\(self.auth.user?.id ?? "")\u{0}\(self.auth.teamID ?? "")" : nil }) {
                 let switched = lastScope != nil && lastScope != accountScope
                 lastScope = accountScope
+                if switched || accountScope == nil { self.inferenceVerification.cancel() }
                 if accountScope != nil {
                     AgentPaneTailCache.shared.resume()
                     await self.shareInstalls.began(switched: switched, except: self.installIdentity)
@@ -194,6 +196,7 @@ final class CloudService {
     func applyPolicy(disabled: Bool) {
         guard disabled != policyDisabled else { return }
         policyDisabled = disabled; credentialProvider?.setTurnedOff(disabled)
+        if disabled { inferenceVerification.cancel() }
         policyTask?.cancel(); policyTask = nil
         if !disabled, auth.isSignedIn {
             policyTask = Task { [weak self] in
@@ -204,6 +207,7 @@ final class CloudService {
     }
 
     func stop() {
+        inferenceVerification.cancel()
         policyTask?.cancel(); planTask?.cancel(); policyTask = nil; planTask = nil
         for observer in observers { observer.cancel() }; observers.removeAll()
         if let credentialEvents { machines.local.store.sideEvents.unsubscribe(credentialEvents) }; credentialEvents = nil
@@ -276,6 +280,7 @@ final class CloudService {
     func signOut() async {
         guard !isSigningOut else { return }
         isSigningOut = true
+        inferenceVerification.cancel()
         defer { isSigningOut = false }
         for hook in willSignOut { hook() }
         machines.cloudLimits = nil

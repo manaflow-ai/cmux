@@ -19,6 +19,8 @@ import {
   type InferenceBridge,
   includedAsk,
   includedIsDefault,
+  needsNewInferenceChat,
+  expiredZdrChat,
 } from "./cloudV2Inference";
 import type { InferenceTiers } from "./inferenceConsent";
 import { cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
@@ -747,4 +749,124 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
       ],
     },
   ]);
+});
+
+test("local rows follow the actual ranked offers, dropping stale discovery and prepaid-only rows", async () => {
+  const { withLocalCmuxEntry } = await import("./cloudV2Inference");
+  const status = four();
+  const offer = status.offer!.map((row, i) => ({
+    ...row,
+    ...(i === 0 ? { credits_required: true } : { inference_mode: "free_zdr" as const }),
+  }));
+  const current = { ...status, offer };
+  const offered = includedOffers(current);
+  expect(offered).toHaveLength(3);
+  expect(offered.every((row) => row.inferenceMode === "free_zdr")).toBe(true);
+  expect(includedIsDefault(includedOffer(current), undefined)).toBe(false);
+  const entries = [{ id: "cmux", name: "cmux", endpoint: true as const, models: [{ id: "stale" }] }];
+  const local = withLocalCmuxEntry(entries, "Free", offered, note);
+  expect(local[0]!.models.map((row) => row.id)).toEqual(offered.map((row) => row.model));
+  expect(includedAsk(current, false, "cmux", offered[0]!.model)?.model).toBe(offered[0]!.name);
+  expect(withLocalCmuxEntry(entries, "Free", [])).toEqual([]);
+});
+
+test("the selected local and Cloud route stays pinned across status changes, including paid ZDR", () => {
+  const store = new CloudInferenceStore();
+  const selected = includedOffer(four())!;
+  store.pin({ ...selected, inferenceMode: "free_zdr" }, "local");
+  store.pin({ ...selected, inferenceMode: "zdr" }, "cloud");
+  const bare = selected.model;
+  const routed = selected.agent + "/" + bare;
+  const fresh = four();
+  store.hear(answer({ ...fresh, offer: fresh.offer!.map((row) => ({ ...row, inference_mode: "free" })) }));
+  expect(store.modeFor("local", bare)).toBe("free_zdr");
+  expect(store.modeFor("local", undefined)).toBe("free_zdr");
+  expect(store.modeFor("cloud", routed)).toBe("zdr");
+  expect(store.modeFor("cloud", "claude/opus")).toBeUndefined();
+  expect(store.modeFor("local", "other")).toBeUndefined();
+  expect(store.modeFor("local", fresh.offer![1]!.model)).toBe("free");
+});
+
+test("verification runs before showing the refreshed free ZDR trial and never consumes a consent ticket", async () => {
+  const { inferenceBridge } = await import("./inferenceBridge");
+  const { zdrTrialOf } = await import("./inferenceConsent");
+  const trial = { limit: 7, used: 3, remaining: 4 };
+  const unverified = tiers("retained", {
+    included: { plan: "free", hardware_attestation_required: true, zdr_trial: trial },
+  });
+  const verified = tiers("zdr", { included: { plan: "free", hardware_verified: true }, zdr_trial: trial });
+  const legacy = fakeBridge(() => new Error("status must not need a gesture"));
+  const calls: string[] = [];
+  const bridge = inferenceBridge(legacy.bridge, async <T>(method: string) => {
+    calls.push(method);
+    return (method === "cloud.inference.verify" ? { verified: true } : calls.length === 1 ? unverified : verified) as T;
+  });
+  const store = new CloudInferenceStore();
+  store.connect(bridge);
+  const [first, second] = await Promise.all([store.refresh(), store.refresh()]);
+  expect(first).toBe(second);
+  expect(first?.tier).toBe("zdr");
+  expect(zdrTrialOf(first)).toEqual(trial);
+  expect(zdrTrialOf({ ...verified, included: { plan: "pro" } })).toBeUndefined();
+  expect(zdrTrialOf({ ...verified, zdr_trial: { ...trial, remaining: -1 } })).toBeUndefined();
+  expect(calls).toEqual(["cloud.inference.status", "cloud.inference.verify", "cloud.inference.status"]);
+  expect(legacy.asked).toEqual([]);
+  expect(legacy.tickets).toEqual([]);
+});
+
+test("legacy reads work, failed verification does not invent a trial, and consent is always ticketed", async () => {
+  const { inferenceBridge } = await import("./inferenceBridge");
+  const active = tiers("retained", {
+    retention: retention({ active: true, free: true, hardware_attestation_required: true }),
+  });
+  const legacy = fakeBridge((value) => answer(value === "status" ? tiers("zdr") : active));
+  const calls: string[] = [];
+  const store = new CloudInferenceStore();
+  store.connect(
+    inferenceBridge(legacy.bridge, async <T>(method: string) => {
+      calls.push(method);
+      if (method === "cloud.inference.status") throw new Error("older host");
+      return { verified: false } as T;
+    }),
+  );
+  expect((await store.refresh())?.tier).toBe("zdr");
+  const port = store.port();
+  const ticket = await port.ticket("cloud_inference", "agree");
+  await port.set("cloud_inference", "agree", { ticket: ticket! });
+  expect(store.get()?.tier).toBe("retained");
+  expect(calls).toEqual(["cloud.inference.status", "cloud.inference.verify"]);
+  expect(legacy.asked).toEqual([{ value: "status" }, { value: "agree", pressed: "t:agree" }]);
+});
+
+test("a slow status read cannot overwrite consent and an inactive response cannot authorize sharing", async () => {
+  const store = new CloudInferenceStore();
+  let release!: (answer: unknown) => void;
+  const delayed = new Promise<unknown>((resolve) => (release = resolve));
+  const shared = tiers("retained", { retention: retention({ active: true }) });
+  store.connect(fakeBridge((value) => (value === "status" ? delayed : answer(shared))).bridge);
+  const reading = store.refresh();
+  await store.port().set("cloud_inference", "agree", { ticket: "click" });
+  release(answer(tiers("retained")));
+  await reading;
+  expect(store.get()?.retention?.active).toBe(true);
+  store.connect(fakeBridge(() => answer(tiers("retained"))).bridge);
+  await expect(store.port().set("cloud_inference", "agree", { ticket: "click" })).rejects.toThrow();
+});
+
+test("a protected thread never changes to a shared route or starts spending when its trial ends", () => {
+  const shared = { ...includedOffer(tiers("retained"))!, inferenceMode: "free" as const };
+  const trialOffer = { ...includedOffer(tiers("zdr"))!, inferenceMode: "free_zdr" as const };
+  expect(needsNewInferenceChat("free_zdr", shared)).toBe(true);
+  expect(needsNewInferenceChat("zdr", shared)).toBe(true);
+  expect(needsNewInferenceChat("free_zdr", { ...trialOffer, inferenceMode: "zdr" })).toBe(true);
+  expect(needsNewInferenceChat("free_zdr", trialOffer)).toBe(false);
+  expect(needsNewInferenceChat(undefined, shared)).toBe(false);
+  const exhausted = tiers("retained", {
+    included: { plan: "free" },
+    zdr_trial: { limit: 7, used: 7, remaining: 0 },
+  });
+  expect(expiredZdrChat(exhausted, "free_zdr")).toBe(true);
+  expect(expiredZdrChat(exhausted, "free")).toBe(false);
+  expect(expiredZdrChat(exhausted, "zdr")).toBe(false);
+  expect(expiredZdrChat(undefined, "free_zdr")).toBe(false);
 });

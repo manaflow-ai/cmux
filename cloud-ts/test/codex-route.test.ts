@@ -1,11 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { MODEL_LOGIN_NEEDED_CODE, MODEL_ROUTE_THREAD_ENV, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import { toOptions } from "../apps/machine/src/agents/options.ts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
 import { CODEX_ROUTE_PROVIDER, HARNESSES, CI_MODEL_STUB_FILE, codexRouteArgs, harnessCommand } from "../apps/machine/src/agents/registry.ts";
 import { modelRoute } from "../server/control/src/features/model-route.ts";
 import { start } from "../server/control/src/main.ts";

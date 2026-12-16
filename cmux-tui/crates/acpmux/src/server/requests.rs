@@ -1547,7 +1547,7 @@ async fn fork_session(
         .and_then(Value::as_str)
         .or_else(|| params.get("name").and_then(Value::as_str))
         .map(str::to_owned);
-    let env = crate::session_env::parse(mux_meta(&params))?;
+    let mut env = crate::session_env::parse(mux_meta(&params))?;
     let workspace_id = crate::session_env::workspace_id(mux_meta(&params), &env)?;
     let through = super::fork_through::through(&params);
     let start_later = super::fork_through::starts_later(&params);
@@ -1560,6 +1560,11 @@ async fn fork_session(
         person: conn.is_person() && !conn.origin.web_class(),
         ..r
     });
+    crate::session_env::inference::record(
+        &mut env,
+        retarget.as_ref().map(|r| r.harness.as_str()),
+        mux_meta(&params),
+    )?;
     let switched = retarget.is_some();
     // A subagent's own conversation, a model, a mode (`hub/fork_subagent.rs`). The mode
     // pick is the person's own on this Mac: one that does not ask widens a narrow policy
@@ -2412,8 +2417,17 @@ async fn dispatch_method(
             let s = hub.resolve(session_key(&params)?)?;
             let model = str_param(&params, "modelId")
                 .ok_or_else(|| RpcError::invalid_params("modelId is required"))?;
+            let inference_mode = crate::session_env::inference::requested(mux_meta(&params))?;
             // The app pane's model pick is saved for the next new chat (start_defaults.rs).
-            heap(|| hub.client_set_model(&s, model, conn.origin == Origin::LocalApp)).await
+            heap(|| {
+                hub.client_set_model_with_inference(
+                    &s,
+                    model,
+                    conn.origin == Origin::LocalApp,
+                    inference_mode,
+                )
+            })
+            .await
         }
         method::MUX_SET_TOOLS => hub.set_tools(&hub.resolve(session_key(&params)?)?, &params).await,
         method::MUX_PROJECT_NEW => super::project_new::handle(hub, conn.origin, &params).await,

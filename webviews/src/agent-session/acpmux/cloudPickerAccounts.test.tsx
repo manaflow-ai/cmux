@@ -124,10 +124,11 @@ function chat(cloud: boolean): AcpmuxSnapshot {
 }
 
 /// The harnesses the composer hands its model picker (chipProbe's `pickerHarnesses`).
-async function pickerHarnesses(snapshot: AcpmuxSnapshot, served?: CloudServed): Promise<string[]> {
+async function pickerHarnesses(snapshot: AcpmuxSnapshot, served?: CloudServed, status?: unknown): Promise<string[]> {
   await teardown();
   chipProbe.last = null;
   root = createRoot(installDom());
+  if (status) cloudInference.hear({ "cmux.cloud": { inference: status } });
   const pickers = (
     <ComposerPickers
       snapshot={snapshot}
@@ -195,7 +196,7 @@ const INCLUDED = {
 /// Cloud v2 is on when the catalog lists its bridge (cloudV2.ts `cloudV2On`).
 const V2 = { id: "cloud-v2", name: "Cloud V2", models: [{ id: "claude/default", name: "Claude Code default" }] };
 
-test("a new Cloud chat lists the plan's included models under Particle's own entry, first; This Mac's picker lists none", async () => {
+test("Cloud lists included models under Particle first, while local picks use the cmux endpoint", async () => {
   const onParticle = (cloud: boolean): AcpmuxSnapshot => ({
     ...chat(cloud),
     catalog: [...CATALOG, V2],
@@ -232,7 +233,7 @@ test("a new Cloud chat lists the plan's included models under Particle's own ent
   const chip = dom!.window.document.querySelector(".acpmux-chips")!;
   expect(chip.textContent).toContain("Particle-1");
   expect(chip.textContent).not.toContain("particle-ai/particle-1");
-  // On this Mac nothing routes the included models: no Particle entry, first or anywhere.
+  // This Mac uses a separate endpoint, never the synthetic Cloud provider entry.
   expect(await render(onParticle(false))).not.toContain("particle");
 });
 
@@ -317,4 +318,18 @@ test("a started Cloud chat's picker lists the other Cloud entries around its own
   expect(await render(started("claude/opus"))).toEqual(["particle", "cloud-v2", "codex"]);
   // On an included model the chat's own entry is Particle's, and Claude Code is one more entry to switch to.
   expect(await render(started("claude/particle-ai/particle-1"))).toEqual(["cloud-v2", "claude", "codex"]);
+});
+
+test("local cmux lists a live offer, including a clean Mac with no launcher, but stays off peers and signed-out accounts", async () => {
+  const endpoint = { id: "cmux", name: "cmux", endpoint: true as const, models: [{ id: "stale" }] };
+  const local = { ...chat(false), catalog: [...CATALOG, V2, endpoint] };
+  expect(await pickerHarnesses(local, undefined, INCLUDED)).toContain("cmux");
+  expect(await pickerHarnesses(local, undefined, { state: "unavailable" })).not.toContain("cmux");
+  const clean = { ...chat(false), catalog: [V2], summary: { sessionId: "", turnCount: 0 } };
+  expect(await pickerHarnesses(clean, undefined, INCLUDED)).toContain("cmux");
+  const cloud = { ...clean, startsOnCloud: true as const };
+  expect(await pickerHarnesses(cloud, undefined, INCLUDED)).toEqual(["particle"]);
+  expect(await pickerHarnesses({ ...clean, origin: "peer" }, undefined, INCLUDED)).not.toContain("cmux");
+  const prepaid = { ...INCLUDED, offer: INCLUDED.offer.map((entry) => ({ ...entry, credits_required: true })) };
+  expect(await pickerHarnesses(clean, undefined, prepaid)).not.toContain("cmux");
 });
