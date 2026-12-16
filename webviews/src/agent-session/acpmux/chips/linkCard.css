@@ -3,12 +3,11 @@
    the pane's page inlines it (build-agent-pane-web.sh). Colours are the pane's --agent-* tokens; a
    page outside the pane maps them to its own theme. */
 .cv-link-preview{min-width:260px;max-width:min(480px,calc(100vw - 24px));padding:0;overflow:hidden;border-radius:9px;color:var(--agent-text);pointer-events:auto}
-.cv-link-preview.acpmux-pr-card{width:min(424px,calc(100vw - 24px));border-radius:calc(var(--ds-radius-control) + var(--ds-space-1))}
-/* A tight inset for web links; pull request cards use pure typographic spacing with no dividers. */
+.cv-link-preview.acpmux-pr-card{width:min(336px,calc(100vw - 24px));border-radius:calc(var(--ds-radius-control) + var(--ds-space-1))}
+/* A tight inset for web links; a pull request card is typographic, with one hairline over its details. */
 .cv-link-preview__content{display:grid;gap:6px;padding:8px 10px}
 .acpmux-pr-card .cv-link-preview__content{gap:calc(var(--ds-space-2) + var(--grid-half-step));padding:var(--ds-space-3) calc(var(--ds-space-3) + var(--grid-half-step))}
 .cv-link-preview__head{display:flex;align-items:flex-start;gap:6px;min-width:0}
-.acpmux-pr-card .cv-link-preview__head{gap:var(--ds-space-2)}
 .cv-link-preview__icon{display:flex;flex:none;align-items:center;justify-content:center;width:16px;height:20px;color:var(--agent-muted)}
 .cv-link-preview__icon .cv-chip__icon{width:14px;height:14px;margin:0}
 .cv-link-preview__titles{display:grid;min-width:0;flex:1;padding-block:max(0px,calc((20px - var(--text-control--line-height)) / 2))}
@@ -17,7 +16,6 @@
 .cv-link-preview__open:hover,.cv-link-preview .acpmux-open-in:hover{background:var(--ds-surface-hover);color:var(--agent-text)}
 .cv-link-preview .acpmux-open-in{height:20px;padding:0 6px;border-radius:5px;box-shadow:none;color:var(--agent-muted)}
 .cv-link-preview__open:focus-visible{outline:1.5px solid var(--agent-muted);outline-offset:1px}
-.cv-link-preview__review{margin-inline-end:var(--grid-half-step)}
 /* Open and its chevron are one split control, drawn as plain controls on the card's glass: no frame of their own. */
 .cv-link-preview__split{display:inline-flex;flex:none;align-items:stretch;height:20px}
 .cv-link-preview__split .cv-link-preview__open{height:auto;border-top-right-radius:0;border-bottom-right-radius:0;color:var(--agent-text)}
@@ -25,22 +23,15 @@
 .cv-link-preview__target{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--agent-muted);font-size:var(--text-detail);line-height:var(--text-detail--line-height);letter-spacing:var(--text-detail--letter-spacing)}
 /* Every link's hover card is the shared liquid glass (.ui-glass) with the tooltip's shadow. */
 .cv-link-preview.ui-card{border:var(--cmux-hairline) solid transparent;--glass-elevation:var(--tooltip-shadow,var(--elevation-2))}
-.acpmux-pr-card__body{display:grid;gap:calc(var(--ds-space-2) + var(--grid-half-step));font-size:var(--text-detail);line-height:var(--text-detail--line-height);letter-spacing:var(--text-detail--letter-spacing);font-variant-numeric:tabular-nums}
+.acpmux-pr-card__body{display:grid;gap:var(--ds-space-2);font-size:var(--text-detail);line-height:var(--text-detail--line-height);letter-spacing:var(--text-detail--letter-spacing);font-variant-numeric:tabular-nums}
 .acpmux-pr-card__titleRow{display:flex;align-items:flex-start;gap:var(--ds-space-2);min-width:0}
-.acpmux-pr-card__titleRow>.acpmux-pr-card__glyph{margin-top:4px}
 .acpmux-pr-card__title{display:-webkit-box;flex:1;min-width:0;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;color:var(--agent-text);font-size:var(--text-control);line-height:var(--text-control--line-height);font-weight:600;overflow-wrap:anywhere;letter-spacing:var(--text-control--letter-spacing)}
-/* Row 2: author left-aligned on the PR icon's rail, review & labels right. */
+/* Under the title: author and time left, review & labels right (they wrap under at 336 px). */
 .acpmux-pr-card__byline{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--ds-space-1) var(--ds-space-2);margin-top:calc(var(--grid-half-step) * -1);min-width:0}
-/* Provenance: blue owner/repo#N paired directly above the branch line. */
-.acpmux-pr-card__provenance{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:var(--ds-space-2);min-width:0}
-.acpmux-pr-card__provenance .acpmux-pr-card__slot{grid-template-columns:minmax(0,1fr);justify-items:start;width:100%;max-width:100%}
-.acpmux-pr-card__facts{display:inline-flex;align-items:center;gap:var(--ds-space-1);min-width:0;width:fit-content;max-width:100%;color:var(--agent-muted)}
 .acpmux-pr-card__ref{color:var(--agent-link);font-variant-numeric:tabular-nums;font-weight:500;text-decoration:underline;text-decoration-thickness:1px;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:3px;border-radius:var(--ds-radius-sm);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.acpmux-pr-card__facts:hover .acpmux-pr-card__ref{text-decoration-color:currentColor}
 .acpmux-pr-card__ref:focus-visible{outline:1.5px solid var(--agent-muted);outline-offset:1px}
-/* State disc beside the title: open green, merged purple, closed red, draft grey. */
+/* The state glyph on line one: open green, merged purple, closed red, draft grey. */
 .acpmux-pr-card__glyph{display:inline-flex;flex:none;align-items:center;justify-content:center;width:var(--ds-icon-20);height:var(--ds-icon-20);border-radius:50%;background:color-mix(in srgb,currentColor 16%,transparent);color:var(--agent-muted)}
-.acpmux-pr-card .cv-link-preview__icon{width:var(--ds-icon-20);margin-top:calc(var(--grid-half-step) * 2.5)}
 .acpmux-pr-card__glyph[data-state=open]{color:var(--agent-status-success)}
 .acpmux-pr-card__glyph[data-state=merged]{color:var(--agent-status-merged)}
 .acpmux-pr-card__glyph[data-state=closed]{color:var(--agent-status-failure)}
@@ -117,25 +108,19 @@ button.acpmux-pr-card__branches[data-copied] .acpmux-pr-card__branchCopy{color:v
 .acpmux-pr-card__label[data-tone="6"]{--label:var(--agent-link)}
 .acpmux-pr-card__label[data-tone="7"]{--label:var(--agent-status-merged)}
 .acpmux-pr-card__label[data-tone=danger]{--label:var(--agent-status-failure)}
-/* Quiet diff breakdown (no hover effects, thin 3px bar, neutral per-kind counts) */
+/* Quiet diff summary: counts and a thin 3px bar split by kind (the kinds name it on hover). */
 .acpmux-pr-card__changes{display:grid;gap:var(--ds-space-1);min-width:0}
 .acpmux-pr-card__counts{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--ds-space-1) calc(var(--ds-space-1) + var(--grid-half-step));color:var(--agent-muted);font-variant-numeric:tabular-nums}
 .acpmux-pr-card__lines{display:inline-flex;align-items:baseline;gap:var(--ds-space-1);color:inherit;font-weight:600}
 .acpmux-pr-card__kindBar{display:flex;gap:var(--grid-half-step);block-size:3px;overflow:hidden;border-radius:var(--ds-radius-full, 999px)}
 .acpmux-pr-card__barPart{min-width:3px;border-radius:var(--ds-radius-full, 999px);background:var(--kind)}
-.acpmux-pr-card__bar,.acpmux-pr-card__breakdown{--kind:var(--agent-muted)}
+.acpmux-pr-card__bar{--kind:var(--agent-muted)}
 [data-kind=code]{--kind:var(--agent-link)}
 [data-kind=tests]{--kind:var(--agent-ansi-6,var(--agent-status-success))}
 [data-kind=mocks]{--kind:var(--agent-ansi-3,var(--agent-status-warning))}
 [data-kind=docs]{--kind:var(--agent-ansi-5,var(--agent-status-merged))}
 [data-kind=evals]{--kind:var(--agent-status-merged)}
 [data-kind=generated]{--kind:var(--agent-border-strong)}
-.acpmux-pr-card__breakdown{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ds-space-1) var(--ds-space-3);min-width:0;color:var(--agent-muted);font-size:var(--text-caption);font-variant-numeric:tabular-nums}
-.acpmux-pr-card__kindDot{flex:none;inline-size:5.5px;block-size:5.5px;border-radius:50%;background:var(--kind);align-self:center}
-.acpmux-pr-card__kind{display:inline-flex;align-items:center;gap:var(--ds-space-1);min-width:0}
-.acpmux-pr-card__kindName{color:var(--agent-muted)}
-.acpmux-pr-card__kindCount{color:var(--agent-muted);opacity:0.7}
-.acpmux-pr-card__kindPartial{color:var(--agent-muted);font-size:var(--text-caption);letter-spacing:var(--text-caption--letter-spacing)}
 .acpmux-pr-card__added{color:var(--agent-diff-add)}
 .acpmux-pr-card__removed{color:var(--agent-diff-del)}
 /* Placeholders held at their row's height while the host reads: static muted bars, no shimmer. */
@@ -156,3 +141,21 @@ button.acpmux-pr-card__branches[data-copied] .acpmux-pr-card__branchCopy{color:v
 /* An issue as GitHub draws one: open green, closed (completed) purple, not planned grey. */
 .acpmux-pr-card__glyph[data-kind=issue][data-state=closed]{color:var(--agent-status-merged)}
 .acpmux-pr-card__glyph[data-kind=issue][data-state=not_planned]{color:var(--agent-muted)}
+/* Line one, as GitHub's own card: glyph, owner/repo#N and the state in words; the actions sit quiet at its end. */
+.acpmux-pr-card__meta{display:flex;align-items:center;gap:var(--ds-space-1);min-width:0;min-height:20px;color:var(--agent-muted)}
+.acpmux-pr-card__meta>.acpmux-pr-card__glyph{width:var(--ds-icon-16);height:var(--ds-icon-16)}
+.acpmux-pr-card__meta>.acpmux-pr-card__ref{flex:0 1 auto;min-width:0}
+.acpmux-pr-card__pill{flex:none;padding:0 calc(var(--ds-space-1) + var(--grid-half-step));border-radius:var(--ds-radius-full,999px);background:color-mix(in srgb,currentColor 14%,transparent);color:var(--agent-muted);font-size:var(--text-caption);line-height:16px;font-weight:600;letter-spacing:var(--text-caption--letter-spacing)}
+.acpmux-pr-card__pill[data-state=open]{color:var(--agent-status-success)}
+.acpmux-pr-card__pill[data-state=merged]{color:var(--agent-status-merged)}
+.acpmux-pr-card__pill[data-state=closed]{color:var(--agent-status-failure)}
+.acpmux-pr-card__pill[data-kind=issue][data-state=closed]{color:var(--agent-status-merged)}
+.acpmux-pr-card__actions{display:inline-flex;flex:none;align-items:center;gap:var(--grid-half-step);margin-inline-start:auto}
+.acpmux-pr-card__actions .cv-link-preview__open{color:var(--agent-muted)}
+.acpmux-pr-card__actions .cv-link-preview__open:hover{color:var(--agent-text)}
+.acpmux-pr-card__icon{justify-content:center;width:20px;padding:0}
+.acpmux-pr-card__actions .cv-link-preview__split .acpmux-open-in.is-chevron{border-left:0}
+/* The details under one hairline: checks, the change bar and the branch. */
+.acpmux-pr-card__details{display:grid;gap:var(--ds-space-2);min-width:0;padding-top:var(--ds-space-2);border-top:var(--cmux-hairline) solid var(--agent-border)}
+.acpmux-pr-card__into{flex:none;color:var(--agent-border-strong)}
+.acpmux-pr-card__branch[data-base]{color:color-mix(in srgb,var(--agent-muted) 80%,transparent)}

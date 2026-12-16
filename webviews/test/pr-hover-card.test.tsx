@@ -122,12 +122,13 @@ test("a pull request chip in a reply opens the same card", async () => {
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   const card = element.querySelector<HTMLElement>(".cv-link-preview.acpmux-pr-card");
   expectFullCard(card);
-  // It keeps the link card's Open, and its title sits in the head beside the GitHub mark.
-  expect(card!.querySelector(".cv-link-preview__split .cv-link-preview__open")?.textContent).toContain("Open");
-  const head = card!.querySelector<HTMLElement>(".cv-link-preview__head")!;
-  // The head's icon is the pull request glyph in its state's colour (draft here).
-  expect(head.querySelector('.cv-link-preview__icon .acpmux-pr-card__glyph[data-state="draft"] svg')).not.toBeNull();
-  expect(head.querySelector(".cv-link-preview__site")?.textContent).toBe(TITLE);
+  // Line one: the pull request glyph in its state's colour (draft here), then Open as a quiet icon
+  // at its end (Leo 2026-12-16, of the header's Review and Open: "maybe a bit too big?").
+  const meta = card!.querySelector<HTMLElement>(".acpmux-pr-card__meta")!;
+  expect(meta.querySelector('.acpmux-pr-card__glyph[data-state="draft"] svg')).not.toBeNull();
+  expect(meta.querySelector(".cv-link-preview__split .cv-link-preview__open")?.getAttribute("aria-label")).toBe("Open");
+  expect(card!.querySelector(".cv-link-preview__head")).toBeNull();
+  expect(card!.querySelector(".acpmux-pr-card__title")?.textContent).toBe(TITLE);
   // No address line: the head and owner/repo#N already say where it is (Leo 2026-10-21).
   expect(card!.querySelector(".cv-link-preview__target")).toBeNull();
   expect(card!.textContent).not.toContain("https://");
@@ -239,7 +240,7 @@ test("a line that repeats the card's title is left out, one that differs stays",
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     const card = element.querySelector<HTMLElement>(".cv-link-preview")!;
     const seen = {
-      title: card.querySelector(".cv-link-preview__site")?.textContent,
+      title: card.querySelector(".cv-link-preview__site, .acpmux-pr-card__title")?.textContent,
       refs: [...card.querySelectorAll(".acpmux-pr-card__ref")].map((ref) => ref.textContent),
       target: card.querySelector(".cv-link-preview__target")?.textContent ?? null,
     };
@@ -247,9 +248,9 @@ test("a line that repeats the card's title is left out, one that differs stays",
     return seen;
   };
   try {
-    // No title read: the head is titled by owner/repo#N, so the link under it would say it again.
-    expect(await show(URL, "")).toEqual({ title: "manaflow-ai/leo-workspace#634", refs: [], target: null });
-    // A title of its own: owner/repo#N under it says more, and stays.
+    // No title read: owner/repo#N on line one says it once, with no title row repeating it.
+    expect(await show(URL, "")).toEqual({ title: undefined, refs: ["manaflow-ai/leo-workspace#634"], target: null });
+    // A title of its own: owner/repo#N on line one says more, and stays.
     expect(await show(URL, TITLE)).toEqual({ title: TITLE, refs: ["manaflow-ai/leo-workspace#634"], target: null });
     // A web page whose title is its own address: the address line under it is left out.
     const page = "https://docs.example.test/guide/intro";
@@ -308,10 +309,10 @@ test("a pull request's card offers Review; an issue's, a read-only one's and a p
   try {
     win.cmuxAcpmuxActions = { "pr.review": async (params) => void reviews.push(params) };
     const pull = await cardFor(URL);
-    expect(pull.review?.textContent).toBe("Review");
-    // Open keeps its place at the row's end; Review sits before it.
-    const head = pull.card!.querySelector(".cv-link-preview__head")!;
-    expect(head.lastElementChild?.classList.contains("cv-link-preview__split")).toBe(true);
+    expect(pull.review?.getAttribute("aria-label")).toBe("Review");
+    // Open keeps its place at the line's end; Review sits before it.
+    const actions = pull.card!.querySelector(".acpmux-pr-card__meta .acpmux-pr-card__actions")!;
+    expect(actions.lastElementChild?.classList.contains("cv-link-preview__split")).toBe(true);
     await act(async () => pull.review!.click());
     expect(reviews).toEqual([{ url: URL }]);
     await act(async () => pull.root.unmount());

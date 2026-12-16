@@ -113,6 +113,9 @@ const openIssueCard: Play = async (ctx) => {
 // The card opens with the link it already has and fills in when the host answers `pr.inspect`,
 // so the stage waits for the pull request's own rows, not just for the card.
 const openCard: Play = async (ctx) => {
+  // The agent pane serves `pr.review`, so its card offers Review beside Open; a no-op stands in.
+  const view = ctx.document.defaultView;
+  if (view) view.cmuxAcpmuxActions = { ...view.cmuxAcpmuxActions, "pr.review": async () => undefined };
   await ctx.hover({ selector: "a.cv-chip.is-web" });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-pr-card__changes"));
 };
