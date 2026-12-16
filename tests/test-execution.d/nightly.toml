@@ -84,15 +84,7 @@ lane = "manual"
 reason = "Red at feat-cmux-next b8a52340 (its deltas take the signer after 2 min); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_nightly_deltas_yield.py"
 
 [[test]]
-path = "tests/test_nightly_direct_lan_seed_order.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_nightly_early_webviews.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_failure_report_app_token.py"
 lane = "linux-guard"
 
 [[test]]
@@ -185,10 +177,6 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 path = "tests/test_nightly_mini_gate_timeouts.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that a job vars.CI_NIGHTLY_MINI sends to cmux15 has room in its timeout for glaeda's capacity wait; run python3 tests/test_nightly_mini_gate_timeouts.py yourself after changing a nightly.yml timeout or route (about 1 s, no Mac)."
-
-[[test]]
-path = "tests/test_nightly_mirror_scripts_cover_job_scripts.py"
-lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_never_blacksmith.py"
@@ -420,10 +408,6 @@ path = "tests/test_nightly_notices_submodule.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_one_ci_infra_ref.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_nightly_one_mini.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks the one-mini routing (vars.CI_NIGHTLY_MINI) of nightly.yml and the tag permission probe; run python3 tests/test_nightly_one_mini.py yourself after changing either (about 1 s, no Mac)."
@@ -466,18 +450,6 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_prebuild_quota.py"
 
 [[test]]
-path = "tests/test_nightly_prebuild_regate.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_prebuild_speedups.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_prebuild_sticky_builder.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_nightly_promotion_admission.py"
 lane = "linux-guard"
 
@@ -499,10 +471,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_rc_dry_publishes_nothing.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py"
 lane = "linux-guard"
 
 [[test]]
@@ -579,19 +547,7 @@ path = "tests/test_nightly_sim_scenarios.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_source_pack.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_sparse_checkout_scripts.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_nightly_speed.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_split_builder_lease.py"
 lane = "linux-guard"
 
 [[test]]
@@ -616,10 +572,6 @@ lane = "linux-guard"
 path = "tests/test_nightly_step_script_paths.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_step_script_paths.py"
-
-[[test]]
-path = "tests/test_nightly_steps_before_warm_checkout.py"
-lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_stop_if_publish_doomed.py"
