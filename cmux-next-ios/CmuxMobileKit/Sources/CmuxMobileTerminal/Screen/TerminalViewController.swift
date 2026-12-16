@@ -694,6 +694,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         keyBar.overrideUserInterfaceStyle = .dark
         composer.overrideUserInterfaceStyle = .dark
         jumpRow.overrideUserInterfaceStyle = .dark
+        // On the stack's own view too: once rows are scrolled under the dock
+        // the scroll view's bottom edge effect shows, and from then on the
+        // glass over it took the window's look, not its hosting controller's
+        // (light appearance: gray keys, composer and pill on the black grid
+        // from the first scroll up until the page was left).
+        bottomStack.overrideUserInterfaceStyle = .dark
         composer.sizingOptions = [.intrinsicContentSize]
         jumpRow.sizingOptions = [.intrinsicContentSize]
         bottomStack.addSubview(keyBarClip)
