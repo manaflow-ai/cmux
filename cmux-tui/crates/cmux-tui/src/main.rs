@@ -2336,7 +2336,9 @@ fn run_main() {
     }
 }
 
+mod run_frontends;
 mod run_modes;
+use run_frontends::*;
 use run_modes::*;
 
 fn usage_exit(msg: &str) -> ! {
