@@ -192,17 +192,6 @@ image_name=$(pin image name)
 image_tag=$(pin image tag)
 image_digest=$(pin image digest)
 base="cu-bench-base-${image_tag//./-}"
-# The tag must still name the pinned digest; a moved tag is refused, never pulled.
-token=$(curl -fsSL "https://ghcr.io/token?scope=repository:$image_name:pull" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["token"])') ||
-  { finish "could not get a ghcr.io pull token for $image_name"; exit 4; }
-accept="application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json"
-accept+=",application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json"
-live=$(curl -fsSI -H "Authorization: Bearer $token" -H "Accept: $accept" \
-  "https://ghcr.io/v2/$image_name/manifests/$image_tag" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}')
-if [[ "$live" != "$image_digest" ]]; then
-  finish "ghcr.io/$image_name:$image_tag is ${live:-unreadable}, not the pinned $image_digest"
-  exit 4
-fi
 # A pull that was cut short leaves a base Lume still calls provisioning: delete it and pull again.
 base_status=$(lume get "$base" -f json 2>/dev/null | python3 -I -c '
 import json, sys
@@ -221,6 +210,19 @@ if [[ -n "$base_status" && ( "$base_status" != stopped || "$(cat "$base_digest_f
 fi
 pull_s=0
 if [[ -z "$base_status" ]]; then
+  # The tag must still name the pinned digest; a moved tag is refused, never pulled. Only a pull asks
+  # ghcr.io: a base with its checked digest file already holds the pin, and a run that asked anyway was
+  # blocked by one failed TLS connect on 2026-12-16 with the base on disk.
+  token=$(curl -fsSL --retry 3 --retry-all-errors "https://ghcr.io/token?scope=repository:$image_name:pull" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["token"])') ||
+    { finish "could not get a ghcr.io pull token for $image_name"; exit 4; }
+  accept="application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json"
+  accept+=",application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json"
+  live=$(curl -fsSI --retry 3 --retry-all-errors -H "Authorization: Bearer $token" -H "Accept: $accept" \
+    "https://ghcr.io/v2/$image_name/manifests/$image_tag" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}')
+  if [[ "$live" != "$image_digest" ]]; then
+    finish "ghcr.io/$image_name:$image_tag is ${live:-unreadable}, not the pinned $image_digest"
+    exit 4
+  fi
   rm -f "$base_digest_file"
   rm -rf "$lume_home/tmp/"* # a cut-short pull's scratch; this folder is only this script's
   started=$(date +%s)
@@ -238,6 +240,9 @@ if [[ -z "$base_status" ]]; then
   echo "$image_digest" >"$base_digest_file"
   pull_s=$(( $(date +%s) - started ))
   note "pulled $image_digest in $pull_s s"
+  # The pull is setup, not the run: budget_s counts from here, so a cold pull (4692 s on 2026-12-16)
+  # never eats the trials' time.
+  started_at=$(( started_at + pull_s ))
 fi
 if [[ "$suite" == pull ]]; then
   facts=$(python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); d["image"] = {"digest": sys.argv[2], "pull_s": int(sys.argv[3])}; print(json.dumps(d))' "$facts" "$image_digest" "$pull_s")
