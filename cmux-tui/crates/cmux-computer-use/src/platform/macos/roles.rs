@@ -2021,3 +2021,15 @@ pub enum ServiceCheck {
     /// The Services shortcuts have not been read.
     Unread,
 }
+
+/// Whether a press posted to an app that is not the front app is addressed
+/// to its window anyway (window number and local point, as in the front
+/// app). A press without them is delivered to AppKit controls, but web
+/// content never receives it: a click on a page, a modifier click (Cmd-click
+/// and middle-click open a background tab) and the Back menu's right click
+/// then reach no DOM listener (cmuxterm-hq#57118). The cost of addressing is
+/// that AppKit may order the window front, which the focus guard undoes; a
+/// plain left click on anything but web content keeps the unaddressed press.
+pub fn press_addressed_in_background(web: Web, left_button: bool, modifiers: bool) -> bool {
+    web == Web::In || !left_button || modifiers
+}
