@@ -1,0 +1,213 @@
+{
+  "registry": "cmux.api/1",
+  "surface": {
+    "id": "device-hub",
+    "transport": "http",
+    "version": 1
+  },
+  "capabilities": [
+    "device-hub.v1"
+  ],
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/health",
+      "auth": "public",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/auth/stack",
+      "auth": "public",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/auth/device",
+      "auth": "signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/auth/machine",
+      "auth": "public",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/devices",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/auth/device/anchor",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/api",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/user/ws",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1",
+      "websocket": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/sessions/:id/ws",
+      "auth": "signed-device",
+      "capability": "device-hub.v1",
+      "websocket": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/devices",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/devices/:id",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/devices/:id",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/devices/:id/mac-screen",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/devices/:id/screen-share",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/devices/:id/sign-out",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/devices/:id/share-approval",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/devices/:id/control-approval",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/permissions",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/permissions/:hostId/:viewerId",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/sessions",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sessions",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sessions/:id/decision",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sessions/:id/end",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sessions/:id/reattach",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sessions/:id/ice",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sessions/:id/move",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/relays",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/relays/:id",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/relays/:id",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/settings",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/settings",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/audit",
+      "auth": "session+signed-device",
+      "capability": "device-hub.v1"
+    }
+  ]
+}

@@ -16,6 +16,7 @@ import { ApiError, badRequest, errorResponse, json, notFound } from "./errors";
 import { internalCall, why } from "./internalCall";
 import { REATTACH_TTL_S, TICKET_TTL_S, type Scope, mintTicket } from "./tickets";
 import { type IceServer, mintTurn, ICE_TTL_S, selfTurn } from "./turn";
+import { API_DOCUMENT } from "./api";
 
 /** Who is calling: the hub user, the public origin, and the Stack token for the billing lookup (never stored). */
 interface CallContext {
@@ -765,6 +766,7 @@ export class UserDO extends DurableObject<Env> {
       throw new ApiError(403, "machine_scope", "a joined machine's session can only set up and serve this machine; open cmux for this change");
     }
     if (a === "auth" && b === "device" && d === "anchor" && n === 3 && m === "POST") return this.anchor(me, c);
+    if (a === "api" && n === 1 && m === "GET") return json(API_DOCUMENT);
 
     if (a === "me" && n === 1 && m === "GET") {
       const answer = await this.entitlement(c).catch(() => "error" as const);
@@ -1809,7 +1811,7 @@ export class UserDO extends DurableObject<Env> {
   private hostAllowed(m: string, parts: string[], me: DeviceRow, raw: Uint8Array): boolean {
     const [a, b, d] = parts;
     const n = parts.length;
-    if (m === "GET") return (a === "me" && n === 1) || (a === "user" && b === "ws" && n === 2) || (a === "devices" && n === 1) || (a === "permissions" && n === 1) || (a === "relays" && n === 1) || (a === "audit" && n === 1) || (a === "sessions" && n === 1) || (a === "settings" && n === 1);
+    if (m === "GET") return (a === "api" && n === 1) || (a === "me" && n === 1) || (a === "user" && b === "ws" && n === 2) || (a === "devices" && n === 1) || (a === "permissions" && n === 1) || (a === "relays" && n === 1) || (a === "audit" && n === 1) || (a === "sessions" && n === 1) || (a === "settings" && n === 1);
     if (a === "sessions" && n === 1 && m === "POST") {
       // Only a push of this machine's own screen; a session as viewer needs the signed-in app.
       let body: { hostId?: unknown; viewerId?: unknown };
