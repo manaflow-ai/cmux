@@ -20,7 +20,7 @@ extension FeedOpenTabs {
         for list in [tree.workspaces, tree.homeWorkspaces] {
             for workspace in list where workspaceIDs.contains(workspace.id) {
                 var tabs = changed[workspace.id].flatMap { $0 } ?? []
-                tabs.formUnion(workspace.tabs.lazy.map(\.id))
+                tabs.formUnion(workspace.tabStubs.lazy.map(\.id))
                 changed[workspace.id] = .some(tabs)
             }
         }
