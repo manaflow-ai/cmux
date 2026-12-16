@@ -57,9 +57,9 @@ fn an_asked_for_pass_ignores_the_spacing_and_a_report_records_nothing() {
     let dir = folder("asked");
     claim(&dir, 0, Some(HOUR), true).expect("pass").finish(5).unwrap();
     claim(&dir, 6, None, false).expect("report now").finish(7).unwrap();
-    assert_eq!(last(&dir), Some(Stamp { started_ms: 0, finished_ms: Some(5) }));
+    assert_eq!(last(&dir), Some(Stamp { started_ms: 0, finished_ms: Some(5), freed: None }));
     claim(&dir, 8, None, true).expect("clean up now").finish(9).unwrap();
-    assert_eq!(last(&dir), Some(Stamp { started_ms: 8, finished_ms: Some(9) }));
+    assert_eq!(last(&dir), Some(Stamp { started_ms: 8, finished_ms: Some(9), freed: None }));
 }
 
 /// A pass that is not due lets go of the pass lock, also while a child the daemon forked
