@@ -13,7 +13,12 @@ import { useQuery } from "@tanstack/react-query";
 import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
 import { INCLUDED_MARK } from "../../../agent-session/acpmux/cloudV2Inference";
-import { consentView, zdrTrialOf, type ConsentPort, type InferenceTiers } from "../../../agent-session/acpmux/inferenceConsent";
+import {
+  consentView,
+  zdrTrialOf,
+  type ConsentPort,
+  type InferenceTiers,
+} from "../../../agent-session/acpmux/inferenceConsent";
 import { InferenceConsentDialog } from "../../../agent-session/acpmux/InferenceConsentDialog";
 import { intl } from "../../../ui/intl";
 import { Switch } from "../../../ui/Switch";
@@ -123,7 +128,9 @@ export function IncludedModelsView({
   const sharedId = useId();
   const noteId = useId();
   const teamId = useId();
-  const offer = [...(tiers.offer ?? [])].filter((entry) => !entry.credits_required).sort((left, right) => left.rank - right.rank);
+  const offer = [...(tiers.offer ?? [])]
+    .filter((entry) => !entry.credits_required)
+    .sort((left, right) => left.rank - right.rank);
   const trial = zdrTrialOf(tiers);
   const r = tiers.retention;
   if (offer.length === 0 && !r?.available) return null;
@@ -172,7 +179,11 @@ export function IncludedModelsView({
               <span className="row-help m-0" data-included-model-tier={entry.tier}>
                 {entry.tier === "retained" && !r?.active
                   ? t("cloudIncluded.review")
-                  : t(entry.tier === "retained" ? "cloudIncluded.settings.tierShared" : "cloudIncluded.settings.tierZdr")}
+                  : t(
+                      entry.tier === "retained"
+                        ? "cloudIncluded.settings.tierShared"
+                        : "cloudIncluded.settings.tierZdr",
+                    )}
               </span>
             </div>
           </div>

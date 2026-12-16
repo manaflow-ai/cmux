@@ -318,7 +318,13 @@ function GalleryIncluded({ offer }: { offer: NonNullable<Props["included"]> }) {
       <div className="acpmux-composer-gallery-shell">
         <div className="acpmux-composer-gallery-copy">
           <strong>{local ? "New chat on this Mac" : "New Cloud chat"}</strong>
-          <span>{offer === "prepaid" ? "Free account with prepaid model credits" : free ? "Free account with shared data enabled" : "Models included with the plan"}</span>
+          <span>
+            {offer === "prepaid"
+              ? "Free account with prepaid model credits"
+              : free
+                ? "Free account with shared data enabled"
+                : "Models included with the plan"}
+          </span>
         </div>
         {heard && (
           <ComposerPickers
@@ -780,7 +786,10 @@ const openIncluded =
   async (ctx) => {
     await ctx.waitFor(() => (ctx.document.querySelector(".acpmux-chips")?.textContent ?? "").includes("Particle-1"));
     const chip = ctx.document.querySelector(".acpmux-chips");
-    if (!chip?.textContent?.includes("Medium") || chip.querySelector(".agent-mark")?.getAttribute("data-agent") !== "cmux")
+    if (
+      !chip?.textContent?.includes("Medium") ||
+      chip.querySelector(".agent-mark")?.getAttribute("data-agent") !== "cmux"
+    )
       throw new Error("expected the cmux mark and the offered Medium reasoning level on the new chat");
     await ctx.click(MODEL);
     const selector = '.acpmux-cols-list[role="listbox"] .acpmux-cols-row[role="option"]';
@@ -823,7 +832,10 @@ const openIncluded =
       await ctx.press("ArrowUp");
       await ctx.press("ArrowUp");
       await ctx.press("Tab");
-      if (ctx.document.activeElement !== action() || action()?.textContent !== "Use credits · ZDR · DeepSeek V4.1 Flash")
+      if (
+        ctx.document.activeElement !== action() ||
+        action()?.textContent !== "Use credits · ZDR · DeepSeek V4.1 Flash"
+      )
         throw new Error("Tab must reach the highlighted model's credit action");
     } else if (action()) throw new Error("an account with no prepaid offer must not be asked for credits");
   };

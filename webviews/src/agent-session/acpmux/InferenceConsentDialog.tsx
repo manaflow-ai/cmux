@@ -82,9 +82,7 @@ export function InferenceConsentDialog({
       )}
       {warn && (
         <ul data-testid="inference-consent-points">
-          {view.models.length > 0 && (
-            <li>{t("inferenceConsent.appliesTo", { models: view.models.join(", ") })}</li>
-          )}
+          {view.models.length > 0 && <li>{t("inferenceConsent.appliesTo", { models: view.models.join(", ") })}</li>}
           {view.multiplier !== null && (
             <li data-testid="inference-consent-more">
               {view.prompts !== null

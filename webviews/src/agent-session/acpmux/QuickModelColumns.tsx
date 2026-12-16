@@ -13,6 +13,7 @@ import { HarnessUpdateDismissButton, HarnessUpdatesSection } from "./HarnessUpda
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { AgentMark } from "../shared/AgentMark";
+import { Button } from "../../ui/Button";
 import { Popover, type UiVirtualAnchor } from "../../ui/Popover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusRoute } from "../../ui/focusRoute";
@@ -2613,8 +2614,9 @@ function Columns({
                 {/* Tab from search reaches only the highlighted model's action. Keep it outside the
                     listbox and remount it if a catalog update changes the target under focus. */}
                 {!locked && hl >= 0 && focus && setting && (focus.prepaidZdr || focus.creditsRequired) && (
-                  <button
+                  <Button
                     key={focusKey}
+                    bare
                     type="button"
                     className="acpmux-cols-credits"
                     disabled={focusOff}
@@ -2626,7 +2628,7 @@ function Columns({
                     }}
                   >
                     {t("cloudLimit.useCredits")} · {t("cloudIncluded.settings.billingTagZdr")} · {focus.name}
-                  </button>
+                  </Button>
                 )}
                 <div className="acpmux-cols-strips">
                   <hr className="acpmux-cols-sep" />

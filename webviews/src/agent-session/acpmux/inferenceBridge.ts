@@ -35,7 +35,10 @@ export function inferenceBridge(legacy: InferenceBridge, native: Native = postNa
       // A failed attestation never promotes a row to ZDR or switches the account to sharing. The server
       // decides eligibility again on the next read. Other agents and paid ZDR never wait for this operation.
       verifying ??= native<{ verified: boolean }>("cloud.inference.verify", {})
-        .then((result) => result?.verified === true, () => false)
+        .then(
+          (result) => result?.verified === true,
+          () => false,
+        )
         .finally(() => {
           verifying = undefined;
         });

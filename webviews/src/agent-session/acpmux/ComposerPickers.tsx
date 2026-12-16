@@ -1402,7 +1402,8 @@ export function ComposerPickers({
   const cloudStartChip = (snapshot.startsOnCloud === true || snapshot.cloudPicker === true) && !summary?.sessionId;
   // The installed cmux endpoint can have an empty model catalog. The live offer supplies its
   // start level until an explicit choice or a session value takes precedence.
-  const localOfferStart = onThisMac && !summary?.sessionId && isLocalCmuxId(chipHarness) && includedShown?.defaultEffort;
+  const localOfferStart =
+    onThisMac && !summary?.sessionId && isLocalCmuxId(chipHarness) && includedShown?.defaultEffort;
   const heldValue =
     (heldPick && heldPick.harness === chipHarness ? heldPick.value : undefined) ??
     (startLevel && startLevel.harness === chipHarness ? startLevel.value : undefined) ??
