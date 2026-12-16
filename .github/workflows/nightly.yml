@@ -7317,6 +7317,7 @@ jobs:
       id-token: write
     steps:
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
