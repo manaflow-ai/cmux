@@ -216,7 +216,8 @@ class GalleryHealthBaseReds(unittest.TestCase):
         job = workflow["jobs"]["base-gallery"]
         self.assertIn("github.event_name == 'pull_request'", job["if"])
         self.assertIn("head.repo.full_name == github.repository", job["if"])
-        self.assertNotIn("needs", job, "it runs beside the shards, not before them")
+        # It runs beside the shards, not before them: it waits for no job, so it never delays a shard.
+        self.assertIsNone(job.get("needs"), "it runs beside the shards, not before them")
         self.assertEqual(workflow["jobs"]["health"]["needs"], "plan", "the shards wait only for their plan")
         runs_on = "\n".join(workflow_jobs.runs_on_cells(job) or ["<unresolved matrix>"])
         self.assertTrue(runs_on.endswith("'cmux-linux' }}"), runs_on)

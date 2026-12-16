@@ -553,6 +553,17 @@ impl Drop for Side {
     }
 }
 
+/// Whether this start holds the main socket's listener the daemon it took over from handed it
+/// (not yet taken to serve): that daemon stopped accepting on it, so this start is now the only
+/// one that can answer the socket.
+pub(crate) fn holds_received_unix() -> bool {
+    RECEIVED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|r| r.unix.is_some())
+}
+
 /// The listeners this start received, once: the daemon serves them instead of binding.
 pub(crate) fn take_received() -> Received {
     RECEIVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().unwrap_or_default()

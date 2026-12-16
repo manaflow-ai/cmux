@@ -141,11 +141,17 @@ private final class LiveStub: TerminalSession {
     /// Keys left waiting past the hold are dropped while the page still shows, and the page is
     /// told (its inline "not sent"); later keys are refused and said too, until the live session.
     @Test func pendingTypingPastTheHoldIsDroppedAndSaid() async throws {
+        // The hold's own timer says it: the test waits for the event, not for a stretch of time (a fixed 400 ms
+        // sleep lost to the 50 ms timer on a loaded simulator, ios-kit step 82f6d855d4fb, 2026-12-13).
         let session = PendingTerminalSession(macName: nil, hold: (seconds: 0.05, bytes: 16 * 1024))
         var events: [TerminalSessionEvent] = []
-        session.start { events.append($0) }
+        let (dropped, said) = AsyncStream.makeStream(of: Void.self)
+        session.start {
+            events.append($0)
+            if case .inputNotSent = $0 { said.yield() }
+        }
         session.send(Data("make\r".utf8))
-        try await Task.sleep(for: .milliseconds(400))
+        for await _ in dropped { break }
         #expect(events.contains(.inputNotSent(bytes: 5)))
         #expect(session.buffered.isEmpty)
         session.send(Data("x".utf8))
@@ -153,10 +159,10 @@ private final class LiveStub: TerminalSession {
         #expect(session.handOver().bytes.isEmpty)
         // Past the byte cap: dropped at once.
         let paste = PendingTerminalSession(macName: nil, hold: (seconds: 10, bytes: 8))
-        var said: [TerminalSessionEvent] = []
-        paste.start { said.append($0) }
+        var pasted: [TerminalSessionEvent] = []
+        paste.start { pasted.append($0) }
         paste.send(Data("123456789".utf8))
-        #expect(said.last == .inputNotSent(bytes: 9))
+        #expect(pasted.last == .inputNotSent(bytes: 9))
         #expect(paste.buffered.isEmpty)
     }
 

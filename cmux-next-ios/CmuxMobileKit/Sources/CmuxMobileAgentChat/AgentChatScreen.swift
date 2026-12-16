@@ -166,6 +166,9 @@ public final class AgentChatSurface {
     }
     @ObservationIgnored private var storedFollowing = true
     var showJump = false
+    /// Jump to top was asked and holds while the store moves another page (`ChatTranscriptController.holdForTop`):
+    /// the jump circle shows the wait.
+    var topHolds = false
     var diffRoute: DiffRoute?
     /// Subagents, a subagent, checkpoints or the handoff, pushed over the chat.
     public var parityRoute: AgentParityRoute?
@@ -413,6 +416,11 @@ public final class AgentChatSurface {
     /// Whether the chat has agent edits to open.
     public static func hasAgentEdits(_ store: AgentChatStore) -> Bool {
         store.hasAgentEdits
+    }
+
+    /// The jump circle was tapped while a jump to the top holds for the chat's first page: the hold ends.
+    func cancelTopHold() {
+        scroller?.cancelTopHold()
     }
 
     public func scrollToBottom(animated: Bool = true) {
@@ -907,7 +915,26 @@ struct AgentChatJumpButton: View {
 
     var body: some View {
         ZStack {
-            if surface.showJump {
+            if surface.topHolds {
+                // The reader asked for the chat's top and its first page is still coming: the wait shows here,
+                // where the jump's own control is, and nothing covers the rows. A tap ends the wait.
+                Button {
+                    surface.cancelTopHold()
+                } label: {
+                    // placeholder-ok: the chat's first turns are not on this phone yet; nothing stands in for them
+                    CmuxSpinner(role: .thinking)
+                        .controlSize(.small)
+                        .frame(width: metrics.smallCircle, height: metrics.smallCircle)
+                        .background(Color.cmuxMobileBackground.opacity(0.72), in: .circle)
+                        .glassEffect(.regular.tint(Color.cmuxMobileBackground.opacity(0.35)).interactive(), in: .circle)
+                        .frame(width: metrics.glassButton, height: metrics.glassButton)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.cmuxPressGlass)
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                .accessibilityLabel("Jump to top")
+                .accessibilityValue("Loading")
+            } else if surface.showJump {
                 Button {
                     surface.scrollToBottom()
                 } label: {
@@ -1019,7 +1046,13 @@ public struct AgentChatBottomStack: View {
                     let spring = Animation.cmuxMobileSmooth.unlessReduceMotion
                     if reportedHeight == 0 || store.placeBottomStackInstantly || spring == nil {
                         store.placeBottomStackInstantly = false
-                        reportedHeight = frame.height
+                        // Without an animation of its own, whatever the update around it animates:
+                        // a page pushed or shown on an animation (a workspace page slid in again)
+                        // made the reporter spring from its old height, and a chat on its newest
+                        // row rode that spring 32 pt down and back after its rows had stood.
+                        var still = Transaction()
+                        still.disablesAnimations = true
+                        withTransaction(still) { reportedHeight = frame.height }
                         // Not animated (the first height, an instant placement, or Reduce
                         // Motion), so `DrawnHeightReporter` gets no frame for it and its onAppear
                         // ran at 0: hand the height over here. Without it a tab's jump-to-bottom
@@ -1038,13 +1071,9 @@ public struct AgentChatBottomStack: View {
                 surface.drawnStackHeight = height
                 surface.stackHeightFrame?(height)
             })
-            // As in Messages, a downward swipe on the composer takes the
-            // keyboard down (the transcript's interactive dismissal covers
-            // drags that start above it).
-            .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { value in
-                let t = value.translation
-                if composerFocused, t.height > 14, t.height > abs(t.width) * 1.5 { composerFocused = false }
-            })
+            // A pull down on the composer takes the keyboard with the finger: the transcript
+            // controller gives this stack UIKit's interactive dismissal (`MobileComposerPull`).
+            // A drag here used to drop the focus past 14 pt, and the keyboard hid on its own curve.
         }
         .padding(.bottom, bottomPadding)
         // History (the chat opening, a reattach) brings its open ask and queue in place.

@@ -7,7 +7,9 @@ import CmuxMobileTransport
 import CmuxTelemetryUplink
 import Foundation
 import Observation
+#if canImport(OSLog)
 import OSLog
+#endif
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "link")
 
@@ -273,7 +275,13 @@ public final class LinkController {
         let wasBackgrounded = machine.isBackgrounded
         let wasConnected = machine.phase.isConnected
         let heldStandby = machine.standby != nil
+        let before = machine.phase
         let effects = machine.handle(event)
+        // One row per event: what restarted a dial is read from the log, not inferred from timing.
+        if !event.isRoutine || !effects.isEmpty || before != machine.phase {
+            let did = effects.isEmpty ? "nothing" : effects.map(\.logName).joined(separator: " ")
+            log.info("link event \(event.logName, privacy: .public) in \(before.logName, privacy: .public): \(did, privacy: .public)")
+        }
         switch event {
         case .linkDropped(_, let reason), .probeFailed(_, let reason):
             if wasConnected, !machine.phase.isConnected {
@@ -811,7 +819,7 @@ public final class LinkController {
     /// (`LiveAPI.Failure`), or the dial's signaling upgrade, which the Rust
     /// link reports as code `unauthorized`.
     nonisolated static func authRefused(_ error: any Error) -> Bool {
-        if let failure = error as? LiveAPI.Failure { return failure.status == 401 }
+        if let failure = error as? any LinkServiceFailure { return failure.status == 401 }
         if let error = error as? LinkError { return error.code == LinkError.unauthorized }
         return false
     }
@@ -830,7 +838,7 @@ public final class LinkController {
     /// The mapping lives with ``LinkError`` (`displayReason`); never a code or a type name.
     nonisolated static func reason(_ error: any Error) -> String {
         if let error = error as? LinkError { return error.displayReason }
-        if error is LiveAPI.Failure { return "the cmux service refused the request" }
+        if error is any LinkServiceFailure { return "the cmux service refused the request" }
         return String(UserFacingError.message(error, fallback: "the connection to the Mac failed").prefix(80))
     }
 

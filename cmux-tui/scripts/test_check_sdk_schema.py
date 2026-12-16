@@ -76,6 +76,15 @@ class LiveSchemaTests(unittest.TestCase):
             "ref<ListWorkspacesSince>",
         )
 
+    def test_have_maps_to_the_named_list_workspaces_have_type(self) -> None:
+        runtime_field = CHECKER.runtime_command_fields()["list-workspaces"]["have"]
+        self.assertEqual(
+            CHECKER._runtime_type_shape(
+                CHECKER._unwrap_rust_option(runtime_field.rust_type)[0]
+            ),
+            "ref<ListWorkspacesHave>",
+        )
+
     def test_boxed_command_request_uses_its_named_struct_fields(self) -> None:
         fields = CHECKER.runtime_command_fields()["create-surface-with-receipt"]
 

@@ -20,6 +20,11 @@ public nonisolated struct HistoryEntry: Identifiable, Hashable, Sendable {
         case agent(AgentSession)
     }
 
+    public var isPage: Bool {
+        if case .page = payload { return true }
+        return false
+    }
+
     /// Qualified: `<kind>:<machine or profile>:<id>`.
     public var id: String
     public var kind: Kind

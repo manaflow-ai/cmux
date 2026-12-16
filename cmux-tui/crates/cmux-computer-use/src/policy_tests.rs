@@ -187,3 +187,73 @@ fn matchers() {
     assert!(AppMatcher::parse("name:1password 7").unwrap().matches(&a));
     assert!(!AppMatcher::parse("com.agilebits").unwrap().matches(&a));
 }
+
+#[test]
+fn protected_targets_remain_protected_across_modes_and_approval_states() {
+    for mode in [Mode::LookOnly, Mode::AskEveryTime, Mode::ApprovedApps, Mode::FullAccess] {
+        for cloud in [false, true] {
+            let config = PolicyConfig {
+                mode,
+                denied_apps: vec![],
+                ..if cloud { PolicyConfig::cloud_vm() } else { PolicyConfig::default() }
+            };
+            for id in protected_ids()
+                .iter()
+                .map(|id| (*id).to_string())
+                .chain(protected_prefixes().iter().map(|prefix| format!("{prefix}fixture")))
+            {
+                let target = app(&id);
+                let mut saved = SavedApprovals::default();
+                saved.set_always(&id);
+                for access in [Access::Discover, Access::Observe, Access::Act] {
+                    let mut request = req(access, Some(&target), &OriginKind::Local);
+                    request.session_granted = true;
+                    assert_eq!(
+                        decide(&config, &saved, &request),
+                        Decision::Refuse(Refusal::Protected),
+                        "{mode:?} {access:?} {id}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn current_denial_takes_precedence_over_saved_and_session_approval() {
+    let target = app("example.fixture");
+    let mut config = PolicyConfig { mode: Mode::ApprovedApps, ..PolicyConfig::default() };
+    let mut saved = SavedApprovals::default();
+    saved.set_always(&target.id);
+    for access in [Access::Observe, Access::Act] {
+        let mut request = req(access, Some(&target), &OriginKind::Local);
+        request.session_granted = true;
+        assert_eq!(decide(&config, &saved, &request), Decision::Allow);
+        config.denied_apps.push(target.id.clone());
+        assert_eq!(decide(&config, &saved, &request), Decision::Refuse(Refusal::Denied));
+        config.denied_apps.pop();
+        saved.set_never(&target.id);
+        assert_eq!(decide(&config, &saved, &request), Decision::Refuse(Refusal::NeverAllowed));
+        saved.set_always(&target.id);
+    }
+}
+
+#[test]
+fn remote_policy_applies_to_discovery_observation_and_actions() {
+    let target = app("example.fixture");
+    let mut config = PolicyConfig::default();
+    let foreign = OriginKind::Remote { machine: "fixture".into(), same_account: false };
+    let own = OriginKind::Remote { machine: "fixture".into(), same_account: true };
+    let mut saved = SavedApprovals::default();
+    saved.set_always(&target.id);
+    for access in [Access::Discover, Access::Observe, Access::Act] {
+        let mut request = req(access, Some(&target), &foreign);
+        request.session_granted = true;
+        assert_eq!(decide(&config, &saved, &request), Decision::Refuse(Refusal::ForeignAccount));
+        request.origin = &own;
+        config.allow_own_machines = false;
+        assert_eq!(decide(&config, &saved, &request), Decision::Refuse(Refusal::RemoteNotAllowed));
+        config.allow_own_machines = true;
+        assert_eq!(decide(&config, &saved, &request), Decision::Allow);
+    }
+}

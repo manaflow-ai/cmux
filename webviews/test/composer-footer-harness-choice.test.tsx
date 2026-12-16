@@ -93,7 +93,7 @@ async function render(installed: string[] | undefined) {
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { ComposerFoot } = await import("../src/agent-session/acpmux/ComposerFoot");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const catalog = BUNDLED_MODEL_CATALOG.harnesses
     .filter((entry) => installed?.includes(entry.id))
     .map((entry) => ({
@@ -147,7 +147,7 @@ const foot = () => host.querySelector<HTMLElement>(".acpmux-composer-foot")!;
 const mark = (selector: string) => foot().querySelector<SVGElement>(`${selector} svg.agent-mark`)?.dataset.agent;
 
 test("with only Codex installed and none picked, the quiet row does not repeat the harness", async () => {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   // The case: the bundled catalog lists another harness before Codex.
   expect(BUNDLED_MODEL_CATALOG.harnesses[0]?.id).not.toBe("codex");
   await render(["codex"]);

@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-release-notes",
+  "step": "OpenSSL with ML-DSA-87 (signed update envelopes)",
+  "pr": "cmux-next.yml:checks:OpenSSL with ML-DSA-87 (signed update envelopes)",
+  "note": "scripts/ci/ensure-openssl-pq.sh also runs on pull requests in cmux-next.yml checks; tests/test_ensure_openssl_pq.py pins its release SHA-256 and checks every envelope job runs it first"
+}
