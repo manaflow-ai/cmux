@@ -6,6 +6,7 @@
   "ui": ["NewChatOpenShiftUITests"],
   "paths": [
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/WindowBottomInset.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatEmptyStateFit.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabPage.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",

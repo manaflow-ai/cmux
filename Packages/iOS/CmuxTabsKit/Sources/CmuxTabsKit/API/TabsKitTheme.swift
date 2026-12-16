@@ -88,6 +88,12 @@ public struct TabsKitTheme: Sendable {
         /// The strip along the leading edge where a page swipe to the next tab never starts: the
         /// host's back swipe starts there (`ContentPaging`; set it to that swipe's own strip).
         public var pageSwipeEdge: CGFloat = 20
+        /// The host hides every bar under the kit while it shows (the root tab bar of a stack the kit
+        /// is pushed on), so the kit's bottom inset is the window's own (the home indicator's) from the
+        /// first frame. Without it a pushed page's first layout passes could still count the tab bar the
+        /// push was hiding: the accessory sat 49 pt high for a frame, and a page that centers on the
+        /// room above it (the new-chat prompt) glided 25 pt down through the push.
+        public var ownsBottomEdge: Bool = false
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
         /// The top bar's side inset: the grid header's (20), so Back sits in one place on page and grid.

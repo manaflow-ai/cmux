@@ -14,6 +14,10 @@ import UIKit
 public struct TabsView<Source: TabsDataSource>: View {
     let source: Source
     let isShowingOverview: Binding<Bool>?
+    @Environment(\.tabsKitTheme) private var theme
+    /// The window's own bottom inset, for a host that owns the bottom edge
+    /// (`TabsKitTheme.Metrics.ownsBottomEdge`): read as the view is made, then from the probe.
+    @State private var windowBottom: CGFloat? = WindowBottomInsetProbe.seed()
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
@@ -31,12 +35,19 @@ public struct TabsView<Source: TabsDataSource>: View {
             GeometryReader { outer in
                 GeometryReader { full in
                     let kb = withKeyboard.safeAreaInsets.bottom
+                    // A host that hides the bars under the kit: the window's bottom inset, never more.
+                    let safeBottom = theme.metrics.ownsBottomEdge
+                        ? windowBottom.map { min($0, outer.safeAreaInsets.bottom) } ?? outer.safeAreaInsets.bottom
+                        : outer.safeAreaInsets.bottom
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size, safeTop: outer.safeAreaInsets.top,
-                               safeBottom: outer.safeAreaInsets.bottom,
+                               safeBottom: safeBottom,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
                         // The window controls' corner on iPad (an iPhone app in a window): the top
                         // row starts past it, as a navigation bar's leading items do.
                         .environment(\.tabsKitLeadingCorner, full.containerCornerInsets.topLeading)
+                        .onWindowBottomInsetChange { bottom in
+                            if theme.metrics.ownsBottomEdge { windowBottom = bottom }
+                        }
                 }
                 .ignoresSafeArea()
             }

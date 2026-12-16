@@ -105,6 +105,10 @@ public struct WorkspaceScreen: View {
         theme.metrics.quickSlideLanding = TabsKitQuickSlideLanding(rawValue: quickSlideLanding) ?? .snapshot
         // A swipe on the page pages between tabs, never from the back swipe's strip (`WorkspaceBackSwipe`).
         theme.metrics.pageSwipeEdge = EdgeBackSwipe.stripWidth
+        // Pushed on the Workspaces stack, the page owns the bottom edge: the shell hides the root tab
+        // bar while it shows (`ShellModel.showsTabBar`), so the kit takes the window's bottom inset
+        // from its first frame, not the tab bar the push is still hiding.
+        theme.metrics.ownsBottomEdge = true
         return theme
     }
 
