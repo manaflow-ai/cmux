@@ -140,7 +140,7 @@ function genConversation(seed: number, len: number, mode: "monotonic" | "skewed"
         version: 1 + rng.int(5),
         at: clock,
         text: `msg ${i}`,
-        ...(incoming && { incoming: { kind: "message", from: "peer" } as AcpmuxRow["incoming"] }),
+        ...(incoming && { incoming: { kind: "notice", text: "peer" } satisfies NonNullable<AcpmuxRow["incoming"]> }),
         ...(failed && { failed: true }),
         ...(hasDelivery && { delivery: { sentAt: clock + rng.int(200) - 100 } as AcpmuxRow["delivery"] }),
       });
@@ -191,7 +191,7 @@ function genConversation(seed: number, len: number, mode: "monotonic" | "skewed"
               status: running ? (draft || perm ? "pending" : "in_progress") : "completed",
               startedAt: clock,
               ...(!running && rng.bool(4, 5) && { endedAt: clock + rng.int(3000) - 400 }),
-              ...(perm && { permission: { requestId: `p-${i}-${k}` } as unknown as Tool["permission"] }),
+              ...(perm && { inputSummary: `file-${i}-${k}.ts` }),
             },
           });
         }
