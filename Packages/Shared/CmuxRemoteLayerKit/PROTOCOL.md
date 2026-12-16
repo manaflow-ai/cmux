@@ -419,7 +419,8 @@ neither, it prints a usage line and exits with status 64.
 
 The SDK does the protocol work: it sends `ready` and `context`, acks every input after the events it caused have been
 handled, and sends `textState`, `cursor` and `axTree` (at most once per run-loop turn, and during a live resize once
-it stops) when they change. It resizes in step with cmux (see [Resizing in step](#resizing-in-step)): a new size is
+it stops) when they change. The tree holds SwiftUI's controls too: the SDK asks AppKit for its accessibility elements
+as an assistive app does (`AXEnhancedUserInterface`), without which an `NSHostingView` has none in its own process. It resizes in step with cmux (see [Resizing in step](#resizing-in-step)): a new size is
 laid out and drawn in the commit that carries cmux's fence, and a burst of sizes is drawn once, at the newest, releasing
 the burst's fences after that commit. It sends `frame` after the main run loop's passes that may have committed, at
 most once a refresh (see [Showing each frame](#showing-each-frame)). It replays

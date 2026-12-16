@@ -133,6 +133,8 @@ public final class RemoteLayerHelper {
         guard fd != nil || path != nil else { return false }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        // SwiftUI builds its accessibility nodes only for an app an assistive client reads; cmux is that client.
+        RemoteLayerAccessibility.enableClientAccessibility(app)
         // Entering and leaving a tracking loop updates the text state, so cmux sends keys raw while a menu is open.
         trackingLoops = RemoteLayerTrackingLoops { [weak self] tracking in
             guard let self else { return }
