@@ -137,6 +137,25 @@ describe("an Always answer covers the same Mac", () => {
     expect((await ask(third, host, "full")).json.session.state).toBe("approved");
   });
 
+  it("reads and writes the answer for a Mac with more live identities than a query takes parameters", async () => {
+    // A fleet Mac registers a new identity for every build it runs. SQLite in a Durable Object binds
+    // at most 100 parameters, and one `?` per identity made every share with such a Mac a 500.
+    const { account, host, viewer } = await pair();
+    for (let i = 0; i < 110; i++) {
+      const d = await Device.create(account, "Desk Mac");
+      d.machine = MAC_A;
+      await d.register();
+    }
+    expect((await ask(viewer, host, "view")).json.session.state).toBe("approved");
+    // Lowering from the default writes every pair and ends the Mac's sessions above it.
+    const lowered = await host.call("PUT", `/v1/permissions/${host.id}/${viewer.id}`, { scope: "view" });
+    expect(lowered.status, JSON.stringify(lowered.json)).toBe(200);
+    expect((await ask(viewer, host, "full")).json.session.state).toBe("pending");
+    const listed = await host.call("GET", `/v1/permissions?host=${host.id}`);
+    expect(listed.status, JSON.stringify(listed.json)).toBe(200);
+    expect(listed.json.permissions).toContainEqual({ viewerId: viewer.id, scope: "view" });
+  });
+
   it("refuses a machine that is not 64 lowercase hex digits", async () => {
     const account = await signIn();
     const d = await Device.create(account, "Desk Mac");
