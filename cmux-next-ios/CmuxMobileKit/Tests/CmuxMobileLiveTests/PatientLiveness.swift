@@ -1,3 +1,4 @@
+import Foundation
 import CmuxMobileTransport
 @testable import CmuxMobileLive
 
