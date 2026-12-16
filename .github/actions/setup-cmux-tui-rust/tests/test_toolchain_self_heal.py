@@ -135,6 +135,7 @@ class ToolchainSelfHealTests(unittest.TestCase):
                 installs,
                 ["toolchain install 1.95.0 --profile minimal --component clippy --component rustfmt"],
             )
+            self.assertIn(f"CMUX_TUI_RUSTUP={Path(directory) / 'rustup'}", env)
             self.assertIn("CMUX_TUI_RUSTDOC=", env)
             self.assertTrue((rustup_home / "cmux-toolchain.lock").exists())
 
