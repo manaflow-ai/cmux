@@ -3510,7 +3510,6 @@ jobs:
       - name: Retain the encrypted Nightly checkpoint
         if: steps.checkpoint-seal.outcome == 'success' && steps.checkpoint-seal.outputs.sealed == 'true' && !env.LEFT_SLOT
         continue-on-error: true
-        # Why: docs/ci/nightly-workflow-notes/2026-12-16-checkpoint-retain-bound.md
         timeout-minutes: 3
         env: *artifact-upload-concurrency
         uses: *a-upload
@@ -6851,7 +6850,6 @@ jobs:
       - name: Retain the encrypted Nightly checkpoint
         if: steps.checkpoint-seal.outcome == 'success' && steps.checkpoint-seal.outputs.sealed == 'true' && !env.LEFT_SLOT
         continue-on-error: true
-        # Why: docs/ci/nightly-workflow-notes/2026-12-16-checkpoint-retain-bound.md
         timeout-minutes: 3
         env: *artifact-upload-concurrency
         uses: *a-upload
