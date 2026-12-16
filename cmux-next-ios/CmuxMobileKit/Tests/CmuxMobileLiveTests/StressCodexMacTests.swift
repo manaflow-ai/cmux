@@ -165,7 +165,11 @@ import Testing
         "CmuxMobileSettings/StressMockSection.swift": [],
         "CmuxMobileShell/WorkspacesVolatilityRig.swift": [],
         // Hooks: only these lines (comment lines are not checked).
-        "CmuxMobileShell/ChatBenchLaunch.swift": ["if StressCodexLink.isReady, let workspace = shell.store.workspaces.first(where: { StressMockPlan.isSeeded($0.id) })"],
+        "CmuxMobileShell/ChatBenchLaunch.swift": [
+            "if StressCodexLink.isReady, let workspace = shell.store.workspaces.first(where: { StressMockPlan.isSeeded($0.id) })",
+            // The bench's open-and-leave pass picks the nth seeded chat.
+            "let seeded = shell.store.workspaces.filter { StressMockPlan.isSeeded($0.id) }",
+        ],
         // Comments only: the chat scroll bench names the stress Mac's stream in its docs, never in code.
         "CmuxMobileAgentChat/ChatScrollBench.swift": ["(comments only)"],
         "CmuxMobileShell/ShellView.swift": ["StressCodexLink.install()", "StressMockFleet.shared.seedFromEnvironment(into: shell.store)"],

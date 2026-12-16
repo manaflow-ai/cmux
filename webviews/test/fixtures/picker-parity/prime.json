@@ -1,90 +1,86 @@
 {
- "harness": "prime",
- "family": "prime",
- "captured": "prime-agent --mode acp, signed in, 2026-12-14",
- "initialize": {
-  "protocolVersion": 1,
-  "agentCapabilities": {},
-  "authMethods": [],
-  "agentInfo": {
-   "name": "prime-agent",
-   "title": "Prime Agent",
-   "version": "0.10.8"
-  }
- },
- "sessionNew": {
-  "sessionId": "parity-1",
-  "configOptions": [
-   {
-    "id": "model",
-    "name": "Model",
-    "type": "select",
-    "category": "model",
-    "currentValue": "[\"prime-inference\",\"z-ai/glm-5.3\"]",
-    "options": [
-     {
-      "value": "[\"prime-inference\",\"z-ai/glm-5.3\"]",
-      "name": "GLM 5.3 (prime-inference)"
-     }
+  "harness": "prime",
+  "family": "prime",
+  "captured": "prime-agent --mode acp, signed in, 2026-12-14",
+  "initialize": {
+    "protocolVersion": 1,
+    "agentCapabilities": {},
+    "authMethods": [],
+    "agentInfo": {
+      "name": "prime-agent",
+      "title": "Prime Agent",
+      "version": "0.10.8"
+    }
+  },
+  "sessionNew": {
+    "sessionId": "parity-1",
+    "configOptions": [
+      {
+        "id": "model",
+        "name": "Model",
+        "type": "select",
+        "category": "model",
+        "currentValue": "[\"prime-inference\",\"z-ai/glm-5.3\"]",
+        "options": [
+          {
+            "value": "[\"prime-inference\",\"z-ai/glm-5.3\"]",
+            "name": "GLM 5.3 (prime-inference)"
+          }
+        ]
+      },
+      {
+        "id": "thought_level",
+        "name": "Reasoning effort",
+        "type": "select",
+        "category": "thought_level",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "low"
+          },
+          {
+            "value": "high",
+            "name": "high"
+          },
+          {
+            "value": "max",
+            "name": "max"
+          }
+        ]
+      }
     ]
-   },
-   {
-    "id": "thought_level",
-    "name": "Reasoning effort",
-    "type": "select",
-    "category": "thought_level",
-    "currentValue": "high",
-    "options": [
-     {
-      "value": "low",
-      "name": "low"
-     },
-     {
-      "value": "high",
-      "name": "high"
-     },
-     {
-      "value": "max",
-      "name": "max"
-     }
+  },
+  "selected": {
+    "[\"prime-inference\",\"z-ai/glm-5.3\"]": [
+      {
+        "id": "thought_level",
+        "name": "Reasoning effort",
+        "type": "select",
+        "category": "thought_level",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "low"
+          },
+          {
+            "value": "high",
+            "name": "high"
+          },
+          {
+            "value": "max",
+            "name": "max"
+          }
+        ]
+      }
     ]
-   }
+  },
+  "expected": [
+    {
+      "id": "[\"prime-inference\",\"z-ai/glm-5.3\"]",
+      "name": "GLM 5.3 (prime-inference)",
+      "levels": ["low", "high", "max"]
+    }
   ]
- },
- "selected": {
-  "[\"prime-inference\",\"z-ai/glm-5.3\"]": [
-   {
-    "id": "thought_level",
-    "name": "Reasoning effort",
-    "type": "select",
-    "category": "thought_level",
-    "currentValue": "high",
-    "options": [
-     {
-      "value": "low",
-      "name": "low"
-     },
-     {
-      "value": "high",
-      "name": "high"
-     },
-     {
-      "value": "max",
-      "name": "max"
-     }
-    ]
-   }
-  ]
- },
- "expected": [
-  {
-   "id": "[\"prime-inference\",\"z-ai/glm-5.3\"]",
-   "name": "GLM 5.3 (prime-inference)",
-   "levels": [
-    "low",
-    "high",
-    "max"
-   ]
-  }
- ]
 }

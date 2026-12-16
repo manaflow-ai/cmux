@@ -537,12 +537,7 @@ impl Hub {
     }
 }
 
-/// Returns the `"model"` config option from a session's `config_options` array, if present.
-fn model_config_option(config_options: Option<&Value>) -> Option<&Value> {
-    config_options
-        .and_then(Value::as_array)
-        .and_then(|opts| opts.iter().find(|o| o.get("id").and_then(Value::as_str) == Some("model")))
-}
+use super::super::model_options::model_config_option;
 
 #[cfg(all(test, acpmux_tests_hub))]
 mod controls_tests {

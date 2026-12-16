@@ -1181,12 +1181,13 @@ fn select_check(row: &Ax) -> Option<readback::Check> {
 /// `confirmed` when the row reads back as the only selected one (and again
 /// after the settle, through `check`, built before the selection).
 fn select_outcome(d: &MacDesktop, row: &Ax, check: Option<readback::Check>) -> ActionOutcome {
-    let mut out = if check.as_ref().is_some_and(readback::Check::states_change) && only_selected(row) {
-        ActionOutcome::confirmed("ax_select")
-    } else {
-        ActionOutcome::delivered("ax_select")
-    }
-    .showing("selection");
+    let mut out =
+        if check.as_ref().is_some_and(readback::Check::states_change) && only_selected(row) {
+            ActionOutcome::confirmed("ax_select")
+        } else {
+            ActionOutcome::delivered("ax_select")
+        }
+        .showing("selection");
     out.expect = d.keep_check(check);
     if let Some(frame) = row.frame() {
         out = out.at(roles::center(&frame));
@@ -1351,7 +1352,8 @@ fn click_inner(d: &MacDesktop, target: &PointerTarget, spec: &ClickSpec) -> DRes
         // No value read inside a scope (the item has none to compare).
         let primed_press = menu_key.is_some();
         let before = if menu_key.is_some() { None } else { readback::Known::value(&el) };
-        // Read before the press: what it must show elsewhere.
+        // Read before the press: effects and frame (fallback if press dismisses/moves it).
+        let pre_frame = (!in_menu_bar).then(|| el.frame()).flatten();
         let effects = if menu_key.is_some() { None } else { press_effects(&el, action) };
         let mut out = match el.perform(action) {
             Ok(()) if menu_key.is_some() => ActionOutcome::delivered(&route_name(action)),
@@ -1360,19 +1362,17 @@ fn click_inner(d: &MacDesktop, target: &PointerTarget, spec: &ClickSpec) -> DRes
                 let err = ax_error(e, &format!("element {element_id}"));
                 return Err(with_hand_back(err, menu_key.take()));
             }
-            // A timeout or cannot-complete may come back after the press ran
-            // (a dialog it opened holds it): delivered, may have run.
+            // Timeout/cannot-complete may return after the press opened a dialog.
             Err(_) => press_outcome(Err(super::sys::AX_CANNOT_COMPLETE), &route_name(action))?,
         };
         drop(item_timeout.take());
-        // A menu bar item's frame while its menu is closed is off screen
-        // (Safari's View items report y 900): no cursor there.
+        // Closed menu bar items report off-screen frames: no cursor there.
         if in_menu_bar {
             out.cursor_at = None;
+        } else if out.cursor_at.is_none() {
+            out.cursor_at = pre_frame.as_ref().map(roles::center);
         }
-        // Not after a scope: validation itself can change an item's title or
-        // mark, and an app primed a moment ago may write its document on
-        // its own; a primed press stays uncertain.
+        // Not after a scope: validation/primed presses stay uncertain.
         if in_menu_bar && out.evidence != "confirmed" && menu_key.is_none() && !primed_press {
             out.expect = d.keep_check(menu_checks(item_toggle, item_effect));
         }

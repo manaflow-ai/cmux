@@ -306,9 +306,13 @@ struct DemoDriver {
             case "long":
                 model.demoFillComposer((1...9).map { "Line \($0) of a longer message for the agent" }.joined(separator: "\n"), attachments: false)
             case "sending":
-                // A draft with attachments whose upload takes a few seconds: the send button sending.
+                // A draft with attachments whose upload takes a few seconds: the send button waits.
+                model.demoSlowUploads(bytesPerSecond: Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_UPLOAD_BPS"] ?? "") ?? 24 << 10)
                 model.demoFillComposer("Here is the log", attachments: true)
-                model.demoSlowUploads(seconds: Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_UPLOAD_SECONDS"] ?? "") ?? 2)
+            case "uploads":
+                // `CMUX_MOBILE_DEMO_ATTACH` (and its rate, size and failing names): the upload chips.
+                model.demoFillComposer(ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_ATTACH_TEXT"] ?? "", attachments: false)
+                if let plan = DemoUploadPlan.fromEnvironment() { await model.demoAttach(plan) }
             default:
                 model.demoFillComposer("Can you check why the build fails on the\nsecond step? The log is attached, and the\nscreenshots show the error dialog.", attachments: true)
             }
@@ -404,6 +408,12 @@ struct DemoDriver {
             shell.tab = .chief
             let codex = ProcessInfo.processInfo.environment["CMUX_MOBILE_START_TAB"] == "t-codex"
             shell.chiefPath.append(AgentChatDestination(workspaceID: codex ? "ws-web" : "ws-cmux", tabID: codex ? "t-codex" : "t-claude"))
+        case "new-chat-workspaces":
+            // The same agent tabs no one sent a message in, opened from the Workspaces list: each
+            // workspace's agent page is a new chat ("What should Claude do?"; NewChatOpenShiftUITests).
+            let script = DemoStartScript("bound")
+            AgentSessionDirectory.shared.makeSource = { summary in script.source(for: summary) }
+            shell.tab = .workspaces
         case "harness-switch":
             // What's New clip (2026-12-05-iphone-switch-agent-and-fork): an empty Claude Code tab on a
             // Mac that also offers Codex; its picker's pick of Codex's model makes Codex the chat's agent.
@@ -1123,17 +1133,14 @@ struct DemoDriver {
         await pause(2.0)
     }
 
-    /// The Chief tab (its root is the conversation), send (receipt, Chief's tapback, typing,
-    /// reply), tapback Chief's reply, send again, scroll.
+    /// The Chief tab (its root is the conversation), send (receipt, typing, reply), send
+    /// again, scroll. The iPhone offers no tapbacks (`ConversationFeatures.iOSTapbacks`).
     private func chief() async {
         let hook = ChiefDemoHook.shared
         shell.tab = .chief
         await pause(2.4)
         hook.lab("send thanks! what's the status?")
-        await pause(6.5)
-        // The tapback bar has no lab verb upstream; react through the store.
-        hook.react("thumbsup")
-        await pause(2.2)
+        await pause(8.7)
         hook.lab("send yes, allow it")
         await pause(6.5)
         hook.scroll(toTop: true)
