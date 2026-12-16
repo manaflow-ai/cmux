@@ -4500,5 +4500,31 @@ class TerminalFindRelocationGateTest(unittest.TestCase):
                 self.assertEqual(marker.exists(), valid, "invalid layout must fail before Cargo")
 
 
+
+class HelmAndShotdiffStepMigrationTest(unittest.TestCase):
+    """helm-chart and shotdiff run on feat-cmux-next pull requests through ci/steps.d
+    (land_gate = true) instead of standalone GitHub Actions PR workflow runs."""
+
+    def test_helm_chart_and_shotdiff_route_at_land_and_ignore_feat_cmux_next_pr_triggers(self) -> None:
+        table = ci_steps.load()
+        cases = (
+            ("helm-chart", "helm-chart.yml", "deploy/helm/cmux-agent-host/Chart.yaml", "cmux-tui/crates/cmux-shotdiff/src/lib.rs"),
+            ("shotdiff", "shotdiff.yml", "cmux-tui/crates/cmux-shotdiff/src/lib.rs", "deploy/helm/cmux-agent-host/Chart.yaml"),
+        )
+        for step_name, wf_name, hit, miss in cases:
+            with self.subTest(step=step_name):
+                self.assertIn(step_name, table.steps)
+                step = table.steps[step_name]
+                self.assertEqual(step.job, "linux")
+                self.assertEqual(step.tier, "push")
+                self.assertTrue(step.land_gate)
+                self.assertFalse(step.pr_scope)
+                self.assertIn(step_name, ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+                self.assertNotIn(step_name, ci_steps.nightly_gate_steps(table, [miss], ["linux"]))
+                wf = yaml.safe_load((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"))
+                on = wf.get("on", wf.get(True))
+                self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
+
+
 if __name__ == "__main__":
     unittest.main()
