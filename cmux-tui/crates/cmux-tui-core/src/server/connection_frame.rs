@@ -9,6 +9,7 @@ mod command_stats_tests;
 mod creation_refusals;
 #[cfg(unix)]
 mod machine_catalog;
+mod tab_place;
 
 use super::tree_reply_text::TreeReply;
 use super::*;
@@ -213,6 +214,10 @@ fn handle_frame(
     }
     #[cfg(unix)]
     if let Some(keep_open) = cloud_repos::try_handle(mux, client, line, writer) {
+        return keep_open;
+    }
+    // One tab's place for a reader that names one tab (connection_frame/tab_place.rs).
+    if let Some(keep_open) = tab_place::try_handle(mux, client, line, writer) {
         return keep_open;
     }
     let mut request = match serde_json::from_str::<Request>(message) {
