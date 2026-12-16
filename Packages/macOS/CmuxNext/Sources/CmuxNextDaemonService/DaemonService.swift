@@ -56,6 +56,11 @@ public final class DaemonService {
     /// (the app starts it for `machines.local`; CMUX-570).
     @ObservationIgnored public private(set) lazy var languagePacks = LanguagePackService(daemon: self)
     public private(set) var connection: DaemonConnection?
+    /// The current connection for control barriers. This slot is updated with the main-actor
+    /// mirror, but is readable without waiting for the app actor. A Sparkle install can hold
+    /// that actor while the daemon remains healthy, and `after: "sync"` must still be able to
+    /// issue its side-effect-free identify request in that interval.
+    public nonisolated let connectionSlot = DaemonConnectionSlot()
     /// The local daemon's socket before its first connection: the one the last launch used
     /// (`DaemonSocketMemory`, already checked to be this HOME's owner folder), nil when none was kept. The
     /// iPhone host starts on it while the daemon still starts or restores (T16, the cold Mac app), and
@@ -566,7 +571,7 @@ public final class DaemonService {
     private func didConnect(_ connection: DaemonConnection, identity: DaemonIdentity) {
         Self.launchMark("daemon_connected")
         launchEndpoint.set(nil)
-        self.connection = connection; if isLocal { cloudAPILink.set(connection) }
+        self.connection = connection; connectionSlot.set(connection); if isLocal { cloudAPILink.set(connection) }
         let recovery = recovery
         connection.observeAnswering { [weak connection] answering in
             // task-owner: one hop to main per heartbeat edge or unanswered ask; nothing to cancel. On main it reads the
@@ -817,7 +822,7 @@ public final class DaemonService {
         keptLayoutRelaunch?.cancel()
         keptLayoutRelaunch = nil
         let connected = connection
-        connection = nil; cloudAPILink.set(nil)
+        connection = nil; connectionSlot.set(nil); cloudAPILink.set(nil)
         // No first connection follows a teardown: whoever waits for one goes on without it.
         resumeConnectionWaiters()
         return connected
