@@ -35,8 +35,16 @@ found() {
 # read BASE as no ancestor of either side and exited 1 with no message.
 reached() {
   found || return 1
+  # A shallow fetch can contain the base tip while omitting its parent. Git then
+  # treats the tip as a boundary, so `git log BASE..HEAD` walks old commits that
+  # BASE should exclude. Require the parent before declaring the history ready.
+  git rev-parse --verify "$base^" >/dev/null 2>&1 || return 1
+  # A PR head may itself be a merge of the current base. In that shape BASE is
+  # the second parent, while an autofix merge has BASE on the first-parent side.
+  # Either parent proves that the fetched merge reaches the requested base.
   git cat-file -e "$merge^2" 2>/dev/null || return 0
-  git merge-base --is-ancestor "$base" "$merge^1" 2>/dev/null
+  git merge-base --is-ancestor "$base" "$merge^1" 2>/dev/null ||
+    git merge-base --is-ancestor "$base" "$merge^2" 2>/dev/null
 }
 
 fetch() {
