@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49910922694",
+  "recorded_at": "2026-12-16T21:49:59Z",
+  "reason": "cmux-tui 2477915ecbf7 changes the image's cmux-tui (pinned baaba3846c29)",
+  "dry_run": false,
+  "cmux_tui": "2477915ecbf7c02d638ef990d3d593df046f4d6c",
+  "fixes": [
+    {
+      "sha": "2477915ecbf7c02d638ef990d3d593df046f4d6c",
+      "mergedAt": "2026-12-16T21:14:08Z",
+      "subject": "acpmux pick: a harness name no one knows is the caller's mistake, not the host's (#85928)"
+    },
+    {
+      "sha": "8b8b1f002f325f8a2885ffc472339cb57296bf66",
+      "mergedAt": "2026-12-16T21:05:00Z",
+      "subject": "Keep nested checkouts and ignored regular files during worktree cleanup (#85938)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T21:49:59Z",
+    "snapshot_id": "sh-d4259c8ec87445b097004374c921006e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49910922694): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "877a3d1a8dcc2b1eff1bb69f1ce5bc29d5e696e1",
+    "image": "cloud-native-auto-2477915e-49910922694-1",
+    "revision": "ci-49910922694-1",
+    "at": "2026-12-16T21:49:59Z"
+  },
+  "rolled_back": false
+}
