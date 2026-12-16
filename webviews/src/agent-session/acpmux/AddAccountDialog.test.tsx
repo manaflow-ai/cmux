@@ -235,20 +235,20 @@ test("a refused token shows the host's reason and leaves the dialog open", async
   expect(dialog.querySelector<HTMLButtonElement>('footer button[type="submit"]')!.disabled).toBe(false);
 });
 
-// cmux#68911: Add account on a one-login CLI (Antigravity's `agy`, Gemini CLI, Copilot, OpenCode)
-// offered "Use the agy login on this Mac", which added a route to the login the harness already ran
+// cmux#68911: Add account on a one-login CLI (Gemini CLI, Copilot, OpenCode)
+// offered "Use the CLI login on this Mac", which added a route to the login the harness already ran
 // on and nothing happened. It now runs the CLI's own sign-in, and says why when it cannot.
 test("a one-login CLI's Add account runs its own sign-in and adds no route", async () => {
   const added: NewChatAccount[] = [];
   const runs: string[] = [];
   let closed = 0;
-  const dialog = await render("antigravity", added, [], undefined, {
-    harnessName: "Antigravity",
+  const dialog = await render("gemini", added, [], undefined, {
+    harnessName: "Gemini CLI",
     logIn: async () => (runs.push("login"), "opened"),
     onClose: () => closed++,
   });
   const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
-  expect(ways).toEqual(["Sign in with Antigravity", "Use an API key"]);
+  expect(ways).toEqual(["Sign in with Gemini CLI", "Use an API key"]);
   expect(dialog.querySelector('input[name="name"]')).toBeNull();
   expect(dialog.querySelector('button[type="submit"]')?.textContent).toContain("Sign In");
   await submit(dialog);
@@ -257,42 +257,156 @@ test("a one-login CLI's Add account runs its own sign-in and adds no route", asy
   expect(closed).toBe(1);
 });
 
-test("Antigravity's Add account signs in in place with Google, no terminal tab", async () => {
+test("Antigravity's Add account adds a new isolated account in place with Google, no terminal tab", async () => {
+  const { localAccountSignIn } = await import("./localAccountSignIn");
   const added: NewChatAccount[] = [];
-  const runs: AccountRunParams[] = [];
+  const calls: unknown[][] = [];
+  const opened: string[] = [];
   const terminal: string[] = [];
-  const signIn = {
-    run: async (params: AccountRunParams) => {
-      runs.push(params);
-      if (params.action === ACCOUNT_ACTIONS.start)
+  const googleUrl = "https://accounts.google.com/o/oauth2/auth";
+  const signIn = localAccountSignIn({
+    client: () => ({
+      accountSignInStart: async (...args) => {
+        calls.push(["start", ...args]);
         return {
-          ok: true as const,
-          value: {
-            signIn: {
-              account: "antigravity",
-              loginId: "login-g",
-              url: "https://accounts.google.com/o/oauth2/auth",
-              needsCode: true,
-              expiresAtMs: Date.now() + 60_000,
-              added: false,
-            },
-          },
+          account: "antigravity-2",
+          loginId: "login-g",
+          url: googleUrl,
+          needsCode: true,
+          expiresAtMs: Date.now() + 60_000,
+          added: true,
         };
-      return { ok: true as const, value: {} };
-    },
-  };
-  const dialog = await render("antigravity", added, [], undefined, {
+      },
+      accountSignInFinish: async (...args) => {
+        calls.push(["finish", ...args]);
+        return { signedIn: true, account: "antigravity-2" };
+      },
+      accountSignInCancel: async (...args) => {
+        calls.push(["cancel", ...args]);
+        return {};
+      },
+    }),
+    openURL: (url) => opened.push(url),
+  });
+  const ids: (string | undefined)[] = [];
+  const dialog = await render("antigravity", added, ["antigravity-login"], undefined, {
     harnessName: "Antigravity",
     signIn,
     logIn: async () => (terminal.push("login"), "opened"),
+    onAdded: (id) => {
+      ids.push(id);
+    },
   });
-  expect(dialog.textContent).toContain("Opens Google sign-in in your default browser");
+  const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
+  expect(ways).toEqual(["Sign in with Antigravity", "Use the Antigravity login on this Mac", "Use an API key"]);
   await submit(dialog);
   await settleReact();
-  expect(runs[0]).toMatchObject({ action: ACCOUNT_ACTIONS.start, family: "antigravity" });
+  expect(calls).toEqual([["start", "antigravity", undefined, "Antigravity 2"]]);
+  expect(opened).toEqual([googleUrl]);
   expect(terminal).toEqual([]);
   expect(added).toEqual([]);
-  expect(dialog.querySelector('[data-testid="add-account-signin"] input')).not.toBeNull();
+  const input = dialog.querySelector<HTMLInputElement>('[data-testid="add-account-signin"] input')!;
+  expect(input).not.toBeNull();
+  await typeInto(input, "4/0code");
+  await act(async () => {
+    input.closest("form")!.dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await settleReact();
+  expect(ids).toEqual(["antigravity-2"]);
+  expect(terminal).toEqual([]);
+});
+
+test("Antigravity's one-time code shows a loading state after Continue while the account finishes loading", async () => {
+  const { localAccountSignIn } = await import("./localAccountSignIn");
+  let resolveFinish!: (value: { signedIn: boolean; account: string }) => void;
+  const ids: (string | undefined)[] = [];
+  const signIn = localAccountSignIn({
+    client: () => ({
+      accountSignInStart: async () => ({
+        account: "antigravity-2",
+        loginId: "login-g-loading",
+        url: "https://accounts.google.com/o/oauth2/auth",
+        needsCode: true,
+        expiresAtMs: Date.now() + 60_000,
+        added: true,
+      }),
+      accountSignInFinish: () =>
+        new Promise((resolve) => {
+          resolveFinish = resolve;
+        }),
+      accountSignInCancel: async () => ({}),
+    }),
+    openURL: () => {},
+  });
+  const dialog = await render("antigravity", [], ["antigravity-login"], undefined, {
+    harnessName: "Antigravity",
+    signIn,
+    logIn: async () => "opened",
+    onAdded: (id) => {
+      ids.push(id);
+    },
+  });
+  await submit(dialog);
+  await settleReact();
+  const codeField = dialog.querySelector<HTMLInputElement>('[data-testid="add-account-signin"] input')!;
+  expect(codeField).not.toBeNull();
+  await typeInto(codeField, "4/0A-one-time-code");
+  const continueBtn = dialog.querySelector<HTMLButtonElement>('[data-sign-in-action="continue"]')!;
+  await act(async () => continueBtn.click());
+  // While finish is in flight (1-3s), the paste field must not reset to an empty input: show Signing in… with a spinner.
+  expect(dialog.querySelector('[data-testid="add-account-signin"] input')).toBeNull();
+  expect(dialog.querySelector(".signin-line")?.textContent).toContain("Signing in…");
+  expect(dialog.querySelector(".signin-line svg")).not.toBeNull();
+  expect(dialog.querySelector<HTMLButtonElement>('[data-sign-in-action="cancel"]')?.disabled).toBe(false);
+  expect(ids).toEqual([]);
+  await act(async () => resolveFinish({ signedIn: true, account: "antigravity-2" }));
+  await settleReact();
+  expect(ids).toEqual(["antigravity-2"]);
+});
+
+test("Copilot uses its product name and opens the terminal without adding an empty route", async () => {
+  const { AddAccountPanel } = await import("./AddAccountDialog");
+  await render("copilot", []);
+  const events: string[] = [];
+  await act(async () => {
+    root!.render(
+      <AddAccountPanel
+        family="copilot"
+        harnessName="GitHub Copilot (copilot)"
+        logIn={async () => (events.push("login"), "opened")}
+        add={async () => {
+          events.push("add");
+        }}
+        onClose={() => events.push("close")}
+        onAdded={() => events.push("added")}
+      />,
+    );
+  });
+  const panel = dom!.window.document.querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  expect(panel.querySelector("h2")?.textContent).toBe("Add GitHub Copilot");
+  expect(panel.textContent).toContain("Opens GitHub Copilot sign-in in a terminal tab");
+  expect(panel.textContent).not.toContain("(copilot)");
+  await submit(panel);
+  expect(events).toEqual(["login", "close"]);
+});
+
+test("Muse Code opens terminal login before health loads, without adding an account route", async () => {
+  const { loginFor } = await import("./localAccountSignIn");
+  const added: NewChatAccount[] = [];
+  const terminals: string[] = [];
+  const dialog = await render("muse-code", added, [], undefined, {
+    harnessName: "Muse Code (code)",
+    logIn: async () => {
+      const command = loginFor([], [], "muse-code");
+      if (!command) return "none";
+      terminals.push(command);
+      return "opened";
+    },
+  });
+  expect(dialog.textContent).toContain("Opens Muse Code sign-in in a terminal tab");
+  await submit(dialog);
+  expect(terminals).toEqual(["muse login"]);
+  expect(added).toEqual([]);
 });
 
 test("a sign-in with no login command or no terminal says so in the sheet", async () => {
@@ -475,3 +589,40 @@ test("AddAccountPanel resets sending lock when add throws synchronously so retry
   expect(attempts).toBe(2);
   expect(addedIds).toEqual(["chatgpt-2"]);
 });
+
+for (const [family, text] of [
+  ["grok", "grok login --device-auth"],
+  ["gemini", "gemini"],
+  ["pi", "pi-acp --terminal-login"],
+  ["cursor", "cursor-agent login"],
+  ["opencode", "opencode auth login"],
+  ["opencode-v2", "opencode2 auth login"],
+  ["copilot", "cmux harness login copilot"],
+  ["github-copilot-cli", "cmux harness login github-copilot-cli"],
+  ["github-copilot", "opencode auth login --provider github-copilot"],
+  ["openrouter", "cmux openrouter login"],
+  ["kiro", "kiro-cli login"],
+  ["openclaw", "openclaw onboard"],
+  ["hermes", "hermes model"],
+  ["omp", "omp login"],
+  ["muse", "muse login"],
+] as const) {
+  test(`Add account runs the ${family} login in a terminal before health loads`, async () => {
+    const { openAccountLogin } = await import("./localAccountSignIn");
+    const added: NewChatAccount[] = [];
+    const events: unknown[] = [];
+    const sheet = await render(family, added, [], undefined, {
+      logIn: () =>
+        openAccountLogin([], [], family, "/work", async (method, params) => {
+          events.push([method, params]);
+        }),
+      onClose: () => events.push("close"),
+    });
+    await submit(sheet);
+    expect(events).toEqual([
+      ["tab.open", { kind: "terminal", text, cwd: "/work", run: true, keep: true, beside: true }],
+      "close",
+    ]);
+    expect(added).toEqual([]);
+  });
+}

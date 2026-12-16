@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "keep-published-dsyms",
+  "step": "Unpack this run's scripts/ci",
+  "plumbing": true
+}

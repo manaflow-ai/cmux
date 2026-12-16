@@ -55,6 +55,7 @@ pub static PANE_RESIZE_ALIASES: &[Binding] = &[
     Binding { keys: &[Shortcut { key: "\u{f703}", modifiers: CTRL | CMD }], command: "resizePaneRight", argument: None, arguments: &[], when: None, source: "default" },
     Binding { keys: &[Shortcut { key: "\u{f700}", modifiers: CTRL | CMD }], command: "resizePaneUp", argument: None, arguments: &[], when: None, source: "default" },
     Binding { keys: &[Shortcut { key: "\u{f701}", modifiers: CTRL | CMD }], command: "resizePaneDown", argument: None, arguments: &[], when: None, source: "default" },
+    Binding { keys: &[Shortcut { key: "=", modifiers: CTRL | CMD }], command: "equalizeSplits", argument: None, arguments: &[], when: None, source: "default" },
 ];
 
 #[rustfmt::skip]

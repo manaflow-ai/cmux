@@ -397,14 +397,30 @@ def render_display_title(wf: dict, ref: str, inputs: dict[str, Any]) -> str:
     return rendered or fallback
 
 
+# The source workflow's `name:`, what on.workflow_run.workflows filters on; not part of the github context.
+WORKFLOW_KEY = "_source_workflow_name"
+
+
+def workflow_run_event(workflow_name: str, file: str, conclusion: str, *, event: str = "workflow_dispatch",
+                       branch: str = BRANCH, sha: str = TIP, title: str = "") -> dict:
+    """A workflow_run event as GitHub sends it. workflow_run.name is the source run's name, its run-name when the
+    source workflow has one (it equals display_title: run 49110159784 arrived as 'cmux-tui artifacts (RC Intel dry
+    run)'), never the workflow's `name:`. Only the on.workflow_run.workflows filter matches the workflow's `name:`
+    (WORKFLOW_KEY), and workflow_run.path is fixed by the file. A sim that sent the `name:` passed a job `if:`
+    comparing workflow_run.name to it; live, that job was skipped (run 49114865697)."""
+    title = title or workflow_name
+    return {"event_name": "workflow_run", WORKFLOW_KEY: workflow_name, "event": {"workflow_run": {
+        "name": title, "display_title": title, "path": f".github/workflows/{file}", "conclusion": conclusion,
+        "event": event, "head_branch": branch, "head_sha": sha}}}
+
+
 def route_events(names: dict[str, str], *, no_ref: bool = False) -> list[tuple[str, dict, set[str]]]:
     tui = names.get("cmux-tui-artifacts.yml", "cmux-tui artifacts")
     nightly = names.get("nightly.yml", "Nightly macOS build")
+    files = {tui: "cmux-tui-artifacts.yml", nightly: "nightly.yml"}
 
     def wr(name, conclusion, event="workflow_dispatch", branch=BRANCH, title=""):
-        return {"event_name": "workflow_run", "event": {"workflow_run": {
-            "name": name, "conclusion": conclusion, "event": event, "head_branch": branch,
-            "head_sha": TIP, "display_title": title or name}}}
+        return workflow_run_event(name, files[name], conclusion, event=event, branch=branch, title=title)
 
     if no_ref:
         tui_dry = f"{tui} (RC Intel dry run)"
@@ -446,13 +462,13 @@ def jobs_for(wf: dict, gh: dict) -> set[str]:
     if gh["event_name"] == "workflow_run":
         run = gh["event"]["workflow_run"]
         spec = on["workflow_run"] or {}
-        if run["name"] not in (spec.get("workflows") or []):
+        if gh.get(WORKFLOW_KEY, run["name"]) not in (spec.get("workflows") or []):
             return set()
         globs = spec.get("branches")
         if globs and not any(fnmatch.fnmatch(run["head_branch"], g.replace("**", "*")) for g in globs):
             return set()
     github = {"repository": OWNER_REPO, "repository_owner": "manaflow-ai", "ref": "refs/heads/feat-cmux-next",
-              "run_id": "1", "sha": TIP, **gh}
+              "run_id": "1", "sha": TIP, **{k: v for k, v in gh.items() if k != WORKFLOW_KEY}}
     ctx = {"github": github, "inputs": (gh["event"].get("inputs") or {}), "vars": {}, "secrets": {}, "env": {}}
     ev = expr.Evaluator(ctx, status={"success": lambda: True, "failure": lambda: False, "cancelled": lambda: False})
     return {j for j, job in (wf.get("jobs") or {}).items() if "if" not in job or expr.check_condition(job["if"], ev)}
@@ -627,9 +643,7 @@ def check_chain(root: Path, wf: dict, names: dict[str, str],
         return out + [{"rule": "chain", "message": f"{d['workflow']} on {d['ref']} concludes {tui['conclusion']}"}], story
     tui_name = tui_wf.get("name")
     tui_title = render_display_title(tui_wf, tui_ref, inputs)
-    gh = {"event_name": "workflow_run", "event": {"workflow_run": {
-        "name": tui_name, "conclusion": "success", "event": "workflow_dispatch", "head_branch": d["ref"],
-        "head_sha": sha, "display_title": tui_title}}}
+    gh = workflow_run_event(tui_name, d["workflow"], "success", branch=d["ref"], sha=sha, title=tui_title)
     if "build" not in jobs_for(wf, gh):
         return out + [{"rule": "chain", "message": f"the build job does not start on {tui_name} green on {d['ref']} (title {tui_title!r})"}], story
     build = wf["jobs"]["build"]
@@ -661,10 +675,8 @@ def check_chain(root: Path, wf: dict, names: dict[str, str],
             out.append({"rule": "chain", "message": f"{n['workflow']} on {n['ref']}: {job_name} does not build "
                                                     f"({(nightly['jobs'].get(job_name) or {}).get('why')})"})
     nightly_title = render_display_title(nightly_wf, nightly_ref, n["inputs"])
-    gh_n = {"event_name": "workflow_run", "event": {"workflow_run": {
-        "name": nightly_wf.get("name"), "conclusion": nightly["conclusion"],
-        "event": "workflow_dispatch", "head_branch": n["ref"], "head_sha": sha,
-        "display_title": nightly_title}}}
+    gh_n = workflow_run_event(nightly_wf.get("name"), n["workflow"], nightly["conclusion"], branch=n["ref"], sha=sha,
+                              title=nightly_title)
     if "verdict" not in jobs_for(wf, gh_n):
         out.append({"rule": "chain", "message": f"the verdict job does not start when the nightly on {n['ref']} completes (title {nightly_title!r})"})
     else:

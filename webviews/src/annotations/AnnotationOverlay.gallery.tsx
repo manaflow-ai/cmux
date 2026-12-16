@@ -13,7 +13,7 @@ import {
 } from "./AnnotationOverlay";
 
 type Sample = { id: string; annotation?: string; number?: number; word: string };
-type Props = { editing?: "create" | "edit"; comment?: string };
+type Props = { editing?: "create" | "edit"; comment?: string; scroll?: boolean; above?: boolean };
 
 const LABELS: AnnotationLabels = {
   addToChat: "Add to chat",
@@ -28,16 +28,25 @@ const LABELS: AnnotationLabels = {
   save: "Save",
 };
 
+// Replies above the annotated one, so a scrolling variant has content to scroll through.
+const EARLIER = [
+  "Uploads go out in chunks, and each chunk is checked as it lands.",
+  "A chunk that fails is sent again before the next one starts.",
+];
+
 const TEXT =
   "Retry uploads three times, then give up and show the error. The client reads the limit from its config, so a slow network can raise it without a new build.";
 
-function OverlayStage({ editing, comment }: Props) {
+function OverlayStage({ editing, comment, scroll, above }: Props) {
   const root = useRef<HTMLParagraphElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const [samples, setSamples] = useState<Sample[]>([
     { id: "a1", word: "three times", number: 1, annotation: "Take this from config." },
     { id: "a2", word: "without a new build", number: 2, annotation: comment },
   ]);
-  const [open, setOpen] = useState<OverlayEditing | undefined>(editing ? { id: "a2", mode: editing } : undefined);
+  const [open, setOpen] = useState<OverlayEditing | undefined>(
+    editing ? { id: above ? "a1" : "a2", mode: editing } : undefined,
+  );
   const surface: AnnotationSurface<Sample, OverlayCandidate> = {
     candidate: () => undefined,
     range: (doc, sample) => {
@@ -52,6 +61,7 @@ function OverlayStage({ editing, comment }: Props) {
     clip: (doc) => ({ top: 0, bottom: doc.defaultView?.innerHeight ?? 0 }),
     bounds: (doc) => ({ left: 0, right: doc.defaultView?.innerWidth ?? 0 }),
     watched: () => ({ root: root.current }),
+    scroller: () => (scroll ? scroller.current : undefined),
     keeps: () => true,
   };
   const store: AnnotationOverlayStore<Sample, OverlayCandidate> = {
@@ -65,20 +75,32 @@ function OverlayStage({ editing, comment }: Props) {
   };
   return (
     <div
+      ref={scroller}
+      data-annotation-scroller=""
       style={{
         display: "flex",
         flexDirection: "column",
-        justifyContent: "flex-end",
+        justifyContent: scroll || above ? "flex-start" : "flex-end",
+        overflowY: scroll ? "auto" : undefined,
         boxSizing: "border-box",
-        height: "100%",
+        height: scroll ? "100vh" : "100%",
+        // `above`: the first line starts 88px down (32 padding + 56 margin), room for the editor over it.
         padding: "32px",
         font: "var(--text-content)/var(--text-content--line-height) -apple-system, sans-serif",
         color: "var(--agent-text)",
       }}
     >
-      <p ref={root} style={{ margin: 0, maxWidth: 520 }}>
+      {scroll
+        ? EARLIER.map((line) => (
+            <p key={line} style={{ margin: "0 0 16px", maxWidth: 520, flexShrink: 0 }}>
+              {line}
+            </p>
+          ))
+        : null}
+      <p ref={root} style={{ margin: above ? "56px 0 0" : 0, maxWidth: 520, flexShrink: 0 }}>
         {TEXT}
       </p>
+      {scroll ? <div style={{ height: 520, flexShrink: 0 }} /> : null}
       <AnnotationOverlay enabled surface={surface} store={store} labels={LABELS} />
     </div>
   );
@@ -104,6 +126,14 @@ export default componentEntry<Props>({
     "editor-edit": {
       props: { editing: "edit", comment: "Say which config key." },
       note: "An annotation opened again: Delete, Cancel and Save under its comment.",
+    },
+    "editor-scroll": {
+      props: { editing: "create", comment: "Follows the words.", scroll: true },
+      note: "The comment editor open in a scrolling reply list: scroll it (the capture sets scrollTop) and the marker and the editor stay on their words.",
+    },
+    "editor-above": {
+      props: { editing: "create", comment: "Take it from config.", above: true },
+      note: "Free space above the words: the comment editor sits 8 px above the marked words, as designed.",
     },
   },
 });

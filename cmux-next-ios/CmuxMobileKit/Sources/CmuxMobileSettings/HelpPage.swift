@@ -15,7 +15,7 @@ struct HelpPage: View {
     enum Sharing: Equatable {
         /// The person's own switch (an App Store build, and not a cmux team account).
         case choice
-        /// Always on: the cmux team's accounts and TestFlight builds.
+        /// Always on: the cmux team's accounts and cmux INTERNAL.
         case always
         /// This build sends nothing (Debug, Demo, simulator).
         case none
@@ -30,10 +30,16 @@ struct HelpPage: View {
         }
     }
 
-    @State private var shares = TelemetryPreference.appStoreShares()
+    static var currentSharing: Sharing {
+        #if DEBUG && targetEnvironment(simulator)
+        // UI tests exercise the release switch without enabling uploads on a developer build.
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE"] == "1" { return .choice }
+        #endif
+        return sharing(bundleID: Bundle.main.bundleIdentifier, audience: ConnectivityTelemetry.shared.audience)
+    }
+
     @State private var codeCopied = false
 
-    private var sharing: Sharing { Self.sharing(bundleID: Bundle.main.bundleIdentifier, audience: ConnectivityTelemetry.shared.audience) }
     private var code: String { TelemetryUplink.shared.diagnosticCode }
 
     var body: some View {
@@ -48,26 +54,14 @@ struct HelpPage: View {
                     .accessibilityIdentifier("settings.sendFeedback")
             }
             Section {
-                switch sharing {
-                case .choice:
-                    Toggle(isOn: $shares) {
-                        SettingsLabel("Share diagnostics", symbol: "waveform.path.ecg")
-                    }
-                    .onChange(of: shares) { _, value in TelemetryPreference.setUserChoice(value) }
-                    .accessibilityIdentifier("settings.diagnostics.share")
-                case .always:
-                    SettingsLabel("Share diagnostics", symbol: "waveform.path.ecg", value: String(localized: "On"))
-                        .accessibilityIdentifier("settings.diagnostics.share")
-                case .none:
-                    EmptyView()
-                }
+                DiagnosticsSharingRow()
                 if !code.isEmpty {
                     Button {
                         UIPasteboard.general.string = code
                         codeCopied = true
                         theme.haptics.copy()
                     } label: {
-                        SettingsLabel("Diagnostic code", symbol: "number", value: codeCopied ? String(localized: "Copied") : code)
+                        SettingsLabel("Diagnostic code", action: "number", value: codeCopied ? String(localized: "Copied") : code)
                     }
                     .accessibilityIdentifier("settings.diagnostics.code")
                 }
@@ -76,22 +70,65 @@ struct HelpPage: View {
                 Text("Diagnostics")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    switch sharing {
-                    case .choice:
-                        Text("Sends connection, performance and crash information to cmux so problems can be found and fixed. It is tied to a random code for this installation, not your name or email. It never includes your terminal, messages or files.")
-                    case .always:
-                        Text("Always on for cmux team accounts and TestFlight builds. It never includes your terminal, messages or files.")
-                    case .none:
-                        EmptyView()
-                    }
+                    DiagnosticsSharingNotice()
                     if !code.isEmpty {
-                        Text("Give the diagnostic code to cmux support so they can find this iPhone's connection report.")
+                        Text("Give the diagnostic code to cmux support so they can find this \(CmuxMobileDevice.name)'s connection report.")
                     }
                     Text("Copy Logs puts this app's recent log on the clipboard for a bug report.")
                 }
             }
         }
         .settingsPage("Help")
+    }
+}
+
+/// Settings and Help both stay in sync through AppStorage. Use the preference writer for immediate
+/// changes to telemetry collection as well as the UserDefaults notification observed by crash reporting.
+struct DiagnosticsSharingRow: View {
+    @AppStorage(TelemetryPreference.key) private var shares = TelemetryPreference.appStoreDefaultOn
+
+    var body: some View {
+        let title = String(localized: "mobile.diagnostics.share", defaultValue: "Share diagnostics", bundle: .module)
+        switch HelpPage.currentSharing {
+        case .choice:
+            Toggle(isOn: Binding(get: { shares }, set: { TelemetryPreference.setUserChoice($0) })) {
+                SettingsLabel(verbatim: title)
+            }
+            .accessibilityIdentifier("settings.diagnostics.share")
+        case .always:
+            SettingsLabel(verbatim: title, value: String(localized: "On"))
+                .accessibilityIdentifier("settings.diagnostics.share")
+        case .none:
+            EmptyView()
+        }
+    }
+}
+
+struct DiagnosticsSharingNotice: View {
+    var body: some View {
+        let sharing = HelpPage.currentSharing
+        if sharing != .none {
+            VStack(alignment: .leading, spacing: 6) {
+                if sharing == .always {
+                    Text("Always on for cmux team accounts and cmux INTERNAL. Reports from cmux team accounts include the account ID.")
+                }
+                Text(String(localized: "mobile.diagnostics.notice", defaultValue: "cmux keeps connection, performance and feature usage reports for 30 days under a random installation ID. Our crash reporting provider may retain your IP address and use it to estimate your location. Reports exclude terminal content, messages and files.", bundle: .module))
+                DiagnosticsSharingPolicyLink()
+            }
+            .accessibilityIdentifier("settings.diagnostics.notice")
+        }
+    }
+}
+
+/// The compact disclosure shown under the top-level Settings toggle.
+/// The Help page keeps the fuller collection description below its Diagnostics section.
+struct DiagnosticsSharingPolicyLink: View {
+    var body: some View {
+        if let url = URL(string: "https://cmux.com/privacy-policy") {
+            Link(String(localized: "mobile.diagnostics.policy", defaultValue: "Privacy Policy", bundle: .module), destination: url)
+                .tint(.blue)
+                .accessibilityIdentifier("settings.diagnostics.policy")
+        }
     }
 }
 #endif

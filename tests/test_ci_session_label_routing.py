@@ -13,10 +13,11 @@ CI_RUNNER_STATE census (CI_OWNED_POOL_SLOTS only when the census cannot be read)
 session label wins only while a runner carries it. The autofix jobs never take it: on
 2026-10-29 cmux#24295's daemon tests waited 90 minutes, twice, on a session label
 whose online runners were all busy while the gui label moved. They take the gui
-label only from their own idle read (mac_runner: cmux_next_media_runner.py
---idle-now --gui-only), else Blacksmith macOS, whatever vars.CI_SESSION_LABEL says:
-with the office minis dark on 2026-11-10 every base autofix export queued on the
-gui label until the rescue cancelled it, and the settings export stayed stale.
+label only from their own idle read, else Blacksmith macOS, whatever vars.CI_SESSION_LABEL says.
+
+CI v2 step 9 (hq#49042): the tour and the autofix Mac exports no longer pick a runner. They ask the CI
+controller for `cmux-mac` plus `cmux-gui-ready`, which it grants only on a console carrier with a granted
+CuaDriver, one display job per GUI user session, never a whole Mac.
 """
 from __future__ import annotations
 
@@ -39,6 +40,11 @@ GUI = "glaeda-gui-std-xcode-26.6"
 SESSION = "glaeda-session-std-xcode-26.6"
 RUNNER_POOLS = json.loads((ROOT / ".github" / "runners.json").read_text(encoding="utf-8"))["pools"]
 FALLBACK = RUNNER_POOLS["macos_26"]["members"][0]
+# The controller's GUI grant as a workflow writes it, and the stand-in the shared evaluator returns for it.
+# 2026-12-11: the grant's cmux-mac,cmux-gui-ready set had no carrier for 375+ min (5 jobs, ci-label-watch "dead"; also
+# 292 min on 12-09), so GUI jobs ask RFD 0185's mac-gui, which live GUI-session runners carry.
+GUI_GRANT_EXPR = "'mac-gui'"
+GUI_GRANT = "mac-gui"
 
 
 def evaluate_runs_on(expression: str, context: dict):
@@ -49,6 +55,7 @@ def evaluate_runs_on(expression: str, context: dict):
     declared pool before evaluating so branch ordering remains under test.
     """
     label = RUNNER_POOLS["macos_26"]["members"][0]
+    expression = expression.replace(GUI_GRANT_EXPR, f"'{GUI_GRANT}'")
     return evaluate(expression.replace("fromJSON(vars.RUNNER_POOLS).macos_26", f"'{label}'"), context)
 
 
@@ -133,9 +140,9 @@ class MediaTourRunnerReadsTheCensus(unittest.TestCase):
         done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
                               capture_output=True, text=True, timeout=60, env=sentinel)
         self.assertEqual(done.returncode, 0, done.stderr)
-        # An unreadable census falls back to the variable; the 27.2 pin routes on the slots' Xcode 26.6 (#66530).
-        self.assertIn("runs_on=glaeda-gui-std-xcode-26.6\n", done.stdout)
-        self.assertIn("in CI_OWNED_POOL_SLOTS", done.stdout)
+        # An unreadable census falls back to the variable; the 27.2 pin builds with the slots' Xcode 26.6 (#66530),
+        # and the controller grants a GUI session on a Mac that has it.
+        self.assertIn('runs_on=["cmux-mac","cmux-gui-ready","xcode-26.6"]\n', done.stdout)
 
 
     def test_a_census_ten_minutes_old_still_decides(self):
@@ -153,7 +160,7 @@ class MediaTourRunnerReadsTheCensus(unittest.TestCase):
         self.assertIsNone(media.census(env, now=generated + dt.timedelta(seconds=media.CENSUS_MAX_AGE_SECONDS + 60)))
 
 class AutofixActionExports(unittest.TestCase):
-    # Each workflow's job that reads the idle gui runner for its Mac exports.
+    # Each workflow's job that used to read an idle gui runner for its Mac exports.
     WORKFLOWS = {"cmux-next-pr-autofix.yml": "action-areas", "cmux-next-base-autofix.yml": "pushed-exports"}
 
     def runs_on(self, name: str) -> str:
@@ -163,22 +170,23 @@ class AutofixActionExports(unittest.TestCase):
         self.assertEqual(len(cells), 1, cells)
         return cells[0]
 
-    def context(self, name: str, mac_runner: str = GUI, **variables) -> dict:
+    def context(self, name: str, **variables) -> dict:
         context = github_context("pull_request", ref="refs/pull/1/merge", **{"CI_PR_POOL_OWNED": "1", **variables})
         context["vars"].pop("MACOS_RUNNER_PR")
         context["github"].update(repository="manaflow-ai/cmux",
                                  event={"pull_request": {"head": {"repo": {"full_name": "manaflow-ai/cmux"}}}})
-        context["needs"] = {self.WORKFLOWS[name]: {"outputs": {"mac_runner": mac_runner}}}
+        context["needs"] = {self.WORKFLOWS[name]: {"outputs": {}}}
         return context
 
-    def test_the_gui_label_whatever_ci_session_label_says(self):
+    def test_the_controller_grants_a_gui_session_whatever_ci_session_label_says(self):
         for name in self.WORKFLOWS:
             runs_on = self.runs_on(name)
             with self.subTest(workflow=name):
-                self.assertEqual(evaluate_runs_on(runs_on, self.context(name)), GUI)
-                self.assertEqual(evaluate_runs_on(runs_on, self.context(name, CI_SESSION_LABEL="0")), GUI)
-                self.assertEqual(evaluate_runs_on(runs_on, self.context(name, CI_SESSION_LABEL="1")), GUI)
-                self.assertNotIn(SESSION, runs_on)
+                self.assertIn(GUI_GRANT_EXPR, runs_on)
+                self.assertNotIn("glaeda-", runs_on)
+                self.assertNotIn("mac_runner", runs_on)
+                self.assertEqual(evaluate_runs_on(runs_on, self.context(name)), GUI_GRANT)
+                self.assertEqual(evaluate_runs_on(runs_on, self.context(name, CI_SESSION_LABEL="1")), GUI_GRANT)
                 # Owned pools off keeps the hosted fallback whatever the session switch says.
                 self.assertEqual(evaluate_runs_on(runs_on, self.context(name, CI_PR_POOL_OWNED="0", CI_SESSION_LABEL="1")),
                                  FALLBACK)
@@ -186,38 +194,22 @@ class AutofixActionExports(unittest.TestCase):
                 other["github"]["repository_owner"] = "someone"
                 self.assertEqual(evaluate_runs_on(runs_on, other), "macos-26")
 
-    def test_no_idle_gui_runner_takes_blacksmith_at_once(self):
-        # 2026-11-10: the office minis were dark; a job queued on the gui label never ran.
-        for name in self.WORKFLOWS:
-            runs_on = self.runs_on(name)
-            with self.subTest(workflow=name):
-                self.assertNotIn("glaeda-", runs_on)
-                self.assertEqual(evaluate_runs_on(runs_on, self.context(name, mac_runner="")), FALLBACK)
-                missing = self.context(name)
-                missing["needs"] = {}
-                self.assertEqual(evaluate_runs_on(runs_on, missing), FALLBACK)
-
-    def test_each_workflow_reads_the_idle_gui_runner(self):
+    def test_no_workflow_picks_a_runner_itself(self):
         for name, job in self.WORKFLOWS.items():
             workflow = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
             steps = workflow["jobs"][job]["steps"]
-            pick = next(step for step in steps if step.get("id") == "mac-runner")
             with self.subTest(workflow=name):
-                self.assertIn("cmux_next_media_runner.py\" --same-repo true --idle-now --gui-only"
-                              if name == "cmux-next-pr-autofix.yml" else
-                              "cmux_next_media_runner.py --same-repo true --idle-now --gui-only", pick["run"])
-                self.assertTrue(pick.get("continue-on-error"))
+                self.assertFalse([s for s in steps if s.get("id") in ("mac-runner", "route-token", "route-token-bot")])
+                self.assertNotIn("mac_runner", workflow["jobs"][job].get("outputs", {}))
+                self.assertNotIn("cmux_next_media_runner.py", (WORKFLOWS / name).read_text(encoding="utf-8"))
                 if name == "cmux-next-pr-autofix.yml":
-                    # The job's sparse checkout leaves scripts/ci out; restore needs the flag to find it
-                    # (review of #40722 at 449788fc, F1).
+                    # The grant switch's base scripts: restore needs the flag to find them past the sparse
+                    # checkout (review of #40722 at 449788fc, F1), which lists single files, never scripts/ci.
                     placement = next(step for step in steps if step.get("id") == "placement")
                     self.assertIn("restore --ignore-skip-worktree-bits", placement["run"])
-                    # It lists single scripts/ci files (the router's inputs), never the whole directory.
                     sparse = workflow["jobs"][job]["steps"][0]["with"]["sparse-checkout"].split()
                     self.assertNotIn("scripts/ci", sparse)
                     self.assertNotIn("scripts/ci/", sparse)
-                self.assertEqual(workflow["jobs"][job]["outputs"]["mac_runner"],
-                                 "${{ steps.mac-runner.outputs.runs_on }}")
 
 
 def runner(name: str, *labels: str, busy: bool = False, status: str = "online") -> dict:
@@ -322,14 +314,28 @@ class MediaTourPicksTheXcodeWithGuiRunners(unittest.TestCase):
         self.assertEqual(done.stdout, "xcode_app=/Applications/Xcode_26.6.app\n")
         done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
                               capture_output=True, text=True, timeout=60, env=env)
-        self.assertIn("runs_on=glaeda-gui-std-xcode-26.6\n", done.stdout)
+        self.assertIn('runs_on=["cmux-mac","cmux-gui-ready","xcode-26.6"]\n', done.stdout)
         self.assertIn("xcode_app=/Applications/Xcode_26.6.app\n", done.stdout)
+        # No Xcode with gui runners: the error names the operator command, and the tour still asks the
+        # controller for a GUI session on a Mac with the pin.
         done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
                               capture_output=True, text=True, timeout=60,
                               env={**env, "OWNED_SLOTS": '{"glaeda-std-xcode-27.2": 1}'})
-        self.assertIn("runs_on=\n", done.stdout)
-        self.assertIn("set-owned-slots.sh", done.stdout)
+        self.assertIn('runs_on=["cmux-mac","cmux-gui-ready","xcode-27.2"]\n', done.stdout)
         self.assertIn("::error title=media tour Xcode::", done.stderr)
+        self.assertIn("set-owned-slots.sh", done.stderr)
+        # A fork head or owned Macs off: no grant.
+        done = subprocess.run([sys.executable, str(script), "--same-repo", "false", "--force-mac"],
+                              capture_output=True, text=True, timeout=60, env=env)
+        self.assertIn("runs_on=\n", done.stdout)
+        done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
+                              capture_output=True, text=True, timeout=60, env={**env, "POOL_OWNED": "0"})
+        self.assertIn("runs_on=\n", done.stdout)
+
+    def test_the_tour_runs_on_the_controllers_grant(self):
+        text = (ROOT / ".github/workflows/cmux-next-media.yml").read_text()
+        self.assertIn("|| needs.route.outputs.runs_on }}", text)
+        self.assertIn("scripts/ci/mac_grants.py", text)
 
     def test_the_workflow_builds_with_the_tour_xcode(self):
         text = (ROOT / ".github/workflows/cmux-next-media.yml").read_text()

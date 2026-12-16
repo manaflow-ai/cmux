@@ -11,6 +11,7 @@ fail() { printf '%s\n' "$@" >&2; exit 1; }
 # shellcheck source=scripts/cmux-next/lib/origin-net.sh
 source "$ROOT/scripts/cmux-next/lib/origin-net.sh"
 export ORIGIN_NET_SLEEP_S=0
+unset CMUX_GITHUB_EGRESS_PROBE
 
 # A stand-in git: ls-remote fails (exit 128, as an unreachable host does) until $TMP/answer-after
 # calls, then prints the refs in $TMP/refs (none: an empty answer, exit 0).
@@ -38,6 +39,16 @@ fi
 cat "$TMP/refs" 2>/dev/null || true
 EOF
 chmod +x "$TMP/bin/git"
+# A stand-in curl for the proxy probe: with $TMP/proxy-refused nothing listens on the proxy (exit 7,
+# "Failed to connect to 127.0.0.1 port"); else the proxy takes the connection and github.com fails
+# behind it (exit 56, "CONNECT tunnel failed"), as a blocked-egress proxy does.
+cat > "$TMP/bin/curl" <<EOF
+#!/usr/bin/env bash
+echo x >> "$TMP/curl-calls"
+[[ -e "$TMP/proxy-refused" ]] && exit 7
+exit 56
+EOF
+chmod +x "$TMP/bin/curl"
 run() { # <failures before an answer> <refs or ""> -> sets out, err, status, calls
   rm -f "$TMP/calls" "$TMP/routes"; echo "$1" > "$TMP/answer-after"; printf '%s' "$2" > "$TMP/refs"
   status=0
@@ -66,8 +77,8 @@ grep -q "the remote did not answer" < <(printf '%s\n' "$err") || fail "names the
 [[ $(tr -d '\n' < "$TMP/routes") == 0000 ]] || fail "no proxy configured: every try is the plain one: $(cat "$TMP/routes")"
 
 # Run 47442234064: the runner's loopback proxy stopped answering while github.com answered direct.
-# The second try goes without the proxy and answers.
-echo "http://127.0.0.1:18440" > "$TMP/proxy"; touch "$TMP/proxy-dead"
+# Nothing listens on the proxy: the second try goes without it and answers.
+echo "http://127.0.0.1:18440" > "$TMP/proxy"; touch "$TMP/proxy-dead" "$TMP/proxy-refused"
 run 0 "$tag"
 [[ $status == 0 && $out == "$tag" && $calls == 2 ]] || fail "dead proxy: status=$status calls=$calls out=$out err=$err"
 grep -q "without the proxy http://127.0.0.1:18440" < <(printf '%s\n' "$err") || fail "names the skipped proxy: $err"
@@ -82,7 +93,21 @@ run 9 "$tag"
 # A proxy that answers after one failure is kept for the third try.
 run 2 "$tag"
 [[ $status == 0 && $calls == 3 && $(tr -d '\n' < "$TMP/routes") == 010 ]] || fail "third try proxied: routes=$(cat "$TMP/routes")"
-rm -f "$TMP/proxy"
+# The proxy takes the connection but github.com fails behind it (the egress control, or a
+# blocked-egress drill, said no): every try stays on the proxy, none goes around it to github.com
+# (the blocked-egress drill, 2026-12-16, saw a direct ls-remote here).
+rm -f "$TMP/proxy-refused"; touch "$TMP/proxy-dead"
+run 0 "$tag"
+[[ $status == 128 && $calls == 4 && $(tr -d '\n' < "$TMP/routes") == 0000 ]] \
+  || fail "a proxy that answers is never bypassed: status=$status routes=$(cat "$TMP/routes")"
+if grep -q "without the proxy" < <(printf '%s\n' "$err"); then fail "says it went direct: $err"; fi
+# CMUX_GITHUB_EGRESS_PROBE=0 (the drill's opt-out): never direct, never probed, even with nothing
+# listening on the proxy.
+touch "$TMP/proxy-refused"; rm -f "$TMP/curl-calls"
+CMUX_GITHUB_EGRESS_PROBE=0 run 0 "$tag"
+[[ $status == 128 && $(tr -d '\n' < "$TMP/routes") == 0000 && ! -e "$TMP/curl-calls" ]] \
+  || fail "probe off stays on the proxy: status=$status routes=$(cat "$TMP/routes")"
+rm -f "$TMP/proxy" "$TMP/proxy-dead" "$TMP/proxy-refused"
 
 # origin_tag keeps a yes: the second read of the same tag at the same commit asks no remote, a
 # missing tag is 1 and kept nowhere, no answer is 2, and a stamp for another commit asks again.
@@ -118,6 +143,7 @@ if grep -nF 'git -C "$ROOT" ls-remote' "$notices"; then fail "notices reads orig
 # fetch of the whole tree); a shallow checkout takes the lone fetch.
 # shellcheck source=scripts/cmux-next/lib/rbh-source.sh
 source "$ROOT/scripts/cmux-next/lib/rbh-source.sh"
+export GLAEDA_GIT_MIRROR_DIR="$TMP/no-mirror" CMUX_GIT_MIRROR_LINUX="$TMP/no-linux-mirror"
 g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main -c advice.detachedHead=false "$@"; }
 r="$TMP/rbh"; mkdir -p "$r"
 g init -q "$r/remote" && g -C "$r/remote" config uploadpack.allowAnySHA1InWant true
@@ -198,6 +224,44 @@ grep -q "does not read as git objects" < <(printf '%s\n' "$out") || fail "damage
 [[ $(git -C "$r/f.git" rev-parse FETCH_HEAD) == "$third" ]] || fail "damaged pack: fetched instead"
 out=$(rbh_fetch_source "$r/shallow" "$r/g.git" "$third" "file://$r/remote" 2>&1) || fail "unset: $out"
 if grep -q "source cache" < <(printf '%s\n' "$out"); then fail "unset URL read the cache: $out"; fi
+
+# A non-shallow partial clone (promisor, like nightly-source.sh unpack) must never trigger a lazy
+# promisor fetch inside cat-file -e: it skips straight to CMUX_SOURCE_CACHE_URL even when its origin is dead.
+g clone -q "file://$r/remote" "$r/partial"
+g -C "$r/partial" config core.repositoryformatversion 1
+g -C "$r/partial" config extensions.partialClone origin
+g -C "$r/partial" config remote.origin.promisor true
+g -C "$r/partial" config remote.origin.partialclonefilter blob:none
+g -C "$r/partial" remote set-url origin "file://$r/gone"
+cache_put "$third"
+out=$(CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/partial" "$r/h0.git" "$third" "file://$r/gone" 2>&1) || fail "partial-has cache hit: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "partial-has skipped cache: $out"
+# Drop third from partial's objects by cloning from $old instead, then making it a promisor pointing at gone:
+g init -q "$r/partial-miss"
+g -C "$r/partial-miss" remote add origin "file://$r/gone"
+g -C "$r/partial-miss" config core.repositoryformatversion 1
+g -C "$r/partial-miss" config extensions.partialClone origin
+g -C "$r/partial-miss" config remote.origin.promisor true
+g -C "$r/partial-miss" config remote.origin.partialclonefilter blob:none
+out=$(CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/partial-miss" "$r/h.git" "$third" "file://$r/gone" 2>&1) || fail "partial-miss cache hit: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "partial-miss skipped cache: $out"
+mkdir -p "$r/h.out" && rbh_extract "$r/h.git" "$r/h.out" || fail "partial-miss extract"
+[[ -f "$r/h.out/cmux-tui/crates/host/lib.rs" ]] || fail "partial-miss extracted file"
+
+# A ready, non-partial local host mirror serves REV with zero network reads before the source cache or remote.
+mkdir -p "$r/mirror-root"
+g clone -q --bare "file://$r/remote" "$r/mirror-root/cmux.git"
+touch "$r/mirror-root/cmux.git/glaeda-verified"
+out=$(GLAEDA_GIT_MIRROR_DIR="$r/mirror-root" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/partial-miss" "$r/i.git" "$third" "file://$r/gone" 2>&1) || fail "host mirror hit: $out"
+grep -q "read from host git mirror" < <(printf '%s\n' "$out") || fail "host mirror not used: $out"
+mkdir -p "$r/i.out" && rbh_extract "$r/i.git" "$r/i.out" || fail "host mirror extract"
+[[ -f "$r/i.out/cmux-tui/crates/host/lib.rs" ]] || fail "host mirror extracted file"
+
+# A partial-clone host mirror is skipped safely (falls through to source cache).
+g -C "$r/mirror-root/cmux.git" config core.repositoryformatversion 1
+g -C "$r/mirror-root/cmux.git" config extensions.partialClone origin
+out=$(GLAEDA_GIT_MIRROR_DIR="$r/mirror-root" CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/partial-miss" "$r/j.git" "$third" "file://$r/gone" 2>&1) || fail "partial mirror fallback: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "partial mirror was not skipped: $out"
 
 # No script reads a remote and swallows its failure (code, not a comment that names the pattern).
 swallowed="$(git -C "$ROOT" ls-files -z -- '*.sh' | (cd "$ROOT" && xargs -0 grep -nE '^[^#]*ls-remote[^#]*(\|\| *true|2> */dev/null *\|)') || true)"

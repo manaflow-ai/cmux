@@ -67,6 +67,9 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
     private var offset: CGFloat = 0
     private var trackingStart: CGFloat = 0
     private var animator: UIViewPropertyAnimator?
+    private var trackingTranslation: CGFloat = 0
+    // UIKit may already have resized a child before viewDidLayoutSubviews runs.
+    private var laidOutSidebarWidth: CGFloat = 0
     private var wasPastThreshold = false
     private var isTracking = false
     /// Reduce Motion: the drawer settles in place instead of sliding (a drag
@@ -152,7 +155,12 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
             self.updateStrokeColors()
         }
         registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { (self: Self, _) in
-            self.updateMode()
+            if self.traitCollection.userInterfaceIdiom == .pad {
+                // The hierarchy and the new column widths change together during a window resize.
+                self.view.setNeedsLayout()
+            } else {
+                self.updateMode()
+            }
         }
         updateStrokeColors()
         updateMode()
@@ -195,6 +203,22 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let bounds = view.bounds
+        let newSidebarWidth = sidebarWidth
+        let oldWidth = laidOutSidebarWidth
+        laidOutSidebarWidth = newSidebarWidth
+        var resume: Bool?
+        if traitCollection.userInterfaceIdiom == .pad, oldWidth > 0,
+           oldWidth != newSidebarWidth || overlays != (CmuxMobileLayoutClass(traitCollection) == .wide) {
+            // Sample the moving view before changing its frame or switching between push and overlay.
+            if interruptAnimation(width: oldWidth) { resume = model.isOpen }
+            if isTracking || resume != nil {
+                offset *= newSidebarWidth / oldWidth
+                // UIPanGestureRecognizer reports displacement since touch-down, including the
+                // portion before the resize. Only the next delta should move the resized drawer.
+                if isTracking { trackingStart = offset - trackingTranslation }
+            }
+            updateMode()
+        }
         for card in [shadowView, cardView, strokeView] where card.bounds.size != bounds.size {
             let transform = card.transform
             card.transform = .identity
@@ -204,7 +228,7 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         contentController.view.frame = cardView.bounds
         scrimView.frame = cardView.bounds
         shadowView.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: theme.metrics.sidebarCardRadius).cgPath
-        let sidebarFrame = CGRect(x: 0, y: 0, width: sidebarWidth, height: bounds.height)
+        let sidebarFrame = CGRect(x: 0, y: 0, width: newSidebarWidth, height: bounds.height)
         let edgeFrame = CGRect(x: sidebarFrame.maxX - theme.metrics.cardStrokeWidth, y: 0, width: theme.metrics.cardStrokeWidth, height: bounds.height)
         for (moved, frame) in [(sidebarController.view!, sidebarFrame), (edgeView, edgeFrame)] {
             let transform = moved.transform
@@ -213,8 +237,14 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
             moved.transform = transform
         }
         sidebarController.view.layer.shadowPath = UIBezierPath(rect: sidebarFrame).cgPath
-        if animator == nil, !isTracking {
-            offset = model.isOpen ? sidebarWidth : 0
+        if let resume {
+            apply()
+            settle(open: resume, velocity: 0)
+        } else if isTracking, traitCollection.userInterfaceIdiom == .pad {
+            apply()
+            model.progress = progress
+        } else if animator == nil, !isTracking {
+            offset = model.isOpen ? newSidebarWidth : 0
             apply()
         }
     }
@@ -322,18 +352,21 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         if open { UIAccessibility.post(notification: .screenChanged, argument: sidebarController.view) }
     }
 
-    /// Captures the on-screen position (mid-animation included) as the start
-    /// of a drag, so grabbing a moving card never jumps.
+    private func interruptAnimation(width: CGFloat) -> Bool {
+        guard let animator, animator.state == .active else { return false }
+        let presented = overlays
+            ? (sidebarController.view.layer.presentation()?.affineTransform().tx).map { $0 + width }
+            : cardView.layer.presentation()?.affineTransform().tx
+        animator.stopAnimation(true)
+        self.animator = nil
+        offset = presented ?? offset
+        return true
+    }
+
+    /// Grab the drawer at its current position, even mid-animation.
     func beginTracking() {
-        if let animator, animator.state == .active {
-            let presented = overlays
-                ? (sidebarController.view.layer.presentation()?.affineTransform().tx).map { $0 + sidebarWidth } ?? offset
-                : cardView.layer.presentation()?.affineTransform().tx ?? offset
-            animator.stopAnimation(true)
-            self.animator = nil
-            offset = presented
-            apply()
-        }
+        if interruptAnimation(width: sidebarWidth) { apply() }
+        trackingTranslation = 0
         setCorners(rounded: true)
         setSidebarPresent(true)
         isTracking = true
@@ -343,6 +376,7 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
 
     func track(translationX: CGFloat) {
         let width = sidebarWidth
+        trackingTranslation = translationX
         let raw = trackingStart + translationX
         offset = raw > width ? width + (raw - width) / 3 : max(0, raw)
         apply()
@@ -512,10 +546,30 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         guard other !== pan, let otherView = other.view, otherView.isDescendant(of: contentController.view) else { return false }
         var responder: UIResponder? = otherView
         while let current = responder, current !== self {
-            if let sharing = current as? any TeamDrawerSwipeSharing { return sharing.takesRightwardDrags(other) }
+            if let sharing = Self.swipeSharing(current) { return sharing.takesRightwardDrags(other) }
             responder = current.next
         }
         return false
+    }
+
+    /// Whether each responder class shares the swipe, asked of the Swift runtime once per class.
+    /// The walk runs when a touch begins, for every pair the drawer's pan is asked about, and it
+    /// cast each responder on the way up (cells, the transcript, hosting views, controllers) to
+    /// a protocol nearly none of them adopt. The runtime answers such a cast from a cache of
+    /// misses that it drops whenever a library loads, and then searches every conformance in the
+    /// app again, once per class: an 18.0 ms first frame of a fling had 2 of its 5 kept samples
+    /// in that search (iOS 27.2 simulator, 2026-12-12).
+    private static var sharesSwipe: [ObjectIdentifier: Bool] = [:]
+    /// How many classes were asked (tests).
+    private(set) static var swipeSharingLookups = 0
+
+    private static func swipeSharing(_ responder: UIResponder) -> (any TeamDrawerSwipeSharing)? {
+        let kind = ObjectIdentifier(type(of: responder))
+        if let shares = sharesSwipe[kind] { return shares ? (responder as? any TeamDrawerSwipeSharing) : nil }
+        swipeSharingLookups += 1
+        let sharing = responder as? any TeamDrawerSwipeSharing
+        sharesSwipe[kind] = sharing != nil
+        return sharing
     }
 
     /// Vertical scroll views may start alongside the pan; once the pan wins

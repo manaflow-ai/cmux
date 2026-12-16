@@ -84,7 +84,7 @@ fn root() -> &'static Path {
         let root =
             std::env::temp_dir().join(format!("acpmux-prompt-images-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        acpmux::config::set_home_override(root.join("home"));
+        crate::daemon_env::process_home();
         root
     })
 }
