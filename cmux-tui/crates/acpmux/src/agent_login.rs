@@ -97,6 +97,7 @@ mod device_flow;
 pub(crate) use device_flow::pending;
 use device_flow::{device_stop_error, output_text};
 pub mod github;
+pub(crate) mod google_account;
 mod hot;
 use antigravity::antigravity_token_paths;
 pub mod machine_sign_out;
@@ -771,7 +772,7 @@ pub fn merge_opencode_api_key(store: &Path, key: &str) -> Result<(), String> {
 /// reads it (`cmux_agent_has_own_login`), never the values: Claude's
 /// `.credentials.json` with `claudeAiOauth`; Codex's `auth.json` with tokens
 /// or an API key; Gemini's `oauth_creds.json`, or a `.env` with a non-empty
-/// `GEMINI_API_KEY`; Grok's OAuth entry with a refresh token.
+/// `GEMINI_API_KEY`; Grok's OAuth entry or Cursor session with a refresh token.
 pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
     let read = |name: &str| {
         std::fs::read(store.join(name)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
@@ -809,8 +810,11 @@ pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
             let nonempty_string =
                 |value: &&RawValue| value.get().starts_with('"') && value.get() != "\"\"";
             match agent {
+                // xAI's OAuth entry (`https://auth.x.ai::<account>`), or the unified CLI's
+                // (2.x) Cursor session (`cursor::session`), each with a refresh token.
                 Agent::Grok => fields.iter().any(|(name, entry)| {
-                    name.strip_prefix("https://auth.x.ai::").is_some_and(|id| !id.is_empty())
+                    (name.strip_prefix("https://auth.x.ai::").is_some_and(|id| !id.is_empty())
+                        || name == "cursor::session")
                         && serde_json::from_str::<Fields<'_>>(entry.get()).is_ok_and(|fields| {
                             fields.get("refresh_token").is_some_and(nonempty_string)
                         })
@@ -1183,11 +1187,8 @@ pub(crate) fn google_oauth_status(
 ) -> Result<Value, LoginError> {
     machine.refuse_shared()?;
     let store = cli.store(agent);
-    let has_file =
-        |path: PathBuf| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0);
     let signed_in = match agent {
-        Agent::Antigravity => antigravity_token_paths(cli, &store).into_iter().any(has_file),
-        Agent::Gemini => has_file(store.join("oauth_creds.json")),
+        Agent::Antigravity | Agent::Gemini => google_account::signed_in(cli, agent, &store),
         _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
     };
     let api_key = cli.var("GEMINI_API_KEY").is_some()
@@ -1195,9 +1196,13 @@ pub(crate) fn google_oauth_status(
             let text = Zeroizing::new(String::from_utf8_lossy(&b).into_owned());
             dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
         });
+    // Which Google account it runs as, and the others this machine remembers (never a token).
+    let account = google_account::read(cli, agent, &store);
     Ok(serde_json::json!({
         "signedIn": signed_in,
         "apiKey": api_key,
+        "email": if signed_in { account.email } else { None },
+        "otherAccounts": account.others,
     }))
 }
 

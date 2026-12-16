@@ -73,9 +73,12 @@ rbh_write_bundle() { # <binary> <app> [helper binary]
 # The CEF framework inside <app> is signed by its owner first (a copy by the
 # caller, the embedded app's own framework by sign-cef.sh).
 rbh_sign() { # <app> <identity>
-  local app="$1" identity="$2" flags jit cdm helper sign_tool
+  local app="$1" identity="$2" flags jit cdm helper scripts_root sign_tool
   # codesign-retry.sh: Apple's timestamp service fails for a moment now and then.
-  sign_tool="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/codesign-retry.sh"
+  scripts_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  sign_tool="$scripts_root/codesign-retry.sh"
+  # shellcheck source=../codesign-parallel.sh
+  source "$scripts_root/codesign-parallel.sh"
   flags=(--force --sign "$identity")
   if [[ "$identity" != "-" ]]; then
     flags+=(--options runtime)
@@ -103,17 +106,23 @@ ENT
 </dict>
 </plist>
 ENT
+  cmux_codesign_parallel_init
   for helper in "$app/Contents/Frameworks/$RBH_NAME Helper"*.app; do
     [[ -d "$helper" ]] || continue
     case "$helper" in
       *" Helper.app")
-        "$sign_tool" "${flags[@]}" --entitlements "$cdm" "$helper" || { rm -f "$jit" "$cdm"; return 1; } ;;
+        cmux_codesign_parallel_run "${helper##*/}" "$sign_tool" "${flags[@]}" --entitlements "$cdm" "$helper" ;;
       *" Helper (GPU).app"|*" Helper (Renderer).app")
-        "$sign_tool" "${flags[@]}" --entitlements "$jit" "$helper" || { rm -f "$jit" "$cdm"; return 1; } ;;
+        cmux_codesign_parallel_run "${helper##*/}" "$sign_tool" "${flags[@]}" --entitlements "$jit" "$helper" ;;
       *)
-        "$sign_tool" "${flags[@]}" "$helper" || { rm -f "$jit" "$cdm"; return 1; } ;;
+        cmux_codesign_parallel_run "${helper##*/}" "$sign_tool" "${flags[@]}" "$helper" ;;
     esac
   done
+  if ! cmux_codesign_parallel_wait; then
+    cmux_codesign_parallel_cleanup
+    rm -f "$jit" "$cdm"
+    return 1
+  fi
   rm -f "$jit" "$cdm"
   "$sign_tool" "${flags[@]}" "$app"
 }

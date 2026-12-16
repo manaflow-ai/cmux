@@ -1323,7 +1323,7 @@
    "runs": 56,
    "wall_p50_s": 197
   },
-  ".github/workflows/cloud-vm-image-roll.yml|qcow2-grant": {
+  ".github/workflows/cloud-vm-image-qcow2.yml|qcow2-grant": {
    "class": "s",
    "cores": 1.0,
    "disk_gib": 2.5,

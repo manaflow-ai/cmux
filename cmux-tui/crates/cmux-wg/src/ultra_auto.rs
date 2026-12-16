@@ -412,6 +412,12 @@ pub(crate) struct AutoUltra {
     /// then does a late fill hold gaps back. Otherwise every gap is read as
     /// a loss, as before the hold existed.
     holds_after_reordering: bool,
+    /// Since Auto turned on: the resends taken as loss and not taken back, whether anything
+    /// but a resend spoke of loss, and whether the turn-on was put down as a burst's onset
+    /// ([`AutoUltra::spurious`]).
+    resends: u64,
+    other_loss: bool,
+    resend_onset: bool,
 }
 
 impl AutoUltra {
@@ -429,6 +435,9 @@ impl AutoUltra {
             onset_unconfirmed: false,
             reordered_at: None,
             holds_after_reordering: false,
+            resends: 0,
+            other_loss: false,
+            resend_onset: false,
         }
     }
 
@@ -473,7 +482,8 @@ impl AutoUltra {
         }
         let loss = (sample.gaps > 0 && !reorders) || sample.lost > 0 || resent > 0;
         if loss {
-            if self.period.loss(now) {
+            let onset = self.period.loss(now);
+            if onset {
                 self.onset_unconfirmed = true;
             }
             self.last_loss = Some(now);
@@ -482,7 +492,11 @@ impl AutoUltra {
                 self.on = true;
                 self.suspect = 0;
                 self.confirmed = false;
+                (self.resends, self.other_loss, self.resend_onset) = (0, false, false);
             }
+            self.resends += resent;
+            self.other_loss |= (sample.gaps > 0 && !reorders) || sample.lost > 0;
+            self.resend_onset |= onset;
         } else {
             self.clean = self.clean.saturating_add(sample.received);
         }
@@ -503,6 +517,32 @@ impl AutoUltra {
             }
             if reordered || quiet {
                 self.on = false;
+            }
+        }
+        self.predicted = self.period.armed(now);
+        let wanted = self.wanted();
+        std::mem::replace(&mut self.told, wanted) != wanted
+    }
+
+    /// `count` of the resends [`AutoUltra::observe`] took as loss were not: the peer had the
+    /// first copy. Returns true when [`AutoUltra::wanted`] changed.
+    ///
+    /// Repair is on from the resend, so a key lost for real is covered at its first loss. When
+    /// every resend since it turned on has been taken back and nothing else spoke of loss, it
+    /// turns off at once instead of after [`HOLD`]: nothing was lost. The burst's onset noted
+    /// for the period goes with it.
+    pub(crate) fn spurious(&mut self, now: Instant, count: u64) -> bool {
+        if count == 0 {
+            return false;
+        }
+        self.resends = self.resends.saturating_sub(count);
+        if self.on && self.resends == 0 && !self.other_loss {
+            self.on = false;
+            self.confirmed = false;
+            self.last_loss = None;
+            if std::mem::take(&mut self.resend_onset) {
+                self.onset_unconfirmed = false;
+                self.period.retract();
             }
         }
         self.predicted = self.period.armed(now);

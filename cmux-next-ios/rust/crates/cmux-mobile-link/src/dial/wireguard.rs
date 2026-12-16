@@ -54,8 +54,14 @@ pub use super::turn::missing_turn;
 #[path = "wireguard_roam.rs"]
 mod roam;
 use roam::{Control, Session};
+#[path = "lane_wait.rs"]
+mod lane_wait;
 #[path = "wireguard_paths.rs"]
 mod paths;
+#[path = "wireguard_repair.rs"]
+mod repair;
+pub(crate) use repair::repair_of;
+pub use repair::{RepairFeed, RepairNote};
 pub use roam::{network_changed, rehome, roam_timeline};
 #[doc(hidden)]
 pub use roam::{
@@ -65,6 +71,56 @@ pub use roam::{
 
 /// The link's TCP port inside the tunnel (PROTOCOL.md).
 pub const LINK_PORT: u16 = 7420;
+/// Overlay TCP port of the open chat's stream (PROTOCOL.md "Lanes", `chat`).
+pub const CHAT_PORT: u16 = 7430;
+/// Overlay TCP port of the stream for large bodies (PROTOCOL.md "Lanes", `body`).
+pub const BODY_PORT: u16 = 7431;
+/// The overlay TCP port of the Workspaces list's stream (PROTOCOL.md "Lanes", `list`).
+pub const LIST_PORT: u16 = 7432;
+
+// Every stream of a link is a link connection to the tunnel: one that got the tunnel's
+// 60 s timeout instead ended a minute into a phone's suspension and closed the whole link,
+// though the main stream waits 10 minutes. A port added above goes here too.
+const _: () = assert!(
+    cmux_wg::is_link_port(LINK_PORT)
+        && cmux_wg::is_link_port(CHAT_PORT)
+        && cmux_wg::is_link_port(BODY_PORT)
+        && cmux_wg::is_link_port(LIST_PORT),
+    "a link stream's port is missing from cmux_wg::LINK_PORTS"
+);
+
+/// The tunnel's ranks between this link's TCP streams when more than one has a backlog
+/// (`cmux_wg::WgNet::set_port_rank`; lower first): input ([`INPUT_RANK`]), the tab on screen
+/// (the open chats' stream), the Workspaces list's pages (a full read of the list), the main
+/// stream (everything else: the other chats, the list's deltas, [`cmux_wg::UNRANKED`]), then
+/// large bodies. The first three are strict. With no tab on screen nothing but input is ahead
+/// of the list; under a tab that keeps sending the list still gets
+/// `cmux_wg::GUARD_SHARE_PERCENT` of the bytes, so it is slowed and never stopped. A stream
+/// with a few packets queued is not held by any rank, so a key or a word never waits; a held
+/// stream still sends one packet each 250 ms, so none is starved. Both ends set the same
+/// ranks; each ranks what it sends.
+pub const STREAM_RANKS: [(u16, u8); 3] = [(CHAT_PORT, 40), (LIST_PORT, 50), (BODY_PORT, 200)];
+/// The input stream's rank. It shares [`LINK_PORT`] with the main stream, so each end ranks
+/// it by the phone's port of that connection once it is open.
+pub const INPUT_RANK: u8 = 25;
+
+/// `CMUX_LINK_STREAM_RANKS=off` leaves the streams unranked (to compare), read once.
+fn stream_ranks_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("CMUX_LINK_STREAM_RANKS").map_or(true, |value| value != "off" && value != "0")
+    })
+}
+
+/// The overlay TCP port of a lane that is told apart by its port.
+fn side_port(lane: crate::link::Lane) -> Option<u16> {
+    match lane {
+        crate::link::Lane::Chat => Some(CHAT_PORT),
+        crate::link::Lane::Body => Some(BODY_PORT),
+        crate::link::Lane::List => Some(LIST_PORT),
+        crate::link::Lane::Bulk | crate::link::Lane::Input => None,
+    }
+}
 /// How long the input lane's second connection may take before input stays
 /// on the main stream.
 const LANE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -584,6 +640,49 @@ fn turn_reachable(addr: &SocketAddr, options: &DialOptions) -> bool {
                 || !(ip.is_loopback() || ip.is_unspecified() || (ip.segments()[0] & 0xfe00) == 0xfc00)
         }
     }
+}
+
+/// How many Macs' last answers [`PEER_HINTS`] keeps.
+const PEER_HINT_MACS: usize = 16;
+
+/// The TURN targets of each Mac's last answer in this process, newest last.
+static PEER_HINTS: Mutex<Vec<(String, Vec<SocketAddr>)>> = Mutex::new(Vec::new());
+
+/// Keep `mac`'s answered TURN targets for its next dial.
+fn remember_peer_hints(mac: &str, targets: Vec<SocketAddr>) {
+    if targets.is_empty() {
+        return;
+    }
+    let mut hints = PEER_HINTS.lock().unwrap_or_else(PoisonError::into_inner);
+    hints.retain(|(known, _)| known != mac);
+    if hints.len() >= PEER_HINT_MACS {
+        hints.remove(0);
+    }
+    hints.push((mac.to_owned(), targets));
+}
+
+/// What the allocation permits before `mac` answers: the caller's hints,
+/// then `mac`'s last answer here, one address per IP (a TURN permission
+/// covers an IP, every port).
+fn peer_hints(mac: &str, options: &DialOptions) -> Vec<SocketAddr> {
+    let remembered = PEER_HINTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(known, _)| known == mac)
+        .map(|(_, targets)| targets.clone())
+        .unwrap_or_default();
+    let mut ips = HashSet::new();
+    options
+        .peer_addr_hints
+        .iter()
+        .copied()
+        .chain(remembered)
+        .filter(|addr| {
+            !(options.exclude_cgnat && super::is_cgnat(addr.ip())) && turn_reachable(addr, options)
+        })
+        .filter(|addr| ips.insert(addr.ip()))
+        .collect()
 }
 
 /// The peer endpoints this side sends to through its TURN allocation. Relay
@@ -2310,14 +2409,6 @@ impl Drop for Guard {
     }
 }
 
-/// The loss repair counters of the tunnel a link's `transport` holds ([`Guard`]), for the link's
-/// path report ([`crate::link_proof`]): `None` for another transport, or once the tunnel is gone.
-pub(crate) fn repair_of(transport: &(dyn std::any::Any + Send)) -> Option<crate::link_proof::RepairCounts> {
-    let net = transport.downcast_ref::<Guard>()?.session.net().ok()?;
-    let stats = net.ultra_stats();
-    Some(crate::link_proof::RepairCounts { turned_on: stats.auto_on, rebuilt: stats.recovered })
-}
-
 struct Tunnel {
     session: Arc<Session>,
     path: watch::Receiver<LinkPath>,
@@ -2429,7 +2520,13 @@ fn start_tunnel(
     };
     let peer = underlay.peer.subscribe();
     let route = underlay.route_kinds.subscribe();
-    let net = WgNet::start_with_underlay(config, underlay).map_err(transport_error)?;
+    let net = repair::log(WgNet::start_with_underlay(config, underlay)).map_err(transport_error)?;
+    if stream_ranks_on() {
+        // Not fatal: without ranks the streams share a slow path evenly, as before.
+        for (port, rank) in STREAM_RANKS {
+            let _ = net.set_port_rank(port, rank);
+        }
+    }
     let session = Session::register(roam::SessionParts {
         session_id: spec.session_id.to_owned(),
         peer: spec.peer_device.to_owned(),
@@ -2503,6 +2600,17 @@ impl Dialer for WireGuardDialer {
                 return Err(error);
             }
             let turn = allocated.carrier;
+            // The Mac's answer comes from addresses it answered from before, most
+            // likely: permit them now, so its first datagram to our relayed
+            // address is not dropped while our permission is still a round trip
+            // away (the answer's own addresses get theirs in `start_tunnel`).
+            if let Some(turn) = &turn {
+                let early = peer_hints(mac, options);
+                if !early.is_empty() {
+                    turn.permit(&early);
+                    options.timeline.mark("turn_early_permit");
+                }
+            }
             if no_plain_udp(options) && turn.is_none() && options.relay.is_none() {
                 return Err(DialError::Transport("no TURN allocation, and plain UDP is off".into()));
             }
@@ -2535,7 +2643,12 @@ impl Dialer for WireGuardDialer {
                         public_key: b64(&public_key),
                         endpoints,
                         overlay_ip: DIALER_OVERLAY.to_string(),
-                        lanes: super::offered_lanes(options, options.video_lane, options.webrtc_media),
+                        lanes: {
+                            let mut lanes =
+                                super::offered_lanes(options, options.video_lane, options.webrtc_media);
+                            lanes.extend(super::offered_side_lanes(options));
+                            lanes
+                        },
                         relayed,
                         relayed_tls,
                         version: WG_VERSION,
@@ -2545,6 +2658,7 @@ impl Dialer for WireGuardDialer {
                 .map_err(|e| DialError::Signaling(e.to_string()))?;
             options.timeline.mark("wg_init_sent");
             let agreed;
+            let side_agreed;
             let video_agreed;
             let webrtc_media_agreed;
             // This side's relay ticket comes stamped on the Mac's answer (`relayTicket`).
@@ -2567,6 +2681,7 @@ impl Dialer for WireGuardDialer {
                                 .parse()
                                 .map_err(|_| DialError::Unexpected("wg-resp overlayIP is not IPv4".into()))?;
                             agreed = super::input_lane_agreed(options, &lanes);
+                            side_agreed = super::side_lanes_agreed(options, &lanes);
                             video_agreed = options.video_lane && super::video_lane_listed(&lanes);
                             webrtc_media_agreed =
                                 video_agreed && options.webrtc_media && super::webrtc_media_listed(&lanes);
@@ -2595,6 +2710,7 @@ impl Dialer for WireGuardDialer {
             if peer_ip == DIALER_OVERLAY {
                 return Err(DialError::Unexpected("peer overlay address collides".into()));
             }
+            remember_peer_hints(mac, turn_targets(&peer_endpoints, options));
             let relay = relay_plan(options, own_relay_now, peer_relay.as_deref(), relay_ticket);
             if relay.is_none() && no_plain_udp(options) && turn.is_none() {
                 // The relay was this side's only way, and the Mac has none.
@@ -2660,19 +2776,54 @@ impl Dialer for WireGuardDialer {
             // after the main one so the Mac tells them apart by order. Its
             // own socket buffers keep keystrokes out of the main stream's
             // 256 KiB send buffer.
-            let lane = agreed.then(|| {
+            // The chat and body lanes: a stream each, to a port of its own,
+            // so the Mac tells them apart whatever order they arrive in.
+            let (input_tx, lane) = if agreed {
                 let (tx, rx) = oneshot::channel();
+                (Some(tx), Some(rx))
+            } else {
+                (None, None)
+            };
+            let mut side_txs = Vec::new();
+            let mut side_lanes = Vec::new();
+            for lane in side_agreed {
+                if let Some(port) = side_port(lane) {
+                    let (tx, rx) = oneshot::channel();
+                    side_txs.push((lane, SocketAddr::new(IpAddr::V4(peer_ip), port), tx));
+                    side_lanes.push((lane, rx));
+                }
+            }
+            if input_tx.is_some() || !side_txs.is_empty() {
                 tokio::spawn(async move {
-                    match tokio::time::timeout(LANE_TIMEOUT, net.connect(link_addr)).await {
-                        Ok(Ok(stream)) => {
-                            let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
+                    let open =
+                        |name: String, addr: SocketAddr, tx: oneshot::Sender<Box<dyn super::LinkStream>>| {
+                            let net = &net;
+                            async move {
+                                match tokio::time::timeout(LANE_TIMEOUT, net.connect(addr)).await {
+                                    Ok(Ok(stream)) => {
+                                        if name == "input" && stream_ranks_on() {
+                                            let _ = net.set_port_rank(stream.local_addr().port(), INPUT_RANK);
+                                        }
+                                        let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
+                                    }
+                                    Ok(Err(error)) => {
+                                        tracing::info!(%error, lane = %name, "lane did not connect");
+                                    }
+                                    Err(_) => tracing::info!(lane = %name, "lane did not connect in time"),
+                                }
+                            }
+                        };
+                    let input = async {
+                        if let Some(tx) = input_tx {
+                            open("input".to_owned(), link_addr, tx).await;
                         }
-                        Ok(Err(error)) => tracing::info!(%error, "input lane did not connect"),
-                        Err(_) => tracing::info!("input lane did not connect in time"),
-                    }
+                    };
+                    let sides = futures_util::future::join_all(
+                        side_txs.into_iter().map(|(lane, addr, tx)| open(format!("{lane:?}"), addr, tx)),
+                    );
+                    tokio::join!(input, sides);
                 });
-                rx
-            });
+            }
             // A media session needs the tunnel's lane as its floor.
             let webrtc_media = webrtc_media_agreed && media.is_some();
             Ok(Dialed {
@@ -2683,6 +2834,7 @@ impl Dialer for WireGuardDialer {
                 route: tunnel.route,
                 guard: Box::new(guard),
                 lane,
+                side_lanes,
                 media,
                 webrtc_media,
             })
@@ -2715,6 +2867,7 @@ impl Dialer for WireGuardDialer {
                 return Err(DialError::Unexpected("expected wg-init".into()));
             };
             let agreed = super::input_lane_agreed(options, &lanes);
+            let side_wanted = super::side_lanes_agreed(options, &lanes);
             let video_wanted = options.video_lane && super::video_lane_listed(&lanes);
             let webrtc_media_wanted =
                 video_wanted && options.webrtc_media && super::webrtc_media_listed(&lanes);
@@ -2787,6 +2940,16 @@ impl Dialer for WireGuardDialer {
                 tunnel.session.retry_missing_turn();
             }
             let mut listener = net.listen(LINK_PORT).await.map_err(transport_error)?;
+            // The chat and body lanes: each listed back only once its port is
+            // bound, as the media lane is.
+            let mut side_listeners = Vec::new();
+            for lane in side_wanted {
+                let Some(port) = side_port(lane) else { continue };
+                match net.listen(port).await {
+                    Ok(listener) => side_listeners.push((lane, listener)),
+                    Err(error) => tracing::info!(%error, ?lane, "lane port did not bind; lane left out"),
+                }
+            }
             // The media lane: listed back only once its port is bound, so a
             // phone never expects a lane this side cannot serve.
             let media = if video_wanted {
@@ -2814,6 +2977,10 @@ impl Dialer for WireGuardDialer {
             } else {
                 None
             };
+            // Weak: the tunnel ends when the session lets its net go (the phone's `bye`, a dial it
+            // gave up), and the accept below ends with it. A strong handle here kept the tunnel,
+            // and this answer, alive after the phone had gone.
+            let rank_net = stream_ranks_on().then(|| Arc::downgrade(&net));
             drop(net);
             signaling
                 .send_signal(
@@ -2823,7 +2990,17 @@ impl Dialer for WireGuardDialer {
                         public_key: b64(&own_public),
                         endpoints,
                         overlay_ip: own_ip.to_string(),
-                        lanes: super::offered_lanes(options, media.is_some(), webrtc_media_wanted),
+                        lanes: {
+                            let mut lanes =
+                                super::offered_lanes(options, media.is_some(), webrtc_media_wanted);
+                            lanes.extend(
+                                side_listeners
+                                    .iter()
+                                    .filter_map(|(lane, _)| lane.signal_name())
+                                    .map(str::to_owned),
+                            );
+                            lanes
+                        },
                         relayed: own_relayed,
                         relayed_tls: own_relayed_tls,
                         version: WG_VERSION,
@@ -2837,14 +3014,34 @@ impl Dialer for WireGuardDialer {
             let lane = agreed.then(|| {
                 let (tx, rx) = oneshot::channel();
                 tokio::spawn(async move {
-                    if let Ok(Some(stream)) = tokio::time::timeout(LANE_TIMEOUT, listener.accept()).await {
-                        let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
-                    } else {
+                    let ranked = |stream: cmux_wg::WgStream| {
+                        if let Some(net) = rank_net.and_then(|net| net.upgrade()) {
+                            let _ = net.set_port_rank(stream.peer_addr().port(), INPUT_RANK);
+                        }
+                        Box::new(stream) as Box<dyn super::LinkStream>
+                    };
+                    let handed = lane_wait::hand_over(listener.accept(), LANE_TIMEOUT, tx, ranked).await;
+                    if handed == Err(lane_wait::Missed::NotOpened) {
                         tracing::info!("input lane was not opened in time");
                     }
                 });
                 rx
             });
+            let side_lanes = side_listeners
+                .into_iter()
+                .map(|(lane, mut listener)| {
+                    let (tx, rx) = oneshot::channel();
+                    tokio::spawn(async move {
+                        let boxed =
+                            |stream: cmux_wg::WgStream| Box::new(stream) as Box<dyn super::LinkStream>;
+                        let handed = lane_wait::hand_over(listener.accept(), LANE_TIMEOUT, tx, boxed).await;
+                        if handed == Err(lane_wait::Missed::NotOpened) {
+                            tracing::info!(?lane, "lane was not opened in time");
+                        }
+                    });
+                    (lane, rx)
+                })
+                .collect();
             let webrtc_media = webrtc_media_wanted && media.is_some();
             Ok(Dialed {
                 tunnel_keys: Some(tunnel_keys),
@@ -2854,6 +3051,7 @@ impl Dialer for WireGuardDialer {
                 route: tunnel.route,
                 guard: Box::new(guard),
                 lane,
+                side_lanes,
                 webrtc_media,
                 media: media.map(|carrier| {
                     options.timeline.mark("video_lane");
@@ -2867,6 +3065,30 @@ impl Dialer for WireGuardDialer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The next dial to a Mac permits its last answer's addresses (one per
+    /// IP, the caller's hints first) before it answers; private ones never
+    /// (a TURN server refuses them), and another Mac's never.
+    #[test]
+    fn a_macs_last_answer_is_permitted_ahead_of_its_next_one() {
+        let mac = "mac-peer-hints-test";
+        let public: SocketAddr = "203.0.113.9:41000".parse().unwrap();
+        let same_ip: SocketAddr = "203.0.113.9:41001".parse().unwrap();
+        let relayed: SocketAddr = "198.51.100.4:50000".parse().unwrap();
+        let kept: SocketAddr = "192.0.2.1:9".parse().unwrap();
+        let options = DialOptions::default();
+        assert!(peer_hints(mac, &options).is_empty(), "nothing before a first answer");
+        let endpoints: Vec<String> =
+            ["192.168.1.20:41000", &public.to_string(), &same_ip.to_string(), &relayed.to_string()]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+        remember_peer_hints(mac, turn_targets(&endpoints, &options));
+        assert_eq!(peer_hints(mac, &options), vec![public, relayed]);
+        assert!(peer_hints("another-mac-peer-hints-test", &options).is_empty());
+        let with_kept = DialOptions { peer_addr_hints: vec![kept, public], ..DialOptions::default() };
+        assert_eq!(peer_hints(mac, &with_kept), vec![kept, public, relayed]);
+    }
 
     /// Ultra Mode is Auto by default, metered by the cellular flag.
     #[test]

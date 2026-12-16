@@ -1,8 +1,7 @@
 import { useSearch } from "@tanstack/react-router";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Skeleton } from "../../../ui/Skeleton";
-import { Switch } from "../editors/ToggleEditor";
-import { useSettingsState, useStore } from "../context";
+import { shallowEqual, useSettingsSelector, useStore } from "../context";
 import { agentBrandSpec } from "../../../agent-session/shared/agentBrands.generated";
 import { CLOUD_CHATGPT_SIGN_IN_READY } from "../../../agent-session/shared/cloudModelConnections";
 import {
@@ -23,9 +22,9 @@ import { ModelConnectionDialog } from "./ModelConnectionDialog";
 import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionRow";
 import { ModelProviderPicker } from "./ModelProviderPicker";
 import { ModelProviderStack } from "./ModelProviderStack";
-import { MembersSection } from "./ModelsTeamSections";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
+import { isParticle } from "../../../experiments/particleGate";
 import {
   isCloudSubscription,
   moveId,
@@ -51,8 +50,12 @@ export function CloudModelsCard({ focus, reveal }: { focus: string | null; revea
 }
 
 function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; cloud: boolean; reveal?: boolean }) {
-  const { models, modelsSettled, harnesses } = useSettingsState();
-  // Included models (Particle) are left out while their release flag is off.
+  const { models, modelsSettled, harnesses } = useSettingsSelector(
+    (state) => ({ models: state.models, modelsSettled: state.modelsSettled, harnesses: state.harnesses }),
+    shallowEqual,
+  );
+  // Particle is left out while its release flag is off: the Included models section, and every connection
+  // that runs Particle's inference (an endpoint the person added at Particle's API; experiments/particleGate.ts).
   const particleOn = useReleaseFlag("particleInferenceRelease");
   const search = useSearch({ strict: false }) as SettingsSearch;
   const { open } = search;
@@ -77,14 +80,18 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const [setupVisit, setSetupVisit] = useState<SetupVisit | null>(null);
   const [checkedNamedVisit, setCheckedNamedVisit] = useState<string | null>(null);
   const [formError, setFormError] = useState(false);
-  const spreadId = useId();
+  const [hiddenChatGPTError, setHiddenChatGPTError] = useState<{ code: string; target?: string } | null>(null);
   const section = useRef<HTMLElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const startingDevice = useRef(false);
   const startingAlternative = useRef<{ cancel: "cancelChatGPT" | "cancelClaudeToken"; dismissed: boolean }>(null);
   const locked = busy || saving;
-  const connections = models?.personal.connections ?? [];
+  const allConnections = models?.personal.connections;
+  const connections = useMemo(
+    () => (allConnections ?? []).filter((c) => particleOn || !isParticle(c)),
+    [allConnections, particleOn],
+  );
   const cloudRows = connections.filter(
     (c) =>
       c.kind !== "native-login" &&
@@ -256,6 +263,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     setHandled(request);
     setCheckedNamedVisit(null);
     setFormError(false);
+    setHiddenChatGPTError(null);
     setOpenMenuKey(cloudOff ? menuKey(cloudOff) : null);
     setPickerOpen((focus === add && !family) || !!requestedDisabled);
     const resume = !family && (!focus || (cloud && focus === CLOUD_MODELS_FOCUS));
@@ -272,15 +280,18 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                 ? "claude"
                 : undefined;
     const resumingDevice = id === devicePreset && devicePending;
+    const resumingBrowser = id === "chatgpt" && browserPending && !resumingDevice;
     setSelection(
       id
         ? {
             id,
             target: resumingDevice
               ? (models?.deviceTarget ?? undefined)
-              : family && family !== "claude"
-                ? targetFor(id)
-                : undefined,
+              : resumingBrowser
+                ? (models?.chatgpt.target ?? undefined)
+                : family && family !== "claude"
+                  ? targetFor(id)
+                  : undefined,
             machine,
           }
         : null,
@@ -303,7 +314,8 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     if (locked || next.every((id, index) => id === ids[index])) return;
     const reordered = next.values();
     const visible = new Set(ids);
-    const ordered = connections
+    // Every connection, hidden ones too (a Particle one while its gate is closed), so a hidden row keeps its place.
+    const ordered = (allConnections ?? [])
       .filter(({ kind }) => kind !== "native-login")
       .map((c) => (visible.has(c.id) ? (reordered.next().value ?? c.id) : c.id));
     void rowRun({ action: "order", ids: ordered });
@@ -325,11 +337,13 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     setup?.id === requestedId && family === "claude" && claudeConnected && !recoverySession && !setup?.target;
   const active = setup && !existingClaude ? providerById(setup.id) : undefined;
   const allowClaudeToken = active?.id === "claude" && !setup?.target && !visitMachine && !environment && !machineName;
-  const allowChatGPTBrowser = active?.id === "chatgpt" && !setup?.target;
+  const allowChatGPTBrowser = active?.id === "chatgpt";
   const awaitingSignIn =
-    active?.id === devicePreset
-      ? devicePending || locked
-      : (active?.id === "claude" || active?.id === "claude-login") && (claudePending || locked);
+    active?.id === "chatgpt"
+      ? browserPending || (deviceProvider === "chatgpt" && devicePending) || locked
+      : active?.id === devicePreset
+        ? devicePending || locked
+        : (active?.id === "claude" || active?.id === "claude-login") && (claudePending || locked);
   const activeRow = setup?.target
     ? displayed.find((c) => c.id === setup.target)
     : displayed.find((c) => c.id === setup?.id);
@@ -340,6 +354,9 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     }
     if (formError) clearError();
     setFormError(false);
+    if ("id" in next && next.id === "chatgpt" && models?.chatgpt.error) {
+      setHiddenChatGPTError({ code: models.chatgpt.error, target: next.target });
+    }
     setPickerOpen(false);
     const rowMachine = "id" in next && next.target === "claude-cloud-login" ? claudeLogin?.machine : undefined;
     setSelection({
@@ -376,7 +393,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       (setup?.id === devicePreset && (device === "waiting" || device === "starting"))
     ) {
       void rowRun({ action: "cancelChatGPTDevice" });
-    } else if (allowChatGPTBrowser && browserPending) {
+    } else if (allowChatGPTBrowser && browserPending && (models?.chatgpt.target ?? undefined) === setup?.target) {
       void rowRun({ action: "cancelChatGPT" });
     } else if (allowClaudeToken && tokenPending) {
       void rowRun({ action: "cancelClaudeToken" });
@@ -427,12 +444,18 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       });
     }
     if (gesture.action === "connectChatGPT" || gesture.action === "connectClaudeToken") {
+      const enablePlan =
+        gesture.action === "connectChatGPT" &&
+        cloud &&
+        gesture.id === activeRow?.id &&
+        activeRow?.enabled === false &&
+        !activeRow.signedIn;
       const attempt = {
         cancel: gesture.action === "connectChatGPT" ? ("cancelChatGPT" as const) : ("cancelClaudeToken" as const),
         dismissed: false,
       };
       startingAlternative.current = attempt;
-      return run(gesture).then((ok) => {
+      return run(enablePlan ? { ...gesture, servesCloud: true } : gesture).then((ok) => {
         startingAlternative.current = null;
         if (ok && attempt.dismissed) void rowRun({ action: attempt.cancel });
         return ok;
@@ -454,7 +477,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const localConnectionFocus = focus?.startsWith("models.connection.")
     ? focus.slice("models.connection.".length)
     : focus;
-  const stacks = !cloud ? buildProviderStacks(displayed, harnesses?.accounts) : [];
+  const stacks = !cloud ? buildProviderStacks(displayed, harnesses?.accounts, harnesses?.nativeUsage) : [];
   const [addingStack, setAddingStack] = useState<{ id: string; method?: StackLoginMethodId } | null>(null);
   const addingStackId = addingStack?.id ?? null;
   const hasAddingStack = addingStack ? stacks.some((stack) => stack.id === addingStack.id) : false;
@@ -469,6 +492,14 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       ? (family ?? requested?.id)
       : undefined;
   const unsupportedBrand = unsupported && !requested ? agentBrandSpec(unsupported) : undefined;
+  const dialogModels = models && cloud ? { ...models, cloudClaudeLogin: visitLogin } : (models ?? undefined);
+  const hideChatGPTError =
+    !!dialogModels?.chatgpt.error &&
+    hiddenChatGPTError?.code === dialogModels.chatgpt.error &&
+    hiddenChatGPTError.target === setup?.target;
+  const visibleDialogModels = hideChatGPTError
+    ? { ...dialogModels, chatgpt: { ...dialogModels.chatgpt, error: null } }
+    : dialogModels;
   return (
     <div className="models" data-card={cloud ? "cloudModels" : "models"} aria-busy={locked || loading}>
       <section className="group" data-models-section="personal" tabIndex={reveal ? -1 : undefined} ref={section}>
@@ -629,7 +660,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         claudeAttemptBlocked={(cloud && models?.cloudClaudeApprovalBusy === true) || (claudePending && !visitLogin)}
         useSettingsClaudeLogin={setup?.useSettingsClaudeLogin}
         provider={available ? active : undefined}
-        models={models && cloud ? { ...models, cloudClaudeLogin: visitLogin } : (models ?? undefined)}
+        models={visibleDialogModels}
         busy={locked}
         setSaving={setSaving}
         error={formError ? error : null}
@@ -643,36 +674,8 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         onDismiss={dismiss}
         onPickProvider={(id) => pick({ id }, selection?.returnTo)}
       />
-      {!cloud && (
-        <>
-          {/* Included models sit directly under Your connections on Models, not under Cloud. */}
-          {particleOn && <IncludedModelsSection />}
-          <section className="group" data-models-section="policy">
-            <GroupHeader title={t("settingsWindow.models.catalog.policy")} />
-            <div className="rows models-rows">
-              <div className="row" data-models-row="spread">
-                <div className="row-main">
-                  <div className="row-label" id={spreadId}>
-                    <div className="row-title">{t("settingsWindow.models.spread.title")}</div>
-                    <div className="row-help">{t("settingsWindow.models.spread.help")}</div>
-                  </div>
-                  <div className="row-control">
-                    <Switch
-                      checked={models?.personal.spread ?? false}
-                      disabled={locked || !available}
-                      labelId={spreadId}
-                      onToggle={(on) => void rowRun({ action: "spread", on })}
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-          {models?.organization.team && models.members?.canEdit && (
-            <MembersSection members={models.members} busy={locked} run={rowRun} />
-          )}
-        </>
-      )}
+      {/* Included models sit directly under Your connections on Models, not under Cloud. */}
+      {!cloud && particleOn && <IncludedModelsSection />}
     </div>
   );
 }

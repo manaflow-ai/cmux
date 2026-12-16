@@ -60,9 +60,9 @@ export type QuickMenu = {
   widthLook?: "fit" | "stable" | "snug" | "wide";
   /// Auth for the selected session/route only, as acpmux last verified it.
   auth?: { verdict: SessionAuth; onLogin?(): void; onRefresh?(): void };
-  /// A picked model's harness being set up (harnessSetup.ts): a strip over the lists says what it is
-  /// doing (`busy`: a spinner), with the last installer line under it and its actions (Sign In,
-  /// Try Again, Cancel). It shows whatever tab or search the menu shows.
+  /// A harness being set up (harnessSetup.ts) with no tab to show it under (a menu with no rail): a
+  /// strip over the lists says what it is doing (`busy`: a spinner), with the last installer line
+  /// under it and its actions (Sign In, Try Again, Cancel). With a rail, each tab's `setup` shows.
   setup?: QuickSetup;
   /// Fast mode: the menu's last checkbox row, its one place. Absent where the running model has
   /// none; the model button owns it for every harness.
@@ -72,7 +72,7 @@ export type QuickMenu = {
   families?: QuickFamilies;
   /// The chat's agent CLI has an update (hq#2569 #12): a quiet footer under the list starts it, apart
   /// from the model choices and their held height.
-  update?: { text: string; run(): void };
+  update?: { text: string; run(): void; skip?(): void };
   /// Every agent CLI on this Mac with an update, the chat's own first (harnessUpdateList.ts): drawn
   /// in `update`'s place as Harness updates available.
   updates?: HarnessUpdates;
@@ -202,8 +202,16 @@ export type QuickFamily = {
   /// Runs a signed-out harness's login (its Log In row).
   logIn?(): void;
   logInLabel?: string;
-  /// Sets up a harness this machine does not have (its Install… row).
+  /// The row runs in place and keeps the menu open (Refresh models: its result shows in the same tab).
+  logInKeepsOpen?: true;
+  /// Sets up a harness this machine does not have (its Install… row); it runs in place, so the
+  /// menu stays open and shows its progress (`setup`).
   setUp?(): void;
+  /// This harness's own setup (harnessSetup.ts): its strip shows only under this tab.
+  setup?: QuickSetup;
+  /// Its Install… row installs in place (harnessSetup.ts), not on the Harnesses page.
+  setUpInPlace?: boolean;
+  setUpLabel?: string;
   /// True when the harness is not installed on this machine (hidden from "Other accounts" when
   /// another installed route already serves the tab).
   notInstalled?: boolean;
@@ -239,14 +247,14 @@ export const groupKey = (family: Pick<QuickFamily, "id" | "group" | "starred" | 
   if (family.starred) return family.id;
   if (family.group) return family.group;
   const brand = agentBrand(family.mark ?? family.id);
-  return tabOfAgent(family.id) ?? brand ?? family.id;
+  const mappedBrand = brand && Object.hasOwn(TAB_OF_AGENT, brand) ? TAB_OF_AGENT[brand] : brand;
+  return tabOfAgent(family.id) ?? mappedBrand ?? family.id;
 };
 
-/// Harnesses that share another brand's rail tab: Antigravity is a route of the Gemini tab beside
-/// Gemini CLI, never a second tab (Lucas 2026-11-25: "we should probably just have the gemini
-/// symbol"). Keyed by the harness's agent (`agy`, `antigravity`, `antigravity-acp`), not its mark:
-/// both draw Gemini's. Each route still lists every model its harness reports (including Claude
-/// and GPT-OSS models offered by `agy`).
+/// Harnesses that share the Antigravity rail tab (`GEMINI_TAB`): Antigravity and legacy Gemini CLI
+/// stay routes of one family tab, never a second tab. Keyed by agent (`agy`, `antigravity`,
+/// `antigravity-acp`) or brand (`antigravity`). Each route still lists every model its harness
+/// reports (including Claude and GPT-OSS models offered by `agy`).
 const TAB_OF_AGENT: Readonly<Record<string, string>> = { antigravity: "gemini", agy: "gemini" };
 
 const tabOfAgent = (id: string | undefined) => {
@@ -291,12 +299,11 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
       tab.name = AGENT_BRANDS[tab.key as keyof typeof AGENT_BRANDS].name;
       tab.mark = tab.key;
     }
-    // The Gemini tab shows as Antigravity, Google's current name for its agent (Lawrence
-    // 2026-11-27: "let's call it antigravity"), under the Gemini mark (cmux#57125: "use the gemini
-    // logo everywhere instead of the antigravity logo").
+    // The Gemini/Antigravity family tab shows as Antigravity under the Antigravity mark, while
+    // Gemini models themselves (chipFace.ts) and Gemini CLI keep the Gemini icon.
     if (tab.key === GEMINI_TAB) {
       tab.name = "Antigravity";
-      tab.mark = GEMINI_TAB;
+      tab.mark = "antigravity";
     }
   }
   return cmuxUnderAgents(geminiUnderCodex([...tabs.values()]));
@@ -395,16 +402,24 @@ const isSr2Route = (route: QuickFamily): boolean => SR2_ROUTE.test(route.id) || 
 
 /// Sibling routes of `tab` that can be switched to beside `ownerId`: only exposed for SR2 setups
 /// (hiding internal protocol transports such as `(acp)` and `(app-server)` and non-SR2 sibling
-/// harnesses so the accounts view stays focused on accounts).
+/// harnesses so the accounts view stays focused on accounts). A named launch entry whose probe
+/// failed stays: it keeps its one-click launch (review of #27692), only its stale rows are hidden.
 export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
   if (!tab || tab.routes.length <= 1) return [];
   const owner = tab.routes.find((route) => route.id === ownerId);
+  const hasWorkingAntigravity =
+    tab.key === GEMINI_TAB &&
+    tab.routes.some(
+      (route) => route.id !== "gemini" && !route.unavailable && !route.notInstalled && !route.setUp && !route.logIn,
+    );
   const candidates = tab.routes.filter(
     (route) =>
       route.id !== ownerId &&
       !route.notInstalled &&
       !route.setUp &&
-      !route.unavailable &&
+      (!route.unavailable || route.launch) &&
+      !route.logIn &&
+      !(hasWorkingAntigravity && route.id === "gemini") &&
       !isInternalTransportRoute(route),
   );
   const hasSr2 = (owner ? isSr2Route(owner) : false) || candidates.some(isSr2Route);
@@ -424,7 +439,8 @@ export type QuickFamilies = {
   onPick(model: QuickModel): boolean | void;
   /// Add harness…, the last item in the harness strip.
   onAddHarness?(): void;
-  onLaunch?(id: string): void;
+  /// False when the harness refused the launch (signed out, needs setup): the menu stays open.
+  onLaunch?(id: string): boolean | void;
   /// A started chat's pick of another harness's model (or launch route, `id` absent), held as its
   /// next message's target (forkHold.ts): its row is the checked one and its tab opens first, and
   /// the columns' settings show its `effort` and `fast`.
@@ -647,8 +663,8 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
           setSwitchFailed(false);
         } else {
           setSwitchFailed(true);
-          // The next open reads where the chat really is.
-          setList(undefined);
+          // Read where the chat really is at once, so the rows never fall back to the CLI login alone.
+          setReloadTick((tick) => tick + 1);
         }
       }
       return ok;
@@ -656,10 +672,21 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
     const targetFamily = list?.family ?? family;
     if (!targetFamily || !accounts.setDefault) return false;
     setPicked(true);
+    // Shown as picked at once; a failed switch reads the list again below.
+    setList((old) =>
+      old
+        ? {
+            ...old,
+            ...(routeId ? { active: routeId, scope: "family" } : { active: undefined, scope: undefined }),
+          }
+        : old,
+    );
     const ok = await applyFamilyAccountPick(accounts, targetFamily, routeId);
     if (pickFor.current === forScope) {
       if (ok) {
         setSwitchFailed(false);
+        // Again after the switch: a list read that was running when the person picked can land in
+        // between with the old account active.
         setList((old) =>
           old
             ? {
@@ -670,7 +697,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
         );
       } else {
         setSwitchFailed(true);
-        setList(undefined);
+        setReloadTick((tick) => tick + 1);
       }
     }
     return ok;

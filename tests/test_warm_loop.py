@@ -40,6 +40,26 @@ class Classify(unittest.TestCase):
     def test_docs_beside_swift_stays_live(self):
         self.assertEqual(loop.classify([("M", APP), ("M", "docs/x.md")]), "swift-live")
 
+    def test_files_no_slot_build_reads_stay_live(self):
+        for path in ("webviews/test/x.test.ts", "webviews/bench/x.bench.ts", "ci/run", ".gitignore",
+                     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/A.swift"):
+            with self.subTest(path):
+                self.assertEqual(loop.classify([("M", APP), ("M", path)]), "swift-live")
+        self.assertEqual(loop.classify([("M", "ci/run")]), "none")
+
+    def test_swift_and_web_take_both_live_rungs(self):
+        self.assertEqual(loop.classify([("M", APP), ("M", "webviews/src/a.tsx")]), "swift-web-live")
+        self.assertEqual(loop.classify([("M", APP), ("A", "webviews/src/b.tsx")]), "swift-web-live")
+
+    def test_web_beside_rust_or_a_new_swift_file_rebuilds(self):
+        self.assertEqual(loop.classify([("M", "webviews/src/a.tsx"), ("M", "cmux-tui/crates/a/src/lib.rs")]), "rebuild")
+        self.assertEqual(loop.classify([("A", APP.replace("OnboardingCardView", "New")),
+                                        ("M", "webviews/src/a.tsx")]), "rebuild")
+
+    def test_native_and_shared_swift_still_rebuild(self):
+        self.assertEqual(loop.classify([("M", "Native/OptChat/optchat-chief/src/acpmux.rs")]), "rebuild")
+        self.assertEqual(loop.classify([("M", "cmux-next-ios/rust/crates/cmux-mobile-host/src/lib.rs")]), "rebuild")
+
 
 class Choose(unittest.TestCase):
     def test_free_then_branch_then_load(self):
@@ -421,6 +441,56 @@ class RunMarked(unittest.TestCase):
                 loop.run_marked(["sleep", "5"], loop.Path(d) / "build.out", timeout=0.5)
 
 
+class SyncSubmodules(unittest.TestCase):
+    """A fleet mirror that lacks the pinned commit is refreshed from upstream; a submodule left off its pin fails
+    loudly (2026-12-10: a stale ghostty-next mirror made every push fail with error[E0425])."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = os.path.realpath(self.tmp.name)
+        env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        g = lambda *a: subprocess.run(["git", *a], check=True, capture_output=True, text=True).stdout.strip()
+        self.g = g
+        self.upstream = os.path.join(root, "upstream")
+        g("init", "-q", "-b", "main", self.upstream)
+        g("-C", self.upstream, "config", "uploadpack.allowAnySHA1InWant", "true")
+        g("-C", self.upstream, "commit", "-q", "--allow-empty", "-m", "old")
+        self.fleet = os.path.join(root, "fleet")
+        os.makedirs(self.fleet)
+        self.mirror = os.path.join(self.fleet, "ghostty-next.git")
+        g("clone", "-q", "--mirror", self.upstream, self.mirror)  # the mirror stops at "old"
+        g("-C", self.upstream, "commit", "-q", "--allow-empty", "-m", "new")
+        self.pin = g("-C", self.upstream, "rev-parse", "HEAD")
+        self.co = os.path.join(root, "slot")
+        g("init", "-q", "-b", "main", self.co)
+        g("-C", self.co, "-c", "protocol.file.allow=always", "submodule", "add", "-q", self.upstream, "ghostty-next")
+        g("-C", self.co, "commit", "-q", "-m", "pin new")
+        g("-C", self.co, "submodule", "deinit", "-q", "-f", "ghostty-next")
+        loop.shutil.rmtree(os.path.join(self.co, ".git", "modules", "ghostty-next"))  # the slot clones it anew
+        self.p = {"checkout": loop.Path(self.co)}
+        patch = mock.patch.object(loop, "FLEET_SUBMODULES", self.fleet)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_stale_mirror_is_refreshed_and_the_pin_checked_out(self):
+        self.assertEqual(loop.stale_submodules(self.p), ["ghostty-next"])
+        loop.sync_submodules(self.p)
+        self.assertEqual(self.g("-C", os.path.join(self.co, "ghostty-next"), "rev-parse", "HEAD"), self.pin)
+        self.assertTrue(loop.has_commit(loop.Path(self.mirror), self.pin))
+        self.assertEqual(loop.stale_submodules(self.p), [])
+
+    def test_unreachable_pin_fails_naming_the_submodule(self):
+        self.g("-C", self.co, "config", "-f", ".gitmodules", "submodule.ghostty-next.url", os.path.join(self.fleet, "gone"))
+        loop.shutil.rmtree(self.mirror)
+        with self.assertRaisesRegex(RuntimeError, "ghostty-next"):
+            loop.sync_submodules(self.p)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -581,3 +651,245 @@ class BundleWaitsForCargo(unittest.TestCase):
         rc, out = self._run(None, 0, wait="2")
         self.assertEqual(rc, 1)
         self.assertIn("did not finish in 2s", out)
+
+
+class OntoBaseRef(unittest.TestCase):
+    def test_lane_branches_and_prs_merge_onto_the_slot_base(self):
+        for ref in ("lane/light-tint-theme-sweep", "pr/80258", "pull/80258/head", "feature-x"):
+            self.assertTrue(loop.onto_base_ref(ref), ref)
+
+    def test_the_base_branch_and_raw_refs_build_at_their_head(self):
+        for ref in ("feat-cmux-next", "origin/feat-cmux-next", "refs/heads/feat-cmux-next", "refs/tags/v1", "", None):
+            self.assertFalse(loop.onto_base_ref(ref), ref)
+
+    def test_env_opts_branches_out(self):
+        with mock.patch.dict(os.environ, {"LOOP_BRANCH_ONTO_BASE": "0"}):
+            self.assertFalse(loop.onto_base_ref("lane/x"))
+            self.assertTrue(loop.onto_base_ref("pr/1"))
+
+
+class OntoBaseLanePushes(unittest.TestCase):
+    """A lane's second push merges onto the same feat-cmux-next commit as its first, so it compiles only its edit."""
+
+    def git(self, *argv):
+        return subprocess.run(["git", "-C", self.co, *argv], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name, text):
+        Path(self.co, name).write_text(text)
+        self.git("add", name)
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", name)
+        return self.git("rev-parse", "HEAD")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.co = self.tmp.name
+        self.git("init", "-q", "-b", "feat-cmux-next")
+        root = self.commit("a.txt", "a")
+        self.git("checkout", "-qb", "lane")
+        self.lane1 = self.commit("lane.txt", "1")
+        self.git("checkout", "-q", "feat-cmux-next")
+        self.tip = self.commit("b.txt", "b")
+        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", self.tip)
+        self.git("checkout", "-q", "lane")
+        self.lane2 = self.commit("lane.txt", "2")
+        self.p = {"checkout": Path(self.co)}
+        del root
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_second_push_reuses_the_first_merge_base(self):
+        first = loop.onto_base(self.p, {"built_sha": self.tip, "slot": "a"}, self.lane1, {})
+        self.assertEqual(self.git("rev-parse", f"{first}^1"), self.tip)
+        out = {}
+        second = loop.onto_base(self.p, {"built_sha": first, "slot": "a"}, self.lane2, out)
+        self.assertEqual(self.git("rev-parse", f"{second}^1"), self.tip)
+        self.assertEqual(out.get("onto_base"), self.tip)
+        self.assertEqual(self.git("diff", "--name-only", first, second), "lane.txt")
+
+
+class OntoBaseFromAnotherLane(OntoBaseLanePushes):
+    def test_slot_on_another_lane_merges_onto_its_fork_point(self):
+        self.git("checkout", "-q", "feat-cmux-next")
+        self.git("checkout", "-qb", "other")
+        other = self.commit("other.txt", "o")
+        out = {}
+        merged = loop.onto_base(self.p, {"built_sha": other, "slot": "a"}, self.lane2, out)
+        fork = self.git("merge-base", other, "refs/remotes/origin/feat-cmux-next")
+        self.assertEqual(self.git("rev-parse", f"{merged}^1"), fork)
+        self.assertEqual(sorted(self.git("diff", "--name-only", other, merged).split()), ["lane.txt", "other.txt"])
+
+
+class PatchName(unittest.TestCase):
+    def test_a_path_with_a_space_names_the_patch(self):
+        line = ("patch.py: /Users/cmux/Library/Application Support/cmux-side/warm-b/live-code/"
+                "patch-1796977689460217000-74565.dylib lookup_s=0.1 compile_s=20 link_s=1 place_s=0 total_s=31.03")
+        self.assertEqual(loop.patch_name(line), "patch-1796977689460217000-74565")
+
+    def test_a_plain_path(self):
+        self.assertEqual(loop.patch_name("patch.py: /tmp/live/patch-1-2.dylib lookup_s=0 total_s=1"), "patch-1-2")
+
+
+class SwiftPatchLogRead(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory(prefix="swift-patch-log.")
+        self.addCleanup(self._td.cleanup)
+        self.tmp = Path(self._td.name)
+        self.live = self.tmp / "live"
+        self.live.mkdir()
+        self.log = self.live / "live-code.log"
+        self.p = {"checkout": self.tmp / "co", "build": self.tmp / "build"}
+        self.state = {"slot": "a", "cores": 4}
+
+    def _run_swift_patch(self, patch_line: str, on_compile=None, on_sleep=None):
+        fake_res = mock.Mock(returncode=0, stdout=patch_line + "\n", stderr="")
+
+        def fake_run(*args, **kwargs):
+            if on_compile:
+                on_compile()
+            return fake_res
+
+        with mock.patch.object(loop, "side_live_dir", return_value=self.live), \
+                mock.patch.object(loop, "run", side_effect=fake_run), \
+                mock.patch.object(loop.time, "sleep", side_effect=on_sleep or (lambda _s: None)):
+            return loop.swift_patch(self.p, self.state, ["App.swift"])
+
+    def test_utf8_prefix_reads_appended_applied_receipt_by_byte_offset(self):
+        # 100 multi-byte UTF-8 characters (400 bytes) before the receipt:
+        # character slicing by st_size would skip past the appended receipt.
+        self.log.write_bytes(("🔥" * 100 + "\n").encode("utf-8"))
+        line = "patch.py: /tmp/live/patch-utf8-1.dylib lookup_s=0.1 total_s=1.2"
+
+        def append_receipt():
+            with self.log.open("ab") as fh:
+                fh.write(b"2026-12-13 applied patch-utf8-1.dylib\n")
+
+        res = self._run_swift_patch(line, on_compile=append_receipt)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["patch"], "patch-utf8-1")
+
+    def test_partial_utf8_and_line_writes_converge_without_false_timeout(self):
+        self.log.write_bytes(("✓" * 60 + "\n").encode("utf-8"))
+        line = "patch.py: /tmp/live/patch-partial-2.dylib lookup_s=0.1 total_s=1.0"
+        emoji_bytes = "🎉".encode("utf-8")
+        chunks = [
+            emoji_bytes[:2],  # split multi-byte UTF-8 sequence on first read
+            emoji_bytes[2:] + b" applied ",  # incomplete receipt line on second read
+            b"patch-partial-2.dylib\n",  # completed receipt line on third read
+        ]
+        step = {"i": 0}
+
+        def write_next(_delay=None):
+            if step["i"] < len(chunks):
+                with self.log.open("ab") as fh:
+                    fh.write(chunks[step["i"]])
+                step["i"] += 1
+
+        res = self._run_swift_patch(line, on_compile=write_next, on_sleep=write_next)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["patch"], "patch-partial-2")
+        self.assertEqual(step["i"], 3)
+
+    def test_log_truncation_reads_from_start(self):
+        self.log.write_bytes(("x" * 500 + "\n").encode("utf-8"))
+        line = "patch.py: /tmp/live/patch-trunc-3.dylib lookup_s=0.1 total_s=1.0"
+
+        def truncate_and_write():
+            with self.log.open("wb") as fh:
+                fh.write(b"applied patch-trunc-3.dylib\n")
+
+        res = self._run_swift_patch(line, on_compile=truncate_and_write)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["patch"], "patch-trunc-3")
+
+    def test_log_rotation_to_larger_new_inode_reads_from_start(self):
+        self.log.write_bytes(b"old-log-entry\n")
+        line = "patch.py: /tmp/live/patch-rot-4.dylib lookup_s=0.1 total_s=1.0"
+
+        def rotate_and_write():
+            self.log.rename(self.live / "live-code.log.1")
+            # Even when the new rotated file is already larger than the old file,
+            # the inode changed so reading starts at byte 0.
+            new_log = self.live / "live-code.log.new"
+            new_log.write_bytes(b"applied patch-rot-4.dylib\n" + b"padding\n" * 20)
+            new_log.replace(self.log)
+
+        res = self._run_swift_patch(line, on_compile=rotate_and_write)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["patch"], "patch-rot-4")
+
+    def test_refused_receipt_after_utf8_prefix_returns_failure_reason(self):
+        self.log.write_bytes(("日本語" * 40 + "\n").encode("utf-8"))
+        line = "patch.py: /tmp/live/patch-ref-5.dylib lookup_s=0.1 total_s=1.0"
+
+        def append_refused():
+            with self.log.open("ab") as fh:
+                fh.write(b"refused patch-ref-5.dylib: abi mismatch\n")
+
+        res = self._run_swift_patch(line, on_compile=append_refused)
+        self.assertFalse(res["ok"])
+        self.assertIn("refused patch-ref-5.dylib: abi mismatch", res["why"])
+
+    def test_log_created_after_patch_start_or_transiently_absent_during_rotation(self):
+        line = "patch.py: /tmp/live/patch-new-6.dylib lookup_s=0.1 total_s=1.0"
+        step = {"i": 0}
+
+        def write_on_second_poll(_delay=None):
+            step["i"] += 1
+            if step["i"] == 2:
+                self.log.write_bytes(b"applied patch-new-6.dylib\n")
+
+        res = self._run_swift_patch(line, on_sleep=write_on_second_poll)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["patch"], "patch-new-6")
+        self.assertEqual(step["i"], 2)
+
+
+class TreeStore(unittest.TestCase):
+    def test_build_env_names_the_host_tree_store(self):
+        p = {"bin": Path(tempfile.mkdtemp()), "cargo": Path("/tmp/c"), "dd": Path("/tmp/dd"), "cache": Path("/tmp/x")}
+        with mock.patch.object(loop, "ensure_shim"), mock.patch.object(loop, "slot_rustup_home", return_value=None), \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CMUX_TUI_TREE_STORE", None)
+            env = loop.build_env(p, {"slot": "a", "cores": 4})
+        self.assertEqual(env["CMUX_TUI_TREE_STORE"], str(loop.TREE_STORE))
+
+
+class DaemonsByTree(OntoBaseLanePushes):
+    def test_same_cmux_tui_tree_keeps_the_daemons_without_asking(self):
+        Path(self.co, "cmux-tui").mkdir()
+        self.commit("cmux-tui/lib.rs", "fn a() {}")
+        a = self.git("rev-parse", "HEAD")
+        self.commit("swift.txt", "x")
+        b = self.git("rev-parse", "HEAD")
+        self.assertEqual(loop.tui_tree(self.p, a), loop.tui_tree(self.p, b))
+        state = {"daemons": "artifact", "daemons_tree": loop.tui_tree(self.p, a)}
+        with mock.patch.object(loop, "_resolve_daemons", side_effect=AssertionError("asked")):
+            self.assertEqual(loop.resolve_daemons(self.p, state), "artifact")
+        self.commit("cmux-tui/lib.rs", "fn b() {}")
+        with mock.patch.object(loop, "_resolve_daemons", return_value="local") as asked:
+            self.assertEqual(loop.resolve_daemons(self.p, state), "local")
+        asked.assert_called_once()
+        self.assertEqual(state["daemons_tree"], loop.tui_tree(self.p, self.git("rev-parse", "HEAD")))
+
+
+class KeepWarmFollowsTip(unittest.TestCase):
+    def test_defaults(self):
+        self.assertLessEqual(loop.KEEP_WARM_GAP_S, 600)
+        self.assertEqual(loop.KEEP_WARM_TRACK, "tip")
+
+
+class DevBuildReceipt(unittest.TestCase):
+    def test_annotation_preserves_total_and_marks_healthy_target(self):
+        out = loop.annotate_dev_build_receipt({"ok": True, "total_s": 42.5})
+        self.assertEqual(out["total_s"], 42.5)
+        self.assertEqual(out["edit_to_running_s"], 42.5)
+        self.assertEqual(out["edit_to_running_target_s"], 300.0)
+        self.assertTrue(out["edit_to_running_target_met"])
+        self.assertEqual(out["owner"], "Prism")
+
+    def test_annotation_marks_failed_or_over_target_results(self):
+        self.assertFalse(loop.annotate_dev_build_receipt({"ok": False, "total_s": 42.5})[
+            "edit_to_running_target_met"])
+        self.assertFalse(loop.annotate_dev_build_receipt({"ok": True, "total_s": 300.01})[
+            "edit_to_running_target_met"])

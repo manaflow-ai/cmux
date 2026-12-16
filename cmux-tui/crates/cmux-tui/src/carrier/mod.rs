@@ -381,6 +381,7 @@ fn process_var(key: &str) -> Option<String> {
 }
 
 /// The cmux-platform source from the flags or the environment.
+#[cfg(test)]
 fn source(args: &DialArgs) -> Result<answer::HttpSource, Failure> {
     source_with(args, &process_var)
 }

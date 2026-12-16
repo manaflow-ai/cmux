@@ -13,6 +13,7 @@ import {
   callDisclosureKeys,
   FoldPin,
   useFoldPin,
+  useKeepThoughtsContext,
   useTranscriptDisclosure,
   useTranscriptViewContext,
 } from "./transcriptDisclosureModel";
@@ -71,9 +72,11 @@ export function ToolRun({
 }) {
   const t = useT();
   const look = useToolRunLook();
-  // The Verbose transcript view opens the run to its calls; Thinking opens a run that holds a
-  // thought, so the thought it opens is on screen.
-  const thinking = useTranscriptViewContext() === "thinking";
+  // The Verbose transcript view opens the run to its calls; Thinking (and Normal chats that keep
+  // thoughts, such as Gemini / Antigravity) opens a run that holds a thought so it stays on screen.
+  const view = useTranscriptViewContext();
+  const keepThoughts = useKeepThoughtsContext();
+  const thinking = view === "thinking" || keepThoughts;
   const holdsThought = useMemo(() => thinking && items.some(isThought), [thinking, items]);
   // A call in the run the reader opened keeps the run open when it folds (`members`); a choice inside
   // the run pins it (`pin`).
@@ -88,6 +91,7 @@ export function ToolRun({
   const pin = useFoldPin(disclosureKey);
   useFindReveal(items, () => setOpen(true));
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
+  const { headerRef } = fold;
   const list = useId();
   // Read once per run: the row draws again only when its version moves (App.tsx ToolActivityRow),
   // and then only a new list of calls counts again.
@@ -115,7 +119,7 @@ export function ToolRun({
         data-tool-run={disclosureKey}
         aria-expanded={open}
         aria-controls={open ? list : undefined}
-        ref={fold.headerRef}
+        ref={headerRef}
         onClick={fold.toggle}
       >
         <span className="cv-tool__icon">{runIcon(pencil ? "edited" : main)}</span>

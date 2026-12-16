@@ -174,10 +174,10 @@ fn ticks(events: &[Value]) -> Vec<u64> {
             continue;
         }
         let Some(title) = e["msg"].pointer(TITLE).and_then(Value::as_str) else { continue };
-        if let Some(at) = title.strip_prefix("tick ").and_then(|t| t.split(" at ").nth(1)) {
-            if let Ok(at) = at.parse::<u64>() {
-                seen.push(at);
-            }
+        if let Some(at) = title.strip_prefix("tick ").and_then(|t| t.split(" at ").nth(1))
+            && let Ok(at) = at.parse::<u64>()
+        {
+            seen.push(at);
         }
     }
     seen
@@ -355,7 +355,7 @@ fn run_once(n: u64, lid_s: u64) -> Run {
     let longest_gap_ms = edges.windows(2).map(|w| w[1] - w[0]).max().unwrap_or(0);
     let covered_s = (edges.len() - 2) as u64;
     if longest_gap_ms > 5_000 {
-        why.push(format!("the work stopped for {} ms while the lid was closed", longest_gap_ms));
+        why.push(format!("the work stopped for {longest_gap_ms} ms while the lid was closed"));
     }
     if covered_s * 10 < lid_s * 8 {
         why.push(format!("{covered_s} ticks in a {lid_s} s window"));

@@ -664,6 +664,15 @@ impl Translator {
                     {
                         self.dir_rules_hook(&rid, req).await;
                     }
+                    // One of the person's hook providers (hook_providers.rs): answered off
+                    // the reader, by its deadline.
+                    Some("hook_callback")
+                        if req.get("callback_id").and_then(Value::as_str).is_some_and(|id| {
+                            id.starts_with(crate::hook_providers::CALLBACK_PREFIX)
+                        }) =>
+                    {
+                        self.provider_hook(&rid, req);
+                    }
                     // A registered hook fired: answered with no decision (hook_callback.rs).
                     Some("hook_callback") => self.answer_hook_callback(&rid, req).await,
                     // Anything else (mcp_message) is declined with an error
@@ -784,6 +793,21 @@ impl Translator {
                     // A step stopped for a steer sent now (`MUX_STEP_NOW`).
                     let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
                     out.push(Message::ok(id, json!({"interrupted": ok})));
+                } else if let Some(acp) =
+                    rid.strip_prefix("mst-").or_else(|| rid.strip_prefix("mset-"))
+                {
+                    // An mcp_status or mcp_set_servers answer (`MCP_STATUS`, `MCP_SET_SERVERS`):
+                    // Claude Code's own, whole.
+                    let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
+                    out.push(if ok {
+                        Message::ok(id, inner)
+                    } else {
+                        let why = resp.get("error").and_then(Value::as_str);
+                        Message::err(
+                            id,
+                            RpcError::internal(why.unwrap_or("Claude Code refused it")),
+                        )
+                    });
                 } else if let Some(acp) = rid.strip_prefix("mcp-") {
                     // An mcp_reconnect's answer (`MCP_RECONNECT`).
                     let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
@@ -913,6 +937,15 @@ impl Translator {
                 // this prompt, whose result ends it; a stop stays in force for that turn
                 // (`cancelled` is kept).
                 let step_stopped = self.step_stopped.swap(false, Ordering::SeqCst);
+                // Who stopped that step, when no person did (`STEP_BY_WATCHDOG`): its turn ends
+                // `end_turn` and says so, never `cancelled`, which every client draws as the
+                // person's Stop.
+                let step_by = self
+                    .step_by
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                    .filter(|_| step_stopped);
                 let unread = !self.steers.lock().await.is_empty();
                 let mut carried = None;
                 // The turn a Send now ended: it ends `cancelled`, whatever the stopped step said.
@@ -957,7 +990,11 @@ impl Translator {
                     .map(|(k, _)| k.clone())
                     .collect();
                 let cancelled = self.cancelled.swap(false, Ordering::SeqCst);
-                let stop = if cancelled
+                // acpmux stopped the step, and no person's Stop came since.
+                let system_stop = step_by.is_some() && !cancelled;
+                let stop = if system_stop {
+                    "end_turn"
+                } else if cancelled
                     || sent_now
                     || (sub == "error_during_execution"
                         && line.get("result").map(Value::is_null).unwrap_or(true))
@@ -997,7 +1034,7 @@ impl Translator {
                 let continue_counts =
                     Some(self.stop_continue.lock().await.turn_ended()).filter(|_| {
                         self.stop_condition.load(Ordering::Relaxed)
-                            && crate::hub::stop_condition::continue_enabled()
+                            && crate::stop_continue::continue_enabled()
                     });
                 // And its path rules' counts, while that feature is on (path_rules.rs).
                 let path_rule_counts =
@@ -1014,6 +1051,7 @@ impl Translator {
                 // Hitting the turn limit is a normal stop, not a failure.
                 let answer = if (sub.starts_with("error") || is_error)
                     && !cancelled
+                    && !system_stop
                     && stop != "cancelled"
                     && stop != "max_turn_requests"
                 {
@@ -1047,6 +1085,12 @@ impl Translator {
                         claude.set("errors", json!(errors));
                     }
                     let mut meta = json!({"claude": claude});
+                    if let Some(by) = step_by.filter(|_| system_stop) {
+                        meta.set(
+                            "acpmux",
+                            json!({"stoppedBy": {"origin": by, "text": STEP_BY_WATCHDOG_TEXT}}),
+                        );
+                    }
                     let mut hm = serde_json::Map::new();
                     if let Some(dedupe) = dedupe_counts {
                         hm.insert("dedupe".into(), dedupe.to_json());
@@ -1061,10 +1105,7 @@ impl Translator {
                         hm.insert("cacheAlarm".into(), misses);
                     }
                     if let Some(counts) = continue_counts {
-                        hm.insert(
-                            crate::hub::stop_condition::CONTINUE_FEATURE.into(),
-                            counts.to_json(),
-                        );
+                        hm.insert(crate::stop_continue::CONTINUE_FEATURE.into(), counts.to_json());
                     }
                     if !hm.is_empty() {
                         meta.set("harnessMagic", Value::Object(hm));
