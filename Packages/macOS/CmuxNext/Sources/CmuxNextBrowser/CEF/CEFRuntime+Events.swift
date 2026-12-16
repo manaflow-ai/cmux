@@ -245,7 +245,7 @@ extension CEFRuntime {
         accessibility.attached(browser)
         signInCallbacks.attached(tab)
         // A web page live again keeps (or asks back) the web spare window and page.
-        spareWindow.webPagesChanged(runtime: self)
+        spareWindow.webPageRegistered(runtime: self)
         // An import's unpacked extensions, once the profile has a browser to load them through (after this callback).
         if extensionStores.hasPendingUnpacked(tab.profileID) {
             let profile = tab.profileID

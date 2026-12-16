@@ -17,9 +17,13 @@ import Testing
         return store
     }
 
+    /// The seek's own task, awaited: no wall-clock bound. Polling `isSeeking` for 10 s ran out in the full
+    /// simulator run, where every @MainActor suite shares the main actor with the seek's hop back to it, and the
+    /// test then read a window the seek had not filled yet (first -1, nothing shown; pr pipeline / ios on base and
+    /// cmux#83274, 2026-12-13/14). Alone, the same test passed. A seek that never ends is the hung-test watchdog's.
     static func landed(_ store: AgentChatStore) async {
-        let end = ContinuousClock.now + .seconds(10)
-        while store.isSeeking || store.isLoadingNewer, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(5)) }
+        await store.seekTask?.value
+        #expect(!store.isSeeking && !store.isLoadingNewer, "the seek ended with a page still on its way")
     }
 
     static func number(_ turn: AgentTurn?) -> Int { turn.flatMap { Int($0.id.dropFirst()) } ?? -1 }
@@ -80,5 +84,53 @@ import Testing
         await Self.landed(store)
         #expect(Self.number(store.shownTurns.first) == 40)
         #expect(store.turnsSeen == 400)
+    }
+
+    /// Jump to top in the store (Aziz, 2026-12-15): with turns still on the Mac before the oldest one
+    /// read, the window becomes the oldest page this phone holds, off its disk, and nothing is asked
+    /// of the Mac (no older page, no first page). Before, `collapseToOldest` refused while the Mac had
+    /// older turns, and the jump read the chat's first page from the Mac or went through every page.
+    @Test func theJumpToTheTopShowsTheOldestPageReadAndAsksTheMacForNothing() async throws {
+        final class Counting: AgentSessionSource {
+            let summary = AgentSessionSummary(id: "s", name: "S", harness: "claude", agentName: "Claude", cwd: "~", workspaceTitle: "w", macName: "m")
+            var asks = 0
+            var firstPageAsks = 0
+            func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
+            func send(_ intent: AgentClientIntent) {}
+            func loadEarlierHistory() { asks += 1 }
+            func loadFirstPage() { firstPageAsks += 1 }
+            var readsFirstPage: Bool { true }
+        }
+        let source = Counting()
+        let store = AgentChatStore(source: source)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "agentjumptop-\(UUID().uuidString)")
+        store.makeSpill = { RowSpill(directory: directory, pageSize: 20, maxRows: 100_000) }
+        store.makeNewerSpill = { RowSpill(directory: directory.appending(path: "newer"), pageSize: 20, maxRows: 100_000) }
+        // t0 to t99 are on the Mac; the reader read t100 to t399, and t100 to t319 went to disk.
+        store.apply(.earlierHistory(true))
+        AgentChatSpillTests.fill(store, count: 300, from: 100)
+        let original = store.turns
+        #expect(store.spillOlder(keeping: AgentChatStore.windowKeep) == 220)
+        #expect(store.earlierOnMac)
+        #expect(store.oldestOnDisk, "the oldest turn read is on disk, whatever the Mac still has")
+        #expect(source.firstPageAsks == 0, "nothing reads the chat's first page at the open")
+
+        #expect(store.collapseToOldest())
+        for _ in 0 ..< 500 where store.isLoadingNewer { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!store.isLoadingNewer)
+        #expect(store.shownTurns.first?.id == "t100", "the window starts at the oldest turn read: \(store.shownTurns.first?.id ?? "-")")
+        #expect(store.turnsOnDisk == 0)
+        #expect(!store.oldestOnDisk)
+        #expect(store.hasEarlierHistory, "t0 to t99 are still on the Mac")
+        #expect(store.earlierOnMac)
+        #expect(store.turnsSeen == 300, "every turn read is held")
+        #expect(source.asks == 0, "nothing was asked of the Mac")
+        #expect(source.firstPageAsks == 0)
+        try #require(store.shownTurns.count == 20)
+        #expect(Array(store.shownTurns) == Array(original[0 ..< 20]))
+
+        // The reader's own paging up from there reads the Mac's page before, as from any page.
+        store.loadEarlier()
+        #expect(source.asks == 1)
     }
 }

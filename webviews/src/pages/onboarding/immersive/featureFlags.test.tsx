@@ -87,7 +87,7 @@ test("StepDots dynamically toggles gated onboarding stages on and off via featur
     featureFlags: { pricingWall: false, mobileQR: false },
   });
   const { root, push } = await mount(offPayload);
-  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
+  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(4);
 
   await push(
     makePayload({
@@ -95,16 +95,17 @@ test("StepDots dynamically toggles gated onboarding stages on and off via featur
     }),
   );
   const labels = Array.from(root.querySelectorAll(".imm-dot-btn")).map((b) => b.getAttribute("aria-label"));
-  expect(labels.length).toBe(9);
-  expect(labels[4]).toContain("iPhone");
-  expect(labels[7]).toContain("Plans");
+  expect(labels.length).toBe(6);
+  expect(labels[1]).toContain("iPhone");
+  expect(labels[4]).toContain("Plans");
+  expect(labels.some((l) => l?.includes("Agents"))).toBe(false);
   expect(labels.some((l) => l?.includes("Cloud"))).toBe(false);
 
   await push(offPayload);
-  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
+  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(4);
 });
 
-test("renders MobileQR with default TestFlight URL, custom URL, and PricingWall actions", async () => {
+test("renders MobileQR with cmux.com/ios caption, App Store QR target, and PricingWall actions", async () => {
   const defaultQr = await mount(
     makePayload({
       stage: "iPhone",
@@ -113,7 +114,10 @@ test("renders MobileQR with default TestFlight URL, custom URL, and PricingWall 
       mobileQRDataURI: "data:image/png;base64,iVBORw0KGgo=",
     }),
   );
-  expect(defaultQr.root.querySelector(".imm-row-detail")?.textContent).toBe("testflight.apple.com/join/FFa4a52f");
+  expect(defaultQr.root.querySelector(".imm-row-detail")?.textContent).toBe("cmux.com/ios");
+  expect(defaultQr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.alt).toBe(
+    "QR code for https://apps.apple.com/us/app/cmux/id6783338052",
+  );
 
   const qr = await mount(
     makePayload({
@@ -122,15 +126,22 @@ test("renders MobileQR with default TestFlight URL, custom URL, and PricingWall 
       featureFlags: {
         pricingWall: false,
         mobileQR: true,
-        mobileQRURL: "https://testflight.apple.com/join/Custom99",
+        mobileQRURL: "https://apps.apple.com/us/app/cmux/id9999999999",
       },
       mobileQRDataURI: "data:image/png;base64,iVBORw0KGgo=",
-      mobileQRURL: "https://testflight.apple.com/join/Custom99",
+      mobileQRURL: "https://apps.apple.com/us/app/cmux/id9999999999",
     }),
   );
-  expect(qr.root.querySelector(".imm-card-title")?.textContent).toBe("cmux on iPhone");
-  expect(qr.root.querySelector(".imm-row-detail")?.textContent).toBe("testflight.apple.com/join/Custom99");
+  expect(qr.root.querySelector(".imm-card-title")?.textContent).toBe("Get cmux on your phone");
+  expect(qr.root.querySelector(".imm-row-detail")?.textContent).toBe("cmux.com/ios");
+  expect(qr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.alt).toBe(
+    "QR code for https://apps.apple.com/us/app/cmux/id9999999999",
+  );
   expect(qr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.src).toContain("data:image/png;base64");
+  expect(qr.root.querySelector<HTMLImageElement>(".imm-mobile-phone-img")).not.toBeNull();
+  expect(qr.root.querySelector(".imm-quiet-link")).toBeNull();
+  await act(async () => qr.root.querySelector<HTMLButtonElement>(".imm-mobile-copy-btn")?.click());
+  expect(qr.root.querySelector(".imm-row-detail")?.textContent).toBe("Copied");
   await act(async () => qr.root.querySelector<HTMLButtonElement>(".imm-primary-full")?.click());
   expect(qr.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);
 
@@ -166,7 +177,6 @@ test("renders MobileQR with default TestFlight URL, custom URL, and PricingWall 
   await act(async () => freeBtn?.click());
   expect(pricing.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);
 });
-
 
 test("does not offer GitHub Copilot in the Agents stage", async () => {
   const agents = await mount(

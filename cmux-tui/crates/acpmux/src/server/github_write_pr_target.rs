@@ -20,7 +20,7 @@ use crate::rpc::RpcError;
 pub const ENABLE_ENV: &str = "ACPMUX_GH_PR_TARGET";
 
 /// Whether this daemon's owner turned the check on ([`ENABLE_ENV`]).
-pub(super) fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     std::env::var_os(ENABLE_ENV).is_some_and(|v| v == "1")
 }
 
@@ -237,13 +237,13 @@ async fn changed_paths(cwd: Option<&str>, head: &str) -> Option<Vec<String>> {
 
 /// What the check did to a call that may go ahead: the words `gh` gets, and a warning to answer.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Target {
+pub(crate) struct Target {
     pub args: Vec<String>,
     pub warning: Option<String>,
 }
 
 /// Judge a `gh pr create|edit` call; any other call comes back as it is.
-pub(super) async fn check(args: &[String], cwd: Option<&str>) -> Result<Target, RpcError> {
+pub(crate) async fn check(args: &[String], cwd: Option<&str>) -> Result<Target, RpcError> {
     let keep = |warning: Option<String>| Target { args: args.to_vec(), warning };
     let found = words(args, &["-R", "--repo"]);
     let verb: Vec<&str> =

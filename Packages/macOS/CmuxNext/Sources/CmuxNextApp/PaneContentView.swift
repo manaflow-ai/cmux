@@ -422,7 +422,9 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
 // A terminal or page edge inside the titlebar band never moves the window; the strip, hit before this view, answers for its own empty space and the row's.
 extension PaneContentView: TitlebarPressDeciding {
     func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress { TabRowSpace(strip: stripView, pane: self).press(atWindowPoint: windowPoint) }
-    override func menu(for event: NSEvent) -> NSMenu? { TabRowSpace(strip: stripView, pane: self).menu(for: event) ?? super.menu(for: event) }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        NSMenu.withoutSystemItems(TabRowSpace(strip: stripView, pane: self).menu(for: event) ?? super.menu(for: event))
+    }
 }
 
 /// Tab switch timeline marks (cx-asb1): wall-clock ms, so a bench can line
@@ -439,6 +441,15 @@ extension PaneSwapDrag {
         self.init(strip: pane.view.stripView, pane: pane.layoutPaneID, layout: { [weak pane] in pane?.workspace?.layoutView },
                   dragKey: { [weak pane] in pane?.pane.tabs.first?.id },
                   move: { [weak pane] target in if let pane { TabMoves.movePane(pane, to: target) } },
+                  emptyDock: { [weak pane] point in
+                      guard let pane, let window = pane.view.window?.delegate as? WindowController,
+                            let target = window.emptyDockTarget(atScreen: point) else { return nil }
+                      let id = target.workspaceID, services = pane.services
+                      guard let source = pane.workspace?.workspace.id, source != id,
+                            services.machines.daemon(forWorkspace: id) === pane.daemon,
+                            !services.windows.crossesIncognito(from: source, to: id) else { return (target.page, nil) }
+                      return (target.page, { _ = TabMoves.pane(pane.pane, toWorkspace: id, services: services) })
+                  },
                   swap: { [weak pane] _, to in
                       guard let pane, let other = pane.workspace?.panes[to] else { return }
                       let swap = ActionInvocation(target: ActionTargetRef(kind: .pane, id: pane.paneKey), arguments: ["pane": .target(ActionTargetRef(kind: .pane, id: other.paneKey))])

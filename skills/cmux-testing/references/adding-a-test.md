@@ -37,6 +37,31 @@ Every `web/` source path is mapped to the web app suite by `affected_tests.py`, 
 helpers. Keep that mapping intact when adding a web test so a new path does not fall through to the planner's
 unmapped-path safety rule.
 
+## Run Python tests the way the changed-file gate runs them
+
+The **Changed test files** workflow executes each changed Python test as a file from
+the checkout root, rather than as an imported package. A test can pass with
+`python3 -m unittest` and still fail at import time in CI. For example, a Computer
+Use eval test that imports a sibling should support both entrypoints:
+
+```python
+if __package__:
+    from .routing_metrics import route_summary
+else:  # Changed test files CI invokes this file directly.
+    from routing_metrics import route_summary
+```
+
+For package-local eval tests, run both forms before pushing:
+
+```bash
+python3 evals/computer-use/cueval/routing_metrics_test.py
+(cd evals/computer-use && python3 -m unittest cueval.routing_metrics_test)
+```
+
+Use the equivalent paths for the test you changed. Keep tests discoverable and
+independent of an installed desktop for this gate. A direct-file import failure
+belongs to the changed test even when a separate module invocation passes.
+
 ## See the answer before you push
 
 ```sh

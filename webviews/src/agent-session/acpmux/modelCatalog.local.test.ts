@@ -440,7 +440,9 @@ test("the Antigravity picker shows agy's reported models with the Antigravity ma
   const { buildPickerCatalog } = await import("./modelCatalogData");
   const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const { agentBrand } = await import("../shared/agentBrand");
-  expect(BUNDLED_MODEL_CATALOG.harnesses.some(({ id }) => id === "antigravity")).toBe(false);
+  const bundledAgy = BUNDLED_MODEL_CATALOG.harnesses.find(({ id }) => id === "antigravity");
+  expect(bundledAgy?.modelSource).toBe("probe");
+  expect(bundledAgy?.models).toEqual([]);
   // agy 1.5.16's `session/new` model option, in its order.
   const reported = [
     { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },

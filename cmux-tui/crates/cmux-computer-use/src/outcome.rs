@@ -104,6 +104,10 @@ fn seen(f: &Facts) -> (Vec<String>, Vec<String>) {
         if elements > 0 {
             seen.push(format!("{elements} of its elements changed"));
         }
+        let renumbered = count(c, "renumbered");
+        if renumbered > 0 {
+            seen.push(format!("{renumbered} element(s) changed identity"));
+        }
         if count(c, "focus_moved") > 0 {
             seen.push("its keyboard focus moved".into());
         }
@@ -136,7 +140,7 @@ fn seen(f: &Facts) -> (Vec<String>, Vec<String>) {
 }
 
 /// What kept the engine from knowing that nothing happened.
-fn unknowns(f: &Facts) -> Vec<&'static str> {
+fn unknowns(f: &Facts, responsive: Option<bool>) -> Vec<&'static str> {
     let mut unknown = Vec::new();
     if f.shows.is_none() {
         unknown.push("effect may not show (button, menu item, key chord or drawn content)");
@@ -154,10 +158,20 @@ fn unknowns(f: &Facts) -> Vec<&'static str> {
                 unknown.push("not every element read");
             }
             // A first look has nothing to compare its elements with.
-            if c.get("first_look") == Some(&Value::Bool(true))
-                || ["added", "changed", "removed"].iter().any(|k| c.get(*k).is_none())
-            {
+            if c.get("first_look") == Some(&Value::Bool(true)) {
                 unknown.push("no earlier look for element comparison");
+            } else if ["added", "changed", "removed", "renumbered"]
+                .iter()
+                .any(|k| c.get(*k).and_then(Value::as_u64).is_none())
+                || c.get("focus_moved").and_then(Value::as_bool).is_none()
+            {
+                unknown.push("incomplete element comparison evidence");
+            }
+            if ["windows_opened", "windows_closed"]
+                .iter()
+                .any(|k| c.get(*k).and_then(Value::as_u64).is_none())
+            {
+                unknown.push("incomplete window comparison evidence");
             }
         }
     }
@@ -167,13 +181,23 @@ fn unknowns(f: &Facts) -> Vec<&'static str> {
     if f.outside.is_none() {
         unknown.push("other-process windows and pasteboard unread");
     }
-    if f.responsive != Some(true) {
+    if responsive != Some(true) {
         unknown.push("app did not answer accessibility after settling");
     }
     unknown
 }
 
 pub fn decide(f: &Facts) -> Verdict {
+    decide_with_responsiveness(f, || f.responsive)
+}
+
+/// The extra responsiveness request is useful only if the verdict reaches
+/// the unchanged/unknown branch. Preserve its diagnostic there while avoiding
+/// an accessibility round trip for a confirmed or visibly changed action.
+pub(crate) fn decide_with_responsiveness(
+    f: &Facts,
+    responsive: impl FnOnce() -> Option<bool>,
+) -> Verdict {
     let (mut seen, side) = seen(f);
     if f.evidence == "confirmed" {
         let mut reason = "the target reads back the intended effect".to_string();
@@ -200,7 +224,7 @@ pub fn decide(f: &Facts) -> Verdict {
             ),
         };
     }
-    let unknown = unknowns(f);
+    let unknown = unknowns(f, responsive());
     if unknown.is_empty() {
         let ms = f.settled_ms.unwrap_or(0);
         return Verdict {
@@ -212,7 +236,10 @@ pub fn decide(f: &Facts) -> Verdict {
     }
     Verdict {
         outcome: Outcome::Uncertain,
-        reason: format!("nothing visible changed, but {}; check before relying", unknown.join("; ")),
+        reason: format!(
+            "nothing visible changed, but {}; check before relying",
+            unknown.join("; ")
+        ),
     }
 }
 

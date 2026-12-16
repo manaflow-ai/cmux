@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 
 fn sh(dir: &Path, args: &[&str]) {
     let ok = Command::new("git")
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
         .args(args)
         .current_dir(dir)
@@ -111,6 +112,48 @@ fn an_item_outside_its_folders_or_a_link_is_kept() {
 }
 
 #[test]
+fn cache_roots_overlapping_the_checkout_keep_personal_files() {
+    let dir = checkout();
+    let root = dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    assert!(!crate::paused_clean::separate_cache(root, root.parent().unwrap()));
+    let alias = outside.path().join("alias");
+    std::os::unix::fs::symlink(root.join("src"), &alias).unwrap();
+    let separate = outside.path().join("cache");
+    write(&separate.join("old"), 32);
+    old(&separate.join("old"));
+    old(&root.join("src/main.rs"));
+    old(&root.join("notes.txt"));
+    let options = Options {
+        cache_roots: vec![root.to_path_buf(), root.join("src"), alias, separate.clone()],
+        ..Options::default()
+    };
+    let result = apply(root, &options, &on(root));
+    let caches: Vec<_> = result.plan.items.iter().filter(|i| i.why == Why::StaleCache).collect();
+    assert_eq!(caches.len(), 1, "{result:?}");
+    assert!(!separate.join("old").exists());
+    assert!(root.join("notes.txt").exists());
+    assert!(root.join("src/main.rs").exists());
+    assert!(!root.join("target").exists(), "ordinary ignored output stays eligible");
+}
+
+#[test]
+fn cache_overlap_is_checked_again_at_removal() {
+    let dir = checkout();
+    let root = dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let cache = outside.path().join("cache");
+    write(&cache.join("main.rs"), 1);
+    let options = Options { cache_roots: vec![cache.clone()], ..Options::default() };
+    let item = Item { path: cache.join("main.rs"), bytes: 1, why: Why::StaleCache };
+    assert!(check(root, &options, &on(root), &item).is_ok());
+    fs::rename(&cache, outside.path().join("previous")).unwrap();
+    std::os::unix::fs::symlink(root.join("src"), &cache).unwrap();
+    assert!(check(root, &options, &on(root), &item).is_err());
+    assert!(root.join("src/main.rs").exists());
+}
+
+#[test]
 fn notice_names_the_disk_past_its_included_size() {
     let plan = Plan {
         items: Vec::new(),
@@ -131,4 +174,39 @@ fn notice_names_the_disk_past_its_included_size() {
         "Auto-clean freed 1.0 GiB on the paused disk (1 build folder); the checkout was not \
          touched. It still uses 3.0 GiB past the 20.0 GiB included."
     );
+}
+
+#[test]
+fn paused_cleanup_keeps_both_sides_of_a_nested_repository_boundary() {
+    let dir = checkout();
+    let root = dir.path();
+    fs::write(root.join(".gitignore"), "target/\n.vendor/\n").unwrap();
+    let nested = root.join(".vendor/app");
+    fs::create_dir_all(&nested).unwrap();
+    sh(&nested, &["init", "-q"]);
+    write(&nested.join("Cargo.toml"), 1);
+    write(&nested.join("target/source"), 5);
+    sh(&nested, &["add", "-f", "target/source"]);
+    let child = root.join("target/child");
+    sh(root, &["worktree", "add", "--detach", child.to_str().unwrap()]);
+    fs::write(child.join("src/main.rs"), "draft").unwrap();
+    write(&root.join("other/Cargo.toml"), 1);
+    write(&root.join("other/target/debug/big"), 4096);
+
+    let out = apply(root, &Options::default(), &on(root));
+    assert_eq!(out.plan.items.len(), 1, "{out:?}");
+    assert!(!root.join("other/target").exists());
+    assert_eq!(fs::read_to_string(child.join("src/main.rs")).unwrap(), "draft");
+    assert!(nested.join("target/source").is_file());
+}
+
+#[test]
+fn paused_cleanup_rechecks_the_output_before_removal() {
+    let dir = checkout();
+    let root = dir.path();
+    let options = Options::default();
+    let item = plan(root, &options).items.pop().unwrap();
+    assert!(check(root, &options, &on(root), &item).is_ok());
+    fs::create_dir_all(root.join("target/new/.git")).unwrap();
+    assert!(check(root, &options, &on(root), &item).is_err());
 }
