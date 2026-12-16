@@ -726,7 +726,7 @@ async function main() {
   assert(env.GITHUB_EVENT_NAME === 'push' || env.GITHUB_EVENT_NAME === 'workflow_dispatch');
   if (scope === 'universal-compiled') {
     assert(
-      env.GITHUB_JOB === 'compile-universal' ||
+      env.GITHUB_JOB === 'build-universal' ||
       env.GITHUB_JOB === 'build-sign-notarize' ||
       env.GITHUB_JOB === 'build-sign-notarize-blacksmith',
       `Unexpected GITHUB_JOB for universal-compiled scope: ${env.GITHUB_JOB}`,
@@ -1039,7 +1039,7 @@ async function main() {
       assert.equal(
         manifest.archiveSha256,
         expectedUniversalArchiveSha256,
-        'Universal checkpoint archive SHA-256 does not match compile-universal output',
+        'Universal checkpoint archive SHA-256 does not match build-universal output',
       );
     }
 

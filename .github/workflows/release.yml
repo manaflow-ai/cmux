@@ -454,7 +454,7 @@ jobs:
   # uploads an AES-256-GCM authenticated unsigned universal checkpoint (holding zero signing
   # secrets), and lets build-sign-notarize thin arm64 & x86_64 in <5s and sign+notarize all
   # variants in parallel.
-  compile-universal:
+  build-universal:
     permissions:
       contents: read
       attestations: write
@@ -539,7 +539,7 @@ jobs:
         id: presign-probe
         if: inputs.resume_from != 'compile' && github.repository == 'manaflow-ai/cmux'
         timeout-minutes: 3
-        env: &compile-universal-presign-env
+        env: &build-universal-presign-env
           PRESIGN_SCOPE: universal-compiled
           CHECKPOINT_KEY: ${{ secrets.RELEASE_DMG_CHECKPOINT_KEY || secrets.NIGHTLY_DMG_CHECKPOINT_KEY }}
           RESUME_FROM: ${{ inputs.resume_from || 'auto' }}
@@ -555,7 +555,11 @@ jobs:
       - name: Initialize submodules for universal compile
         if: steps.presign-probe.outputs.hit != 'true'
         timeout-minutes: 25
-        run: git submodule update --init --recursive
+        run: |
+          set -euo pipefail
+          bash scripts/ci/init-submodule.sh ghostty
+          bash scripts/ci/init-submodule.sh ghostty-next
+          git submodule update --init --recursive
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.presign-probe.outputs.hit != 'true'
@@ -1019,7 +1023,7 @@ jobs:
           screen_helpers=(build-universal/Build/Products/Release/cmux.app/Contents/Library/*" Helper.app/Contents/MacOS/cmux-screen-sharing")
           [[ -x "${screen_helpers[0]}" ]] || { echo "no Screen Sharing helper in the app" >&2; exit 1; }
           check_expected_archs "$(/usr/bin/lipo -archs "${screen_helpers[0]}")" "$NIGHTLY_COMPILE_ARCHS"
-          # Static-only check here so compile-universal never executes bundle binaries in the release environment;
+          # Static-only check here so build-universal never executes bundle binaries in the release environment;
           # build-sign-notarize runs the full runtime handshake after signing and deleting the keychain.
           ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR" --archs "$NIGHTLY_COMPILE_ARCHS" --static-only
           SELECTED_SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version)"
@@ -1046,7 +1050,7 @@ jobs:
         id: presign-save
         if: steps.presign-probe.outputs.hit != 'true' && github.repository == 'manaflow-ai/cmux'
         timeout-minutes: 8
-        env: *compile-universal-presign-env
+        env: *build-universal-presign-env
         run: node scripts/nightly/release-presign-checkpoint.cjs save
 
       - name: Retain pre-sign unsigned universal release checkpoint artifact
@@ -1075,8 +1079,8 @@ jobs:
     # Production secrets: GitHub releases them only to protected refs (the
     # environment's deployment branch policy: main, tags v*).
     environment: release
-    needs: [resolve-release-ghostty-cli-helper, build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants, compile-universal]
-    if: ${{ !cancelled() && needs.resolve-release-ghostty-cli-helper.result == 'success' && (needs.resolve-release-ghostty-cli-helper.outputs.hit == 'true' && needs.build-ghostty-cli-helper.result == 'skipped' || needs.build-ghostty-cli-helper.result == 'success') && needs.resolve-release-cmux-tui-client.result == 'success' && needs.pick-sign-runner.result == 'success' && needs.resolve-variants.result == 'success' && (needs.compile-universal.result == 'success' || needs.compile-universal.result == 'skipped') }}
+    needs: [resolve-release-ghostty-cli-helper, build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants, build-universal]
+    if: ${{ !cancelled() && needs.resolve-release-ghostty-cli-helper.result == 'success' && (needs.resolve-release-ghostty-cli-helper.outputs.hit == 'true' && needs.build-ghostty-cli-helper.result == 'skipped' || needs.build-ghostty-cli-helper.result == 'success') && needs.resolve-release-cmux-tui-client.result == 'success' && needs.pick-sign-runner.result == 'success' && needs.resolve-variants.result == 'success' && (needs.build-universal.result == 'success' || needs.build-universal.result == 'skipped') }}
     strategy: &build-sign-notarize-strategy
       fail-fast: false
       matrix:
@@ -1141,7 +1145,7 @@ jobs:
           persist-credentials: false
           # A queued release must build the event commit, not a later branch tip.
           ref: ${{ github.sha }}
-          submodules: ${{ (needs.compile-universal.outputs.ready == 'true' || inputs.resume_from == 'sign') && 'false' || 'recursive' }}
+          submodules: ${{ (needs.build-universal.outputs.ready == 'true' || inputs.resume_from == 'sign') && 'false' || 'recursive' }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         id: release-ci-infra
@@ -1383,8 +1387,8 @@ jobs:
       - name: Download pre-sign unsigned universal checkpoint artifact
         id: presign-universal-download
         if: >-
-          needs.compile-universal.outputs.ready == 'true' &&
-          needs.compile-universal.outputs.backend == 'artifact' &&
+          needs.build-universal.outputs.ready == 'true' &&
+          needs.build-universal.outputs.backend == 'artifact' &&
           steps.checkpoint.outputs.restored != 'true' &&
           steps.guard_release_assets.outputs.skip_all != 'true' &&
           github.repository == 'manaflow-ai/cmux'
@@ -1398,7 +1402,7 @@ jobs:
       - name: Restore pre-sign unsigned release checkpoint
         id: presign-checkpoint
         if: >-
-          (inputs.resume_from != 'compile' || needs.compile-universal.outputs.ready == 'true') &&
+          (inputs.resume_from != 'compile' || needs.build-universal.outputs.ready == 'true') &&
           steps.checkpoint.outputs.restored != 'true' &&
           steps.guard_release_assets.outputs.skip_all != 'true' &&
           github.repository == 'manaflow-ai/cmux'
@@ -1406,8 +1410,8 @@ jobs:
         env: &release-presign-env
           CHECKPOINT_KEY: ${{ secrets.RELEASE_DMG_CHECKPOINT_KEY || secrets.NIGHTLY_DMG_CHECKPOINT_KEY }}
           RESUME_FROM: ${{ inputs.resume_from || 'auto' }}
-          COMPILED_IN_THIS_RUN: ${{ needs.compile-universal.outputs.ready == 'true' && '1' || '' }}
-          EXPECTED_UNIVERSAL_ARCHIVE_SHA256: ${{ needs.compile-universal.outputs.archive_sha256 }}
+          COMPILED_IN_THIS_RUN: ${{ needs.build-universal.outputs.ready == 'true' && '1' || '' }}
+          EXPECTED_UNIVERSAL_ARCHIVE_SHA256: ${{ needs.build-universal.outputs.archive_sha256 }}
           RELEASE_TAG: ${{ inputs.prepare_tag || github.ref_name }}
           CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-release-cmux-tui-client.outputs.commit }}
           CMUX_TUI_CLIENT_KEY: ${{ needs.resolve-release-cmux-tui-client.outputs.key }}
@@ -1464,9 +1468,13 @@ jobs:
           echo "$wrapper_dir" >> "$GITHUB_PATH"
 
       - name: Initialize submodules for fallback compile
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && (needs.compile-universal.outputs.ready == 'true' || inputs.resume_from == 'sign')
+        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && (needs.build-universal.outputs.ready == 'true' || inputs.resume_from == 'sign')
         timeout-minutes: 25
-        run: git submodule update --init --recursive
+        run: |
+          set -euo pipefail
+          bash scripts/ci/init-submodule.sh ghostty
+          bash scripts/ci/init-submodule.sh ghostty-next
+          git submodule update --init --recursive
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
@@ -2746,7 +2754,7 @@ jobs:
   build-sign-notarize-blacksmith:
     permissions: *build-sign-notarize-permissions
     environment: release
-    needs: [resolve-release-ghostty-cli-helper, build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants, compile-universal, build-sign-notarize]
+    needs: [resolve-release-ghostty-cli-helper, build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants, build-universal, build-sign-notarize]
     strategy: *build-sign-notarize-strategy
     env: *build-sign-notarize-env
     # The same run signs on Blacksmith when the owned Mac took build-sign-notarize but its claim gate never passed

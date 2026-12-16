@@ -470,7 +470,7 @@ class UniversalCompiledPresignHandoffTests(unittest.TestCase):
             "probe",
             probe_ws,
             self._base_env(
-                job="compile-universal",
+                job="build-universal",
                 variant="universal",
                 out=probe_out,
                 env_file=probe_env_file,
@@ -481,7 +481,7 @@ class UniversalCompiledPresignHandoffTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(parse_kv(probe_out).get("hit"), "false")
 
-        # 2. Save from compile-universal WITHOUT Sparkle or provisioning profile secrets
+        # 2. Save from build-universal WITHOUT Sparkle or provisioning profile secrets
         save_ws = self.tmp / "save-ws"
         save_ws.mkdir()
         self._seed_workspace(save_ws)
@@ -493,7 +493,7 @@ class UniversalCompiledPresignHandoffTests(unittest.TestCase):
             "save",
             save_ws,
             self._base_env(
-                job="compile-universal",
+                job="build-universal",
                 variant="universal",
                 out=save_out,
                 env_file=save_env_file,
@@ -514,7 +514,7 @@ class UniversalCompiledPresignHandoffTests(unittest.TestCase):
             "probe",
             probe_ws,
             self._base_env(
-                job="compile-universal",
+                job="build-universal",
                 variant="universal",
                 out=probe_hit_out,
                 env_file=probe_env_file,
@@ -630,14 +630,14 @@ class ReleaseWorkflowCompileOnceStructureTests(unittest.TestCase):
         cls.jobs = cls.doc["jobs"]
 
     def test_compile_universal_job_exists_and_holds_zero_signing_secrets(self):
-        self.assertIn("compile-universal", self.jobs)
-        job = self.jobs["compile-universal"]
+        self.assertIn("build-universal", self.jobs)
+        job = self.jobs["build-universal"]
         self.assertEqual((workflow_jobs.environment_spec(job) or {}).get("name"), "release")
 
         # Must hold ZERO signing secrets (APPLE_*, ASC_API_*, SPARKLE_*, CMUX_RELEASE_APP_*, etc.).
         secrets = workflow_jobs.secret_names(job)
         leaked = sorted(s for s in secrets if any(s.startswith(p) for p in SIGNING_SECRET_PREFIXES))
-        self.assertEqual(leaked, [], f"compile-universal must hold zero signing secrets, found: {leaked}")
+        self.assertEqual(leaked, [], f"build-universal must hold zero signing secrets, found: {leaked}")
 
         # Must gate on compile_once == true, resume_from != sign, and tag_route == build on push.
         job_if = str(job.get("if", ""))
@@ -656,7 +656,7 @@ class ReleaseWorkflowCompileOnceStructureTests(unittest.TestCase):
         self.assertIn("CMUX_DERIVED_DATA_SLOT", steps_by_name["Build app (Release)"]["run"])
         self.assertIn("Save pre-sign unsigned universal release checkpoint", steps_by_name)
         self.assertIn("Upload dSYMs to Sentry", steps_by_name)
-        # compile-universal runs in the release environment and must execute zero bundle binaries.
+        # build-universal runs in the release environment and must execute zero bundle binaries.
         all_runs = "\n".join(str(s.get("run", "")) for s in job["steps"] if isinstance(s, dict))
         self.assertNotIn("install-cmux-tui-client.sh", all_runs)
         self.assertIn("--static-only", steps_by_name["Verify binary architectures"]["run"])
@@ -664,18 +664,18 @@ class ReleaseWorkflowCompileOnceStructureTests(unittest.TestCase):
     def test_build_sign_notarize_and_blacksmith_twin_consume_compile_universal(self):
         for job_name in ("build-sign-notarize", "build-sign-notarize-blacksmith"):
             job = self.jobs[job_name]
-            self.assertIn("compile-universal", job["needs"], job_name)
+            self.assertIn("build-universal", job["needs"], job_name)
 
         sign_job = self.jobs["build-sign-notarize"]
         sign_if = str(sign_job.get("if", ""))
-        self.assertIn("needs.compile-universal.result == 'success'", sign_if)
-        self.assertIn("needs.compile-universal.result == 'skipped'", sign_if)
+        self.assertIn("needs.build-universal.result == 'success'", sign_if)
+        self.assertIn("needs.build-universal.result == 'skipped'", sign_if)
 
         steps = {s.get("name"): s for s in sign_job["steps"] if isinstance(s, dict)}
         restore = steps["Restore pre-sign unsigned release checkpoint"]
         self.assertIn("COMPILED_IN_THIS_RUN", restore["env"])
         self.assertIn("EXPECTED_UNIVERSAL_ARCHIVE_SHA256", restore["env"])
-        self.assertIn("needs.compile-universal.outputs.ready == 'true'", restore["if"])
+        self.assertIn("needs.build-universal.outputs.ready == 'true'", restore["if"])
 
         # Arch-matched cmux-tui installation, Sparkle key injection & provisioning profile embedding must run when needs_release_metadata == true
         for meta_step in (
@@ -689,9 +689,9 @@ class ReleaseWorkflowCompileOnceStructureTests(unittest.TestCase):
                 meta_step,
             )
 
-        # Fast non-submodule checkout when compile-universal produced the bundle
+        # Fast non-submodule checkout when build-universal produced the bundle
         checkout = steps["Checkout"]
-        self.assertIn("needs.compile-universal.outputs.ready == 'true'", str(checkout["with"]["submodules"]))
+        self.assertIn("needs.build-universal.outputs.ready == 'true'", str(checkout["with"]["submodules"]))
 
 
 if __name__ == "__main__":

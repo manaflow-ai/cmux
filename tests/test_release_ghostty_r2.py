@@ -422,7 +422,7 @@ class ReleaseWorkflowGhosttyFastPathTests(unittest.TestCase):
             "needs.resolve-release-cmux-tui-client.result": "success",
             "needs.pick-sign-runner.result": "success",
             "needs.resolve-variants.result": "success",
-            "needs.compile-universal.result": "success",
+            "needs.build-universal.result": "success",
         }
         # R2 HIT + macOS helper skipped -> signing runs.
         self.assertTrue(evaluate(sign_expr, ok_ctx))
