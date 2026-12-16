@@ -217,16 +217,16 @@ pub(crate) fn socket_option(
 }
 
 pub(crate) struct ServedMuxCleanup {
-    mux: Option<Arc<Mux>>,
+    pub(crate) mux: Option<Arc<Mux>>,
     socket_path: PathBuf,
 }
 
 impl ServedMuxCleanup {
-    fn new(mux: Arc<Mux>, socket_path: PathBuf) -> Self {
+    pub(crate) fn new(mux: Arc<Mux>, socket_path: PathBuf) -> Self {
         Self { mux: Some(mux), socket_path }
     }
 
-    fn disarm(&mut self) {
+    pub(crate) fn disarm(&mut self) {
         self.mux = None;
     }
 }
@@ -246,12 +246,12 @@ pub(crate) struct LocalOwnerEventLoop {
 }
 
 impl LocalOwnerEventLoop {
-    fn finish(mut self) -> anyhow::Result<()> {
+    pub(crate) fn finish(mut self) -> anyhow::Result<()> {
         self.stop_and_join()
     }
 
     #[cfg(test)]
-    fn stop_handle(&self) -> cmux_tui_core::MuxEventReceiver {
+    pub(crate) fn stop_handle(&self) -> cmux_tui_core::MuxEventReceiver {
         self.stop.as_ref().expect("owner event loop is active").clone()
     }
 
