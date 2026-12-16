@@ -59,6 +59,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job_deadline  # noqa: E402
+from github_job_log import job_output  # noqa: E402
 
 MAX_ATTEMPTS = 3
 CONFLICT_TITLE = "immutable-r2-conflict"
@@ -74,6 +75,49 @@ COULD_NOT_COMPILE = re.compile(r"\berror: could not compile `")
 RUNNER_CODES = frozenset({"0460", "0461", "0462", "0463", "0464", "0514", "0519", "0523", "0786"})
 RUNNER_FAULT = re.compile(r"signal: 9\b|SIGKILL|SIGSEGV|out of memory|No space left on device|\bKilled\b|"
                           r"memory allocation of \d+ bytes failed", re.IGNORECASE)
+
+
+# A local action the job's own checkout left out: the runner refuses `uses: ./PATH` with this annotation before any
+# step of the commit runs, and a re-run reads the same workflow file at the same commit, so it fails the same way
+# (2026-12-13: nightly-next run 49101962571's tree preflight, "Can't find 'action.yml' ... under
+# .github/actions/ci-infra-lay"; this workflow re-ran it and attempt 2 failed identically). The same class as
+# cmux_tui_tree_handoff.same_failure's SAME_FAILURE_SKIP, read from the annotations this script already fetches.
+MISSING_LOCAL_ACTION = re.compile(r"Can't find 'action\.yml', 'action\.yaml' or 'Dockerfile' under")
+# These files are intentionally sparse-checkout metadata for the Mac live payload. A missing one is a checkout bug,
+# not a runner failure: the same commit and workflow checkout are used by every automatic re-run.
+MISSING_CHECKOUT_PATHS = (
+    "cmux-tui/crates/cmux-rd-host",
+    "cmux-tui/Cargo.toml",
+    "web-update-keys.json",
+    "cmux.xcodeproj/project.pbxproj",
+)
+MISSING_PATH_MARKERS = ("is missing", "no such file or directory", "cannot open")
+
+
+def missing_local_action(jobs: list[dict], annotations: dict[int, list[dict]]) -> list[str]:
+    """Names of the failed jobs whose annotations say a `uses: ./PATH` action is not in their checkout."""
+    return [job.get("name") or "" for job in jobs
+            if job.get("conclusion") == "failure"
+            and any(MISSING_LOCAL_ACTION.search(str(note.get("message") or ""))
+                    for note in annotations.get(job.get("id"), []))]
+
+
+def missing_checkout_path_failure(jobs: list[dict], log_of) -> list[str]:
+    """Names of failed jobs whose output says Mac-live source metadata is missing from the sparse checkout."""
+    names = []
+    for job in jobs:
+        if job.get("conclusion") != "failure":
+            continue
+        text = log_of(job)
+        if text is None:
+            continue
+        for line in job_output(text).splitlines():
+            lowered = line.lower()
+            if (any(marker in lowered for marker in MISSING_PATH_MARKERS)
+                    and any(path.lower() in lowered for path in MISSING_CHECKOUT_PATHS)):
+                names.append(job.get("name") or "")
+                break
+    return names
 
 
 @dataclass(frozen=True)
@@ -142,8 +186,9 @@ def compile_error_failure(jobs: list[dict], log_of) -> bool:
         text = log_of(job)
         if text is None:
             continue
-        if (set(RUSTC_ERROR.findall(text)) - RUNNER_CODES and COULD_NOT_COMPILE.search(text)
-                and not RUNNER_FAULT.search(text)):
+        output = job_output(text)
+        if (set(RUSTC_ERROR.findall(output)) - RUNNER_CODES and COULD_NOT_COMPILE.search(output)
+                and not RUNNER_FAULT.search(output)):
             return True
     return False
 
@@ -155,7 +200,8 @@ def superseded(run: dict, newest: dict | None) -> bool:
 
 
 def decide(run: dict, jobs: list[dict], annotations: dict[int, list[dict]], newest: dict | None = None,
-           previous: list[dict] | None = None, compile_red: bool = False) -> Decision:
+           previous: list[dict] | None = None, compile_red: bool = False,
+           missing_checkout_red: list[str] | None = None) -> Decision:
     """Pure policy: what to do with one workflow run.
 
     NEWEST is the newest feat-cmux-next push run of the same workflow (None when it could not be read).
@@ -235,6 +281,16 @@ def decide(run: dict, jobs: list[dict], annotations: dict[int, list[dict]], newe
             "immutable R2 conflict in " + ", ".join(conflicts)
             + ": a rebuild is not byte-identical, so a retry cannot fix it",
         )
+    missing = missing_local_action(jobs, annotations)
+    if missing:
+        return Decision("skip", "a local action is missing from the checkout of " + ", ".join(missing)
+                        + ": a re-run reads the same workflow file at the same commit and fails the same way "
+                          "(SAME_FAILURE_SKIP); the fix is a commit that checks the action out")
+    if missing_checkout_red:
+        return Decision("skip", "a source path is missing from the sparse checkout of "
+                        + ", ".join(missing_checkout_red)
+                        + ": a re-run uses the same checkout and fails the same way (SAME_FAILURE_SKIP); "
+                          "the fix is a commit that checks the path out")
     if lost_daemon is not None:
         return Decision("rerun-job", "published tree needs its daemon-tested marker after runner loss", lost_daemon["id"])
     now = failure_fingerprint(jobs)
@@ -351,8 +407,20 @@ def main(argv: list[str]) -> int:
             print(f"::warning::could not read attempt {attempt - 1}'s jobs ({error}); deciding without them")
     decision = decide(run, jobs, annotations, newest, previous)
     if decision.action == "rerun-failed-jobs" and run.get("conclusion") == "failure":
-        # Logs are read only when a rerun is about to happen: one GET per failed build leg.
-        if compile_error_failure(jobs, lambda job: _log_text(f"{base}/actions/jobs/{job['id']}/logs", token)):
+        # Logs are read only when a rerun is about to happen: one GET per failed job, cached for each detector.
+        logs: dict[int, str | None] = {}
+
+        def log_of(job: dict) -> str | None:
+            job_id = int(job["id"])
+            if job_id not in logs:
+                logs[job_id] = _log_text(f"{base}/actions/jobs/{job_id}/logs", token)
+            return logs[job_id]
+
+        missing_checkout_red = missing_checkout_path_failure(jobs, log_of)
+        if missing_checkout_red:
+            decision = decide(run, jobs, annotations, newest, previous,
+                              missing_checkout_red=missing_checkout_red)
+        elif compile_error_failure(jobs, log_of):
             decision = decide(run, jobs, annotations, newest, previous, compile_red=True)
     print(f"run {args.run_id} attempt {run.get('run_attempt')}: {decision.action} ({decision.reason})")
     if decision.action == "refuse":

@@ -253,6 +253,25 @@ class ReaderTests(unittest.TestCase):
                 reader.source("a" * 12)
             graphql.assert_not_called()
 
+    def test_source_lookup_asks_for_the_sha_alone_not_a_large_commit_body(self):
+        # 2026-12-01: GET commits/PREFIX as JSON carried every file's patch, broke the
+        # 1 MB bound and failed the snapshot (job 142312359928).
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+        seen = []
+        def answer(opener, request, timeout=None):
+            seen.append(request.get_header("Accept"))
+            if request.get_header("Accept") == publication.SHA_ONLY:
+                return Response(b"a" * 40)
+            return Response(b"{" + b" " * 1_100_000 + b"}")
+        reader = publication.Reader("asc", "github")
+        with patch.object(publication.urllib.request.OpenerDirector, "open", answer):
+            self.assertEqual(reader.source("a" * 12), "a" * 40)
+        self.assertEqual(seen, [publication.SHA_ONLY])
+
     def test_graphql_fallback_requires_full_matching_sha(self):
         import urllib.error
         reader = publication.Reader("asc", "github")

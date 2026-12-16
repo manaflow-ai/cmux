@@ -86,6 +86,10 @@ const github = {
     checks: { listAnnotations: async ({ check_run_id }) => ({ data: (scenario.annotations || {})[check_run_id] || [] }) },
     git: {
       getRef: async ({ ref }) => {
+        if (ref === 'golden/compile' && scenario.goldenRef === 'throw') throw Object.assign(new Error('Bad Gateway'), { status: 502 });
+        // G7: by default refs/golden/compile is the requested commit; 'none' is a missing ref.
+        if (ref === 'golden/compile' && scenario.goldenRef === 'none') throw Object.assign(new Error('Not Found'), { status: 404 });
+        if (ref === 'golden/compile') return { data: { object: { sha: scenario.goldenRef || scenario.sha } } };
         if (ref === 'heads/feat-cmux-next') return { data: { object: { sha: scenario.sourceHead } } };
         if (ref === 'heads/nightly-next') return { data: { object: { sha: scenario.current } } };
         throw Object.assign(new Error('missing'), { status: 404 });
@@ -115,6 +119,12 @@ const github = {
       },
     },
     repos: {
+      // G7: scenario.goldenStatuses is each commit's nightly-golden/compile state.
+      listCommitStatusesForRef: async ({ ref }) => ({
+        // With no goldenStatuses every commit has a golden pass, so a fallback commit is not refused for want of one.
+        data: scenario.goldenStatuses === undefined ? [{ context: 'nightly-golden/compile', state: 'success' }]
+          : scenario.goldenStatuses[ref] ? [{ context: 'nightly-golden/compile', state: scenario.goldenStatuses[ref] }] : [],
+      }),
       // A small commit graph: compare(base...head) lists every commit reachable
       // from head and not from base (all parents), paginated, with the range's
       // files capped as GitHub caps them.
@@ -192,6 +202,16 @@ const github = {
       calls.pullsReads = (calls.pullsReads || 0) + 1;
       if (calls.pullsReads <= (scenario.pullsErrors || 0)) throw Object.assign(new Error('Server Error'), { status: scenario.pullsErrorStatus || 500 });
       return { data: scenario.commitPulls[params.commit_sha] || [] };
+    }
+    if (route === 'GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs') {
+      calls.pushRead = params;
+      if (scenario.pushRun === 'throw') throw Object.assign(new Error('Unavailable'), {status: 503});
+      return { data: { workflow_runs: scenario.pushRun ? [scenario.pushRun] : [] } };
+    }
+    if (route === 'GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs') {
+      calls.resolverRead = params;
+      if (scenario.resolver === 'throw') throw new Error('timeout');
+      return { data: { jobs: [scenario.resolver] } };
     }
     if (route === 'GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals') return { data: scenario.approvals };
     if (route === 'GET /repos/{owner}/{repo}/activity' && params.ref === 'refs/heads/nightly-next') {
@@ -429,6 +449,53 @@ def test_fallback_never_promotes_a_descendant_of_an_older_requested_sha() -> Non
     out = run(case)
     assert out["decision"]["action"] == "refuse", out
     assert "no earlier green source commit" in out["decision"]["reason"], out
+
+
+def test_a_missing_golden_ref_refuses() -> None:
+    out = run(scenario(goldenRef="none"))
+    assert out["decision"]["action"] == "refuse" and "does not exist" in out["decision"]["reason"], out
+
+
+def test_a_golden_commit_is_promoted_itself() -> None:
+    out = run(scenario(goldenRef=MID, goldenStatuses={SHA: "success"}))
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out
+
+
+def test_a_commit_without_a_golden_compile_promotes_the_golden_ref_instead() -> None:
+    # 2026-12-06: a manual promote of a commit with no golden status shipped a Release compile break.
+    out = run(scenario(goldenRef=MID, goldenStatuses={SHA: "failure"}))
+    assert out["decision"]["action"] == "promote", out
+    assert out["decision"]["sha"] == MID, out
+    assert any("newest commit known to compile" in note for note in out["notices"]), out["notices"]
+
+
+def test_a_commit_still_compiling_is_promoted_itself_without_waiting() -> None:
+    # RFD 0217: its nightly's own Release compile is the compile check; a red one publishes nothing.
+    for statuses in ({SHA: "pending"}, {}):
+        out = run(scenario(goldenRef=MID, goldenStatuses=statuses))
+        assert out["decision"]["action"] == "promote", out
+        assert out["decision"]["sha"] == SHA, out
+        assert any("without waiting" in note for note in out["notices"]), out["notices"]
+
+
+def test_an_errored_golden_compile_promotes_the_golden_ref_instead() -> None:
+    out = run(scenario(goldenRef=MID, goldenStatuses={SHA: "error"}))
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == MID, out
+
+
+def test_a_commit_the_golden_ref_is_not_under_is_refused() -> None:
+    other = "9" * 40
+    case = scenario(goldenRef=other, goldenStatuses={SHA: "failure"})
+    case["commits"].append({"sha": other, "parents": [{"sha": CURRENT}], "author": {"login": "x"},
+                            "committer": {"login": "x"}, "files": []})
+    out = run(case)
+    assert out["decision"]["action"] == "refuse", out
+    assert "no green nightly-golden/compile" in out["decision"]["reason"], out
+
+
+def test_an_unreadable_golden_ref_refuses() -> None:
+    out = run(scenario(goldenRef="throw"))
+    assert out["decision"]["action"] == "refuse" and "cannot be read" in out["decision"]["reason"], out
 
 
 def test_admission_retries_while_the_index_lags() -> None:
@@ -939,6 +1006,66 @@ def test_a_tick_past_the_gap_promotes() -> None:
     assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out["decision"]
 
 
+def queued_push(**changes):
+    # Promotion 49336241748 reached the writer with 49337388434 still waiting
+    # for its first resolver. It got a runner at 16:59:11, after the ref moved.
+    return scenario(**dict({
+        "request": f"tick:{SHA}", "requestActor": LANDING, "minGapMinutes": 5,
+        "nowIso": "2026-12-14T16:58:51Z",
+        "targetActivity": [{"timestamp": "2026-12-14T16:38:23Z", "after": CURRENT}],
+        "pushRun": {"id": 49337388434, "head_sha": CURRENT, "head_branch": "nightly-next",
+                    "event": "push", "run_attempt": 1, "status": "in_progress", "created_at": "2026-12-14T16:38:30Z"},
+        "resolver": {"name": "resolve-nightly-cmux-tui-client", "status": "queued",
+                     "created_at": "2026-12-14T16:39:26Z"},
+    }, **changes))
+
+
+def test_tick_leaves_the_current_queued_resolver_a_bounded_turn() -> None:
+    out = run(queued_push())
+    assert out["decision"]["action"] == "skip" and "49337388434" in out["decision"]["reason"], out["decision"]
+    assert out["calls"]["moves"] == 0
+    read = out["calls"]["pushRead"]
+    assert (read["workflow_id"], read["branch"], read["event"], read["per_page"]) == ("nightly.yml", "nightly-next", "push", 1)
+    assert out["calls"]["resolverRead"]["run_id"] == 49337388434
+
+
+def test_recovered_tick_also_respects_the_queue_after_candidate_selection() -> None:
+    # The real request recovered a newer evicted tick before moving nightly-next.
+    case = with_evicted(NEWER, title=f"Promote nightly-next to tick:{NEWER}")
+    case["dispatchRuns"][0].update(created_at="2026-12-14T16:44:00Z", triggering_actor={"login": LANDING})
+    waiting = queued_push(requestActor="manaflow-glaeda-route[bot]")
+    for key in ("nowIso", "targetActivity", "request", "requestActor", "minGapMinutes", "pushRun", "resolver"):
+        case[key] = waiting[key]
+    out = run(case)
+    assert out["decision"]["action"] == "skip" and out["decision"]["sha"] == NEWER, out
+    case["resolver"]["status"] = "completed"
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == NEWER, out
+
+
+def test_queue_hold_needs_current_live_first_attempt_and_positive_evidence() -> None:
+    case = queued_push()
+    for change in ({"head_sha": NEWER}, {"head_branch": "main"}, {"run_attempt": 2},
+                   {"status": "completed"}, {"event": "workflow_dispatch"}, {"created_at": "invalid"}):
+        out = run(queued_push(pushRun={**case["pushRun"], **change}))
+        assert out["decision"]["action"] == "promote" and "resolverRead" not in out["calls"], out
+    for change in ({"name": "nightly webview checks before the signer"}, {"status": "completed"},
+                   {"status": "in_progress"}, {"created_at": "2026-12-14T16:57:00Z"}, {"created_at": "invalid"}):
+        out = run(queued_push(resolver={**case["resolver"], **change}))
+        assert out["decision"]["action"] == "promote", out
+    for changes in ({"pushRun": "throw"}, {"resolver": "throw"}, {"pushRun": None}):
+        assert run(queued_push(**changes))["decision"]["action"] == "promote"
+
+
+def test_queue_hold_expires_and_cannot_replace_other_decisions() -> None:
+    for changes in ({"nowIso": "2026-12-14T17:08:30Z"}, {"request": SHA, "requestActor": "person"},
+                    {"minGapMinutes": 0}, {"requestActor": "person"}):
+        out = run(queued_push(**changes))
+        assert out["decision"]["action"] == "promote" and "resolverRead" not in out["calls"], out
+    refused = run(queued_push(treeMarkers={SHA: {"status": 404}}))
+    assert refused["decision"]["action"] == "refuse" and "pushRead" not in refused["calls"], refused
+
+
 def test_a_persons_dispatch_is_not_held_by_the_tick_gap() -> None:
     out = run(scenario(request=SHA, requestActor="teamleaderleo", minGapMinutes=5,
                        nowIso="2026-11-30T13:22:09Z", targetActivity=MOVED))
@@ -996,6 +1123,63 @@ def test_an_evicted_request_without_a_green_compile_falls_back_to_the_request() 
     assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out["decision"]
 
 
+def test_red_evicted_request_cannot_hide_a_newer_admissible_request() -> None:
+    # The newer request's golden fallback may be the current target (skip)
+    # or an older unpromoted commit (promote). Neither is the newest viable
+    # source when the original request has its own green compile.
+    for golden in (CURRENT, MID):
+        case = with_evicted(NEWER)
+        case.update(requireApproval=False, goldenRef=golden,
+                    goldenStatuses={NEWER: "failure", SHA: "success"})
+        out = run(case)
+        assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out
+        assert out["calls"]["markerReads"] == [golden, SHA], out["calls"]
+
+
+def test_red_evicted_request_checks_the_next_newest_candidate() -> None:
+    case, sha2 = two_evicted()
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "failure", sha2: "success", SHA: "success"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == sha2, out
+    assert out["calls"]["markerReads"] == [MID, sha2], out["calls"]
+
+
+def test_red_evicted_request_keeps_a_valid_fallback_when_candidates_are_red() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "failure", SHA: "failure"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == MID, out
+
+
+def test_red_evicted_request_cannot_bypass_the_original_candidates_marker_gate() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "failure", SHA: "success"},
+                treeMarkers={SHA: {"status": 200, "body": {"commit": CURRENT}}})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == MID, out
+    assert out["calls"]["markerReads"] == [MID, SHA], out["calls"]
+
+
+def test_a_green_evicted_request_needs_no_extra_admission() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=MID,
+                goldenStatuses={NEWER: "success", SHA: "success"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == NEWER, out
+    assert out["calls"]["markerReads"] == [NEWER], out["calls"]
+
+
+def test_evicted_fallback_at_the_requested_sha_reuses_admission() -> None:
+    case = with_evicted(NEWER)
+    case.update(requireApproval=False, goldenRef=SHA, goldenStatuses={NEWER: "failure"})
+    out = run(case)
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out
+    assert out["calls"]["markerReads"] == [SHA], out["calls"]
+
+
 def test_a_request_a_person_cancelled_is_not_recovered() -> None:
     out = run(with_evicted(NEWER, message="The run was canceled by @lawrencecchen."))
     assert out["decision"]["sha"] == SHA, out["decision"]
@@ -1047,18 +1231,23 @@ def test_non_macos_nightly_next_orchestration_uses_the_trusted_fast_check_fallba
         "report-nightly-failure",
     ):
         runner = str(jobs[name]["runs-on"])
-        # Owned labels since Blacksmith retired (Leo, 2026-11-29): the secret JIT VM or the Linux fleet.
-        assert "cmux-gcp-secret-jit-x64" in runner or "cmux-linux" in runner, name
+        # Owned labels since Blacksmith retired (Leo, 2026-11-29): a key-holding one-job JIT VM (the nightly's own
+        # label or the secret one) or the Linux fleet.
+        assert ("cmux-need-secret-nightly" in runner or "cmux-need-secret" in runner
+                or "cmux-linux" in runner), name
         assert runner != "ubuntu-24.04", name
     probe = yaml.safe_load((ROOT / ".github/workflows/nightly-tag-permission-probe.yml").read_text())
     # The probe holds a write token, so it runs on the secret JIT label.
-    assert "cmux-gcp-secret-jit-x64" in str(probe["jobs"]["probe"]["runs-on"])
+    assert "cmux-need-secret" in str(probe["jobs"]["probe"]["runs-on"])
     for workflow in ("nightly-next-tick.yml", "nightly-next-feed-watch.yml"):
         document = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())
         for name, job in document["jobs"].items():
             runner = str(job.get("runs-on", ""))
             if runner:
-                assert "cmux-gcp-secret-jit-x64" in runner or "cmux-linux" in runner, f"{workflow}:{name}"
+                # The owned JIT VM stays the first choice; Blacksmith or Namespace only as overflow (Leo, 2026-12-08:
+                # "why cant we just use more blacksmith and namepsace to unstuck these NOW").
+                assert ("cmux-need-secret-nightly" in runner or "cmux-need-secret" in runner
+                        or "cmux-linux" in runner), f"{workflow}:{name}"
 
 
 def test_only_the_wait_for_the_approval_is_cancellable() -> None:
@@ -1519,12 +1708,155 @@ for (const options of [{status: 401}, {remaining: '1'}, {remaining: undefined, r
     assert out["capped"]["calls"] == 1 and out["capped"]["failed"] and not out["capped"]["waits"], out
 
 
-def test_promotion_decision_uses_the_quota_isolated_read_token_when_available() -> None:
+def test_promotion_decision_reads_with_its_own_pool_and_spares() -> None:
+    # The full chain is pinned in tests/test_nightly_promote_token_pools.py.
+    assert "Mint the release App read token for the decision" in WORKFLOW
+    assert "Mint the cmux-bot spare read token" in WORKFLOW
     assert "Mint the quota-isolated read token" in WORKFLOW
-    assert "github-token: ${{ steps.read-token.outputs.token || github.token }}" in WORKFLOW
+    assert ("github-token: ${{ steps.release-read-token.outputs.token || steps.cmux-bot-token.outputs.token"
+            " || steps.read-token.outputs.token || github.token }}") in WORKFLOW
     assert "permission-actions: read" in WORKFLOW
     assert "permission-contents: read" in WORKFLOW
 
+
+
+def test_workflow_only_classifier_and_tick_gap_bypass() -> None:
+    """Workflow/release-tooling-only commits bypass tickGapWait and queuedResolverWait in promote-nightly-next.mjs,
+    while app-code and mixed commits remain held by the cadence and resolver guards."""
+    script = r"""
+const guard = await import(process.env.GUARD);
+const CURRENT = '1'.repeat(40);
+const WF_SHA = '2'.repeat(40);
+const APP_SHA = '3'.repeat(40);
+const MIXED_SHA = '4'.repeat(40);
+const NOW = Date.parse('2026-12-15T23:30:00Z');
+const ONE_MIN_AGO = new Date(NOW - 60_000).toISOString();
+const FIFTEEN_MIN_AGO = new Date(NOW - 15 * 60_000).toISOString();
+
+const wfFiles = [
+  { filename: '.github/sparse-checkout-default-path.json' },
+  { filename: '.github/workflow-job-bounds.json' },
+  { filename: '.github/workflows/stable-next.yml' },
+  { filename: 'tests/test_ci_gateway_jobs_on_linux.py' },
+];
+const appFiles = [{ filename: 'Sources/AppDelegate.swift' }];
+const mixedFiles = [
+  { filename: '.github/workflows/stable-next.yml' },
+  { filename: 'Sources/AppDelegate.swift' },
+];
+
+const unit = {
+  cmux84998: guard.classifyWorkflowOnlyFiles(wfFiles).workflowOnly,
+  releaseScript: guard.classifyWorkflowOnlyFiles([{ filename: 'scripts/release/cut-rc.sh' }]).workflowOnly,
+  appOnly: guard.classifyWorkflowOnlyFiles(appFiles).workflowOnly,
+  mixed: guard.classifyWorkflowOnlyFiles(mixedFiles).workflowOnly,
+  renameFromApp: guard.classifyWorkflowOnlyFiles([{ filename: 'scripts/ci/foo.py', previous_filename: 'Sources/Old.swift' }]).workflowOnly,
+  empty: guard.classifyWorkflowOnlyFiles([]).workflowOnly,
+  truncated: guard.classifyWorkflowOnlyFiles(Array.from({ length: 300 }, (_, i) => ({ filename: `.github/workflows/w${i}.yml` }))).workflowOnly,
+  testsOnly: guard.classifyWorkflowOnlyFiles([{ filename: 'tests/test_only.py' }]).workflowOnly,
+};
+
+function makeGithub({ filesBySha, lastMoveAt, resolverQueuedAt = null }) {
+  return {
+    request: async (route, params) => {
+      if (route.includes('/activity')) {
+        return { data: lastMoveAt ? [{ timestamp: lastMoveAt, after: CURRENT }] : [] };
+      }
+      if (route.includes('/actions/workflows/{workflow_id}/runs')) {
+        if (!resolverQueuedAt) return { data: { workflow_runs: [] } };
+        return {
+          data: {
+            workflow_runs: [{
+              id: 777, head_branch: 'nightly-next', head_sha: CURRENT, event: 'push',
+              run_attempt: 1, status: 'in_progress', created_at: resolverQueuedAt,
+            }],
+          },
+        };
+      }
+      if (route.includes('/actions/runs/{run_id}/jobs')) {
+        return {
+          data: {
+            jobs: [{ name: 'resolve-nightly-cmux-tui-client', status: 'queued', created_at: resolverQueuedAt }],
+          },
+        };
+      }
+      throw new Error(`unexpected request: ${route}`);
+    },
+    paginate: async () => [],
+    rest: {
+      git: {
+        getRef: async ({ ref }) => ({ data: { object: { sha: ref === 'heads/nightly-next' ? CURRENT : WF_SHA } } }),
+        getCommit: async () => ({ data: { message: 'normal commit', parents: [{ sha: CURRENT }] } }),
+      },
+      repos: {
+        compareCommitsWithBasehead: async ({ basehead }) => {
+          const [base, head] = basehead.split('...');
+          if (base === CURRENT && filesBySha[head]) {
+            return { data: { status: 'ahead', files: filesBySha[head] } };
+          }
+          return { data: { status: 'identical', files: [] } };
+        },
+        listCommitStatusesForRef: async () => ({
+          data: [{ context: 'nightly-golden/compile', state: 'success', target_url: 'https://github.com/manaflow-ai/cmux/actions/runs/1' }],
+        }),
+      },
+      actions: {
+        listWorkflowRuns: async () => ({ data: { workflow_runs: [] } }),
+      },
+    },
+  };
+}
+
+const filesBySha = { [WF_SHA]: wfFiles, [APP_SHA]: appFiles, [MIXED_SHA]: mixedFiles };
+const core = { notice: () => {}, warning: () => {} };
+const common = {
+  actor: 'cmux-bot[bot]', owner: 'manaflow-ai', repo: 'cmux', runId: 500,
+  surfaceText: '@require_non_lander_approver off\n', minGapMinutes: 5, now: () => NOW, core,
+  readTreeMarker: async (sha) => ({ status: 200, body: { commit: sha, key: 'a'.repeat(40), publishedBy: sha, markedBy: 'run-1' } }),
+};
+
+// Under active tick gap (last move 1 min ago < 5 min):
+// Verified tick:workflow-only: bypasses; spoofed tick:workflow-only: on app or mixed commit fails closed.
+const gapGh = makeGithub({ filesBySha, lastMoveAt: ONE_MIN_AGO });
+const wfUnderGap = await guard.decideRequest({ ...common, github: gapGh, requested: `tick:workflow-only:${WF_SHA}` });
+const appUnderGap = await guard.decideRequest({ ...common, github: gapGh, requested: `tick:workflow-only:${APP_SHA}` });
+const mixedUnderGap = await guard.decideRequest({ ...common, github: gapGh, requested: `tick:workflow-only:${MIXED_SHA}` });
+
+// Under queued resolver wait (last move >5 min ago, resolver queued 15 min):
+const queueGh = makeGithub({ filesBySha, lastMoveAt: FIFTEEN_MIN_AGO, resolverQueuedAt: FIFTEEN_MIN_AGO });
+const wfUnderQueue = await guard.decideRequest({ ...common, github: queueGh, requested: `tick:workflow-only:${WF_SHA}` });
+const appUnderQueue = await guard.decideRequest({ ...common, github: queueGh, requested: `tick:workflow-only:${APP_SHA}` });
+
+console.log(JSON.stringify({
+  unit,
+  wfUnderGap: wfUnderGap.decision.action,
+  appUnderGap: { action: appUnderGap.decision.action, reason: appUnderGap.decision.reason },
+  mixedUnderGap: { action: mixedUnderGap.decision.action, reason: mixedUnderGap.decision.reason },
+  wfUnderQueue: wfUnderQueue.decision.action,
+  appUnderQueue: { action: appUnderQueue.decision.action, reason: appUnderQueue.decision.reason },
+}));
+"""
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        cwd=ROOT, env={**os.environ, "GUARD": str(GUARD)},
+        capture_output=True, text=True, check=True,
+    )
+    out = json.loads(result.stdout)
+    assert out["unit"] == {
+        "cmux84998": True,
+        "releaseScript": True,
+        "appOnly": False,
+        "mixed": False,
+        "renameFromApp": False,
+        "empty": False,
+        "truncated": False,
+        "testsOnly": False,
+    }, out["unit"]
+    assert out["wfUnderGap"] == "promote", out
+    assert out["appUnderGap"]["action"] == "skip" and "tick gap" in out["appUnderGap"]["reason"], out
+    assert out["mixedUnderGap"]["action"] == "skip" and "tick gap" in out["mixedUnderGap"]["reason"], out
+    assert out["wfUnderQueue"] == "promote", out
+    assert out["appUnderQueue"]["action"] == "skip" and "resolver queued" in out["appUnderQueue"]["reason"], out
 
 def main() -> None:
     tests = [value for name, value in globals().items() if name.startswith("test_")]

@@ -38,7 +38,7 @@ def job(job_id, conclusion):
 
 def started(job_id, conclusion):
     """A job a runner took: it has a runner name and steps."""
-    return {**job(job_id, conclusion), "runner_name": "cmux-gcp-lane-build-x64-3", "runner_id": 41,
+    return {**job(job_id, conclusion), "runner_name": "cmux-need-l-3", "runner_id": 41,
             "steps": [{"name": "Set up job", "conclusion": "success"}]}
 
 
@@ -83,6 +83,32 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertEqual(decision.action, "refuse")
         self.assertIn("immutable", decision.reason)
         self.assertIn("job 2", decision.reason)
+
+    def test_a_missing_local_action_is_not_retried(self):
+        # nightly-next run 49101962571 (2026-12-13): the tree preflight's checkout left out
+        # .github/actions/ci-infra-lay; attempt 2 failed identically.
+        note = {"title": "", "message": "Can't find 'action.yml', 'action.yaml' or 'Dockerfile' under "
+                "'/w/cmux/cmux/.github/actions/ci-infra-lay'. Did you forget to run actions/checkout before "
+                "running your local action?"}
+        decision = retry.decide(run(head_branch="nightly-next"), tree_jobs(job(2, "failure"), job(3, "failure")),
+                                {2: [note], 3: []})
+        self.assertEqual(decision.action, "skip")
+        self.assertIn("job 2", decision.reason)
+        self.assertIn("SAME_FAILURE_SKIP", decision.reason)
+        other = retry.decide(run(head_branch="nightly-next"), tree_jobs(job(2, "failure")),
+                             {2: [{"title": "", "message": "Process completed with exit code 1."}]})
+        self.assertEqual(other.action, "rerun-failed-jobs")
+
+    def test_a_missing_sparse_source_path_is_not_retried(self):
+        log = "error: cmux-tui/crates/cmux-rd-host is missing\n"
+        jobs = tree_jobs(job(2, "failure"))
+        self.assertEqual(retry.missing_checkout_path_failure(jobs, lambda current: log), ["job 2"])
+        decision = retry.decide(run(head_branch="nightly-next"), jobs, {},
+                                missing_checkout_red=["job 2"])
+        self.assertEqual(decision.action, "skip")
+        self.assertIn("SAME_FAILURE_SKIP", decision.reason)
+        self.assertEqual(retry.missing_checkout_path_failure(
+            jobs, lambda current: "error: a temporary worker file is missing\n"), [])
 
     def test_attempt_cap(self):
         self.assertEqual(retry.decide(run(run_attempt=3), tree_jobs(job(2, "failure")), {2: []}).action, "skip")
@@ -201,7 +227,7 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertEqual(cancelled.action, "skip")
 
     def test_a_run_cancelled_before_a_runner_took_it_is_retried(self):
-        # 2026-11-19, run 44445358522 (a6082e85): its tree preflight queued on cmux-gcp-lane-build-x64 from
+        # 2026-11-19, run 44445358522 (a6082e85): its tree preflight queued on cmux-need-l from
         # 02:34Z, the queue janitor cancelled it at 04:33Z with no runner, and nothing reran it, so the commit
         # never got a manifest or the mac-live.json `cmux app try` reads. The rerun is attempt 2 (Blacksmith).
         preflight = {**job(99, "cancelled"), "name": "cmux-tui tree preflight", "runner_name": "", "steps": []}
@@ -259,9 +285,6 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertEqual(retry.decide(run(conclusion="cancelled"), [job(2, "cancelled")], {}).action, "skip")
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
 COMPILE_LOG = ("2026-11-23T20:45:31.0255786Z error[E0599]: no method named `lock_or_recover` found for struct `ChatLocks`\n"
                "2026-11-23T20:45:31.0263638Z error: could not compile `acpmux` (lib) due to 1 previous error\n")
 LEG = {"id": 5, "name": "build / build aarch64-unknown-linux-musl", "conclusion": "failure"}
@@ -290,13 +313,38 @@ class CompileErrorTests(unittest.TestCase):
             self.assertEqual(retry.main(["--repo", "o/r", "--run-id", "7"]), 0)
         return [c.args[1] for c in api.call_args_list if c.args[0] == "POST"]
 
+    def test_main_holds_a_missing_sparse_source_path(self):
+        missing = "2026-12-15T09:35:42.0000000Z error: cmux-tui/crates/cmux-rd-host is missing\n"
+        self.assertEqual(self._main(missing), [])
+
     def test_main_holds_a_compile_red_run(self):
         self.assertEqual(self._main(COMPILE_LOG), [])
 
+    def test_main_holds_compile_red_when_shell_echo_mentions_a_runner_fault(self):
+        echoed_script = (
+            "2026-12-01T17:23:23.2661000Z ##[group]Run cargo build\n"
+            "2026-12-01T17:23:23.2672297Z \x1b[36;1m# rustc was SIGKILLed in an earlier run\x1b[0m\n"
+            "2026-12-01T17:23:23.2679000Z ##[endgroup]\n"
+        )
+        self.assertEqual(self._main(echoed_script + COMPILE_LOG), [])
+
     def test_main_reruns_a_runner_fault_or_unreadable_log(self):
-        for text in ("error: process didn't exit successfully (signal: 9, SIGKILL)\n", None):
+        killed = "error: process didn't exit successfully (signal: 9, SIGKILL)\n"
+        for text in (killed, COMPILE_LOG + killed, None):
             with self.subTest(text=text):
                 self.assertEqual(self._main(text), ["https://api.github.com/repos/o/r/actions/runs/7/rerun-failed-jobs"])
+
+    def test_main_reruns_a_runner_fault_after_a_truncated_step_header(self):
+        interrupted_header = (
+            "2026-12-01T17:23:23.2661000Z ##[group]Run cargo build\n"
+            "2026-12-01T17:23:23.2672297Z \x1b[36;1mcargo build\x1b[0m\n"
+        )
+        for message in ("The runner was killed", "  The runner was killed",
+                        "##[error]The runner was killed", "##[error]\x1b[36;1mThe runner was killed\x1b[0m"):
+            with self.subTest(message=message):
+                killed = f"2026-12-01T17:23:23.2679000Z {message}\n"
+                self.assertEqual(self._main(COMPILE_LOG + interrupted_header + killed),
+                                 ["https://api.github.com/repos/o/r/actions/runs/7/rerun-failed-jobs"])
 
 
 class RateLimitTests(unittest.TestCase):
