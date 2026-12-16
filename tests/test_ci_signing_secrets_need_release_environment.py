@@ -144,13 +144,13 @@ def forwards_by_name(job: dict, secrets: set[str], dynamic: bool) -> bool:
         return False
     if not EXACT_BRANCH_REF.search(str(job.get("if", ""))):
         return False
-    passed = workflow_jobs.resolve(job).passed_secrets  # {} for `secrets: inherit` or none
-    if not passed:
+    passed = job.get("secrets")
+    if not isinstance(passed, dict):
         return False
     for secret in secrets:
         if not re.fullmatch(r"\$\{\{\s*secrets\." + re.escape(secret) + r"\s*\}\}", str(passed.get(secret, "")).strip()):
             return False
-    rest = workflow_jobs.copy_job(job, {"secrets": workflow_jobs.DROP})
+    rest = {key: value for key, value in job.items() if key != "secrets"}
     if referenced_secrets(rest)[0] & secrets:
         return False
     return called_readers_outside_environment(str(job["uses"]), secrets, dynamic) == []

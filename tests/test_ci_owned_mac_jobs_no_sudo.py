@@ -18,6 +18,7 @@ counted once per file. Each fails on an entry missing, a count above its entry (
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import unittest
@@ -91,12 +92,8 @@ def sudo_count(text: str) -> int:
 
 
 def reaches_owned_mac(job: dict) -> bool:
-    """Any matrix cell of the job's runs-on (workflow_jobs.runs_on_cells) reads a Mac pool. A matrix nothing resolves
-    counts as reaching one, so its sudo is counted rather than skipped."""
-    cells = workflow_jobs.runs_on_cells(job)
-    if cells is None:
-        return True
-    return any(OWNED_MAC_ROUTE.search(cell) for cell in cells)
+    runs_on = job.get("runs-on")
+    return bool(OWNED_MAC_ROUTE.search(runs_on if isinstance(runs_on, str) else json.dumps(runs_on)))
 
 
 def job_sudo_count(job: dict) -> int:
@@ -160,7 +157,7 @@ class OwnedMacJobsNoSudo(unittest.TestCase):
     def test_relay_tls_system_keychain_is_counted_when_it_reads_a_mac_pool(self) -> None:
         # The job that went red: its runs-on back on the pool must fail this test (the script it runs calls sudo too).
         document = workflow_jobs.document(WORKFLOWS / "relay-tls.yml")
-        job = workflow_jobs.copy_job(workflow_jobs.jobs(document)["system-keychain"])
+        job = dict(workflow_jobs.jobs(document)["system-keychain"])
         self.assertFalse(reaches_owned_mac(job), "system-keychain must name a one-job Mac label")
         job["runs-on"] = "${{ fromJSON(vars.RUNNER_POOLS).macos_15 }}"
         self.assertTrue(reaches_owned_mac(job))

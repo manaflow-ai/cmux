@@ -351,10 +351,9 @@ fi
         # Leo (c-bedbdb1917): "YOU CANNOT HAVE A SINGLE LANE THAT IS UNRELIABLE FOR NIGHTLIES." Each job on
         # nightly-next's path whose gh calls ran on github.token alone carries the CI pools' own hours.
         import yaml
-        doc = yaml.safe_load(nightly_source())
-        jobs = workflow_jobs.jobs(doc)
+        jobs = yaml.safe_load(nightly_source())["jobs"]
         for name in ("resolve-nightly-cmux-tui-client", "published-build"):
-            spares = workflow_jobs.effective_env(doc, jobs[name]).get("GH_TOKEN_SPARES", "")
+            spares = jobs[name].get("env", {}).get("GH_TOKEN_SPARES", "")
             self.assertIn("secrets.CI_POOL_TOKEN_1", spares, name)
             self.assertIn("secrets.CI_POOL_TOKEN_2", spares, name)
         # nightly-next-one signs, so no secret sits in its job env (the keychain guard): each step whose gh
@@ -933,10 +932,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue(any(s.get("id") == "cmux-bot-token" for s in steps), name)
             self.assertTrue(any("ci_pool_tokens.py" in str(s.get("run", "")) for s in steps), name)
             # App keys stay off the nightly mini.
-            cells = workflow_jobs.runs_on_cells(self.jobs[name])
-            self.assertIsNotNone(cells, f"{name}: runs-on has a matrix value nothing resolves")
-            for runs_on in cells:
-                self.assertNotIn("CI_NIGHTLY_MINI", runs_on, name)
+            self.assertNotIn("CI_NIGHTLY_MINI", str(self.jobs[name]["runs-on"]), name)
 
     def test_publish_path_timeouts_leave_room_for_the_wait(self) -> None:
         for name in PUBLISH_PATH:

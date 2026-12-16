@@ -34,10 +34,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-sys.path.insert(0, str(ROOT / "tests"))
 
 import owned_pool_sources as sources  # noqa: E402
-import workflow_jobs  # noqa: E402
 
 # A Blacksmith macOS label, a MACOS_RUNNER_* variable (runner_label_policy.py keeps
 # owned labels out of them) or a RUNNER_POOLS macos key (Blacksmith only).
@@ -97,7 +95,7 @@ def read_inputs(workflow: sources.Workflow, key: str, runs_on: str) -> set[str]:
         for producer in sources.NEEDS_OUTPUT.findall(text):
             if producer in workflow.jobs and producer not in seen:
                 seen.add(producer)
-                texts.append(str(workflow_jobs.copy_job(workflow.jobs[producer], {"name": workflow_jobs.DROP})))
+                texts.append(str({k: v for k, v in workflow.jobs[producer].items() if k != "name"}))
     return names
 
 
@@ -110,7 +108,7 @@ def pinned_jobs(tree: sources.Tree) -> dict[tuple[str, str], str]:
     pinned = {}
     for path, workflow in workflows.items():
         for key, job in workflow.jobs.items():
-            runs_on = workflow_jobs.runs_on(job)  # as written: why() follows what its text reads
+            runs_on = str(job.get("runs-on") or "")
             if not PAID_MACOS.search(strip_fork_branches(runs_on)):
                 continue
             if workflow.why(runs_on, key, set()):

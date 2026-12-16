@@ -206,7 +206,7 @@ def main():
            and "held=true" in hold.get("run", "")
            and "steps.hold.outputs.held != 'true'" in route_steps["pick"]["if"],
            "a tip under the tour gap takes no Mac")
-    _check("needs.route.outputs.base" in workflow_jobs.effective_env(workflow, jobs["tour"]).get("BASE_SHA", ""),
+    _check("needs.route.outputs.base" in workflow["jobs"]["tour"]["env"]["BASE_SHA"],
            "the tour compares the last toured tip with the new one")
 
     # The route job decides; without a wanted tour no Mac is taken and nothing is posted.

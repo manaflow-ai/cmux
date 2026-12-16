@@ -21,8 +21,6 @@ from unittest import mock
 import urllib.error
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tests"))
-import workflow_jobs  # noqa: E402
 spec = importlib.util.spec_from_file_location("artifact_download", ROOT / "scripts/ci/download-run-artifact.py")
 download = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(download)
@@ -380,9 +378,8 @@ class WorkflowTests(unittest.TestCase):
 
     def test_rc_publisher_range_miss_has_the_standard_artifact_fallback(self) -> None:
         import yaml
-        doc = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
-        job = workflow_jobs.jobs(doc)["publish-nightly"]
-        self.assertEqual(workflow_jobs.effective_env(doc, job).get("NIGHTLY_TRACK"), "${{ needs.decide.outputs.track }}")
+        job = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]["publish-nightly"]
+        self.assertEqual(job["env"]["NIGHTLY_TRACK"], "${{ needs.decide.outputs.track }}")
         steps = job["steps"]
         index = next(i for i, step in enumerate(steps) if step.get("id") == "variants-parallel")
         fast, fallback = steps[index:index + 2]

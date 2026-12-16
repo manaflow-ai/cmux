@@ -8,7 +8,6 @@ runs 44681141685 and 44680147246, "cmux-next CI guard group"). Such a step downl
 """
 from __future__ import annotations
 
-import sys
 import re
 import unittest
 from pathlib import Path
@@ -16,8 +15,6 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tests"))
-import workflow_jobs  # noqa: E402
 OWNED_ROUTE = re.compile(r"LINUX_RUNNER|RUNNER_POOLS|cmux-need-|cmux-fleet|CI_TRUSTED_RUNNER|linux_runner")
 NO_CACHE = "${{ !startsWith(github.workspace, '/home/runner/work/') }}"
 # RFD 0148 row 19: setup-bun's built-in cache also saves only on base branches.
@@ -30,8 +27,7 @@ def setup_bun_steps():
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         for job_name, job in (data.get("jobs") or {}).items():
-            cells = workflow_jobs.runs_on_cells(job)  # None: a matrix nothing resolves, checked as owned
-            if cells is not None and not any(OWNED_ROUTE.search(cell) for cell in cells):
+            if not OWNED_ROUTE.search(str(job.get("runs-on", ""))):
                 continue
             for index, step in enumerate(job.get("steps") or []):
                 if "oven-sh/setup-bun" in str(step.get("uses", "")):

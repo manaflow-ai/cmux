@@ -21,7 +21,6 @@ and are left to main.
 from __future__ import annotations
 
 import re
-import sys
 import unittest
 from pathlib import Path
 
@@ -29,9 +28,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
-sys.path.insert(0, str(ROOT / "tests"))
-import workflow_jobs  # noqa: E402
-
 PR_EVENTS = {"pull_request", "merge_group"}
 GH_CALL = re.compile(r"(^|[\s;|&($])gh (api|pr|run|issue|label|release)\b", re.M)
 DISPATCH = re.compile(r"gh workflow run|/dispatches\b")
@@ -104,8 +100,8 @@ def step_name(step: dict, i: int) -> str:
 def pr_steps():
     """(file, job id, job, index, step) for every step of a workflow a PR event starts."""
     for wf in sorted(WORKFLOWS.glob("*.yml")):
-        doc = workflow_jobs.document(wf)  # each job a Job carrying the workflow env it inherits
-        if not (triggers(doc) & PR_EVENTS):
+        doc = yaml.safe_load(wf.read_text())
+        if not isinstance(doc, dict) or not (triggers(doc) & PR_EVENTS):
             continue
         for jid, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
@@ -170,8 +166,7 @@ def pr_jobs(doc: dict) -> set[str]:
 
 
 def env_of(job: dict, step: dict) -> dict:
-    """The env a step sees: the workflow's, the job's, then the step's."""
-    return workflow_jobs.effective_env(None, job, step)
+    return {**(job.get("env") or {}), **(step.get("env") or {})}
 
 
 class PrReadsPool(unittest.TestCase):

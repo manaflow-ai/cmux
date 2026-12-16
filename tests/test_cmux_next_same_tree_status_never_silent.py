@@ -29,8 +29,6 @@ from pathlib import Path as _StepPath  # noqa: E402
 _step_sys.path.insert(0, str(_StepPath(__file__).resolve().parent))  # tests/cmux_next_step_text.py
 from cmux_next_step_text import inline_steps  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tests"))
-import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 CMUX_NEXT = WORKFLOWS / "cmux-next.yml"
 PIN = ROOT / "scripts" / "cmux-next" / "pin-cmux-tui.sh"
@@ -121,7 +119,7 @@ class StatusFromOutside(unittest.TestCase):
                 self.assertIn(f"--tier {tier}", post["run"])
                 self.assertIn("toJSON(needs)", post["env"]["NEEDS"])
                 # Not on the Mac pool whose loss it reports.
-                self.assertNotIn("macos", workflow_jobs.single_runs_on(reporter))
+                self.assertNotIn("macos", reporter["runs-on"])
                 for job in tested:
                     for step in all_jobs[job].get("steps") or []:
                         self.assertNotRegex(step.get("run") or "", STATUS_POST, f"{job} posts a status itself")

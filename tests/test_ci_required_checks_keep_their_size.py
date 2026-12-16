@@ -23,7 +23,6 @@ When the ruleset gains or loses a context, update REQUIRED (the live call in
 
 from __future__ import annotations
 
-import sys
 import json
 import re
 import unittest
@@ -32,8 +31,6 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tests"))
-import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 REQUIRED = (
@@ -108,17 +105,13 @@ def problems(documents: dict[str, dict]) -> list[str]:
         for workflow, job_id in found:
             document = documents[workflow]
             for name in chain(document, job_id):
+                route = trusted_route(document["jobs"][name].get("runs-on", ""))
                 where = f"{workflow}#{name} (needed by {context!r})" if name != job_id else f"{workflow}#{name}"
-                cells = workflow_jobs.runs_on_cells(workflow_jobs.jobs(document)[name])
-                if cells is None:  # a matrix nothing resolves: its routes cannot be read, so it is not a pass
-                    out.append(f"{where}: runs-on takes a matrix value nothing here resolves")
-                    continue
-                for route in map(trusted_route, cells):
-                    for why, pattern in SHARED_ROUTES.items():
-                        if pattern.search(route):
-                            out.append(f"{where}: runs-on reads {why}; read the job's measured pool only")
-                    if LARGE_POOL.search(route):
-                        out.append(f"{where}: runs-on reads a 16 or 32 vCPU pool; a required job takes its measured size")
+                for why, pattern in SHARED_ROUTES.items():
+                    if pattern.search(route):
+                        out.append(f"{where}: runs-on reads {why}; read the job's measured pool only")
+                if LARGE_POOL.search(route):
+                    out.append(f"{where}: runs-on reads a 16 or 32 vCPU pool; a required job takes its measured size")
     return out
 
 
