@@ -7,13 +7,10 @@
 //! fake_agent.py), 50 on each of two connections (one connection admits 64 at a time). 99 are
 //! cancelled; the agent then answers all 100. Exactly one answer reaches a client, 99 cancelled
 //! errors do, the daemon logs 99 dropped late answers, and nothing waits on the agent after.
-//!
-//! One test function: it sets this process's tracing subscriber.
 
 // Unix only until the Windows port runs the daemon (cmux::local_socket).
 #![cfg(unix)]
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};
@@ -48,18 +45,6 @@ impl std::io::Write for Captured {
 }
 
 impl Captured {
-    fn install() -> Self {
-        let captured = Self::default();
-        let writer = captured.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_env_filter(tracing_subscriber::EnvFilter::new("acpmux::cancel=debug"))
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        tracing::subscriber::set_global_default(subscriber).unwrap();
-        captured
-    }
-
     /// The logged answers that came late for a cancelled request, by the id the line names.
     fn dropped_late(&self) -> Vec<String> {
         let text = String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned();
@@ -68,6 +53,26 @@ impl Captured {
             .map(str::to_owned)
             .collect()
     }
+}
+
+#[test]
+fn cancel_logs_do_not_include_another_threads_answers() {
+    let logs = Captured::default();
+    super::cancel_trace::run(2, logs.clone(), async {
+        std::thread::spawn(|| {
+            tracing::debug!(target: "acpmux::cancel", "dropped the late answer to a cancelled request from another test");
+        })
+        .join()
+        .unwrap();
+        tokio::spawn(async {
+            tracing::debug!(target: "acpmux::cancel", "dropped the late answer to a cancelled request here");
+        })
+        .await
+        .unwrap();
+    });
+    let lines = logs.dropped_late();
+    assert_eq!(lines.len(), 1, "another test's log leaked in: {lines:?}");
+    assert!(lines[0].ends_with("here"));
 }
 
 fn hub(hold: &Path) -> Arc<Hub> {
@@ -144,9 +149,13 @@ impl Drop for Scratch {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cancelled_requests_free_their_slots_reach_the_agent_and_drop_late_answers() {
-    let logs = Captured::install();
+#[test]
+fn cancelled_requests_free_their_slots_reach_the_agent_and_drop_late_answers() {
+    let logs = Captured::default();
+    super::cancel_trace::run(2, logs.clone(), cancel_requests(logs));
+}
+
+async fn cancel_requests(logs: Captured) {
     let scratch =
         Scratch(std::env::temp_dir().join(format!("amx-cancel-{}", uuid::Uuid::new_v4())));
     std::fs::create_dir_all(&scratch.0).unwrap();

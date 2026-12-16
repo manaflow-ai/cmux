@@ -12,7 +12,6 @@
 //! - An OpenCode chat resumes through adopt too (ACP `session/load`), from
 //!   its `opencode.db`, not as a fresh chat in its folder (cx-6edj).
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::adopt::HarnessHomes;

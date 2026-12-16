@@ -113,6 +113,8 @@ public struct VerticalTabListLayout: Equatable {
     public private(set) var contentHeight: CGFloat = 0
     /// Columns of the pinned grid.
     public private(set) var pinnedColumns = 1
+    /// Index in `rows` where vertically monotonic non-pinned rows begin.
+    private var unpinnedStart = 0
 
     /// - Parameter tabs: `TabStripModel.orderedTabs` (pinned first, each group's members together).
     public init(tabs: [TabItem], groups: [TabGroupItem], showsNewTab: Bool, iconsOnly: Bool, width: CGFloat, metrics: VerticalTabListMetrics) {
@@ -123,6 +125,7 @@ public struct VerticalTabListLayout: Equatable {
         self.metrics = metrics
         var y = metrics.verticalPadding
         y = placePinned(from: y, hasMore: showsNewTab || tabs.contains { !$0.isPinned })
+        unpinnedStart = rows.count
         y = placeUnpinned(from: y)
         if showsNewTab {
             rows.append(Row(kind: .newTab, frame: CGRect(x: metrics.padding, y: y, width: rowWidth, height: metrics.rowHeight)))
@@ -208,13 +211,31 @@ public struct VerticalTabListLayout: Equatable {
 
     /// The row under `point` (content coordinates): a tile or a row whose band holds `point.y`.
     public func row(at point: CGPoint) -> Row? {
-        rows.first { row in
-            switch row.kind {
-            case .pinned: row.frame.contains(point)
-            case .separator: false
-            default: point.y >= row.frame.minY && point.y < row.frame.maxY && point.x >= 0 && point.x < width
+        if unpinnedStart > 0 {
+            let lastPinned = rows[unpinnedStart - 1]
+            if point.y < lastPinned.frame.maxY {
+                for index in 0..<unpinnedStart {
+                    let row = rows[index]
+                    if case .pinned = row.kind, row.frame.contains(point) { return row }
+                }
+                return nil
             }
         }
+        guard point.x >= 0, point.x < width, unpinnedStart < rows.count else { return nil }
+        var low = unpinnedStart
+        var high = rows.count
+        while low < high {
+            let mid = (low + high) / 2
+            if rows[mid].frame.maxY <= point.y {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        guard low < rows.count else { return nil }
+        let row = rows[low]
+        guard row.kind != .separator, point.y >= row.frame.minY, point.y < row.frame.maxY else { return nil }
+        return row
     }
 
     public func frame(of id: TabID) -> CGRect? {

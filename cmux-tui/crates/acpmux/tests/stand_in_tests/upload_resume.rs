@@ -5,7 +5,6 @@
 //! the path (Leo, 2026-10-26: "I ALREADY SAID WE NEED ARBITARRILY LARGE FILES OF ANY TYPE").
 #![cfg(unix)]
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};
@@ -25,8 +24,7 @@ const STATUS: &str = "_acpmux/file_put_status";
 const CHUNK: usize = 512 << 10;
 
 fn hub() -> Arc<Hub> {
-    let home = std::env::temp_dir().join(format!("acpmux-upload-resume-{}", std::process::id()));
-    acpmux::config::set_home_override(home);
+    crate::daemon_env::process_home();
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", FAKE], "family": "codex"}},
         "defaultHarness": "fake",

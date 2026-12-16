@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Restore the original unsigned nightly inputs",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate unsigned nightly resume provenance and routing"
+}

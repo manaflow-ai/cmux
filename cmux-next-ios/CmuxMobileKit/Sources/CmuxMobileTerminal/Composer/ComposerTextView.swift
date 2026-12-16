@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileSupport
 import SwiftUI
 import UIKit
 
@@ -32,7 +33,7 @@ struct ComposerTextView: UIViewRepresentable {
     /// Command-V): it becomes an attachment. Nil: the composer takes none.
     var onPasteAttachments: (() -> Void)?
     /// A finger on the field, at a point in its visible bounds, or nil when it lifted
-    /// (`ComposerPressObserver`): the drawn field surface lights under it.
+    /// (`ComposerFieldPress.touchWatcher`): the drawn field surface lights under it.
     var onPress: (@MainActor (CGPoint?) -> Void)?
 
     /// Classic cmux iOS's 14 lines (#41900 cut it to six; the iOS owner
@@ -75,7 +76,7 @@ struct ComposerTextView: UIViewRepresentable {
         view.accessibilityIdentifier = "terminal.composer.field"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.required, for: .vertical)
-        view.addGestureRecognizer(ComposerPressObserver { [weak coordinator = context.coordinator] point in
+        view.addGestureRecognizer(ComposerFieldPress.touchWatcher { [weak coordinator = context.coordinator] point in
             coordinator?.parent.onPress?(point)
         })
         context.coordinator.lastFocusRequest = focusRequest
@@ -137,6 +138,9 @@ struct ComposerTextView: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            #if DEBUG
+            ComposerKeyTrace.changed(textView.text)
+            #endif
             parent.text = textView.text
             (textView as? ComposerUITextView)?.updatePlaceholder()
             textView.invalidateIntrinsicContentSize()
@@ -151,6 +155,13 @@ struct ComposerTextView: UIViewRepresentable {
 /// The terminal composer's text view: Return starts a new line.
 final class ComposerUITextView: ComposerReturnTextView {
     var focusWhenInWindow = false
+
+    #if DEBUG
+    override func insertText(_ text: String) {
+        ComposerKeyTrace.key(text)
+        super.insertText(text)
+    }
+    #endif
 
     override func didMoveToWindow() {
         super.didMoveToWindow()

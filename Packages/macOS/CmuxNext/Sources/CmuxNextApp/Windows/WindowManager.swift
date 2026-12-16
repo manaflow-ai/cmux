@@ -459,7 +459,7 @@ final class WindowManager {
         let behind = behindWindows.remove(controller.state.id) != nil
         services.background.windowWillAppear(activates: !behind && ordersWindowsIn); DebugTimings.markLaunch("window.present.background_done") // leave background mode first (cx-ghagp)
         let restacks = restacking.remove(controller.state.id) != nil
-        if ordersWindowsIn, let window = controller.window, controller.state.id == launchWindowID, willPresent?(window) == true { onPresent?(controller); return enterRestoredFullScreens() }
+        if ordersWindowsIn, let window = controller.window, controller.state.id == services.onboarding.immersiveDedicatedWindowID, services.onboarding.immersiveController?.adoptDedicatedWindowBeforePresent(window) == true { onPresent?(controller); return }; if ordersWindowsIn, let window = controller.window, controller.state.id == launchWindowID, willPresent?(window) == true { onPresent?(controller); return enterRestoredFullScreens() }
         if ordersWindowsIn, let window = controller.window,
            !(restacks && WindowActivation.restack(window, in: registry.value.recency.map { self.controller(for: $0)?.window })) {
             // A restored window shown alone comes forward without key; the order keeps its saved place.
@@ -475,14 +475,14 @@ final class WindowManager {
     /// Brings a window forward (not key and no activation under
     /// `CMUX_NEXT_NO_ACTIVATE=1`).
     /// An action run without view-change permission brings nothing forward.
-    func bringToFront(_ controller: WindowController) {
+    func bringToFront(_ controller: WindowController, intent: WindowActivation.Intent = .raise) {
         guard ActionRunScope.viewChangeAllowed() else { return }
         if awaitingContent[controller.state.id] != nil {
             awaitingContent[controller.state.id] = true
             return
         }
         guard ordersWindowsIn, let window = controller.window else { return }
-        WindowActivation.show(window, .raise)
+        WindowActivation.show(window, intent)
     }
 
     func windowWillClose(_ controller: WindowController) {

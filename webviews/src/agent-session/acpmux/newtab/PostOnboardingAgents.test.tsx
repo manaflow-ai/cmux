@@ -190,6 +190,34 @@ test("shows 'Your agents are ready', orders ready agents first, uses Connect ins
   expect(document.querySelector('[data-harness="claude"] .nt-post-agents-btn')?.textContent).toBe("Connect");
 });
 
+test("Show more exposes Install for agents beyond the four suggested ones", async () => {
+  const catalog = makeCatalog(new Set());
+  for (const id of ["opencode", "kiro", "pi", "deepseek", "openclaw"]) {
+    catalog.harnesses.push({
+      id,
+      name: id,
+      brand: id,
+      acpmuxHarness: null,
+      installed: false,
+      pickable: true,
+      models: [],
+    });
+  }
+  await act(async () => {
+    root!.render(
+      <PostOnboardingAgents catalog={catalog} acpmux={[]} callNative={async () => ({})} onDismiss={() => {}} />,
+    );
+  });
+  const more = document.querySelector<HTMLButtonElement>(".nt-post-agents-more")!;
+  expect(document.querySelectorAll(".nt-post-agents-row")).toHaveLength(4);
+  await act(async () => more.click());
+  for (const id of ["kiro", "pi", "deepseek", "openclaw"]) {
+    expect(document.querySelector(`[data-harness="${id}"] .nt-post-agents-btn`)?.textContent).toContain("Install");
+  }
+  await act(async () => more.click());
+  expect(document.querySelectorAll(".nt-post-agents-row")).toHaveLength(4);
+});
+
 test("selectPostOnboardingRows filters hidden harnesses and gemini, prioritizes ready, and includes Antigravity", () => {
   const picked = selectPostOnboardingRows([
     { harness: "chief", name: "Chief", mark: "chief", status: "ready" },
@@ -254,4 +282,125 @@ test("renders immediately from preloaded initialHealthRows with zero mount harne
     { method: "harness.health", params: { id: "codex", refresh: true } },
   ]);
   expect(document.querySelector('[data-harness="codex"] .nt-post-agents-ready')?.textContent).toContain("Ready");
+});
+
+test("dedupes opencode-v2 and ignores provider aliases so OpenCode never duplicates and Antigravity appears", () => {
+  const picked = selectPostOnboardingRows([
+    { harness: "claude", name: "Claude Code", mark: "claude", status: "ready" },
+    { harness: "opencode", name: "OpenCode", mark: "opencode", status: "ready" },
+    { harness: "opencode-v2", name: "OpenCode", mark: "opencode", status: "ready" },
+    { harness: "github-copilot", name: "GitHub Copilot", mark: "opencode", status: "ready" },
+    { harness: "openrouter", name: "OpenRouter", mark: "opencode", status: "ready" },
+    { harness: "codex-app-server", name: "Codex", mark: "openai", status: "signIn", login: "codex login" },
+    { harness: "antigravity", name: "Antigravity", mark: "gemini", status: "ready" },
+  ]);
+  expect(picked.map((r) => [r.harness, r.name, r.status])).toEqual([
+    ["claude", "Claude Code", "ready"],
+    ["opencode", "OpenCode", "ready"],
+    ["antigravity", "Antigravity", "ready"],
+    ["codex-app-server", "Codex", "signIn"],
+  ]);
+});
+
+test("keeps Antigravity ready when model probe failed or when health arrives ahead of catalog", async () => {
+  const callNative = async () => ({});
+  const catalogWithProbeFailure: PickerCatalog = {
+    provisional: false,
+    harnesses: [
+      {
+        id: "claude",
+        name: "Claude Code",
+        brand: "claude",
+        installed: true,
+        pickable: true,
+        acpmuxHarness: "claude",
+        models: [],
+      },
+      {
+        id: "opencode",
+        name: "OpenCode",
+        brand: "opencode",
+        installed: true,
+        pickable: true,
+        acpmuxHarness: "opencode",
+        models: [],
+      },
+      {
+        id: "opencode-v2",
+        name: "OpenCode",
+        brand: "opencode",
+        installed: true,
+        pickable: true,
+        acpmuxHarness: "opencode-v2",
+        models: [],
+      },
+      {
+        id: "codex",
+        name: "Codex",
+        brand: "openai",
+        installed: true,
+        pickable: true,
+        acpmuxHarness: "codex",
+        models: [],
+      },
+      {
+        id: "antigravity",
+        name: "Antigravity",
+        brand: "gemini",
+        installed: true,
+        pickable: true,
+        acpmuxHarness: "antigravity",
+        unavailable: "model probe timed out",
+        probeFailed: true,
+        models: [],
+      },
+    ],
+  };
+  const preloaded = [
+    { id: "claude", auth: "unknown", verdict: "ready" },
+    { id: "opencode", auth: "unknown", verdict: "ready" },
+    { id: "opencode-v2", auth: "unknown", verdict: "ready" },
+    { id: "codex", auth: "signedOut", verdict: "installed-signed-out", login: "codex login" },
+    { id: "antigravity", auth: "signedIn", verdict: "ready" },
+  ];
+
+  await act(async () => {
+    root!.render(
+      <PostOnboardingAgents
+        catalog={catalogWithProbeFailure}
+        acpmux={makeAcpmux(new Set(["claude", "codex"]))}
+        callNative={callNative}
+        initialHealthRows={preloaded}
+        onDismiss={() => {}}
+      />,
+    );
+  });
+
+  const rows = [...document.querySelectorAll<HTMLLIElement>(".nt-post-agents-row")].map((el) => [
+    el.dataset.harness,
+    el.dataset.status,
+  ]);
+  expect(rows).toEqual([
+    ["claude", "ready"],
+    ["opencode", "ready"],
+    ["antigravity", "ready"],
+    ["codex", "signIn"],
+  ]);
+
+  // Also works when antigravity is not yet in catalog.harnesses (bundled catalog fallback).
+  const fallbackPicked = selectPostOnboardingRows(
+    [
+      { harness: "claude", name: "Claude Code", mark: "claude", status: "ready" },
+      { harness: "opencode", name: "OpenCode", mark: "opencode", status: "ready" },
+      { harness: "codex", name: "Codex", mark: "openai", status: "signIn" },
+    ],
+    false,
+    { antigravity: { id: "antigravity", auth: "signedIn", verdict: "ready" } },
+  );
+  expect(fallbackPicked.map((r) => [r.harness, r.status])).toEqual([
+    ["claude", "ready"],
+    ["opencode", "ready"],
+    ["antigravity", "ready"],
+    ["codex", "signIn"],
+  ]);
 });

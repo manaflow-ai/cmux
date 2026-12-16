@@ -78,6 +78,11 @@ fn main() -> anyhow::Result<()> {
         any(target_env = "musl", feature = "mimalloc-gnu")
     ))]
     tune_allocator();
-    // SAFETY: the first statement of main; no other thread runs yet.
+    // `acpmux task-wait ARGS` execs the standalone tool before anything else starts
+    // (`cli/task_wait.rs`).
+    if let Some(args) = acpmux::cli::task_wait::forwarded_args(std::env::args_os()) {
+        return acpmux::cli::task_wait::run(args);
+    }
+    // SAFETY: the first statement of main that runs the CLI; the forward above starts no thread.
     unsafe { acpmux::cli::entry::process_main() }
 }

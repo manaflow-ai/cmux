@@ -1,6 +1,5 @@
 //! `_acpmux/stats` (hq#1920): the fold over session logs.
 
-use crate::daemon_env;
 // This process starts no agent.
 
 use acpmux::config::Config;
@@ -474,7 +473,8 @@ async fn restart_ends_a_lost_wait_for_stats() {
     let events = hub.events("w", 0, 100).unwrap();
     let last = events.last().unwrap();
     assert_eq!(last.kind, "status", "{events:?}");
-    assert_eq!(last.msg, json!({"status": "idle", "detail": "restart"}));
+    // Recovery writes it, so it carries the recovery mark (restore_writer::RECOVERY_MARK, #76662).
+    assert_eq!(last.msg, json!({"status": "idle", "detail": "restart", "_acpmuxRecovery": true}));
     let range = options(acpmux::store::now_ms(), 366);
     assert_eq!(hub.stats(&range).unwrap().waiting_ms, 0);
 }

@@ -141,6 +141,11 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
         }
     }
 
+    /// True when the navigation guard cancelled a main-frame navigation for a store reroute.
+    var isNavigationReroute: Bool {
+        if case .navigationReroute = self { true } else { false }
+    }
+
     init(kind: Int32, browser: Int32, request: Int32, a: Int64, b: Int64, s1: String, s2: String) {
         switch kind {
         case 1: self = .contextInitialized

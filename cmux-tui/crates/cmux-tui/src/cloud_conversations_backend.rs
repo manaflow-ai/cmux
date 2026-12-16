@@ -478,7 +478,7 @@ enum Attempt<T> {
 async fn reconnecting<T, F, Fut>(bound: Duration, mut attempt: F) -> Result<T, TransportError>
 where
     F: FnMut(Duration) -> Fut,
-    Fut: std::future::Future<Output = Attempt<T>>,
+    Fut: Future<Output = Attempt<T>>,
 {
     let deadline = tokio::time::Instant::now() + bound;
     loop {

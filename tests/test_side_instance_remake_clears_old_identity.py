@@ -123,6 +123,34 @@ class SideInstanceRemakeTests(unittest.TestCase):
         self.assertEqual([p for p in state if not p.exists()], [])
         self.assertIn(f"bundle={first['bundle']}", (self.tmp / "side/pr-1/.side-instance").read_text())
 
+    def test_process_in_another_bundle_with_similar_path_does_not_prevent_remake(self):
+        nightly = self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next")
+        args = ["bash", str(SCRIPT), "make", "pr-1", "--from", str(nightly), "--keep-icon"]
+        subprocess.run(args, env=self.env, check=True, capture_output=True, text=True)
+        marker = self.tmp / "side/pr-1/.side-instance"
+        copy = dict(line.split("=", 1) for line in marker.read_text().splitlines())["app"]
+        # A foreign app's executable path contains the copy path as a suffix.
+        ps = self.tmp / "bin/ps"
+        ps.write_text(f"#!/bin/sh\necho '  4242 /other{copy}/Contents/MacOS/cmux'\n")
+        ps.chmod(0o755)
+        result = subprocess.run(args, env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_list_does_not_report_a_recorded_helper_as_the_app(self):
+        root = self.tmp / "side/pr-1"
+        root.mkdir(parents=True)
+        app = self.app("copy", "com.cmuxterm.app.nightly.side-pr-1", "cmux-next")
+        (root / ".side-instance").write_text(f"app={app}\n")
+        (root / "pid").write_text("4242\n")
+        ps = self.tmp / "bin/ps"
+        for executable, expected in [("cmux-daemon", "(stopped)"), ("cmux", "(running, pid 4242)")]:
+            with self.subTest(executable=executable):
+                ps.write_text(f"#!/bin/sh\necho '{app}/Contents/MacOS/{executable}'\n")
+                ps.chmod(0o755)
+                result = subprocess.run(["bash", str(SCRIPT), "list"], env=self.env, check=True,
+                                        capture_output=True, text=True)
+                self.assertIn(expected, result.stdout)
+
     def test_a_copy_shows_the_sim_icon_and_keep_icon_keeps_the_original(self):
         """Leo, 2026-11-22: "for our 'fake shell offline simulator of the app' type things, maybe we ought to give them
         different icons?" A copy's Dock icon was the NIGHTLY's (CFBundleIconName in Assets.car)."""
@@ -184,6 +212,18 @@ class SideInstanceRemakeTests(unittest.TestCase):
         plain = plistlib.load(open(Path(self.make(nightly)["app"]) / "Contents/Info.plist", "rb"))["LSEnvironment"]
         self.assertNotIn("CMUX_CAPTURE_SHELL_HOME", plain)
         self.assertFalse(home.exists())
+
+    def test_bundle_env_overrides_the_source_launch_environment(self):
+        nightly = self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next")
+        source = plistlib.load(open(nightly / "Contents/Info.plist", "rb"))
+        source["LSEnvironment"]["CLOUD_ENVIRONMENTS_ENABLED"] = "false"
+        plistlib.dump(source, open(nightly / "Contents/Info.plist", "wb"))
+        subprocess.run(["bash", str(SCRIPT), "make", "pr-1", "--from", str(nightly),
+                        "--bundle-env", "CLOUD_ENVIRONMENTS_ENABLED=true"],
+                       env=self.env, check=True, capture_output=True, text=True)
+        copy = Path(dict(line.split("=", 1) for line in (self.tmp / "side/pr-1/.side-instance").read_text().splitlines())["app"])
+        env = plistlib.load(open(copy / "Contents/Info.plist", "rb"))["LSEnvironment"]
+        self.assertEqual(env["CLOUD_ENVIRONMENTS_ENABLED"], "true")
 
     def test_remove_clears_the_current_identity(self):
         ident = self.make(self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next"))

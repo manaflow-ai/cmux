@@ -22,6 +22,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
+from nightly_workflow_text import nightly_text  # noqa: E402  (moved nightly-steps bodies back inline)
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
@@ -76,7 +78,7 @@ if [ -n "${READS_STDIN:-}" ]; then cat; fi
 
 
 class Harness:
-    def __init__(self, refusals: int = 0, **env: str) -> None:
+    def __init__(self, refusals: int = 0, *, real_sleep: bool = False, **env: str) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         self.state = base / "state"
@@ -87,6 +89,12 @@ class Harness:
         fake = real / "gh"
         fake.write_text(FAKE_GH)
         fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        if not real_sleep:
+            # Keep the actual wrapper and its budget ledger, but record requested delays
+            # instead of waiting out the fake GitHub reset.
+            sleep = real / "sleep"
+            sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+            sleep.chmod(0o755)
         self.runner_temp = base / "runner-temp"
         self.runner_temp.mkdir()
         self.github_path = base / "github_path"
@@ -117,8 +125,8 @@ class Harness:
 
 
 class WrapperTests(unittest.TestCase):
-    def harness(self, refusals: int = 0, **env: str) -> Harness:
-        h = Harness(refusals, **env)
+    def harness(self, refusals: int = 0, *, real_sleep: bool = False, **env: str) -> Harness:
+        h = Harness(refusals, real_sleep=real_sleep, **env)
         self.addCleanup(h.tmp.cleanup)
         return h
 
@@ -129,8 +137,50 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(h.gh("api", "repos/o/r").stdout, "ok api repos/o/r\n")
         self.assertEqual(h.calls(), ["call api repos/o/r"])
 
+    def test_api_log_reserve_refusal_reaches_the_installed_retry_wrapper(self) -> None:
+        h = self.harness()
+        real = Path(h.env["PATH"].split(":")[0]) / "gh"
+        real.write_text(r'''#!/bin/bash
+if [ "$*" = "workflow run cmux-tui-artifacts.yml" ]; then
+  echo "$GH_TOKEN" >> "$FAKE_STATE/dispatches"
+  echo "dispatched"
+elif [ "$1 $2" = "api rate_limit" ]; then
+  if [ "$GH_TOKEN" = job ]; then left=0; else left=1000; fi
+  printf '5000\t%s\t%s\n' "$left" "$(($(date +%s) + 60))"
+fi
+''')
+        github_env = h.github_path.with_name("github_env")
+        h.github_path.write_text("")
+        env = {
+            **h.env,
+            "BASH_ENV": str(SCRIPT.parent / "api_call_log" / "env.sh"),
+            "GITHUB_ENV": str(github_env),
+            "RUNNER_OS": "macOS" if sys.platform == "darwin" else "Linux",
+            "GH_TOKEN": "job",
+            "GH_TOKEN_SPARES": "app",
+        }
+        subprocess.run(["bash", str(SCRIPT), "--install"], env=env, check=True,
+                       capture_output=True, text=True, timeout=30)
+
+        # The runner applies GITHUB_PATH and GITHUB_ENV before a fresh shell loads BASH_ENV again.
+        env["PATH"] = f"{h.github_path.read_text().strip()}:{env['PATH']}"
+        if github_env.exists():
+            env.update(line.split("=", 1) for line in github_env.read_text().splitlines())
+        result = subprocess.run(["bash", "-ec", "gh workflow run cmux-tui-artifacts.yml"],
+                                env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "dispatched\n")
+        self.assertEqual((h.state / "dispatches").read_text().splitlines(), ["app"])
+        pending = h.runner_temp / "api-call-log" / "pending.log"
+        audit = result.stderr + (pending.read_text() if pending.exists() else "")
+        self.assertEqual(audit.count("job-token-reserve: gh-shim"), 1, audit)
+        self.assertEqual(audit.count("GH workflow run [gh tok="), 2, audit)
+        self.assertIn("gh-refused\t", audit)
+        self.assertEqual(h.waited(), 0)
+
     def test_a_rate_limited_call_waits_and_succeeds(self) -> None:
-        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="1")
+        # Retain one real successful sleep/retry path alongside the logical schedule tests.
+        h = self.harness(refusals=1, real_sleep=True, GH_BUDGET_WAIT_MAX_SECONDS="1")
         result = h.gh("release", "upload", "v1", "a.dmg")
         self.assertEqual(result.returncode, 0, result)
         self.assertEqual(result.stdout, "ok release upload v1 a.dmg\n")
@@ -196,12 +246,13 @@ class WrapperTests(unittest.TestCase):
 
     def test_every_workflow_install_names_its_job_time_limit(self) -> None:
         # A wait with no idea of the job's timeout-minutes runs into it. nightly.yml's installs are shared
-        # anchored steps across jobs of 75 minutes and more, so they keep the job total alone.
+        # anchored steps across jobs of 75 minutes and more, so they keep the job total alone; nightly-build-app.yml
+        # is build-nightly-app moved out of nightly.yml, with copies of those same steps.
         import yaml
         install = re.compile(r'gh_budget_wait\.sh"? --install\b(?P<rest>[^;\n]*)')
         seen = 0
         for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
-            if path.name == "nightly.yml":
+            if path.name in ("nightly.yml", "nightly-build-app.yml"):
                 continue
             jobs = yaml.safe_load(path.read_text())["jobs"]
             for name, job in jobs.items():
@@ -224,6 +275,8 @@ class WrapperTests(unittest.TestCase):
         markers = [json.loads(m.group(1)) for m in re.finditer(r"CMUX-WAIT (\{.*\})", result.stderr)]
         self.assertEqual(markers, [{"on": "github-api-budget", "class": "quota", "bound_s": 1, "waited_s": 1}])
         self.assertNotIn("CMUX-WAIT", result.stdout)
+        self.assertEqual(self.slept(h), ["1"], "the actual wait request must reach the fixture recorder")
+        self.assertEqual(h.waited(), 1)
         # A caller merging stderr into stdout compares it exactly, so it gets no marker.
         out = subprocess.run(["bash", "-c", f'"{h.shim}" api x 2>&1'], env=h.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.stdout, "ok api x\n")
@@ -298,7 +351,7 @@ class WrapperTests(unittest.TestCase):
         # Leo (c-bedbdb1917): "YOU CANNOT HAVE A SINGLE LANE THAT IS UNRELIABLE FOR NIGHTLIES." Each job on
         # nightly-next's path whose gh calls ran on github.token alone carries the CI pools' own hours.
         import yaml
-        jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly.yml").read_text())["jobs"]
+        jobs = yaml.safe_load(nightly_source())["jobs"]
         for name in ("resolve-nightly-cmux-tui-client", "published-build"):
             spares = jobs[name].get("env", {}).get("GH_TOKEN_SPARES", "")
             self.assertIn("secrets.CI_POOL_TOKEN_1", spares, name)
@@ -445,7 +498,7 @@ class WrapperTests(unittest.TestCase):
 
     def test_a_wait_is_counted_before_it_sleeps(self) -> None:
         # A caller's timeout can kill the wrapper mid-wait; the wait must already be in the ledger.
-        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="30")
+        h = self.harness(refusals=1, real_sleep=True, GH_BUDGET_WAIT_MAX_SECONDS="30")
         with self.assertRaises(subprocess.TimeoutExpired):
             subprocess.run([str(h.shim), "api", "repos/o/r"], env=h.env, capture_output=True,
                            text=True, timeout=3)
@@ -589,9 +642,24 @@ class WrapperTests(unittest.TestCase):
             with self.subTest(answer=answer):
                 h = self.probing([answer])
                 result = self.backoff_probe(h, "2")
-                self.assertEqual(self.slept(h), ["120"])
+                self.assertEqual(self.slept(h), ["360"])
                 self.assertEqual(h.calls(), [f"probe {self.PROBE}", "rate_limit"])
-                self.assertIn("the attestation failed (try 2), likely the API rate limit", result.stderr)
+                self.assertIn("the attestation failed (try 2) and GitHub answers", result.stderr)
+                self.assertIn("likely an outage", result.stderr)
+
+    def test_backoff_probe_outage_schedule_outlasts_a_tlog_outage(self) -> None:
+        # Run 48736278181 (2026-12-11): Sigstore's transparency log answered 500 to tries 2-4 while GitHub answered
+        # the probe; 60/120/240 s gave up after 7 min. Now 180, 360, 720 s (21 min), capped at 900 s a try.
+        answered = '404||{"message": "Not Found"}'
+        h = self.probing([answered] * 4, total="3000")
+        for try_number in ("1", "2", "3", "4"):
+            self.backoff_probe(h, try_number)
+        self.assertEqual(self.slept(h), ["180", "360", "720", "900"])
+        # GH_BUDGET_OUTAGE_BACKOFF_SECONDS sets the first wait.
+        h = self.probing([answered], total="3000")
+        h.env["GH_BUDGET_OUTAGE_BACKOFF_SECONDS"] = "30"
+        self.backoff_probe(h, "1")
+        self.assertEqual(self.slept(h), ["30"])
 
     def test_backoff_probe_is_bounded_by_the_job_total_and_never_fails(self) -> None:
         held = f"403|X-RateLimit-Remaining: 0;X-RateLimit-Reset: {self.NOW + 3000}|{self.PRIMARY}"
@@ -615,8 +683,8 @@ class WrapperTests(unittest.TestCase):
 # Jobs on the nightly publish path whose gh calls go through the wrapper.
 PUBLISH_PATH = (
     "resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
-    "find-nightly-next-recovery", "recover-nightly-next-notarization", "publish-nightly", "publish-nightly-next-github", "keep-published-dsyms",
-    "generate-nightly-deltas", "republish-nightly-deltas", "published-in", "sign-release-notes",
+    "find-nightly-next-recovery", "publish-nightly", "publish-nightly-next-github", "keep-published-dsyms",
+    "republish-nightly-deltas", "published-in", "sign-release-notes",
     "publish-release-notes", "publish-nightly-reel", "build-nightly-app",
     # The dispatches: run 42726398544's dispatch failed on "HTTP 403: API rate limit exceeded for
     # installation" and nothing published for two hours (2026-11-10). A refused dispatch did nothing on
@@ -626,6 +694,8 @@ PUBLISH_PATH = (
     # installation" in tail run 45925996466, and build 4592220755201 got no release notes (2026-11-27).
     "published-build",
 )
+# generate-nightly-deltas is off the publish path: it makes no GitHub call. build-nightly-deltas hands
+# it the base DMGs it fetched (RFD 0217, docs/ci/nightly-workflow-notes/2026-12-15-signer-deltas-no-github-calls.md).
 # A dispatch that must never wait through a rate limit, so its job is not on the publish path: nightly-next-one's
 # tick ask right before notarization (docs/ci/nightly-workflow-notes.md#note-26). Waiting would hold the build; a
 # missed ask costs at most the tick's 5-minute cron, and wake-nightly-next-tick asks again at the job's end.
@@ -704,6 +774,9 @@ SHARED_TOKEN_ONLY = {
     ("prepare-nightly-variant", "Download signing inputs (parallel)"),
     ("prepare-nightly-variant", "Verify shipped libintl has its source"),
     ("find-nightly-next-recovery", "List newer pending nightly-next notarizations"),
+    # RFD 0217: the signer's artifact downloads and lineage reads moved here, onto the finder's job token (its
+    # release secrets stay the routing App and cmux-bot); recover-nightly-next-notarization makes no gh call.
+    ("find-nightly-next-recovery", "Stage the pending notarizations for the signer"),
     # The tail's first job runs secret-free on the nightly's Linux label (no App keys there), so its two reads
     # go on github.token and wait through a refusal instead (tail run 45925996466 lost a build's notes on one).
     ("published-build", "Check the run that published"),
@@ -754,7 +827,7 @@ class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         import yaml
-        cls.jobs = yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))["jobs"]
+        cls.jobs = yaml.safe_load(nightly_source())["jobs"]
 
     def test_publish_path_jobs_install_the_wrapper_before_their_gh_calls(self) -> None:
         for name in PUBLISH_PATH:
@@ -762,7 +835,9 @@ class WorkflowTests(unittest.TestCase):
             installs = [i for i, s in enumerate(steps) if INSTALL.search(str(s.get("run", "")))]
             self.assertEqual(len(installs), 1, name)
             at = installs[0]
-            self.assertTrue(any("actions/checkout" in str(s.get("uses", "")) for s in steps[:at]), name)
+            # A signer job with no checkout admits the workflow commit's scripts by digest (RFD 0217).
+            self.assertTrue(any("actions/checkout" in str(s.get("uses", "")) or s.get("id") == "signer-scripts"
+                                for s in steps[:at]), name)
             # A token only git reads (FETCH_TOKEN: the warm builder's checkout) spends no REST budget.
             later_gh = [i for i, s in enumerate(steps)
                         if "github.token" in str({k: v for k, v in (s.get("env") or {}).items() if k != "FETCH_TOKEN"})
@@ -802,8 +877,14 @@ class WorkflowTests(unittest.TestCase):
 
     def test_the_failure_close_waits_through_a_rate_limit(self) -> None:
         # Run 45823496118's close-nightly-failure-issue died on "API rate limit exceeded" (2026-11-26). It has no
-        # checkout, so its github-script carries the same wrap inline.
-        scripts = [s for s in self.jobs["close-nightly-failure-issue"]["steps"] if "github-script" in str(s.get("uses", ""))]
+        # checkout, so its github-script carries the same wrap inline. Since cmux#80787 the job calls
+        # nightly-close-failure-issue.yml (a same-run workflow_call); its steps are that callee's job of the same name.
+        job = self.jobs["close-nightly-failure-issue"]
+        callee = job.get("uses", "")
+        if callee.startswith("./.github/workflows/"):
+            import yaml
+            job = yaml.safe_load((ROOT / callee[2:]).read_text())["jobs"]["close-nightly-failure-issue"]
+        scripts = [s for s in job["steps"] if "github-script" in str(s.get("uses", ""))]
         self.assertTrue(scripts)
         for step in scripts:
             script = step["with"]["script"]
@@ -915,7 +996,11 @@ class WorkflowTests(unittest.TestCase):
         for step in steps:
             self.assertNotIn("gh_budget_wait", str(step.get("run", "")), step.get("name"))
             self.assertNotIn("attest-build-provenance", str(step.get("uses", "")), step.get("name"))
-        sign = steps[names.index("Sign the SSH daemon provenance offline")]
+        # nightly.yml runs the sign step as scripts/ci/nightly-steps/inline-11-*.sh to stay under GitHub's size
+        # limit: read its commands in place.
+        import yaml
+        expanded = yaml.safe_load(nightly_text())["jobs"]["attest-nightly-remote-daemon"]["steps"]
+        sign = expanded[[s.get("name") for s in expanded].index("Sign the SSH daemon provenance offline")]
         self.assertIn("scripts/ci/attest-offline/sign.mjs", sign["run"])
         self.assertIn("remote-daemon-assets/cmuxd-remote-*", sign["run"])
         self.assertNotIn("GH_TOKEN", sign.get("env", {}))

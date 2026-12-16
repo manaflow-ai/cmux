@@ -61,6 +61,7 @@ impl Hub {
         let (peer_notices, peer_notices_rx) = mpsc::channel(4096);
         let peers_cfg = config.peers.clone();
         let handoffs = handoff::Handoffs::open(store.handoff_dir());
+        let reply_to_dir = store.handoff_dir().map(|d| d.with_file_name("reply-to"));
         // Loaded now, so a forced `sessions.allowFullAccess` off holds from the first request
         // after a restart, before the app pushes again (`start_mode_state.rs`).
         let start_mode_state =
@@ -115,12 +116,15 @@ impl Hub {
             store: Box::new(crate::store::ForkView::new(store)),
             mailbox,
             forum: std::sync::OnceLock::new(),
+            artifacts: std::sync::OnceLock::new(),
             forum_hosted: std::sync::OnceLock::new(),
             sessions: StdMutex::new(HashMap::new()),
             evicted: Default::default(),
             deleted: Default::default(),
+            reply_to: StdMutex::new(crate::reply_to::Table::at(reply_to_dir)),
             spoken_handle_renames: StdMutex::new(()),
             live_session_ids: StdMutex::new(std::collections::HashSet::new()),
+            agent_session_ids: StdMutex::new(std::collections::HashSet::new()),
             closed_summary_cache: StdMutex::new(Default::default()),
             live_row_cache: StdMutex::new(Default::default()),
             chat_activity_cache: Default::default(),
@@ -128,6 +132,8 @@ impl Hub {
             rows: Default::default(),
             #[cfg(test)]
             closed_summary_builds: AtomicU64::new(0),
+            #[cfg(test)]
+            cloud_vm_for_test: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             closed_summary_parses: AtomicU64::new(0),
             #[cfg(test)]
@@ -169,6 +175,7 @@ impl Hub {
             child_tags: Default::default(),
             peer_leases: StdMutex::new(HashMap::new()),
             peer_cache_writers: StdMutex::new(HashMap::new()),
+            cold_peers: StdMutex::new(HashMap::new()),
             cache_write_gate: Arc::new(StdMutex::new(())),
             #[cfg(test)]
             cache_test_writes: AtomicU64::new(0),
@@ -209,7 +216,7 @@ impl Hub {
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
             acp_ages: StdMutex::new(live_ages::LiveAges::default()),
             acp_fingerprint_check: std::sync::atomic::AtomicBool::new(false),
-            probed_binaries: StdMutex::new(HashMap::new()),
+            probe_stamps: Default::default(),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,
@@ -242,13 +249,14 @@ impl Hub {
             importing: StdMutex::new(std::collections::HashSet::new()),
             pending_forks: Default::default(),
             retention_running: Arc::new(AtomicBool::new(false)),
+            store_pressure_memo: StdMutex::new(Default::default()),
             handoffs,
             agent_hosts: AtomicBool::new(false),
             shutdown_plan: StdMutex::new(shutdown::ShutdownPlan::default()),
             settled_by_shutdown: std::sync::RwLock::new(Default::default()),
             ends_moved: Notify::new(),
             launchers: StdMutex::new(HashMap::new()),
-            probe_errors: StdMutex::new(HashMap::new()),
+            probe_state: StdMutex::new(Default::default()),
             clock: StdMutex::new(crate::clock::TokioClock::new()),
             idle_child: StdMutex::new(Some(IDLE_CHILD)),
             idle_policy: std::sync::atomic::AtomicU8::new(IdlePolicyKind::Static as u8),
@@ -381,6 +389,7 @@ impl Hub {
             trust_waits: Default::default(),
             outbox: Default::default(),
             outbox_attempts: tokio::sync::Semaphore::new(8),
+            inbox_reads: tokio::sync::Semaphore::new(super::inbox::reader::SLOTS),
             ssh_carry_cooldown: Default::default(),
             mesh: Default::default(),
             mesh_relay: Default::default(),

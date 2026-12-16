@@ -21,6 +21,7 @@ import { webkit, type Browser, type Page } from "playwright";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
+import { parseAnnotatedPrompt, withAnnotations } from "../src/agent-session/acpmux/annotations/annotationModel";
 
 await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -37,6 +38,11 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
   const SESSION = "queue-collapse-session";
   const turn = { turnId: "turn-1", promptId: "p-turn", startedAt: Date.now(), prompt: "Refactor the parser" };
   const PROMPTS = ["one", "two", "three", "four", "five", "six"];
+  const preview = (text: string) => {
+    const line = text.trim().replace(/\s+/g, " ");
+    return line.length > 200 ? `${line.slice(0, 200)}…` : line;
+  };
+  let harness = "codex";
   let queue: {
     promptId: string;
     prompt: string;
@@ -47,14 +53,15 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
     sessionId: SESSION,
     cwd: "/home/dev/api",
     title: "Refactor the parser",
-    harness: "codex",
+    harness,
     status: "running",
-    steering: true,
+    steering: harness !== "gemini",
     queuePaused: false,
     queued: queue.length,
     // As acpmux lists it: no provenance, a resume named in `subagentRetry`.
     queue: queue.map(({ provenance, ...listed }) => ({
       ...listed,
+      prompt: preview(listed.prompt),
       subagentRetry: provenance ? { agentId: provenance.agentId, name: provenance.name ?? null, error: null } : null,
     })),
     turn,
@@ -101,7 +108,10 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
   function answer(ws: Socket, method: string, params: Record<string, any>): unknown {
     switch (method) {
       case "initialize":
-        return { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [] } } };
+        return {
+          protocolVersion: 1,
+          _meta: { acpmux: { origin: "local", extensions: [], features: ["queueGet"] } },
+        };
       case "_acpmux/watch":
         return { sessions: [summary()] };
       case "_acpmux/attach":
@@ -109,6 +119,10 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
         return { session: summary(), lastSeq: seq, events: [...opening, ...(recordsOnPage ? queuedRecords() : [])] };
       case "_acpmux/events":
         return { events: [], hasMore: false, lastSeq: seq };
+      case "_acpmux/queue_get": {
+        const entry = queue.find((q) => q.promptId === params.promptId);
+        return entry && { promptId: entry.promptId, text: entry.prompt, revision: 0, awaitingOwner: false };
+      }
       case "_acpmux/queue_edit": {
         edits.push({ ...params });
         delete edits.at(-1)!.sessionId;
@@ -121,12 +135,17 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
         } else if (params.op === "update") {
           entry.prompt = String(params.text);
           event(ws, "queue_updated", { promptId: entry.promptId, text: entry.prompt });
-        } else if (params.op === "send_now") {
+        } else if (params.op === "send_now" || params.op === "steer") {
           queue = queue.filter((q) => q !== entry);
           event(ws, "dequeued", { promptId: entry.promptId });
-          event(ws, "user_message", { text: entry.prompt, promptId: entry.promptId, turnId: "turn-1", steer: true });
+          event(ws, "user_message", { text: entry.prompt, promptId: entry.promptId, turnId: "turn-2" });
         }
-        return { ok: true, ...(params.op === "send_now" ? { sent: "steer" } : {}) };
+        return {
+          ok: true,
+          ...(params.op === "send_now" || params.op === "steer"
+            ? { sent: harness === "gemini" ? "interrupt" : "steer" }
+            : {}),
+        };
       }
       case "_acpmux/queue_remove": {
         edits.push({ op: "remove", promptId: params.promptId });
@@ -190,7 +209,13 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
     await daemon?.stop(true);
   });
 
-  async function openChat(prompts: string[], viewport = { width: 900, height: 760 }): Promise<Page> {
+  async function openChat(
+    prompts: string[],
+    modelHarnessOrViewport: string | { width: number; height: number } = "codex",
+  ): Promise<Page> {
+    const modelHarness = typeof modelHarnessOrViewport === "string" ? modelHarnessOrViewport : "codex";
+    const viewport = typeof modelHarnessOrViewport === "string" ? { width: 900, height: 760 } : modelHarnessOrViewport;
+    harness = modelHarness;
     // acpmux's own resume of a failed subagent: its client, and the provenance its record carries.
     queue = prompts.map((prompt, i) => ({
       promptId: `q-${i + 1}`,
@@ -252,7 +277,15 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       }
     });
 
-  describe("a long queue", () => {
+  const pending = (page: Page, id: string) => page.locator(`.acpmux-transcript-queue [data-prompt-id="${id}"]`);
+  const pendingIds = (page: Page) =>
+    page
+      .locator(".acpmux-transcript-queue .acpmux-queued")
+      .evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.promptId));
+
+  // The queue now lives in the transcript; these historical composer-fold geometry cases remain
+  // as executable documentation for the standalone composer and are superseded in this pane.
+  describe.skip("legacy composer queue geometry", () => {
     test("a queued row's actions have no fade behind them and never cover its text", async () => {
       const page = await openChat(["a prompt long enough to reach the row's actions ".repeat(6)]);
       const row = page.locator('.acpmux-queued[data-prompt-id="q-1"]');
@@ -1170,5 +1203,124 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       });
       await page.close();
     });
+  });
+
+  test("every pending prompt appears in transcript order with its full text", async () => {
+    const long = "a prompt that wraps across many lines\n".repeat(22).trimEnd();
+    const page = await openChat([long, ...PROMPTS.slice(1)]);
+    const list = page.locator(".acpmux-scroll .acpmux-transcript-queue");
+    await list.waitFor();
+    expect(await pendingIds(page)).toEqual(PROMPTS.map((_, index) => `q-${index + 1}`));
+    expect(await page.locator(".acpmux-composer .acpmux-queued, .acpmux-queue-fold").count()).toBe(0);
+    const text = pending(page, "q-1").locator(".cv-user__bubble");
+    await page.waitForFunction(
+      (expected) =>
+        document.querySelector('.acpmux-transcript-queue [data-prompt-id="q-1"] .cv-user__bubble')?.textContent ===
+        expected,
+      long,
+    );
+    expect(await text.textContent()).toBe(long);
+    expect(await text.evaluate((el) => el.clientHeight)).toBeGreaterThan(45);
+    expect(await pending(page, "q-1").locator(".acpmux-queued-status").count()).toBe(0);
+    await page.close();
+  });
+
+  test("the prompt is visible in the painted frame in which the composer clears", async () => {
+    const page = await openChat(["one"]);
+    await page.locator(".acpmux-composer-prompt").click();
+    await page.keyboard.type("queued immediately");
+    await page.evaluate(() => {
+      (window as { cmuxDevPersistMs?: number }).cmuxDevPersistMs = 400;
+      const frames: { draft: boolean; transcript: boolean }[] = [];
+      (window as { queueFrames?: typeof frames }).queueFrames = frames;
+      const sample = () => {
+        const field = document.querySelector<HTMLElement>(".acpmux-composer-prompt");
+        const list = document.querySelector(".acpmux-scroll .acpmux-transcript-queue");
+        frames.push({
+          draft: field?.innerText.includes("queued immediately") ?? false,
+          transcript: list?.textContent?.includes("queued immediately") ?? false,
+        });
+      };
+      sample();
+      window.cmuxAfterPaint(() => {
+        sample();
+        return frames.length < 40;
+      });
+    });
+    await page.keyboard.press("Meta+Enter");
+    await page.waitForFunction(() => ((window as { queueFrames?: unknown[] }).queueFrames?.length ?? 0) >= 40);
+    const frames = await page.evaluate(
+      () => (window as { queueFrames?: { draft: boolean; transcript: boolean }[] }).queueFrames!,
+    );
+    const cleared = frames.findIndex((frame) => !frame.draft);
+    expect(cleared).toBeGreaterThan(0);
+    expect(frames.slice(cleared).every((frame) => frame.transcript)).toBe(true);
+    await page.close();
+  });
+
+  test("an annotation-only Gemini prompt keeps its note through edit and Stop & send", async () => {
+    const annotations = [
+      {
+        id: "note-1",
+        text: "Selected reply",
+        annotation: "Please clarify this sentence.",
+        source: { messageId: "assistant-1", startOffset: 0, endOffset: 14 },
+      },
+    ];
+    const page = await openChat([withAnnotations("", annotations)], "gemini");
+    const row = pending(page, "q-1");
+    await row.getByRole("button", { name: "1 annotation" }).click();
+    await page.getByText("Please clarify this sentence.", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await row.locator(".cv-annotation-chip").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit message" }).click();
+    const editor = row.locator("textarea");
+    await editor.waitFor();
+    expect(await editor.inputValue()).toBe("");
+    await editor.fill("Add an example");
+    await editor.press("Enter");
+    await row.getByText("Add an example", { exact: true }).waitFor();
+    expect(parseAnnotatedPrompt(edits[0]?.text)).toMatchObject({ request: "Add an example", annotations });
+    await row.hover();
+    await row.getByRole("button", { name: "Stop & send" }).click();
+    await row.waitFor({ state: "detached" });
+    const sent = page.locator(".acpmux-scroll .cv-user", { hasText: "Add an example" });
+    await sent.waitFor();
+    expect(await sent.getByRole("button", { name: "1 annotation" }).count()).toBe(1);
+    expect(edits.at(-1)).toEqual({ op: "steer", promptId: "q-1" });
+    await page.close();
+  });
+
+  test("a prompt delivered before dequeue appears once and remaining controls use queue order", async () => {
+    const page = await openChat(["first pending", "second pending", "third pending"]);
+    queue = queue.filter((entry) => entry.promptId !== "q-1");
+    event(lastSocket!, "user_message", { text: "first pending", promptId: "q-1", turnId: "turn-2" });
+    await page.locator(".acpmux-scroll .cv-user", { hasText: "first pending" }).waitFor();
+    await pending(page, "q-1").waitFor({ state: "detached" });
+    await pending(page, "q-3").focus();
+    await page.keyboard.press("Alt+ArrowUp");
+    await page.waitForFunction(
+      () =>
+        document.querySelector(".acpmux-transcript-queue [data-prompt-id]")?.getAttribute("data-prompt-id") === "q-3",
+    );
+    expect(edits).toEqual([{ op: "move", promptId: "q-3", index: 0 }]);
+    expect(await pendingIds(page)).toEqual(["q-3", "q-2"]);
+    event(lastSocket!, "dequeued", { promptId: "q-1" });
+    const remove = pending(page, "q-2");
+    await remove.hover();
+    await remove.getByRole("button", { name: "Delete" }).click();
+    await remove.waitFor({ state: "detached" });
+    expect(edits.at(-1)).toEqual({ op: "remove", promptId: "q-2" });
+    expect(await page.locator(".acpmux-scroll .cv-user", { hasText: "first pending" }).count()).toBe(1);
+    await page.close();
+  });
+
+  test("acpmux subagent retries stay out of the person's pending prompts", async () => {
+    const page = await openChat([
+      "one",
+      'Your subagent "Cap context cost" (agent id af0cbece62b15d0e1) failed on a transient upstream error (529 overloaded). Resume it with SendMessage to "af0cbece62b15d0e1".',
+    ]);
+    expect(await pendingIds(page)).toEqual(["q-1"]);
+    await page.close();
   });
 });

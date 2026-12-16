@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "visual-gate-nightly",
+  "step": "Hold publication",
+  "plumbing": true
+}

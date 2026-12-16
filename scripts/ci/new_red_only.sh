@@ -40,6 +40,9 @@ shift
 #     (exit N)" (run_python_test_lane.py), so its setup chatter (submodule init, simulator UDIDs) is not read as a
 #     failure (cmux#70150 failed on it twice; cmux#78334: the colon form was compared line by line);
 #  3. otherwise every output line (digits masked, so a count is not an identity).
+# A runner's per-file line drops its exit status: "FAILED tests/x.sh (exit 124)" on the head (the file ran past its time
+# under the step's load) and "(exit 1)" on the base name the same red file (cmux#81354 and cmux#81601, 12-12: the
+# same test_ci_self_hosted_guard.sh red failed both). A new failing test inside the file still shows as its own line.
 # Normalized away: colors, the checkout's path (ROOT and the working directory), temp dirs, line:column numbers,
 # "line N" and a subTest's "line=N" (cmux#76955, 2026-12-09: two lines added above a base red at cmux-next.yml:5845
 # printed it as "(workflow='cmux-next.yml', line=5847)", read as a new failure), durations, addresses, long hex ids.
@@ -49,7 +52,7 @@ red_lines() {
   if grep -q -E '^red: ' "$f"; then
     pick() { grep -E '^red: ' "$f" | sed -E 's/^red: //'; }
   elif grep -q -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f"; then
-    pick() { grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /'; }
+    pick() { grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /; s/^(FAILED [^ ]+) \(exit -?[0-9]+\)$/\1 (exit N)/'; }
   else
     mask=masknum
     pick() { grep -v -E '^[[:space:]]*$|^(-+|=+)$|^Ran [0-9]+ test|^OK( |$)|^---|^::(warning|notice)' "$f"; }
@@ -124,7 +127,9 @@ bound=()
 if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
   left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
   (( left >= 10 )) || base_unknown "had no time left in the step (${left} s)"
-  command -v timeout >/dev/null 2>&1 && bound=(timeout -k 5 "$left")
+  # scripts/ci/timeout.sh, not a bare `timeout` (none on a Mac; cmux's CiScriptsCallPortableTimeout guard).
+  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  [[ -f "$here/timeout.sh" ]] && bound=(bash "$here/timeout.sh" --kill-after=5 "$left")
 fi
 ( cd "$tree" && CMUX_GUARDS_HEAD_SHA="$head" CMUX_NEW_RED_ONLY_HEAD_OUT="$out" ${bound[@]+"${bound[@]}"} "$@" ) 2>&1 | tee "$base_out"
 base_rc=${PIPESTATUS[0]}

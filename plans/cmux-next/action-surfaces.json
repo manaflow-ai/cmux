@@ -8053,13 +8053,25 @@
         "pane"
       ],
       "default_aliases" : [
-
+        {
+          "keys" : [
+            {
+              "key" : "=",
+              "modifiers" : [
+                "ctrl",
+                "cmd"
+              ]
+            }
+          ],
+          "when" : null
+        }
       ],
       "default_chord" : null,
       "default_shortcut" : {
         "key" : "=",
         "modifiers" : [
           "ctrl",
+          "shift",
           "cmd"
         ]
       },
@@ -11820,7 +11832,6 @@
       "cli_name" : "tab new-chromium",
       "context_menu" : "offered",
       "context_menus" : [
-        "tab",
         "newTab"
       ],
       "default_aliases" : [
@@ -21185,9 +21196,9 @@
       ],
       "cli" : "guiOnly",
       "cli_name" : "browser toggle-developer-tools",
-      "context_menu" : "offered",
+      "context_menu" : "pointerMenuTrim",
       "context_menus" : [
-        "browserPage"
+
       ],
       "default_aliases" : [
 
@@ -25179,9 +25190,9 @@
       ],
       "cli" : "clipboard",
       "cli_name" : "action browser-copy-u-r-l",
-      "context_menu" : "offered",
+      "context_menu" : "pointerMenuTrim",
       "context_menus" : [
-        "browserPage"
+
       ],
       "default_aliases" : [
 
@@ -25216,9 +25227,9 @@
       ],
       "cli" : "guiOnly",
       "cli_name" : "action browser-open-locally",
-      "context_menu" : "offered",
+      "context_menu" : "pointerMenuTrim",
       "context_menus" : [
-        "browserPage"
+
       ],
       "default_aliases" : [
 
@@ -34697,6 +34708,11 @@
             "talk",
             "view"
           ]
+        },
+        {
+          "kind" : "string",
+          "name" : "team",
+          "required" : false
         }
       ],
       "cli" : "offered",
@@ -39130,37 +39146,6 @@
       "palette_suggested" : null,
       "title" : "Reconnect",
       "title_key" : "action.machine.reconnect",
-      "title_table" : "RemoteActions"
-    },
-    {
-      "args" : [
-
-      ],
-      "cli" : "offered",
-      "cli_name" : "machine switch",
-      "context_menu" : "noObject",
-      "context_menus" : [
-
-      ],
-      "default_aliases" : [
-
-      ],
-      "default_chord" : null,
-      "default_shortcut" : null,
-      "id" : "machine.switch",
-      "main_menu" : null,
-      "mcp" : "offered",
-      "palette" : "offered",
-      "palette_section" : {
-        "id" : "category.remote",
-        "order" : 111,
-        "title" : "Remote Machines",
-        "title_key" : "category.remote",
-        "title_table" : "RemoteActions"
-      },
-      "palette_suggested" : null,
-      "title" : "Switch Host…",
-      "title_key" : "action.machine.switch",
       "title_table" : "RemoteActions"
     },
     {
@@ -43888,7 +43873,7 @@
         "key" : "=",
         "modifiers" : [
           "ctrl",
-          "shift",
+          "opt",
           "cmd"
         ]
       },
@@ -47451,9 +47436,15 @@
 
       ],
       "default_chord" : null,
-      "default_shortcut" : null,
+      "default_shortcut" : {
+        "key" : "b",
+        "modifiers" : [
+          "opt",
+          "cmd"
+        ]
+      },
       "id" : "window.toggleDockRight",
-      "main_menu" : null,
+      "main_menu" : "view",
       "mcp" : "offered",
       "palette" : "offered",
       "palette_section" : {
@@ -50420,9 +50411,9 @@
       ],
       "cli" : "offered",
       "cli_name" : "sidebar add-home",
-      "context_menu" : "pointerMenuTrim",
+      "context_menu" : "offered",
       "context_menus" : [
-
+        "sidebarBackground"
       ],
       "default_aliases" : [
 
@@ -50441,9 +50432,9 @@
         "title_table" : "Localizable"
       },
       "palette_suggested" : null,
-      "title" : "Add Chief to Sidebar",
-      "title_key" : null,
-      "title_table" : null
+      "title" : "Show Chief",
+      "title_key" : "action.sidebar.home.add",
+      "title_table" : "SidebarSectionActions"
     },
     {
       "args" : [
@@ -50472,9 +50463,9 @@
         "title_table" : "Localizable"
       },
       "palette_suggested" : null,
-      "title" : "Remove Chief from Sidebar",
-      "title_key" : null,
-      "title_table" : null
+      "title" : "Hide Chief",
+      "title_key" : "action.sidebar.home.remove",
+      "title_table" : "SidebarSectionActions"
     },
     {
       "args" : [
@@ -51847,9 +51838,9 @@
       ],
       "cli" : "guiOnly",
       "cli_name" : "action sidebar-group-by-none",
-      "context_menu" : "pointerMenuTrim",
+      "context_menu" : "offered",
       "context_menus" : [
-
+        "sidebarBackground"
       ],
       "default_aliases" : [
 
@@ -51878,9 +51869,9 @@
       ],
       "cli" : "guiOnly",
       "cli_name" : "action sidebar-group-by-folder",
-      "context_menu" : "pointerMenuTrim",
+      "context_menu" : "offered",
       "context_menus" : [
-
+        "sidebarBackground"
       ],
       "default_aliases" : [
 
@@ -52002,9 +51993,9 @@
       ],
       "cli" : "guiOnly",
       "cli_name" : "action sidebar-compact-list-toggle",
-      "context_menu" : "pointerMenuTrim",
+      "context_menu" : "offered",
       "context_menus" : [
-
+        "sidebarBackground"
       ],
       "default_aliases" : [
 
@@ -56205,21 +56196,12 @@
           }
         },
         {
-          "enabled_when" : "can_perform",
-          "id" : "browserHardReload",
-          "kind" : "action",
-          "order" : 3,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-              "browserFocused"
-            ]
-          }
+          "kind" : "separator",
+          "order" : 3
         },
         {
           "enabled_when" : "can_perform",
-          "id" : "browser.copyURL",
+          "id" : "browserHardReload",
           "kind" : "action",
           "order" : 4,
           "visible_when" : {
@@ -56232,7 +56214,7 @@
         },
         {
           "enabled_when" : "can_perform",
-          "id" : "browser.openLocally",
+          "id" : "toggleBrowserFocusMode",
           "kind" : "action",
           "order" : 5,
           "visible_when" : {
@@ -56244,53 +56226,15 @@
           }
         },
         {
-          "kind" : "separator",
-          "order" : 6
-        },
-        {
           "enabled_when" : "can_perform",
-          "id" : "browserPrint",
+          "id" : "toggleBrowserDesignMode",
           "kind" : "action",
-          "order" : 7,
+          "order" : 6,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
             "requires" : [
               "browserFocused"
-            ]
-          }
-        },
-        {
-          "kind" : "separator",
-          "order" : 8
-        },
-        {
-          "enabled_when" : "can_perform",
-          "id" : "bookmark.addPage",
-          "kind" : "action",
-          "order" : 9,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-              "browserFocused"
-            ]
-          }
-        },
-        {
-          "kind" : "separator",
-          "order" : 10
-        },
-        {
-          "enabled_when" : "can_perform",
-          "id" : "toggleBrowserDeveloperTools",
-          "kind" : "action",
-          "order" : 11,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-
             ]
           }
         },
@@ -56474,20 +56418,20 @@
           ],
           "folder" : "tools",
           "kind" : "folder",
-          "order" : 12,
-          "title" : "Tools",
+          "order" : 7,
+          "title" : "Developer Tools",
           "title_key" : "menu.folder.tools",
           "title_table" : "Localizable"
         },
         {
           "kind" : "separator",
-          "order" : 13
+          "order" : 8
         },
         {
           "enabled_when" : "can_perform",
-          "id" : "toggleBrowserFocusMode",
+          "id" : "bookmark.addPage",
           "kind" : "action",
-          "order" : 14,
+          "order" : 9,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -56498,9 +56442,9 @@
         },
         {
           "enabled_when" : "can_perform",
-          "id" : "toggleBrowserDesignMode",
+          "id" : "browserPrint",
           "kind" : "action",
-          "order" : 15,
+          "order" : 10,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -58761,7 +58705,7 @@
       "entries" : [
         {
           "enabled_when" : "can_perform",
-          "id" : "workspaceGroup.collapseAll",
+          "id" : "workspace.restoreArchived",
           "kind" : "action",
           "order" : 0,
           "visible_when" : {
@@ -58773,34 +58717,74 @@
           }
         },
         {
-          "enabled_when" : "can_perform",
-          "id" : "workspaceGroup.expandAll",
-          "kind" : "action",
+          "children" : [
+            {
+              "enabled_when" : "can_perform",
+              "id" : "sidebar.groupBy.none",
+              "kind" : "action",
+              "order" : 0,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "sidebar.groupBy.folder",
+              "kind" : "action",
+              "order" : 1,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "kind" : "separator",
+              "order" : 2
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "workspaceGroup.collapseAll",
+              "kind" : "action",
+              "order" : 3,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "workspaceGroup.expandAll",
+              "kind" : "action",
+              "order" : 4,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            }
+          ],
+          "folder" : "group",
+          "kind" : "folder",
           "order" : 1,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-
-            ]
-          }
-        },
-        {
-          "enabled_when" : "can_perform",
-          "id" : "workspace.restoreArchived",
-          "kind" : "action",
-          "order" : 2,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-
-            ]
-          }
+          "title" : "Group",
+          "title_key" : "menu.folder.group",
+          "title_table" : "Localizable"
         },
         {
           "kind" : "separator",
-          "order" : 3
+          "order" : 2
         },
         {
           "children" : [
@@ -58846,20 +58830,50 @@
           ],
           "folder" : "sort",
           "kind" : "folder",
-          "order" : 4,
+          "order" : 3,
           "title" : "Sort",
           "title_key" : "menu.folder.sort",
           "title_table" : "Localizable"
         },
         {
           "kind" : "separator",
-          "order" : 5
+          "order" : 4
+        },
+        {
+          "enabled_when" : "can_perform",
+          "id" : "sidebar.home.add",
+          "kind" : "action",
+          "order" : 5,
+          "visible_when" : {
+            "debug_only" : false,
+            "feature" : null,
+            "requires" : [
+
+            ]
+          }
+        },
+        {
+          "kind" : "separator",
+          "order" : 6
         },
         {
           "enabled_when" : "can_perform",
           "id" : "sidebar.edit",
           "kind" : "action",
-          "order" : 6,
+          "order" : 7,
+          "visible_when" : {
+            "debug_only" : false,
+            "feature" : null,
+            "requires" : [
+
+            ]
+          }
+        },
+        {
+          "enabled_when" : "can_perform",
+          "id" : "sidebar.compactList.toggle",
+          "kind" : "action",
+          "order" : 8,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -58872,7 +58886,7 @@
           "enabled_when" : "can_perform",
           "id" : "sidebar.customize",
           "kind" : "action",
-          "order" : 7,
+          "order" : 9,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
