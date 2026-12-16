@@ -36,7 +36,7 @@ for _ in $(seq 30); do
 done
 ready="$(grep -m1 '^ready' "$vd/out" 2>/dev/null || true)"
 echo "VDISPLAY ${ready:-never reported: $(head -c 300 "$vd/out" "$vd/err" 2>/dev/null)}"
-p50="$(awk '{print $3}' <<<"$ready")"
+p50="$(printf '%s\n' "$ready" | awk '{print $3}')"
 measured="$(awk -v p="${p50:-0}" 'BEGIN{ if (p>0) printf "%.1f", 1000/p; else print 0 }')"
 rc=0
 ./scripts/measure/window-resize-feel.sh --mode=window "$start" --steps 240 || rc=$?
