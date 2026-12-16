@@ -1683,6 +1683,8 @@ export type Tab = {
   "browser_engine"?: (string) | null;
   "browser_error"?: (string) | null;
   "browser_frames_stalled"?: (boolean) | null;
+  /** The Cloud machine whose pages a frontend browser tab shows. */
+  "browser_machine"?: (string) | null;
   /** The frontend that owns the browser. */
   "browser_owner"?: (string) | null;
   /** A frontend browser's profile. */
@@ -2163,6 +2165,8 @@ export type WorkspaceFirstTab = ({ "kind": "browser" } & {
   "favicon_url"?: (string) | null;
   "idempotency_key"?: (string) | null;
   "kind": "browser";
+  /** The Cloud machine whose pages this frontend browser tab shows. */
+  "machine"?: (string) | null;
   "owner"?: (string) | null;
   "profile_id"?: (string) | null;
   "rows"?: (number) | null;

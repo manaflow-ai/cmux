@@ -1916,6 +1916,8 @@ export interface NewFrontendBrowserTabRequest extends CmuxRequestBase {
   "engine": string;
   "favicon_url"?: (string) | null;
   "idempotency_key"?: (string) | null;
+  /** The Cloud machine whose pages this frontend browser tab shows. */
+  "machine"?: (string) | null;
   "owner"?: (string) | null;
   "pane"?: (T.Id) | null;
   /** Where the tab goes in the strip of pane; it wins over after. Needs pane; refused with workspace or split. */

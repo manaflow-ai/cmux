@@ -2764,6 +2764,9 @@ pub struct NewFrontendBrowserTabRequest {
     pub favicon_url: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub idempotency_key: Optional<String>,
+    /// The Cloud machine whose pages this frontend browser tab shows.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub machine: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub owner: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -5672,6 +5675,9 @@ impl CmuxClient {
     }
 
     pub fn new_frontend_browser_tab(&mut self, request: NewFrontendBrowserTabRequest) -> Result<NewFrontendBrowserTabResult> {
+        if !request.machine.is_missing() {
+            self.require_capability_field("new-frontend-browser-tab", "frontend-browser-machine-v1")?;
+        }
         if !request.place.is_missing() {
             self.require_capability_field("new-frontend-browser-tab", "tab-create-place-v1")?;
         }

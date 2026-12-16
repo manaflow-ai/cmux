@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b" as const;
+export const SDK_IR_SHA256 = "090f19816e5b0551afa5658b91e574eb66f59490a272b745d8a4e37565a2dccc" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -2240,6 +2240,10 @@ export const COMMAND_METADATA = {
     "since": 12,
     "capability": "frontend-browser-tabs-v1",
     "fields": {
+      "machine": {
+        "since": null,
+        "capability": "frontend-browser-machine-v1"
+      },
       "place": {
         "since": null,
         "capability": "tab-create-place-v1"
@@ -14973,6 +14977,17 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
           "name": "boolean"
         }
       },
+      "browser_machine": {
+        "capability": "frontend-browser-machine-v1",
+        "description": "The Cloud machine whose pages a frontend browser tab shows.",
+        "nullable": true,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
       "browser_owner": {
         "description": "The frontend that owns the browser.",
         "nullable": true,
@@ -17964,6 +17979,17 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
             "type": {
               "kind": "literal",
               "value": "browser"
+            }
+          },
+          "machine": {
+            "capability": "frontend-browser-machine-v1",
+            "default": null,
+            "description": "The Cloud machine whose pages this frontend browser tab shows.",
+            "nullable": true,
+            "presence": "optional",
+            "type": {
+              "kind": "scalar",
+              "name": "string"
             }
           },
           "owner": {
@@ -27173,6 +27199,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
         },
         "idempotency_key": {
           "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
+          }
+        },
+        "machine": {
+          "capability": "frontend-browser-machine-v1",
+          "default": null,
+          "description": "The Cloud machine whose pages this frontend browser tab shows.",
           "nullable": true,
           "presence": "optional",
           "type": {

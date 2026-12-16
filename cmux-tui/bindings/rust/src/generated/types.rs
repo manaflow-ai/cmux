@@ -2800,6 +2800,9 @@ pub struct Tab {
     pub browser_error: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub browser_frames_stalled: Optional<bool>,
+    /// The Cloud machine whose pages a frontend browser tab shows.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub browser_machine: Optional<String>,
     /// The frontend that owns the browser.
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub browser_owner: Optional<String>,
@@ -3772,6 +3775,8 @@ pub enum WorkspaceFirstTab {
         favicon_url: Optional<String>,
         #[serde(default, skip_serializing_if = "Optional::is_missing")]
         idempotency_key: Optional<String>,
+        #[serde(default, skip_serializing_if = "Optional::is_missing")]
+        machine: Optional<String>,
         #[serde(default, skip_serializing_if = "Optional::is_missing")]
         owner: Optional<String>,
         #[serde(default, skip_serializing_if = "Optional::is_missing")]

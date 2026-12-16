@@ -15444,6 +15444,8 @@ type Tab struct {
 	BrowserEngine        Presence[string] `json:"-"`
 	BrowserError         Presence[string] `json:"-"`
 	BrowserFramesStalled Presence[bool]   `json:"-"`
+	// The Cloud machine whose pages a frontend browser tab shows.
+	BrowserMachine Presence[string] `json:"-"`
 	// The frontend that owns the browser.
 	BrowserOwner Presence[string] `json:"-"`
 	// A frontend browser's profile.
@@ -15586,6 +15588,18 @@ func (value Tab) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("encode Tab.BrowserFramesStalled: %w", err)
 		}
 		object["browser_frames_stalled"] = encodedField
+	}
+	if value.BrowserMachine.IsAbsent() {
+		delete(object, "browser_machine")
+	} else if value.BrowserMachine.IsNull() {
+		object["browser_machine"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.BrowserMachine.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode Tab.BrowserMachine: %w", err)
+		}
+		object["browser_machine"] = encodedField
 	}
 	if value.BrowserOwner.IsAbsent() {
 		delete(object, "browser_owner")
@@ -15927,6 +15941,7 @@ func (value *Tab) UnmarshalJSON(data []byte) error {
 		BrowserEngine                   Presence[string]                   `json:"browser_engine"`
 		BrowserError                    Presence[string]                   `json:"browser_error"`
 		BrowserFramesStalled            Presence[bool]                     `json:"browser_frames_stalled"`
+		BrowserMachine                  Presence[string]                   `json:"browser_machine"`
 		BrowserOwner                    Presence[string]                   `json:"browser_owner"`
 		BrowserProfileID                Presence[string]                   `json:"browser_profile_id"`
 		BrowserRenderer                 Presence[TabBrowserRenderer]       `json:"browser_renderer"`
@@ -15980,6 +15995,7 @@ func (value *Tab) UnmarshalJSON(data []byte) error {
 	decoded.BrowserEngine = fields.BrowserEngine
 	decoded.BrowserError = fields.BrowserError
 	decoded.BrowserFramesStalled = fields.BrowserFramesStalled
+	decoded.BrowserMachine = fields.BrowserMachine
 	decoded.BrowserOwner = fields.BrowserOwner
 	decoded.BrowserProfileID = fields.BrowserProfileID
 	decoded.BrowserRenderer = fields.BrowserRenderer
@@ -20069,11 +20085,13 @@ type WorkspaceFirstTabBrowser struct {
 	FaviconURL     Presence[string]             `json:"-"`
 	IdempotencyKey Presence[string]             `json:"-"`
 	Kind           WorkspaceFirstTabBrowserKind `json:"kind"`
-	Owner          Presence[string]             `json:"-"`
-	ProfileID      Presence[string]             `json:"-"`
-	Rows           Presence[uint16]             `json:"-"`
-	Title          Presence[string]             `json:"-"`
-	URL            string                       `json:"url"`
+	// The Cloud machine whose pages this frontend browser tab shows.
+	Machine   Presence[string] `json:"-"`
+	Owner     Presence[string] `json:"-"`
+	ProfileID Presence[string] `json:"-"`
+	Rows      Presence[uint16] `json:"-"`
+	Title     Presence[string] `json:"-"`
+	URL       string           `json:"url"`
 }
 
 func (value WorkspaceFirstTabBrowser) MarshalJSON() ([]byte, error) {
@@ -20126,6 +20144,18 @@ func (value WorkspaceFirstTabBrowser) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("encode WorkspaceFirstTabBrowser.IdempotencyKey: %w", err)
 		}
 		object["idempotency_key"] = encodedField
+	}
+	if value.Machine.IsAbsent() {
+		delete(object, "machine")
+	} else if value.Machine.IsNull() {
+		object["machine"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Machine.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode WorkspaceFirstTabBrowser.Machine: %w", err)
+		}
+		object["machine"] = encodedField
 	}
 	if value.Owner.IsAbsent() {
 		delete(object, "owner")
@@ -20189,6 +20219,7 @@ func (value *WorkspaceFirstTabBrowser) UnmarshalJSON(data []byte) error {
 		FaviconURL     Presence[string]              `json:"favicon_url"`
 		IdempotencyKey Presence[string]              `json:"idempotency_key"`
 		Kind           *WorkspaceFirstTabBrowserKind `json:"kind"`
+		Machine        Presence[string]              `json:"machine"`
 		Owner          Presence[string]              `json:"owner"`
 		ProfileID      Presence[string]              `json:"profile_id"`
 		Rows           Presence[uint16]              `json:"rows"`
@@ -20222,6 +20253,7 @@ func (value *WorkspaceFirstTabBrowser) UnmarshalJSON(data []byte) error {
 	default:
 		return fmt.Errorf("decode WorkspaceFirstTabBrowser.Kind: invalid value %v", decoded.Kind)
 	}
+	decoded.Machine = fields.Machine
 	decoded.Owner = fields.Owner
 	decoded.ProfileID = fields.ProfileID
 	decoded.Rows = fields.Rows

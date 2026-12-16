@@ -8331,6 +8331,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "browser_frames_stalled", true, "true")
 	})
+	t.Run("Tab.BrowserMachine", func(t *testing.T) {
+		var missing Tab
+		if err := json.Unmarshal([]byte("{\"browser_source\":null,\"dead\":true,\"kind\":\"pty\",\"name\":null,\"size\":null,\"surface\":1,\"title\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.BrowserMachine.IsAbsent() {
+			t.Fatal("BrowserMachine did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "browser_machine", false, "")
+		var nullValue Tab
+		if err := json.Unmarshal([]byte("{\"browser_source\":null,\"dead\":true,\"kind\":\"pty\",\"name\":null,\"size\":null,\"surface\":1,\"title\":\"value\",\"browser_machine\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.BrowserMachine.IsNull() {
+			t.Fatal("BrowserMachine did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "browser_machine", true, "null")
+		var presentValue Tab
+		if err := json.Unmarshal([]byte("{\"browser_source\":null,\"dead\":true,\"kind\":\"pty\",\"name\":null,\"size\":null,\"surface\":1,\"title\":\"value\",\"browser_machine\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.BrowserMachine.Get(); !ok {
+			t.Fatal("BrowserMachine did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "browser_machine", true, "\"value\"")
+	})
 	t.Run("Tab.BrowserOwner", func(t *testing.T) {
 		var missing Tab
 		if err := json.Unmarshal([]byte("{\"browser_source\":null,\"dead\":true,\"kind\":\"pty\",\"name\":null,\"size\":null,\"surface\":1,\"title\":\"value\"}"), &missing); err != nil {
@@ -11510,6 +11536,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("IdempotencyKey did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "idempotency_key", true, "\"value\"")
+	})
+	t.Run("WorkspaceFirstTabBrowser.Machine", func(t *testing.T) {
+		var missing WorkspaceFirstTabBrowser
+		if err := json.Unmarshal([]byte("{\"engine\":\"value\",\"kind\":\"browser\",\"url\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Machine.IsAbsent() {
+			t.Fatal("Machine did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "machine", false, "")
+		var nullValue WorkspaceFirstTabBrowser
+		if err := json.Unmarshal([]byte("{\"engine\":\"value\",\"kind\":\"browser\",\"url\":\"value\",\"machine\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Machine.IsNull() {
+			t.Fatal("Machine did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "machine", true, "null")
+		var presentValue WorkspaceFirstTabBrowser
+		if err := json.Unmarshal([]byte("{\"engine\":\"value\",\"kind\":\"browser\",\"url\":\"value\",\"machine\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Machine.Get(); !ok {
+			t.Fatal("Machine did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "machine", true, "\"value\"")
 	})
 	t.Run("WorkspaceFirstTabBrowser.Owner", func(t *testing.T) {
 		var missing WorkspaceFirstTabBrowser
@@ -30303,6 +30355,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "idempotency_key", true, "\"value\"")
 	})
+	t.Run("NewFrontendBrowserTabRequest.Machine", func(t *testing.T) {
+		var missing NewFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"engine\":\"value\",\"url\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Machine.IsAbsent() {
+			t.Fatal("Machine did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "machine", false, "")
+		var nullValue NewFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"engine\":\"value\",\"url\":\"value\",\"machine\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Machine.IsNull() {
+			t.Fatal("Machine did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "machine", true, "null")
+		var presentValue NewFrontendBrowserTabRequest
+		if err := json.Unmarshal([]byte("{\"engine\":\"value\",\"url\":\"value\",\"machine\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Machine.Get(); !ok {
+			t.Fatal("Machine did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "machine", true, "\"value\"")
+	})
 	t.Run("NewFrontendBrowserTabRequest.Owner", func(t *testing.T) {
 		var missing NewFrontendBrowserTabRequest
 		if err := json.Unmarshal([]byte("{\"engine\":\"value\",\"url\":\"value\"}"), &missing); err != nil {
@@ -30662,6 +30740,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("IdempotencyKey did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "idempotency_key", true, "\"value\"")
+	})
+	t.Run("NewFrontendBrowserTabOptions.Machine", func(t *testing.T) {
+		var missing NewFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Machine.IsAbsent() {
+			t.Fatal("Machine did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "machine", false, "")
+		var nullValue NewFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{\"machine\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Machine.IsNull() {
+			t.Fatal("Machine did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "machine", true, "null")
+		var presentValue NewFrontendBrowserTabOptions
+		if err := json.Unmarshal([]byte("{\"machine\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Machine.Get(); !ok {
+			t.Fatal("Machine did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "machine", true, "\"value\"")
 	})
 	t.Run("NewFrontendBrowserTabOptions.Owner", func(t *testing.T) {
 		var missing NewFrontendBrowserTabOptions
@@ -71755,8 +71859,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2025
-	generatedOptionalNullableFieldCount    = 1402
+	generatedFieldShapeCount               = 2029
+	generatedOptionalNullableFieldCount    = 1406
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 442
 	generatedRequiredFieldCount            = 1685

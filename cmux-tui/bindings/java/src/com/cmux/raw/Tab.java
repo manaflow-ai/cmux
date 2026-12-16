@@ -19,6 +19,8 @@ public final class Tab implements WireValue {
     private final Field<String> browserEngine;
     private final Field<String> browserError;
     private final Field<Boolean> browserFramesStalled;
+    /** The Cloud machine whose pages a frontend browser tab shows. */
+    private final Field<String> browserMachine;
     /** The frontend that owns the browser. */
     private final Field<String> browserOwner;
     /** A frontend browser's profile. */
@@ -83,6 +85,7 @@ public final class Tab implements WireValue {
         this.browserEngine = builder.browserEngine;
         this.browserError = builder.browserError;
         this.browserFramesStalled = builder.browserFramesStalled;
+        this.browserMachine = builder.browserMachine;
         this.browserOwner = builder.browserOwner;
         this.browserProfileId = builder.browserProfileId;
         this.browserRenderer = builder.browserRenderer;
@@ -136,6 +139,7 @@ public final class Tab implements WireValue {
     public Field<String> browserEngine() { return browserEngine; }
     public Field<String> browserError() { return browserError; }
     public Field<Boolean> browserFramesStalled() { return browserFramesStalled; }
+    public Field<String> browserMachine() { return browserMachine; }
     public Field<String> browserOwner() { return browserOwner; }
     public Field<String> browserProfileId() { return browserProfileId; }
     public Field<TabBrowserRenderer> browserRenderer() { return browserRenderer; }
@@ -196,6 +200,10 @@ public final class Tab implements WireValue {
         Object rawBrowserFramesStalled = Wire.optional(object, "browser_frames_stalled");
         if (!Wire.isMissing(rawBrowserFramesStalled)) {
             builder.browserFramesStalled(rawBrowserFramesStalled == null ? null : Wire.bool(rawBrowserFramesStalled, "Tab.browser_frames_stalled"));
+        }
+        Object rawBrowserMachine = Wire.optional(object, "browser_machine");
+        if (!Wire.isMissing(rawBrowserMachine)) {
+            builder.browserMachine(rawBrowserMachine == null ? null : Wire.string(rawBrowserMachine, "Tab.browser_machine"));
         }
         Object rawBrowserOwner = Wire.optional(object, "browser_owner");
         if (!Wire.isMissing(rawBrowserOwner)) {
@@ -342,6 +350,7 @@ public final class Tab implements WireValue {
         Wire.put(object, "browser_engine", browserEngine);
         Wire.put(object, "browser_error", browserError);
         Wire.put(object, "browser_frames_stalled", browserFramesStalled);
+        Wire.put(object, "browser_machine", browserMachine);
         Wire.put(object, "browser_owner", browserOwner);
         Wire.put(object, "browser_profile_id", browserProfileId);
         Wire.put(object, "browser_renderer", browserRenderer);
@@ -385,11 +394,11 @@ public final class Tab implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof Tab that)) return false;
-        return Objects.equals(app, that.app) && Objects.equals(attention, that.attention) && Objects.equals(browserEngine, that.browserEngine) && Objects.equals(browserError, that.browserError) && Objects.equals(browserFramesStalled, that.browserFramesStalled) && Objects.equals(browserOwner, that.browserOwner) && Objects.equals(browserProfileId, that.browserProfileId) && Objects.equals(browserRenderer, that.browserRenderer) && Objects.equals(browserSource, that.browserSource) && Objects.equals(browserStatus, that.browserStatus) && Objects.equals(contentResourceId, that.contentResourceId) && Objects.equals(conversation, that.conversation) && Objects.equals(cwd, that.cwd) && Objects.equals(dead, that.dead) && Objects.equals(end, that.end) && Objects.equals(faviconUrl, that.faviconUrl) && Objects.equals(gitBranch, that.gitBranch) && Objects.equals(gitDetached, that.gitDetached) && Objects.equals(group, that.group) && Objects.equals(hostRecordVersion, that.hostRecordVersion) && Objects.equals(kind, that.kind) && Objects.equals(name, that.name) && Objects.equals(notification, that.notification) && Objects.equals(pinned, that.pinned) && Objects.equals(pinnedUrl, that.pinnedUrl) && Objects.equals(programStatus, that.programStatus) && Objects.equals(relaunch, that.relaunch) && Objects.equals(remote, that.remote) && Objects.equals(shortId, that.shortId) && Objects.equals(size, that.size) && Objects.equals(supportsClearHistoryKeyFallback, that.supportsClearHistoryKeyFallback) && Objects.equals(surface, that.surface) && Objects.equals(tabResourceId, that.tabResourceId) && Objects.equals(terminalHostFallback, that.terminalHostFallback) && Objects.equals(terminalId, that.terminalId) && Objects.equals(terminalIncarnation, that.terminalIncarnation) && Objects.equals(terminalResourceId, that.terminalResourceId) && Objects.equals(terminalState, that.terminalState) && Objects.equals(title, that.title) && Objects.equals(titleActivity, that.titleActivity) && Objects.equals(titleText, that.titleText) && Objects.equals(url, that.url);
+        return Objects.equals(app, that.app) && Objects.equals(attention, that.attention) && Objects.equals(browserEngine, that.browserEngine) && Objects.equals(browserError, that.browserError) && Objects.equals(browserFramesStalled, that.browserFramesStalled) && Objects.equals(browserMachine, that.browserMachine) && Objects.equals(browserOwner, that.browserOwner) && Objects.equals(browserProfileId, that.browserProfileId) && Objects.equals(browserRenderer, that.browserRenderer) && Objects.equals(browserSource, that.browserSource) && Objects.equals(browserStatus, that.browserStatus) && Objects.equals(contentResourceId, that.contentResourceId) && Objects.equals(conversation, that.conversation) && Objects.equals(cwd, that.cwd) && Objects.equals(dead, that.dead) && Objects.equals(end, that.end) && Objects.equals(faviconUrl, that.faviconUrl) && Objects.equals(gitBranch, that.gitBranch) && Objects.equals(gitDetached, that.gitDetached) && Objects.equals(group, that.group) && Objects.equals(hostRecordVersion, that.hostRecordVersion) && Objects.equals(kind, that.kind) && Objects.equals(name, that.name) && Objects.equals(notification, that.notification) && Objects.equals(pinned, that.pinned) && Objects.equals(pinnedUrl, that.pinnedUrl) && Objects.equals(programStatus, that.programStatus) && Objects.equals(relaunch, that.relaunch) && Objects.equals(remote, that.remote) && Objects.equals(shortId, that.shortId) && Objects.equals(size, that.size) && Objects.equals(supportsClearHistoryKeyFallback, that.supportsClearHistoryKeyFallback) && Objects.equals(surface, that.surface) && Objects.equals(tabResourceId, that.tabResourceId) && Objects.equals(terminalHostFallback, that.terminalHostFallback) && Objects.equals(terminalId, that.terminalId) && Objects.equals(terminalIncarnation, that.terminalIncarnation) && Objects.equals(terminalResourceId, that.terminalResourceId) && Objects.equals(terminalState, that.terminalState) && Objects.equals(title, that.title) && Objects.equals(titleActivity, that.titleActivity) && Objects.equals(titleText, that.titleText) && Objects.equals(url, that.url);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(app, attention, browserEngine, browserError, browserFramesStalled, browserOwner, browserProfileId, browserRenderer, browserSource, browserStatus, contentResourceId, conversation, cwd, dead, end, faviconUrl, gitBranch, gitDetached, group, hostRecordVersion, kind, name, notification, pinned, pinnedUrl, programStatus, relaunch, remote, shortId, size, supportsClearHistoryKeyFallback, surface, tabResourceId, terminalHostFallback, terminalId, terminalIncarnation, terminalResourceId, terminalState, title, titleActivity, titleText, url); }
+    public int hashCode() { return Objects.hash(app, attention, browserEngine, browserError, browserFramesStalled, browserMachine, browserOwner, browserProfileId, browserRenderer, browserSource, browserStatus, contentResourceId, conversation, cwd, dead, end, faviconUrl, gitBranch, gitDetached, group, hostRecordVersion, kind, name, notification, pinned, pinnedUrl, programStatus, relaunch, remote, shortId, size, supportsClearHistoryKeyFallback, surface, tabResourceId, terminalHostFallback, terminalId, terminalIncarnation, terminalResourceId, terminalState, title, titleActivity, titleText, url); }
 
     @Override
     public String toString() { return "Tab" + toWire(); }
@@ -400,6 +409,7 @@ public final class Tab implements WireValue {
         private Field<String> browserEngine = Field.omitted();
         private Field<String> browserError = Field.omitted();
         private Field<Boolean> browserFramesStalled = Field.omitted();
+        private Field<String> browserMachine = Field.omitted();
         private Field<String> browserOwner = Field.omitted();
         private Field<String> browserProfileId = Field.omitted();
         private Field<TabBrowserRenderer> browserRenderer = Field.omitted();
@@ -463,6 +473,10 @@ public final class Tab implements WireValue {
         }
         public Builder browserFramesStalled(Boolean value) {
             this.browserFramesStalled = Field.ofNullable(value);
+            return this;
+        }
+        public Builder browserMachine(String value) {
+            this.browserMachine = Field.ofNullable(value);
             return this;
         }
         public Builder browserOwner(String value) {

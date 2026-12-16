@@ -827,8 +827,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "eef07b6eded443eed51da20095ee399227c06982e47918fa889816b6eab26d4c",
-      "size": 89714
+      "sha256": "94c1ce9912ef4cf8ebd2e64364dc11cf544c808fcbc6478f3c1aab6624e7409a",
+      "size": 89767
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -2142,8 +2142,8 @@
     },
     {
       "path": "NewFrontendBrowserTabRequest.java",
-      "sha256": "d23d0bde2d71fa3e6bddd5639fddd31bba5956cbc8e60c8163d8b8d38a3e6723",
-      "size": 12698
+      "sha256": "275c1cbed79e549750192b6691eac74dafff054322043ffa27e68421b545e879",
+      "size": 13432
     },
     {
       "path": "NewPaneRequest.java",
@@ -2392,7 +2392,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "234b13c0b0cba24d14ed09ff74c9728c74ab4962cd8105bfb0fbfcfe57db725c",
+      "sha256": "a427c49f63cea0d6913cc142b725fcc84ad85dd13e427d69e5b8e1934dce61d2",
       "size": 8753
     },
     {
@@ -3382,8 +3382,8 @@
     },
     {
       "path": "Tab.java",
-      "sha256": "22f08fd45fe85d7e7466049bf2e84b2dc229acda67ef6cfd1bb72b47ebaeb37f",
-      "size": 33013
+      "sha256": "9b01a971e641711f7d8b224cd0de4df9126ab8c30000d07bf28621ef9477688e",
+      "size": 33862
     },
     {
       "path": "TabAddedEvent.java",
@@ -3947,8 +3947,8 @@
     },
     {
       "path": "WorkspaceFirstTabBrowser.java",
-      "sha256": "b7c0fb1dd4768ce5fd895255491182e751e4ef1f6fb97276496a7a0337e5c933",
-      "size": 8149
+      "sha256": "7f013caa105a4b646f75e36793dc588163fa14908c04710e0583ba4b2f38fab5",
+      "size": 8879
     },
     {
       "path": "WorkspaceGroup.java",
@@ -4002,7 +4002,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b",
+  "ir_sha256": "090f19816e5b0551afa5658b91e574eb66f59490a272b745d8a4e37565a2dccc",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2
