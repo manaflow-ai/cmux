@@ -262,6 +262,14 @@ export async function bringBack(client: CloudClient, id: string, o: BringBackOpt
       // The chat went on in Cloud while the copy travelled: fetch the newer state once more.
       // What was just applied is the synced state, so the second apply is clean.
       if (e instanceof CloudError && e.status === 409 && attempt === 0 && /went on in Cloud/.test(e.message)) continue;
+      // Another mover of this chat (AutoCloud's handoff on a waking computer, or a second move) brought
+      // it here first: its begin replaced this copy ("no such copy to finish") or its commit already
+      // landed it ("does not run in Cloud"); chat move readback runs 49103734711 and 49142754637. The
+      // chat runs here, which is what this move asked for.
+      if (e instanceof CloudError && e.status === 409) {
+        const now = await getChat(client, chat.id).catch(() => null);
+        if (now?.chat.place === "local") return { chat: now.chat, backupRef, transcript, agentSessionId: m.agentSessionId, cwd };
+      }
       throw e;
     }
   }

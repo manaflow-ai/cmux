@@ -17,6 +17,7 @@ fn ctx() -> CallContext {
         call_id: None,
         origin: OriginKind::Local,
         tag: None,
+        scope: None,
     }
 }
 
@@ -26,8 +27,15 @@ fn rig_with(
     d: Arc<FakeDesktop>,
     on_sleep: impl Fn(Duration, &Stops) + Send + Sync + 'static,
 ) -> (Engine, Arc<Mutex<Vec<Duration>>>) {
+    rig_with_clock(d, Arc::new(AtomicU64::new(0)), on_sleep)
+}
+
+fn rig_with_clock(
+    d: Arc<FakeDesktop>,
+    now: Arc<AtomicU64>,
+    on_sleep: impl Fn(Duration, &Stops) + Send + Sync + 'static,
+) -> (Engine, Arc<Mutex<Vec<Duration>>>) {
     let mut parts = EngineParts::new(d);
-    let now = Arc::new(AtomicU64::new(0));
     let slept = Arc::new(Mutex::new(Vec::new()));
     let (a, b, rec, stops) = (now.clone(), now, slept.clone(), parts.stops.clone());
     parts.sleep = Arc::new(move |t| {
@@ -157,6 +165,53 @@ fn every_step_reports_its_own_outcome_and_changes() {
     assert_eq!(d.events().len(), 3);
 }
 
+/// A malformed value must never be interpreted as an instruction to clear
+/// a field, and an invalid later text step must prevent earlier mutations.
+#[test]
+fn malformed_text_arguments_refuse_before_acting() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    for args in [
+        json!({"window_id": "1", "element_id": "t"}),
+        json!({"window_id": "1", "element_id": "t", "value": null}),
+        json!({"window_id": "1", "element_id": "t", "value": 42}),
+        json!({"window_id": "1", "element_id": "t", "value": false}),
+    ] {
+        let out = e.call(&ctx(), "set_value", &args);
+        assert_eq!(out.code.as_deref(), Some("invalid_arguments"), "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+
+    for bad in [
+        json!({"action": "set_value", "element_id": "t"}),
+        json!({"action": "set_value", "element_id": "t", "value": null}),
+        json!({"action": "set_value", "target": {"role": "text_area"}, "value": 42}),
+        json!({"action": "type_text", "element_id": "t"}),
+        json!({"action": "type_text", "element_id": "t", "text": false}),
+    ] {
+        let out = batch(&e, json!([{"action": "press_key", "keys": "Return"}, bad]));
+        assert_eq!(out.body["completed"], 0, "{}", out.body);
+        assert_eq!(step(&out, 0)["status"], "not_run", "{}", out.body);
+        assert_eq!(step(&out, 1)["code"], "invalid_arguments", "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+}
+
+/// Empty is a valid, explicit value: clearing a field is still supported.
+#[test]
+fn an_explicit_empty_value_can_clear_a_field() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    let out = batch(&e, json!([{"action": "set_value", "element_id": "t", "value": ""}]));
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+    let events = d.events();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(
+        matches!(events.first(), Some(Event::SetValue { element, value, .. }) if element == "t" && value.is_empty()),
+        "{events:?}"
+    );
+}
+
 #[test]
 fn require_confirmed_lets_a_confirmed_step_through() {
     let d = desktop_with(doc(false, "", "Save"));
@@ -172,6 +227,23 @@ fn require_confirmed_lets_a_confirmed_step_through() {
     assert_eq!(step(&out, 0)["require_met"], true, "{}", out.body);
     assert_eq!(step(&out, 1)["status"], "done", "{}", out.body);
     assert_eq!(out.body["stopped"], false);
+}
+
+/// A guarded step needs the final read-back, but no separate responsiveness
+/// request when that read-back confirms the intended effect.
+#[test]
+fn confirmed_batch_step_skips_responsiveness_probe() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    let out = batch(
+        &e,
+        json!([
+            {"action": "set_value", "element_id": "t", "value": "x", "require": "confirmed"}
+        ]),
+    );
+    assert_eq!(step(&out, 0)["outcome"], "confirmed", "{}", out.body);
+    assert_eq!(step(&out, 0)["require_met"], true, "{}", out.body);
+    assert_eq!(*d.responsive_reads.lock().unwrap(), 0);
 }
 
 /// A step that only delivered (uncertain) stops a `require: confirmed`
@@ -358,13 +430,154 @@ fn a_watched_wait_for_rechecks_less_often() {
     // counted below are one walk each.
     assert!(!e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1"})).is_error);
     slept.lock().unwrap().clear();
-    let later = walks(&d) + 2;
+    // Initial probe, registration-gap probe, then the next polling read.
+    let later = walks(&d) + 3;
     d.trees_from_walk.lock().unwrap().push((later, doc(true, "", "Save")));
     let out = batch(&e, json!([{"action": "wait_for", "target": {"role": "sheet"}}]));
     assert_eq!(step(&out, 0)["watched"], true, "{}", out.body);
-    assert_eq!(step(&out, 0)["reads"], 2, "{}", out.body);
+    assert_eq!(step(&out, 0)["reads"], 3, "{}", out.body);
+    assert_eq!(step(&out, 0)["waited_ms"], 500, "{}", out.body);
     // The one sleep before the batch's own state: a recheck of 500 ms.
     assert_eq!(slept.lock().unwrap()[0], Duration::from_millis(500));
+}
+
+/// A blocking watch driven by the same clock as the engine. The event
+/// schedule is independent of reads; advancing time can also change the UI.
+struct ScheduledWatch {
+    now: Arc<AtomicU64>,
+    events: Vec<u64>,
+    on_advance: Box<dyn Fn(u64) + Send>,
+}
+
+impl Watch for ScheduledWatch {
+    fn signals(&self) -> Signals {
+        let now = self.now.load(Ordering::SeqCst);
+        let count = self.events.partition_point(|at| *at <= now);
+        let last = self.events.get(count.saturating_sub(1)).copied().filter(|at| *at <= now);
+        Signals {
+            in_window: count as u32,
+            last_ms: last,
+            since_last_ms: last.map(|at| now.saturating_sub(at)),
+            ..Signals::default()
+        }
+    }
+
+    fn listening(&self) -> bool {
+        true
+    }
+
+    fn wait_for_signal(&self, seen: u32, limit: Duration) -> bool {
+        let now = self.now.load(Ordering::SeqCst);
+        let end = now.saturating_add(limit.as_millis() as u64);
+        let next = self.events.get(seen as usize).copied().filter(|at| *at <= end);
+        let at = next.map_or(end, |at| at.max(now));
+        self.now.store(at, Ordering::SeqCst);
+        (self.on_advance)(at);
+        next.is_some()
+    }
+}
+
+/// A predicate is checked at the first useful wake, including when the
+/// app continues producing unrelated accessibility notifications.
+#[test]
+fn wait_for_reads_on_signal_without_waiting_for_quiet() {
+    for (ready_at, events, expected_ms, expected_reads) in [
+        (0, vec![], 0, 1),
+        (40, vec![40, 50, 60, 80, 100, 120, 140, 160, 180, 200], 40, 3),
+        (320, vec![20, 320], 320, 4),
+        (320, vec![], 500, 3),
+    ] {
+        let d = desktop_with(doc(ready_at == 0, "", "Save"));
+        let now = Arc::new(AtomicU64::new(0));
+        let (e, _) = rig_with_clock(d.clone(), now.clone(), |_, _| {});
+        let target = Arc::downgrade(&d);
+        *d.watch_override.lock().unwrap() = Some(Box::new(ScheduledWatch {
+            now,
+            events,
+            on_advance: Box::new(move |at| {
+                if at >= ready_at
+                    && let Some(d) = target.upgrade()
+                {
+                    *d.tree.lock().unwrap() = Some(doc(true, "", "Save"));
+                }
+            }),
+        }));
+        let out = batch(
+            &e,
+            json!([{"action": "wait_for", "target": {"role": "sheet"}, "timeout_ms": 1000}]),
+        );
+        let s = step(&out, 0);
+        assert_eq!(s["status"], "done", "{}", out.body);
+        assert_eq!(s["waited_ms"], expected_ms, "{}", out.body);
+        assert_eq!(s["reads"], expected_reads, "{}", out.body);
+    }
+}
+
+/// Even a burst at the end of a settling slice cannot extend its budget.
+#[test]
+fn adaptive_signal_burst_stays_inside_the_wait_slice() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let now = Arc::new(AtomicU64::new(0));
+    let (e, _) = rig_with_clock(d, now.clone(), |_, _| {});
+    let watch = ScheduledWatch {
+        now: now.clone(),
+        events: vec![110, 115, 119],
+        on_advance: Box::new(|_| {}),
+    };
+    assert!(e.wait_change(Some(&watch), 0, Duration::from_millis(120)));
+    assert_eq!(now.load(Ordering::SeqCst), 120);
+}
+
+/// A signal delivered while the action ran is already useful when the
+/// action returns. Once quiet, the engine need only capture the changed state.
+#[test]
+fn adaptive_settle_uses_an_already_quiet_action_signal() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let now = Arc::new(AtomicU64::new(100));
+    let (e, _) = rig_with_clock(d.clone(), now.clone(), |_, _| {});
+    assert!(!e.call(&ctx(), "screenshot", &json!({"window_id": "1"})).is_error);
+    *d.repaint_from.lock().unwrap() = Some((2, 77));
+    let watch = ScheduledWatch {
+        now,
+        events: vec![20],
+        on_advance: Box::new(|_| {}),
+    };
+    let app = e.app_of(&e.window("1").unwrap());
+    let mut out = ToolOutput::ok(json!({"evidence": "delivered"}));
+    let settled =
+        e.attach_state(&ctx(), "1", &app, &mut out, SettleMode::Adaptive, false, Some(&watch));
+    assert_eq!(settled, Some(0), "{}", out.body);
+    assert_eq!(out.body["state"]["captures"], 1, "{}", out.body);
+    assert_eq!(out.body["state"]["unchanged"], false, "{}", out.body);
+}
+
+/// A large window remains truncated even after widening. The first probe
+/// widens once; later probes use the remembered limit without a second
+/// identical walk. An incomplete tree still cannot prove disappearance.
+#[test]
+fn a_truncated_wide_wait_walks_once_per_subsequent_probe() {
+    let mut tree = doc(false, "", "Save");
+    tree.children
+        .extend((0..5001).map(|i| el(&format!("item-{i}"), "row", &format!("Row {i}"))));
+    identify(&mut tree, 1);
+    let d = desktop_with(tree);
+    let e = rig(d.clone());
+    let out = batch(
+        &e,
+        json!([{
+            "action": "wait_for",
+            "target": {"role": "sheet"},
+            "until": "disappears",
+            "timeout_ms": 300
+        }]),
+    );
+    let result = step(&out, 0);
+    assert_eq!(result["code"], "wait_timeout", "{}", out.body);
+    let message = result["message"].as_str().unwrap();
+    assert!(message.contains("reading the window 3 times"), "{message}");
+    assert!(message.contains("could not be read as gone"), "{message}");
+    assert_eq!(*d.last_max_nodes.lock().unwrap(), 5000);
+    assert_eq!(walks(&d), 4, "two initial walks, one per later probe");
 }
 
 #[test]
@@ -436,6 +649,37 @@ fn wait_for_disappears_and_values() {
     );
 }
 
+/// A single visible match in an incomplete tree may have another match
+/// beyond the read limit. No following step may run on that evidence.
+#[test]
+fn a_truncated_tree_cannot_prove_a_unique_wait_target() {
+    let mut tree = doc(true, "notes.txt", "Save");
+    tree.children.extend((0..5001).map(|i| el(&format!("item-{i}"), "row", &format!("Row {i}"))));
+    identify(&mut tree, 1);
+    let d = desktop_with(tree);
+    let e = rig(d.clone());
+
+    for condition in [
+        json!({"action": "wait_for", "target": {"role": "text_field"}, "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_field"}, "value_equals": "notes.txt", "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_field"}, "value_contains": "notes", "timeout_ms": 0}),
+    ] {
+        let out = batch(&e, json!([condition, {"action": "press_key", "keys": "Return"}]));
+        assert_eq!(step(&out, 0)["code"], "wait_timeout", "{}", out.body);
+        let message = step(&out, 0)["message"].as_str().unwrap_or_default();
+        assert!(message.contains("cannot establish a unique match"), "{message}");
+        assert_eq!(step(&out, 1)["status"], "not_run", "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+    // A later complete observation can establish the same condition.
+    *d.tree.lock().unwrap() = Some(doc(true, "notes.txt", "Save"));
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "target": {"role": "text_field"}, "value_equals": "notes.txt", "timeout_ms": 0}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+}
+
 /// A value read cut short says so when the wait times out: text past the cut
 /// can never match.
 #[test]
@@ -450,6 +694,42 @@ fn a_wait_on_a_clipped_value_says_it_is_clipped() {
     );
     let message = step(&out, 0)["message"].as_str().unwrap();
     assert!(message.contains("read cut short"), "{message}");
+}
+
+/// The display ellipsis in a clipped value is not part of the document.
+#[test]
+fn clipped_value_waits_verify_only_observed_text() {
+    let mut tree = doc(false, "", "Save");
+    let clipped = format!("{}…", "x".repeat(2000));
+    tree.children[0].value = clipped.clone();
+    let d = desktop_with(tree);
+    let e = rig(d.clone());
+    for condition in [
+        json!({"action": "wait_for", "target": {"role": "text_area"}, "value_equals": clipped, "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_area"}, "value_contains": "x…", "timeout_ms": 0}),
+    ] {
+        let out = batch(&e, json!([condition, {"action": "press_key", "keys": "Return"}]));
+        assert_eq!(step(&out, 0)["code"], "wait_timeout", "{}", out.body);
+        assert_eq!(step(&out, 1)["status"], "not_run", "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "target": {"role": "text_area"}, "value_contains": "xxx", "timeout_ms": 0}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+
+    // An actual ellipsis in a short, complete value remains meaningful.
+    let mut tree = doc(false, "", "Save");
+    tree.children[0].value = "Loading…".into();
+    *d.tree.lock().unwrap() = Some(tree);
+    for condition in [
+        json!({"action": "wait_for", "target": {"role": "text_area"}, "value_equals": "Loading…", "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_area"}, "value_contains": "…", "timeout_ms": 0}),
+    ] {
+        let out = batch(&e, json!([condition]));
+        assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+    }
 }
 
 /// A met value condition shows the value short, not a whole document.
@@ -494,6 +774,83 @@ fn wait_for_an_element_id() {
 
     let out = batch(&e, json!([{"action": "wait_for", "element_id": "999"}]));
     assert_eq!(step(&out, 0)["code"], "stale_element", "{}", out.body);
+}
+
+/// An app's menu bar can change between looks. A wait on a shown menu
+/// item's id must observe the menu again rather than use its cached copy.
+#[test]
+fn a_wait_on_a_menu_item_id_uses_the_current_menu() {
+    let mut root = doc(false, "", "Save");
+    let mut save = el("ms", "menu_item", "Save");
+    save.value = "before".into();
+    let print = el("mp", "menu_item", "Print");
+    let menu = Element { children: vec![save, print], ..el("mm", "menu", "") };
+    let file = Element { children: vec![menu], ..el("mf", "menu_bar_item", "File") };
+    root.children.push(Element { children: vec![file], ..el("mb", "menu_bar", "") });
+    identify(&mut root, 1);
+    let d = desktop_with(root.clone());
+    let e = rig(d.clone());
+    let look = e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1", "format": "json", "menus": true}));
+    assert!(!look.is_error, "{}", look.body);
+    let shown: Element = serde_json::from_value(look.body["root"].clone()).unwrap();
+    fn save_id(element: &Element) -> Option<String> {
+        if element.role == "menu_item" && element.name == "Save" {
+            return Some(element.id.clone());
+        }
+        element.children.iter().find_map(save_id)
+    }
+    let id = save_id(&shown).expect("the menu item was shown");
+    root.children[2].children[0].children[0].children[0].value = "after".into();
+    *d.tree.lock().unwrap() = Some(root.clone());
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "element_id": id, "value_equals": "after", "timeout_ms": 0}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+
+    // The same app menu remains but no longer offers this command.
+    root.children[2].children[0].children[0].children.remove(0);
+    *d.tree.lock().unwrap() = Some(root);
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "element_id": id, "until": "disappears", "timeout_ms": 0}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+}
+
+/// A menu bar omitted from a fresh accessibility read cannot prove either
+/// presence or disappearance of an item carried forward from an older read.
+#[test]
+fn a_carried_menu_item_is_not_fresh_wait_evidence() {
+    let mut root = doc(false, "", "Save");
+    let menu = Element {
+        children: vec![el("ms", "menu_item", "Save")],
+        ..el("mm", "menu", "")
+    };
+    let file = Element { children: vec![menu], ..el("mf", "menu_bar_item", "File") };
+    root.children.push(Element { children: vec![file], ..el("mb", "menu_bar", "") });
+    identify(&mut root, 1);
+    let d = desktop_with(root);
+    let e = rig(d.clone());
+    let out = e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1", "format": "json", "menus": true}));
+    assert!(!out.is_error, "{}", out.body);
+    let shown: Element = serde_json::from_value(out.body["root"].clone()).unwrap();
+    let item = &shown.children[2].children[0].children[0].children[0];
+    assert_eq!(item.role, "menu_item");
+    let id = item.id.clone();
+    *d.tree.lock().unwrap() = Some(doc(false, "", "Save"));
+    for until in ["appears", "disappears"] {
+        let out = batch(
+            &e,
+            json!([
+                {"action": "wait_for", "element_id": id, "until": until, "timeout_ms": 0},
+                {"action": "press_key", "keys": "Return"}
+            ]),
+        );
+        assert_eq!(step(&out, 0)["code"], "wait_timeout", "{}", out.body);
+        assert_eq!(step(&out, 1)["status"], "not_run", "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
 }
 
 /// Two elements match: refused as ambiguous, never one picked, and nothing
@@ -589,6 +946,15 @@ fn a_malformed_step_runs_nothing() {
             json!({"action": "wait_for", "target": {"role": "x"}, "require": "confirmed"}),
             "require is for acting steps",
         ),
+        (
+            json!({"action": "wait", "target": {"role": "sheet"}}),
+            "use wait_for",
+        ),
+        (json!({"action": "wait", "until": "disappears"}), "use wait_for"),
+        (json!({"action": "wait", "timeout_ms": 50}), "use wait_for"),
+        (json!({"action": "wait", "value_equals": "Ready"}), "use wait_for"),
+        (json!({"action": "wait", "element_id": "o"}), "use wait_for"),
+        (json!({"action": "wait", "ms": 5, "duration": 1}), "not both"),
         (json!({"action": "launch_app", "app_id": "x"}), "cannot run in a batch"),
     ] {
         let out = batch(&e, json!([{"action": "press_key", "keys": "Return"}, bad]));
@@ -602,6 +968,46 @@ fn a_malformed_step_runs_nothing() {
             "{bad}: {message}"
         );
     }
+    assert!(d.events().is_empty());
+}
+
+/// These payloads can be validated without accessing the target window.
+/// Even a valid earlier step must remain unexecuted when a later one is malformed.
+#[test]
+fn malformed_key_and_drag_payloads_fail_batch_preflight() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    for bad in [
+        json!({"action": "press_key"}),
+        json!({"action": "press_key", "keys": null}),
+        json!({"action": "press_key", "keys": "   "}),
+        json!({"action": "press_key", "keys": "unknown-modifier+a"}),
+        json!({"action": "drag", "from_x": 10, "from_y": 20, "to_x": 30}),
+        json!({"action": "drag", "from_x": "10", "from_y": 20, "to_x": 30, "to_y": 40}),
+        json!({"action": "drag", "from_x": 10, "from_y": 20, "to_x": null, "to_y": 40}),
+    ] {
+        let out = batch(&e, json!([{"action": "press_key", "keys": "Return"}, bad]));
+        assert_eq!(out.body["completed"], 0, "{bad}: {}", out.body);
+        assert_eq!(step(&out, 0)["status"], "not_run", "{bad}: {}", out.body);
+        assert_eq!(step(&out, 1)["code"], "invalid_arguments", "{bad}: {}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+}
+
+#[test]
+fn a_plain_wait_accepts_milliseconds_or_seconds() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    let out = batch(
+        &e,
+        json!([
+            {"action": "wait", "ms": 25},
+            {"action": "wait", "duration": 0.05}
+        ]),
+    );
+    assert_eq!(out.body["completed"], 2, "{}", out.body);
+    assert_eq!(step(&out, 0)["waited_ms"], 25);
+    assert_eq!(step(&out, 1)["waited_ms"], 50);
     assert!(d.events().is_empty());
 }
 
@@ -673,6 +1079,56 @@ fn the_batch_state_compares_with_the_agents_last_screenshot() {
     );
     assert_eq!(out.body["state"]["unchanged"], false, "{}", out.body);
     assert!(out.png_base64.is_some());
+}
+
+/// Every batch step still observes its pixels, but the agent receives at
+/// most the final image. None of the internal frames needs a PNG.
+#[test]
+fn batch_encodes_only_the_image_it_returns() {
+    for mode in ["openai", "anthropic", "adaptive"] {
+        for observe in [true, false] {
+            let mut d = FakeDesktop::standard();
+            d.scale = 1.0;
+            *d.tree.lock().unwrap() = Some(doc(false, "", "Save"));
+            *d.signals.lock().unwrap() = Some(Signals::default());
+            let d = Arc::new(d);
+            let e = rig(d.clone());
+            let first = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
+            assert!(first.png_base64.is_some());
+            *d.repaint_from.lock().unwrap() = Some((2, 9));
+            let before = crate::frame::png_encodes();
+            let out = e.call(
+                &ctx(),
+                "batch",
+                &json!({
+                    "window_id": "1", "settle": mode, "observe": observe,
+                    "actions": [
+                        {"action": "press_key", "keys": "Return"},
+                        {"action": "press_key", "keys": "Return"}
+                    ]
+                }),
+            );
+            assert!(!out.is_error, "{mode}, observe={observe}: {}", out.body);
+            assert_eq!(out.body["completed"], 2, "{}", out.body);
+            assert!(
+                step(&out, 0)["changes"].as_str().unwrap().contains("its pixels changed"),
+                "{}",
+                out.body
+            );
+            assert!(
+                step(&out, 1)["changes"].as_str().unwrap().contains("its pixels stayed the same"),
+                "{}",
+                out.body
+            );
+            assert_eq!(*d.captures.lock().unwrap(), if observe { 4 } else { 3 });
+            assert_eq!(out.png_base64.is_some(), observe);
+            assert_eq!(crate::frame::png_encodes() - before, usize::from(observe));
+            // Internal captures never replace the agent's visible baseline.
+            let next = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
+            assert_eq!(next.body["unchanged"], observe);
+            assert_eq!(next.png_base64.is_some(), !observe);
+        }
+    }
 }
 
 /// Another session's call context: its looks are not this session's.
@@ -754,14 +1210,114 @@ fn a_menu_item_target_presses_a_menu_command_in_one_batch() {
     assert_eq!(step(&out, 1)["status"], "done", "{}", out.body);
     let matched = step(&out, 1)["target"]["matched"].as_str().unwrap_or_default().to_string();
     assert!(matched.contains("menu_item \"Save\""), "{matched}");
-    assert!(
+    assert_eq!(
         d.events()
             .iter()
-            .any(|ev| matches!(ev, Event::Click { element: Some(el), .. } if el == "ms")),
+            .filter(|ev| matches!(ev, Event::Click { element: Some(el), .. } if el == "ms"))
+            .count(),
+        1,
         "{:?}",
         d.events()
     );
     // A target with no menu role reads the window alone: no menu item.
     let out = batch(&e, json!([{"action": "click", "target": {"label": "Save"}}]));
     assert_eq!(step(&out, 0)["code"], "target_not_found", "{}", out.body);
+}
+
+/// Two menu commands with the same title in different menus must never be
+/// resolved by picking the first command.
+#[test]
+fn ambiguous_menu_item_targets_never_press_either_item() {
+    let mut root = doc(false, "", "Save");
+    let menu = |id: &str, name: &str, item_id: &str, child_id: &str| {
+        let mut item = el(item_id, "menu_item", "Save");
+        item.actions = vec!["press".into()];
+        let child = Element { children: vec![item], ..el(child_id, "menu", "") };
+        Element { children: vec![child], ..el(id, "menu_bar_item", name) }
+    };
+    root.children.push(Element {
+        children: vec![menu("mf", "File", "ms1", "m1"), menu("me", "Edit", "ms2", "m2")],
+        ..el("mb", "menu_bar", "")
+    });
+    identify(&mut root, 1);
+    let d = desktop_with(root);
+    let e = rig(d.clone());
+    let out = batch(
+        &e,
+        json!([{"action": "click", "target": {"role": "menu_item", "label": "Save"}}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "failed", "{}", out.body);
+    assert_eq!(step(&out, 0)["code"], "ambiguous_element", "{}", out.body);
+    assert_eq!(out.body["stopped_at"]["code"], "ambiguous_element");
+    assert!(d.events().is_empty(), "{:?}", d.events());
+}
+
+/// Menu discovery must respect the same observation policy as window
+/// controls, including when the agent has not looked at the window before.
+#[test]
+fn a_menu_item_target_in_a_denied_app_is_refused_before_reading() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    let before = walks(&d);
+    let out = e.call(
+        &ctx(),
+        "batch",
+        &json!({"window_id": "2", "actions": [{"action": "click", "target": {"role": "menu_item", "label": "Save"}}]}),
+    );
+    assert_eq!(step(&out, 0)["code"], "app_denied", "{}", out.body);
+    assert_eq!(walks(&d), before);
+    assert!(d.events().is_empty(), "{:?}", d.events());
+}
+
+/// A satisfied predicate or a zero-timeout probe needs no observer at all.
+/// A failed probe with no budget still reports the actual observed state.
+#[test]
+fn wait_for_avoids_observer_registration_when_no_retry_is_needed() {
+    for (present, timeout_ms, status) in [
+        (true, 1000, "done"),
+        (true, 0, "done"),
+        (false, 0, "failed"),
+    ] {
+        let d = desktop_with(doc(present, "", "Save"));
+        *d.signals.lock().unwrap() = Some(Signals::default());
+        let (e, slept) = rig_with(d.clone(), |_, _| {});
+        let out = batch(
+            &e,
+            json!([{
+                "action": "wait_for",
+                "target": {"role": "sheet"},
+                "timeout_ms": timeout_ms
+            }]),
+        );
+        assert_eq!(step(&out, 0)["status"], status, "{}", out.body);
+        assert_eq!(*d.watch_starts.lock().unwrap(), 0);
+        assert!(slept.lock().unwrap().is_empty());
+        if present {
+            assert_eq!(step(&out, 0)["reads"], 1);
+            assert_eq!(step(&out, 0)["watched"], false);
+        } else {
+            assert_eq!(step(&out, 0)["code"], "wait_timeout");
+        }
+    }
+}
+
+/// The first probe failed, but the effect arrived during registration
+/// without a notification. Re-read before waiting on the newly installed watch.
+#[test]
+fn wait_for_rechecks_a_change_during_observer_registration() {
+    let d = desktop_with(doc(false, "", "Save"));
+    *d.signals.lock().unwrap() = Some(Signals::default());
+    *d.tree_on_watch.lock().unwrap() = Some(doc(true, "", "Save"));
+    let (e, slept) = rig_with(d.clone(), |_, _| {});
+    assert!(!e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1"})).is_error);
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "target": {"role": "sheet"}, "timeout_ms": 1000}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+    assert_eq!(step(&out, 0)["reads"], 2);
+    assert_eq!(step(&out, 0)["watched"], true);
+    assert_eq!(step(&out, 0)["waited_ms"], 0);
+    assert_eq!(*d.watch_starts.lock().unwrap(), 1);
+    assert!(slept.lock().unwrap().is_empty());
 }

@@ -772,7 +772,7 @@ pub fn merge_opencode_api_key(store: &Path, key: &str) -> Result<(), String> {
 /// reads it (`cmux_agent_has_own_login`), never the values: Claude's
 /// `.credentials.json` with `claudeAiOauth`; Codex's `auth.json` with tokens
 /// or an API key; Gemini's `oauth_creds.json`, or a `.env` with a non-empty
-/// `GEMINI_API_KEY`; Grok's OAuth entry with a refresh token.
+/// `GEMINI_API_KEY`; Grok's OAuth entry or Cursor session with a refresh token.
 pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
     let read = |name: &str| {
         std::fs::read(store.join(name)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
@@ -810,8 +810,11 @@ pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
             let nonempty_string =
                 |value: &&RawValue| value.get().starts_with('"') && value.get() != "\"\"";
             match agent {
+                // xAI's OAuth entry (`https://auth.x.ai::<account>`), or the unified CLI's
+                // (2.x) Cursor session (`cursor::session`), each with a refresh token.
                 Agent::Grok => fields.iter().any(|(name, entry)| {
-                    name.strip_prefix("https://auth.x.ai::").is_some_and(|id| !id.is_empty())
+                    (name.strip_prefix("https://auth.x.ai::").is_some_and(|id| !id.is_empty())
+                        || name == "cursor::session")
                         && serde_json::from_str::<Fields<'_>>(entry.get()).is_ok_and(|fields| {
                             fields.get("refresh_token").is_some_and(nonempty_string)
                         })

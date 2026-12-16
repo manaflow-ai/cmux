@@ -28,6 +28,8 @@ test("a dropped connection reads as unreachable, with Retry", () => {
     "other side closed",
     "504 Gateway Timeout",
     "There was a network issue connecting to the server, please try again.",
+    // acpmux ended an OpenCode turn whose provider never answered (hub/turn_retry.rs).
+    "The model route isn't answering (the model API): its host cannot be reached; the agent tried 3 times and its model has not answered since the chat started, so acpmux ended the turn instead of waiting out the agent's retries. Retry when the route is back.",
   ]) {
     expect(failureKind(message), message).toBe("unreachable");
   }

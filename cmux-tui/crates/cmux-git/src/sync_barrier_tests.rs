@@ -266,3 +266,111 @@ fn a_path_below_a_partial_folder_finds_its_note() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Non-retaining pre-tool waits (`wait_ready`, `wait_filled`, `wait_filled_shallow`) and
+/// `observe` must not leak `/tmp/cmux-repo-sync-*.lock` files for unsynced folders or
+/// non-existent paths, while still honoring an existing held creation lease and active syncs.
+#[test]
+fn non_retaining_waits_and_observe_do_not_leak_creation_lock_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let nested = root.join("worktree/crates/acpmux/src");
+    std::fs::create_dir_all(&nested).unwrap();
+    let absent = nested.join("brand_new_file.rs");
+
+    let locks: Vec<PathBuf> = [
+        root.join("worktree"),
+        root.join("worktree/crates"),
+        root.join("worktree/crates/acpmux"),
+        nested.clone(),
+        absent.clone(),
+    ]
+    .iter()
+    .map(|p| creation_lock_path(p))
+    .collect();
+    for lock in &locks {
+        let _ = std::fs::remove_file(lock);
+    }
+
+    wait_ready(&absent, Duration::from_secs(1)).unwrap();
+    wait_filled(&absent, Duration::from_secs(1)).unwrap();
+    wait_filled_shallow(&nested, Duration::from_secs(1)).unwrap();
+    assert_eq!(observe(&absent).unwrap(), BarrierState::Ready);
+
+    for lock in &locks {
+        assert!(!lock.exists(), "non-retaining wait/observe must not create {}", lock.display());
+    }
+
+    // An active Sync::begin is still caught immediately by observe and waited on by wait_ready.
+    let repo = root.join("synced-repo");
+    let sync = Sync::begin(&repo).unwrap();
+    assert_eq!(observe(&repo.join("src/lib.rs")).unwrap(), BarrierState::Syncing);
+    let err = wait_ready(&repo.join("src/lib.rs"), Duration::from_millis(40)).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    sync.complete().unwrap();
+    assert_eq!(observe(&repo.join("src/lib.rs")).unwrap(), BarrierState::Ready);
+    wait_ready(&repo.join("src/lib.rs"), Duration::from_secs(1)).unwrap();
+
+    // An existing held creation lease is still honored up to deadline.
+    let held_repo = root.join("held-repo");
+    let held_path = creation_lock_path(&held_repo);
+    let held = open(&held_path, true).unwrap();
+    let _guard = try_take(held, Kind::Exclusive).unwrap().expect("free");
+    let err = wait_ready(&held_repo, Duration::from_millis(80)).unwrap_err();
+    assert!(lock_wait_elapsed(&err), "expected LockWaitElapsed, got {err}");
+    drop(_guard);
+    let _ = std::fs::remove_file(&held_path);
+    let _ = std::fs::remove_file(creation_lock_path(&repo));
+}
+
+#[test]
+#[ignore = "micro-benchmark: wait_ready vs leasing probe across 200 unique paths"]
+fn bench_wait_ready_vs_leasing_probe_creation_locks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut paths = Vec::with_capacity(200);
+    for i in 0..200 {
+        let p = root.join(format!("tree-{i}/a/b"));
+        std::fs::create_dir_all(&p).unwrap();
+        paths.push(p.join("new.rs"));
+    }
+    let count_locks = |paths: &[PathBuf]| -> usize {
+        let mut seen = std::collections::HashSet::new();
+        for p in paths {
+            for anc in p.ancestors().take(4) {
+                let l = creation_lock_path(anc);
+                if l.exists() {
+                    seen.insert(l);
+                }
+            }
+        }
+        seen.len()
+    };
+
+    let t0 = Instant::now();
+    for p in &paths {
+        wait_ready(p, Duration::from_secs(1)).unwrap();
+    }
+    let wait_us = t0.elapsed().as_micros();
+    let wait_locks = count_locks(&paths);
+
+    let t1 = Instant::now();
+    for p in &paths {
+        assert!(matches!(probe(p).unwrap(), Probe::Ready(_)));
+    }
+    let probe_us = t1.elapsed().as_micros();
+    let probe_locks = count_locks(&paths);
+
+    // Clean up temporary lock files created by the leasing probe baseline.
+    for p in &paths {
+        for anc in p.ancestors().take(4) {
+            let _ = std::fs::remove_file(creation_lock_path(anc));
+        }
+    }
+    eprintln!(
+        "BENCH sync_barrier n=200: leasing_probe={probe_us}us ({probe_locks} /tmp locks) vs wait_ready={wait_us}us ({wait_locks} /tmp locks) speedup={:.2}x",
+        probe_us as f64 / wait_us.max(1) as f64
+    );
+    assert_eq!(wait_locks, 0);
+    assert!(probe_locks >= 600);
+}

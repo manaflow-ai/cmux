@@ -4,7 +4,8 @@ import bundled from "./cmuxIcons.json";
 import custom from "./cmuxIconsCustom.json";
 import neko from "./nekoCandidate.json";
 import rounds from "./nekoRounds.json";
-import { customIconPack, overlaidIconPack } from "./iconPack";
+import { customIconPack } from "./customIconPack";
+import { overlaidIconPack } from "./iconPack";
 import type { IconPack } from "./types";
 
 const repoRoot = fileURLToPath(new URL("../../../../../", import.meta.url));

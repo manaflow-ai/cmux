@@ -47,7 +47,8 @@ mod apps_list;
 mod apps_place;
 #[cfg(unix)]
 mod apps_run;
-mod args;
+#[cfg(unix)]
+mod artifact;
 #[cfg(unix)]
 mod attention;
 #[cfg(unix)]
@@ -377,6 +378,7 @@ mod remote_host_grants;
 mod resolve;
 mod root_help;
 mod scope_help;
+use scope_help::unknown_scope;
 mod screen_help;
 #[cfg(unix)]
 mod script;
@@ -434,7 +436,6 @@ use std::borrow::Cow;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-pub(super) use args::{GlobalArgs, OutputMode};
 use command::{CommandPlan, ParsedCommand};
 use screen_help::SCREEN_HELP;
 use topology_help::{PANE_HELP, TAB_HELP, TERMINAL_HELP, WORKSPACE_HELP};
@@ -599,6 +600,32 @@ fn unknown_remote_action(args: &[String]) -> Option<i32> {
         // every scope (docs/cli-conventions.md in cmuxterm-hq).
         2,
     ))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum OutputMode {
+    #[default]
+    Human,
+    Json,
+    JsonLines,
+    Quiet,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct GlobalArgs {
+    pub socket: Option<PathBuf>,
+    pub session: Option<String>,
+    pub machine: Option<String>,
+    /// The cmux app's control socket, for the scopes the app owns.
+    pub app_socket: Option<PathBuf>,
+    /// A GUI chat's daemon socket, read from its selected app and pinned for this call.
+    pub paired_daemon_socket: Option<PathBuf>,
+    /// `--idempotency-key`: the key a failed mutation printed, reused so a
+    /// retry cannot apply the change twice.
+    pub idempotency_key: Option<String>,
+    /// `--all-sessions`: a list runs on every local session (cli/federation.rs).
+    pub all_sessions: bool,
+    pub output: OutputMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1070,6 +1097,16 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
             }
         }
     };
+    #[cfg(unix)]
+    let cloud_open_args;
+    #[cfg(unix)]
+    let args = match vm::cloud_open_alias(args) {
+        Some(rewritten) => {
+            cloud_open_args = rewritten;
+            cloud_open_args.as_slice()
+        }
+        None => args,
+    };
     // `machine list --cloud-token-file F`: the flags are for its joined rows, not the daemon.
     #[cfg(unix)]
     let list_args;
@@ -1203,6 +1240,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| community::run_if_requested(args))
         .or_else(|| theme_scheme::run_if_requested(args))
         .or_else(|| pack::run_if_requested(args))
+        .or_else(|| artifact::run_if_requested(args))
         .or_else(|| video::run_if_requested(args))
         .or_else(|| usage_insights::run_if_requested(args))
         .or_else(|| wallpaper::run_if_requested(args))
@@ -1451,10 +1489,14 @@ fn parse_command(
                 Ok(ParsedCommand::Help(Some(scope.clone())))
             }
             Some(scope) if surface.accepts(shorthand::scope(scope)) => {
-                Ok(ParsedCommand::Help(Some(shorthand::scope(scope).to_string())))
+                let words = std::iter::once(shorthand::scope(scope).to_owned())
+                    .chain(command_args.iter().skip(2).cloned())
+                    .collect::<Vec<_>>();
+                Ok(ParsedCommand::Help(scope_help::resource_topic(&words, surface)))
             }
             Some(scope) if app_action_help::has_section(scope) => {
-                Ok(ParsedCommand::Help(Some(scope.clone())))
+                let words = command_args.iter().skip(1).cloned().collect::<Vec<_>>();
+                Ok(ParsedCommand::Help(scope_help::resource_topic(&words, surface)))
             }
             Some(scope) => Err(unknown_scope(scope, surface)),
         };
@@ -1466,39 +1508,7 @@ fn parse_command(
         return Ok(command);
     }
     if has_help_option(&command_args) {
-        let words = command_args
-            .iter()
-            .take_while(|value| value.as_str() != "--")
-            .filter(|value| !value.starts_with('-'))
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        let topic = match words.as_slice() {
-            ["server", action, ..]
-                if matches!(
-                    *action,
-                    "start" | "ensure" | "status" | "stats" | "stop" | "restart" | "reload-config"
-                ) =>
-            {
-                Some(format!("server {action}"))
-            }
-            [scope @ ("workspace" | "screen" | "pane" | "tab"), .., "rename"] => {
-                Some(format!("{scope} rename"))
-            }
-            ["machine", "ls" | "list"] => Some("machine ls".to_owned()),
-            // `cmux machine reconnect --help`: an app verb the grammar does not run gets its own
-            // help, not the scope's (the Cloud and remote command matrix).
-            [scope, verb]
-                if app_action_help::has_section(scope)
-                    && app_action_help::verb_help(scope, verb).is_some()
-                    && !grammar_runs(&command_args, surface) =>
-            {
-                Some(format!("{scope} {verb}{APP_ACTION_TOPIC}"))
-            }
-            [scope, ..] if surface.accepts(scope) || app_action_help::has_section(scope) => {
-                Some((*scope).to_string())
-            }
-            _ => None,
-        };
+        let topic = scope_help::resource_topic(&command_args, surface);
         return Ok(ParsedCommand::Help(topic));
     }
     if command_args.first().map(String::as_str) == Some("server")
@@ -1518,22 +1528,6 @@ fn parse_command(
         }
     }
     Ok(ParsedCommand::Command { global, plan })
-}
-
-fn unknown_scope(scope: &str, surface: Surface) -> UsageError {
-    // A scope the root help lists whose own dispatcher did not take these
-    // words (`cmux identify zzz`, `cmux device zzz`): the scope is real, the
-    // words are not; name its help (docs/cli-conventions.md in cmuxterm-hq).
-    if surface == Surface::Cmux
-        && listed_scope(crate::localization::catalog().local_server.cmux_root_help, scope)
-    {
-        return UsageError::new(format!(
-            "unknown or incomplete {scope} command; run `cmux {scope} --help` for its commands"
-        ));
-    }
-    let suggestion = internal::classic_verbs::resource_command(scope)
-        .or_else(|| suggestion(scope, surface.scopes()));
-    UsageError::new(crate::localization::catalog().local_server.unknown_scope(scope, suggestion))
 }
 
 /// Whether `help` (a root help text) lists `scope` as a scope row: two

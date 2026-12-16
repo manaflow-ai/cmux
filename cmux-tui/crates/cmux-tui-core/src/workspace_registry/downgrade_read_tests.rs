@@ -48,7 +48,7 @@ fn agent_sequences(registry: &WorkspaceRegistry) -> Vec<u64> {
     sequences
 }
 
-fn check(registry: &WorkspaceRegistry, expected: &serde_json::Value, when: &str) {
+fn check(registry: &WorkspaceRegistry, expected: &Value, when: &str) {
     for subject in expected.get("subjects").and_then(|s| s.as_array()).into_iter().flatten() {
         let (kind, id) = (subject["kind"].as_str().unwrap(), subject["id"].as_str().unwrap());
         let wanted: Vec<u64> = serde_json::from_value(subject["sequences"].clone()).unwrap();
@@ -67,8 +67,7 @@ fn a_registry_another_build_left_is_read_and_written_by_this_one() {
         std::env::var("CMUX_TEST_DOWNGRADE_FIXTURE").expect("CMUX_TEST_DOWNGRADE_FIXTURE"),
     );
     let expected_path = root.join("expected.json");
-    let mut expected: serde_json::Value =
-        serde_json::from_slice(&fs::read(&expected_path).unwrap()).unwrap();
+    let mut expected: Value = serde_json::from_slice(&fs::read(&expected_path).unwrap()).unwrap();
     let session = expected["session"].as_str().unwrap().to_owned();
     let opened = std::time::Instant::now();
     let mut registry = WorkspaceRegistry::open(&root, &session).unwrap();
@@ -121,17 +120,17 @@ fn a_registry_another_build_left_is_read_and_written_by_this_one() {
             .get_mut("subjects")
             .and_then(|subjects| subjects.get_mut(0))
             .and_then(|subject| subject.get_mut("sequences"))
-            .and_then(serde_json::Value::as_array_mut);
+            .and_then(Value::as_array_mut);
         if let (0, Some(list)) = (n % 2, named) {
             list.push((*sequence).into());
         }
-        let agents = expected.get_mut("agent_sequences").and_then(serde_json::Value::as_array_mut);
+        let agents = expected.get_mut("agent_sequences").and_then(Value::as_array_mut);
         if let (0, Some(list)) = (n % 4, agents) {
             list.push((*sequence).into());
         }
     }
     check(&registry, &expected, "with this build's records in the active journal");
-    let round = expected.get("rounds").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
+    let round = expected.get("rounds").and_then(Value::as_u64).unwrap_or(0) + 1;
     registry.seal_journal_for_test(&format!("downgrade_round_{round}"));
     check(&registry, &expected, "with this build's records sealed");
     drop(registry);

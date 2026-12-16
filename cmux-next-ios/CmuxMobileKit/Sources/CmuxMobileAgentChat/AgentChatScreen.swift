@@ -166,6 +166,9 @@ public final class AgentChatSurface {
     }
     @ObservationIgnored private var storedFollowing = true
     var showJump = false
+    /// Jump to top was asked and holds for the chat's first page (`ChatTranscriptController.holdForTop`):
+    /// the jump circle shows the wait.
+    var topHolds = false
     var diffRoute: DiffRoute?
     /// Subagents, a subagent, checkpoints or the handoff, pushed over the chat.
     public var parityRoute: AgentParityRoute?
@@ -415,6 +418,11 @@ public final class AgentChatSurface {
         store.hasAgentEdits
     }
 
+    /// The jump circle was tapped while a jump to the top holds for the chat's first page: the hold ends.
+    func cancelTopHold() {
+        scroller?.cancelTopHold()
+    }
+
     public func scrollToBottom(animated: Bool = true) {
         if let scroller {
             // The transcript resumes the follow itself, after laying out where the reader is.
@@ -432,10 +440,23 @@ public final class AgentChatSurface {
     /// A prompt was sent from the composer: a reader scrolled up is brought to it with Jump to
     /// bottom's motion (the Mac's `scrollToBottomOnSend`, on by default); a following reader's
     /// transcript rises to it on the follow (I57).
-    func sentPrompt() {
+    ///
+    /// The message itself shows at once, before the Mac has it: it leaves the field and lands where
+    /// it rests, the top of the view for one that starts a turn (`ChatSendMotion`; Aziz, 2026-12-11).
+    func sentPrompt(_ sent: ChatSentPrompt? = nil) {
+        // Room for its answer is kept under the turn it starts (`ChatTranscriptLayout.sentRow`).
+        if let sent, sent.opensTurn { sentPromptID = sent.promptID }
+        if let sent, let scroller {
+            scroller.promptSent(sent)
+            return
+        }
         guard !following else { return }
         scrollToBottom()
     }
+
+    /// The message the person sent last from this chat's composer, while the transcript keeps room
+    /// under its turn (`ChatTranscriptList.keepSentRoom` clears it once a later turn starts).
+    @ObservationIgnored var sentPromptID: String?
 
     /// The transcript as Markdown (Share transcript).
     public static func transcriptText(_ store: AgentChatStore) -> String {
@@ -894,7 +915,26 @@ struct AgentChatJumpButton: View {
 
     var body: some View {
         ZStack {
-            if surface.showJump {
+            if surface.topHolds {
+                // The reader asked for the chat's top and its first page is still coming: the wait shows here,
+                // where the jump's own control is, and nothing covers the rows. A tap ends the wait.
+                Button {
+                    surface.cancelTopHold()
+                } label: {
+                    // placeholder-ok: the chat's first turns are not on this phone yet; nothing stands in for them
+                    CmuxSpinner(role: .thinking)
+                        .controlSize(.small)
+                        .frame(width: metrics.smallCircle, height: metrics.smallCircle)
+                        .background(Color.cmuxMobileBackground.opacity(0.72), in: .circle)
+                        .glassEffect(.regular.tint(Color.cmuxMobileBackground.opacity(0.35)).interactive(), in: .circle)
+                        .frame(width: metrics.glassButton, height: metrics.glassButton)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.cmuxPressGlass)
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                .accessibilityLabel("Jump to top")
+                .accessibilityValue("Loading")
+            } else if surface.showJump {
                 Button {
                     surface.scrollToBottom()
                 } label: {
@@ -1056,7 +1096,7 @@ public struct AgentChatBottomStack: View {
             }
         }
         // A prompt sent from the composer brings a reader who scrolled up down to it (I57).
-        .environment(\.chatPromptSent, ChatPromptSentAction { [surface] in surface.sentPrompt() })
+        .environment(\.chatPromptSent, ChatPromptSentAction { [surface] sent in surface.sentPrompt(sent) })
     }
 }
 

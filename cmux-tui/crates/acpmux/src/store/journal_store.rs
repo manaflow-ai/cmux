@@ -111,7 +111,7 @@ const FROZEN_NAME: &str = "journal-frozen";
 const UNAPPLIED_DIR: &str = "journal-unapplied";
 const CHECKPOINT_EVERY: Duration = Duration::from_secs(30);
 /// Journal bytes past the last checkpoint that wake the checkpointer at once.
-const CHECKPOINT_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const CHECKPOINT_BYTES: u64 = 64 * 1024 * 1024;
 /// The end of a repair file's name in `journal-unapplied/` ([`Inner::keep_for_repair`]).
 const REPAIR_SUFFIX: &str = ".repair.ndjson";
 /// In the name of a kept file's temporary copy, before its rename (`Inner::write_kept`).

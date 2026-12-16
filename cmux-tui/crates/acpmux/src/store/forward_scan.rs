@@ -57,23 +57,49 @@ impl LocalStore {
                 std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(from))?;
             }
             let mut reader = BufReader::with_capacity(256 * 1024, file);
+            let mut handle_line = |raw: &[u8]| -> Result<bool> {
+                crate::perf_watch::LogPass::line(&mut pass, raw.len());
+                #[cfg(test)]
+                FORWARD_READ_BYTES.with(|n| n.set(n.get() + raw.len() as u64));
+                if raw.iter().all(u8::is_ascii_whitespace) {
+                    return Ok(true);
+                }
+                if record_seq(raw).is_some_and(|seq| seq <= after) {
+                    return Ok(true);
+                }
+                let text = raw.strip_suffix(b"\n").unwrap_or(raw);
+                visit(text, path)
+            };
             loop {
-                line.clear();
-                if reader.read_until(b'\n', &mut line)? == 0 {
+                let buf = reader.fill_buf()?;
+                if buf.is_empty() {
                     break;
                 }
-                crate::perf_watch::LogPass::line(&mut pass, line.len());
-                #[cfg(test)]
-                FORWARD_READ_BYTES.with(|n| n.set(n.get() + line.len() as u64));
-                if line.iter().all(u8::is_ascii_whitespace) {
-                    continue;
+                let mut consumed = 0usize;
+                let mut carry = false;
+                while let Some(rest) = buf.get(consumed..).filter(|s| !s.is_empty()) {
+                    if let Some(nl) = memchr::memchr(b'\n', rest) {
+                        let line_len = nl + 1;
+                        let raw = rest.get(..line_len).unwrap_or_default();
+                        if !handle_line(raw)? {
+                            return Ok(());
+                        }
+                        consumed += line_len;
+                    } else {
+                        // Line straddles the 256 KiB buffer boundary: copy prefix and complete it.
+                        line.clear();
+                        line.extend_from_slice(rest);
+                        consumed = buf.len();
+                        carry = true;
+                        break;
+                    }
                 }
-                if record_seq(&line).is_some_and(|seq| seq <= after) {
-                    continue;
-                }
-                let text = line.strip_suffix(b"\n").unwrap_or(&line);
-                if !visit(text, path)? {
-                    return Ok(());
+                reader.consume(consumed);
+                if carry {
+                    reader.read_until(b'\n', &mut line)?;
+                    if !handle_line(&line)? {
+                        return Ok(());
+                    }
                 }
             }
         }
@@ -97,7 +123,7 @@ impl LocalStore {
         }
         // A sealed store writes nothing: the next daemon finishes it.
         let Ok(_open) = self.writable() else { return Ok(segments) };
-        let mut writers = self.writers.lock_or_recover();
+        let mut writers = self.lock_writers();
         self.finish_cut_locked(id, &mut writers)?;
         drop(writers);
         Ok(self.list_segments(id)?.0)

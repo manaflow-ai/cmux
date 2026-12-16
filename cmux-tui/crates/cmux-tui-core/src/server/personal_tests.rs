@@ -536,7 +536,7 @@ fn forgetting_a_session_takes_its_sidebar_section_and_placements() {
         .find(|item| item.body.workspace().is_some_and(|r| r.workspace_id == "ws_b"))
         .map(|item| item.id.clone())
         .unwrap();
-    apply(json!([{"op": "pin", "items": [pinned.clone()]}]));
+    apply(json!([{"op": "pin", "items": [pinned]}]));
     assert_eq!(doc().item(&pinned).unwrap().section, PINNED_SECTION_ID);
 
     // The app forgets with `force` (a pinned workspace would refuse otherwise).

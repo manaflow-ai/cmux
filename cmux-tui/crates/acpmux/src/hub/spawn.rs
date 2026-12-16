@@ -979,11 +979,8 @@ impl Hub {
         // `agents.sandbox.mode` `workspaceWrite` (agent_sandbox.rs): Claude Code starts with its
         // sandbox on. A remote chain refuses a profile `--settings` and keeps its own sandbox.
         if profile.kind == crate::config::HarnessKind::ClaudeStdio && !meta.remote_origin {
-            crate::agent_sandbox::claude_argv(
-                crate::agent_sandbox::Sandbox::current(),
-                &mut p.argv,
-                Path::new(&meta.cwd),
-            );
+            let cwd = Path::new(&meta.cwd);
+            crate::agent_sandbox::claude_argv_for_session(&mut p.argv, cwd, &meta.id);
         }
         // Hook entries of Claude Code's user settings a registered hook provider owns
         // (hook_owned_settings.rs): the chat loads the user settings without them, so a settings
