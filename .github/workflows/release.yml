@@ -494,10 +494,23 @@ jobs:
       - name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
 
+      - name: Mint release App token for prepared release check and draft staging
+        id: prepare-app-token
+        if: (inputs.prepare_tag || inputs.prepare_sha || inputs.prepare_draft_id) && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
       - name: Check the intended public tag before signing
         if: inputs.prepare_tag || inputs.prepare_sha || inputs.prepare_draft_id
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.prepare-app-token.outputs.token || github.token }}
         run: python3 -I .github/scripts/public_release_prepare.py check
 
       - name: Validate Sparkle build number is monotonic
@@ -1634,7 +1647,7 @@ jobs:
       - name: Record the prepared public release and stage only to the pinned draft
         if: inputs.prepare_tag && steps.package.outcome == 'success'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.prepare-app-token.outputs.token || github.token }}
           PRIMARY: ${{ needs.resolve-variants.outputs.primary_variant }}
           PACKAGE_ID: ${{ steps.package.outputs.artifact-id }}
           PACKAGE_DIGEST: ${{ steps.package.outputs.artifact-digest }}
