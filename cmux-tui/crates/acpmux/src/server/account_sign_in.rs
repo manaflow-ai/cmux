@@ -903,6 +903,7 @@ async fn remove(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
         .with_data(json!({"reason": reason::UNSUPPORTED}))),
         Target::Listed { id, family, home, .. } => {
             if family == "antigravity" {
+                machine(hub).refuse_shared().map_err(error)?;
                 let store = home.ok_or_else(|| error(unknown(&id)))?;
                 let cli = cli(hub, Agent::Antigravity).await?;
                 login::sign_out_in(&cli, Agent::Antigravity, Some(&store)).await.map_err(error)?;
@@ -937,6 +938,9 @@ async fn sign_out(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
         Target::Listed { id, family, home, .. } => {
             let agent = agent_of(&family).ok_or_else(|| error(unknown(&id)))?;
             let cli = cli(hub, agent).await?;
+            if agent == Agent::Antigravity {
+                machine(hub).refuse_shared().map_err(error)?;
+            }
             login::sign_out_in(&cli, agent, home.as_deref()).await.map_err(error)?;
             let store = home.unwrap_or_else(|| cli.store(agent));
             let route = listed

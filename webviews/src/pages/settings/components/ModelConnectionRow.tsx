@@ -180,10 +180,13 @@ export function ModelConnectionRow({
           ? "gemini"
           : undefined
       : undefined;
-  const localAgy = !cloud && (connection.id === "antigravity-login" ||
-    (connection.kind === "subscription" && connection.families.includes("antigravity")));
-  const reauthProvider = localAgy ? "antigravity" :
-    connection.id === "claude-cloud-login" || legacyClaude
+  const localAgy =
+    !cloud &&
+    (connection.id === "antigravity-login" ||
+      (connection.kind === "subscription" && connection.families.includes("antigravity")));
+  const reauthProvider = localAgy
+    ? "antigravity"
+    : connection.id === "claude-cloud-login" || legacyClaude
       ? "claude"
       : connection.kind === "kimi-plan"
         ? kimiOtherBuild
@@ -198,7 +201,8 @@ export function ModelConnectionRow({
                 ? "claude-login"
                 : "codex-login"
               : nativeReauthProvider;
-  const reauthTarget = localAgy || (!builtin && !nativeLogin) || connection.id === "claude-cloud-login" ? connection.id : undefined;
+  const reauthTarget =
+    localAgy || (!builtin && !nativeLogin) || connection.id === "claude-cloud-login" ? connection.id : undefined;
   const reconnect = useRef<HTMLButtonElement>(null);
   const canDaemonRename =
     tools &&
