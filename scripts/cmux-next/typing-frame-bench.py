@@ -1343,7 +1343,7 @@ def zsh_prompt(tab):
 
 def workspace_shown(ws):
     """A pane on screen shows one of workspace `ws`'s tabs (snapshot.get vs debug.surfaces)."""
-    topology = (rpc("snapshot.get") or {}).get("topology") or {}
+    topology = (rpc("snapshot.get", {}) or {}).get("topology") or {}
     if any(window.get("workspace") == ws for window in topology.get("windows") or []
            if isinstance(window, dict)):
         return True

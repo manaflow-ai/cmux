@@ -1,5 +1,7 @@
 // Pre-sign unsigned Release .app checkpoint for arm64, x86_64, and universal.
-// Saves the compiled, stripped, unsigned cmux.app bundle + remote-daemon-assets
+// save-compiled / restore-compiled preserve the unsigned build before helper
+// installation on a same-run retry. The later save / restore pair carries
+// the stripped, unsigned cmux.app bundle + remote-daemon-assets
 // right BEFORE `Prepare public app permissions` -> `Import signing cert` ->
 // `Codesign app` -> `Notarize app`.
 //
@@ -17,8 +19,11 @@ const { execFileSync } = require('node:child_process');
 const { strict: assert } = require('node:assert');
 const { pipeline } = require('node:stream/promises');
 
-const SCHEMA = 'release-presign-v1';
+// The earlier, pre-installer snapshot is never a valid input to signing.
+const compiled = ['save-compiled', 'restore-compiled'].includes(process.argv[2]);
+const SCHEMA = compiled ? 'release-compiled-v1' : 'release-presign-v1';
 const SCHEMA_UNIVERSAL_COMPILED = 'release-presign-universal-v1';
+const stageName = compiled ? 'pre-install' : 'pre-sign';
 const THIN_UNIVERSAL_SCRIPT = path.resolve(__dirname, '../thin-universal-release-app.sh');
 const BUNDLE_ID = 'com.cmuxterm.app';
 const APP_NAME = 'cmux.app';
@@ -459,6 +464,7 @@ function validateTarEntries(tarPath) {
 
 function verifyNoEscapingSymlinks(rootDir, allowSymlinks) {
   const realRoot = fs.realpathSync(rootDir);
+  // A macOS runner temp path may start with /var, a symlink to /private/var.
   const stack = [realRoot];
   while (stack.length > 0) {
     const cur = stack.pop();
@@ -620,13 +626,52 @@ async function fetchCheckpointObjects({ r2Ready, r2Endpoint, r2Bucket, r2AccessK
   return null;
 }
 
+// Only attempt 1 produces this artifact. A retry on another runner must see
+// the same checkout, workflow, CI overlay, build tools and release inputs.
+function compiledIdentity(env, variant, attempt, mode) {
+  assert(mode === 'save' ? attempt === 1 : attempt > 1);
+  assert.equal(runTool('git', ['rev-parse', 'HEAD']).trim(), env.GITHUB_SHA);
+  if (env.PREPARE_SHA) assert.equal(env.PREPARE_SHA, env.GITHUB_SHA);
+  const workflow = '.github/workflows/release.yml';
+  const blob = runTool('git', ['rev-parse', `HEAD:${workflow}`]).trim();
+  assert.equal(runTool('git', ['hash-object', workflow]).trim(), blob);
+  assert.equal(sortWords(env.NIGHTLY_COMPILE_ARCHS), VARIANT_ARCHS[variant]);
+  assert.match(env.CI_INFRA_REF || '', /^([0-9a-f]{40})?$/);
+  assert.match(env.CMUX_TUI_CLIENT_COMMIT || '', /^[0-9a-f]{40}$/);
+  assert(env.CMUX_TUI_CLIENT_KEY);
+  const version = (tool, args, options) => {
+    const value = runTool(tool, args, options).trim();
+    assert(value, `Missing version for ${tool}`);
+    return value;
+  };
+  return {
+    runId: env.GITHUB_RUN_ID,
+    producerAttempt: 1,
+    job: env.GITHUB_JOB,
+    workflow: env.GITHUB_WORKFLOW_REF,
+    workflowBlob: blob,
+    event: env.GITHUB_EVENT_NAME,
+    ciInfra: env.CI_INFRA_REF || '',
+    draft: env.PREPARE_DRAFT || '',
+    xcode: version('xcrun', ['xcodebuild', '-version']),
+    sdk: version('xcrun', ['--sdk', 'macosx', '--show-sdk-version']),
+    sdkBuild: version('xcrun', ['--sdk', 'macosx', '--show-sdk-build-version']),
+    go: version('go', ['env', 'GOVERSION']),
+    rust: version('rustc', ['-Vv'], { cwd: 'cmux-tui' }),
+    cargo: version('cargo', ['-V'], { cwd: 'cmux-tui' }),
+    zig: env.CMUX_VT_ZIG ? version(env.CMUX_VT_ZIG, ['version']) : '',
+    node: process.version,
+    bun: version('bun', ['--version']),
+  };
+}
+
 async function main() {
   const env = process.env;
-  const mode = process.argv[2];
+  const mode = compiled ? process.argv[2].split('-')[0] : process.argv[2];
   assert(mode === 'save' || mode === 'restore' || mode === 'probe',
-    `Usage: ${path.basename(process.argv[1])} <save|restore|probe>`);
+    `Usage: ${path.basename(process.argv[1])} <save|restore|probe|save-compiled|restore-compiled>`);
 
-  const scope = (env.PRESIGN_SCOPE || 'variant').trim() || 'variant';
+  const scope = compiled ? 'variant' : ((env.PRESIGN_SCOPE || 'variant').trim() || 'variant');
   assert(scope === 'variant' || scope === 'universal-compiled', `Unsupported PRESIGN_SCOPE: ${scope}`);
 
   const resumeFrom = (env.RESUME_FROM || 'auto').trim() || 'auto';
@@ -646,7 +691,7 @@ async function main() {
   const r2AccessKey = env.AWS_ACCESS_KEY_ID || '';
   const r2SecretKey = env.AWS_SECRET_ACCESS_KEY || '';
   const profileB64 = env.APPLE_RELEASE_PROVISIONING_PROFILE_BASE64 || '';
-  const storeDirOverride = env.PRESIGN_STORE_DIR || '';
+  const storeDirOverride = compiled ? '' : env.PRESIGN_STORE_DIR || '';
   const outputPath = env.GITHUB_OUTPUT || '';
   const envFilePath = env.GITHUB_ENV || '';
 
@@ -655,6 +700,8 @@ async function main() {
   delete env.AWS_ACCESS_KEY_ID;
   delete env.AWS_SECRET_ACCESS_KEY;
   delete env.APPLE_RELEASE_PROVISIONING_PROFILE_BASE64;
+
+  if (compiled) assert.equal(resumeFrom, 'auto');
 
   if (mode === 'restore' && resumeFrom === 'compile' && !compiledInThisRun) {
     console.log('Pre-sign checkpoint restore skipped (resume_from=compile).');
@@ -667,7 +714,7 @@ async function main() {
       console.error('::error::Pre-sign checkpoint cannot resume_from=sign: CHECKPOINT_KEY is unset.');
       process.exit(1);
     }
-    console.log('Pre-sign checkpoint key unavailable. Proceeding with normal release build.');
+    console.log(`No key for ${stageName} checkpoint. Proceeding with normal release build.`);
     if (mode === 'restore') writeOutputs(outputPath, { restored: 'false', reason: 'no_key' });
     if (mode === 'probe') writeOutputs(outputPath, { hit: 'false', reason: 'no_key' });
     return;
@@ -693,6 +740,7 @@ async function main() {
   assert(env.GITHUB_REF && env.GITHUB_REF.startsWith('refs/'));
   assert.equal(env.GITHUB_WORKFLOW_REF, `manaflow-ai/cmux/.github/workflows/release.yml@${env.GITHUB_REF}`);
 
+  if (compiled) assert.match(env.GITHUB_RUN_ATTEMPT || '', /^[1-9][0-9]*$/);
   const attempt = Number(env.GITHUB_RUN_ATTEMPT || '1');
   assert(Number.isInteger(attempt) && attempt >= 1, `Invalid GITHUB_RUN_ATTEMPT: ${env.GITHUB_RUN_ATTEMPT}`);
   const root = env.RUNNER_TEMP;
@@ -703,7 +751,7 @@ async function main() {
 
   const sdkMajor = resolveSdkMajor(env);
   const profileSha256 = profileB64 ? shaHex(Buffer.from(profileB64, 'utf8')) : '';
-  const r2Ready = Boolean(r2Endpoint && r2AccessKey && r2SecretKey && !storeDirOverride);
+  const r2Ready = !compiled && Boolean(r2Endpoint && r2AccessKey && r2SecretKey && !storeDirOverride);
 
   const universalIdent = buildUniversalCompiledIdentity(env, sdkMajor);
   const universalArtifactDir = path.join(root, `release-presign-universal-${attempt}`);
@@ -713,6 +761,7 @@ async function main() {
 
   const variantIdentityObj = {
     schema: SCHEMA,
+    ...(compiled ? compiledIdentity(env, variant, attempt, mode) : {}),
     repo: env.GITHUB_REPOSITORY,
     sha: env.GITHUB_SHA,
     variant,
@@ -728,7 +777,9 @@ async function main() {
   const variantIdentity = JSON.stringify(variantIdentityObj);
   const variantInputDigest = shaHex(Buffer.from(variantIdentity, 'utf8'));
   const variantObjectPrefix = `ci-tmp/${SCHEMA}/${env.GITHUB_SHA}/${variant}/${variantInputDigest}`;
-  const variantArtifactDir = path.join(root, `release-presign-ckpt-${variant}-${attempt}`);
+  const variantArtifactDir = path.join(root, compiled
+    ? `release-compiled-${env.GITHUB_RUN_ID}-${variant}-${attempt}`
+    : `release-presign-ckpt-${variant}-${attempt}`);
   const variantLocalDir = storeDirOverride
     ? path.join(storeDirOverride, env.GITHUB_SHA, variant, variantInputDigest)
     : variantArtifactDir;
@@ -888,7 +939,7 @@ async function main() {
       }
 
       console.log(
-        `Saved pre-sign unsigned release checkpoint (${variant}, scope=${scope}, backend=${backend}, ` +
+        `Saved ${stageName} unsigned release checkpoint (${variant}, scope=${scope}, backend=${backend}, ` +
         `digest=${activeInputDigest.slice(0, 16)}, archive=${archiveBytes}B, sha256=${archiveSha256.slice(0, 16)}).`,
       );
       writeOutputs(outputPath, {
@@ -930,7 +981,7 @@ async function main() {
     }
 
     // 2. Otherwise restore from the compiled universal checkpoint and thin in place for arm64 / x86_64.
-    if (!fetched) {
+    if (!fetched && !compiled) {
       const univ = await fetchCheckpointObjects({
         r2Ready,
         r2Endpoint,
@@ -950,7 +1001,7 @@ async function main() {
     }
 
     if (!fetched) {
-      const msg = `No pre-sign checkpoint found for ${env.GITHUB_SHA.slice(0, 12)}/${variant} (digest ${variantInputDigest.slice(0, 16)})`;
+      const msg = `No ${stageName} checkpoint found for ${env.GITHUB_SHA.slice(0, 12)}/${variant} (digest ${variantInputDigest.slice(0, 16)})`;
       if (resumeFrom === 'sign') {
         console.error(`::error::${msg}; refusing to compile because resume_from=sign.`);
         process.exit(1);
@@ -972,6 +1023,11 @@ async function main() {
     const checkArchs = VARIANT_ARCHS[checkVariant];
 
     const manifest = JSON.parse(openBuffer(key, `${checkIdentity}/index`, fetched.indexBuf).toString('utf8'));
+    if (compiled) {
+      assert.equal(manifest.runId, env.GITHUB_RUN_ID);
+      assert.equal(manifest.runAttempt, 1);
+      assert.equal(manifest.cmuxTuiArm64Only, false);
+    }
     validateManifest(manifest, {
       schema: checkSchema,
       sha: env.GITHUB_SHA,
@@ -1043,7 +1099,7 @@ async function main() {
     const reportedSource = isUniversalHandoff ? `${fetched.source}-universal-compiled` : fetched.source;
     const needsReleaseMetadata = isUniversalHandoff ? 'true' : 'false';
     console.log(
-      `Restored verified pre-sign unsigned release checkpoint (${variant}, source=${reportedSource}, ` +
+      `Restored verified ${stageName} unsigned release checkpoint (${variant}, source=${reportedSource}, ` +
       `thinned_from=${thinnedFrom}, digest=${checkDigest.slice(0, 16)}, sha256=${actualSha256.slice(0, 16)}). Skipping compile.`,
     );
     writeOutputs(outputPath, {
@@ -1060,7 +1116,7 @@ async function main() {
       console.error(`::error::Pre-sign checkpoint verification failed (${variant}): ${detail}`);
       process.exit(1);
     }
-    console.warn(`::warning::Pre-sign checkpoint rejected (${variant}): ${detail}; falling back to fresh compile.`);
+    console.warn(`::warning::${stageName} checkpoint rejected (${variant}): ${detail}; falling back to fresh compile.`);
     writeOutputs(outputPath, {
       restored: 'false',
       reason: 'invalid',
