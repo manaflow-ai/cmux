@@ -45,6 +45,9 @@ class Handoff(unittest.TestCase):
         self.api["commits/refs/tags/v2.0.1"] = self.tag
         self.api["releases/latest"] = self.latest
         self.lanes(["universal"])
+        public = patch.object(p.feeds, "_public")
+        self.public = public.start()
+        self.addCleanup(public.stop)
         for name, result in [("preflight", None), ("publish", {"feeds_written": 3})]:
             adapter = patch.object(p.feeds, name, return_value=result)
             setattr(self, name, adapter.start())
@@ -103,13 +106,14 @@ class Handoff(unittest.TestCase):
 
     def request(self, method, url, body=None):
         if method == "PATCH":
-            self.assertTrue(self.release["draft"])
             self.assertTrue(url.endswith("/releases/19"))
             fields = json.loads(body)
             self.assertTrue(fields.keys() <= {"prerelease", "draft", "make_latest"})
+            if not self.release["draft"]:
+                self.assertEqual(fields, {"make_latest": "true"})
             self.writes.append(fields)
             self.release.update(fields)
-            if not self.release["draft"]:
+            if fields.get("make_latest") == "true":
                 self.latest.update(self.release)
         return self.release
 
@@ -134,7 +138,8 @@ class Handoff(unittest.TestCase):
         self.lanes(["arm64", "x86_64", "universal"])
         report = self.promote()
         self.assertCountEqual(self.writes[:3], p.feeds.NAMES)
-        self.assertEqual(self.writes[3:], [{"prerelease": False}, {"draft": False, "make_latest": "true"}])
+        self.assertEqual(self.writes[3:], [{"prerelease": False}, {"draft": False, "make_latest": "false"},
+                                          {"make_latest": "true"}])
         self.assertEqual(report["reused"], len(p.COMMON)+3)
         self.assertEqual(report["feeds_written"], 3)
         self.assertEqual(report["fallback_packages"], [])
@@ -158,7 +163,7 @@ class Handoff(unittest.TestCase):
 
         def lose_response(method, url, body=None):
             result = request(method, url, body)
-            if method == "PATCH" and not self.release["draft"]:
+            if method == "PATCH" and self.latest["id"] == self.release["id"]:
                 raise TimeoutError("lost publish response")
             return result
 
@@ -179,6 +184,49 @@ class Handoff(unittest.TestCase):
         self.assertFalse(self.writes)
         self.publish.assert_called_once()
         self.assertEqual(self.publish.call_args.args[1:], (previous, "v2.0.1", "118"))
+
+    def test_detached_release_never_becomes_latest(self):
+        # RC7 run 49868433587 published the ID, then all three release-by-tag reads returned 404.
+        request = self.request
+
+        def detached(method, url, body=None):
+            if "/releases/tags/" in url:
+                raise p.finalizer.RequestError("Not Found", status=404)
+            result = request(method, url, body)
+            if method == "PATCH" and not self.release["draft"]:
+                self.release["tag_name"] = "untagged-96beee7a1863d4c28f96"
+            return result
+
+        with patch.object(self, "request", detached), patch.object(p.finalizer.publisher, "backoff") as wait:
+            with self.assertRaisesRegex(p.finalizer.RequestError, "Not Found"):
+                self.promote()
+            self.assertEqual(wait.call_count, 2)
+        self.assertEqual(self.tag["sha"], self.c["source"])
+        self.assertFalse(self.release["draft"])
+        self.assertEqual(self.latest["id"], 18)
+        self.writes.clear()
+        with self.assertRaisesRegex(RuntimeError, "not the release"):
+            self.promote()
+        self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+
+    def test_missing_tagged_dmg_blocks_latest(self):
+        self.public.side_effect = FileNotFoundError("DMG 404")
+        with self.assertRaisesRegex(FileNotFoundError, "DMG 404"):
+            self.promote()
+        self.public.assert_called_once_with(p.feeds.RELEASES + "download/v2.0.1/cmux-macos.dmg", "6")
+        self.assertEqual(self.latest["id"], 18)
+        self.publish.assert_not_called()
+
+    def test_latest_changed_during_readback(self):
+        def supersede(*args):
+            self.latest.update(id=20, tag_name="v2.0.2")
+
+        self.public.side_effect = supersede
+        with self.assertRaisesRegex(ValueError, "latest"):
+            self.promote()
+        self.assertEqual(self.latest["id"], 20)
+        self.publish.assert_not_called()
 
     def test_latest_requires_universal_for_sparkle_281(self):
         self.lanes(["arm64", "x86_64"])
