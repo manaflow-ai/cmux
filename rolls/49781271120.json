@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49781271120",
+  "recorded_at": "2026-12-16T11:12:14Z",
+  "reason": "cmux-tui d391fa1d35f7 changes the image's cmux-tui (pinned 9972cb656d3e)",
+  "dry_run": false,
+  "cmux_tui": "d391fa1d35f7ef5a914accbace653325c74c897b",
+  "fixes": [
+    {
+      "sha": "615d10227a4a48f2b4099f87a4cd5031516d7f49",
+      "mergedAt": "2026-12-16T02:28:39-08:00",
+      "subject": "list: after a daemon restart the phone is sent the rows that differ from the ones it holds (have) (#84387)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T11:12:14Z",
+    "snapshot_id": "sh-88282704bc424067b26c9fa9809e41b4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49781271120): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d3e66a03225725fa9846ef68e400444275f4d169",
+    "image": "cloud-native-auto-d391fa1d-49781271120-1",
+    "revision": "ci-49781271120-1",
+    "at": "2026-12-16T11:12:14Z"
+  },
+  "rolled_back": false
+}
