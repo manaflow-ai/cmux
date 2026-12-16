@@ -151,7 +151,7 @@ def path_without_timeout(temp):
 
 class PerFileRunner(unittest.TestCase):
     def run_runner(self, files, without_timeout=False, contents=None, shard=None, shard_count=None, extra_env=None, args=(),
-                   uname=None, no_bun=False, fake_bun=FAKE_BUN):
+                   uname=None, no_bun=False, fake_bun=FAKE_BUN, programs=None):
         temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         web = temp / "webviews"
         for name in files:
@@ -171,6 +171,9 @@ class PerFileRunner(unittest.TestCase):
             # The host the runner believes it is on (`uname -s`), whatever runs this test.
             (bin_dir / "uname").write_text(f"#!/usr/bin/env bash\necho {uname}\n", encoding="utf-8")
             (bin_dir / "uname").chmod(0o755)
+        for name, script in (programs or {}).items():
+            (bin_dir / name).write_text(script, encoding="utf-8")
+            (bin_dir / name).chmod(0o755)
         calls = temp / "calls"
         self.calls_file = calls
         calls.write_text("", encoding="utf-8")
@@ -196,6 +199,9 @@ class PerFileRunner(unittest.TestCase):
                "POOL_PEAK": str(self.pool_peak), "BROWSER_PEAK": str(self.browser_peak),
                "POOL_RUNNING": str(pool_running),
                "CMUX_WEB_TEST_FILE_TIMEOUT": "2", "CMUX_WEB_TEST_JOBS": "8",
+               # The runner starts `ip monitor` wherever `ip` is installed (CI runners have it, many laptops do
+               # not), and its netmon.log lands among the raw logs: off here, on in the one test that checks it.
+               "CMUX_WEB_TEST_NETMON": "0",
                # These tests read each file's first run; scripts/ci/tests/run-webviews-tests-retry.test.sh
                # covers the rerun of a failed file.
                "CMUX_WEB_TEST_RETRIES": "0"}
@@ -728,22 +734,17 @@ class PerFileRunner(unittest.TestCase):
     def test_netmon_does_not_leak_fds_or_pollute_list_outputs(self):
         """ip monitor starts only for real test runs, closes caller pipes, and stops cleanly on exit (#7863 regression)."""
         temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
-        fake_bin = temp / "ip-bin"
-        fake_bin.mkdir()
         ip_log = temp / "ip-started"
-        (fake_bin / "ip").write_text(
-            "#!/usr/bin/env bash\n"
-            f"echo $$ >> {str(ip_log)!r}\n"
-            "sleep 60\n",
-            encoding="utf-8",
-        )
-        (fake_bin / "ip").chmod(0o755)
-        env = {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
+        # One process, like the real `ip monitor`: the runner's terminate() reaches the sleep itself. A bash that
+        # ran `sleep` as a child would die and leave the sleep holding the pipe for 60 s.
+        fake_ip = f"#!/usr/bin/env bash\necho $$ >> {str(ip_log)!r}\nexec sleep 60\n"
+        # The fake ip goes beside the fake bun: a PATH of its own in extra_env would drop the fake bun's folder.
+        env = {"CMUX_WEB_TEST_NETMON": "1"}
 
         # LIST_ONLY and LIST_ALL_SHARDS must neither start ip monitor nor pollute stdout.
         listed, elapsed, _ = self.run_runner(
             ["test/a.test.ts"],
-            extra_env={**env, "CMUX_WEB_TEST_LIST_ONLY": "1"},
+            extra_env={**env, "CMUX_WEB_TEST_LIST_ONLY": "1"}, programs={"ip": fake_ip},
         )
         self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
         self.assertEqual(listed.stdout.splitlines(), ["test/a.test.ts"])
@@ -753,6 +754,7 @@ class PerFileRunner(unittest.TestCase):
         all_shards, elapsed, _ = self.run_runner(
             ["test/a.test.ts"],
             extra_env={**env, "CMUX_WEB_TEST_LIST_ALL_SHARDS": "1", "CMUX_WEB_TEST_SHARD_COUNT": "2"},
+            programs={"ip": fake_ip},
         )
         self.assertEqual(all_shards.returncode, 0, all_shards.stdout + all_shards.stderr)
         self.assertEqual(all_shards.stdout.splitlines(), ["1\ttest/a.test.ts"])
@@ -761,11 +763,40 @@ class PerFileRunner(unittest.TestCase):
 
         # A real test run starts ip monitor once (not per --one worker), finishes promptly without hanging on
         # capture_output=True, and terminates the child ip process on exit.
-        result, elapsed, calls = self.run_runner(["test/a.test.ts", "test/b.test.ts"], extra_env=env)
+        result, elapsed, calls = self.run_runner(["test/a.test.ts", "test/b.test.ts"], extra_env=env,
+                                                 programs={"ip": fake_ip})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(calls, ["./test/a.test.ts", "./test/b.test.ts"])
         self.assertLess(elapsed, 15)
-        self.assertEqual(len(ip_log.read_text(encoding="utf-8").splitlines()), 1)
+        started = ip_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(started), 1)
+        with self.assertRaises(ProcessLookupError):  # the runner stopped it before exiting
+            os.kill(int(started[0]), 0)
+
+    def test_held_reds_are_dropped_before_sharding_so_they_do_not_starve_a_shard(self):
+        """A 600 s held-red skipped on PR runs must not reserve a shard's budget before assign."""
+        temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        dur = temp / "durations.json"
+        held = temp / "held"
+        names = ["test/held-giant.test.ts", *[f"test/real-{i}.test.ts" for i in range(6)]]
+        dur.write_text(json.dumps({"test/held-giant.test.ts": 600.0, **{n: 20.0 for n in names[1:]}}), encoding="utf-8")
+        held.write_text("test/held-giant.test.ts\n", encoding="utf-8")
+        result, _, _ = self.run_runner(
+            names,
+            extra_env={
+                "CMUX_WEB_TEST_DURATIONS": str(dur),
+                "CMUX_WEB_TEST_HELD_REDS": str(held),
+                "CMUX_WEB_TEST_SHARD_COUNT": "2",
+                "CMUX_WEB_TEST_LIST_ALL_SHARDS": "1",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        counts = {"1": 0, "2": 0}
+        for line in result.stdout.splitlines():
+            s, path = line.split("\t", 1)
+            self.assertNotEqual(path, "test/held-giant.test.ts")
+            counts[s] += 1
+        self.assertEqual(counts, {"1": 3, "2": 3}, result.stdout)
 
     def test_held_base_reds_are_left_to_the_batch_runs(self):
         """A pull request's shard drops the files red on the base for a day (CMUX_WEB_TEST_HELD_REDS) and runs the rest."""
@@ -1449,31 +1480,6 @@ class ShardHelper(unittest.TestCase):
             totals[idx] += durations[name]
         # Before this fix, shard 2 (150 s) absorbed nearly every 5 s file while shard 1 (300 s) stayed nearly empty.
         self.assertLessEqual(max(totals) - min(totals), 60.0, f"unbalanced shard totals: {totals}")
-
-    def test_held_reds_are_dropped_before_sharding_so_they_do_not_starve_a_shard(self):
-        """A 600 s held-red skipped on PR runs must not reserve a shard's budget before assign."""
-        temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
-        dur = temp / "durations.json"
-        held = temp / "held"
-        names = ["test/held-giant.test.ts", *[f"test/real-{i}.test.ts" for i in range(6)]]
-        dur.write_text(json.dumps({"test/held-giant.test.ts": 600.0, **{n: 20.0 for n in names[1:]}}), encoding="utf-8")
-        held.write_text("test/held-giant.test.ts\n", encoding="utf-8")
-        result, _, _ = self.run_runner(
-            names,
-            extra_env={
-                "CMUX_WEB_TEST_DURATIONS": str(dur),
-                "CMUX_WEB_TEST_HELD_REDS": str(held),
-                "CMUX_WEB_TEST_SHARD_COUNT": "2",
-                "CMUX_WEB_TEST_LIST_ALL_SHARDS": "1",
-            },
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        counts = {"1": 0, "2": 0}
-        for line in result.stdout.splitlines():
-            s, path = line.split("\t", 1)
-            self.assertNotEqual(path, "test/held-giant.test.ts")
-            counts[s] += 1
-        self.assertEqual(counts, {"1": 3, "2": 3}, result.stdout)
 
     def test_the_plan_runs_browser_files_beside_plain_files(self):
         spec = importlib.util.spec_from_file_location("webviews_test_shards", SHARDS)
