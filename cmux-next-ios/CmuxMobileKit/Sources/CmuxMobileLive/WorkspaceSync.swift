@@ -298,6 +298,9 @@ public final class WorkspaceSync {
     /// on from there (`WholeListResume`). Kept across lines (a rebind, a new link); a read of another
     /// Mac does not use it.
     @ObservationIgnored var listResume: WholeListResume?
+    /// Where this line keeps what it learned of each Mac's paging (``WorkspacePagesRecord``): the
+    /// app's own, unless its coordinator was given another (a test's).
+    @ObservationIgnored var pagesRecord: WorkspacePagesRecord = .standard
     /// The rows of the last list that went live for this Mac, with their place in its changes
     /// (`WorkspaceProjection.cursor`): what a new channel's catch-up is merged into. Kept past a
     /// line that went and past a bind that failed (its own projection holds nothing), so the bind
@@ -476,9 +479,9 @@ public final class WorkspaceSync {
             await channel.close(code: "eof", reason: "binding superseded")
             return
         }
-        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID),
-                                          known: Self.pagedBefore(macID), since: Self.heldCursor(macID),
-                                          snapshot: Self.snapshotsFirstPage(macID))
+        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID, in: pagesRecord),
+                                          known: Self.pagedBefore(macID, in: pagesRecord), since: Self.heldCursor(macID),
+                                          snapshot: Self.snapshotsFirstPage(macID, in: pagesRecord))
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
@@ -723,9 +726,9 @@ public final class WorkspaceSync {
                 notePrompt(surface, from: agents.bySurface[surface], to: state)
             }
             agents.bySurface = setup.agents.bySurface
-            Self.notePages(setup.pages, macID: macID)
+            Self.notePages(setup.pages, macID: macID, in: pagesRecord)
             let makesSnapshots: Bool = setup.capabilities?.contains(Self.snapshotCapability) == true
-            Self.noteSnapshots(makesSnapshots, macID: macID)
+            Self.noteSnapshots(makesSnapshots, macID: macID, in: pagesRecord)
             let answered: Data = try replies[4].get().data
             // A Mac asked for a snapshot's first page that no longer makes snapshots and refused
             // the field: the list is asked again as it serves it (`firstList` with no first page).
@@ -758,6 +761,8 @@ public final class WorkspaceSync {
             let tooLarge: Bool = !prepared.paged && listed.map(Self.isTooLarge) == true
             let listAsked = ContinuousClock.now
             let snapshot: Data
+            // Which read made the tree this bind publishes as the whole list (`onTree`), for the log.
+            var listPath = "pages"
             if let asked = prepared.since {
                 // The setup asked what changed since the channel before: merged into the rows held,
                 // the list is whole with no page read. A Mac that could not answer (`since_stale`:
@@ -775,17 +780,22 @@ public final class WorkspaceSync {
                 }
                 switch caught {
                 // `behind`: the rows held, in the Mac's order; the refresh after this bind asks the rest.
-                case .whole(let merged, _), .behind(let merged, _): snapshot = merged
+                case .whole(let merged, _), .behind(let merged, _):
+                    snapshot = merged
+                    listPath = "since"
                 case .stale, .unchanged: snapshot = try await firstList(nil, pages: setup.pages, from: client)
                 }
             } else if let merged = await caughtUpAtBind(client, before, first: listed, snapshots: makesSnapshots) {
                 snapshot = merged
+                listPath = "catch_up"
             } else if let listed, !(prepared.paged || tooLarge) {
+                // Asked with no `limit`: the daemon answers every row, or `too_large` (read as pages).
                 snapshot = listed
+                listPath = "one_reply"
             } else {
                 snapshot = try await firstList(listed, pages: setup.pages || tooLarge, from: client)
             }
-            Self.listLog.notice("workspaces bind: whole list ms=\(Self.milliseconds(since: listAsked), privacy: .public) bytes=\(snapshot.count, privacy: .public) since_setup_ms=\(Self.milliseconds(since: prepared.startedAt), privacy: .public)")
+            Self.listLog.notice("workspaces bind: whole list ms=\(Self.milliseconds(since: listAsked), privacy: .public) bytes=\(snapshot.count, privacy: .public) since_setup_ms=\(Self.milliseconds(since: prepared.startedAt), privacy: .public) path=\(listPath, privacy: .public) asked_paged=\(prepared.paged, privacy: .public) mac_pages=\(setup.pages, privacy: .public)")
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
                 return
@@ -1485,27 +1495,28 @@ public final class WorkspaceSync {
     nonisolated static let pagedMacsLimit = 64
 
     /// Forgets every Mac's paging record (sign-out: the next account's Macs are asked afresh).
-    nonisolated static func forgetAllPages() {
-        UserDefaults.standard.removeObject(forKey: pagedMacsKey)
-        UserDefaults.standard.removeObject(forKey: unpagedMacsKey)
-        UserDefaults.standard.removeObject(forKey: snapshotMacsKey)
+    nonisolated static func forgetAllPages(in record: WorkspacePagesRecord = .standard) {
+        pagesLock.withLockUnchecked {
+            record.defaults.removeObject(forKey: pagedMacsKey)
+            record.defaults.removeObject(forKey: unpagedMacsKey)
+            record.defaults.removeObject(forKey: snapshotMacsKey)
+        }
     }
 
     /// Whether the next setup with `macID` asks for the list's first page: unless its daemon did
     /// not page at the last setup. The developer switch `workspaces.firstList` set to `whole` keeps
     /// the one-reply list, to compare the two.
-    nonisolated static func listsFirstPage(_ macID: String) -> Bool {
-        let defaults = UserDefaults.standard
-        guard defaults.string(forKey: "devswitch.workspaces.firstList") != "whole" else { return false }
-        return defaults.stringArray(forKey: unpagedMacsKey)?.contains(macID) != true
+    nonisolated static func listsFirstPage(_ macID: String, in record: WorkspacePagesRecord = .standard) -> Bool {
+        guard UserDefaults.standard.string(forKey: "devswitch.workspaces.firstList") != "whole" else { return false }
+        return record.defaults.stringArray(forKey: unpagedMacsKey)?.contains(macID) != true
     }
 
     /// Whether `macID`'s daemon paged at an earlier setup, so it takes `known` too (a daemon that pages
     /// is new enough). A Mac not seen yet is asked for its first page with `limit` alone: an older
     /// daemon refuses `known` (its Mac lane does not take the field from a phone), and a setup is sent
     /// before the Mac says what it serves (`WorkspaceSyncKnownTests.anOlderDaemonNeverGetsKnown`).
-    nonisolated static func pagedBefore(_ macID: String) -> Bool {
-        UserDefaults.standard.stringArray(forKey: pagedMacsKey)?.contains(macID) == true
+    nonisolated static func pagedBefore(_ macID: String, in record: WorkspacePagesRecord = .standard) -> Bool {
+        record.defaults.stringArray(forKey: pagedMacsKey)?.contains(macID) == true
     }
 
     /// The setup's `list-workspaces` for its first page.
@@ -1513,26 +1524,34 @@ public final class WorkspaceSync {
         known ? ["known": [String: Any](), "limit": wholeListPageLimit] : ["limit": wholeListPageLimit]
     }
 
-    nonisolated static func notePages(_ pages: Bool, macID: String) {
-        note(macID, in: pagedMacsKey, pages)
-        note(macID, in: unpagedMacsKey, !pages)
+    nonisolated static func notePages(_ pages: Bool, macID: String, in record: WorkspacePagesRecord = .standard) {
+        note(macID, in: pagedMacsKey, pages, of: record)
+        note(macID, in: unpagedMacsKey, !pages, of: record)
     }
 
-    private nonisolated static func note(_ macID: String, in key: String, _ listed: Bool) {
-        let defaults = UserDefaults.standard
-        var macs = defaults.stringArray(forKey: key) ?? []
-        guard macs.contains(macID) != listed else { return }
-        macs.removeAll { $0 == macID }
-        if listed { macs.append(macID) }
-        if macs.count > pagedMacsLimit { macs.removeFirst(macs.count - pagedMacsLimit) }
-        defaults.set(macs, forKey: key)
+    /// One writer at a time: the record is one array a key, read, changed and written back, and two
+    /// lines (a Mac's bind and another's, or a removed Mac's forgetting) wrote over each other's
+    /// entry when they did so at once.
+    // lint:allow lock - a read and a write of one defaults array; nothing waits inside.
+    nonisolated static let pagesLock = OSAllocatedUnfairLock()
+
+    nonisolated static func note(_ macID: String, in key: String, _ listed: Bool, of record: WorkspacePagesRecord) {
+        pagesLock.withLockUnchecked {
+            let defaults = record.defaults
+            var macs = defaults.stringArray(forKey: key) ?? []
+            guard macs.contains(macID) != listed else { return }
+            macs.removeAll { $0 == macID }
+            if listed { macs.append(macID) }
+            if macs.count > pagedMacsLimit { macs.removeFirst(macs.count - pagedMacsLimit) }
+            defaults.set(macs, forKey: key)
+        }
     }
 
     /// Forgets what the phone learned about `macID`'s paging (a removed Mac, tests).
-    nonisolated static func forgetPages(macID: String) {
-        note(macID, in: pagedMacsKey, false)
-        note(macID, in: unpagedMacsKey, false)
-        noteSnapshots(false, macID: macID)
+    nonisolated static func forgetPages(macID: String, in record: WorkspacePagesRecord = .standard) {
+        note(macID, in: pagedMacsKey, false, of: record)
+        note(macID, in: unpagedMacsKey, false, of: record)
+        noteSnapshots(false, macID: macID, in: record)
     }
 
     /// A whole tree (a list or a bind) replaces what the frame gathered: it holds every row.
@@ -1989,4 +2008,22 @@ enum HeldTreeTimer {
         RunLoop.main.add(atRest, forMode: .default)
         RunLoop.main.add(bound, forMode: .common)
     }
+}
+
+/// Where the phone keeps what it learned of each Mac's list: whether its daemon pages
+/// (`WorkspaceSync.pagedMacsKey`, `unpagedMacsKey`) and makes snapshots (`snapshotMacsKey`), by Mac
+/// id. The app's is its standard defaults, under the same keys as before.
+///
+/// A coordinator is given its own in tests. Before, every coordinator in a process read and wrote
+/// the standard defaults: a test's Mac `m1` that pages lost its entry to another suite's `m1` that
+/// does not, bound at the same moment, and its next setup asked for the whole list in one reply
+/// (`WorkspacesChannelLostTests`, 2026-12-14: one row of 60 published as the list).
+public struct WorkspacePagesRecord: @unchecked Sendable {
+    let defaults: UserDefaults
+
+    public init(_ defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    public static let standard = WorkspacePagesRecord(.standard)
 }
