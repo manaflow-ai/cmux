@@ -2,6 +2,7 @@
 // Regressions in VirtualTranscript and AcpmuxDirectClient:
 // - Slow trackpad scroll-up with horizontal drift (deltaX != 0, deltaY = 0) or >200 ms pauses
 //   between -2 px steps must still release follow instead of ratcheting and snapping back.
+// - Gentle scroll-up steps whose wheel comes after their scroll event release follow (#85425).
 // - Alternating tiny settle nudges (-2, +2, -1, +3) at the end still stay followed.
 // - A 1-turn short chat with canLoadOlder=true from pre-turn metadata (all promptCount turns already
 //   loaded) opens from the top, not the foot; and a foot-anchored short chat never locks scrolling
@@ -178,6 +179,43 @@ test("slow trackpad scroll-up with >200 ms pauses releases follow instead of rat
       });
       // fixed-wait: real >200 ms pause crosses the end-nudge window between slow trackpad steps.
       if (step < 2) await act(async () => new Promise((resolve) => setTimeout(resolve, 220)));
+    }
+    expect(changes.at(-1)).toBe(false);
+    expect(scroller.scrollTop).toBe(end0 - 6);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+// #85425 ("sometimes i scroll and it doesnt let me go up unless i scroll very hard"): WebKit scrolls a
+// passive-wheel scroller on its scrolling thread and can hand the page the scroll before its wheel. Gentle
+// scroll steps whose wheel has not arrived yet still let go of the latest row once they pass the deadband,
+// instead of staying followed under the 64 px end band until a streamed commit pins them back.
+test("gentle scroll-up steps whose wheel comes late release follow", async () => {
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const rows = turnView(longTurns, new Set());
+  const changes: boolean[] = [];
+  try {
+    await act(async () => {
+      root.render(
+        <VirtualTranscript
+          sessionId="scroll-before-wheel"
+          rows={rows}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+          onFollowingChange={(following) => changes.push(following)}
+        />,
+      );
+      await nextFrame();
+    });
+    const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    const end0 = scrollerEnd(scroller);
+    for (let step = 0; step < 3; step += 1) {
+      await act(async () => {
+        scroller.scrollTop = Math.max(0, scroller.scrollTop - 2);
+        scroller.dispatchEvent(new dom.window.Event("scroll"));
+        await nextFrame();
+      });
     }
     expect(changes.at(-1)).toBe(false);
     expect(scroller.scrollTop).toBe(end0 - 6);
