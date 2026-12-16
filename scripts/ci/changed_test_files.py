@@ -98,13 +98,6 @@ def _route(path: str, kind: str, read):
 
 
 def _command(path: str, root):
-    # A shell script named like a test that has its own test beside it (DIR/tests/NAME.test.sh) is the script under
-    # test, not a test: scripts/cef/test-embedder-step.sh is a cmux-ci step that exits 2 on no arguments, and
-    # scripts/cef/tests/test-embedder-step.test.sh is its test (cmux#85273). Its change runs that test.
-    if path.endswith(".sh"):
-        own = Path(path).parent / "tests" / (Path(path).stem + ".test.sh")
-        if (Path(root) / own).is_file():
-            return (["bash", str(own)], root)
     if path.startswith("tests/") and path.endswith(".py"):
         entry = _registry(disk(root)).get(path) or {}
         if entry.get("lane") == "linux-guard":

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -48,7 +49,9 @@ class TeamHosts(unittest.TestCase):
         # The real set still finds the machine name.
         self.assertEqual(check.counts(root), {"Native/OptChat/x/src/gate.rs": 1})
         hashes = check.TEAM_HOST_SHA256 | {hashlib.sha256(w.encode()).hexdigest() for w in ("100.64.0.246", "tail1234")}
-        found = check.counts(root, hashes)
+        real = check.matches
+        with unittest.mock.patch.object(check, "matches", lambda text: real(text, hashes)):
+            found = check.counts(root)
         self.assertEqual(found, {"Native/OptChat/x/src/gate.rs": 1, "cmux-tui/crates/y/src/ip.rs": 2})
         self.assertEqual(len(check.problems(found, {})), 2)
         self.assertEqual(check.problems(found, dict(found)), [])
