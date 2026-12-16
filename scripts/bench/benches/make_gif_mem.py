@@ -23,7 +23,7 @@ HARNESS = "scripts/measure/make-gif-mem.sh"
 REPORT = ".build/make-gif-mem/report.txt"
 NUMBER = re.compile(r"^make-gif-(peak-footprint-bytes|max-rss-bytes|seconds|gif-bytes) (\d+)$", re.M)
 CHECK = re.compile(r"^make-gif-mem: frames=(\d+) ", re.M)
-DIFF = re.compile(r" last_frame_mean_abs_diff=([0-9.]+)", re.M)
+DIFF = re.compile(r"^make-gif-mem: frames=.* last_frame_mean_abs_diff=([0-9.]+)", re.M)
 MB = 1 << 20
 
 
