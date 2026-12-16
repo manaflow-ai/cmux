@@ -26,5 +26,13 @@ import Testing
         #expect(de("mobile.ultra.always") == "Immer")
         #expect(de("mobile.notifications.permission.notSet") == "Nicht festgelegt")
     }
+
+    /// The workspace color menus and each colored row's VoiceOver label read `WorkspaceColor.title`;
+    /// it capitalized the raw value, so a German phone's Set Workspace Color menu read "Grey", "Blue".
+    @Test func workspaceColorTitleUsesTheCatalog() {
+        for color in WorkspaceColor.allCases {
+            #expect(color.title == Workspace.TabGroupRef.colorTitle(color.rawValue))
+        }
+    }
     #endif
 }
