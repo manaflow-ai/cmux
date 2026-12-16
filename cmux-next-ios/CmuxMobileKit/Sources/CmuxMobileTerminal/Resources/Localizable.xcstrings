@@ -1441,7 +1441,7 @@
         }
       }
     },
-    "Control %@": {
+    "mobile.terminal.key.controlLetter": {
       "comment": "VoiceOver name of a Control chord key. Arg: the letter, as in Control C.",
       "extractionState": "manual",
       "localizations": {

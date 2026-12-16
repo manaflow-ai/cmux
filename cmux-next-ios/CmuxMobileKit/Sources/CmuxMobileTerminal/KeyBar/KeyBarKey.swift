@@ -81,7 +81,7 @@ enum KeyBarKey: Hashable, Sendable {
         case .composer: String(localized: "Text Field", bundle: .module)
         case .hideChrome: String(localized: "Hide Toolbar", bundle: .module)
         case .chord("l"): String(localized: "Clear (Control-L)", bundle: .module)
-        case .chord(let letter): String(localized: "Control \(String(letter).uppercased())", bundle: .module)
+        case .chord(let letter): String(localized: "mobile.terminal.key.controlLetter", defaultValue: "Control \(String(letter).uppercased())", bundle: .module)
         case .symbol(let text): text
         case .launcher(let launcher): launcher.title
         case .function(let number): "F\(number)"
