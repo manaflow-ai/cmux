@@ -58,6 +58,12 @@ runs:
           fi
         fi
         TOOLCHAIN_R2_RUST_TARGETS="" bash "$script" restore rust "$pin" || true
+    # Give shared macOS runners a private Rustup home before the installer or
+    # the pinned toolchain step runs. Linux owned images keep /opt/rustup and
+    # /opt/cargo, their image contract.
+    - name: Give this runner instance private Rust homes
+      shell: bash
+      run: source "$GITHUB_ACTION_PATH/../runner-cargo-home/runner-cargo-home.sh"
     # Hosted images ship rustup; a self-hosted image may not,
     # or may keep it in ~/.cargo/bin off the runner's PATH. Provision the same
     # way scripts/install-rust-ci.sh does, leaving the toolchain to the pinned
@@ -83,7 +89,7 @@ runs:
           *":$HOME/.cargo/bin:"*) cargo_bin_on_path=true ;;
           *) cargo_bin_on_path=false ;;
         esac
-        export PATH="$HOME/.cargo/bin:$PATH"
+        export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$HOME/.cargo/bin:$PATH"
         if ! command -v rustup >/dev/null 2>&1; then
           rustup_init_sh="$(mktemp "${RUNNER_TEMP:-/tmp}/rustup-init.XXXXXX.sh")"
           trap 'rm -f "$rustup_init_sh"' EXIT
@@ -100,11 +106,13 @@ runs:
             fi
           fi
         fi
+        rustup_bin="$(command -v rustup)"
+        rustup_bin_dir="$(dirname "$rustup_bin")"
         if [[ "$cargo_bin_on_path" != true ]]; then
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "$rustup_bin_dir" >> "$GITHUB_PATH"
           bash "$KEEP_JOB_ZIG_FIRST" "$job_zig" >/dev/null
         fi
-        "$HOME/.cargo/bin/rustup" --version || rustup --version
+        "$rustup_bin" --version
     - name: Install pinned Rust toolchain
       shell: bash
       env:
@@ -385,12 +393,6 @@ runs:
         fi
         echo "$dir" >> "$GITHUB_PATH"
         PATH="$dir:$PATH" cargo nextest --version
-    # Last, so rustup installs with the host's CARGO_HOME. Every later step
-    # (rust-cache restore and its post-step cleanup among them) then uses a
-    # CARGO_HOME that no other runner instance on the host can delete from.
-    - name: Give this runner instance its own CARGO_HOME
-      shell: bash
-      run: bash "$GITHUB_ACTION_PATH/../runner-cargo-home/runner-cargo-home.sh"
     # The ten highest-minute CI rows that compile or test cmux-tui all reach Cargo
     # through this action. Populate this runner's CARGO_HOME from lock checksums
     # first, so a warm source-CAS object avoids a crates.io transfer. The helper

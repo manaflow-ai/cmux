@@ -2,8 +2,10 @@ name: Give this runner instance its own CARGO_HOME
 description: >-
   On a host where several runner instances share one HOME, point CARGO_HOME at
   <runner>/_work/.cargo-home so Swatinem/rust-cache's cleanup in one job cannot
-  delete crate sources a sibling runner's cargo build is reading. Use it before
-  any Swatinem/rust-cache step and after the toolchain install. Ephemeral and
+  delete crate sources a sibling runner's cargo build is reading. On shared
+  macOS hosts it also gives Rustup a per-runner home before any install, so
+  sibling downloads cannot rename the same component concurrently. Use it
+  before the toolchain install and any Swatinem/rust-cache step. Ephemeral and
   single-runner hosts, Windows, and jobs that set CARGO_HOME keep theirs.
 
 runs:
