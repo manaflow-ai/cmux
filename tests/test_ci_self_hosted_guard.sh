@@ -621,7 +621,10 @@ check_dmg_signing_uses_build_keychain() {
     in_dmg && /\.\/scripts\/codesign-retry\.sh --force --timestamp --keychain (build\.keychain|\"\$\(\.\/scripts\/ci\/signing-keychain\.sh name 2>\/dev\/null \|\| echo build\.keychain\)\")/ { saw_keychain=1 }
     in_dmg && /--sign "\$APPLE_SIGNING_IDENTITY"/ { saw_identity=1 }
     in_dmg && /\/usr\/bin\/codesign --verify --verbose=2 "\$(DMG_RELEASE|dmg_release)"/ { saw_verify=1 }
-    in_dmg && /xcrun notarytool submit "\$(DMG_RELEASE|dmg_release)"/ { saw_notary=1 }
+    /submit_or_resume\(\) \{/ { in_submit=1 }
+    in_submit && /xcrun notarytool submit "\$file"/ { submits_file=1 }
+    in_submit && /^          }$/ { in_submit=0 }
+    saw_verify && submits_file && /submit_or_resume DMG "\$DMG_RELEASE"/ { saw_notary=1 }
     END { exit !(saw_no_code_sign && saw_keychain && saw_identity && saw_verify && saw_notary) }
   ' "$release_workflow"; then
     echo "FAIL: release.yml must sign DMGs explicitly with the signing keychain (build.keychain its fallback) before notarization"

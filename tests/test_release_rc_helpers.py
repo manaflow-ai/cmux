@@ -273,6 +273,8 @@ case "${0##*/}:$1" in
       timeout:info:$dmg_id|pending:*:$app_id) status="In Progress" ;;
       malformed:*:$app_id) echo 'not JSON'; exit 0 ;;
       wrong:*:$app_id) id=$dmg_id ;;
+      conflict:*:$app_id) echo '{"id":"11111111-1111-1111-1111-111111111111","status":"Rejected","status":"Accepted"}'; exit 0 ;;
+      nonzero:wait:$app_id) echo "{\"id\":\"$id\",\"status\":\"Accepted\"}"; exit 1 ;;
       rejected:*:$dmg_id) status=Invalid ;;
     esac
     echo "{\"id\":\"$id\",\"status\":\"$status\"}" ;;
@@ -290,6 +292,7 @@ esac
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "scripts/ci/lib").mkdir(parents=True)
+            (root / "scripts/ci/timeout.sh").symlink_to(ROOT / "scripts/ci/timeout.sh")
             (root / "scripts/ci/lib/notary-auth.sh").write_text(
                 'notary_auth_init() { NOTARY_AUTH_ARGS=(--key fixture); }\nnotary_auth_forget() { :; }\n')
             app = root / "build-universal/Build/Products/Release/cmux.app"
@@ -311,6 +314,7 @@ esac
                 ("empty", "create DMG", 1), ("ticket", "validate app ticket", 1), ("timeout", "DMG submission or wait (timeout)", 2),
                 ("pending", "app verdict (In Progress)", 1), ("malformed", "parse app verdict", 1),
                 ("rejected", "DMG verdict (Invalid)", 2), ("dmg-ticket", "validate DMG ticket", 2),
+                ("conflict", "parse app verdict", 1), ("nonzero", "app submission or wait", 1),
                 ("wrong", "parse app verdict", 1), ("lost", "", 2),
                 ("verify", "verify final DMG", 2), ("", "", 2),
             ):

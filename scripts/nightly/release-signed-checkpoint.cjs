@@ -1,6 +1,7 @@
-// Only a failed-job rerun of the same protected release run can reuse attempt one's
-// notarized and stapled DMG for arm64, x86_64 (Intel), or universal. Artifacts in
-// this repo are public; upload authenticated ciphertext only.
+// A failed-job rerun of this protected release can restore attempt one's
+// stapled DMG or resume an interrupted submission. The DMG supersedes the
+// app if a later attempt progressed further. Upload only authenticated
+// ciphertext because the repository's artifacts are public.
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
@@ -12,10 +13,14 @@ const env = process.env;
 const mode = process.argv[2];
 const pendingRoot = path.join(env.RUNNER_TEMP, 'release-pending-' + env.RELEASE_VARIANT + '-' + env.GITHUB_RUN_ATTEMPT);
 const pendingName = kind => 'release-pending-' + env.RELEASE_VARIANT + '-' + env.GITHUB_RUN_ID + '-' + kind;
-const pending = mode === 'save-pending' ? env.PENDING_KIND : mode === 'restore-pending'
-  ? ['DMG', 'app'].find(kind => fs.existsSync(path.join(pendingRoot, pendingName(kind)))) : undefined;
-if (mode === 'restore-pending' && !pending) process.exit(0);
-if (mode === 'save-pending') assert(['app', 'DMG'].includes(pending));
+let pending;
+if (mode === 'save-pending') {
+  pending = env.PENDING_KIND;
+  assert(['app', 'DMG'].includes(pending));
+} else if (mode === 'restore-pending') {
+  pending = ['DMG', 'app'].find(kind => existsEntry(path.join(pendingRoot, pendingName(kind))));
+  if (!pending) process.exit(0);
+}
 const secret = env.CHECKPOINT_KEY;
 delete env.CHECKPOINT_KEY;
 if (!secret) {

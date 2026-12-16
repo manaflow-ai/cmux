@@ -1768,14 +1768,16 @@ jobs:
             phase="$kind submission or wait"
             rc=0
             result="$(xcrun notarytool wait "$submission" "${NOTARY_AUTH_ARGS[@]}" --timeout 30m --output-format json 2>"$NOTARY_TMP/submit.err")" || rc=$?
-            if [ "$rc" -ne 0 ] && [ -n "$result" ]; then
-              submit_failure "$rc"
+            if [ "$rc" -ne 0 ] && [ -z "$result" ]; then
+              # Only read back lost replies. Never override a returned verdict.
+              grep -Eiq 'timed out|Timeout of |connectTimeout|NSURLErrorDomain Code=-(1001|1005|1200)([^0-9]|$)|network connection was lost|TLS error' "$NOTARY_TMP/submit.err" || submit_failure "$rc"
+              result="$(./scripts/ci/timeout.sh --kill-after=2s 10s xcrun notarytool info "$submission" "${NOTARY_AUTH_ARGS[@]}" --output-format json 2>/dev/null)" || result=""
+            elif [ -z "$result" ]; then
+              exit 1
+            elif [ "$rc" -ne 0 ]; then
+              # A timeout may return the matching pending JSON with nonzero exit.
+              [ "$(parse_reply "$result" "$submission")" = "In Progress" ] || submit_failure "$rc"
             fi
-            if [ "$rc" -ne 0 ]; then
-              # A lost final response is recoverable. Do not override a verdict.
-              result="$(xcrun notarytool info "$submission" "${NOTARY_AUTH_ARGS[@]}" --output-format json 2>/dev/null)" || result=""
-            fi
-            if [ "$rc" -eq 0 ] && [ -z "$result" ]; then exit 1; fi
             status="In Progress"
             if [ -n "$result" ]; then
               phase="parse $kind verdict"
@@ -1785,7 +1787,7 @@ jobs:
             case "$status" in
               Accepted) [ "$(shasum -a 256 "$file" | awk '{print $1}')" = "$digest" ] || exit 1 ;;
               "In Progress")
-                if [ -z "${PENDING_KIND:-}" ] || [ "$PENDING_KIND" != "$kind" ]; then
+                if [ "${PENDING_KIND:-}" != "$kind" ]; then
                   printf 'pending=%s\nsubmission=%s\ndigest=%s\n' "$kind" "$submission" "$digest" >> "$GITHUB_OUTPUT"
                 fi
                 if [ "$rc" -ne 0 ]; then phase="$kind submission or wait"; submit_failure "$rc"; fi
