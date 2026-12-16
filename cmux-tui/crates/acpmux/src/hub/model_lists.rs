@@ -183,10 +183,15 @@ impl ModelLists {
         }
     }
 
-    /// The `(binary, auth)` fingerprint the ACP list of `harness` was read under, when it has a list.
+    /// The `(binary, auth)` fingerprint the ACP list of `harness` was read under, when it has a
+    /// list this machine's agent reported. The bundled list (`bundled_models.rs`) was read under
+    /// none: the harness counts as unlisted, so a sign-in or an update after a failed probe is
+    /// still seen (`changed_acp_fingerprints`).
     pub(super) fn acp_fingerprint(&self, harness: &str) -> Option<AcpFingerprint> {
         match self.lock().get(&ListKey::Acp(harness.to_owned())).value() {
-            Some(Listed::Acp(list)) => Some((list.binary.clone(), list.auth.clone())),
+            Some(Listed::Acp(list)) if !list.bundled => {
+                Some((list.binary.clone(), list.auth.clone()))
+            }
             _ => None,
         }
     }
@@ -231,8 +236,10 @@ impl ModelLists {
     ) -> Option<AcpListUpdate> {
         let key = ListKey::Acp(harness.to_owned());
         let mut cache = self.lock();
+        // The bundled list is no earlier answer: the agent's first one replaces it whole (its
+        // models, levels and marks), so a model the agent no longer offers never stays listed.
         let old = match cache.get(&key).value() {
-            Some(Listed::Acp(list)) => Some(list),
+            Some(Listed::Acp(list)) if !list.bundled => Some(list),
             _ => None,
         };
         if let Some((binary, auth)) = fingerprint {

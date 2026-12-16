@@ -464,6 +464,38 @@ test("the Antigravity picker shows agy's reported models with the Antigravity ma
   for (const id of ["gemini", "gemini-cli"]) expect(agentBrand(id)).toBe("gemini");
 });
 
+// 2026-12-16: acpmux serves the Antigravity list it ships (hub/bundled_models.rs) until `agy acp`
+// answers; the tab lists it at once, and agy's answer replaces it whole: a shipped model agy no
+// longer offers is no row at all, so it can never be picked (cmux#57125).
+test("Antigravity's shipped list shows at once and agy's answer replaces it whole", async () => {
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
+  const picker = (models: { id: string; name: string; efforts?: string[] }[]) =>
+    buildPickerCatalog({
+      catalog: BUNDLED_MODEL_CATALOG,
+      acpmux: mergeModelCatalog(
+        { harnesses: [{ id: "antigravity", name: "Antigravity", icon: "antigravity" }] },
+        { harnesses: [{ harness: "antigravity", models, topModels: models.map(({ id }) => id) }] },
+      ),
+    }).harnesses.find(({ id }) => id === "antigravity")!;
+  const shipped = [
+    { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
+    { id: "gemini-4-carbon", name: "Gemini 4 Carbon", efforts: ["low", "medium", "high"] },
+    { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", efforts: ["low", "medium", "high"] },
+  ];
+  const before = picker(shipped);
+  expect(before.pickable).toBe(true);
+  expect(before.models.map(({ id }) => id)).toEqual(shipped.map(({ id }) => id));
+  expect(before.models[0]?.efforts).toEqual(["low", "medium", "high", "xhigh"]);
+
+  const answered = picker([
+    { id: "gemini-4-neon", name: "Gemini 4 Neon" },
+    { id: "gemini-5-flash", name: "Gemini 5 Flash" },
+  ]);
+  expect(answered.models.map(({ id }) => id)).toEqual(["gemini-4-neon", "gemini-5-flash"]);
+  expect(answered.topModels).not.toContain("claude-sonnet-5-5");
+});
+
 // Issue 77108: Kiro Code (kiro-cli) is a first-class harness in the model picker both before and after install.
 test("Kiro appears in the model picker with its mark, install guidance, and probed models", async () => {
   const { buildPickerCatalog } = await import("./modelCatalogData");
