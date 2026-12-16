@@ -14,6 +14,10 @@ path = "tests/test_ci_acpmux_test_shards.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_acpmux_test_targets.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_acpmux_tests_full_ci_own_paths.py"
 lane = "linux-guard"
 
@@ -70,6 +74,10 @@ lane = "linux-guard"
 path = "tests/test_ci_app_pointer_publisher.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_app_pointer_publisher.py"
+
+[[test]]
+path = "tests/test_ci_app_pointer_shadow_budget.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_app_store_shelf_cargo_cache.py"
@@ -378,6 +386,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_expression_scans.py"
 
 [[test]]
+path = "tests/test_ci_fallback_call_keeps_direct_run.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fast_check_route.py"
 lane = "manual"
 reason = "Fails at feat-cmux-next e1eab711ea78 (a macOS run; Linux not tried). Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_ci_fast_check_route.py"
@@ -624,14 +636,21 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_incident_receipt_observation.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_incident_receipt_observation.py"
 
 [[test]]
 path = "tests/test_ci_incident_receipt_replay.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_incident_receipt_replay.py"
 
 [[test]]
 path = "tests/test_ci_incident_web_control.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_incident_web_control.py"
+
+[[test]]
+path = "tests/test_ci_infra_lay_checkout_sparse.py"
 lane = "linux-guard"
 
 [[test]]
@@ -936,7 +955,15 @@ path = "tests/test_ci_namespace_overflow_read.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_need_secret_runs_no_docker.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_needs_skip_propagation.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_netem_route_owned.py"
 lane = "linux-guard"
 
 [[test]]
@@ -959,6 +986,10 @@ reason = "Red at feat-cmux-next b8a52340 (nightly jobs' runner label assertion);
 
 [[test]]
 path = "tests/test_ci_nightly_labels_reserved.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_nightly_local_overlay.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1025,6 +1056,10 @@ path = "tests/test_ci_no_repo_script_before_checkout.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_no_retired_gcp_labels.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_no_run_scoped_cache_keys.py"
 lane = "linux-guard"
 
@@ -1067,6 +1102,10 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). #30878 regis
 
 [[test]]
 path = "tests/test_ci_overlay_lay_every_event.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_overlay_not_cleaned.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1179,7 +1218,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_perf_cron_regression_freshness.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_perf_cron_regression_freshness.py"
 
 [[test]]
 path = "tests/test_ci_persisted_formats.py"
@@ -1405,6 +1445,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_r2_artifact.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_r2_artifact_download_outage.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1960,7 +2004,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_updater_model.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_updater_model.py"
 
 [[test]]
 path = "tests/test_ci_upload_artifact_retention.py"
@@ -2027,6 +2072,10 @@ lane = "manual"
 reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_ci_webviews_affected.py"
 
 [[test]]
+path = "tests/test_ci_windows_check_nasm.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_windows_computer_use_native.py"
 lane = "linux-guard"
 
@@ -2048,6 +2097,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_workflow_git_fetch_bounds.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_workflow_growth_warn.py"
 lane = "linux-guard"
 
 [[test]]
