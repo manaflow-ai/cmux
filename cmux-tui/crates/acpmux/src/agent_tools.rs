@@ -86,6 +86,7 @@ use serde_json::{Map, Value, json};
 pub mod claude_plugin_dirs;
 mod cmux_mcp;
 mod codex_aliases;
+mod family_trim;
 pub mod project_mcp;
 #[cfg(unix)]
 pub mod shared_servers;
@@ -94,6 +95,9 @@ mod upstreams;
 pub use claude_plugin_dirs::{CLAUDE_PLUGIN_DIRS_ENV, without_cmux_tui_plugins};
 pub use codex_aliases::{
     AGENT_HARNESS_ENV, AGENT_SESSION_ENV, AGENT_SESSION_ID_ENV, INHERITED_CALLER_ENV,
+};
+pub use family_trim::{
+    ANTIGRAVITY_TRIMMED_SERVERS, harness_family, is_codex, trimmed_servers_for_family,
 };
 pub use upstreams::{HTTP_FIELD, SHARED_FIELD, takes_http};
 
@@ -769,6 +773,7 @@ pub(crate) fn gh_env(
 /// `mcpServers` for acpmux session `session_id`'s ACP harness: [`acp_servers_with`] over
 /// [`current`], none for a session [`left_out`]. An agent that takes HTTP servers
 /// ([`takes_http`]) gets cmux's servers through the daemon's gateway (`mcp_gateway.rs`).
+#[allow(clippy::too_many_arguments)]
 pub fn acp_servers_for(
     remote_origin: bool,
     env: &BTreeMap<String, String>,
@@ -777,11 +782,12 @@ pub fn acp_servers_for(
     http: bool,
     cwd: &Path,
     codex: Option<CodexLaunch<'_>>,
+    family: Option<&str>,
 ) -> Value {
     if left_out(remote_origin, env, &[]) {
         return json!([]);
     }
-    let tools = acp_tools_with(current(), env, session_id, all_tools, codex);
+    let tools = acp_tools_with(current(), env, session_id, all_tools, codex, family);
     let tools = if http { tools.via_gateway(session_id, cwd) } else { tools };
     let servers = tools.acp_servers();
     // The person's own Codex servers they share run once for every chat (`mcp_pool.rs`).
@@ -1087,8 +1093,9 @@ pub fn acp_servers_with(
     session_id: &str,
     all_tools: bool,
     codex: Option<CodexLaunch<'_>>,
+    family: Option<&str>,
 ) -> Value {
-    acp_tools_with(tools, env, session_id, all_tools, codex).acp_servers()
+    acp_tools_with(tools, env, session_id, all_tools, codex, family).acp_servers()
 }
 
 /// [`acp_servers_with`]'s servers before they become `mcpServers`.
@@ -1098,26 +1105,14 @@ fn acp_tools_with(
     session_id: &str,
     all_tools: bool,
     codex: Option<CodexLaunch<'_>>,
+    family: Option<&str>,
 ) -> AgentTools {
-    let tools = tools.scoped(env);
+    let tools = tools.scoped(env).for_family(family);
     let tools = match codex {
         Some(launch) => tools.without_cmux_beside_an_http_entry(launch, env),
         None => tools,
     };
     tools.for_session(session_id).listing(all_tools).folded()
-}
-
-/// Whether `meta`'s harness is Codex: its family as recorded, else as `profile` derives it (a
-/// session an older build recorded has none). Its MCP servers become Codex config overrides
-/// ([`acp_servers_for`]).
-pub fn is_codex(
-    meta: &crate::store::SessionMeta,
-    profile: Option<&crate::config::HarnessProfile>,
-) -> bool {
-    meta.family
-        .clone()
-        .or_else(|| profile.map(|p| crate::config::derive_family(&meta.harness, p)))
-        .is_some_and(|family| family.starts_with("codex"))
 }
 
 /// Extra Claude Code flags for session `session_id` whose command line is
