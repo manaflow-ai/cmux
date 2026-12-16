@@ -9,7 +9,8 @@ let writer = try! AVAssetWriter(outputURL: out, fileType: .mov)
 let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h])
 let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h])
 writer.add(input); writer.startWriting(); writer.startSession(atSourceTime: .zero)
-let (px, py, px2, py2) = (0.235, 0.195, 0.975, 0.9)
+// The white pane overhangs PAGE_AREA by 2% on each side, as a real page pane does: the bench measures inside the pane.
+let (px, py, px2, py2) = (0.215, 0.175, 0.995, 0.92)
 for i in 0..<30 {
     while !input.isReadyForMoreMediaData { usleep(1000) }
     var pb: CVPixelBuffer?; CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pb)
