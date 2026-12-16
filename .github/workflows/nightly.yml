@@ -1334,6 +1334,7 @@ jobs:
   # Why: jobs/build-nightly-app.md
   build-nightly-app:
     # The job body is in nightly-build-app.yml; this caller keeps the job id, so needs.build-nightly-app reads the same outputs.
+    # Keep this thin caller in the main workflow so downstream dependency graphs remain unchanged.
     needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-build-runner]
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true' && (!inputs.verify_xcode_27_2 || needs.pick-nightly-build-runner.result == 'success' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && github.run_attempt == 1 && endsWith(needs.pick-nightly-build-runner.outputs.owned, '-xcode-27.2'))"
     permissions:
@@ -1423,6 +1424,9 @@ jobs:
         uses: *a-checkout
         timeout-minutes: 20
         with: *build-ref-no-submodules
+      - name: Restore pinned Go for the SSH daemon assets
+        if: *same-if-3
+        run: bash .github/scripts/nightly/restore-daemon-go.sh || true
       - &x51
         name: Set up Go for the SSH daemon assets
         if: *same-if-3
@@ -5397,7 +5401,7 @@ jobs:
         run: ./scripts/ci/signing-keychain.sh delete \
           || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
 
-  # Leo: the signer only signs; what needs no signing material runs off it (docs/design/signer-service.md).
+  # Leo: the signer only signs (docs/design/signer-service.md).
   nightly-next-one-presign:
     name: nightly-next checks before the signer
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
@@ -5716,7 +5720,7 @@ jobs:
           PREBUILT_HELPER_SHA256: ${{ needs.nightly-next-build.outputs.helper_sha256 || needs.nightly-next-prebuild.outputs.helper_sha256 }}
           PREBUILT_LICENSES_SHA256: ${{ needs.nightly-next-build.outputs.licenses_sha256 || needs.nightly-next-prebuild.outputs.licenses_sha256 }}
         run: python3 scripts/ci/nightly_prebuild.py install
-      # The verified app can supply the stripped arm64 helper and verified license trees. Other builds keep the usual lookup and build.
+      # The verified app supplies the arm64 helper and license trees.
       - name: Install Zig
         if: &one-need-zig inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_HELPER_HIT == 'true' && env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
         run: bash scripts/ci/nightly-steps/inline-03-install-zig.sh
@@ -5795,7 +5799,7 @@ jobs:
         env:
           CMUX_NOTICES_ALLOW_CARGO: "1"
         run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
-      # The standalone runner supplies its own client at bundle time. Only the companion is needed here.
+      # The standalone runner brings its own client; only the companion is needed here.
       - name: Fetch the resolved cmux-tui tree companions
         if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
         timeout-minutes: 5
@@ -5918,7 +5922,7 @@ jobs:
         id: app-web-r2
         if: *shared-if-2
         continue-on-error: true
-        uses: ./.github/actions/cache-restore
+        uses: ./.github/actions/cache-restore-r2
         env: *ci-cache-env
         with:
           backend: r2
@@ -6219,18 +6223,6 @@ jobs:
         timeout-minutes: 3
         env: *signed-checkpoint-env
         run: node "$PUBLISH_TOOLING/nightly/signed-checkpoint.cjs" save
-      - name: Retain the encrypted Nightly checkpoint
-        if: steps.checkpoint-seal.outcome == 'success' && steps.checkpoint-seal.outputs.sealed == 'true' && !env.LEFT_SLOT
-        continue-on-error: true
-        timeout-minutes: 3
-        env: *artifact-upload-concurrency
-        uses: *a-upload
-        with:
-          name: *signed-checkpoint-name
-          path: *signed-checkpoint-dir
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 3  # retention-class: report
       - name: Start the nearest deltas and the notes fetch (no key, no token)
         if: *same-if-36
         env: *bases-start-env
@@ -6279,7 +6271,6 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: *w-mdmg
-      # Record the restored app's manifest while the mounted DMG verifies; signer-shadow-compare compares it.
       - name: Record the live signed app for the signer shadow compare
         id: shadow-live
         if: *same-if-40
@@ -6407,6 +6398,18 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-tag-outcome.sh
       - *x101
       - *release-the-nightly-next-publi
+      - name: Retain the encrypted Nightly checkpoint
+        if: "!cancelled() && steps.checkpoint-seal.outputs.sealed == 'true' && steps.upload_next_appcasts.outputs.feed_written != 'true' && !env.LEFT_SLOT"
+        continue-on-error: true
+        timeout-minutes: 3
+        env: *artifact-upload-concurrency
+        uses: *a-upload
+        with:
+          name: *signed-checkpoint-name
+          path: *signed-checkpoint-dir
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3  # retention-class: report
       - name: Upload nightly variant artifacts
         if: ${{ !env.LEFT_SLOT }}
         id: one-up-variant
@@ -6672,7 +6675,7 @@ jobs:
       - *x13
       - *x2
       - *reuse-local-helper
-      # The builder already has a Mac; a slow optional historical lookup must yield to its local build.
+      # The builder has a Mac; a slow optional lookup yields to its local build.
       - &inline-helper-reuse
         name: Find an earlier helper with the same inputs
         id: reuse
@@ -8212,19 +8215,17 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
         with: *sparse-scripts-ci
-      - name: Mint the release App token for retry dispatches
+      - name: Mint the cmux bot App token for retry dispatches
         id: retry-gh-app-token
         continue-on-error: true
         timeout-minutes: 2
         uses: *a-app-token
         with:
-          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
-          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
+          client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-contents: read
           permission-actions: write
-      - name: Send retry gh calls as the release App, github.token as the fallback
+      - name: Send retry gh calls as the cmux bot App, github.token as the fallback
         env:
           GH_APP_TOKEN: ${{ steps.retry-gh-app-token.outputs.token }}
           GH_FALLBACK_TOKEN: ${{ github.token }}

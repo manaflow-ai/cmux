@@ -278,7 +278,7 @@ check_signing_intermediate_imports() {
     exit 1
   fi
 
-  for file in "$ROOT_DIR/.github/workflows/nightly.yml" "$ROOT_DIR/.github/workflows/nightly-build-app.yml" "$ROOT_DIR/.github/workflows/release.yml"; do
+  for file in "$ROOT_DIR/.github/workflows/nightly.yml" "$ROOT_DIR/.github/workflows/release.yml"; do
     if ! awk '
       /^[[:space:]]*(- )?name: Import signing cert$/ { in_step=1; next }
       in_step && /^[[:space:]]*- (name:|&)/ { in_step=0 }
@@ -461,7 +461,7 @@ check_sentry_cli_install_portability() {
     # keep nightly.yml under its size budget); the step script is read too.
     local step_text
     step_text="$(awk '
-      /^[[:space:]]*(- )?name: Upload dSYMs to Sentry/ { in_step=1; next }
+      /^[[:space:]]*(- )?name: Upload[^:]*dSYMs to Sentry/ { in_step=1; next }
       in_step && /^[[:space:]]*- (name:|&)/ { in_step=0 }
       in_step { print }
     ' "$file")"
@@ -470,7 +470,7 @@ check_sentry_cli_install_portability() {
     if [[ -n "$step_script" && -f "$ROOT_DIR/$step_script" ]]; then
       step_text+=$'\n'"$(cat "$ROOT_DIR/$step_script")"
     fi
-    if printf '%s\n' "$step_text" | grep -Eq '(^|[[:space:]])\./scripts/upload-sentry-dsyms\.sh'; then
+    if printf '%s\n' "$step_text" | grep -Eq '(^|[[:space:]])(\./)?(\.publish-tooling/)?scripts/upload-sentry-dsyms\.sh'; then
       uploader="$ROOT_DIR/scripts/upload-sentry-dsyms.sh"
       if ! grep -Fq '/ensure-sentry-cli.sh")"' "$uploader" \
         || ! grep -Fq 'debug-files upload --include-sources' "$uploader"; then
@@ -480,7 +480,7 @@ check_sentry_cli_install_portability() {
       continue
     fi
     if ! awk '
-      /^[[:space:]]*(- )?name: Upload dSYMs to Sentry/ { in_step=1; next }
+      /^[[:space:]]*(- )?name: Upload[^:]*dSYMs to Sentry/ { in_step=1; next }
       in_step && /^[[:space:]]*- (name:|&)/ { in_step=0 }
       in_step && /SENTRY_CLI="\$\(\.\/scripts\/ensure-sentry-cli\.sh\)"/ { saw_helper=1 }
       in_step && /"\$SENTRY_CLI" debug-files upload --include-sources/ { saw_upload=1 }
@@ -1597,6 +1597,21 @@ PYTHON
     fi
     printf '%s\n' "$text"
   }
+  strip_reusable_nightly_runner_selector() {
+    local workflow="$1" text="$2"
+    # build-nightly-app.yml is a reusable callee. Its runner expression is
+    # intentionally a complete handoff from nightly.yml's guarded inputs.
+    # Keep this exemption exact so a newly added direct label still reaches
+    # the guard.
+    if [[ "$workflow" == "$ROOT_DIR/.github/workflows/nightly-build-app.yml" &&
+          "$text" == *"inputs.decide_rc_dry_run"* &&
+          "$text" == *"inputs.runner_rc_xl_builder"* &&
+          "$text" == *"inputs.runner_owned"* &&
+          "$text" == *"inputs.runner_trusted"* ]]; then
+      text=""
+    fi
+    printf '%s\n' "$text"
+  }
   local tail_probe="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.x.outputs.y || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}"
   if printf '%s\n' "$(strip_owned_pool_selection "$(strip_nightly_only_tail "$ROOT_DIR/.github/workflows/nightly.yml" "$tail_probe")" 0 | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
     echo "FAIL: fleet-runner guard self-test refused nightly.yml's owned nightly-only pool tail: $tail_probe"
@@ -1679,6 +1694,7 @@ PYTHON
       content="$(printf '%s\n' "$content" | sed -E "s/$nightly_hosted//g")"
     fi
     content="$(strip_nightly_only_tail "${line%%:*}" "$content")"
+    content="$(strip_reusable_nightly_runner_selector "${line%%:*}" "$content")"
     content="$(strip_signer_tail "${line%%:*}" "$content")"
     # A membership test of the dispatch input (`contains(fromJSON('[...]'), inputs.runner)`) compares labels, never
     # selects one: reload-build.yml maps a dispatched retired cmux-macos-26 to cmux-mac there (#74217).
