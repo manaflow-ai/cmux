@@ -111,7 +111,13 @@ impl Dib {
         self.rgba_crop(0, 0, self.width as usize, self.height as usize).0
     }
 
-    fn rgba_crop(&self, x: usize, y: usize, width: usize, height: usize) -> (Vec<u8>, usize, usize) {
+    fn rgba_crop(
+        &self,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+    ) -> (Vec<u8>, usize, usize) {
         let (w, h) = (self.width as usize, self.height as usize);
         // SAFETY: GDI is flushed, then the section holds w*h*4 bytes.
         unsafe {

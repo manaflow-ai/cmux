@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextBrowserImport
 @testable import CmuxNextOnboarding
 import Foundation
@@ -279,7 +280,22 @@ import Testing
         let step = OnboardingModel(services: services, step: .importData).importer
         step.detect()
         await Self.until { step.phase == .ready }
-        #expect(!step.kindChoices.contains(.passwords))
+        #expect(step.kindChoices.contains(.passwords) == false)
         #expect(step.offersPasswordCSV)
+    }
+
+    @Test func folderAccessPanelClearsIdentifierAndTargetsEachBrowsersFolder() {
+        let panel = NSOpenPanel()
+        let chromeFolder = URL(fileURLWithPath: "/tmp/Google/Chrome", isDirectory: true)
+        let arcFolder = URL(fileURLWithPath: "/tmp/Arc/User Data", isDirectory: true)
+
+        BrowserFolderAccess.configurePanel(panel, for: .chrome, folder: chromeFolder)
+        #expect(panel.identifier == nil, "NSWindow.identifier persists NSOSPLastRootDirectory and overrides other browsers' directoryURL")
+        #expect(panel.accessibilityIdentifier() == "cmux.browserImport.folderAccess")
+        #expect(panel.directoryURL?.standardizedFileURL.path == chromeFolder.standardizedFileURL.path)
+
+        BrowserFolderAccess.configurePanel(panel, for: .arc, folder: arcFolder)
+        #expect(panel.identifier == nil)
+        #expect(panel.directoryURL?.standardizedFileURL.path == arcFolder.standardizedFileURL.path)
     }
 }

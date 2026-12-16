@@ -21,6 +21,7 @@ import { EmptyCallout } from "./EmptyCallout";
 import { ModelConnectionDialog } from "./ModelConnectionDialog";
 import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionRow";
 import { ModelProviderPicker } from "./ModelProviderPicker";
+import { pickerAgents, useAgentSetup, useModelHarnesses } from "./ModelHarnessSettings";
 import { ModelProviderStack } from "./ModelProviderStack";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
@@ -35,7 +36,7 @@ import {
   type SetupSelection,
 } from "./modelConnections";
 import { rememberAccountEmails } from "../../shared/accountLabels";
-import { buildProviderStacks, stackRouteForCatalogId, type StackLoginMethodId } from "./modelStacks";
+import { buildProviderStacks, stackRouteForCatalogId, type StackItem, type StackLoginMethodId } from "./modelStacks";
 
 type Selection = (SetupSelection | RowAction) & { returnTo?: HTMLElement };
 type SetupVisit = { request: string; ids: Set<string>; connected: boolean };
@@ -477,7 +478,15 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const localConnectionFocus = focus?.startsWith("models.connection.")
     ? focus.slice("models.connection.".length)
     : focus;
+  const picker = useModelHarnesses(!cloud);
   const stacks = !cloud ? buildProviderStacks(displayed, harnesses?.accounts, harnesses?.nativeUsage) : [];
+  // A provider with an account here adds more from its stack's +, so Connect providers leaves it out.
+  const connectedProviders = new Set(
+    stacks.flatMap((stack) => (stack.catalogId && stack.items.some(signedIn) ? [stack.catalogId] : [])),
+  );
+  const agents = pickerAgents(picker.data, stacks);
+  const setUpAgent = useAgentSetup(harnesses);
+  const [agentFailed, setAgentFailed] = useState(false);
   const [addingStack, setAddingStack] = useState<{ id: string; method?: StackLoginMethodId } | null>(null);
   const addingStackId = addingStack?.id ?? null;
   const hasAddingStack = addingStack ? stacks.some((stack) => stack.id === addingStack.id) : false;
@@ -572,6 +581,12 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                 onAction={pick}
               />
             ))}
+          {agentFailed && (
+            <SettingsErrorRow
+              message={t("settingsWindow.harnesses.problem.unreachable")}
+              retry={() => setAgentFailed(false)}
+            />
+          )}
           {available &&
             cloud &&
             displayed.map((connection, index) => {
@@ -626,6 +641,13 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               trigger={addButton}
               disabled={locked}
               handingOff={!!active}
+              connected={cloud ? undefined : connectedProviders}
+              agents={cloud ? undefined : agents}
+              onPickAgent={(agent) => {
+                setPickerOpen(false);
+                setAgentFailed(false);
+                void setUpAgent(agent).then((ok) => setAgentFailed(!ok));
+              }}
               onPick={(id) => {
                 if (!cloud) {
                   const route = stackRouteForCatalogId(id);
@@ -678,6 +700,12 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       {!cloud && particleOn && <IncludedModelsSection />}
     </div>
   );
+}
+
+/** A stack row that is a working account: signed in, not a sign-in still running or a failed one. */
+function signedIn(item: StackItem): boolean {
+  if (item.mergedSignedIn !== undefined) return item.mergedSignedIn;
+  return item.kind === "connection" ? item.connection.signedIn : item.account.signedIn;
 }
 
 function ConnectionsSkeleton() {
