@@ -50,7 +50,9 @@ export function primaryAction(view: SignInView): SignInAction {
     case "starting":
       return "cancel";
     case "waiting":
-      return view.way.kind === "code" ? "copy" : view.way.kind === "paste" ? "continue" : "cancel";
+      if (view.way.kind === "code") return "copy";
+      if (view.way.kind === "paste") return view.busy ? "cancel" : "continue";
+      return "cancel";
     case "signedIn":
       return "done";
     case "expired":
@@ -85,6 +87,7 @@ function statusLine(strings: Strings, family: SignInFamily, view: SignInView): s
       return strings.t("signIn.starting");
     case "waiting":
       if (view.way.kind === "code") return strings.t(view.copied ? "signIn.code.lead" : "signIn.code.leadNotCopied");
+      if (view.way.kind === "paste" && view.busy) return strings.t("signIn.paste.submitting");
       return strings.t(view.way.kind === "approve" ? "signIn.approve.lead" : "signIn.paste.lead");
     case "signedIn":
       return view.account ? strings.format("signIn.signedIn", view.account) : strings.t("signIn.signedInPlain");
@@ -126,7 +129,7 @@ function ActionButtons({
       variant={solid ? "solid" : "subtle"}
       className="signin-action"
       data-sign-in-action={action}
-      disabled={!onClick || (view.state === "waiting" && view.busy === true)}
+      disabled={!onClick || (action !== "cancel" && view.state === "waiting" && view.busy === true)}
       onClick={onClick}
     >
       {label}
@@ -218,7 +221,7 @@ function PasteField({
 }
 
 function StateGlyph({ view }: { view: SignInView }) {
-  if (view.state === "starting" || (view.state === "waiting" && view.way.kind !== "paste"))
+  if (view.state === "starting" || (view.state === "waiting" && (view.way.kind !== "paste" || view.busy === true)))
     return <Spinner size={14} loading />;
   if (view.state === "signedIn") return <StatusGlyph name="done" size={14} />;
   if (view.state === "failed" || view.state === "expired" || view.state === "notInstalled")
@@ -357,7 +360,8 @@ export function DeviceSignInCard(props: DeviceSignInCardProps) {
   const title = view.state === "signedIn" ? FAMILY_BRAND[family] : strings.t(TITLE_KEY[family]);
   const line = statusLine(strings, family, view);
   const shown = view.state === "waiting" && view.way.kind === "code" ? view.way.code : null;
-  const pasting = view.state === "waiting" && view.way.kind === "paste";
+  const submittingPaste = view.state === "waiting" && view.way.kind === "paste" && view.busy === true;
+  const pasting = view.state === "waiting" && view.way.kind === "paste" && !submittingPaste;
   const submit = () => {
     const pasted = code.trim();
     if (!pasted) return;
@@ -393,7 +397,8 @@ export function DeviceSignInCard(props: DeviceSignInCardProps) {
           <Code code={shown} strings={strings} size="small" />
         ) : (
           <output className="signin-line" aria-live="polite">
-            {line}
+            <StateGlyph view={view} />
+            <span>{line}</span>
           </output>
         )}
         {paste}
