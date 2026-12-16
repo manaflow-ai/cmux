@@ -43,8 +43,7 @@ from signing_runner_variables import allowed_value  # noqa: E402
 RUNNER_VARIABLES_ENV = "CMUX_CI_RUNNER_VARIABLES"
 ALL_VARIABLES_ENV = "CMUX_CI_ALL_VARIABLES"
 # A glaeda-* runner label inside any repository variable value (not a runner or host name like test-host-1-glaeda-1).
-# Leo, 2026-12-16: "BRO WHY DO WE STILL HAVE THE GLAEDA PREPEND LABELS GET RID OF THEM THE POINT OF GLAEDA IS NOT TO
-# FUCK UP NAMING". RFD 0185 words only (mac-std, mac-gui, mac-trusted-std, ...).
+# Leo, 2026-12-16: get rid of the glaeda prepend labels; the point of glaeda is not to mess up naming. RFD 0185 words only (mac-std, mac-gui, mac-trusted-std, ...).
 GLAEDA_LABEL = re.compile(r"(?<![A-Za-z0-9_-])glaeda-[a-z0-9][a-z0-9._-]*")
 # Variables that still hold glaeda labels: their writer (ci-dash fleet_gates, keyed by the live census labels) moves
 # with the RFD 0185 phase 3 drop. Remove an entry when its writer is plain; never add one.
