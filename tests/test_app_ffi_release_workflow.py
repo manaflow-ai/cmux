@@ -1234,9 +1234,6 @@ class RePinPublication(unittest.TestCase):
         self.assertNotIn("schedule", workflow[True])
         job = workflow["jobs"]["repin"]
         release = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["repin"]
-        self.assertEqual(set(workflow["jobs"]), {"ci-infra-overlay", "repin"})
-        self.assertEqual(workflow["jobs"]["ci-infra-overlay"]["uses"], "./.github/workflows/ci-infra-overlay.yml")
-        self.assertEqual(job["needs"], "ci-infra-overlay")
         self.assertEqual(workflow_jobs.resolve(job).environment, {"name": "ffi-release"})
         self.assertEqual(job["concurrency"], {"group": "app-ffi-repin-v2", "cancel-in-progress": False})
         self.assertEqual(job["permissions"], {"actions": "write", "contents": "read", "pull-requests": "read", "checks": "read", "statuses": "read"})

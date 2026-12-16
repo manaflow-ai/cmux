@@ -151,6 +151,7 @@ on:
       - "scripts/ci/**"
       - "schemas/theme/theme-sides.json"
       - ".github/actions/ci-infra-lay/**"
+      - "webviews/test/fixtures/picker-parity/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_call:

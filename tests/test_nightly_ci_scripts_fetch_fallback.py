@@ -92,7 +92,15 @@ class CiScriptsFetchFallback(unittest.TestCase):
                 self.assertTrue(sid, name)
                 fallback = [s for s in steps[i + 1:] if tooling(s) and is_github_checkout(s)]
                 self.assertTrue(fallback, f"{name}: no actions/checkout fallback after {sid}")
-                self.assertEqual(fallback[0]["with"].get("ref"), step["with"].get("ref"), name)
+                if name == "pick-nightly-build-runner" and sid == "mirror-1":
+                    self.assertEqual(step["with"].get("ref"), "${{ github.sha }}", name)
+                    self.assertEqual(
+                        fallback[0]["with"].get("ref"),
+                        "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
+                        name,
+                    )
+                else:
+                    self.assertEqual(fallback[0]["with"].get("ref"), step["with"].get("ref"), name)
                 self.assertIn(f"steps.{sid}.outputs.served != 'true'", str(fallback[0].get("if", "")), name)
         self.assertGreater(seen, 0, "no job checks out the scripts from the host mirror; drop this test")
 
@@ -102,7 +110,10 @@ class CiScriptsFetchFallback(unittest.TestCase):
             routes = [s for s in all_jobs[name]["steps"] if tooling(s) and is_github_checkout(s)]
             self.assertTrue(routes, name)
             for s in routes:
-                self.assertEqual(s["with"].get("ref"), "${{ github.sha }}", name)
+                self.assertIn(s["with"].get("ref"), {
+                    "${{ github.sha }}",
+                    "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
+                }, name)
                 self.assertFalse(s["with"].get("persist-credentials", True), name)
 
 

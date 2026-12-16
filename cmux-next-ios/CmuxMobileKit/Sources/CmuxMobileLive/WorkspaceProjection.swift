@@ -267,7 +267,8 @@ public actor WorkspaceProjection {
             case .notification:
                 // The event carries text, but unread markers live in the snapshot.
                 throw ProjectionError.needsSnapshot
-            case .other, .surfaceOutput, .macStarting:
+            case .other, .surfaceOutput, .macStarting, .sidebarDocument:
+                // (The document's rows change the arrangement, not a row: `WorkspaceSync` rearranges.)
                 return nil
             case .treeChanged, .resubscribe:
                 throw ProjectionError.needsSnapshot
@@ -573,6 +574,7 @@ public actor WorkspaceProjection {
         }
         current.revision = revision
         current.registryID = registryID
+        current.generation = envelope["generation"] as? String
         return Update(tree: current, changedWorkspaceIDs: changed, topology: topology)
     }
 

@@ -79,6 +79,10 @@ public struct DaemonTree: Sendable {
     /// This session's registry id (`registry_id`): the session of the Mac's
     /// personal rows and layout refs.
     public var registryID: String?
+    /// The run of the Mac's daemon this list is from (`generation`): new each time the daemon
+    /// starts, when it numbers its surfaces again. A surface number is only good in its run
+    /// (`attach-surface`'s `expected_generation`).
+    public var generation: String?
     /// Workspaces the daemon flags pinned (the legacy `pinned` flag).
     public var legacyPinned: Set<String> = []
     /// The groups of this Mac's sidebar section in its order, each with its place, a group with
@@ -193,6 +197,7 @@ public struct DaemonTree: Sendable {
         let data = object["data"] as? [String: Any] ?? object
         revision = data["workspace_revision"] as? Int
         registryID = data["registry_id"] as? String
+        generation = data["generation"] as? String
         var legacyPinned: Set<String> = []
         var agentTabs: [String: AgentBinding] = [:]
         var surfaces: [String: Int] = [:]
@@ -502,6 +507,10 @@ public struct DaemonTree: Sendable {
             var terminal = WorkspaceTab(id: id, kind: .terminal, title: title.isEmpty ? "Terminal" : title, subtitle: subtitle,
                                         harness: agent?.agent, agentStatus: status)
             if shellEnded(tab) { terminal.shellEnded = true }
+            // What the tab's session attaches by (`LiveCoordinator.terminalSession`): the same terminal
+            // under another surface number is the same tab to the person.
+            let resource = (tab["terminal_resource_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            terminal.terminalID = resource ?? (tab["terminal_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             return terminal
         case "browser":
             let url = (tab["url"] as? String).flatMap(URL.init(string:))
@@ -698,6 +707,10 @@ public enum DaemonEvent: Equatable, Sendable {
     /// The Mac's host holds this channel while cmux on the Mac starts (`mac-starting`, sent by the host
     /// before the daemon answers anything): the list waits and says so.
     case macStarting(MacStarting)
+    /// The Mac's sidebar document changed (`sidebar-doc-changed`, a daemon that sends the rows:
+    /// `sidebar-doc-deltas-v1`): the event line, merged into the document held in Rust
+    /// (`SidebarDocumentFollower`). It comes before the coarse event of the same change.
+    case sidebarDocument(Data)
     case other
 
     public static func parse(_ line: Data) -> DaemonEvent {
@@ -733,6 +746,8 @@ public enum DaemonEvent: Equatable, Sendable {
             return delta.entity != nil || delta.kind.isClose ? .delta(delta) : .treeChanged
         case "tree-changed", "layout-changed", "surface-exited", "personal-changed":
             return .treeChanged
+        case "sidebar-doc-changed":
+            return .sidebarDocument(line)
         default:
             let prefixes = ["workspace-", "screen-", "pane-", "tab-"]
             return prefixes.contains(where: event.hasPrefix) ? .treeChanged : .other

@@ -16,6 +16,7 @@ This test holds two things:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -2200,10 +2201,17 @@ class SetupTest(unittest.TestCase):
 
     def test_a_remote_step_runs_beside_the_others_not_after_them(self) -> None:
         # swift-test-compile waited 632 to 788 s on a fleet verdict after every other linux step (it was `alone`).
+        # Each step waits on the log line the right order writes before it, not on a sleep: a loaded runner that
+        # took 0.4 s to start `big` once read as `big` waiting for `wait` (run 49700138696). A runner that does
+        # hold `big` (or `a`) behind `wait` still fails: the wait gives up after 20 s and writes its end first.
+        until = "for i in $(seq 400); do grep -qx {line} {log} 2>/dev/null && break; sleep 0.05; done"
         with tempfile.TemporaryDirectory() as tmp:
+            log = f"{tmp}/log"
             body = (f'[step.wait]\njob = "linux"\nremote = true\n'
-                    f'run = "echo start-wait >> {tmp}/log; sleep 0.6; echo end-wait >> {tmp}/log"\n'
-                    f'[step.a]\njob = "linux"\nrun = "sleep 0.2; echo end-a >> {tmp}/log"\n'
+                    f'run = "echo start-wait >> {log}; {until.format(line="start-big", log=log)}; '
+                    f'echo end-wait >> {log}"\n'
+                    f'[step.a]\njob = "linux"\n'
+                    f'run = "{until.format(line="start-wait", log=log)}; echo end-a >> {log}"\n'
                     f'[step.big]\njob = "linux"\nalone = true\nrun = "echo start-big >> {tmp}/log"\n')
             code, out = self.run_job(table(body), "linux", workers=1)
             self.assertEqual(code, 0, out)
@@ -3659,7 +3667,11 @@ class WebBrowserStepsTest(unittest.TestCase):
             self.assertTrue(steps[name].run.lstrip().startswith(f"python3 -I scripts/ci/web_subareas.py has {subarea} || exit 0"))
 
     def test_has_answers_from_the_listed_paths(self) -> None:
-        script = ROOT / "scripts" / "ci" / "web_subareas.py"
+        # In process, through main(), as the step's `python3 -I scripts/ci/web_subareas.py has ...` line calls it.
+        # A subprocess per call derived web-bundle-key.py's inputs again each time (git ls-files, a promisor blob
+        # fetch in a blobless checkout) and one ran past its 60 s on a loaded runner (job 153132454480); here the
+        # lru_cache'd derivation is made once and shared with the other tests in this class.
+        import web_subareas
 
         def has(subarea, paths):
             env = {k: v for k, v in os.environ.items() if k != "CI_PATHS_FILE"}
@@ -3667,10 +3679,18 @@ class WebBrowserStepsTest(unittest.TestCase):
                 f.write("".join(p + "\n" for p in paths or []))
             if paths is not None:
                 env["CI_PATHS_FILE"] = f.name
+            cwd = os.getcwd()
             try:
-                return subprocess.run([sys.executable, "-I", str(script), "has", subarea], cwd=ROOT, env=env,
-                                      capture_output=True, text=True, timeout=60).returncode
+                os.chdir(ROOT)
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.object(sys, "argv", ["web_subareas.py", "has", subarea]), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    try:
+                        return web_subareas.main()
+                    except SystemExit as stop:
+                        return stop.code if isinstance(stop.code, int) else 1
             finally:
+                os.chdir(cwd)
                 os.unlink(f.name)
 
         self.assertEqual(has("instant", ["web/app/page.tsx"]), 0)

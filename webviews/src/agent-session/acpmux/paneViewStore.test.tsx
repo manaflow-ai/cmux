@@ -131,9 +131,7 @@ test("equivalent pane notice pushes keep their snapshot and render no view", asy
   const snapshot = paneNotices("a");
   for (let i = 0; i < 20; i += 1) {
     // The parser normalizes the default enabled value and ignores malformed entries.
-    await act(async () =>
-      setPaneNotices([{ ...notice, enabled: undefined }, { ...second, detail: "" }, null], "a"),
-    );
+    await act(async () => setPaneNotices([{ ...notice, enabled: undefined }, { ...second, detail: "" }, null], "a"));
   }
   expect(paneNotices("a")).toBe(snapshot);
   expect(renders).toEqual(before);

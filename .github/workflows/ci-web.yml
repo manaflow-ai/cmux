@@ -129,6 +129,11 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+          sparse-checkout: |
+            /*
+            !/cmux-next-ios/verify/
           persist-credentials: false
 
       # The push base is not in a depth-2 clone; fetch it alone (an unknown one runs everything). `all` runs every
@@ -325,10 +330,15 @@ jobs:
           # reverts a red. 30 days to 11-25: react-apps-check had 9 real catches in 148 runs; the batch keeps the
           # whole matrix after merge, so the land tier's 8-shard run bought no catch the pick and the batch missed.
           # CI_WEBVIEWS_FULL_TO_BATCH=0 runs every shard for a full-ci head again.
+          rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-files"
+          files_out_args=()
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$FULL_CI" = true ] && grep -q -- "--files-out" scripts/ci/webviews_pr_shards.py 2>/dev/null; then
+            files_out_args=(--files-out "$RUNNER_TEMP/webviews-durations/pr-shard-files")
+          fi
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && { [ "$FULL_CI" != true ] || { [ "$CI_WEBVIEWS_PR_BASE" = feat-cmux-next ] && [ "$CI_WEBVIEWS_FULL_TO_BATCH" != 0 ]; }; }; then
             picked="$(timeout 150 python3 scripts/ci/webviews_pr_shards.py --base HEAD^1 --head HEAD --count "$REACT_APPS_SHARDS" \
               --direct-out "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" --summary "$GITHUB_STEP_SUMMARY" \
-              --class-out "$class_file")" || { picked=""; rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" "$class_file"; }
+              --class-out "$class_file" "${files_out_args[@]}")" || { picked=""; rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" "$RUNNER_TEMP/webviews-durations/pr-shard-files" "$class_file"; }
           fi
           if [ -z "$picked" ]; then
             case "$GITHUB_EVENT_NAME:$FULL_CI" in
@@ -356,13 +366,16 @@ jobs:
           echo "fleet=$([ "$fleet" = fleet ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           # The files those shards run, for react-apps-base-early (RFD 0023 item 3): only when the pick ran fewer
           # than every shard; any failure leaves no list, and the early job keeps its whole affected list.
-          rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-files"
           if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ "$FULL_CI" != true ]; then
+            rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-files"
             exit 0
           fi
           echo "early_base=true" >> "$GITHUB_OUTPUT"
+          # When webviews_pr_shards.py wrote pr-shard-files in the pick pass (--files-out), skip the second walk.
           shards="$(python3 -c 'import json,sys; m=json.loads(sys.argv[1]); print(",".join(str(e["shard"]) for e in m) if len(m) < int(sys.argv[2]) else "")' "$picked" "$REACT_APPS_SHARDS")" || shards=""
-          if [ -n "$shards" ] && [ -z "$halved" ]; then
+          if [ -z "$shards" ] || [ -n "$halved" ]; then
+            rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-files"
+          elif [ ! -s "$RUNNER_TEMP/webviews-durations/pr-shard-files" ]; then
             timeout 150 python3 scripts/ci/webviews_pr_shards.py --base HEAD^1 --head HEAD --count "$REACT_APPS_SHARDS" --files-of "$shards" \
               --direct-in "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" > "$RUNNER_TEMP/webviews-durations/pr-shard-files.tmp" &&
               mv "$RUNNER_TEMP/webviews-durations/pr-shard-files.tmp" "$RUNNER_TEMP/webviews-durations/pr-shard-files" ||
@@ -440,7 +453,6 @@ jobs:
           ref: ${{ inputs.sha || '' }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -592,7 +604,6 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -726,7 +737,6 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -825,7 +835,6 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -942,7 +951,6 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1111,7 +1119,6 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -2584,6 +2591,10 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # 55: the base replay and the head re-run of up to 25 files each (13 files took about 6 minutes alone). The base's
     # replays after the first share what is left of it (the compare step's JOB_TIMEOUT_MINUTES and REPLAY_RESERVE).
+    # A red base's own files are normally not replayed here one at a time on 4 vCPU: webviews-base-verdict.yml replays
+    # them once per feat-cmux-next commit, in parallel shards, and this job takes those results (fetch-verdict, then
+    # early-known). cmux#78091 (job 148134040905) spent 26 of 28 minutes replaying 15 base files and needed 75 here.
+    # The base check still replays them here when that verdict is unread ("their files replay"), so it keeps 75.
     # 75 on 2026-12-09: on the 4 vCPU pool the base replay runs its files 1 at a time, and a red base spends each
     # file's whole limit. At 55 the first replay had 1600 s less setup: cmux#78091 (job 148134040905) replayed 9 of
     # 15 files in 26 min (7 FAIL at their limit, 2 TIMEOUT) and left 6 NOT RUN, so 39 base reds had no base result
@@ -2720,7 +2731,7 @@ jobs:
         id: history
         if: ${{ steps.head.outputs.reds != '0' }}
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 13
         env:
           GITHUB_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
@@ -2755,8 +2766,14 @@ jobs:
               --name "$name" --inputs "$key" --run-id "$GITHUB_RUN_ID" || cp "$history" "$history.shared"
           python3 "$runner/webviews_test_history.py" known "$history.shared" --inputs "$key" --names "$HEAD_RESULTS" \
             --out "$RUNNER_TEMP/base-known.json" > "$RUNNER_TEMP/base-replay-files"
-          # The files react-apps-base-early already ran on this merge parent take its verdicts (early-known leaves both
-          # files as they were on any failure, so they replay).
+          # The merge parent's verdict (webviews-base-verdict.yml, once per feat-cmux-next commit, in parallel shards): its
+          # results join react-apps-base-early's in the same directory. A verdict run still going is waited on up to
+          # 600 s; none, or one unread, only leaves its files to replay.
+          mkdir -p "$RUNNER_TEMP/base-early"
+          timeout 660 python3 "$runner/webviews_test_history.py" fetch-verdict "$RUNNER_TEMP/base-early" --repo "$GITHUB_REPOSITORY" \
+            --sha "$(git rev-parse HEAD)" --wait 600 || echo "the base verdict is unread: its files replay"
+          # The files react-apps-base-early or the verdict already ran on this merge parent take their results
+          # (early-known leaves both files as they were on any failure, so they replay).
           python3 "$runner/webviews_test_history.py" early-known "$RUNNER_TEMP/base-early" --sha "$(git rev-parse HEAD)" \
             --replay "$RUNNER_TEMP/base-replay-files" --known "$RUNNER_TEMP/base-known.json" ||
             echo "the early base results are unread: their files replay"
@@ -3329,6 +3346,12 @@ jobs:
           pattern: webviews-test-history-shard*
           path: ${{ runner.temp }}/history-results
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
       # The cached copy (Save the history to the cache, below): the history when the artifact list answers no.
       - name: Restore the cached history
         id: history-cache
@@ -3343,12 +3366,6 @@ jobs:
           key: webviews-test-history-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: webviews-test-history-${{ github.ref_name }}-
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.history-download.outcome == 'success'"
-        continue-on-error: true
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # The artifact first; when its list or download answers no (a 403 from the repository's spent token quota), wait
       # up to 25 min for its reset, then use the cached copy. When neither reads, a fresh history of this push alone goes
       # to the cache only (fresh=true): saving it as the artifact would replace the whole accumulated history with one
@@ -3489,7 +3506,6 @@ jobs:
         run: ./scripts/install-rust-ci.sh
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -3618,7 +3634,6 @@ jobs:
           ref: ${{ inputs.sha || '' }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

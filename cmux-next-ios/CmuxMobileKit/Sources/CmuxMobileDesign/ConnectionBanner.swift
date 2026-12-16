@@ -88,12 +88,12 @@ public struct ConnectionBannerState: Sendable, Hashable {
     /// Settings → Mobile on a Mac with #20491, only a cmux dialog on an older
     /// one. "Look for cmux" is true for both.
     public static func waitingForPairing(on mac: String, identity: String? = nil) -> Self {
-        Self(symbol: "lock.shield", showsSpinner: true, text: String(localized: "Approve this iPhone on \(mac)"),
+        Self(symbol: "lock.shield", showsSpinner: true, text: String(localized: "Approve this \(CmuxMobileDevice.name) on \(mac)"),
              detail: String(localized: "Look for cmux on your Mac"), identity: identity ?? mac)
     }
     /// The same after the phone replaced an unreadable stored key.
     public static func waitingForPairingAfterNewKeys(on mac: String, identity: String? = nil) -> Self {
-        Self(symbol: "lock.shield", showsSpinner: true, text: String(localized: "Approve this iPhone again on \(mac)"),
+        Self(symbol: "lock.shield", showsSpinner: true, text: String(localized: "Approve this \(CmuxMobileDevice.name) again on \(mac)"),
              detail: String(localized: "Its keys were reset. Look for cmux on your Mac."), identity: identity ?? mac)
     }
 }

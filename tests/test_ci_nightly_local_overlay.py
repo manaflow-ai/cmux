@@ -35,7 +35,55 @@ def make_bare_mirror(mirror_dir: Path, sha: str, marker: str) -> None:
     subprocess.run(["git", "clone", "-q", "--bare", str(src), str(mirror_dir)], check=True)
 
 
+def run_decide(ws: Path, env: dict[str, str], ref: str = "refs/heads/nightly-next") -> subprocess.CompletedProcess:
+    # The workflow now calls a checkout-relative script. Run it in the fixture,
+    # never from the developer's workspace.
+    rel = Path("scripts/ci-infra-local-overlay")
+    (ws / rel).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(BOOTSTRAP, ws / rel)
+    env = dict(env, GITHUB_JOB="decide", GITHUB_REF=ref, GIT_ALLOW_PROTOCOL="file")
+    return subprocess.run(["bash", "-eo", "pipefail", str(ws / rel)], cwd=ws,
+                          env=env, capture_output=True, text=True, check=True, timeout=15)
+
+
 class NightlyLocalOverlayPrecedenceTest(unittest.TestCase):
+    def test_decide_prefers_the_mirror_to_a_stale_install_and_pins_what_it_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws, host, mirror = root / "ws", root / "host", root / "git"
+            for path, text in ((ws, "checked-in"), (host, "old install")):
+                (path / "scripts/ci").mkdir(parents=True)
+                (path / "scripts/ci/probe.sh").write_text(text)
+            (host / ".cmux-infra-sha").write_text("b" * 40)
+            mirror.mkdir()
+            make_bare_mirror(mirror / "cmux.git", "a" * 40, "fresh")
+            commit = subprocess.check_output(["git", "-C", str(mirror / "cmux.git"), "rev-parse",
+                                              "refs/heads/ci-infra/stable"], text=True).strip()
+            out = root / "github.env"
+            env = dict(PATH=os.environ["PATH"], HOME=tmp, GITHUB_WORKSPACE=str(ws), GITHUB_ENV=str(out),
+                       RUNNER_TEMP=tmp, RUNNER_TOOL_CACHE=tmp, CMUX_INFRA_LOCAL_DIR=str(host),
+                       GLAEDA_GIT_MIRROR_DIR=str(mirror), CI_INFRA_PIN="")
+            run_decide(ws, env)
+            self.assertEqual((ws / "scripts/ci/probe.sh").read_text(), "echo fresh\n")
+            self.assertIn("CI_INFRA_SHA=" + "a" * 40, out.read_text().splitlines())
+            self.assertIn("CI_INFRA_REF_SHA=" + commit, out.read_text().splitlines())
+
+            out.write_text("")
+            run_decide(ws, env, ref="refs/heads/rc/1.0")
+            self.assertEqual((ws / "scripts/ci/probe.sh").read_text(), "old install")
+            self.assertNotIn("CI_INFRA_REF_SHA=", out.read_text())
+
+            out.write_text("")
+            (ws / "scripts/ci/probe.sh").write_text("checked-in")
+            run_decide(ws, dict(env, CI_INFRA_PIN="c" * 40))
+            self.assertEqual((ws / "scripts/ci/probe.sh").read_text(), "checked-in")
+            self.assertEqual(out.read_text(), "")
+
+            env["GLAEDA_GIT_MIRROR_DIR"] = str(root / "absent")
+            run_decide(ws, env)
+            self.assertEqual((ws / "scripts/ci/probe.sh").read_text(), "old install")
+            self.assertNotIn("CI_INFRA_REF_SHA=", out.read_text())
+
     def test_local_git_mirror_beats_stale_tool_cache(self) -> None:
         stale_sha = "1" * 40
         fresh_sha = "a" * 40
@@ -69,9 +117,7 @@ class NightlyLocalOverlayPrecedenceTest(unittest.TestCase):
                 CI_INFRA_PIN="",
             )
             (root / "tmp").mkdir()
-            script = ws / "scripts/ci-infra-local-overlay"
-            shutil.copyfile(BOOTSTRAP, script)
-            proc = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=True)
+            proc = run_decide(ws, env)
             self.assertIn("local git mirror", proc.stdout)
             self.assertIn("fresh-mirror", (ws / "scripts" / "ci" / "probe.sh").read_text())
             self.assertIn(f"CI_INFRA_SHA={fresh_sha}", gh_env.read_text())
@@ -104,9 +150,7 @@ class NightlyLocalOverlayPrecedenceTest(unittest.TestCase):
                 CI_INFRA_PIN="",
             )
             (root / "tmp").mkdir()
-            script = ws / "scripts/ci-infra-local-overlay"
-            shutil.copyfile(BOOTSTRAP, script)
-            proc = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=True)
+            proc = run_decide(ws, env)
             self.assertIn("local tool-cache", proc.stdout)
             self.assertIn("from-tool-cache", (ws / "scripts" / "ci" / "probe.sh").read_text())
             self.assertIn(f"CI_INFRA_SHA={cache_sha}", gh_env.read_text())

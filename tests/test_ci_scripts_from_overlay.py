@@ -70,6 +70,7 @@ MARKER = "scripts/ci/language_boundaries.py"
 TRACKED = {
     MARKER,
     "scripts/ci/apfs_clone.py",
+    "scripts/ci/app_ffi_pin.py",
     "scripts/ci/base-red-fix-hook.sh",
     "scripts/ci/base_red_fix_dedup.py",
     # ci.yml reads these from the base commit until cmux#75720 removes the delta CI job path.
@@ -409,6 +410,17 @@ def nightly_scripts_provider(step):
     if name.startswith("Checkout publication tooling at the workflow commit"):
         path = norm((step.get("with") or {}).get("path"))
         return "chain", path, set()
+    if name.startswith((
+        "Checkout the CI scripts",
+        "Checkout the scripts at the build commit",
+        "Checkout the build's CI scripts",
+        "Checkout the scripts and the media action at the workflow commit",
+        "Checkout pick tooling at the workflow commit",
+        "Checkout the build commit",
+        "Checkout the gh token wrapper at the workflow commit",
+    )):
+        path = norm((step.get("with") or {}).get("path"))
+        return "chain", path, set()
     if name.startswith("Use local cmux-infra scripts/ci") and "cd .publish-tooling" in run:
         return "chain", ".publish-tooling", set()
     if name.startswith("Lay ci-infra/stable's scripts"):
@@ -532,7 +544,6 @@ def findings(name: str, text: str) -> list[str]:
                     checkouts.setdefault(".publish-tooling", None)
                     trees.setdefault(".publish-tooling", tree_record(base=True))
                     lay(trees, ".publish-tooling", cond(step), provider="chain")
-                    continue
                 for at, spec in checkouts.items():
                     if covers_marker(spec):
                         lay(trees, at, cond(step), provider="chain")
@@ -605,8 +616,9 @@ def findings(name: str, text: str) -> list[str]:
                     if not tree["uncovered"] and (tree["all"] or not tree["base"] or implied(c, tree["lays"])):
                         continue
                     why = sorted(map(str, tree["uncovered"])) or sorted(map(str, tree["lays"])) or "none"
+                    named = f" (named files: {', '.join(sorted(files))})" if files else ""
                     bad = (f"{name}:{job_name} step {label!r} runs {at}/scripts/ci with no overlay there that covers "
-                           f"it since its checkout (uncovered, or laid only when: {why})")
+                           f"it since its checkout (uncovered, or laid only when: {why}){named}")
                     break
                 if bad:
                     break
@@ -814,6 +826,26 @@ jobs:
         working-directory: .publish-tooling
 """
         self.assertEqual(findings("nightly.yml", chain), [])
+
+        checkout_chain = """on: push
+jobs:
+  publish:
+    steps:
+      - uses: actions/checkout@x
+      - name: Checkout the CI scripts (host git mirror)
+        if: steps.mirror.outputs.served == 'true'
+        uses: ./.github/actions/mirror-checkout
+        with:
+          path: .publish-tooling
+      - name: Checkout the CI scripts
+        if: steps.mirror.outputs.served != 'true'
+        uses: actions/checkout@x
+        with:
+          path: .publish-tooling
+      - run: python3 scripts/ci/release.py
+        working-directory: .publish-tooling
+"""
+        self.assertEqual(findings("nightly.yml", checkout_chain), [])
 
         local = """on: push
 jobs:

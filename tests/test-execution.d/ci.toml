@@ -475,6 +475,10 @@ path = "tests/test_ci_gallery_health_merge_ref.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_gallery_mark_stale_quota.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_gateway_jobs_on_linux.py"
 lane = "linux-guard"
 
@@ -500,6 +504,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_github_token_budget.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_glaeda_label_ratchet.py"
 lane = "linux-guard"
 
 [[test]]
@@ -989,6 +997,10 @@ path = "tests/test_ci_overflow_holds_no_secret.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_overflow_jobs_bring_their_tools.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_overflow_mac_xcode_pin.py"
 lane = "linux-guard"
 
@@ -1015,6 +1027,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_catch_up.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_owned_job_wait_rescue.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1115,6 +1131,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_piece_swap.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pool_build_path_scope.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1285,6 +1305,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_prune_xcode_compilation_cache.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_public_release_preparation.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1523,10 +1547,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_rust_workspaces_disk.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_tui_clippy_disk.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1778,6 +1798,10 @@ path = "tests/test_ci_tui_clippy_cold_resave.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_clippy_disk.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_clippy_pool_r2_save.py"
 lane = "linux-guard"
 
@@ -2011,8 +2035,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_scripts_from_overlay.py"
 lane = "linux-guard"

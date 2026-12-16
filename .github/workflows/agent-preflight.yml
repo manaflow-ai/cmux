@@ -1,0 +1,297 @@
+name: agent-preflight
+
+# Fast, machine-readable pre-commit/pre-push parity and merge-readiness Check Run for
+# hookless/MCP-only agents (e.g., GitHub MCP connectors without local git hooks or CLIs).
+# Publishes one structured GitHub Check Run (`agent-preflight`) with title verdict
+# (PASS / NEEDS_FIX / BLOCKED / MERGED / INFRA), compact Markdown + fenced JSON summary, and
+# native file/line annotations — zero PR comment spam.
+#
+# Trusted boundary: scripts always come from the base branch (`base/`), never the PR tree.
+# PR head files are fetched read-only into `pr-head/` and inspected as data.
+on:
+  pull_request:
+    branches: [feat-cmux-next, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "**"
+      - "!**/*.md"
+      - "!docs/**/*.png"
+      - "!docs/**/*.jpg"
+      - "!docs/**/*.gif"
+      - "!docs/**/*.webp"
+      - "!plans/**/*.png"
+      - "!plans/**/*.jpg"
+      - "!plans/**/*.gif"
+      - "!plans/**/*.webp"
+      - "**/AGENTS.md"
+      - "**/CLAUDE.md"
+      - "**/SKILL.md"
+      - ".github/**"
+      - "**/skills/**"
+      - "**/references/**"
+      - "**/templates/**"
+      - "**/Resources/**"
+      - "**/fixtures/**"
+      - "**/testdata/**"
+      - "**/test/**"
+      - "**/tests/**"
+      - "CHANGELOG.md"
+      - "THIRD_PARTY_LICENSES.md"
+      - "release-notes/**"
+      - "docs/agent-hooks.md"
+      - "docs/chief-setup-prompts.md"
+      - "docs/configuration.md"
+      - "docs/ci/node-product-cache-maintenance.md"
+      - "plans/cmux-next/actions.md"
+      - "docs/mdm/managed-preferences.md"
+      - "cmux-tui/crates/cmux-app-host/generated/REFERENCE.md"
+      - "docs/ci/health-report.md"
+      - "docs/privacy.md"
+      - "docs/network-requirements.md"
+      - "docs/ci/cmux-next-workflow-notes.md"
+      - "docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md"
+      - "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
+      - "docs/benches/coverage-map.md"
+      - "README.md"
+      - "README.ja.md"
+      - "**/notices/**"
+      - "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md"
+      - "cmux-tui/README.md"
+      - "cmux-next-ios/FlowSuite/README.md"
+      - "cmux-next-ios/verify/public-beta.md"
+      - "cmux-tui/spec/**"
+      - "cmux-tui/docs/**"
+      - "cmux-tui/bindings/**"
+      - "cmux-tui/frontends/README*.md"
+      - "cmux-tui/frontends/web/README*.md"
+      - "docs/remote-agents-and-cloud.md"
+      - "docs/cmux-next/customize-recipes.md"
+      - "cmux-tui/crates/acpmux/README.md"
+      - "cmux-tui/crates/acpmux/docs/**"
+      - "cmux-tui/crates/cmux-browser-host/js/guide.md"
+      - "cmux-tui/crates/cmux-extension-sdk/README.md"
+      - "cmux-tui/vendor/terminput-crossterm/README.md"
+      - "mux/packages/brain/conformance/README.md"
+      - "Native/OptChat/chief-kernel/src/turn_checks.md"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to evaluate and refresh the agent-preflight Check Run for
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: agent-preflight-${{ github.event.pull_request.number || inputs.pr || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  preflight:
+    name: agent-preflight
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: fast preflight verdict runs hosted on PRs for sub-15s feedback
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: write
+      statuses: read
+    steps:
+      - name: Checkout trusted preflight scripts from base branch
+        timeout-minutes: 3
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # The base branch's tip, not the event's base.sha: GitHub runs this yaml from the merge ref,
+          # and base.sha can be older than it, which pairs this yaml with older scripts.
+          ref: ${{ github.event.pull_request.base.ref || github.sha }}
+          path: base
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/actions/ci-infra-lay
+            scripts/cmux-next/agent_preflight.py
+            scripts/cmux-next/arch-ratchet.py
+            scripts/cmux-next/arch_counts.py
+            scripts/cmux-next/arch_rules
+            scripts/cmux-next/check-no-godfiles.sh
+            scripts/cmux-next/fetch-pr-history.sh
+            scripts/cmux-next/godfile-baseline.tsv
+            Packages/macOS/CmuxNext
+            scripts/check-profanity.py
+            scripts/profanity
+            scripts/lint-xcstrings.py
+            scripts/normalize-pbxproj.py
+            scripts/ci/check-swift-acpmux-protocol.py
+            scripts/ci/swift-acpmux-protocol-allowlist.txt
+            scripts/ci/validate_test_execution_registry.py
+            scripts/ci/test_execution_registry.py
+            tests/test-execution.d
+            scripts/ci/ci_process_tree.py
+            scripts/ci/ci_steps.py
+            scripts/ci/detect_linux_guard_changes.py
+            scripts/ci/fleet_config.py
+            scripts/ci/gh_expressions.py
+            scripts/ci/guard_step_inputs.py
+            scripts/ci/infra_failure.py
+            scripts/ci/pr_test_lanes.py
+            scripts/ci/run_ci_guards.py
+            scripts/ci/workflow_guard_groups.py
+            scripts/ci/workload_entrypoints.py
+          sparse-checkout-cone-mode: false
+
+      # The base's scripts/ci copy is frozen (RFD 0284: cmux-infra owns it, and the CI-copy guard refuses edits
+      # here), so its registry validator kept a base-tree read that took 83-99 s in this job's blobless clone, past
+      # the test-registry check's 30 s bound, and failed every PR touching a workflow or test (cmux-infra#9139 fixed
+      # it there). Lay ci-stable's copy over base/scripts/ci like every other job that runs these scripts.
+      # Use the local base sparse-checkout copy instead of a remote manaflow-ai/cmux@... action ref: a remote
+      # ref makes Set up job download a full monorepo tarball (33-55 s on every PR; runs 49699852961, 49702189094,
+      # 49702202337).
+      - name: Lay ci-stable scripts/ci over the base scripts (RFD 0284)
+        if: ${{ github.event.pull_request.base.ref != 'main' }}
+        timeout-minutes: 2
+        uses: ./base/.github/actions/ci-infra-lay
+        with:
+          path: base/scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+
+      - name: Resolve PR base and head
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_INPUT: ${{ inputs.pr }}
+          PR_NUM_EVENT: ${{ github.event.pull_request.number }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            {
+              echo "pr=$PR_NUM_EVENT"
+              echo "base_ref=$PR_BASE_REF"
+              echo "base_sha=$(git -C base rev-parse HEAD)"
+              echo "head_sha=$PR_HEAD_SHA"
+              echo "draft=$PR_DRAFT"
+            } >> "$GITHUB_OUTPUT"
+          else
+            [[ "$PR_INPUT" =~ ^[0-9]+$ ]] || { echo "::error::inputs.pr must be a numeric PR number"; exit 2; }
+            python3 -I base/scripts/cmux-next/agent_preflight.py resolve \
+              --repo-slug "$GITHUB_REPOSITORY" \
+              --pr "$PR_INPUT" \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout PR head read-only for diff and parity inspection
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ steps.meta.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.meta.outputs.head_sha }}
+          PR_NUM: ${{ steps.meta.outputs.pr }}
+        run: |
+          set -euo pipefail
+          mkdir -p pr-head
+          git -C pr-head init --quiet
+          git -C pr-head remote add pr-head "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          # The pull request's own change is BASE...HEAD: its lines and commits since the merge base, as
+          # GitHub's diff shows them. A --depth=1 head has no parent, so `git merge-base` found nothing
+          # ("no merge base" from check-profanity.py) and BASE..HEAD counted base commits the head lacks
+          # as this change's files. Find the merge base with git alone: GitHub's compare endpoint spends
+          # the workflow token's hourly API budget, shared by every run in the repo, and a spent budget
+          # failed this step with a 403 for a PR that was fine. Fetch both tips shallow, then deepen
+          # both until their histories meet (blobless: commits and trees only; git transport is not
+          # metered like the REST API).
+          fetch() {
+            timeout 60 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
+              fetch --quiet --no-tags --no-recurse-submodules --filter=blob:none "$@"
+          }
+          fetch --depth=20 pr-head "$BASE_SHA" "refs/pull/$PR_NUM/head" || fetch --depth=20 pr-head "$BASE_SHA" "$HEAD_SHA"
+          merge_base=""
+          for deepen in 100 400 1600 6400; do
+            merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
+            [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] && break
+            fetch --deepen="$deepen" pr-head "$BASE_SHA" "$HEAD_SHA"
+          done
+          merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
+          if ! [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]]; then
+              # Last resort, the shared deepening script (64, 512, 4096, then whole). A merge base still out of
+              # reach fails this step as infra (::error::), never as the PR's NEEDS_FIX.
+              (
+                n="${GIT_CONFIG_COUNT:-0}"
+                export GIT_CONFIG_COUNT="$((n + 1))" "GIT_CONFIG_KEY_$n=http.https://github.com/.extraheader" "GIT_CONFIG_VALUE_$n=$auth"
+                cd pr-head && bash ../base/scripts/cmux-next/fetch-pr-history.sh "$HEAD_SHA" "$BASE_SHA" "$HEAD_SHA" pr-head
+              ) || { echo "::error::infra: could not fetch ${HEAD_SHA} back to its merge base with ${BASE_SHA}; not a finding of this PR"; exit 1; }
+              merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA")"
+          fi
+          echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"
+          git -C pr-head diff --name-only --diff-filter=ACMRT "$merge_base" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
+          git -C pr-head sparse-checkout init --no-cone
+          {
+            cat "$RUNNER_TEMP/changed-paths.txt"
+            printf '%s\n' \
+              "cmux-tui/Cargo.toml" \
+              "cmux-tui/rustfmt.toml" \
+              "Native/OptChat/rustfmt.toml" \
+              "biome.json" \
+              "plans/cmux-next/arch-ratchet.json" \
+              "scripts/cmux-next/godfile-baseline.tsv" \
+              "scripts/ci/swift-acpmux-protocol-allowlist.txt"
+            # test-registry validates the head's whole registry against every workflow, as ci-guards.yml's
+            # "Validate Python test execution registry" step does in a full checkout: it reads every
+            # workflow, ci/steps*.toml, scripts/verify-local.py, the workload entrypoints under scripts/
+            # and every tests/test_*.py. Same paths as agent_preflight.py's check_test_registry.
+            if grep -qE '^(tests/test_[^/]+\.py|tests/test-execution\.d/|\.github/workflows/)' "$RUNNER_TEMP/changed-paths.txt"; then
+              printf '%s/\n' .github ci tests scripts
+            fi
+            # no-godfiles sums a Swift type over every file of its module: a changed Sources file brings its module.
+            sed -nE 's#^(Packages/macOS/CmuxNext/Sources/[^/]+)/.+\.swift$#\1/#p' "$RUNNER_TEMP/changed-paths.txt"
+          } | awk 'NF && !seen[$0]++ { print "/" $0 }' > "$RUNNER_TEMP/preflight-sparse.txt"
+          git -C pr-head sparse-checkout set --no-cone --stdin < "$RUNNER_TEMP/preflight-sparse.txt"
+          timeout 90 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
+            -c core.hooksPath=/dev/null checkout --quiet --detach "$HEAD_SHA"
+          if [ -s "$RUNNER_TEMP/changed-paths.txt" ]; then
+            mapfile -t changed_paths < "$RUNNER_TEMP/changed-paths.txt"
+            timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
+              diff -U0 "$merge_base" "$HEAD_SHA" -- "${changed_paths[@]}" >/dev/null
+          fi
+
+      - name: Run parity checks and publish agent-preflight Check Run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUM: ${{ steps.meta.outputs.pr }}
+          BASE_REF: ${{ steps.meta.outputs.base_ref }}
+          BASE_SHA: ${{ steps.meta.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.meta.outputs.head_sha }}
+          IS_DRAFT: ${{ steps.meta.outputs.draft }}
+          # Every base-relative check (changed files, profanity's lines and commits, godfile and
+          # rustfmt debt, new tests) judges this change against its merge base, not the base tip.
+          MERGE_BASE: ${{ steps.head.outputs.merge_base }}
+        run: |
+          set -euo pipefail
+          script="base/scripts/cmux-next/agent_preflight.py"
+          if [ ! -f "$script" ]; then
+            echo "::notice::Base commit lacks scripts/cmux-next/agent_preflight.py; skipping until landed on base."
+            exit 0
+          fi
+          draft_flag=()
+          [ "$IS_DRAFT" = "true" ] && draft_flag+=(--draft)
+          python3 -I "$script" check \
+            --repo pr-head \
+            --trusted-scripts-root base \
+            --base "$MERGE_BASE" \
+            --head "$HEAD_SHA" \
+            --base-ref "$BASE_REF" \
+            --pr "$PR_NUM" \
+            --repo-slug "$GITHUB_REPOSITORY" \
+            --fetch-github \
+            --publish \
+            --step-summary "$GITHUB_STEP_SUMMARY" \
+            --json-out "$RUNNER_TEMP/agent-preflight.json" \
+            ${draft_flag[@]+"${draft_flag[@]}"}

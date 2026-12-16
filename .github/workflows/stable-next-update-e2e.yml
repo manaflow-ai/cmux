@@ -1,4 +1,5 @@
 name: stable-next update e2e
+# Main-Twin: https://github.com/manaflow-ai/cmux/pull/84965
 # Auto-update of the published cmux NEXT Stable (the build people on the stable release run), end to end, on a CI Mac
 # (scripts/cmux-next/update-e2e.py --channel stable). It installs the second-newest build on the Stable appcast
 # (https://files-next.cmux.com/nightly-next/stable/appcast-arm64.xml), has the app find the newest on that live feed,
