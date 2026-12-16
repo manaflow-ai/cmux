@@ -11,14 +11,16 @@ pub(super) mod api_list;
 #[path = "describe_api.rs"]
 pub(super) mod describe_api;
 
-#[macro_export]
-macro_rules! cmux_api_command_arms {
-    () => {
-        Command::DescribeApi => cmd_server::describe_api::describe_api(),
-        Command::ApiDescribe { method } => cmd_server::api_describe::api_describe(&method),
-        Command::ApiList => cmd_server::api_list::api_list(),
-        Command::ApiLlms => cmd_server::api_list::api_llms()
-    };
+use super::Command;
+
+pub(super) fn api_command(command: &Command) -> Option<anyhow::Result<Value>> {
+    match command {
+        Command::DescribeApi => Some(describe_api::describe_api()),
+        Command::ApiDescribe { method } => Some(api_describe::api_describe(method)),
+        Command::ApiList => Some(api_list::api_list()),
+        Command::ApiLlms => Some(api_list::api_llms()),
+        _ => None,
+    }
 }
 
 use crate::panic_free::JsonFields;
