@@ -83,6 +83,12 @@ SYNCED_PRODUCERS = {
         '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
         '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
     },
+    'd8d668b346d1f3e9006d3da0694f1d2f71b96858': {  # feat-cmux-next 31964c107710: fix(release): propagate manifest-universal.json from TUI preflight to build-sign-notarize (#85784)
+        '.github/workflows/release.yml': 'd8d668b346d1f3e9006d3da0694f1d2f71b96858',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
 }
 # sync-reviewed-release-producers:end
 REVIEWED_PRODUCERS = {
