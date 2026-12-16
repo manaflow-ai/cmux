@@ -709,8 +709,8 @@ dependencies = [
  "cmux-rd-engine",
  "cmux-rd-ffi",
  "cmux-rd-proto",
- "cmux-terminal-sizing",
  "cmux-terminal-prediction",
+ "cmux-terminal-sizing",
  "cmux-vnc",
  "cmux-window-rules",
  "serde_json",
@@ -804,17 +804,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-terminal-sizing"
-version = "0.1.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "cmux-terminal-prediction"
 version = "0.1.0"
 dependencies = [
  "cmux-felt",
+]
+
+[[package]]
+name = "cmux-terminal-sizing"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
