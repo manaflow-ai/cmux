@@ -17,7 +17,6 @@ mod acceptance;
 mod agent_blocks;
 mod close;
 mod controls;
-pub(in crate::hub) use controls::model_config_option;
 mod finish;
 mod prompt_blocks;
 mod prompt_entry;
