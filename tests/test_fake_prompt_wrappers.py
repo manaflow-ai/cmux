@@ -1,5 +1,6 @@
 import ast
 import json
+import unittest
 from pathlib import Path
 
 
@@ -15,9 +16,14 @@ def load_unwrapper(path):
     return namespace["unwrap_product_wrappers"]
 
 
-def test_ticking_prompt_inside_inbox_envelope_matches_bare_command():
-    envelope = "[inbox digest] 1 message\n\n[cmux agent message] from render (acp:render)\n---\nticking:2:1\n--- end of message m ---"
-    for name in ("fake_agent.py", "fake_claude.py"):
-        unwrap = load_unwrapper(ROOT / "cmux-tui/crates/acpmux/tests" / name)
-        assert unwrap("ticking:2:1") == "ticking:2:1"
-        assert unwrap(envelope) == "ticking:2:1"
+class FakePromptWrappers(unittest.TestCase):
+    def test_ticking_prompt_inside_inbox_envelope_matches_bare_command(self):
+        envelope = "[inbox digest] 1 message\n\n[cmux agent message] from render (acp:render)\n---\nticking:2:1\n--- end of message m ---"
+        for name in ("fake_agent.py", "fake_claude.py"):
+            unwrap = load_unwrapper(ROOT / "cmux-tui/crates/acpmux/tests" / name)
+            self.assertEqual(unwrap("ticking:2:1"), "ticking:2:1")
+            self.assertEqual(unwrap(envelope), "ticking:2:1")
+
+
+if __name__ == "__main__":
+    unittest.main()
