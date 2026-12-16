@@ -9,3 +9,4 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 - step `Checkout build ref`: [2026-11-27-generate-nightly-deltas-2.md](../2026-11-27-generate-nightly-deltas-2.md)
 - step `Checkout the gh token wrapper at the workflow commit`: [2026-11-26-generate-nightly-deltas-5.md](../2026-11-26-generate-nightly-deltas-5.md)
 - step `Download published variant`: [2026-12-14-generate-nightly-deltas-off-signer.md](../2026-12-14-generate-nightly-deltas-off-signer.md)
+- step `Download published variant`: [nightly-workflow-notes.md#note-56](../../nightly-workflow-notes.md#note-56)

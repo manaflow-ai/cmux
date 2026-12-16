@@ -635,6 +635,17 @@ final class TerminalSurfaceView: UIView {
         ghostty_surface_refresh(surface)
     }
 
+    /// Asks Ghostty for the viewport that ends at the newest row and stays there as rows arrive
+    /// (its active area), through the same path as `scroll(toRow:)` so the two keep their order.
+    /// By name, not by its top row: while output streams the page's row count is a frame or
+    /// more old, and Ghostty takes any row above its own active area as a row to pin.
+    func scrollToNewestRows() {
+        scroll(toRow: Self.rowPastTheEnd)
+    }
+
+    /// A row no scrollback holds: Ghostty reads a row at or below its active area's top as the active area.
+    private static let rowPastTheEnd = Int(Int32.max)
+
     /// Moves Ghostty's viewport to the active area; it re-renders and
     /// reports its scrollbar (used after leaving the alternate screen).
     func scrollToActiveArea() {

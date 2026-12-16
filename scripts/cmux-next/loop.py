@@ -1319,7 +1319,29 @@ def host_capacity() -> dict:
             "total_gb": gib(total_pages),
             "available_gb": gib(available_pages),
         },
+        "swap": swap_usage(),
     }
+
+
+# keep-warm builds nothing while swap in use is at least this share of its total (2026-12-16: a stale slot built the
+# tip past "host busy" with rustc at 4-12 GB each while swap was nearly full, starving everything else on the Mac). A
+# stale slot outranks a busy CPU, never a Mac out of memory: the lease that needs it builds its own gap.
+KEEP_WARM_SWAP_STOP = float(os.environ.get("LOOP_KEEP_WARM_SWAP_STOP", "0.75"))
+
+
+def swap_usage(run=None) -> dict:
+    """Swap in use and total in GB (sysctl vm.swapusage) and whether keep-warm must stand down. Unread or no swap:
+    not pressured."""
+    try:
+        out = (run or subprocess.run)(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=10)
+        m = re.search(r"total = ([\d.]+)M\s+used = ([\d.]+)M", out.stdout or "") if out.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        m = None
+    if not m or float(m.group(1)) <= 0:
+        return {"pressured": False}
+    total, used = float(m.group(1)) / 1024, float(m.group(2)) / 1024
+    return {"used_gb": round(used, 2), "total_gb": round(total, 2), "stop_ratio": KEEP_WARM_SWAP_STOP,
+            "pressured": used / total >= KEEP_WARM_SWAP_STOP}
 
 
 def host_idle(state) -> bool:
@@ -2352,6 +2374,11 @@ def remake_side(p, state, app: str, placement: str, launch: bool = True) -> None
     live = ["--live-code"] if state.get("build") == "live" else []
     # --spare: a warm, sealed copy waits beside it, so `loop clone` forks the slot's build in about a second.
     side(p, "make", name, "--from", app, *live, "--spare", "--label", f"cmux warm {state['slot']}", timeout=600)
+    # No slot host holds the agent account's password (cmux-ci run --sign-in agent keeps it on the submitting Mac), so
+    # a slot's chat cannot start an agent: it gets a recorded chat to show instead (side-instance.sh seed-chat).
+    # LOOP_SEED_CHAT=0 leaves the slot without one.
+    if os.environ.get("LOOP_SEED_CHAT", "1") != "0":
+        side(p, "seed-chat", name, check=False, timeout=60)
     if not launch:
         return
     side(p, "launch", name, f"--{placement}", timeout=300)
@@ -4127,7 +4154,9 @@ def remote_keep_warm(args) -> int:
         report.append({"refreshed": refreshed})
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
     ws = windowserver_check()
-    cpu = host_capacity()["cpu"]
+    capacity = host_capacity()
+    cpu = capacity["cpu"]
+    swap = capacity.get("swap") or {}
     # Read once per tick: a slot reaching a build here is unleased (a live lease is skipped above), so no holder.
     held = reservation_hold()
     for d in sorted(root.glob("slot-*")):
@@ -4204,6 +4233,11 @@ def remote_keep_warm(args) -> int:
         if prebuilt and not forced and time.time() - ((state.get("last") or {}).get("ts") or 0) < PREBUILD_HOLD_S:
             report.append({"slot": slot, "skipped": "holds a prebuilt PR head for its lease"})
             continue
+        if swap.get("pressured") and not forced:
+            # Deep in swap no build starts, always-on, stale slot or not: a rustc here takes 4-12 GB.
+            report.append({"slot": slot, "skipped": f"host deep in swap: {swap.get('used_gb')} of "
+                           f"{swap.get('total_gb')} GB, keep-warm stops at {KEEP_WARM_SWAP_STOP:g}"})
+            continue
         if always_on():
             # Always building: the exact tip every tick, no idle gate, no gap; a lease still preempts it.
             report.append(refresh_slot(p, state, exact_tip=True, owner=KEEP_WARM_OWNER))
@@ -4246,7 +4280,9 @@ def remote_keep_warm(args) -> int:
             # The tip moved while it built: build it again now, not a tick later (a lease arriving preempts this).
             state = load_state(p)
             behind = commits_behind_tip(p, state)
-            if not behind or (behind <= KEEP_WARM_STALE_COMMITS and not host_capacity()["cpu"]["startable"]):
+            again = host_capacity()
+            if not behind or (again.get("swap") or {}).get("pressured") or (
+                    behind <= KEEP_WARM_STALE_COMMITS and not again["cpu"]["startable"]):
                 break
             log(f"slot-{slot}: the tip moved {behind} commits during its build; building it again")
     print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))

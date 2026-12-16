@@ -60,10 +60,24 @@ class CmuxDoctorRulesTests(unittest.TestCase):
             "webviews/src/pages/BadScroll.tsx": (
                 "export function BadScroll({ el }: { el: HTMLElement }) {\n"
                 "  el.addEventListener('scroll', () => {\n"
-                "    const rect = el.getBoundingClientRect();\n"
+                "    el.style.height = '1px'; const rect = el.getBoundingClientRect();\n"
                 "    console.log(rect.top);\n"
                 "  });\n"
                 "  return <div onScroll={(e) => { flushSync(() => {}); }} />;\n"
+                "}\n"
+            ),
+            # A read with no DOM write before it: layout is clean at the scroll event, and an at-bottom test is only
+            # exact here (cmux#84305 moved it to the next commit and broke a pin test). Not a finding.
+            "webviews/src/pages/AtBottom.tsx": (
+                "export function AtBottom({ pinned }: { pinned: { current: boolean } }) {\n"
+                "  return <pre onScroll={(e) => { const el = e.currentTarget;\n"
+                "    pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8; }} />;\n"
+                "}\n"
+            ),
+            # A write after the reads forces no reflow either.
+            "webviews/src/pages/ReadThenWrite.tsx": (
+                "export function ReadThenWrite({ el }: { el: HTMLElement }) {\n"
+                "  el.addEventListener('scroll', () => { const h = el.clientHeight; el.dataset.tall = String(h > 9); });\n"
                 "}\n"
             ),
             "webviews/src/pages/GoodScroll.tsx": (

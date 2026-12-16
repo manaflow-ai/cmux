@@ -467,7 +467,7 @@ jobs:
       - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
         uses: ./.github/actions/ghostty-zig-packages
         with:
-          save-on-dispatch: ${{ contains(runner.name, '-glaeda') }}
+          save-on-dispatch: ${{ (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) }}
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -696,7 +696,7 @@ jobs:
       - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
         uses: ./.github/actions/ghostty-zig-packages
         with:
-          save-on-dispatch: ${{ contains(runner.name, '-glaeda') }}
+          save-on-dispatch: ${{ (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) }}
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -1021,7 +1021,7 @@ jobs:
       - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
         uses: ./.github/actions/ghostty-zig-packages
         with:
-          save-on-dispatch: ${{ contains(runner.name, '-glaeda') }}
+          save-on-dispatch: ${{ (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) }}
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -1041,7 +1041,7 @@ jobs:
         uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: cmux-tui/crates/cmux-tailnet/go-version
-          cache: ${{ !contains(runner.name, '-glaeda') }}
+          cache: ${{ !(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) }}
           cache-dependency-path: cmux-tui/crates/cmux-tailnet/build.rs
 
       # acpmux's web_image_attachments tests run a real `node` from the PATH
@@ -1094,7 +1094,7 @@ jobs:
           cache-bin: false
           workspaces: cmux-tui -> target
           shared-key: cmux-tui-macos-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
-          save-if: ${{ !contains(runner.name, '-glaeda') || github.ref == 'refs/heads/feat-cmux-next' }}
+          save-if: ${{ !(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) || github.ref == 'refs/heads/feat-cmux-next' }}
 
       - name: Report cargo cache hit rate
         if: always()
@@ -1328,7 +1328,7 @@ jobs:
       - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
         uses: ./.github/actions/ghostty-zig-packages
         with:
-          save-on-dispatch: ${{ contains(runner.name, '-glaeda') }}
+          save-on-dispatch: ${{ (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) }}
 
       - name: Build the cmux-tui daemon and CLI
         working-directory: cmux-tui
@@ -1464,7 +1464,7 @@ jobs:
       - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
         uses: ./.github/actions/ghostty-zig-packages
         with:
-          save-on-dispatch: ${{ contains(runner.name, '-glaeda') }}
+          save-on-dispatch: ${{ (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) }}
 
       - name: Ghostty VT cursor replay checks
         if: inputs.mode == 'full'
@@ -2177,7 +2177,7 @@ jobs:
       - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
         uses: ./.github/actions/ghostty-zig-packages
         with:
-          save-on-dispatch: ${{ contains(runner.name, '-glaeda') }}
+          save-on-dispatch: ${{ (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) }}
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
