@@ -44,4 +44,52 @@ import Testing
         #expect(link?.segments == [TerminalLink.Segment(row: 0, start: 5, end: 17)])
         #expect(finder.link(row: 0, column: 1) == nil)
     }
+
+    /// Codex's plain (non-TUI) reply on a 58-column phone: its word wrapper broke each URL
+    /// after a `/` or `-` where the next piece did not fit, short of the right edge, and
+    /// hung the rest under the bullet's text.
+    static let codexReply = [
+        "  • Self-contained HTML proof (https://cmux.example.com/",
+        "    reports/cmux-v2-record-club/world/proof.html)",
+        "",
+        "  • The PR (https://github.com/manaflow-ai/cmux/pull/",
+        "    85248)",
+        "",
+        "  • Release notes (https://cmux.example.com/notes/cmux-v2-",
+        "    release-candidate.html), then more",
+        "",
+        "  The CD, MacBooks and iPhones now share one continuous 30",
+    ]
+
+    @Test func aURLCodexWrappedShortOfTheEdgeIsFoundWhole() {
+        let cases = [(0, "https://cmux.example.com/reports/cmux-v2-record-club/world/proof.html"),
+                     (3, "https://github.com/manaflow-ai/cmux/pull/85248"),
+                     (6, "https://cmux.example.com/notes/cmux-v2-release-candidate.html")]
+        for columns in [58, 60] {
+            let finder = TerminalLinkFinder(rows: Self.codexReply, firstRow: 100, columns: columns)
+            for (first, url) in cases {
+                let head = Self.codexReply[first]
+                let start = head.firstIndex(of: "(").map { head.distance(from: head.startIndex, to: $0) + 1 } ?? 0
+                for (row, column) in [(first, start + 2), (first, head.count - 2), (first + 1, 5)] {
+                    let link = finder.link(row: 100 + row, column: column)
+                    #expect(link?.url.absoluteString == url, "\(columns) cols, row \(row) col \(column)")
+                    #expect(link?.segments.count == 2, "\(url)")
+                }
+            }
+            // The closing parenthesis and the prose after it are not the link.
+            #expect(finder.link(row: 101, column: 48) == nil)
+            #expect(finder.link(row: 109, column: 6) == nil)
+        }
+    }
+
+    @Test func aRowThatEndsShortOfTheEdgeBeforeProseIsNotJoined() {
+        // The next word would have fit after the slash: a sentence went on.
+        let fits = TerminalLinkFinder(rows: ["  see https://a.io/out/", "  and more"], firstRow: 0, columns: 40)
+        #expect(fits.link(row: 0, column: 8)?.segments.count == 1)
+        #expect(fits.link(row: 1, column: 3) == nil)
+        // It would not have fit, but it reads as prose (no slash, no extension).
+        let prose = TerminalLinkFinder(rows: ["see https://cmux.com/", "  documentation."], firstRow: 0, columns: 24)
+        #expect(prose.link(row: 0, column: 6)?.url.absoluteString == "https://cmux.com/")
+        #expect(prose.link(row: 1, column: 4) == nil)
+    }
 }

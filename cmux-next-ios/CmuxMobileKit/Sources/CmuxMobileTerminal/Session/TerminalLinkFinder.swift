@@ -29,7 +29,9 @@ public struct TerminalLink: Equatable, Sendable {
 /// does for a Cmd-click: on the row itself, or across rows when a program broke the
 /// URL onto several rows (Claude Code and Codex wrap long text with their own line
 /// breaks): a row whose last word reaches the right edge goes on with the next row's
-/// first word (a port of the Mac's `TerminalWrappedLink`).
+/// first word (a port of the Mac's `TerminalWrappedLink`), and so does a URL a word
+/// wrapper broke after a `/` or `-` short of the edge because its next piece did not
+/// fit (Codex).
 ///
 /// ```swift
 /// let finder = TerminalLinkFinder(rows: ["see https://cmux.com/docs now"], firstRow: 40, columns: 80)
@@ -41,6 +43,9 @@ public struct TerminalLinkFinder: Sendable {
     static let edgeSlack = 3
     /// What a URL's continuation has that a prose word on the next row does not.
     static let continuationMarks: Set<Character> = ["/", "?", "=", "&", "%", "#"]
+    /// Where a program's word wrapper may break a word too long for the row (Codex breaks
+    /// a path after a `/` or a `-`), with no space and short of the edge.
+    static let wrapBreaks: Set<Character> = ["/", "-"]
     /// Rows looked at above and below the tapped one.
     public static let reach = 6
 
@@ -215,7 +220,36 @@ struct TerminalCellRow: Sendable {
            endColumn(ofCharacter: characters.count - after.count) >= columns - 1 - TerminalLinkFinder.edgeSlack {
             return true
         }
-        return end >= columns - 1 - TerminalLinkFinder.edgeSlack && next.contains { TerminalLinkFinder.continuationMarks.contains($0) }
+        if end >= columns - 1 - TerminalLinkFinder.edgeSlack && next.contains(where: { TerminalLinkFinder.continuationMarks.contains($0) }) {
+            return true
+        }
+        return wrappedAtBreak(word, end: end, onto: next)
+    }
+
+    /// Whether a wrapper that breaks long words after `/` and `-` (Codex's) broke `word`
+    /// there and went on with `next`: the word ends in one of them, the next row's first
+    /// piece (up to its own break) would not have fit after it on this row (with the edge
+    /// slack: the grid may be a little wider than the width the program wrapped for), and
+    /// that row reads as more of a path: another `/`, a file's extension, a number (a pull
+    /// request's), or the `)` that closes a `(` opened before the path. Such a row ends
+    /// short of the edge by up to that piece's width, so the edge tests above miss it.
+    /// A wrapper that breaks at spaces after a path ending in `/` before a file's name
+    /// (`Saved to /tmp/out/` then `README.md has…`) reads the same, and is joined too.
+    func wrappedAtBreak(_ word: Word, end: Int, onto next: String) -> Bool {
+        let text = characters[word.characters]
+        guard let last = text.last, TerminalLinkFinder.wrapBreaks.contains(last), text.contains("/") else { return false }
+        let piece = next.firstIndex(where: { TerminalLinkFinder.wrapBreaks.contains($0) }).map { next.distance(from: next.startIndex, to: $0) + 1 } ?? next.count
+        guard end + piece > columns - 1 - TerminalLinkFinder.edgeSlack else { return false }
+        let chars = Array(next)
+        if chars.contains("/") || chars.indices.dropLast().contains(where: { chars[$0] == "." && (chars[$0 + 1].isLetter || chars[$0 + 1].isNumber) }) {
+            return true
+        }
+        let tail = next.reversed().drop(while: { ".,;:!?'\"".contains($0) })
+        // The `(` may open its own word on the row (`(see https://…/`): count the row up to the word.
+        let before = characters[..<word.characters.upperBound]
+        let closes = tail.first == ")" && before.filter({ $0 == "(" }).count > before.filter({ $0 == ")" }).count
+        let body = tail.drop(while: { $0 == ")" })
+        return !body.isEmpty && (closes || body.allSatisfy(\.isNumber))
     }
 
     func text(_ word: Word) -> String { String(characters[word.characters]) }
