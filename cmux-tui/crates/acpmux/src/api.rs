@@ -185,7 +185,7 @@ mod tests {
     fn list_is_sorted_and_contains_all_protocol_methods() {
         let list = list();
         assert_eq!(list["envelope"], API_ENVELOPE);
-        let methods = list["surfaces"][0]["methods"].as_array().unwrap_or(&[]);
+        let methods = list["surfaces"][0]["methods"].as_array().map_or(&[][..], |v| v.as_slice());
         assert!(!methods.is_empty());
         assert!(
             methods.windows(2).all(|pair| { pair[0]["name"].as_str() <= pair[1]["name"].as_str() })
@@ -206,7 +206,7 @@ mod tests {
         let llms = llms();
         let text = llms["text"].as_str().unwrap_or_default();
         let list = list();
-        let methods = list["surfaces"][0]["methods"].as_array().unwrap_or(&[]);
+        let methods = list["surfaces"][0]["methods"].as_array().map_or(&[][..], |v| v.as_slice());
         for method in methods {
             assert!(text.contains(&format!("`{}`", method["name"])), "missing {method}");
         }
