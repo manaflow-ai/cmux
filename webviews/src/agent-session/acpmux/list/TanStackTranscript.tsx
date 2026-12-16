@@ -134,8 +134,10 @@ const NOOP_QUEUE_DRAWN: QueueDrawn = () => NOOP;
 
 /// Distance from the bottom considered "at the live edge" by TanStack Virtual's end-anchoring.
 const FOLLOW_END_THRESHOLD = 64;
-/// Tighter distance required to automatically re-engage following when scrolling down to the bottom.
-const REENGAGE_END_THRESHOLD = 20;
+/// Allow fractional scroll offsets when deciding whether the reader has reached the end.
+const REACHED_END_TOLERANCE = 1;
+/// Near-end hysteresis for the Jump to latest pill and interrupted jump animations.
+const NEAR_END_THRESHOLD = 20;
 /// Distance from the bottom before showing the Jump to latest pill.
 const BEHIND_THRESHOLD = 80;
 /// Context slice of the previous turn kept visible above a newly anchored prompt on send (shadcn MessageScroller).
@@ -2411,7 +2413,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
               const onCancel = () => {
                 if (glideTokenRef.current !== glideToken || lastSessionRef.current !== glideSession) return;
                 syncLanded();
-                if (targetEnd() - el.scrollTop > REENGAGE_END_THRESHOLD) {
+                if (targetEnd() - el.scrollTop > NEAR_END_THRESHOLD) {
                   updateFollowing(false, true);
                   readingAnchorRef.current = captureReadingAnchor(el);
                 }
@@ -2672,7 +2674,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         !canLoadNewer &&
         scrollIntentDirRef.current === "down" &&
         delta > 0 &&
-        below <= REENGAGE_END_THRESHOLD &&
+        below <= REACHED_END_TOLERANCE &&
         !hasSelectionInside(el)
       ) {
         upwardWheelPxRef.current = 0;
@@ -2695,7 +2697,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       // Once Jump to latest appears, keep it shown until the reader reaches the latest message.
       const nextBehind =
         canLoadNewer ||
-        (!followingRef.current && (below > BEHIND_THRESHOLD || (behindRef.current && below > REENGAGE_END_THRESHOLD)));
+        (!followingRef.current && (below > BEHIND_THRESHOLD || (behindRef.current && below > NEAR_END_THRESHOLD)));
       if (behindRef.current !== nextBehind) {
         behindRef.current = nextBehind;
         setBehind(nextBehind);
@@ -2814,7 +2816,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const scrollH = measured ? measured.scrollH : el.scrollHeight;
       const maxTop = Math.max(0, Math.max(scrollH, placedLayoutRef.current.totalHeight) - viewH);
       const rawBelow = maxTop - (measured ? measured.top : el.scrollTop);
-      if (rawBelow >= -1 && rawBelow <= REENGAGE_END_THRESHOLD) {
+      if (Math.abs(rawBelow) <= REACHED_END_TOLERANCE) {
         upwardWheelPxRef.current = 0;
         updateFollowing(true, true);
       }
