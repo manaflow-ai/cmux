@@ -383,6 +383,8 @@ mod stop_spares_background_tests;
 mod subagent_route;
 #[cfg(all(test, acpmux_tests_rest))]
 mod subagent_tests;
+mod unchosen;
+pub use unchosen::{unchosen_mode, unchosen_mode_given};
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 mod usage_limits;
@@ -640,20 +642,6 @@ fn pinned_mode(argv: &[String]) -> Option<&str> {
         Some(rest) => rest.strip_prefix('='),
         None => None,
     })
-}
-
-/// The mode a Claude Code chat on `profile` starts in when nothing chose one (a pooled spare, a
-/// fresh chat acpmux sets no start mode for): Bypass permissions when the profile's argv passes
-/// `--dangerously-skip-permissions`, else [`OWN_MODE`]. That flag is the profile pinning its mode
-/// (`hub/start_mode.rs` `profile_sets_mode`), so acpmux sets no start mode over it; spawned with
-/// `--permission-mode auto` beside it, a `claude-sr2` chat ran in Auto though the composer named
-/// Bypass permissions. A `--permission-mode` the argv pins still wins (`spawn_mode`).
-pub fn unchosen_mode(profile: &HarnessProfile) -> &'static str {
-    if profile.argv.iter().any(|a| a == "--dangerously-skip-permissions") {
-        "bypassPermissions"
-    } else {
-        OWN_MODE
-    }
 }
 
 /// The mode a Claude Code process that `spawn_plan` starts for `mode` runs in: the mode the

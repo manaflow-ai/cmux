@@ -16,6 +16,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -171,6 +172,34 @@ class WebStopStopsTheServer(unittest.TestCase):
             loop.run, loop.web_env = saved
         self.assertEqual(calls, [["/c/scripts/cmux-next/web-overlay.sh", "server", "off"]])
         self.assertIsNone(state["web"])
+
+
+class WebReload(unittest.TestCase):
+    def test_waits_for_changed_modules_in_parallel(self):
+        active = 0
+        maximum = 0
+        lock = threading.Lock()
+
+        def slow_urlopen(url, timeout):
+            nonlocal active, maximum
+            with lock:
+                active += 1
+                maximum = max(maximum, active)
+            time.sleep(0.05)
+            with lock:
+                active -= 1
+            return io.BytesIO(b"ready")
+
+        import urllib.request
+        original = urllib.request.urlopen
+        urllib.request.urlopen = slow_urlopen
+        try:
+            result = loop.web_reload({}, {"web": {"port": 4310}},
+                                    ["webviews/src/one.ts", "webviews/src/two.ts"])
+        finally:
+            urllib.request.urlopen = original
+        self.assertLess(result["seconds"], 0.09, result)
+        self.assertEqual(maximum, 2)
 
 
 class RemoteApplyChecksFreshness(unittest.TestCase):

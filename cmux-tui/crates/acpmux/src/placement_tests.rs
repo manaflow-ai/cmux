@@ -389,6 +389,34 @@ fn a_server_with_agent_sessions_off_is_refused() {
     }
 }
 
+/// A CI runner (`runs` ci-runner, no agent role) is never a placement candidate unless its entry
+/// says `agent_sessions` true, the same rule lane-place holds (leo-workspace agent_hosts.py
+/// `placement_refusal`). Leo, 2026-12-12: "DONT ... HOST ... AGENT SESSIONS", "USE IT FOR ... CI".
+#[test]
+fn a_ci_runner_takes_no_agent_session() {
+    let both =
+        [c("big", health(60.0, 32, 1.0, 400.0, 0)), c("small", health(5.0, 8, 7.9, 30.0, 0))];
+    let mut reg = registry();
+    reg["machines"]["big"]["lanes"]["accept_new"] = json!(true);
+    reg["machines"]["big"]["runs"] = json!(["ci-runner", "github-runner:glaeda-hq-fleet-route"]);
+    let v = place(&both, Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "small", "{v}");
+    assert_eq!(host(&v, "big")["refused"], CI_RUNNER_WHY);
+    assert_eq!(registry_held(Some(&reg), "big").as_deref(), Some(CI_RUNNER_WHY));
+    // An agent role beside ci-runner, or agent_sessions true, keeps it a candidate.
+    reg["machines"]["big"]["runs"] = json!(["ci-runner", "agent-host"]);
+    assert_eq!(place(&both, Some(&reg), Work::Agent)["pick"], "big");
+    reg["machines"]["big"]["runs"] = json!(["ci-runner"]);
+    reg["machines"]["big"]["agent_sessions"] = json!(true);
+    assert_eq!(place(&both, Some(&reg), Work::Agent)["pick"], "big");
+    // agent_sessions false still gives its own reason first.
+    reg["machines"]["big"]["agent_sessions"] = json!(false);
+    assert_eq!(
+        host(&place(&both, Some(&reg), Work::Agent), "big")["refused"],
+        "no agent sessions (agent_sessions false)"
+    );
+}
+
 /// A machine that is never a lane host (`lanes.lane_host` false: Leo's own box; Leo,
 /// 2026-11-27: "then please don't rely on" it) is refused even while it accepts new lanes.
 #[test]

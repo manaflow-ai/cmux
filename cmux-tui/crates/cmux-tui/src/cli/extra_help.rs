@@ -73,6 +73,7 @@ pub(super) const OWN_HELP_SCOPES: &[&str] = &[
     "move",
     "teleport",
     "evacuate",
+    "artifact",
     "video",
     "usage",
     "feedback",
