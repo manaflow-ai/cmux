@@ -141,6 +141,15 @@ pub struct SubagentTree {
     /// whether or not its spawn was seen yet (`is_child_session`).
     #[serde(skip)]
     chat: Option<String>,
+    /// Subagent ids (`invoke_subagent` `toolCallId`s) started by Antigravity (`subagents_antigravity.rs`),
+    /// so `send_message`, `manage_subagents`, the live transcript tailer and `_acpmux/subagent_transcript`
+    /// scope strictly to Antigravity subagents owned by this chat.
+    #[serde(default)]
+    antigravity_agents: HashSet<String>,
+    /// Pending Antigravity `manage_subagents` inputs keyed by `toolCallId`, in case the terminal
+    /// `tool_call_update` omits `rawInput`/`args`.
+    #[serde(skip)]
+    antigravity_pending_manage: HashMap<String, Value>,
 }
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -267,11 +276,13 @@ impl SubagentTree {
         if !matches!(
             update.get("sessionUpdate").and_then(Value::as_str),
             Some("tool_call" | "tool_call_update")
-        ) || update.pointer("/_meta/claude/tool").and_then(Value::as_str) != Some("SendMessage")
-        {
+        ) {
             return None;
         }
-        self.recipient(update.pointer("/rawInput/to").and_then(Value::as_str)?)
+        if update.pointer("/_meta/claude/tool").and_then(Value::as_str) == Some("SendMessage") {
+            return self.recipient(update.pointer("/rawInput/to").and_then(Value::as_str)?);
+        }
+        self.antigravity_recipient(update)
     }
 
     /// Whether `session_id` is one this session knows: one of its subagents, or a root thread.
@@ -484,6 +495,7 @@ impl SubagentTree {
             }
         }
         self.root_threads.extend(log.root_threads);
+        self.antigravity_agents.extend(log.antigravity_agents);
         self.adopt_expiry(log.expiry, &known);
         self.adopt_recent(log.recent);
         self.adopt_listed(log.listed, &known);
@@ -715,6 +727,13 @@ impl SubagentTree {
                             json!(if key == "lastMessage" { truncate_last_message(&v) } else { v }),
                         );
                     }
+                }
+                if state == "completed"
+                    && let Some(result) = s(update, "result")
+                    && !result.is_empty()
+                    && result.chars().count() <= RESULT_CHARS
+                {
+                    event.insert("result".into(), json!(result));
                 }
                 if let Some(tokens) = update.get("tokens").and_then(Value::as_u64) {
                     event.insert("tokens".into(), json!(tokens));

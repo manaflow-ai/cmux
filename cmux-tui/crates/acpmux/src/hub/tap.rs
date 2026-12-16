@@ -704,6 +704,9 @@ impl Hub {
                     rec.msg.pointer("/params/_meta/acpmux/subagents").and_then(Value::as_array)
             {
                 tap_hub.observe_subagents(&tap_session, events);
+                if tap_session.read_meta(super::stream::is_antigravity_meta) {
+                    tap_hub.ensure_antigravity_subagent_tailer(&tap_session);
+                }
             }
             // A subagent quiet past its bound ages out (`subagents::expiry`), checked at most
             // once a minute as the chat's lines arrive.
