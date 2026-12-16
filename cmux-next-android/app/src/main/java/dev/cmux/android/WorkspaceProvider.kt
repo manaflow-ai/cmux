@@ -2,6 +2,7 @@ package dev.cmux.android
 
 import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 
@@ -23,6 +24,7 @@ internal class WorkspaceSource(val team: String, val demo: Boolean) {
     var failed by mutableStateOf(false)
     var knownMacs by mutableStateOf(emptySet<String>())
     var savedDemo: List<WsItem>? = null
+    val history = WorkspaceHistory(demo)
     val selectedTabs = mutableStateMapOf<Pair<String, String>, String>()
     val macBrowserTabs = mutableStateMapOf<WorkspaceBrowserKey, Boolean>()
     val localTabs = mutableMapOf<Pair<String, String>, WorkspaceLocalTabs>()
@@ -112,28 +114,54 @@ internal fun WorkspaceProvider(content: @Composable () -> Unit) {
         }
     } else {
         val identity = LocalIdentity.current
-        LaunchedEffect(source, identity) {
+        LaunchedEffect(source, identity, prefs) {
             if (team.isBlank()) return@LaunchedEffect
+            val lease = prefs as? AccountPreferenceLease ?: return@LaunchedEffect
             try {
                 val session = identity.cachedSession() ?: return@LaunchedEffect
                 val account = session.text("id") ?: return@LaunchedEffect
                 val sessionId = session.text("sessionId") ?: return@LaunchedEffect
+                if (!lease.current || lease.marker != AccountPreferencePolicy.marker(account, false, sessionId)) {
+                    return@LaunchedEffect
+                }
                 val memory = WorkspaceTabMemory(identity.app, account, team)
                 // A burst of paging needs only the latest choice in each workspace.
                 // The queue lives on the UI dispatcher, while the store does IO.
                 val changes = linkedMapOf<Pair<String, String>, String?>()
                 val signal = Channel<Unit>(Channel.CONFLATED)
-                source.restoreTabs(memory.load()) { key, value ->
-                    changes[key] = value
-                    signal.trySend(Unit)
+                val history = mutableListOf<WorkspaceHistoryChange>()
+                suspend fun flushHistory() {
+                    if (history.isEmpty()) return
+                    val batch = history.toList()
+                    history.clear()
+                    withContext(NonCancellable) { memory.saveHistory(batch) }
                 }
-                for (event in signal) {
-                    if (identity.cachedSession()?.text("sessionId") != sessionId) break
-                    while (changes.isNotEmpty()) {
-                        val key = changes.keys.first()
-                        val value = changes.remove(key)
-                        memory.set(key.first, key.second, value)
+                try {
+                    val restored = memory.history()
+                    if (!lease.current) return@LaunchedEffect
+                    source.history.restore(restored) { change ->
+                        if (lease.current) {
+                            history += change
+                            signal.trySend(Unit)
+                        }
                     }
+                    source.restoreTabs(memory.load()) { key, value ->
+                        changes[key] = value
+                        signal.trySend(Unit)
+                    }
+                    for (event in signal) {
+                        if (!lease.current || identity.cachedSession()?.text("sessionId") != sessionId) break
+                        flushHistory()
+                        while (changes.isNotEmpty()) {
+                            val key = changes.keys.first()
+                            val value = changes.remove(key)
+                            memory.set(key.first, key.second, value)
+                        }
+                    }
+                } finally {
+                    // Preserve the last tap on navigation. The database generation
+                    // rejects this batch if the account has already been deleted.
+                    flushHistory()
                 }
             } catch (_: IdentityError) {
                 // Selection stays in memory if this device cannot read its account vault.

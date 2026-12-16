@@ -63,6 +63,15 @@ class TerminalLinksDeviceTest {
         compose.onNodeWithTag("terminal-grid").assertIsDisplayed()
     }
 
+    @Test fun selectingAnOsc8LabelOffersItsDestinationWithoutOpeningIt() = demo("dark") {
+        point("blog", select = true)
+        waitFor("terminal.link.tab")
+        compose.onNodeWithText("cmux.com").assertIsDisplayed()
+        compose.onNodeWithTag("terminal.link.browser").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithTag("terminal-grid").assertIsDisplayed()
+    }
+
     @Test fun selectingAFragmentOpensTheWholeLinkInAnAdjacentDemoTab() = demo("dark") {
         point("cmux.com", select = true)
         waitFor("terminal.link.tab")

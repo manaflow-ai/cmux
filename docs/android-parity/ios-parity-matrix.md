@@ -85,11 +85,11 @@ or under the named shared package or crate. See the [verification guide](../../c
 
 | ID | Surface / flow | Required states and behavior | Source | Android |
 |---|---|---|---|---|
-| CH-01 | Chief/Home list | Pinned grid ≤9, rows, unread/marked, mute, search drawer, empty, compose | `CmuxMobileChief/ChiefHome.swift`, `CmuxMobileChief/MacHome.swift`, `CmuxMobileChief/HomeChiefs.swift`, `verify/home-parity.md` | In progress |
+| CH-01 | Chief tab and Mac directory | Main Chief at root, team drawer, Mac selector, other Chiefs with previews, Conversations submenu with pins first, links, top notices, New Message | `CmuxMobileChief/ChiefHome.swift`, `CmuxMobileChief/MacHome.swift`, `CmuxMobileChief/HomeChiefs.swift`, `CmuxMobileChief/ChiefNotificationPath.swift`, `UITests/ChiefTabUITests.swift` | In progress |
 | CH-02 | Chief conversation | Direct transcript, header/service line, send times drawer, typing, reply, read/unread | `CmuxMobileChief/ChiefConversationScreen.swift`, `CmuxMobileChief/ChiefSession.swift`, `verify/chief-parity.md` | In progress |
-| CH-03 | Chief compose | New Message directory, Chief/agent recipients, invalid token, one vs many recipient routing | `CmuxMobileChief/ChiefCompose.swift`, `CmuxMobileChief/ChiefSession.swift` | In progress |
+| CH-03 | Chief compose | New Message directory, duplicate names, Chief and agent recipients, invalid or multiple recipients, blank main page, embedded secondary thread, return to root after sending | `CmuxMobileChief/ChiefCompose.swift`, `CmuxMobileChief/HomeNewMessage.swift`, `CmuxMobileChief/HomeNewMessageDirectory.swift` | In progress |
 | CH-04 | Chief streaming | Live answer, markdown, code, tables, images/video, stop/retry/failure, outbox | `CmuxMobileChief/ChiefLive.swift`, `CmuxMobileChief/ChiefWire.swift`, `CmuxMobileChief/ChiefSendOutbox.swift` | In progress |
-| CH-05 | Chief questions/consent | AI consent/provider selection, permission/question cards, slash skills, plan and quick actions | `CmuxMobileChief/ChiefAIConsent.swift`, `CmuxMobileChief/ChiefQuestions.swift`, `CmuxMobileChief/ChiefSlashSkills.swift`, `CmuxMobileChief/ChiefPageMenu.swift` | In progress |
+| CH-05 | Chief questions/consent | AI consent and provider selection, plain question prompts in the transcript, ordinary chat replies, no question bar, slash skills, plan and quick actions | `CmuxMobileChief/ChiefAIConsent.swift`, `CmuxMobileChief/ChiefWire.swift`, `CmuxMobileChief/ChiefFailure.swift`, `CmuxMobileChief/ChiefQuestions.swift`, `CmuxMobileChief/ChiefSlashSkills.swift`, `CmuxMobileChief/ChiefPageMenu.swift` | In progress |
 | CH-06 | Chief computer | Gated Computer card, asleep, waking, unavailable and view-only video. Mac tools stay scoped to the active Chief | `CmuxMobileChief/ChiefComputer.swift`, `CmuxMobileChief/ChiefComputerCard.swift` | In progress |
 | CH-07 | Chief media | Attachments, photo bytes, local video, playback and preview, upload/read by hash | `CmuxMobileChief/ChiefAttachmentBytes.swift`, `CmuxMobileChief/ChiefLocalVideo.swift`, `CmuxMobileChief/ChiefDaemonBackend.swift` | In progress |
 | CH-08 | Cloud chats | Hidden while CloudGate is off. Machines, detail, connection states, cloud chat list, snapshots, plan | `CmuxMobileShell/CloudChatsScreen.swift`, `CmuxMobileChief/CloudMachinesScreen.swift` | In progress |
@@ -191,7 +191,7 @@ When launch arguments share one handler and produce the same state, capture the 
 - `terminal-loading` covers `terminal-connecting`. `terminal-disconnected` covers `terminal-offline`.
 - `terminal-alt` covers `terminal-htop`. `terminal-long` covers `terminal-scrollback`.
 - `chief-call-failure` covers `chief-call-error`. `chief-computer` covers `chief-computer-live`.
-- `chief-home` covers `home`. `appearance` covers `settings-appearance`.
+- `chief` covers `home`. The `chief-home` gallery scenes retain the earlier grid for review. `appearance` covers `settings-appearance`.
 - `setup` covers `setup-terminal`. `email` covers `signin`. `onboarding-plans` covers `onboarding-plans-free`.
 
 ## FlowSuite coverage
@@ -265,7 +265,7 @@ Production comparisons must also show that the gate hides their entry points.
 | `chief-send-waits-for-link` | CH-04 | `ChiefOutboxDeviceTest#droppedLinkWaitsAndRestoresOriginalClientExactlyOnce` |
 | `chief-status-bar-tap-stops-at-loaded-top` | CH-02 | `ChiefGestureDeviceTest#loadedTopStopsAtFirstRowAndLatestReturnsToEnd` |
 | `chief-stays-on-its-mac` | CH-02 | `LiveSessionTest#onlyApprovedDevicesAreEligibleAndSelectionSurvivesOutages` |
-| `chief-tab-main-conversation` | LA-08 | `ShellParityTest#tabOrderMatchesShellTabs` |
+| `chief-tab-main-conversation` | CH-01 | `ShellParityTest#tabOrderMatchesShellTabs ChiefHomeModelTest#rootMenuKeepsOtherChiefsSeparateFromNonChiefConversations ChiefRouteSmokeDeviceTest#moreMenuRoutesOtherChiefAndConversationBackToRoot ChiefRouteSmokeDeviceTest#mainRecipientSendsOnRootWithoutMirroringItsHistory` |
 | `chief-teams-swipe` | GE-03 | `ChiefGestureDeviceTest#edgeOpensTeamsAndBubbleGestureReplies ShellDeviceTest#chiefTeamsSwipeKeepsTrackingWhenTheScrimAppears ShellParityTest#drawerUsesTheSameDistanceAndVelocityBoundariesAsIos` |
 | `chief-videos` | CH-07 | `ChiefMediaRecordingsTest#decoderIsOnlyOfferedMovieBytes` |
 | `closed-under-you` | WS-04 | `WorkspacePresentationTest#closedWorkspaceExitsAfterAnAuthoritativeListOnly` |

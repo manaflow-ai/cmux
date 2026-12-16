@@ -103,6 +103,7 @@ private class TerminalController {
     var notice by mutableStateOf<String?>(null)
     var omitted by mutableIntStateOf(0)
     var history by mutableIntStateOf(0)
+    var hybridFallbacks = 0
     var fit by mutableStateOf(false)
 
     fun send(item: TerminalSend, demo: Boolean) {
@@ -220,10 +221,12 @@ private fun TerminalAttachment(
             return@LaunchedEffect
         }
         var failures = 0u
-        var hybrid = prefs.getBoolean("agentCLIHybrid", false)
         while (isActive) {
             try {
-                val next = TerminalSession(live, place, controller.history, identity.deviceId(), hybrid)
+                val hybrid = prefs.getBoolean("agentCLIHybrid", false) && controller.hybridFallbacks < 2
+                val cursor = screen.checkpoint.forAttach(place, hybrid, controller.history)
+                if (cursor == null) screen.checkpoint.clear()
+                val next = TerminalSession(live, place, controller.history, identity.deviceId(), hybrid, cursor)
                 next.viewport.value = currentClaim
                 controller.session = next
                 coroutineScope {
@@ -231,8 +234,8 @@ private fun TerminalAttachment(
                         next.phase.collectLatest { controller.phase = it }
                     }
                     try {
-                        next.attach { event ->
-                            screen.write(event)
+                        next.attach { source, event ->
+                            screen.write(event, source)
                             if (event.reset != null) withContext(Dispatchers.Main.immediate) {
                                 controller.omitted = event.omitted
                             }
@@ -243,11 +246,16 @@ private fun TerminalAttachment(
                 }
                 break
             } catch (_: TerminalEnded) {
+                screen.checkpoint.clear()
                 controller.phase = TerminalPhase.CLOSED
                 break
             } catch (failure: Exception) {
                 ensureActive()
-                if (failure is TerminalHybridLost) hybrid = false
+                if (failure is TerminalHybridLost) {
+                    // One fresh keyframe attempt, then stay on PTY replay for this mirror.
+                    screen.checkpoint.clear()
+                    controller.hybridFallbacks++
+                }
                 if (failure is LiveError && failure.code in setOf("refused", "unpaired", "permission_denied")) {
                     controller.phase = TerminalPhase.REFUSED
                     break

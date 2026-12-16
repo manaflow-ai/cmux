@@ -123,10 +123,7 @@ fun OnboardingRoute(
     val current = step
     if (current == null) {
         OnboardingWelcome(start, tryDemo) {
-            scope.launch {
-                val reviewing = if (demo) false else try { identity.isReviewDemo() } catch (_: IdentityError) { false }
-                if (reviewing) signedIn() else step = FirstRunStep.INTRO
-            }
+            if (demo) step = FirstRunStep.INTRO else signedIn()
         }
         return
     }

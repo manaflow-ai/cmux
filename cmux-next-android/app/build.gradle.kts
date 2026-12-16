@@ -53,6 +53,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/terminal/assets"))
+    sourceSets["debug"].assets.srcDir(rootProject.file("parity"))
     sourceSets["androidTest"].assets.srcDir(rootProject.file("../schemas/deeplinks"))
     sourceSets["main"].apply {
         res.srcDir(layout.buildDirectory.dir("generated/onboarding/res"))

@@ -107,6 +107,13 @@ class WorkspaceTabsOverviewTest {
     }
 
     @Test
+    fun livePreviewRefreshUsesTheSameEightSecondBackoffAsIos() {
+        assertEquals(8_000L, WorkspaceTabPreviews.liveRefreshIntervalMs)
+        assertTrue(WorkspaceTabPreviews.liveRefreshIntervalMs >= 500L)
+        assertTrue(WorkspaceTabPreviews.liveRefreshIntervalMs <= 8_000L)
+    }
+
+    @Test
     fun previewEvictionReleasesClosedTabsAndRejectsLateReadback() = runBlocking {
         val cache = WorkspaceStillCache<String>()
         cache.setVisible(true)

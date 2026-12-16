@@ -96,9 +96,12 @@ private fun WorkspacePrompt(
 
 // Match WorkspaceCreator.tapStart. Never pick the Mac's home directory
 // implicitly. An explicit folder selection still follows the Mac's trust flow.
-internal fun workspacePillFolder(rows: List<WsItem>): String? {
-    if (rows.none { row -> row.tabs.any { it.kind == "agent" } }) return null
-    return rows.asSequence().filterNot { it.offline || it.isHome }.map { it.folder.trim() }.firstOrNull { folder ->
+internal fun workspacePillFolder(rows: List<WsItem>, used: List<String> = emptyList()): String? {
+    if (rows.none { row -> !row.offline && row.tabs.any { it.kind == "agent" } }) return null
+    val open = workspaceOpenFolders(rows).toCollection(linkedSetOf())
+    // Closed projects stay in Open Recent but never become an implicit launch target.
+    val ordered = used.asSequence().filter { it in open } + open.asSequence()
+    return ordered.map { it.trim() }.firstOrNull { folder ->
         val parts = folder.split('/').filter { it.isNotEmpty() }
         when {
             parts.isEmpty() || parts == listOf("~") || ".." in parts -> false

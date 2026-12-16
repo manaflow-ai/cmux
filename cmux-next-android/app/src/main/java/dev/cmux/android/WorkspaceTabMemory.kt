@@ -59,6 +59,87 @@ internal class WorkspaceTabMemory(context: Context, account: String, team: Strin
         }
     }
 
+    /** Mac ids in these section keys are stable across teams. A verified owner
+     * is still required, even if two accounts advertise the same Mac id. */
+    suspend fun history(): WorkspaceHistoryState = serialized {
+        if (!valid || owners[owner] !== generation) return@serialized WorkspaceHistoryState()
+        access(app, WorkspaceHistoryState()) { db ->
+            val folds = mutableSetOf<String>()
+            db.rawQuery(
+                "SELECT section, collapsed FROM workspace_fold WHERE account = ? ORDER BY rowid DESC LIMIT 20000",
+                arrayOf(owner),
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val section = cursor.getString(0)
+                    if (persistentWorkspaceFold(section)) {
+                        folds += if (cursor.getInt(1) == 1) section else "open/$section"
+                    }
+                }
+            }
+            val folders = mutableMapOf<String, MutableList<String>>()
+            db.rawQuery(
+                "SELECT mac, path FROM recent_directory WHERE account = ? ORDER BY rowid DESC",
+                arrayOf(owner),
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val path = cursor.getString(1)
+                    val recent = folders.getOrPut(cursor.getString(0)) { mutableListOf() }
+                    if (recent.size < RECENT_FOLDERS && workspaceHistoryPath(path)) recent.add(path)
+                }
+            }
+            WorkspaceHistoryState(folds, folders)
+        }
+    }
+
+    suspend fun saveHistory(changes: List<WorkspaceHistoryChange>): Boolean = serialized {
+        if (!valid || owners[owner] !== generation) return@serialized false
+        access(app, false) { db ->
+            db.beginTransaction()
+            try {
+                val touched = mutableSetOf<String>()
+                var wroteFold = false
+                for (change in changes) {
+                    // First observations and imports never replace an explicit local choice.
+                    val conflict = if (change.learned) "IGNORE" else "REPLACE"
+                    for ((section, collapsed) in change.folds) {
+                        if (!persistentWorkspaceFold(section)) continue
+                        db.execSQL(
+                            "INSERT OR $conflict INTO workspace_fold(account,section,collapsed) VALUES(?,?,?)",
+                            arrayOf(owner, section, if (collapsed) 1 else 0),
+                        )
+                        wroteFold = true
+                    }
+                    val (mac, path) = change.directory ?: continue
+                    if (mac.isBlank() || !workspaceHistoryPath(path)) continue
+                    db.execSQL(
+                        "INSERT OR REPLACE INTO recent_directory(account,mac,path) VALUES(?,?,?)",
+                        arrayOf(owner, mac, path),
+                    )
+                    touched += mac
+                }
+                if (wroteFold) {
+                    db.execSQL(
+                        """DELETE FROM workspace_fold WHERE rowid IN
+                           (SELECT rowid FROM workspace_fold WHERE account = ? ORDER BY rowid DESC LIMIT -1 OFFSET 20000)""",
+                        arrayOf(owner),
+                    )
+                }
+                for (mac in touched) {
+                    db.execSQL(
+                        """DELETE FROM recent_directory WHERE rowid IN
+                           (SELECT rowid FROM recent_directory WHERE account = ? AND mac = ?
+                            ORDER BY rowid DESC LIMIT -1 OFFSET $RECENT_FOLDERS)""",
+                        arrayOf(owner, mac),
+                    )
+                }
+                db.setTransactionSuccessful()
+                true
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
     companion object {
         private val queue = Mutex()
         private val owners = ConcurrentHashMap<String, Any>()
@@ -82,6 +163,20 @@ internal class WorkspaceTabMemory(context: Context, account: String, team: Strin
                     )
                     db.version = 1
                 }
+                if (db.version < 2) {
+                    db.execSQL(
+                        """CREATE TABLE IF NOT EXISTS workspace_fold(
+                           account TEXT NOT NULL, section TEXT NOT NULL, collapsed INTEGER NOT NULL,
+                           PRIMARY KEY(account, section))""",
+                    )
+                    db.execSQL(
+                        """CREATE TABLE IF NOT EXISTS recent_directory(
+                           account TEXT NOT NULL, mac TEXT NOT NULL, path TEXT NOT NULL,
+                           PRIMARY KEY(account, mac, path))""",
+                    )
+                    db.execSQL("CREATE INDEX IF NOT EXISTS fold_owner ON workspace_fold(account)")
+                    db.version = 2
+                }
                 block(db)
             }
         } catch (_: SQLiteException) {
@@ -94,7 +189,15 @@ internal class WorkspaceTabMemory(context: Context, account: String, team: Strin
             // A previously queued producer must never recreate the account's rows.
             owners.remove(owner)
             access(context.applicationContext, Unit) { db ->
-                db.execSQL("DELETE FROM last_tab WHERE account = ?", arrayOf(owner))
+                db.beginTransaction()
+                try {
+                    db.execSQL("DELETE FROM last_tab WHERE account = ?", arrayOf(owner))
+                    db.execSQL("DELETE FROM workspace_fold WHERE account = ?", arrayOf(owner))
+                    db.execSQL("DELETE FROM recent_directory WHERE account = ?", arrayOf(owner))
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
             }
         }
     }

@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -51,6 +52,11 @@ class MainActivity : ComponentActivity() {
     private val inputs by viewModels<LaunchInputs>()
     private var missingCredential by mutableStateOf(false)
     private var scene by mutableStateOf<String?>(null)
+    private val demoRoutes by lazy {
+        check(BuildConfig.DEBUG)
+        val names = assets.open("scenes.json").bufferedReader().use { org.json.JSONArray(it.readText()) }
+        (0 until names.length()).mapTo(mutableSetOf()) { names.getString(it) }
+    }
     private var look by mutableStateOf<String?>(null)
     private var sequence by mutableIntStateOf(0)
     private val unlock = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -150,6 +156,7 @@ class MainActivity : ComponentActivity() {
             } else null
             val previous = scene
             scene = demoScene(BuildConfig.DEBUG, input.getStringExtra("screen") ?: selectedDemo)
+                ?.takeIf { it in demoRoutes }
             setIntent(input)
             if (previous != scene) inputs.link = null
             look = if (scene != null) input.getStringExtra("appearance") else null
@@ -176,6 +183,7 @@ private fun AppRoot(
     var restoredEntry by rememberSaveable { mutableStateOf<String?>(null) }
     var restoredOwner by rememberSaveable { mutableStateOf<String?>(null) }
     var verifiedOwner by remember { mutableStateOf<String?>(null) }
+    var accountPrefs by remember { mutableStateOf<SharedPreferences?>(null) }
     SideEffect {
         if (entry != "loading" && (!demo || reviewAccount)) {
             restoredEntry = entry
@@ -187,8 +195,9 @@ private fun AppRoot(
     var invite by remember { mutableStateOf<Uri?>(null) }
     var authError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val prefs = remember(demo) {
-        if (demo) context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE) else preferences
+    val launchPrefs = accountPrefs ?: preferences
+    val prefs = remember(demo, launchPrefs) {
+        if (demo) context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE) else launchPrefs
     }
     var appearance by remember(prefs) { mutableStateOf(look ?: prefs.getString("appearance", "system")) }
     var accent by remember(prefs) { mutableIntStateOf(prefs.getInt("accent", 0)) }
@@ -226,21 +235,33 @@ private fun AppRoot(
         }
     }
 
+    // Both OTP and OAuth reach this point after the vault verifies the account.
+    // A new sign-in may use that account's settings, never a saved workspace route.
+    fun enterAccount(account: LaunchAccount?, signedIn: Boolean) {
+        val active = account?.takeIf { it.current }
+        val session = active?.session
+        val saved = active?.preferences
+        reviewAccount = session?.review == true
+        demo = reviewAccount
+        verifiedOwner = session?.ownerId
+        accountPrefs = saved
+        val destination = verifiedLaunchRoute(
+            session, signedIn, saved?.getBoolean("setupFinished", false) == true,
+            restoredOwner, restoredEntry, saved?.getString("tab", null),
+        )
+        if (signedIn && !isOnboarding(destination) && !demo) {
+            entry = pendingLink ?: destination
+            pendingLink = null
+        } else entry = destination
+    }
+
     LaunchedEffect(inputs.authSequence) {
         if (scene == null) {
             try {
                 val signedIn = identity.awaitCallback()
-                val session = identity.launchSession()
-                if (entry != "loading" && !signedIn && verifiedOwner == session?.ownerId &&
-                    reviewAccount == (session?.review == true)
-                ) return@LaunchedEffect
-                reviewAccount = session?.review == true
-                demo = reviewAccount
-                verifiedOwner = session?.ownerId
-                entry = verifiedLaunchRoute(
-                    session, signedIn, preferences.getBoolean("setupFinished", false),
-                    restoredOwner, restoredEntry, prefs.getString("tab", null),
-                )
+                val account = identity.launchAccount()
+                if (entry != "loading" && !signedIn && accountPrefs === account?.preferences) return@LaunchedEffect
+                enterAccount(account, signedIn)
             } catch (e: IdentityError) {
                 if (entry == "loading") entry = "welcome"
                 authError = e.message
@@ -275,6 +296,7 @@ private fun AppRoot(
             preferences.edit().remove("developer.mock").apply()
         }
         verifiedOwner = null
+        accountPrefs = null
         restoredOwner = null
         restoredEntry = null
         reviewAccount = false
@@ -284,12 +306,12 @@ private fun AppRoot(
         demo = false
     }
     val expired by identity.sessionExpired.collectAsState()
-    LaunchedEffect(expired, demo) {
+    LaunchedEffect(expired, demo, entry == "loading") {
         if (expired && (!demo || reviewAccount) && entry != "loading") clearSession()
     }
     CompositionLocalProvider(
         LocalPrefs provides prefs,
-        LocalLaunchPrefs provides preferences,
+        LocalLaunchPrefs provides launchPrefs,
         LocalDemo provides demo,
         LocalOnSignOut provides clearSession,
         // The root draws behind translucent controls. Set the same default
@@ -297,7 +319,8 @@ private fun AppRoot(
         LocalContentColor provides palette.onBackground,
     ) {
         MaterialTheme(colorScheme = palette) {
-            Box(Modifier.fillMaxSize().background(palette.background).navigationBarsPadding().imePadding()) {
+            val root = if (BuildConfig.DEBUG && scene != null) Modifier.testTag("demo.entry.$entry") else Modifier
+            Box(root.fillMaxSize().background(palette.background).navigationBarsPadding().imePadding()) {
                 when {
                     entry == "loading" -> Image(
                         painterResource(R.drawable.launch_mark), "cmux", Modifier.align(Alignment.Center).width(70.dp),
@@ -308,17 +331,16 @@ private fun AppRoot(
                         signedIn = {
                             scope.launch {
                                 try {
-                                    val current = if (!demo) identity.launchSession() else null
-                                    if (!demo && current == null) {
-                                        clearSession()
-                                        return@launch
-                                    }
-                                    if (current != null) verifiedOwner = current.ownerId
-                                    if (current?.review == true) {
-                                        reviewAccount = true
-                                        demo = true
-                                        entry = "setup"
-                                        return@launch
+                                    if (!demo || reviewAccount) {
+                                        val account = identity.launchAccount()
+                                        if (account == null || !account.current) {
+                                            clearSession()
+                                            return@launch
+                                        }
+                                        if (accountPrefs !== account.preferences) {
+                                            enterAccount(account, signedIn = true)
+                                            return@launch
+                                        }
                                     }
                                     entry = if (entry == "pair-settings") "settings" else pendingLink ?: "chief"
                                     pendingLink = null

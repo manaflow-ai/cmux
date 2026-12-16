@@ -263,6 +263,13 @@ private fun AgentConversation(
         } else sample?.begin()
     }
     val tail = rows.lastOrNull()
+    // A send changes the reversed transcript and must scroll after the new keyed
+    // rows have been measured. A synchronous request from the click callback can
+    // be consumed by the old layout and leave the permission offscreen.
+    var scrollRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(scrollRequest) {
+        if (scrollRequest > 0) list.scrollToItem(0)
+    }
     var wasBusy by remember { mutableStateOf(false) }
     LaunchedEffect(tail?.id, tail?.duration, voice, busy) {
         if (voice && wasBusy && !busy && tail?.kind == AgentRowKind.RESPONSE && tail.text.isNotBlank()) {
@@ -271,8 +278,8 @@ private fun AgentConversation(
         wasBusy = busy
     }
 
-    fun scroll(index: Int = 0) {
-        scope.launch { list.scrollToItem(index.coerceAtLeast(0)) }
+    fun scroll() {
+        scrollRequest++
     }
 
     fun closeFind() {

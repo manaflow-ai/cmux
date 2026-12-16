@@ -1,9 +1,5 @@
 package dev.cmux.android
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.res.stringResource
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -44,30 +40,4 @@ internal fun chiefQuestion(index: Int, part: JSONObject): ChiefQuestion? {
     }
     if (items.isEmpty() || items.distinctBy { it.id }.size != input.length()) return null
     return ChiefQuestion(index, items)
-}
-
-@Composable
-internal fun ChiefQuestionView(session: ChiefSession, message: ChiefBubble, question: ChiefQuestion) {
-    val id = "${message.id}#${question.index}"
-    val status = session.answers[id]
-    var confirm by remember(question) { mutableStateOf<Map<String, AgentAnswer>?>(null) }
-    Column {
-        if (status == null || status == "Not sent") AgentQuestionCard(
-            AgentRow(id, AgentRowKind.QUESTION, message.body, questions = question.items),
-        ) { confirm = it }
-        if (status != null) Text(status)
-        if (status == "Unconfirmed") TextButton(onClick = { session.checkAnswer(message, question) }) { Text("Check") }
-    }
-    confirm?.let { chosen ->
-        AlertDialog(onDismissRequest = { confirm = null },
-            title = { Text("Send answer to Chief?") },
-            text = { Text(question.items.joinToString("\n") { item ->
-                item.prompt + "\n" + chosen[item.id]?.labels(item).orEmpty().joinToString(", ")
-            }) },
-            confirmButton = { TextButton(onClick = {
-                confirm = null
-                session.answer(message, question, chosen)
-            }) { Text(stringResource(R.string.ios_voice_chieflive_button_send)) } },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } })
-    }
 }

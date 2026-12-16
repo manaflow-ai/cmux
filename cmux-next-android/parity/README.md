@@ -49,3 +49,21 @@ A recording can cover several comparisons. Name both files with the same stem en
 ```
 
 All path flags are optional. The report generator calls the review file `--input`. The validator calls it `--review`. Both use `review.json` in the Android capture root by default.
+
+## Capture menus and gestures
+
+The [interaction plan](../scripts/interaction-scenes.json) runs 18 additional actions on
+the demo routes. It covers the workspace drawer and grid menus, a workspace swipe,
+chat and Feed actions, search and a draft with the keyboard visible. Run this from the
+repository root after installing the matching debug app and instrumentation APKs.
+
+```sh
+python3 -IB cmux-next-android/scripts/capture-scenes.py --serial emulator-5554 \
+    --interactions cmux-next-android/scripts/interaction-scenes.json --themes dark light
+```
+
+Use the dedicated emulator's serial. The capture test resets demo settings before
+each scene and restores them after the run. Keep each build's output separate.
+The captured result shows the screen after the action. For gesture comparisons,
+also record the motion on both platforms. The iOS keys in this plan are suggestions
+for matching the clips during review.

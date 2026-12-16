@@ -1,5 +1,6 @@
 package dev.cmux.android
 
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 /** Scope the Mac's Undo confirmation to the exact workspace, screen and revision it describes. */
@@ -249,8 +250,26 @@ internal class WorkspacePaneDaemon(private val live: LiveSession) {
                     daemon.request(method, fields)
                 }
                 "move-pane-to-workspace" -> {
-                    transferPane(ws, pane, rows, { daemonRows(daemon, ws.macId) }) { command, fields ->
+                    val landed = transferPane(ws, pane, rows, { daemonRows(daemon, ws.macId) }) { command, fields ->
                         daemon.request(command, fields)
+                    }
+                    // iOS places the new workspace directly below its source. The Mac's
+                    // default is usually the top, so explicitly move the landed row after
+                    // the source using the fresh sidebar order returned after all tab moves.
+                    val currentRows = daemonRows(daemon, ws.macId).mapNotNull(::daemonWorkspace)
+                    val source = currentRows.singleOrNull { it.sameDaemonRow(ws) }
+                        ?: throw LiveError("stale_workspace")
+                    val created = currentRows.singleOrNull { it.sameDaemonRow(landed) }
+                        ?: throw LiveError("stale_workspace")
+                    val order = currentRows.map { it.id }.toMutableList()
+                    val index = workspacePlace(order, created.id, source.id, after = true)
+                    try {
+                        daemon.request("move-workspace", created.address().put("index", index))
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        // The pane move already succeeded. iOS treats this best-effort
+                        // sidebar placement as non-fatal when an older Mac refuses it.
                     }
                 }
                 else -> throw LiveError("unsupported_pane_action")

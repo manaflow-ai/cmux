@@ -22,7 +22,7 @@ internal data class ChiefBubble(
     val files: List<JSONObject> = emptyList(),
     val delivery: String? = null,
     val retry: Boolean = false,
-    val questions: List<AgentAsk> = emptyList(),
+    // Metadata for protocol validation and cache exclusion. The prompts appear in body once.
     val pendingQuestions: List<ChiefQuestion> = emptyList(),
     val myReaction: String? = null,
     val retracted: Boolean = false,
@@ -133,7 +133,7 @@ internal fun safeChiefBody(body: String): String {
     return failureNote.replace(body) { it.groupValues[1] + failure }
 }
 
-internal fun chiefBubble(row: JSONObject): ChiefBubble? {
+internal fun chiefBubble(row: JSONObject, peerId: String = "agent_mux"): ChiefBubble? {
     val id = row.text("id") ?: return null
     val author = row.text("author") ?: return null
     val seq = (row.opt("seq") as? Number)?.toLong() ?: return null
@@ -142,29 +142,35 @@ internal fun chiefBubble(row: JSONObject): ChiefBubble? {
         seq = seq, clientId = row.text("client_msg_id"), retracted = true)
     val allParts = row.optJSONArray("parts")
     val parts = allParts.chiefObjects()
-    val questions = if (author == "agent_mux" && parts.size == allParts?.length()) {
+    val questions = if (author == peerId && parts.size == allParts?.length()) {
         parts.mapIndexedNotNull(::chiefQuestion)
     } else emptyList()
     val text = parts.mapNotNull {
         when (it.optString("type")) {
-            "text" -> it.text("text")
-            "link_preview" -> it.text("url")
-            "work" -> listOfNotNull(it.text("preview") ?: "Working", it.text("status")).joinToString(" · ")
-            "question" -> it.optJSONArray("items").chiefObjects().mapNotNull { item -> item.text("prompt") }.joinToString("\n")
+            "text" -> it.opt("text") as? String
+            "link_preview" -> it.opt("url") as? String
+            "work" -> {
+                val preview = it.opt("preview") as? String ?: "Working"
+                val status = it.opt("status") as? String ?: "running"
+                "$preview ($status)"
+            }
+            // ChiefWire.text joins the prompts in part order, including resolved questions.
+            "question" -> it.optJSONArray("items").chiefObjects()
+                .mapNotNull { item -> item.opt("prompt") as? String }.joinToString("\n")
             else -> null
         }
-    }.joinToString("\n")
+    }.filter { it.isNotEmpty() }.joinToString("\n")
     val marks = row.optJSONArray("reactions").chiefObjects()
     val reactions = marks.mapNotNull {
         val kind = it.optJSONObject("kind") ?: return@mapNotNull null
         kind.text("emoji") ?: chiefTapbacks[kind.optString("tapback")]
     }.joinToString("").ifEmpty { null }
     return ChiefBubble(
-        id, if (author == "agent_mux") safeChiefBody(text) else text, author == "user_local", time, seq = seq,
+        id, if (author == peerId) safeChiefBody(text) else text, author == "user_local", time, seq = seq,
         clientId = row.text("client_msg_id"),
         replyTo = row.optJSONObject("reply_to")?.text("message_id"), tapback = reactions,
         pendingQuestions = questions,
-        failedTurn = if (author == "agent_mux") chiefFailure(text) else null,
+        failedTurn = if (author == peerId) chiefFailure(text) else null,
         originalParts = allParts?.takeIf { author == "user_local" && it.length() == parts.size && it.length() > 0 },
         myReaction = marks.firstOrNull { it.text("author") == "user_local" }?.optJSONObject("kind")?.let {
             it.text("tapback")?.takeIf(chiefTapbacks::containsKey) ?: it.text("emoji")
@@ -245,7 +251,18 @@ internal object ChiefSamples {
                 for (n in 1L..120L) add(ChiefBubble("h$n", "Message $n", mine = n % 3L == 0L, seq = n, time = "12:00 PM"))
             }
             "chief-markdown" -> add(ChiefBubble("markdown", "## Build results\n\n| Target | Result |\n|---|---|\n| Android | Passed |\n| iOS | Passed |\n\n```sh\ncargo test -p cmux-mobile-link\n```"))
-            "chief-question" -> add(ChiefBubble("ask", "", questions = AgentExamples.questions))
+            "chief-question" -> {
+                // Use the wire projection so this scene exercises the same row as the Mac's live reply.
+                removeAt(lastIndex)
+                add(requireNotNull(chiefBubble(JSONObject("""{
+                    "id":"ask","seq":8,"author":"agent_mux","parts":[
+                      {"type":"question","session":"chief","state":{"kind":"pending"},
+                       "items":[{"id":"allow","header":"Permission","allows_other":false,
+                         "prompt":"Allow Claude in cmux to run cargo test -p cmux-mobile-link?",
+                         "options":[{"id":"allow","label":"Allow"},{"id":"deny","label":"Don't Allow"}]}]}
+                    ]
+                }"""))))
+            }
             "chief-turn-failed", "chief-turn-failed-dark" -> {
                 val text = if (scene.endsWith("-dark")) "Failure toast check dark" else "Failure toast check light"
                 add(ChiefBubble("ask-again", text, mine = true, seq = 9,

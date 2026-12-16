@@ -34,9 +34,11 @@ internal fun ChiefConversation(
     val sampleScene = if (demo && scene == "chief-turn-failed" && chiefDarkMode) "chief-turn-failed-dark" else scene
     key(if (demo) null else mac, selected, demo) {
         val scope = rememberCoroutineScope()
-        val inbox = LocalChiefInbox.current?.takeIf { !demo && selected == null && it.session.macId == mac }
+        val inbox = LocalChiefInbox.current?.takeIf { selected == null && it.session.demo == demo && it.session.macId == mac }
+        val directory = LocalChiefDirectory.current
         val session = inbox?.session ?: remember {
-            ChiefSession(demo, sampleScene, mac, selected, live, account, prefs, scope)
+            val agentId = directory?.inbox?.rows?.firstOrNull { it.id == selected }?.agentId
+            ChiefSession(demo, sampleScene, mac, selected, live, account, prefs, scope, agentId)
         }
         var reconnect by remember { mutableIntStateOf(0) }
         if (inbox == null) LaunchedEffect(session, reconnect) { session.listen() }
@@ -68,7 +70,11 @@ internal fun ChiefThread(
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .then(if (composition == null) Modifier.statusBarsPadding() else Modifier)) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            ChiefTranscriptPane(ui, title, embedded, menu, open, reconnect, composition?.primary)
+            // HomeNewMessage keeps the page blank for a conversation already
+            // on screen. Its message box sends through the same primary session.
+            if (!embedded || composition?.primary != true) {
+                ChiefTranscriptPane(ui, title, embedded, menu, open, reconnect, composition?.primary)
+            }
             if (!embedded) ChiefFailureBanner(ui)
         }
         ChiefComposer(ui, title, embedded, open, submit)

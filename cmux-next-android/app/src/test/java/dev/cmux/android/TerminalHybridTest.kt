@@ -111,8 +111,8 @@ class TerminalHybridTest {
     @Test fun missingOrStaleBaseForcesFullReplayAndPreservesTheGrid() {
         val stream = TerminalStream(8)
         val initial = stream.read(hybridEvent()) as TerminalEvent.Bytes
-        assertNull(initial.reset)
-        assertEquals(TerminalGrid(4, 2), initial.resize)
+        assertEquals(TerminalGrid(4, 2), initial.reset)
+        assertNull(initial.resize)
         val follow = stream.read(hybridEvent().put("base", 1).put("frame", 2)) as TerminalEvent.Bytes
         assertNull(follow.resize)
         val stale = hybridEvent().put("base", 1).put("frame", 3)
@@ -120,6 +120,81 @@ class TerminalHybridTest {
         org.junit.Assert.assertThrows(TerminalHybridLost::class.java) { TerminalStream(8).read(stale) }
         assertTrue("agent-cli-hybrid-v2" in terminalCapabilities(terminalClientInfo(true)))
         assertTrue("agent-cli-hybrid-v1" !in terminalCapabilities(terminalClientInfo(false)))
+    }
+
+    @Test fun resumesOnlyOnTheSameMirrorAndWithNegotiatedCapabilities() {
+        val checkpoint = TerminalHybridCheckpoint()
+        val cursor = TerminalHybridCursor("s", 12, TerminalGrid(4, 2))
+        val source = TerminalPlace("studio", 7, "g1", "term_7", "/before")
+        val features = setOf("agent-cli-hybrid-v1", "attach-identity-v1")
+        assertNull(checkpoint.forAttach(source, true, 0))
+        checkpoint.commit(source, cursor)
+        assertEquals(cursor, checkpoint.forAttach(source.copy(cwd = "/after"), true, 0))
+        assertNull(checkpoint.forAttach(source.copy(generation = "g2"), true, 0))
+        assertNull(checkpoint.forAttach(source.copy(surface = 8), true, 0))
+        assertNull(checkpoint.forAttach(source.copy(mac = "other"), true, 0))
+        assertNull(checkpoint.forAttach(source.copy(terminal = "term_8"), true, 0))
+        assertNull(checkpoint.forAttach(source, true, 2000))
+        assertNull(checkpoint.forAttach(source, false, 0))
+        val params = source.attach(features, 0, resume = cursor)
+        assertEquals("s", params.getString("hybrid_stream"))
+        assertEquals(12L, params.getLong("hybrid_frame"))
+        assertEquals("term_7", params.getString("expected_terminal_id"))
+        val old = source.attach(emptySet(), 0, resume = cursor)
+        assertTrue(!old.has("hybrid_stream") && !old.has("hybrid_frame"))
+        checkpoint.clear()
+        assertNull(checkpoint.forAttach(source, true, 0))
+    }
+
+    @Test fun anIdleOrCombinedResumeKeepsTheGridAndValidatesItsBase() {
+        val cursor = TerminalHybridCursor("s", 12, TerminalGrid(4, 2))
+        fun resumed() = hybridEvent().put("base", 12).put("frame", 17)
+        for (number in listOf(12, 17)) {
+            val event = TerminalStream(8, cursor).read(resumed().put("frame", number)) as TerminalEvent.Bytes
+            assertEquals(cursor.copy(frame = number.toLong()), event.hybridCursor)
+            assertNull(event.reset)
+            assertNull(event.resize)
+            assertTrue(!event.data.decodeToString().contains("\u001b[2J"))
+        }
+        for (event in listOf(resumed().put("stream", "other"), resumed().put("cols", 5),
+            resumed().put("base", 11), resumed().put("frame", 8))) {
+            org.junit.Assert.assertThrows(TerminalHybridLost::class.java) { TerminalStream(8, cursor).read(event) }
+        }
+    }
+
+    @Test fun aNewLeanConnectionNeedsItsOwnHeaderNumberAndStyleTable() {
+        val cursor = TerminalHybridCursor("s", 12, TerminalGrid(4, 2))
+        fun lean(vararg values: Int) = JSONObject().put("event", "agent-cli-lean")
+            .put("f", Base64.getEncoder().encodeToString(ByteArray(values.size) { values[it].toByte() }))
+        val decoder = TerminalHybridStream(cursor)
+        assertNull(decoder.decode(lean(0, 0, 1, 1, 0, 3, 0, 'B'.code)))
+        assertNull(decoder.decode(lean(6, 1, 's'.code, 4, 2, 16, 12, 0, 1, 1, 0, 3, 0, 'B'.code)))
+        val first = lean(6, 1, 's'.code, 4, 2, 16, 12, 0, 1, 1, 0, 3, 0, 0, 0, 1, 'B'.code)
+        assertEquals(16L, decoder.decode(first)?.frame)
+        assertEquals(17L, decoder.decode(lean(0, 0, 1, 1, 0, 3, 0, 'C'.code))?.frame)
+    }
+
+    @Test fun rejectedResumeResetsBeforeAnAlternateKeyframeAndRawOutputInvalidatesIt() {
+        fun output(bytes: String) = JSONObject().put("event", "output")
+            .put("data", Base64.getEncoder().encodeToString(bytes.toByteArray()))
+        val cursor = TerminalHybridCursor("former", 12, TerminalGrid(4, 2))
+        val stream = TerminalStream(7, cursor)
+        assertNull(stream.read(output("\u001b[?1049h")))
+        val fresh = stream.read(hybridEvent()) as TerminalEvent.Bytes
+        assertEquals(cursor.grid, fresh.reset)
+        assertTrue(fresh.data.decodeToString().startsWith("\u001b[?1049h"))
+        val modes = stream.read(output("\u001b[?1h\u001b[?2004h")) as TerminalEvent.Bytes
+        assertEquals(fresh.hybridCursor, modes.hybridCursor)
+        assertNull((stream.read(output("\u001b[?1049l")) as TerminalEvent.Bytes).hybridCursor)
+        val keyframe = stream.read(hybridEvent().put("frame", 3)) as TerminalEvent.Bytes
+        assertNull(keyframe.reset)
+        assertNull(keyframe.resize)
+        assertNull((stream.read(output("ordinary")) as TerminalEvent.Bytes).hybridCursor)
+        val replay = stream.read(JSONObject().put("event", "vt-state").put("cols", 4).put("rows", 2)) as TerminalEvent.Bytes
+        assertNull(replay.hybridCursor)
+        org.junit.Assert.assertThrows(TerminalHybridLost::class.java) {
+            stream.read(hybridEvent().put("base", 3).put("frame", 4))
+        }
     }
 
     @Test fun malformedLengthsAndTruncatedUtf8CannotReachTheRenderer() {

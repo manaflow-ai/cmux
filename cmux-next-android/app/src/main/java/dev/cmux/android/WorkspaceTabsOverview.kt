@@ -56,6 +56,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -146,15 +148,42 @@ internal class WorkspaceStillCache<T> {
 }
 
 internal class WorkspaceTabPreviews {
+    companion object {
+        // iOS QuickSlidePreviewStore backs off a changing card up to eight seconds.
+        // Android has one live page layer rather than a SwiftUI card factory, so the
+        // bounded pulse refreshes the latest available layer while the page is visible.
+        // It never wakes hidden pages or starts work while the activity is paused.
+        const val liveRefreshIntervalMs = 8_000L
+    }
+
     class Page(val layer: GraphicsLayer, val style: TabPictureStyle)
 
     private val images = WorkspaceStillCache<Pair<TabPictureStyle, ImageBitmap>>()
     private val frames = WorkspaceStillSource<Page>()
+    private var refreshJob: Job? = null
     val accepting get() = images.accepting
 
     fun setVisible(visible: Boolean) {
         images.setVisible(visible)
         if (!visible) frames.take()
+    }
+
+    /** Boundedly refreshes the still for the currently composed page while its
+     * stream changes before departure. The layer is read only when a frame has
+     * published it, and the cache discards late results on pause. */
+    fun startLiveRefresh(scope: CoroutineScope) {
+        refreshJob?.cancel()
+        refreshJob = scope.launch {
+            while (isActive) {
+                delay(liveRefreshIntervalMs)
+                if (accepting) freeze(this)
+            }
+        }
+    }
+
+    fun stopLiveRefresh() {
+        refreshJob?.cancel()
+        refreshJob = null
     }
 
     fun publish(id: String, page: Page) {
@@ -191,6 +220,7 @@ internal fun rememberWorkspaceTabPreviews(workspaceId: String): WorkspaceTabPrev
     val prefs = LocalLaunchPrefs.current
     val source = workspaceSource()
     val mac = LocalWorkspaceMac.current
+    val pulseScope = rememberCoroutineScope()
     val previews = remember(source, mac, workspaceId) { WorkspaceTabPreviews() }
     DisposableEffect(previews, lifecycle, prefs) {
         fun refresh() {
@@ -205,10 +235,12 @@ internal fun rememberWorkspaceTabPreviews(workspaceId: String): WorkspaceTabPrev
         }
         prefs.registerOnSharedPreferenceChangeListener(privacy)
         lifecycle?.addObserver(observer)
+        previews.startLiveRefresh(pulseScope)
         refresh()
         onDispose {
             lifecycle?.removeObserver(observer)
             prefs.unregisterOnSharedPreferenceChangeListener(privacy)
+            previews.stopLiveRefresh()
             previews.setVisible(false)
         }
     }

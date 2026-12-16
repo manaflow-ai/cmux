@@ -94,6 +94,21 @@ class TerminalDeviceTest {
         }
     }
 
+    @Test fun softWrapsPaintEveryMatchSegmentAndHardNewlinesStopTheSearch() = launch("terminal") { app ->
+        app.await("lines().some(line=>line.includes('ls -la'))")
+        val encoded = java.util.Base64.getEncoder().encodeToString("alpha beta gamma delta\r\nzeta".toByteArray())
+        assertEquals("true", app.evaluate("write('$encoded',8,5,true,true)"))
+        app.await("lines()[0]==='alpha be' && searchRows()[1][1] && searchRows()[2][1] && !searchRows()[3][1]")
+        app.evaluate("match(0,6,3,2)")
+        app.await("""
+            [0,1,2,3].map(i=>Array.from(main.children[i].children)
+              .filter(n=>n.style.backgroundColor==="rgb(255, 224, 101)").map(n=>n.textContent).join(""))
+              .join("|")==="be|ta gamma| de|"
+        """.trimIndent())
+        app.evaluate("match(-1,0,0)")
+        app.await("mark===null && lines()[1]==='ta gamma'")
+    }
+
     @Test fun scrollingWhileStreamingKeepsPaintedRowsAndCanReturnToTheTail() = launch("terminal-streaming") { app ->
         app.await("historyRows>60 && nearBottom()")
         ui.onNodeWithTag("terminal-grid").performTouchInput { swipeDown(durationMillis = 450) }

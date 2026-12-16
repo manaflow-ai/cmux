@@ -54,9 +54,13 @@ private fun folderTitle(path: String): String = when (path) {
     else -> path.trimEnd('/').substringAfterLast('/')
 }
 
-internal fun workspaceRecentFolders(rows: List<WsItem>): List<String> =
+internal fun workspaceOpenFolders(rows: List<WsItem>): Sequence<String> =
     rows.asSequence().filterNot { it.offline || it.isHome || it.folder.isBlank() }
-        .sortedByDescending { it.lastActivityAt }.map { it.folder }.distinct().take(5).toList()
+        .sortedByDescending { it.lastActivityAt }.map { it.folder }.distinct()
+
+internal fun workspaceRecentFolders(rows: List<WsItem>, used: List<String> = emptyList()): List<String> =
+    (used.asSequence().filter(::workspaceHistoryPath) + workspaceOpenFolders(rows))
+        .distinct().take(RECENT_FOLDERS).toList()
 
 // SwiftUI spring response 0.32 s / 0.30 s with unit mass, k = (2π / response)².
 private const val OPEN_STIFFNESS = 386f
@@ -78,13 +82,15 @@ internal fun WorkspaceComposePanel(
 ) {
     val source = workspaceSource()
     val prefs = LocalPrefs.current
-    val recents = remember(members) { workspaceRecentFolders(members) }
-    val destinations = remember(mac, macs, source.rows, recents, createAgentOn != null) {
+    val history = source.history.state.folders
+    val used = history[mac.id].orEmpty()
+    val recents = remember(members, used) { workspaceRecentFolders(members, used) }
+    val destinations = remember(mac, macs, source.rows, recents, history, createAgentOn != null) {
         val byMac = source.rows.groupBy { it.macId }
         macs.sortedByDescending { it.id == mac.id }.mapNotNull { target ->
             val folders = when {
                 target.id == mac.id -> recents
-                createAgentOn != null -> workspaceRecentFolders(byMac[target.id].orEmpty())
+                createAgentOn != null -> workspaceRecentFolders(byMac[target.id].orEmpty(), history[target.id].orEmpty())
                 else -> emptyList()
             }
             if (folders.isEmpty()) null else target to folders
@@ -240,7 +246,7 @@ internal fun WorkspaceComposePanel(
                         }
                     }
                 }
-                val folder = remember(members) { workspacePillFolder(members) }
+                val folder = remember(members, used) { workspacePillFolder(members, used) }
                 ComposePill(fullWidth, expansion.value.coerceIn(0f, 1f), opened, mac.name, folder) {
                     if (folder != null) choose("agent-directory", folder) else choose("create", "terminal")
                 }

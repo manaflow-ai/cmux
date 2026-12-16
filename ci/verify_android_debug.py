@@ -68,7 +68,12 @@ def tested_cases(results: Path) -> int:
         if (int(suite.get("failures", 0)) or int(suite.get("errors", 0))
                 or suite.find(".//failure") is not None or suite.find(".//error") is not None):
             raise ValueError(f"Failed JVM tests in {report}")
-        passed += sum(case.find("skipped") is None for case in suite.iter("testcase"))
+        for case in suite.iter("testcase"):
+            status = case.get("status", "run").lower()
+            if status in ("failed", "failure", "error"):
+                raise ValueError(f"Failed JVM tests in {report}")
+            if status in ("run", "passed", "pass", "success") and case.find("skipped") is None:
+                passed += 1
     if not passed:
         raise ValueError(f"No JVM tests ran under {results}")
     return passed

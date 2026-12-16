@@ -256,11 +256,13 @@ private suspend fun IdentityService.connectOnce(macId: String, job: Job, onWaiti
 internal suspend fun IdentityService.registerPhone(
     account: JSONObject, teamId: String, deviceId: String, presence: Boolean = false,
 ) {
+    requireCurrentLogin(account)
     val name = Build.MODEL.take(64).ifBlank { "Android" } + if (presence) " (presence)" else ""
     val device = JSONObject().put("deviceId", deviceId).put("kind", "phone").put("teamId", teamId).put("name", name)
     val registered = request(
         account, IdentityServer.MOBILE, "/v1/devices", "POST", device, timeout = if (presence) 5_000 else 30_000,
     ).value("Couldn’t register this phone.").getJSONObject("device")
+    requireCurrentLogin(account)
     if (registered.text("deviceId") != deviceId || registered.text("teamId") != teamId ||
         registered.text("ownerUserId") != account.getString("id") || registered.text("kind") != "phone"
     ) throw IdentityError("Couldn’t verify this phone’s registration.")

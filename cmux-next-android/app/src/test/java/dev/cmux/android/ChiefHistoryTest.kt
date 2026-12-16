@@ -29,17 +29,29 @@ class ChiefHistoryTest {
         assertTrue(decoded.files.isEmpty())
     }
 
-    @Test fun pageRoundTripHandlesRetractionAndDropsPendingQuestion() {
+    @Test fun pendingQuestionHistoryKeepsPromptAsPlainTranscriptText() {
+        val pending = ChiefBubble("ask", "Pick one", seq = 8,
+            pendingQuestions = listOf(ChiefQuestion(0, emptyList())))
+        val encoded = requireNotNull(chiefHistoryEncode(pending))
+        assertEquals("Pick one", encoded.getString("body"))
+        val decoded = requireNotNull(chiefHistoryDecode(encoded))
+        assertEquals("Pick one", decoded.body)
+        assertTrue(decoded.pendingQuestions.isEmpty())
+    }
+
+    @Test fun pageRoundTripHandlesRetractionAndKeepsPendingQuestionText() {
         val retracted = ChiefBubble("gone", "Original body", mine = true, seq = 7, retracted = true)
         val pending = ChiefBubble(
-            "ask", "Pick one", pendingQuestions = listOf(ChiefQuestion(0, emptyList())),
+            "ask", "Pick one", seq = 8, pendingQuestions = listOf(ChiefQuestion(0, emptyList())),
         )
         val page = ChiefHistoryPage("conversation", true, 42, listOf(retracted, pending))
         val decoded = requireNotNull(chiefHistoryPageDecode(chiefHistoryPageEncode(page)))
         assertEquals("conversation", decoded.id)
-        assertEquals(1, decoded.rows.size)
-        assertEquals("Message unsent", decoded.rows.single().body)
-        assertTrue(decoded.rows.single().retracted)
+        assertEquals(2, decoded.rows.size)
+        assertEquals("Message unsent", decoded.rows.first().body)
+        assertEquals("Pick one", decoded.rows.last().body)
+        assertTrue(decoded.rows.first().retracted)
+        assertFalse(decoded.rows.last().retracted)
         assertFalse(chiefHistoryPageEncode(page).toString().contains("Original body"))
         val literal = ChiefBubble("literal", "Message unsent", seq = 8)
         val literalJson = requireNotNull(chiefHistoryEncode(literal))

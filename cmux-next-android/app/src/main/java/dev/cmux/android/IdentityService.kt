@@ -60,6 +60,7 @@ internal class IdentityService(context: Context) {
         val expired = MutableStateFlow(false)
         val tokenScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val callbacks = IdentityCallbacks(tokenScope)
+        var accounts: AccountPreferences? = null
         var backgroundRead: Job? = null
         const val SESSION = "session"
         const val PENDING = "pending"
@@ -73,6 +74,41 @@ internal class IdentityService(context: Context) {
         var blockedUntil = 0L
         var rateLimitStreak = 0
         val client get() = BuildConfig.IDENTITY_PUBLIC_KEY.ifBlank { "__stack_public_client__" }
+    }
+
+    // All access to the active lease and the encrypted archive is serialized by gate.
+    private fun preferences() = accounts ?: AccountPreferences(
+        app.getSharedPreferences("cmux", Context.MODE_PRIVATE),
+    ).also { accounts = it }
+
+    private fun owner(active: JSONObject) = LaunchSession(
+        active.text("id") ?: throw signedOut(), active.optBoolean("demo"),
+    )
+
+    private suspend fun bind(active: JSONObject, newLogin: Boolean = false): LaunchAccount {
+        val account = owner(active)
+        val request = active.text("sessionId") ?: throw signedOut()
+        val settings = preferences()
+        if (!newLogin) {
+            settings.migrateFolds(account, request) { team, change ->
+                WorkspaceTabMemory(app, account.ownerId, team).saveHistory(listOf(change))
+            }
+        }
+        return settings.activate(account, request, newLogin, vault::get)
+    }
+
+    // A process death after the vault commit can interrupt the rest of sign-out.
+    // The persisted marker is removed last so the next launch finishes cleanup.
+    private suspend fun settleSignedOut() {
+        val settings = preferences()
+        if (settings.needsCleanup()) {
+            withContext(Dispatchers.Main.immediate) {
+                clearFeedArtifactCopies(app)
+                clearFeedNotifications(app)
+            }
+            clearAllBrowserSignIns(app)
+            settings.signedOut()
+        }
     }
 
     suspend fun sendEmail(email: String) = identityIO {
@@ -201,17 +237,39 @@ internal class IdentityService(context: Context) {
         gate.withLock {
             currentCoroutineContext().ensureActive()
             checkRequest(request)
-            vault.put(SESSION, session, *sessionRecords)
+            if (vault.get(SESSION) != null) throw IdentityError("Sign out before switching accounts.")
+            settleSignedOut()
+            val record = AccountPreferencePolicy.record(id, session.optBoolean("demo"))
+            // Publish only a verified login with its own preferences. If writing the
+            // session fails the previous encrypted record remains available for retry.
+            try {
+                bind(session, newLogin = true)
+                currentCoroutineContext().ensureActive()
+                vault.put(SESSION, session, *sessionRecords, record)
+            } catch (error: Exception) {
+                preferences().signedOut()
+                throw error
+            }
             expired.value = false
         }
     }
 
-    suspend fun launchSession(): LaunchSession? = identityIO {
+    suspend fun launchAccount(): LaunchAccount? = identityIO {
         gate.withLock {
-            val active = vault.get(SESSION) ?: return@withLock null
-            val owner = active.text("id") ?: throw signedOut()
-            LaunchSession(owner, active.optBoolean("demo"))
+            val active = vault.get(SESSION)
+            if (active == null) {
+                settleSignedOut()
+                null
+            } else bind(active)
         }
+    }
+
+    internal suspend fun rememberedTeam(expected: JSONObject): String? = gate.withLock {
+        bind(sameSession(expected)).preferences.getString("activeTeam", null)
+    }
+
+    internal suspend fun requireCurrentLogin(expected: JSONObject) {
+        gate.withLock { sameSession(expected) }
     }
 
     suspend fun accountEmail(): String? = identityIO { gate.withLock { vault.get(SESSION)?.text("email") } }
@@ -260,7 +318,7 @@ internal class IdentityService(context: Context) {
 
     private fun sameSession(expected: JSONObject): JSONObject {
         val active = vault.get(SESSION)
-        if (active == null || active.text("sessionId") != expected.text("sessionId")) throw signedOut()
+        if (active == null || !sameLogin(active, expected)) throw signedOut()
         return active
     }
 
@@ -411,9 +469,18 @@ internal class IdentityService(context: Context) {
     }
 
     // Caller holds the session gate. Cancelling a pending dial must not interrupt cleanup.
-    private suspend fun clearSession(vararg extra: String): JSONObject? = withContext(NonCancellable) {
+    private suspend fun clearSession(vararg extra: String, deleting: Boolean = false): JSONObject? = withContext(NonCancellable) {
         val previous = vault.get(SESSION)
-        vault.put(SESSION, null, *sessionRecords, *extra)
+        val user = previous?.let(::owner)
+        val snapshot = if (previous != null && user != null) {
+            preferences().retire(user, previous.getString("sessionId"))
+        } else null
+        if (!deleting && user != null && snapshot != null) {
+            // Saving the owner's settings and dropping every bearer share a single vault commit.
+            vault.put(AccountPreferencePolicy.record(user.ownerId, user.review), snapshot, SESSION, *sessionRecords, *extra)
+        } else {
+            vault.put(SESSION, null, *sessionRecords, *extra)
+        }
         callbacks.reset()
         expired.value = true
         IdentityPresence.stop()
@@ -427,23 +494,27 @@ internal class IdentityService(context: Context) {
             clearFeedArtifactCopies(app)
             clearFeedNotifications(app)
         }
-        removeAccountPreferences(app.getSharedPreferences("cmux", Context.MODE_PRIVATE))
-        if (previous?.optBoolean("demo") == true) {
-            app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE).edit().clear().apply()
-        }
         closeLinks()
         clearAllBrowserSignIns(app)
         LinkTransport.resetWarmState()
+        if (previous?.optBoolean("demo") == true) {
+            app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE).edit().clear().apply()
+        }
+        preferences().signedOut()
         previous
     }
 
     internal suspend fun finishDeletion(account: JSONObject) = withContext(NonCancellable) {
         gate.withLock {
             val id = account.getString("id")
-            if (vault.get(SESSION)?.text("sessionId") == account.text("sessionId")) {
-                clearSession("phone.$id", "chief.call.$id")
+            val records = arrayOf(
+                "chief.call.$id", AccountPreferencePolicy.record(id, false), AccountPreferencePolicy.record(id, true),
+            )
+            if (vault.get(SESSION)?.text("id") == id) {
+                clearSession("phone.$id", *records, deleting = true)
             } else {
-                vault.put("phone.$id", null, "chief.call.$id")
+                // A delayed deletion response must never retire a different owner's login.
+                vault.put("phone.$id", null, *records)
             }
             WorkspaceTabMemory.forget(app, id)
             IdentityProof(app, id, "", "").forgetKeys()

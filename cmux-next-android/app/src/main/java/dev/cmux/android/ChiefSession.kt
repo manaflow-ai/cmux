@@ -30,9 +30,12 @@ internal class ChiefSession(
     private val identity: IdentityService,
     private val prefs: SharedPreferences,
     private val scope: CoroutineScope,
+    private val agentId: String? = null,
 ) {
     private var id by mutableStateOf(conversation)
     val primary = conversation == null
+    private var peerId = if (primary) "agent_mux" else homePeerId(agentId, null)
+    private fun projected(row: JSONObject) = chiefBubble(row, peerId)
     val client = ChiefMac()
     val media = ChiefMediaChannel(live, macId)
     var rows by mutableStateOf(if (demo) ChiefSamples.thread(scene) else emptyList())
@@ -150,8 +153,12 @@ internal class ChiefSession(
                         val cells = client.request("conversation-list").optJSONArray("conversations")
                         val expected = id
                         id = if (expected == null) chiefId(cells) ?: throw ChiefRefusal()
-                        else cells.chiefObjects().firstOrNull { it.text("id") == expected }?.text("id")
-                            ?: throw ChiefRefusal()
+                        else {
+                            val summary = cells.chiefObjects().firstOrNull { it.text("id") == expected }
+                                ?: throw ChiefRefusal()
+                            if (!primary) peerId = homePeerId(agentId, summary)
+                            expected
+                        }
                         client.request("subscribe")
                         val store = ChiefPendingStore(identity, identity.session(), macId, requireNotNull(id))
                         storage = store
@@ -200,8 +207,8 @@ internal class ChiefSession(
         val summary = page.getJSONObject("conversation")
         check(summary.getString("id") == id)
         cursor = summary.optLong("rev").coerceAtLeast(0).toULong()
-        peerRead = summary.optJSONObject("read_cursors")?.optLong("agent_mux") ?: 0
-        val items = page.optJSONArray("messages").chiefObjects().mapNotNull(::chiefBubble)
+        peerRead = summary.optJSONObject("read_cursors")?.optLong(peerId) ?: 0
+        val items = page.optJSONArray("messages").chiefObjects().mapNotNull(::projected)
         resetPaging()
         rows = chiefSnapshotRows(rows, items)
         merge(items)
@@ -224,7 +231,7 @@ internal class ChiefSession(
         }
         if (line.text("conversation") != id) return
         when (event) {
-            "conversation-typing" -> if (line.text("participant") == "agent_mux") {
+            "conversation-typing" -> if (line.text("participant") == peerId) {
                 typingExpiry?.cancel()
                 val on = line.optBoolean("on")
                 if (on) typing = true
@@ -281,7 +288,7 @@ internal class ChiefSession(
 
     private fun applyChange(change: JSONObject) {
         when (change.optString("kind")) {
-            "message", "message-updated" -> chiefBubble(change.getJSONObject("message"))?.let {
+            "message", "message-updated" -> projected(change.getJSONObject("message"))?.let {
                 merge(listOf(it))
                 state = ChiefState.READY
                 if (!it.mine && change.optString("kind") == "message") {
@@ -294,7 +301,7 @@ internal class ChiefSession(
                     }
                 }
             }
-            "read-cursor" -> if (change.text("participant") == "agent_mux") {
+            "read-cursor" -> if (change.text("participant") == peerId) {
                 peerRead = maxOf(peerRead, change.optLong("seq"))
             }
         }
@@ -351,7 +358,7 @@ internal class ChiefSession(
     private suspend fun olderFromMac(before: Long): List<ChiefBubble> {
         val response = client.request("conversation-history", JSONObject().put("conversation", id)
             .put("before_seq", before).put("limit", CHIEF_PAGE_ROWS))
-        return response.getJSONArray("messages").chiefObjects().mapNotNull(::chiefBubble)
+        return response.getJSONArray("messages").chiefObjects().mapNotNull(::projected)
             .filter { (it.seq ?: before) < before }
     }
 
@@ -429,7 +436,7 @@ internal class ChiefSession(
                 val end = if (latest) extent.newest else minOf(extent.newest, after + CHIEF_PAGE_ROWS)
                 val page = client.request("conversation-history",
                     JSONObject().put("conversation", id).put("before_seq", end + 1).put("limit", CHIEF_PAGE_ROWS))
-                val items = page.optJSONArray("messages").chiefObjects().mapNotNull(::chiefBubble)
+                val items = page.optJSONArray("messages").chiefObjects().mapNotNull(::projected)
                 if (generation != active || items.isEmpty()) return@action
                 if (latest) rows = rows.filter { it.seq == null }
                 anchor = null
@@ -511,7 +518,7 @@ internal class ChiefSession(
                 }
                 validate()
                 val reply = mutate(draft.operation(attachment), draft.client)
-                val message = reply.optJSONObject("change")?.optJSONObject("message")?.let(::chiefBubble)
+                val message = reply.optJSONObject("change")?.optJSONObject("message")?.let(::projected)
                     ?: throw IOException()
                 if (!message.mine || message.clientId != null && message.clientId != key) throw IOException()
                 merge(listOf(message.copy(clientId = key)))
@@ -628,7 +635,7 @@ internal class ChiefSession(
                     val value = JSONObject().put(if (reaction in chiefTapbacks) "tapback" else "emoji", reaction)
                     val response = mutate(JSONObject().put("kind", kind).put("message_id", current.id)
                         .put("part_index", 0).put("reaction", value))
-                    val changed = chiefBubble(response.getJSONObject("change").getJSONObject("message"))
+                    val changed = projected(response.getJSONObject("change").getJSONObject("message"))
                     check(changed != null && changed.id == current.id)
                     merge(listOf(changed))
                 }
@@ -654,7 +661,7 @@ internal class ChiefSession(
             }
         } else action {
             val result = mutate(JSONObject().put("kind", "message.retract").put("message_id", row.id))
-            val updated = chiefBubble(result.getJSONObject("change").getJSONObject("message"))
+            val updated = projected(result.getJSONObject("change").getJSONObject("message"))
             check(updated != null && updated.id == row.id && updated.retracted)
             merge(listOf(updated))
         }
@@ -683,7 +690,7 @@ internal class ChiefSession(
                 sent = true
                 val result = client.request("conversation-op", JSONObject().put("conversation", conversation)
                     .put("idempotency_key", UUID.randomUUID().toString()).put("op", op).put("approval", approval))
-                val changed = chiefBubble(result.getJSONObject("change").getJSONObject("message"))
+                val changed = projected(result.getJSONObject("change").getJSONObject("message"))
                 check(changed != null && changed.id == message.id)
                 merge(listOf(changed))
                 answers[key] = "Sent"
@@ -703,7 +710,7 @@ internal class ChiefSession(
             try {
                 val response = client.request("conversation-snapshot", JSONObject().put("conversation", id).put("tail", 50))
                 val updated = response.optJSONArray("messages").chiefObjects()
-                    .firstOrNull { it.text("id") == message.id }?.let(::chiefBubble)
+                    .firstOrNull { it.text("id") == message.id }?.let(::projected)
                 if (updated != null) {
                     merge(listOf(updated))
                     answers[key] = if (question in updated.pendingQuestions) "Not sent" else "Question closed"

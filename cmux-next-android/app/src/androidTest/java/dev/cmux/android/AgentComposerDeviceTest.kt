@@ -237,7 +237,16 @@ class AgentComposerDeviceTest {
     @Test fun tallDraftKeepsSameBorderAndFill() {
         for (dark in listOf(false, true)) host(dark) {
             fun rim(): List<Int> {
-                val pixels = part("card").captureToImage().toPixelMap()
+                // On a loaded emulator PixelCopy can miss its callback deadline even
+                // after Compose is idle. Retry that timeout once on a new frame.
+                val card = part("card").assertIsDisplayed()
+                val pixels = try {
+                    card.captureToImage()
+                } catch (failure: AssertionError) {
+                    if (failure.message != "Failed waiting for PixelCopy!") throw failure
+                    ui.mainClock.advanceTimeByFrame()
+                    card.assertIsDisplayed().captureToImage()
+                }.toPixelMap()
                 // Sample the straight edges and inset fill, away from text, icons and corners.
                 return buildList {
                     for (x in pixels.width / 3..pixels.width * 2 / 3 step 8) {

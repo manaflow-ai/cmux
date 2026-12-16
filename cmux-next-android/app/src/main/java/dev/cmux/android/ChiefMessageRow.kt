@@ -97,19 +97,8 @@ internal fun ChiefMessageRow(
     val rowTranslation = offset + displacement
     val side = if (row.mine) Alignment.End else Alignment.Start
     val body = remember(row.body) { chiefText(row.body) }
-    var selected by remember { mutableStateOf<String?>(null) }
-    if (row.questions.isNotEmpty() && session.demo) {
-        val answered = selected
-        if (answered != null) Text(answered, color = colors.onSurfaceVariant)
-        else AgentQuestionCard(AgentRow(row.id, AgentRowKind.QUESTION, row.body, questions = row.questions)) { answers ->
-            selected = row.questions.flatMap { answers[it.id]?.labels(it).orEmpty() }.joinToString(" · ")
-        }
-        return
-    }
+    // Chief asks in the bubble. Replies use the regular composer, including Reply and swipe.
     Column(Modifier.fillMaxWidth()) {
-        row.pendingQuestions.forEach { question ->
-            key(row.id, question.index) { ChiefQuestionView(session, row, question) }
-        }
         row.stamp?.let {
             Text(it, Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp, bottom = 8.dp),
                 color = colors.onSurfaceVariant, fontSize = 12.sp)

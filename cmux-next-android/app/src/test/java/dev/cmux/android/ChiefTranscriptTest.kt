@@ -116,6 +116,34 @@ class ChiefTranscriptTest {
           "options":[{"id":"mobile","label":"Mobile"},{"id":"desktop","label":"Desktop"}]}]
     }""")
 
+    @Test fun chiefPromptsAreMessageTextInWireOrderAcrossStates() {
+        val pending = questionPart()
+        pending.getJSONArray("items").put(JSONObject().put("id", "b").put("prompt", "Which team?"))
+        val parts = JSONArray().put(JSONObject().put("type", "work"))
+            .put(JSONObject().put("type", "question").put("items", JSONArray()))
+            .put(pending)
+            .put(JSONObject().put("type", "text").put("text", "One more thing."))
+            .put(JSONObject().put("type", "work").put("preview", "Checked").put("status", "done"))
+        val message = JSONObject().put("id", "msg").put("author", "agent_mux").put("seq", 5).put("parts", parts)
+        for (state in listOf("pending", "answered", "cancelled")) {
+            pending.getJSONObject("state").put("kind", state)
+            val row = requireNotNull(chiefBubble(message))
+            assertEquals("Working (running)\nPick a target\nWhich team?\nOne more thing.\nChecked (done)", row.body)
+            assertEquals(if (state == "pending") listOf(2) else emptyList<Int>(), row.pendingQuestions.map { it.index })
+            val cached = requireNotNull(chiefHistoryDecode(requireNotNull(chiefHistoryEncode(row))))
+            assertEquals(row.body, cached.body)
+            assertTrue(cached.pendingQuestions.isEmpty())
+            assertEquals("message.send", ChiefDraft("Mobile", null, row.id).operation(null).getString("kind"))
+        }
+    }
+
+    @Test fun galleryUsesTheLiveQuestionProjection() {
+        val row = ChiefSamples.thread("chief-question").last()
+        assertEquals("Allow Claude in cmux to run cargo test -p cmux-mobile-link?", row.body)
+        assertEquals(row.body, row.pendingQuestions.single().items.single().prompt)
+        assertFalse(row.mine)
+    }
+
     @Test fun questionAcceptsOnlyTheOfferedAnswer() {
         val question = requireNotNull(chiefQuestion(4, questionPart()))
         assertEquals(4, question.index)

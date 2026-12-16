@@ -2,19 +2,24 @@ package dev.cmux.android
 
 import android.content.Intent
 import android.util.Base64
+import android.view.TextureView
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.core.view.allViews
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(AndroidJUnit4::class)
 class StreamVideoDeviceTest {
@@ -33,6 +38,7 @@ class StreamVideoDeviceTest {
             val output = ArrayBlockingQueue<Pair<Int, Int>>(1)
             val timing = ArrayBlockingQueue<Int>(1)
             val frames = flowOf(accessUnit)
+            val dropped = AtomicBoolean()
             scenario.onActivity { activity ->
                 activity.setContent {
                     StreamVideo(
@@ -40,12 +46,24 @@ class StreamVideoDeviceTest {
                         Modifier.fillMaxSize(),
                         onFrame = { w, h -> output.offer(w to h) },
                         onError = { output.offer(-1 to -1) },
-                        onDrop = {},
+                        onDrop = { dropped.set(true) },
                         onDecode = { timing.offer(it) },
                     )
                 }
             }
-            assertEquals(160 to 96, output.poll(15, TimeUnit.SECONDS))
+            val result = output.poll(15, TimeUnit.SECONDS)
+            if (result == null) {
+                scenario.onActivity { activity ->
+                    val view = activity.window.decorView.allViews.filterIsInstance<TextureView>().firstOrNull()
+                    assertNotNull("No stream view attached", view)
+                    assertTrue("No GPU-backed rendering", view!!.isHardwareAccelerated)
+                    assertTrue("No surface available", view.isAvailable)
+                }
+                assertTrue("The only frame was dropped", !dropped.get())
+            }
+            assertNotNull("No output callback", result)
+            assertNotEquals("Decoder reported an error", -1 to -1, result)
+            assertEquals(160 to 96, result)
             assertTrue((timing.poll(5, TimeUnit.SECONDS) ?: -1) >= 0)
         }
     }

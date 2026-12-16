@@ -349,11 +349,10 @@ private fun NativeBrowserRoute(
                             it.visibility = if (state.error == null && (demo || browserProfileActive(it))) View.VISIBLE else View.INVISIBLE
                         },
                         onRelease = { web ->
-                            if (view === web) {
-                                state.closePreview()
-                                state.endSiteImport()
-                                view = null
-                            }
+                            // AndroidView.onRelease runs while Compose is removing the node.
+                            // Do not write Compose state here. Re-entering composition during
+                            // SlotTable disposal can corrupt the slot gap when ActivityScenario
+                            // destroys this screen after a preview consent is cancelled.
                             if (state.error != BrowserProblem.Renderer && state.error != BrowserProblem.Profile) {
                                 if (!demo && profileReady && browserProfileActive(web) && state.error == null && web.tag == generation && BrowserUrlPolicy.isAllowed(state.url)) {
                                     val pages = Bundle()
@@ -439,32 +438,13 @@ private fun NativeBrowserRoute(
                 history(offset)
             }
         }
-        previewPending?.let { target ->
-            val cancel: () -> Unit = {
-                previewPending = null
-                state.error = BrowserProblem.MacOnly
-            }
-            AlertDialog(
-                onDismissRequest = cancel,
-                title = { Text("Preview this page from $macName?") },
-                text = {
-                    Text("Read the page, styles, images and fonts from port ${BrowserPreview.parse(target)?.port} on this Mac. Scripts stay off. Mirror from Mac for an interactive page.")
-                },
-                confirmButton = {
-                    Column {
-                        TextButton({
-                            previewPending = null
-                            previewApproved = target
-                        }) { Text("Preview") }
-                        TextButton({
-                            previewPending = null
-                            mirror()
-                        }) { Text("Mirror from Mac") }
-                    }
-                },
-                dismissButton = { TextButton(cancel) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
-            )
-        }
+        BrowserPreviewConsent(
+            target = previewPending,
+            macName = macName,
+            cancel = { previewPending = null; state.error = BrowserProblem.MacOnly },
+            allow = { target -> previewPending = null; previewApproved = target },
+            mirror = { previewPending = null; mirror() },
+        )
         if (signInPrompt || consent.waiting) {
             BrowserSignInDialog(macName, BrowserUrlPolicy.label(initialUrl)) { answer ->
                 if (demo) requestSignIn(false) else consent.answer(answer)
@@ -474,4 +454,31 @@ private fun NativeBrowserRoute(
             BrowserDownloadDialog(url, demo) { state.download = null }
         }
     }
+}
+
+
+@Composable
+private fun BrowserPreviewConsent(
+    target: String?,
+    macName: String,
+    cancel: () -> Unit,
+    allow: (String) -> Unit,
+    mirror: () -> Unit,
+) {
+    if (target == null) return
+    val port = remember(target) { BrowserPreview.parse(target)?.port }
+    AlertDialog(
+        onDismissRequest = cancel,
+        title = { Text("Preview this page from $macName?") },
+        text = {
+            Text("Read the page, styles, images and fonts from port $port on this Mac. Scripts stay off. Mirror from Mac for an interactive page.")
+        },
+        confirmButton = {
+            Column {
+                TextButton({ allow(target) }) { Text("Preview") }
+                TextButton(mirror) { Text("Mirror from Mac") }
+            }
+        },
+        dismissButton = { TextButton(cancel) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
+    )
 }

@@ -98,6 +98,9 @@ private class StreamVideoPlayer(
             // A continuously full channel must still let output and surface callbacks run.
             yield()
         }
+        // Finite playback can end with a picture still buffered in the decoder.
+        // A live channel that has gone idle is still open and must not be flushed.
+        decoder.finish()
     }
 
     private fun fit(target: TextureView) {
@@ -153,6 +156,8 @@ private class StreamVideoCodec(
     private val inputs = ArrayDeque<Int>()
     private val pending = ArrayDeque<ByteArray>()
     private var needsIdr = true
+    private var ended = false
+    private var eosSent = false
     private var lastRequest = -1000L
     private var lastTimestamp = 0L
 
@@ -235,6 +240,11 @@ private class StreamVideoCodec(
         }
     }
 
+    fun finish() {
+        ended = true
+        codec?.let { feed(it) }
+    }
+
     private fun feed(active: MediaCodec) {
         try {
             while (pending.isNotEmpty() && inputs.isNotEmpty()) {
@@ -246,6 +256,10 @@ private class StreamVideoCodec(
                 input.put(bytes)
                 lastTimestamp = maxOf(lastTimestamp + 1, SystemClock.elapsedRealtimeNanos() / 1000)
                 active.queueInputBuffer(index, 0, bytes.size, lastTimestamp, 0)
+            }
+            if (ended && !eosSent && pending.isEmpty() && inputs.isNotEmpty()) {
+                eosSent = true
+                active.queueInputBuffer(inputs.removeFirst(), 0, 0, lastTimestamp + 1, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             }
         } catch (_: Exception) {
             lostFrame()
@@ -267,7 +281,12 @@ private class StreamVideoCodec(
             val format = active.getOutputFormat(index)
             val w = format.extent(MediaFormat.KEY_WIDTH, "crop-left", "crop-right")
             val h = format.extent(MediaFormat.KEY_HEIGHT, "crop-top", "crop-bottom")
-            val show = info.size > 0 && w > 0 && h > 0
+            // In surface mode BufferInfo.size may be zero because decoded pixels
+            // are owned by the Surface. Dimensions and output flags identify the
+            // picture independently of the byte-buffer payload.
+            val config = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+            val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+            val show = !config && (!eos || info.size > 0) && w > 0 && h > 0
             active.releaseOutputBuffer(index, show)
             if (show) {
                 val elapsed = SystemClock.elapsedRealtimeNanos() / 1000 - info.presentationTimeUs

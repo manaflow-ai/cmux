@@ -40,12 +40,51 @@ class ChiefHomeModelTest {
         assertTrue(window.rows.isEmpty())
     }
 
-    @Test fun pinnedGridLimitNeverDropsRows() {
+    @Test fun pinnedGridRetainsEveryPinInOwnerOrder() {
         val pins = (1..11).map { HomeConversation("$it", "Project $it", pinned = true) }
         val loose = HomeConversation("loose", "Unread", unread = true)
         val sections = homeSections(listOf(loose) + pins, "", false)
-        assertEquals(pins.take(9), sections.pinned)
-        assertEquals(pins.drop(9) + loose, sections.rows)
+        assertEquals(pins, sections.pinned)
+        assertEquals(listOf(loose), sections.rows)
+    }
+
+    @Test fun rootMenuKeepsOtherChiefsSeparateFromNonChiefConversations() {
+        val main = HomeConversation("main", "Chief", chief = true, main = true)
+        val one = HomeConversation("first", "Builder", "First task", chief = true)
+        val two = HomeConversation("second", "Builder", "Second task", chief = true, pinned = true)
+        val loose = HomeConversation("loose", "Design")
+        val pin = HomeConversation("pinned", "Planning", pinned = true)
+        val rows = listOf(loose, one, main, two, pin)
+        assertEquals(ChiefMenuRows(listOf(one, two), listOf(pin, loose)), chiefMenuRows(rows, null))
+        assertEquals(listOf(main, two), chiefMenuRows(rows, "first").others)
+        assertNull(chiefDestination(rows, "main", null))
+        assertNull(chiefDestination(rows, "first", "first"))
+        assertNull(chiefDestination(rows, "gone", null))
+        assertNull(chiefDestination(rows, null, "main"))
+        assertEquals(two, chiefDestination(rows, "second", "main"))
+        assertEquals(loose, chiefDestination(rows, "loose", "main"))
+        assertEquals("first", homeRecipients(rows, emptyList(), "first").single { it.main }.id)
+    }
+
+    @Test fun secondaryConversationUsesItsOwnAgentAndMonogram() {
+        val row = homeRows(JSONObject("""{"rows":[
+            {"id":"sub","name":"Build Bot","kind":"chief","chief":"agent_build"}
+        ]}"""), null, null).single()
+        val summary = JSONObject("""{"participants":[{"kind":"human","id":"user_local"},
+            {"kind":"agent","id":"agent_legacy"}]}""")
+        assertEquals("agent_build", homePeerId(row.agentId, summary))
+        assertEquals("agent_legacy", homePeerId(null, summary))
+        assertEquals("agent_unknown", homePeerId(null, null))
+        assertEquals("agent_unknown", homePeerId("user_local", null))
+        assertEquals("BB", homeInitials(row.title))
+        assertEquals("🍋D", homeInitials("  🍋  design team "))
+        assertEquals("?", homeInitials(" "))
+        val message = JSONObject("""{"id":"reply","seq":2,"author":"agent_build",
+          "parts":[{"type":"text","text":"(turn failed: HTTP 429)"}]}""")
+        val peer = requireNotNull(chiefBubble(message, "agent_build"))
+        assertEquals("Chief’s model is busy.", peer.body)
+        assertEquals(peer.body, peer.failedTurn)
+        assertNull(requireNotNull(chiefBubble(message, "agent_other")).failedTurn)
     }
 
     @Test fun searchAndUnreadFilterFlattenPinsFirst() {
@@ -126,9 +165,20 @@ class ChiefHomeModelTest {
         assertEquals(directory.first(), homeComposeRecipient(picked, emptyList(), false, directory.first()))
     }
 
-    @Test fun identicalNamesRequireAnExplicitChoice() {
+    @Test fun duplicateChiefLinesUseActivityThenAnOrdinal() {
+        val first = HomeConversation("first", "Builder", detail = "Studio", chief = true, activity = Instant.EPOCH)
+        val second = first.copy(id = "second", activity = null)
+        val third = second.copy(id = "third")
+        val unique = first.copy(id = "review", title = "Reviewer")
+        val directory = homeRecipients(listOf(first, second, third, unique), emptyList()) { "2 hours ago" }
+        assertEquals(listOf("Chief · Studio · Active 2 hours ago", "Chief · Studio · No messages yet",
+            "Chief · Studio · No messages yet · 2", "Chief · Studio"), directory.map { it.detail })
+    }
+
+    @Test fun exactNameChoosesFirstMatchButExplicitSelectionKeepsItsIdentity() {
         val contacts = listOf(HomeRecipient("a", "Chief", "One"), HomeRecipient("b", "Chief", "Two"))
-        assertNull(homeResolve(contacts, "Chief"))
+        assertEquals(contacts.first(), homeResolve(contacts, "Chief"))
+        assertNull(homeResolve(contacts, "Chi"))
         val selected = listOf(HomeToken("Chief", "b"))
         assertEquals(contacts.last(), homeComposeRecipient(selected, contacts, false, null))
     }

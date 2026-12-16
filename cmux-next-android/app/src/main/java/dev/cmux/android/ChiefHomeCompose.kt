@@ -172,7 +172,7 @@ internal fun ColumnScope.ChiefHomeCompose(
     if (target != null && !target.agent) {
         Box(Modifier.fillMaxWidth().weight(1f).testTag("compose.existing")) {
             ChiefConversation(
-                "chief", target.id, target.name, draft.value.text, menu, open,
+                "chief", target.id.takeUnless { target.main }, target.name, draft.value.text, menu, open,
                 composition = ChiefHomeComposition(
                     draft, attachment, target.main, embedded = sentTo == null,
                     submitted = { promote(target) },
@@ -205,7 +205,10 @@ internal fun ColumnScope.ChiefHomeCompose(
                     Box(Modifier.size(42.dp).background(palette.onSurfaceVariant.copy(alpha = .22f), CircleShape),
                         contentAlignment = Alignment.Center) {
                         if (contact.agent) Icon(Icons.Filled.Terminal, null, Modifier.size(21.dp))
-                        else Text(contact.name.ifBlank { "?" }.let { it.substring(0, it.offsetByCodePoints(0, 1)).uppercase() }, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        else {
+                            val avatar = if (contact.main) LocalChiefInbox.current?.session?.engine?.avatar else null
+                            Text(avatar ?: homeInitials(contact.name), fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                     Column(Modifier.padding(start = 12.dp)) {
                         Text(contact.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -45,6 +45,7 @@ ANDROID = Path(__file__).resolve().parents[1]
 APP = "dev.cmux.android"
 RUNNER = f"{APP}.test/androidx.test.runner.AndroidJUnitRunner"
 VARIANTS = ("default", "compact", "wide", "landscape", "large-text", "reduced-motion")
+# Interaction captures reuse SceneCaptureTest's opt-in action method.
 
 
 # Share the viewer's media checks, including PNG CRCs and ffprobe video durations.
@@ -296,6 +297,39 @@ class Emulator:
                 publish_movie(video, self.run("exec-out", "cat", movie, timeout=90), timeline, frames)
 
 
+    def interaction(self, item: dict, theme: str, output: Path):
+        """Run one opted-in semantic action and stage its screenshot."""
+        interaction_id = item["id"]
+        capture_id = "capture-" + secrets.token_hex(8)
+        directory = "files/" + capture_id
+        output.parent.mkdir(exist_ok=True, parents=True)
+        target = output / f"{interaction_id}-{theme}.png"
+        command = [
+            "shell", "am", "instrument", "-w", "-r", "-e", "class",
+            f"{APP}.SceneCaptureTest", "-e", "captureId", capture_id,
+            "-e", "interactionId", interaction_id, "-e", "screen", item["scene"],
+            "-e", "action", item["action"], "-e", "theme", theme, INTERACTION_RUNNER,
+        ]
+        try:
+            result = self.run(*command, timeout=45)
+            if b"OK (1 test)" not in result or b"INSTRUMENTATION_CODE: -1" not in result:
+                raise RuntimeError(f"interaction {interaction_id} failed")
+            raw = self.run("exec-out", "run-as", APP, "tar", "-cf", "-", directory, timeout=30)
+            expected = f"{directory}/{interaction_id}.png"
+            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+                member = next((item for item in archive if item.name == expected), None)
+                if member is None or not member.isfile():
+                    raise RuntimeError(f"interaction {interaction_id} produced no screenshot")
+                with archive.extractfile(member) as stream:
+                    frame = stream.read()
+            REPORT["inspect_media"](frame, ".png")
+            pending = target.with_suffix(".pending")
+            pending.write_bytes(frame)
+            pending.replace(target)
+        finally:
+            self.shell("run-as", APP, "rm", "-rf", directory)
+
+
 def main() -> int:
     manifest = json.loads((ANDROID / "parity/scenes.json").read_text())
     if not manifest or len(set(manifest)) != len(manifest) or any(
@@ -314,8 +348,24 @@ def main() -> int:
     parser.add_argument("--keep-going", action="store_true", help="Continue after failed batches and exit nonzero")
     parser.add_argument("--record", action="store_true", help="Record demo transitions to a batch MP4 and JSON")
     parser.add_argument("--record-name", help="Shared iOS and Android clip basename before theme and variant")
+    parser.add_argument("--interactions", type=Path, help="Opt-in JSON actions outside parity/scenes.json")
     parser.add_argument("--dry-run", action="store_true", help="Print the plan without connecting to an emulator")
     args = parser.parse_args()
+    interactions = None
+    if args.interactions:
+        try:
+            interactions = json.loads(args.interactions.read_text())["interactions"]
+            if (not isinstance(interactions, list) or not interactions or any(
+                not isinstance(item, dict) or not re.fullmatch(r"[a-z][a-z0-9-]{0,65}", item.get("id", ""))
+                or item.get("scene") not in manifest or not re.fullmatch(r"[a-z][a-z0-9-]{0,65}", item.get("action", ""))
+                for item in interactions
+            )):
+                raise ValueError("invalid interaction map")
+            keys = [item["id"] for item in interactions]
+            if len(set(keys)) != len(keys) or set(keys) & set(manifest):
+                raise ValueError("Interaction IDs must be distinct from scene IDs and each other")
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
+            parser.error(f"Invalid --interactions map: {error}")
     if set(args.scenes) - set(manifest):
         parser.error("Unknown scene. Select names from parity/scenes.json")
     if not re.fullmatch(r"emulator-[0-9]+", args.serial):
@@ -331,14 +381,31 @@ def main() -> int:
         parser.error("--record-name needs --record, one batch and a short lowercase name")
     if any(len(set(items)) != len(items) for items in (args.scenes, args.themes, args.variants)):
         parser.error("Duplicate captures requested")
-    print(f"{len(args.scenes) * len(args.themes) * len(args.variants)} captures → {args.output}", flush=True)
+    count = len(interactions or args.scenes) * len(args.themes) * (1 if interactions else len(args.variants))
+    print(f"{count} captures → {args.output}", flush=True)
     if args.dry_run:
         return 0
     if args.record and not shutil.which("ffprobe"):
         parser.error("--record requires ffprobe to verify the recorded time ranges")
+    if interactions and (args.record or args.record_name or args.variants != ["default"]):
+        parser.error("--interactions supports screenshots, themes, and the current display only")
     emulator = Emulator(args.serial, args.adb)
     failures = 0
     args.output.mkdir(exist_ok=True, parents=True)
+    if interactions:
+        for theme in args.themes:
+            for item in interactions:
+                target = args.output / f"{item['id']}-{theme}.png"
+                if args.resume and valid_frame(target):
+                    continue
+                try:
+                    emulator.interaction(item, theme, args.output)
+                except ERRORS as error:
+                    if not args.keep_going:
+                        raise
+                    failures += 1
+                    print(f"{theme} {item['id']} failed: {error}", file=sys.stderr)
+        return int(bool(failures))
     for variant in args.variants:
         with emulator.configure(variant):
             for theme in args.themes:

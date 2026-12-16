@@ -46,6 +46,7 @@ internal class TerminalSession(
     private val history: Int?,
     private val deviceId: String,
     private val hybrid: Boolean = false,
+    private val resume: TerminalHybridCursor? = null,
 ) {
     val viewport = MutableStateFlow<TerminalGrid?>(null)
     val sizing = MutableStateFlow<TerminalSizingState?>(null)
@@ -88,7 +89,7 @@ internal class TerminalSession(
         }
     }
 
-    suspend fun attach(write: suspend (TerminalEvent.Bytes) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun attach(write: suspend (TerminalPlace, TerminalEvent.Bytes) -> Unit) = withContext(Dispatchers.IO) {
         var place = requested
         val channel = session.channel("daemon", lane = "chat", macId = place.mac)
         val daemon = LiveDaemon(LiveLines(channel))
@@ -124,21 +125,24 @@ internal class TerminalSession(
                 if (place != requested) session.refresh()
             }
             if (identity != null && place.generation == null) resolve()
-            suspend fun attachPage(allowance: Int?): JSONObject {
+            suspend fun attachPage(allowance: Int?, cursor: TerminalHybridCursor? = null): JSONObject {
                 val initial = viewport.value?.hostSize()
-                val params = place.attach(features, allowance, initial)
+                val eligible = cursor?.takeIf { hybrid && requested == place }
+                val params = place.attach(features, allowance, initial, eligible)
+                // Attach events can precede the RPC response. Set up the decoder before sending.
+                stream.set(TerminalStream(place.surface, eligible?.takeIf { params.has("hybrid_frame") }, hybrid))
                 if (params.has("cols")) claimed = true
                 return daemon.request("attach-surface", params)
             }
             val attached = try {
-                attachPage(history)
+                attachPage(history, resume)
             } catch (error: LiveError) {
                 val rejected = error.code in setOf("refused", "attachment_generation_mismatch", "attachment_terminal_mismatch")
                 if (!rejected) throw error
                 // A terminal may have moved when the Mac restarted. Never strip its
                 // identity on retry. A legacy lane can also refuse the history field.
                 if (identity != null) resolve()
-                else if (history == null || "attach-replay-history-rows-v1" !in features) throw error
+                else if (resume == null && (history == null || "attach-replay-history-rows-v1" !in features)) throw error
                 attachPage(null)
             }
             attached.optJSONObject("size_state")?.let(::updateSizing)
@@ -212,7 +216,7 @@ internal class TerminalSession(
                 }
                 for (event in events) {
                     waiting.addAndGet(-event.data.size.toLong())
-                    write(event)
+                    write(place, event)
                 }
             }
         } finally {

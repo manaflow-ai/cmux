@@ -78,6 +78,12 @@ class AndroidRouteTests(unittest.TestCase):
         self.assertNotIn("secrets", native)
 
 
+    def test_pr_runs_the_full_ios_flow_checker(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-android-parity.yml").read_text())
+        checks = [step.get("run", "") for step in workflow["jobs"]["build"]["steps"]]
+        self.assertTrue(any("VERIFY_IOS_FLOWSUITE=1" in check and "verify-ios-static.sh" in check for check in checks))
+
+
 class AndroidBuildTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -124,6 +130,10 @@ class AndroidBuildTests(unittest.TestCase):
             check.tested_cases(self.directory)
         report.write_text("<testsuite><testcase/><testcase><skipped/></testcase></testsuite>")
         self.assertEqual(check.tested_cases(self.directory), 1)
+        for status in ("notrun", "skipped", "ignored", "disabled"):
+            report.write_text(f'<testsuite><testcase status="{status}"/></testsuite>')
+            with self.assertRaisesRegex(ValueError, "No JVM tests"):
+                check.tested_cases(self.directory)
 
     def test_signature_and_alignment_guard_rejects_bad_packages(self):
         wf = yaml.safe_load((ROOT / ".github/workflows/cmux-android-parity.yml").read_text())

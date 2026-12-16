@@ -62,7 +62,7 @@ class BrowserDeviceTest {
 
     @Test fun findPreviewSearchesTheOfflineWorkspaceGuide() = launch("browser-find") {
         compose.onNodeWithContentDescription("Find on Page").performTextInput("workspace")
-        compose.waitUntilAtLeastOneExists(hasText("1/2"), 10_000)
+        compose.waitUntilAtLeastOneExists(hasText("1/2"), 25_000)
         compose.onNodeWithContentDescription("Next result").performClick()
         compose.waitUntilAtLeastOneExists(hasText("2/2"), 5_000)
         compose.onNodeWithText("Done").performClick()

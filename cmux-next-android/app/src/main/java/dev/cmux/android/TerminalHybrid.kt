@@ -279,9 +279,33 @@ private inline fun <T> decodeFrame(read: () -> T): T? = try {
 
 private fun decodeHybridDelta(bytes: ByteArray) = decodeFrame { HybridReader(bytes).delta() }
 
-/** The style table and omitted header fields belong to a single attach. Only commit
- * them when the complete lean frame and its base have passed validation. */
-internal class TerminalHybridStream {
+/** A resume identifies cells already accepted by the renderer. A fresh attach always
+ * starts a new lean header and style table, even when it resumes those cells. */
+internal data class TerminalHybridCursor(val stream: String, val frame: Long, val grid: TerminalGrid)
+
+internal class TerminalHybridCheckpoint {
+    private var source: TerminalPlace? = null
+    private var applied: TerminalHybridCursor? = null
+
+    fun clear() {
+        source = null
+        applied = null
+    }
+
+    fun commit(place: TerminalPlace, cursor: TerminalHybridCursor) {
+        source = place.copy(cwd = null)
+        applied = cursor
+    }
+
+    fun forAttach(place: TerminalPlace, enabled: Boolean, history: Int?): TerminalHybridCursor? {
+        if (!enabled || history != null && history > 0 || place.generation.isNullOrBlank() ||
+            place.terminal.isNullOrBlank() || place.copy(cwd = null) != source) return null
+        return applied
+    }
+}
+
+/** Only commit decoder state after the complete frame and its base pass validation. */
+internal class TerminalHybridStream(private val resume: TerminalHybridCursor? = null) {
     private var previous: TerminalHybridFrame? = null
     private val styles = mutableListOf<HybridStyle>()
 
@@ -296,9 +320,14 @@ internal class TerminalHybridStream {
             }
             require(next.invalidReason() == null)
             require(next.columns <= 2048 && next.rows <= 2048 && next.columns * next.rows <= 262_144)
+            require(next.stream.isNotBlank() && next.stream.length <= 4_096 && next.stream.none(Char::isISOControl))
             if (next.base != null) {
-                require(prior != null && next.stream == prior.stream && next.base == prior.frame)
-                require(prior.rows == next.rows && prior.columns == next.columns)
+                // An idle resume can be a no-op, and an interrupted viewer can be
+                // several frames behind. The previous *base* must match exactly.
+                val base = prior?.let { TerminalHybridCursor(it.stream, it.frame, TerminalGrid(it.columns, it.rows)) }
+                    ?: requireNotNull(resume)
+                require(next.stream == base.stream && next.base == base.frame && next.frame >= base.frame)
+                require(base.grid.rows == next.rows && base.grid.cols == next.columns)
             }
             next
         }
@@ -313,6 +342,7 @@ internal class TerminalHybridStream {
         val cols = if (header) input.bounded(2048) else requireNotNull(prior).columns
         val rows = if (header) input.bounded(2048) else requireNotNull(prior).rows
         val numbered = flags and 4 != 0
+        if (flags and 1 != 0) require(header && numbered)
         val number = if (numbered) input.varint() else requireNotNull(prior).frame + 1
         val base = when {
             !numbered -> requireNotNull(prior).frame

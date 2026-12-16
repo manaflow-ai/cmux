@@ -50,7 +50,7 @@ AREAS = {
     "AC-01": "agent-list", "AC-02": "agent-new agent-picker", "AC-03": "agent",
     "AC-04": "agent-tools", "AC-05": "agent-permission", "AC-07": "agent-find",
     "AC-09": "agent-subagent", "AC-10": "agent-voice",
-    "CH-01": "chief-home", "CH-02": "chief", "CH-03": "chief-compose",
+    "CH-01": "chief-menu chief-macs chief-home", "CH-02": "chief", "CH-03": "chief-compose",
     "CH-04": "chief-markdown chief-streaming chief-failed chief-turn-failed", "CH-05": "chief-question chief-consent chief-skills",
     "CH-06": "chief-computer", "CH-07": "chief-media", "CH-08": "chief-cloud chief-machines",
     "CH-09": "chief-automations chief-github", "CH-10": "chief-call",

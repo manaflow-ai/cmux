@@ -13,9 +13,11 @@ class LaunchRouteTest {
         assertEquals("settings", verifiedLaunchRoute(session, false, true, null, "agent:2", "settings"))
     }
 
-    @Test fun onboardingTakesPrecedenceAfterSignInIncludingForReviewAccounts() {
+    @Test fun freshLoginResumesCompletedSetupButNeverAnOldSavedWorkspace() {
         for (user in listOf(session, session.copy(review = true))) {
-            assertEquals("setup", verifiedLaunchRoute(user, true, true, "a", "workspace:1", "chief"))
+            assertEquals("chief", verifiedLaunchRoute(user, true, true, "a", "workspace:1", "chief"))
+            assertEquals("workspaces", verifiedLaunchRoute(user, true, true, "b", "settings", "workspaces"))
+            assertEquals("setup", verifiedLaunchRoute(user, true, false, "a", "workspace:1", "chief"))
             assertEquals("setup", verifiedLaunchRoute(user, false, false, "a", "workspace:1", "chief"))
             assertEquals("chief", verifiedLaunchRoute(user, false, true, "a", "welcome", null))
         }

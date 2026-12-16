@@ -79,7 +79,7 @@ private fun WorkspaceHome(
     var showingList by rememberSaveable { mutableStateOf(true) }
     var filterId by remember(team) { mutableStateOf(prefs.getString("workspaceMac.$team", null)) }
     var byFolder by remember { mutableStateOf(prefs.getBoolean("workspaceGroupFolder", false)) }
-    var folds by remember(team) { mutableStateOf(prefs.getStringSet("workspaceFolds.$team", null).orEmpty().toSet()) }
+    val folds = source.history.state.folds
     var searching by rememberSaveable { mutableStateOf(start.startsWith("search")) }
     var query by rememberSaveable {
         mutableStateOf(when (scene) { "search-empty" -> "nothing found"; "search-results" -> "cmux"; else -> "" })
@@ -166,6 +166,7 @@ private fun WorkspaceHome(
                     personal.mapValues { it.value.toString().toByteArray() }
             }
             val visible = plan.sections(filteredRows.filterNot { it.offline }, selectedMac?.id, folds, docs, personalDocs)
+            source.history.learn(visible)
             val next = arrangeWorkspaceSections(visible, byFolder, source.groups.takeIf { query.isBlank() }.orEmpty())
             if (sections.isNotEmpty() && prefs.getString("devswitch.workspaces.fastScrollHold", "off") != "off") {
                 snapshotFlow { state.isScrollInProgress }.first { !it }
@@ -193,10 +194,7 @@ private fun WorkspaceHome(
             if (scene.startsWith("search")) clearScene()
         }
     }
-    fun setFolds(next: Set<String>) {
-        folds = next
-        prefs.edit().putStringSet("workspaceFolds.$team", next).apply()
-    }
+    fun setFolds(next: Set<String>) = source.history.setFolds(next)
     fun dialog(name: String, row: WsItem?) {
         dialogGroup = null
         dialogMacId = row?.macId ?: target?.id
@@ -291,6 +289,11 @@ private fun WorkspaceHome(
                 alert = "Connect a Mac to open a workspace."
                 return@operate
             }
+            // Match WorkspaceCreator.begin. An explicit choice becomes recent
+            // when creation starts and grants no permission to read the folder.
+            if (mac.online && (action == "directory" || action == "agent-directory") &&
+                workspaceFolderRefusal(value, mac.name) == null
+            ) source.history.use(mac.id, value)
             if (demo) {
                 source.applyDemoAction(action, value, row, mac, group)?.let { show(it) }
                 return@operate

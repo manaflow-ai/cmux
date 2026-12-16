@@ -146,6 +146,22 @@ class ParityMatrixValidatorTests(unittest.TestCase):
         for variant in ("compact", "wide", "landscape", "large-text", "reduced-motion"):
             self.assertTrue(any(f"welcome-dark-{variant}:" in error for error in errors), variant)
 
+    def test_complete_green_requires_every_expected_capture(self):
+        def entry(mode):
+            return dict(
+                key=f"welcome-{mode}", mode=mode, variant="", contracts=["GE-01"],
+                status="verified", test="A#ok", interaction=False,
+                media={os: {"image": {}} for os in self.roots},
+            )
+
+        errors = MODULE.check_evidence(
+            [entry("dark"), entry("light")],
+            {"GE-01"}, {"A#ok"}, True,
+            {"welcome-dark", "welcome-light", "setup-dark", "setup-light"},
+        )
+        self.assertTrue(any("setup-dark: missing reviewed evidence" in error for error in errors))
+        self.assertTrue(any("setup-light: missing reviewed evidence" in error for error in errors))
+
     def test_require_green_reports_every_pending_contract(self):
         check = subprocess.run([sys.executable, "-IB", str(SCRIPT), "--require-green", "--json"],
                                capture_output=True, text=True)

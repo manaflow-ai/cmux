@@ -62,6 +62,47 @@ class ChiefRouteSmokeDeviceTest {
         compose.onNodeWithText("Message Chief").assertIsDisplayed()
     }
 
+    @Test fun chiefQuestionIsOneBubbleWithTheUsualComposer() = launch("chief-question") {
+        assertCoreChrome()
+        compose.onNodeWithTag("chief.message.ask", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Allow Claude in cmux to run cargo test -p cmux-mobile-link?").assertIsDisplayed()
+        compose.onNodeWithText("Allow").assertDoesNotExist()
+        compose.onNodeWithText("Don't Allow").assertDoesNotExist()
+        compose.onNodeWithText("Submit").assertDoesNotExist()
+    }
+
+    @Test fun moreMenuRoutesOtherChiefAndConversationBackToRoot() = launch("chief") {
+        assertCoreChrome()
+        compose.onNodeWithContentDescription("More").performClick()
+        awaitTag("chief.menu.row.conv-builder")
+        compose.onNodeWithTag("chief.menu.row.main").assertDoesNotExist()
+        compose.onNodeWithTag("chief.menu.row.conv-builder-2").assertTextContains("Nightly packaging is done.")
+        compose.onNodeWithTag("chief.menu.row.conv-builder")
+            .assertTextContains("I opened the release branch and bumped the version.").performClick()
+        compose.onNodeWithContentDescription("Back to Chief").assertIsDisplayed()
+        compose.onNodeWithText("Message Builder").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back to Chief").performClick()
+        compose.onNodeWithContentDescription("Open teams").assertIsDisplayed()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Conversations").performScrollTo().performClick()
+        compose.onNodeWithTag("chief.menu.row.conv-builder").assertDoesNotExist()
+        compose.onNodeWithTag("chief.menu.row.conv-design").performScrollTo().performClick()
+        compose.onNodeWithText("Message Design").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back to Chief").performClick()
+        compose.onNodeWithText("Message Chief").assertIsDisplayed()
+    }
+
+    @Test fun mainRecipientSendsOnRootWithoutMirroringItsHistory() = launch("chief-compose-picked") {
+        awaitTag("compose.existing")
+        compose.onNodeWithTag("chief.transcript").assertDoesNotExist()
+        compose.onNodeWithTag("chief.composer", useUnmergedTree = true).performTextInput("Check the build")
+        compose.onNodeWithContentDescription("Send").performClick()
+        awaitTag("chief.header")
+        compose.onNodeWithTag("compose.existing").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Open teams").assertIsDisplayed()
+        compose.onNodeWithText("Check the build").assertIsDisplayed()
+    }
+
     @Test fun chiefFailureRouteKeepsRetryableChrome() = launch("chief-error") {
         assertCoreChrome()
         compose.onNodeWithText("Open Chief on your Mac, then try again.").assertIsDisplayed()

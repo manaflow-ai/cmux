@@ -167,7 +167,13 @@ def passed_tests(paths: list[Path]) -> set[str]:
     return passed - failed
 
 
-def check_evidence(entries: list[dict], green: set[str], passed: set[str], complete: bool) -> list[str]:
+def check_evidence(
+    entries: list[dict],
+    green: set[str],
+    passed: set[str],
+    complete: bool,
+    required_keys: set[str] | None = None,
+) -> list[str]:
     """Accept explicit, reviewed comparisons only. Prefix matches are navigation aids."""
     errors = []
     covered = defaultdict(set)
@@ -202,6 +208,10 @@ def check_evidence(entries: list[dict], green: set[str], passed: set[str], compl
     for key in sorted(green):
         if not {"dark", "light"} <= covered[key]:
             errors.append(f"{key}: missing reviewed dark and light evidence")
+    if complete and required_keys is not None:
+        observed = {entry["key"] for entry in entries}
+        for key in sorted(required_keys - observed):
+            errors.append(f"{key}: missing reviewed evidence")
     return errors
 
 
@@ -226,8 +236,10 @@ def validate(path: Path, require_green: bool = False, *, roots=None, review=None
         else:
             # Recompute hashes, reject duplicate captures and include all planned variants.
             try:
-                discover = runpy.run_path(str(ROOT / "scripts/android-parity-report.py"))["discover"]
+                report_tools = runpy.run_path(str(ROOT / "scripts/android-parity-report.py"))
+                discover = report_tools["discover"]
                 annotations = json.loads(review.read_text())
+                required_keys = None
                 if complete:
                     # Omitting a size or accessibility pass from the review file must
                     # never make the full inventory look complete.
@@ -236,7 +248,20 @@ def validate(path: Path, require_green: bool = False, *, roots=None, review=None
                         if variant != "default":
                             annotations.setdefault("variants", {})[variant] = "*"
                 entries, _ = discover(roots, annotations, review.parent)
-                errors.extend(check_evidence(entries, green, passed, complete))
+                if complete:
+                    # The report intentionally materializes every expected scene, including
+                    # missing rows. Require each planned scene and variant to be verified.
+                    routes = report_tools["SCENES"]
+                    required_keys = {f"{route}-{mode}" for route in routes for mode in ("dark", "light")}
+                    for variant, selected in annotations.get("variants", {}).items():
+                        selected_routes = routes if selected == "*" else selected
+                        required_keys.update(
+                            f"{route}-{mode}-{variant}"
+                            for route in selected_routes
+                            for mode in ("dark", "light")
+                        )
+                    required_keys.update(annotations.get("expected", []))
+                errors.extend(check_evidence(entries, green, passed, complete, required_keys))
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 errors.append(f"invalid parity evidence: {exc}")
     missing = []

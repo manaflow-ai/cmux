@@ -41,8 +41,8 @@ internal fun verifiedLaunchRoute(
     lastTab: String?,
 ): String {
     if (session == null) return "welcome"
-    if (signedIn || !setupComplete) return "setup"
-    if (session.ownerId == savedOwner && savedRoute != null &&
+    if (!setupComplete) return "setup"
+    if (!signedIn && session.ownerId == savedOwner && savedRoute != null &&
         savedRoute != "loading" && (!isOnboarding(savedRoute) || savedRoute == "pair-settings")
     ) return savedRoute
     return lastTab?.takeIf { name -> RootTab.entries.any { it.route == name } } ?: "chief"

@@ -33,7 +33,8 @@ internal suspend fun IdentityService.teams(): List<IdentityTeam> = identityIO {
         }
         add(IdentityTeam(personal, "Personal", false))
     }.distinctBy { it.id }
-    val selected = account.text("selected")?.takeIf { id -> teams.any { it.id == id } } ?: teams.first().id
+    // Match AppStore.applyLiveTeams. A remembered team is a hint, never membership.
+    val selected = selectedTeamId(teams.map { it.id }, account.text("selected"), rememberedTeam(account))
     teams.map { it.copy(selected = it.id == selected) }
 }
 

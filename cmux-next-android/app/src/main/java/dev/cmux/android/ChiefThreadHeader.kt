@@ -39,7 +39,7 @@ internal fun BoxScope.ChiefThreadHeader(
     Row(Modifier.fillMaxWidth().testTag("chief.header").padding(horizontal = 16.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween) {
         if (primary) ChiefCircle("Open teams", Icons.Default.Menu, leading)
-        else ChiefCircle("Conversations", Icons.Default.ChevronLeft, leading)
+        else ChiefCircle("Back to Chief", Icons.Default.ChevronLeft, leading)
         ChiefThreadMenu(ui, open)
     }
     Column(Modifier.align(Alignment.TopCenter).padding(top = 6.dp).clickable { ui.settings = true },
@@ -47,7 +47,7 @@ internal fun BoxScope.ChiefThreadHeader(
         Box(Modifier.size(60.dp).clip(CircleShape).background(Brush.verticalGradient(
             if (chiefDarkMode) listOf(Color(0xff585369), Color(0xff302747)) else listOf(Color(0xffb9c9e7), Color(0xff7486c2))
         )), contentAlignment = Alignment.Center) {
-            Text(session.engine.avatar, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 28.sp)
+            Text(if (primary) session.engine.avatar else homeInitials(title), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 28.sp)
         }
         Row(Modifier.offset(y = (-4).dp).clip(CircleShape).background(chiefCapsule.copy(alpha = .9f))
             .padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -55,7 +55,7 @@ internal fun BoxScope.ChiefThreadHeader(
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
             Icon(Icons.Default.ChevronRight, null, Modifier.size(15.dp), tint = colors.onSurfaceVariant)
         }
-        if (session.rows.isNotEmpty() && !session.canSend) Text(offlineMac?.title ?: "Reconnecting…",
+        if (!primary && session.rows.isNotEmpty() && !session.canSend) Text(offlineMac?.title ?: "Reconnecting…",
             color = colors.onSurfaceVariant, fontSize = 12.sp)
     }
 }
@@ -64,7 +64,7 @@ internal fun BoxScope.ChiefThreadHeader(
 private fun ChiefThreadMenu(ui: ChiefThreadState, open: (String) -> Unit) {
     val session = ui.session
     val demo = session.demo
-    val workspaces = workspaceSource()
+    var conversations by remember(ui.more) { mutableStateOf(false) }
     val context = LocalContext.current
     fun share(text: String) {
         val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
@@ -72,21 +72,30 @@ private fun ChiefThreadMenu(ui: ChiefThreadState, open: (String) -> Unit) {
             .onFailure { session.notice = "No sharing app is available." }
     }
     Box {
-        ChiefCircle("More", Icons.Default.MoreHoriz, { ui.more = true })
+        ChiefCircle(stringResource(R.string.ios_chief_mobile_chief_menu_more), Icons.Default.MoreHoriz, { ui.more = true })
         DropdownMenu(expanded = ui.more, onDismissRequest = { ui.more = false }) {
-            @Composable fun action(label: String, click: () -> Unit) {
-                DropdownMenuItem(text = { Text(label) }, onClick = { ui.more = false; click() })
+            @Composable fun action(label: String, enabled: Boolean = true, click: () -> Unit) {
+                DropdownMenuItem(text = { Text(label) }, enabled = enabled, onClick = { ui.more = false; click() })
             }
-            action("New Message") { open("chief-compose") }
-            action("Conversations") { open("chief-home") }
-            if (session.primary && workspaces.macs.size > 1) action("Chief on Another Mac") { ui.macPicker = true }
-            action("Chief Info") { ui.settings = true }
+            if (session.primary) {
+                ChiefRootMenu(session, conversations, submenu = { conversations = it },
+                    navigate = { ui.more = false; open(it) }, dismiss = { ui.more = false })
+                if (conversations) return@DropdownMenu
+            }
             action("Invite to cmux") { share("I’m using cmux to run my coding agents from my phone. Try it: https://cmux.com") }
-            if (demo || session.conversationId != null) action("Chat Colors…") { ui.palette = true }
+            action(stringResource(R.string.ios_chief_mobile_chief_menu_chatcolors), demo || session.conversationId != null) {
+                ui.palette = true
+            }
             HorizontalDivider()
-            action("Zoom In") { ui.zoom = (ui.zoom + .1f).coerceAtMost(2f) }
-            action("Zoom Out") { ui.zoom = (ui.zoom - .1f).coerceAtLeast(.75f) }
-            action("Actual Size") { ui.zoom = 1f }
+            val percent = java.text.NumberFormat.getPercentInstance().format(ui.zoom.toDouble())
+            ChiefMenuHeading(stringResource(R.string.ios_chief_mobile_chief_zoom_title, percent))
+            action(stringResource(R.string.ios_chief_mobile_chief_zoom_in), ui.zoom < 2f) {
+                ui.zoom = (ui.zoom + .1f).coerceAtMost(2f)
+            }
+            action(stringResource(R.string.ios_chief_mobile_chief_zoom_out), ui.zoom > .75f) {
+                ui.zoom = (ui.zoom - .1f).coerceAtLeast(.75f)
+            }
+            action(stringResource(R.string.ios_chief_mobile_chief_zoom_actual), ui.zoom != 1f) { ui.zoom = 1f }
             HorizontalDivider()
             action("Report a Response…") {
                 val report = Uri.parse("mailto:founders@cmux.com?subject=Report%20a%20Chief%20response")

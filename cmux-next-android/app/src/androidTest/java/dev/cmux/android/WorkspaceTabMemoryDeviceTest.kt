@@ -75,10 +75,78 @@ class WorkspaceTabMemoryDeviceTest {
         assertEquals("new-owner", fresh.load()["mac" to "w"])
     }
 
+    @Test fun historySurvivesReopenAndOldWritersCannotResurrectDeletedData() = isolated { app ->
+        val first = WorkspaceTabMemory(app, "history-a", "team")
+        val other = WorkspaceTabMemory(app, "history-b", "team")
+        val fold = "group/mac/itm_g_x/nested"
+        val changes = (1..7).map { WorkspaceHistoryChange(directory = "mac" to "/project/$it") } +
+            WorkspaceHistoryChange(directory = "mac" to "/project/4") +
+            WorkspaceHistoryChange(directory = "book" to "~/other") +
+            WorkspaceHistoryChange(mapOf(fold to true, "group/book/itm_g_x/nested" to false)) +
+            WorkspaceHistoryChange(mapOf(fold to false), learned = true)
+        assertTrue(first.saveHistory(changes))
+        assertEquals(WorkspaceHistoryState(), other.history())
+        val restored = WorkspaceTabMemory(app, "history-a", "another-team").history()
+        assertEquals(setOf(fold, "open/group/book/itm_g_x/nested"), restored.folds)
+        assertEquals(listOf(4, 7, 6, 5, 3).map { "/project/$it" }, restored.folders["mac"])
+        assertEquals(listOf("~/other"), restored.folders["book"])
+        assertTrue(other.saveHistory(listOf(WorkspaceHistoryChange(mapOf(fold to false)))))
+        WorkspaceTabMemory.forget(app, "history-a")
+        assertTrue(!first.saveHistory(changes))
+        assertEquals(WorkspaceHistoryState(), WorkspaceTabMemory(app, "history-a", "team").history())
+        assertEquals(setOf("open/$fold"), other.history().folds)
+    }
+
+    @Test fun tabOnlyDatabaseUpgradesWithoutLosingItsSelections() = isolated { app ->
+        val store = WorkspaceTabMemory(app, "upgraded", "team")
+        store.set("mac", "workspace", "tab")
+        val file = File(app.noBackupFilesDir, "workspace-tabs.db")
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("DROP TABLE workspace_fold")
+            db.execSQL("DROP TABLE recent_directory")
+            db.version = 1
+        }
+        assertTrue(store.saveHistory(listOf(WorkspaceHistoryChange(mapOf("group/m/g" to true)))))
+        assertEquals("tab", store.load()["mac" to "workspace"])
+        assertEquals(setOf("group/m/g"), store.history().folds)
+    }
+
+    @Test fun legacyImportRequiresTheExistingLoginAndRetriesAfterFailure() = isolated { app ->
+        val name = "workspace-history-test-" + UUID.randomUUID()
+        val prefs = app.getSharedPreferences(name, Context.MODE_PRIVATE)
+        val key = "workspaceFolds.team"
+        val expected = setOf("group/mac/project", "open/group/other/project")
+        val user = LaunchSession("migrating", false)
+        try {
+            prefs.edit().putStringSet(key, expected + "group/mac/itm_g_pending-new").commit()
+            val old = AccountPreferences(prefs)
+            old.migrateFolds(user.copy(review = true), "original") { _, _ -> error("review import") }
+            old.migrateFolds(user, "original") { _, _ -> false }
+            old.activate(user, "original", false) { null }
+            assertTrue(prefs.contains(key))
+            val restored = AccountPreferences(prefs)
+            restored.migrateFolds(LaunchSession("someone-else", false), "other") { _, _ -> error("cross-account import") }
+            val store = WorkspaceTabMemory(app, user.ownerId, "team")
+            restored.migrateFolds(user, "original") { team, change ->
+                assertEquals("team", team)
+                store.saveHistory(listOf(change))
+            }
+            assertEquals(expected, store.history().folds)
+            assertTrue(!prefs.contains(key))
+            prefs.edit().putStringSet(key, expected).commit()
+            restored.activate(LaunchSession("new", false), "different", true) { null }
+            assertTrue(!prefs.contains(key))
+        } finally {
+            app.deleteSharedPreferences(name)
+        }
+    }
+
     @Test fun blankAccountsAndTeamsNeverWriteTheDatabase() = isolated { app ->
         for (store in listOf(WorkspaceTabMemory(app, "", "team"), WorkspaceTabMemory(app, "user", ""))) {
             store.set("mac", "w", "1")
             assertTrue(store.load().isEmpty())
+            assertTrue(!store.saveHistory(listOf(WorkspaceHistoryChange(directory = "mac" to "~/private"))))
+            assertEquals(WorkspaceHistoryState(), store.history())
         }
         assertTrue(app.noBackupFilesDir.listFiles().orEmpty().isEmpty())
     }

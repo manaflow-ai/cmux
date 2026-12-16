@@ -2,7 +2,7 @@ package dev.cmux.android
 
 /**
  * Projection of the existing Ghostty VT WebAssembly ABI bundled by the app.
- * Only Ghostty processes the PTY stream. The document contains no HTML from
+ * Ghostty owns the terminal state. The document contains no HTML from
  * the shell, cannot navigate or fetch, and has no access to browser storage.
  */
 internal val terminalGhosttyPage = """
@@ -28,6 +28,7 @@ let main=document.getElementById("rows"), measure=document.getElementById("measu
 let light=false, prediction=null, dirty=false, historyRows=0, pendingRestore=null;
 let holdSelection=false, snapshot=[], mark=null, previousTop=0, touch=null, selectionTimer=0, pinch=null;
 const inputLimit=65536, maxHistory=10000;
+let contentChanged=false, hyperlinks;
 function encode(bytes) {
   let s="";
   for(let i=0;i<bytes.length;i+=4096) s+=String.fromCharCode(...bytes.subarray(i,i+4096));
@@ -92,11 +93,13 @@ function reset(c,r){
   if(!t)throw Error();
   cols=c; rows=r; historyRows=0; lastCount=0; prediction=null; mark=null;
   snapshot=[]; follows=true; holdSelection=false;
+  hyperlinks=oscLinks();
 }
 function localResize(c,r) {
   if(!t || (cols===c && rows===r))return;
   cols=c;rows=r;
   g.ghostty_terminal_resize(t,c,r);
+  contentChanged=true;
   snapshot=[];
   schedule();
 }
@@ -104,6 +107,8 @@ function write(data,c,r,replay,last){
   try {
     if(replay)reset(c,r);
     const bytes=decode(data);
+    hyperlinks.observe(bytes);
+    contentChanged=true;
     for(let i=0;i<bytes.length;i+=inputLimit) {
       let block=bytes.subarray(i,i+inputLimit);
       new Uint8Array(g.memory.buffer,scratch,block.length).set(block);
@@ -130,6 +135,79 @@ window.addEventListener("scroll",()=>{
   if(!follows && scrollY<=rowHeight && previousTop>scrollY)Phone.older();
   previousTop=scrollY;
 },{passive:true});
+// This Ghostty ABI exposes a cell's hyperlink flag but not its URI. Keep only
+// bounded, unambiguous OSC 8 label/URI pairs and require Ghostty to mark every
+// cell of the exact label. The URI is never inserted in the document.
+function oscLinks(){
+  const decoder=new TextDecoder("utf-8");
+  const labels=new Map();
+  let state="",command="",target=null,label="",remaining=512*1024,disabled=false;
+  function finish(){
+    if(target!==null && label){
+      if(labels.has(label)){
+        if(labels.get(label)!==target)labels.set(label,null);
+      }else{
+        remaining-=label.length+target.length;
+        // Do not evict one of two conflicting labels and redirect its old cells.
+        if(remaining<0 || labels.size>=4096){labels.clear();disabled=true}
+        else labels.set(label,target);
+      }
+    }
+    target=null;label="";
+  }
+  function osc(){
+    if(command.startsWith("8;")){
+      finish();
+      const separator=command.indexOf(";",2);
+      if(separator>=0){
+        const uri=command.slice(separator+1).trim();
+        if(uri)target=uri.length<=8192 && /^(?:https?|file):\/\//i.test(uri) &&
+          !/[\u0000-\u001f\u007f-\u009f\ufffd]/.test(uri) ? uri : "";
+      }
+    }
+    state="";command="";
+  }
+  function observe(bytes){
+    if(disabled)return;
+    if(!state && target===null && !bytes.includes(27))return;
+    const chunk=decoder.decode(bytes,{stream:true});
+    for(const c of chunk){
+      if(state==="osc"){
+        if(c==="\x07"){osc();continue}
+        if(c==="\x1b"){state="end";continue}
+        if(command.length<12288)command+=c;
+        else {state="ignore";target=null;label=""}
+      }else if(state==="end"){
+        if(c==="\\")osc();
+        else {state="";target=null;label=""}
+      }else if(state==="ignore"){
+        if(c==="\x07")state="";
+        if(c==="\x1b")state="ignoreEnd";
+      }else if(state==="ignoreEnd"){
+        state=c==="\\"?"":"ignore";
+      }else if(state==="esc"){
+        if(c==="]"){command="";state="osc"}
+        else if(c==="[")state="csi";
+        else {state="";target=null;label=""}
+      }else if(state==="csi"){
+        if(c>="@" && c<="~"){
+          if(c!=="m"){target=null;label=""}
+          state="";
+        }
+      }else if(c==="\x1b")state="esc";
+      else if(target!==null){
+        if(c<" " || label.length>=8192){target=null;label=""}
+        else label+=c;
+      }
+      if(disabled)break;
+    }
+  }
+  function destination(labelText){
+    if(disabled || target!==null && labelText===label)return null;
+    return labels.get(labelText) || null;
+  }
+  return {observe,destination};
+}
 // Resolve the selected point inside a logical line, including soft wraps, without
 // putting links or terminal-controlled markup in the WebView document.
 function linkAt(row,col){
@@ -137,10 +215,18 @@ function linkAt(row,col){
   let left=row, right=row;
   while(left>0 && row-left<32 && snapshot[left].wrap)left--;
   while(right+1<snapshot.length && right-row<32 && snapshot[right+1].wrap)right++;
-  let line="",at=col;
+  let line="",at=col,linked=[];
   for(let i=left;i<=right;i++){
     if(i<row)at+=snapshot[i].text.length;
+    for(const span of snapshot[i].links){
+      const start=line.length+span[0], end=line.length+span[1];
+      const last=linked[linked.length-1];
+      if(last && last[1]===start)last[1]=end;else linked.push([start,end]);
+    }
     line+=snapshot[i].text;
+  }
+  for(const [start,end] of linked){
+    if(at>=start && at<=end)return hyperlinks.destination(line.slice(start,end));
   }
   let matches=/(?:https?:\/\/|file:\/\/|localhost:|127\.0\.0\.1:|0\.0\.0\.0:|\[::1\]:|(?:^|(?<=\s))\/)[^\s<>"']+/gi;
   for(let m; (m=matches.exec(line));){
@@ -231,7 +317,7 @@ function glyph(view,o,y,x,old) {
 }
 function readRow(pointer,y,old,index){
   let view=new Uint8Array(g.memory.buffer,pointer,cols*16);
-  let runs=[],text="",last="",lastText="";
+  let runs=[],text="",last="",lastText="",links=[],printed=0;
   let cursor=!old && visibleCursor && y===cursorY;
   for(let x=0;x<cols;x++){
     const o=x*16;
@@ -253,20 +339,29 @@ function readRow(pointer,y,old,index){
     if(attr&4)style+=";text-decoration:underline";
     if(attr&8)style+=";text-decoration:line-through";
     if(attr&128)style+=";opacity:0.6";
-    if(mark && index===mark[0] && text.length>=mark[1] && text.length<mark[2])style="color:#111;background:#ffe065";
+    if(view[o+12]){
+      const prev=links[links.length-1],end=text.length+value.length;
+      if(prev && prev[1]===text.length)prev[1]=end;else links.push([text.length,end]);
+    }
+    if(mark && index>=mark[0] && index<=mark[3] &&
+      (index!==mark[0] || text.length+value.length>mark[1]) &&
+      (index!==mark[3] || text.length<mark[2]))style="color:#111;background:#ffe065";
     if(style!==last){if(lastText)runs.push([last,lastText]);last=style;lastText=""}
     lastText+=value;text+=value;
+    if(view[o] || view[o+1] || view[o+2] || view[o+3])printed=text.length;
   }
   if(lastText)runs.push([last,lastText]);
-  const key=runs.map(r=>r[0]+":"+r[1].length).join("|");
+  const key=runs.map(r=>r[0]+":"+r[1].length).join("|")+"/"+links.join(":");
   const current=snapshot[index];
-  if(current && current.text===text.trimEnd() && current.key===key)return current;
+  const trimmed=text.slice(0,Math.max(text.trimEnd().length,links.length?links[links.length-1][1]:0));
+  const soft=text.slice(0,Math.max(trimmed.length,printed));
+  if(current && current.text===trimmed && current.soft===soft && current.key===key)return current;
   const div=document.createElement("div");
   for(let run of runs){
     const span=document.createElement("span");
     span.style.cssText=run[0];span.textContent=run[1];div.appendChild(span);
   }
-  return {div,text:text.trimEnd(),key};
+  return {div,text:trimmed,key,links,soft};
 }
 function draw(){
   if(!t || !getSelection().isCollapsed || holdSelection)return;
@@ -294,7 +389,7 @@ function draw(){
   for(let i=keep;i<kept;i++){
     if(g.ghostty_terminal_get_scrollback_line(t,i+from,ptr,cols)<0)continue;
     const old=readRow(ptr,i+from,true,i);
-    old.wrap=old.wrap ?? (i>0 && next[i-1].text.length===cols);
+    old.wrap=old.wrap ?? (i>0 && next[i-1].soft.length===cols);
     next.push(old);
   }
   historyRows=next.length;lastCount=count;
@@ -323,12 +418,16 @@ function draw(){
     if(at>=0)window.scrollTo(scrollX,at*rowHeight+(oldTop%rowHeight))
   }
   pendingRestore=null;
+  if(contentChanged){contentChanged=false;Phone.changed()}
   Phone.frame(cursorX,cols);
   g.ghostty_render_state_mark_clean(t);
 }
 function lines(){return snapshot.map(s=>s.text)}
-function match(index,begin,end){
-  mark=index<0?null:[index,begin,end];
+function searchRows(){
+  return snapshot.map((s,i)=>[snapshot[i+1]?.wrap?s.soft:s.text,s.wrap===true]);
+}
+function match(index,begin,end,lastRow=index){
+  mark=index<0?null:[index,begin,end,lastRow];
   snapshot=[];
   if(mark)follows=false;
   draw();

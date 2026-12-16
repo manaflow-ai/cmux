@@ -20,6 +20,7 @@ internal data class HomeConversation(
     val main: Boolean = false,
     val markedUnread: Boolean = false,
     val unreadCount: Int = 0,
+    val agentId: String? = null,
 )
 
 private val turnFailure = Regex("""\(turn failed(?: on [^:]+)?:.*""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -61,6 +62,7 @@ internal fun homeRows(
             working = row.optString("chief_state") == "working",
             activity = (row.opt("activity_at") as? String)?.let { runCatching { Instant.parse(it) }.getOrNull() },
             chief = chief, main = id == main, markedUnread = mark, unreadCount = count,
+            agentId = row.text("chief"),
         )
     }.distinctBy { it.id }
 }
@@ -79,10 +81,36 @@ internal fun homeSections(
         (!unreadOnly || it.unread) && (needle.isEmpty() ||
             needle in it.title.foldForSearch() || needle in it.preview.foldForSearch())
     }.partition { it.pinned }
-    // Keep extra pins reachable if an older Mac sends more than nine.
-    return if (needle.isEmpty() && !unreadOnly) HomeSections(pins.take(9), pins.drop(9) + regular)
+    return if (needle.isEmpty() && !unreadOnly) HomeSections(pins, regular)
     else HomeSections(emptyList(), pins + regular)
 }
+
+/** The Mac's main conversation lives at the root. Its session knows its own ID
+ * before the directory finishes loading. Other Chiefs retain the owner's order. */
+internal fun HomeConversation.isPrimary(activeId: String?): Boolean = if (activeId == null) main else id == activeId
+
+internal fun chiefDestination(
+    rows: List<HomeConversation>, target: String?, activeId: String?,
+): HomeConversation? = rows.firstOrNull { it.id == target && !it.isPrimary(activeId) }
+
+internal data class ChiefMenuRows(
+    val others: List<HomeConversation>, val conversations: List<HomeConversation>,
+)
+
+internal fun chiefMenuRows(rows: List<HomeConversation>, activeId: String?): ChiefMenuRows {
+    val (others, ordinary) = rows.filterNot { it.isPrimary(activeId) }.partition { it.chief }
+    val (pins, unpinned) = ordinary.partition { it.pinned }
+    return ChiefMenuRows(others, pins + unpinned)
+}
+
+internal fun homePeerId(agentId: String?, summary: JSONObject?): String =
+    agentId?.takeUnless { it == "user_local" } ?: summary?.optJSONArray("participants").chiefObjects()
+        .firstOrNull { it.text("kind") == "agent" && it.text("id") != "user_local" }?.text("id") ?: "agent_unknown"
+
+internal fun homeInitials(title: String): String =
+    title.trim().split(whitespace).take(2).joinToString("") {
+        if (it.isEmpty()) "" else it.substring(0, it.offsetByCodePoints(0, 1))
+    }.uppercase().ifEmpty { "?" }
 
 internal data class HomeRecipient(
     val id: String, val name: String, val detail: String,
@@ -92,24 +120,31 @@ internal data class HomeRecipient(
 internal fun homeRecipients(
     all: List<HomeConversation>,
     workspaces: List<WsItem>,
+    activeId: String? = null,
+    activityLabel: (Instant) -> String = { it.toString() },
 ): List<HomeRecipient> {
     // CloudGate is off. The iPhone directory can address Mac Chiefs and agent tabs only.
-    val chiefs = all.filter { it.chief }.sortedByDescending { it.main }.map {
-        val detail = if (it.detail.isEmpty()) "Chief" else "Chief · ${it.detail}"
-        HomeRecipient(it.id, it.title, detail, preview = it.preview, main = it.main)
+    val roster = all.filter { it.chief }.sortedByDescending { it.isPrimary(activeId) }
+    val collisions = roster.groupingBy { it.title to it.detail }.eachCount()
+    val seen = mutableMapOf<Pair<String, String>, Int>()
+    val chiefs = roster.map { row ->
+        var detail = if (row.detail.isEmpty()) "Chief" else "Chief · ${row.detail}"
+        if (collisions.getValue(row.title to row.detail) > 1) {
+            val whenActive = row.activity?.let { "Active ${activityLabel(it)}" } ?: "No messages yet"
+            detail += " · $whenActive"
+            val key = row.title to detail
+            val number = seen.getOrDefault(key, 0) + 1
+            seen[key] = number
+            if (number > 1) detail += " · $number"
+        }
+        HomeRecipient(row.id, row.title, detail, preview = row.preview, main = row.isPrimary(activeId))
     }
     val agents = workspaces.flatMap { ws ->
         ws.tabs.filter { it.kind == "agent" }.map {
             HomeRecipient("agent:${it.id}", it.title, "Agent · ${ws.name}", agent = true)
         }
     }
-    val seen = mutableMapOf<Pair<String, String>, Int>()
-    return (chiefs + agents).distinctBy { it.id }.map { entry ->
-        val key = entry.name to entry.detail
-        val number = seen.getOrDefault(key, 0) + 1
-        seen[key] = number
-        if (number == 1) entry else entry.copy(detail = "${entry.detail} · $number")
-    }
+    return (chiefs + agents).distinctBy { it.id }
 }
 
 private fun String.recipientQuery() = trim { it.isWhitespace() || it == ',' || it == ';' }.foldForSearch()
@@ -128,8 +163,7 @@ internal fun homeSuggestions(
 
 internal fun homeResolve(contacts: List<HomeRecipient>, input: String): HomeRecipient? {
     val needle = input.recipientQuery().ifEmpty { return null }
-    val exact = contacts.filter { it.name.foldForSearch() == needle }
-    if (exact.isNotEmpty()) return exact.singleOrNull()
+    contacts.firstOrNull { it.name.foldForSearch() == needle }?.let { return it }
     return contacts.filter { it.name.foldForSearch().startsWith(needle) }.singleOrNull()
 }
 

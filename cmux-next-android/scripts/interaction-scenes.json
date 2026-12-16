@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "interactions": [
+    {
+      "id": "interaction-workspaces-filter-menu",
+      "scene": "workspaces",
+      "action": "workspaces-filter-menu",
+      "area": "workspaces",
+      "ios_key": "filter-menu"
+    },
+    {
+      "id": "interaction-workspaces-search-transport",
+      "scene": "workspaces",
+      "action": "workspaces-search-transport",
+      "area": "workspaces",
+      "ios_key": "search"
+    },
+    {
+      "id": "interaction-workspaces-row-swipe",
+      "scene": "workspaces",
+      "action": "workspaces-row-swipe",
+      "area": "workspaces",
+      "ios_key": "row-swipe-actions"
+    },
+    {
+      "id": "interaction-workspaces-new-menu",
+      "scene": "workspaces",
+      "action": "workspaces-new-menu",
+      "area": "workspaces",
+      "ios_key": "new-workspace-menu"
+    },
+    {
+      "id": "interaction-workspace-tabs-overview",
+      "scene": "agent",
+      "action": "tabs-overview",
+      "area": "workspaces",
+      "ios_key": "tabs-grid"
+    },
+    {
+      "id": "interaction-workspace-tabs-search",
+      "scene": "agent",
+      "action": "tabs-search",
+      "area": "workspaces",
+      "ios_key": "tabs-grid"
+    },
+    {
+      "id": "interaction-workspace-tabs-more-menu",
+      "scene": "agent",
+      "action": "tabs-more-menu",
+      "area": "workspaces",
+      "ios_key": "grid-more-menu"
+    },
+    {
+      "id": "interaction-workspace-tabs-select-mode",
+      "scene": "agent",
+      "action": "tabs-select-mode",
+      "area": "workspaces",
+      "ios_key": "grid-select-mode"
+    },
+    {
+      "id": "interaction-agent-slash-suggestions",
+      "scene": "agent",
+      "action": "agent-slash-suggestions",
+      "area": "chat",
+      "ios_key": "slash-suggestions"
+    },
+    {
+      "id": "interaction-agent-attachment-menu",
+      "scene": "agent",
+      "action": "agent-attachment-menu",
+      "area": "chat",
+      "ios_key": "attach-menu"
+    },
+    {
+      "id": "interaction-agent-voice-mode",
+      "scene": "agent",
+      "action": "agent-voice-mode",
+      "area": "chat",
+      "ios_key": "voice-mode"
+    },
+    {
+      "id": "interaction-agent-filter-menu",
+      "scene": "agent-list",
+      "action": "agent-filter-menu",
+      "area": "chat",
+      "ios_key": "filter-menu"
+    },
+    {
+      "id": "interaction-agent-search",
+      "scene": "agent-list",
+      "action": "agent-search",
+      "area": "chat",
+      "ios_key": "search"
+    },
+    {
+      "id": "interaction-feed-filter-menu",
+      "scene": "feed",
+      "action": "feed-filter-menu",
+      "area": "feed",
+      "ios_key": "filter-menu"
+    },
+    {
+      "id": "interaction-feed-show-more",
+      "scene": "feed-long",
+      "action": "feed-show-more",
+      "area": "feed",
+      "ios_key": "show-more-expanded"
+    },
+    {
+      "id": "interaction-feed-reply-draft",
+      "scene": "feed-reply",
+      "action": "feed-reply-draft",
+      "area": "feed",
+      "ios_key": "keyboard-up-draft"
+    },
+    {
+      "id": "interaction-feed-artifacts-menu",
+      "scene": "feed",
+      "action": "feed-artifacts-menu",
+      "area": "feed",
+      "ios_key": "files-and-artifacts"
+    },
+    {
+      "id": "interaction-feed-new-events",
+      "scene": "feed-new",
+      "action": "feed-new-events",
+      "area": "feed",
+      "ios_key": "new-events-pill"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 package dev.cmux.android
 
+import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -22,8 +23,32 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-/** The Chief tab opens directly into the primary thread. Conversations and
- * New Message are secondary destinations of that thread's more menu. */
+/** One Mac-scoped directory for the root menu, incoming links and New Message.
+ * The old grid remains available to the dedicated gallery scenes. */
+internal class ChiefDirectory(val inbox: ChiefHomeStore, val retry: () -> Unit)
+internal val LocalChiefDirectory = staticCompositionLocalOf<ChiefDirectory?> { null }
+
+@Composable
+internal fun rememberChiefDirectory(start: String, mac: String?): ChiefDirectory {
+    val demo = LocalDemo.current
+    val live = LocalLive.current
+    val identity = LocalIdentity.current
+    val prefs = LocalPrefs.current
+    val source = workspaceSource()
+    val status by live.status.collectAsState()
+    val connected = mac != null && status[mac] == LiveStatus.CONNECTED
+    val name = source.macs.firstOrNull { it.id == mac }?.name
+    var reload by remember { mutableIntStateOf(0) }
+    val window = remember { HomeWindow() }
+    val directory = remember(start, live, identity, prefs, name, connected, reload) {
+        val scene = if (demo && reload > 0) "chief-home" else start
+        val inbox = ChiefHomeStore(live, mac, name, prefs, demo, scene, window, identity, source.team)
+        ChiefDirectory(inbox) { reload++ }
+    }
+    LaunchedEffect(directory) { directory.inbox.listen() }
+    return directory
+}
+
 @Composable
 internal fun ChiefHomeRoute(
     start: String,
@@ -35,27 +60,18 @@ internal fun ChiefHomeRoute(
 ) {
     val demo = LocalDemo.current
     val live = LocalLive.current
-    val identity = LocalIdentity.current
-    val prefs = LocalPrefs.current
+    val directory = requireNotNull(LocalChiefDirectory.current)
+    val inbox = directory.inbox
+    val activeId = LocalChiefInbox.current?.session?.conversationId
     val focused by live.macId.collectAsState()
-    val status by live.status.collectAsState()
     val mac = if (demo) null else focused
     val source = workspaceSource()
     val workspaces = remember(source.rows, demo, mac) {
         if (demo) source.rows else source.rows.filter { it.macId == mac }
     }
-    val name = source.macs.firstOrNull { it.id == mac }?.name
     val palette = MaterialTheme.colorScheme
-    key(source, live, identity, source.team, demo, mac, start) {
-        var reload by remember { mutableIntStateOf(0) }
-        val window = remember(live) { HomeWindow() }
-        val connected = mac != null && status[mac] == LiveStatus.CONNECTED
-        val inbox = remember(live, prefs, reload, name, connected) {
-            ChiefHomeStore(live, mac, name, prefs, demo, if (demo && reload > 0) "chief-home" else start,
-                window, identity, source.team)
-        }
+    key(start) {
         val scope = rememberCoroutineScope()
-        LaunchedEffect(inbox) { inbox.listen() }
         val directCompose = start.startsWith("chief-compose")
         var composing by rememberSaveable { mutableStateOf(directCompose) }
         var searching by rememberSaveable { mutableStateOf(start == "chief-home-search") }
@@ -67,7 +83,7 @@ internal fun ChiefHomeRoute(
             promoted("", "Chief")
             sentTo = null
             composing = false
-            if (directCompose) open("chief-home")
+            if (directCompose) onBack()
         }
         val close: () -> Unit = {
             when {
@@ -83,22 +99,37 @@ internal fun ChiefHomeRoute(
                 if (id.startsWith("agent:")) {
                     source.keepChiefDraft(id.removePrefix("agent:"), draft, mac)
                 }
-                val main = inbox.rows.any { it.id == id && it.main }
+                val main = inbox.rows.any { it.id == id && it.isPrimary(activeId) }
                 select(if (main) "" else id, title, draft)
             }
         }
         BackHandler(onBack = close)
         Column(Modifier.fillMaxSize().background(palette.background).statusBarsPadding()) {
             if (composing) {
-                val recipients = remember(inbox.rows, workspaces) { homeRecipients(inbox.rows, workspaces) }
+                val recipients = remember(inbox.rows, workspaces, activeId, inbox.loading, inbox.notice) {
+                    val rows = if (activeId != null && inbox.rows.isEmpty() && (inbox.loading || inbox.notice != null)) {
+                        // The root stays addressable while the Mac's directory is pending.
+                        listOf(HomeConversation(activeId, "Chief", chief = true, main = true))
+                    } else inbox.rows
+                    val now = System.currentTimeMillis()
+                    homeRecipients(rows, workspaces, activeId) { activity ->
+                        DateUtils.getRelativeTimeSpanString(minOf(activity.toEpochMilli(), now), now,
+                            DateUtils.SECOND_IN_MILLIS).toString()
+                    }
+                }
                 key(generation) {
                     ChiefHomeCompose(
                         start, recipients, inbox.loading, inbox.notice,
-                        retry = { reload++ }, onBack = close, choose = choose,
+                        retry = directory.retry, onBack = close, choose = choose,
                         sentTo = sentTo,
                         promote = { target ->
-                            sentTo = target
-                            promoted(if (target.main) "" else target.id, target.name)
+                            if (target.main) {
+                                // The primary outbox belongs to the root, which already holds the sent row.
+                                select("", target.name, "")
+                            } else {
+                                sentTo = target
+                                promoted(target.id, target.name)
+                            }
                         },
                         menu = if (sentTo?.main == false) ::conversations else menu,
                         open = { destination ->
@@ -153,7 +184,7 @@ internal fun ChiefHomeRoute(
                         Text("Search")
                     }
                 }
-                ChiefHomeStatus(inbox.loading || inbox.saving, inbox.notice) { reload++ }
+                ChiefHomeStatus(inbox.loading || inbox.saving, inbox.notice, directory.retry)
                 val visible = inbox.visibleRows
                 val hiddenCount = inbox.rows.size - visible.size
                 val sections = remember(query, unread, visible) { homeSections(visible, query, unread) }

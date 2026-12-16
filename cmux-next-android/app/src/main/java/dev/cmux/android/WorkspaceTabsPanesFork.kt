@@ -57,7 +57,9 @@ internal suspend fun forkPaneConversation(
     val binding = JSONObject().put("session", copy).put("harness", harness)
     val reply = request("new-conversation-tab", JSONObject().put("pane", pane.toLong()).put("agent_session", binding))
     val surface = reply.createdSurface()
-    if (reply.opt("surface")?.toString() != surface.toString() || ws.tabs.any { it.surface == surface.toString() }) {
+    val returnedSurface = (reply.opt("surface") as? Number)?.toLong()
+        ?: throw LiveError("invalid_reply")
+    if (returnedSurface != surface || ws.tabs.any { it.surface == surface.toString() }) {
         throw LiveError("invalid_reply")
     }
 

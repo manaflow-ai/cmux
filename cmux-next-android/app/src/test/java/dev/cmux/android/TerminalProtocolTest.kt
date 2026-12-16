@@ -142,6 +142,31 @@ class TerminalProtocolTest {
         assertNull(terminalClaim(grid, false, true, true, true, true, true))
     }
 
+    @Test fun findUsesSoftWrapsButStopsAtHardLineBreaks() {
+        val lines = listOf(
+            TerminalSearchRow("alpha be"), TerminalSearchRow("ta gamma", true),
+            TerminalSearchRow(" delta", true), TerminalSearchRow("zeta"),
+        )
+        assertEquals(listOf(TerminalMatch(0, 6, 3, 2)), TerminalFind("beta gamma de").matchesRows(lines))
+        assertEquals(listOf(TerminalMatch(0, 6, 2, 1)), TerminalFind("b.ta", word = true, regex = true).matchesRows(lines))
+        assertEquals(listOf(TerminalMatch(1, 3, 8)), TerminalFind("gamma").matchesRows(lines))
+        assertTrue(TerminalFind("deltazeta").matchesRows(lines)!!.isEmpty())
+        assertTrue(TerminalFind("be", word = true).matchesRows(lines)!!.isEmpty())
+    }
+
+    @Test fun findOffsetsIncludeSurrogatePairsAndTrailingSpacesAtWraps() {
+        val lines = listOf(
+            TerminalSearchRow("😛 do "), TerminalSearchRow("it", true),
+            TerminalSearchRow("do"), TerminalSearchRow(" it", true),
+        )
+        assertEquals(
+            listOf(TerminalMatch(0, 3, 2, 1), TerminalMatch(2, 0, 3, 3)),
+            TerminalFind("DO IT").matchesRows(lines),
+        )
+        assertTrue(TerminalFind("DO IT", matchCase = true).matchesRows(lines)!!.isEmpty())
+        assertNull(TerminalFind("(", regex = true).matchesRows(lines))
+    }
+
     @Test fun searchAcceptsLiteralUnicodeCaseWholeWordAndBoundedRegex() {
         val lines = listOf("MATch match matched", "f[0] 中文")
         assertEquals(3, TerminalFind("match").matches(lines)?.size)

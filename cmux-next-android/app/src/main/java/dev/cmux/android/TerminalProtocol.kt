@@ -53,7 +53,12 @@ internal data class TerminalPlace(
         return copy(surface = current, generation = reply.text("generation") ?: generation)
     }
 
-    fun attach(features: Set<String>, history: Int?, size: TerminalGrid? = null): JSONObject = params().apply {
+    fun attach(
+        features: Set<String>, history: Int?, size: TerminalGrid? = null, resume: TerminalHybridCursor? = null,
+    ): JSONObject = params().apply {
+        if (resume != null && "agent-cli-hybrid-v1" in features && (history == null || history == 0)) {
+            put("hybrid_stream", resume.stream).put("hybrid_frame", resume.frame)
+        }
         if ("attach-initial-size" in features && size != null) put("cols", size.cols).put("rows", size.rows)
         if ("attach-identity-v1" in features && terminal?.startsWith("term_") == true) {
             // Never allow a restored surface number with no corresponding generation to attach.
@@ -103,6 +108,7 @@ internal sealed interface TerminalEvent {
         val reset: TerminalGrid? = null,
         val omitted: Int = 0,
         val resize: TerminalGrid? = null,
+        val hybridCursor: TerminalHybridCursor? = null,
     ) : TerminalEvent
     data class Sizing(val data: JSONObject) : TerminalEvent
     data object Ended : TerminalEvent
@@ -110,9 +116,23 @@ internal sealed interface TerminalEvent {
 }
 
 /** Control adapter for DaemonTerminalEvents. Ghostty owns all byte/escape interpretation. */
-internal class TerminalStream(private val surface: Int) {
+internal class TerminalStream(
+    private val surface: Int,
+    resume: TerminalHybridCursor? = null,
+    private val wantsHybrid: Boolean = resume != null,
+) {
     private var size: TerminalGrid? = null
-    private val hybrid = TerminalHybridStream()
+    private var hybrid = TerminalHybridStream(resume)
+    private var last: TerminalHybridCursor? = null
+    private var alternatePrelude = false
+
+    private companion object {
+        val enterAlternate = "\u001b[?1049h".toByteArray()
+        // The daemon tells the viewer its input modes as output after a frame.
+        // They do not change any cells. A screen switch waits for the next keyframe.
+        val resetInputModes = "\u001b[?1;1000;1002;1003;1004;1005;1006;1015;2004l".toByteArray()
+        val inputModes = Regex("""(?:\x1b\[\?(?:1|1000|1002|1003|1004|1005|1006|1015|2004)[hl])+""")
+    }
 
     fun read(event: JSONObject): TerminalEvent? {
         if (event.has("surface") && event.optInt("surface", -1) != surface) return null
@@ -120,6 +140,9 @@ internal class TerminalStream(private val surface: Int) {
             "vt-state", "resized" -> {
                 val next = TerminalGrid(event.getInt("cols"), event.getInt("rows"))
                 if (kind == "resized" && size == next) return null
+                hybrid = TerminalHybridStream()
+                alternatePrelude = false
+                last = null
                 size = next
                 val body = if (kind == "resized" && event.has("replay")) "replay" else "data"
                 val bytes = event.bytes(body)
@@ -129,18 +152,44 @@ internal class TerminalStream(private val surface: Int) {
                     next, event.optInt("history_rows_omitted", 0).coerceAtLeast(0),
                 )
             }
-            "output" -> TerminalEvent.Bytes(event.bytes("data"))
+            "output" -> {
+                val bytes = event.bytes("data")
+                if (wantsHybrid && size == null && bytes.contentEquals(enterAlternate)) {
+                    // A fresh alternate keyframe is preceded by this switch. Reset the
+                    // mirror before the switch, then paint both in the same transaction.
+                    alternatePrelude = true
+                    return null
+                }
+                val data = if (alternatePrelude) enterAlternate + bytes else bytes
+                alternatePrelude = false
+                if (last != null && (data.size > 256 || !inputModes.matches(data.decodeToString()))) last = null
+                TerminalEvent.Bytes(data, hybridCursor = last)
+            }
             "size-state" -> event.optJSONObject("state")?.let { TerminalEvent.Sizing(it) }
             "detached" -> TerminalEvent.Ended
             "overflow" -> TerminalEvent.Resync
             "agent-cli-frame", "agent-cli-lean" -> {
                 val frame = hybrid.decode(event) ?: throw TerminalHybridLost()
                 val next = TerminalGrid(frame.columns, frame.rows)
-                val resize = next.takeIf { it != size }
+                val first = size == null
+                if (alternatePrelude && frame.base != null) throw TerminalHybridLost()
+                val bytes = frame.terminalBytes() ?: throw TerminalHybridLost()
+                val data = when {
+                    alternatePrelude -> enterAlternate + bytes
+                    // The daemon only reasserts enabled input modes after a resume.
+                    // Clear stale modes without touching either screen or the cells.
+                    first && frame.base != null -> resetInputModes + bytes
+                    else -> bytes
+                }
+                alternatePrelude = false
+                val cursor = TerminalHybridCursor(frame.stream, frame.frame, next)
+                // A rejected resume starts over. An accepted resume must keep the old
+                // grid and alternate screen. Later keyframes keep the input modes.
+                val reset = next.takeIf { first && frame.base == null }
+                val resize = next.takeIf { !first && it != size }
                 size = next
-                // A hybrid keyframe redraws cells without resetting bracketed paste,
-                // application cursor mode, the alternate screen or scrollback.
-                TerminalEvent.Bytes(frame.terminalBytes() ?: throw TerminalHybridLost(), resize = resize)
+                last = cursor
+                TerminalEvent.Bytes(data, reset = reset, resize = resize, hybridCursor = cursor)
             }
             else -> null
         }

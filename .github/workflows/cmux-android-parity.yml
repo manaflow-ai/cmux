@@ -44,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -IB cmux-next-android/scripts/validate-parity-matrix.py
-          bash cmux-next-android/scripts/verify-ios-static.sh
+          VERIFY_IOS_FLOWSUITE=1 VERIFY_IOS_FLOWSUITE_TIMEOUT=300 bash cmux-next-android/scripts/verify-ios-static.sh
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust

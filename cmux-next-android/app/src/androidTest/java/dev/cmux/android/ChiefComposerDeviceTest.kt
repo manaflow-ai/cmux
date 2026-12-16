@@ -183,10 +183,10 @@ class ChiefComposerDeviceTest {
     /** CH-02 glass-menu-close-shape */
     @Test fun glassMenuCloseShapeCanOpenAndDismissMoreMenu() = launch("chief-menu") {
         awaitTag("chief.header")
-        text("Chief Info").assertIsDisplayed()
+        text("New Message").assertIsDisplayed()
         pressBack()
-        text("Chief Info").assertDoesNotExist()
+        text("New Message").assertDoesNotExist()
         compose.onNodeWithContentDescription("More").performClick()
-        text("Chief Info").assertIsDisplayed()
+        text("New Message").assertIsDisplayed()
     }
 }

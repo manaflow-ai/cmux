@@ -1,5 +1,6 @@
 package dev.cmux.android
 
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -14,22 +15,52 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.Closeable
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /** Opt in through scripts/capture-scenes.py on a dedicated emulator with the debug APK. */
+@OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class SceneCaptureTest {
+    @get:Rule val compose = createEmptyComposeRule()
     private val runner get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = runner.targetContext
+
+    private val declaredRoutes by lazy {
+        val names = app.assets.open("scenes.json").bufferedReader().use { org.json.JSONArray(it.readText()) }
+        (0 until names.length()).mapTo(mutableSetOf()) { names.getString(it) }
+    }
+
+    private fun requireRoute(name: String) {
+        require(demoScene(BuildConfig.DEBUG, name) == name && name in declaredRoutes) { "Unregistered demo route" }
+        require(isOnboarding(name) || name == "loading" || name == "sidebar" ||
+            name.substringBefore('-') == "chief" || RootTab.forRoute(name, feed = true) != RootTab.CHIEF
+        ) { "Unknown route falls back to Chief" }
+    }
 
     @Test fun captureDemoScenes() {
         val args = InstrumentationRegistry.getArguments()
@@ -42,9 +73,21 @@ class SceneCaptureTest {
         val theme = requireNotNull(args.getString("theme"))
         require(theme == "dark" || theme == "light")
         val scenes = requireNotNull(args.getString("scenes")).split('+')
-        require(scenes.isNotEmpty() && scenes.all { demoScene(BuildConfig.DEBUG, it) == it })
+        require(scenes.isNotEmpty())
+        scenes.forEach(::requireRoute)
         val variant = requireNotNull(args.getString("variant"))
-        fun intent(scene: String) = Intent(app, MainActivity::class.java).apply {
+        val demoPrefs = app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
+        val previousDemo = demoPrefs.all
+        fun resetDemoFixture() {
+            demoPrefs.edit().clear()
+                .putString("activeTeam", "demo")
+                .putString("workspaceMac.demo", "studio")
+                .putString("tab", "chief")
+                .apply()
+        }
+        resetDemoFixture()
+        try {
+          fun intent(scene: String) = Intent(app, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             putExtra("screen", scene)
             putExtra("appearance", theme)
@@ -52,25 +95,23 @@ class SceneCaptureTest {
         ActivityScenario.launch<MainActivity>(intent(scenes.first())).use { scenario ->
             val recording = args.getString("record") == "true"
             fun collect(timing: StringBuilder? = null) {
-                scenes.forEachIndexed { index, scene ->
-                    if (index > 0 || recording) {
-                        scenario.onActivity { activity ->
-                            val input = intent(scene)
-                            activity.intent = input
-                            runner.callActivityOnNewIntent(activity, input)
+                // Overlap one encode with the next scene's composition and settling.
+                // Video timing includes the original synchronous PNG write.
+                FrameWriter(destination, parallel = !recording).use { writer ->
+                    scenes.forEachIndexed { index, scene ->
+                        if (index > 0 || recording) {
+                            scenario.onActivity { activity ->
+                                // Reset on the activity thread so the onNewIntent root
+                                // cannot observe preferences from the preceding scene.
+                                resetDemoFixture()
+                                val input = intent(scene)
+                                activity.intent = input
+                                runner.callActivityOnNewIntent(activity, input)
+                            }
                         }
-                    }
-                    timing?.appendLine("$scene ${SystemClock.elapsedRealtime()}")
-                    val png = File(destination, "$scene.png")
-                    val temp = File(destination, "$scene.pending")
-                    val frame = capture(scenario, scene, variant)
-                    try {
-                        temp.outputStream().buffered().use {
-                            check(frame.compress(Bitmap.CompressFormat.PNG, 100, it))
-                        }
-                        check(temp.renameTo(png))
-                    } finally {
-                        frame.recycle()
+                        timing?.appendLine("$scene ${SystemClock.elapsedRealtime()}")
+                        val frame = capture(scenario, scene, variant, writer::drain)
+                        writer.save(scene, frame)
                     }
                 }
             }
@@ -87,6 +128,101 @@ class SceneCaptureTest {
             } else {
                 collect()
             }
+        }
+        } finally {
+            val restore = demoPrefs.edit().clear()
+            previousDemo.forEach { (key, value) ->
+                when (value) {
+                    is String -> restore.putString(key, value)
+                    is Boolean -> restore.putBoolean(key, value)
+                    is Int -> restore.putInt(key, value)
+                    is Long -> restore.putLong(key, value)
+                    is Float -> restore.putFloat(key, value)
+                    is Set<*> -> restore.putStringSet(key, value.filterIsInstance<String>().toSet())
+                }
+            }
+            restore.apply()
+        }
+    }
+
+
+    @Test fun captureInteraction() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.containsKey("interactionId"))
+        check(BuildConfig.DEBUG)
+        val id = requireNotNull(args.getString("captureId"))
+        val key = requireNotNull(args.getString("interactionId"))
+        val route = requireNotNull(args.getString("screen"))
+        requireRoute(route)
+        val theme = requireNotNull(args.getString("theme"))
+        require(id.matches(Regex("capture-[a-f0-9]{16}")))
+        require(key.matches(Regex("[a-z][a-z0-9-]{0,65}")))
+        require(theme == "dark" || theme == "light")
+        val destination = File(app.filesDir, id)
+        check(destination.mkdir())
+        val demoPrefs = app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
+        val previousDemo = demoPrefs.all
+        fun resetDemoFixture() {
+            demoPrefs.edit().clear().putString("activeTeam", "demo")
+                .putString("workspaceMac.demo", "studio").putString("tab", "chief").apply()
+        }
+        resetDemoFixture()
+        val intent = Intent(app, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            putExtra("screen", route).putExtra("appearance", theme)
+        }
+        try {
+            ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                compose.waitForIdle()
+                compose.onNodeWithTag("demo.entry.$route", useUnmergedTree = true).assertExists()
+                performInteraction(requireNotNull(args.getString("action")))
+                compose.waitForIdle()
+                val frame = capture(scenario, route, "default", afterInteraction = true)
+                try {
+                    val pending = File(destination, "$key.pending")
+                    pending.outputStream().buffered().use { check(frame.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                    check(pending.renameTo(File(destination, "$key.png")))
+                } finally { frame.recycle() }
+            }
+        } finally {
+            val restore = demoPrefs.edit().clear()
+            previousDemo.forEach { (name, value) ->
+                when (value) {
+                    is String -> restore.putString(name, value)
+                    is Boolean -> restore.putBoolean(name, value)
+                    is Int -> restore.putInt(name, value)
+                    is Long -> restore.putLong(name, value)
+                    is Float -> restore.putFloat(name, value)
+                    is Set<*> -> restore.putStringSet(name, value.filterIsInstance<String>().toSet())
+                }
+            }
+            restore.apply()
+        }
+    }
+
+    private fun performInteraction(action: String) {
+        fun tag(value: String) = compose.onNodeWithTag(value, useUnmergedTree = true)
+        fun text(value: String) = compose.onNodeWithText(value, useUnmergedTree = true)
+        when (action) {
+            "workspaces-filter-menu" -> compose.onNodeWithContentDescription("Filter").performClick()
+            "workspaces-search-transport" -> { compose.onNodeWithContentDescription("Filter").performClick(); text("Search").performClick(); compose.onNode(hasSetTextAction()).performTextInput("transport") }
+            "workspaces-row-swipe" -> tag("workspaces.row/studio/cmux").performTouchInput { swipeLeft() }
+            "workspaces-new-menu" -> tag("workspaces.new").performClick()
+            "tabs-overview" -> compose.onNodeWithContentDescription("Tab overview").performClick()
+            "tabs-search" -> { compose.onNodeWithContentDescription("Tab overview").performClick(); compose.onNodeWithContentDescription("Search Tabs").performClick(); compose.onNode(hasSetTextAction()).performTextInput("zsh") }
+            "tabs-more-menu" -> { compose.onNodeWithContentDescription("Tab overview").performClick(); tag("workspace.grid.more").performClick() }
+            "tabs-select-mode" -> { compose.onNodeWithContentDescription("Tab overview").performClick(); tag("workspace.grid.more").performClick(); text("Select Tabs").performClick() }
+            "agent-slash-suggestions" -> { tag("agent.composer.collapsed").performClick(); tag("agent.composer.field").performTextInput("/") }
+            "agent-attachment-menu" -> { tag("agent.composer.collapsed").performClick(); tag("agent.composer.add").performClick() }
+            "agent-voice-mode" -> { tag("agent.composer.collapsed").performClick(); tag("agent.composer.add").performClick(); text("Voice Mode").performClick() }
+            "agent-filter-menu" -> compose.onNodeWithContentDescription("Filter").performClick()
+            "agent-search" -> compose.onNodeWithContentDescription("Search chats").performTextInput("Refactor")
+            "feed-filter-menu" -> compose.onNodeWithContentDescription("Filter").performClick()
+            "feed-show-more" -> compose.onNodeWithTag("feed.row.showMore").performClick()
+            "feed-reply-draft" -> compose.onNode(hasContentDescription("Reply")).performTextInput("A review reply")
+            "feed-artifacts-menu" -> { compose.onNodeWithContentDescription("Filter").performClick(); text("Files").performClick() }
+            "feed-new-events" -> compose.onNodeWithTag("feed.newPill").performClick()
+            else -> error("Unknown interaction $action")
         }
     }
 
@@ -148,10 +284,55 @@ class SceneCaptureTest {
         }
     }
 
+    // A single writer owns the captured bitmap until publication. The next
+    // takeScreenshot waits for it, so a slow encoder cannot build up a queue.
+    private class FrameWriter(private val directory: File, parallel: Boolean) : Closeable {
+        private val worker = if (parallel) Executors.newSingleThreadExecutor() else null
+        private var pending: Future<*>? = null
+
+        fun drain() {
+            val prior = pending ?: return
+            pending = null
+            prior.get()
+        }
+
+        fun save(scene: String, frame: Bitmap) {
+            fun encode() {
+                try {
+                    val temp = File(directory, "$scene.pending")
+                    temp.outputStream().buffered().use {
+                        check(frame.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                    check(temp.renameTo(File(directory, "$scene.png")))
+                } finally {
+                    frame.recycle()
+                }
+            }
+            if (worker == null) return encode()
+            try {
+                check(pending == null)
+                pending = worker.submit(Runnable { encode() })
+            } catch (failure: Throwable) {
+                frame.recycle()
+                throw failure
+            }
+        }
+
+        override fun close() {
+            try {
+                drain()
+            } finally {
+                worker?.shutdown()
+            }
+        }
+    }
+
     private fun capture(
         scenario: ActivityScenario<MainActivity>,
         scene: String,
         variant: String,
+        beforeScreenshot: () -> Unit = {},
+        afterInteraction: Boolean = false,
     ): Bitmap {
         val automation = runner.uiAutomation
         val wantsIme = scene.startsWith("email") || scene.startsWith("search") ||
@@ -161,6 +342,12 @@ class SceneCaptureTest {
         // A traversal alone does not guarantee the render thread has submitted
         // this window's frame to the compositor.
         awaitCommit(scenario)
+        if (!afterInteraction) {
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithTag("demo.entry.$scene", useUnmergedTree = true)
+                    .fetchSemanticsNodes().size == 1
+            }
+        }
         val animationMs = when {
             // The updating status is intentionally silent for the first ten seconds.
             scene == "agent-list-refreshing" -> 10_500L
@@ -173,7 +360,8 @@ class SceneCaptureTest {
         val requiresTerminal = scene == "terminal" || scene.startsWith("terminal-theme-") ||
             scene in setOf("terminal-long", "terminal-vim", "terminal-alt", "terminal-claude",
                 "terminal-claude-stream", "terminal-links", "terminal-streaming")
-        val expectedLabel = when (scene) {
+        val expectedLabel = if (afterInteraction) null else when (scene) {
+            "agent-incoming" -> "Please check the report."
             "workspaces" -> "2 need you" // The list plan returns asynchronously from shared Rust.
             "settings" -> "Search Settings"
             "appearance" -> "Appearance"
@@ -184,6 +372,7 @@ class SceneCaptureTest {
         }
         repeat(if (requiresTerminal) 48 else 16) { attempt ->
             waitForFrame(if (attempt == 0) animationMs else 250L)
+            beforeScreenshot()
             var ready = false
             scenario.onActivity { activity ->
                 val view = activity.window.decorView
@@ -270,10 +459,13 @@ class SceneCaptureTest {
         // glyphs. Check inside the grid so a blank first paint never qualifies.
         val top = if (terminal) image.height / 4 else image.height / 10
         val base = image.getPixel(left, top)
+        val row = IntArray(image.width)
         var contrast = 0
         for (y in top until image.height - top step 4) {
+            // One bitmap read per sampled scanline, preserving the exact sample grid.
+            image.getPixels(row, 0, image.width, 0, y, image.width, 1)
             for (x in left until image.width - left step 4) {
-                val pixel = image.getPixel(x, y)
+                val pixel = row[x]
                 if (kotlin.math.abs(Color.red(pixel) - Color.red(base)) > 30 ||
                     kotlin.math.abs(Color.green(pixel) - Color.green(base)) > 30 ||
                     kotlin.math.abs(Color.blue(pixel) - Color.blue(base)) > 30

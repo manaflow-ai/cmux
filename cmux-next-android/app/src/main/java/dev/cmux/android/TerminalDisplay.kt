@@ -25,6 +25,8 @@ internal class TerminalDisplay(
     private val backgroundArgb: Int,
 ) {
     private var web: WebView? = null
+    // Accessed on Main. A checkpoint only lives as long as its exact mirror.
+    val checkpoint = TerminalHybridCheckpoint()
     var viewport by mutableStateOf<TerminalGrid?>(null)
     var away by mutableStateOf(false)
     var alternate by mutableStateOf(false)
@@ -83,7 +85,10 @@ internal class TerminalDisplay(
         web?.evaluateJavascript(code, null)
     }
 
-    suspend fun write(event: TerminalEvent.Bytes) = withContext(Dispatchers.Main.immediate) {
+    suspend fun write(event: TerminalEvent.Bytes, source: TerminalPlace? = null) = withContext(Dispatchers.Main.immediate) {
+        // A cancellation, partial write or lost WebView invalidates the previous base.
+        // An event waiting in the reader queue is not yet part of the visible mirror.
+        checkpoint.clear()
         if (event.reset != null) sink?.missedOutput(clock())
         event.resize?.let { script("localResize(" + it.cols + "," + it.rows + ")") }
         sink?.output(event.data, clock())
@@ -111,6 +116,21 @@ internal class TerminalDisplay(
             }
             offset = end
         } while (offset < event.data.size)
+        if (source != null && event.hybridCursor != null && !failed) checkpoint.commit(source, event.hybridCursor)
+        Unit
+    }
+
+    var contentRevision by mutableStateOf(0L)
+        private set
+
+    fun readSearch(callback: (List<TerminalSearchRow>) -> Unit) {
+        web?.evaluateJavascript("searchRows()") { json ->
+            val data = runCatching { JSONArray(json) }.getOrNull() ?: return@evaluateJavascript
+            callback(List(data.length()) { i ->
+                val row = data.getJSONArray(i)
+                TerminalSearchRow(row.getString(0), row.getBoolean(1))
+            })
+        }
     }
 
     fun readLines(callback: (List<String>) -> Unit) {
@@ -128,6 +148,7 @@ internal class TerminalDisplay(
 
     /** No general JavaScript execution is exposed to the document. */
     private inner class Callbacks {
+        @JavascriptInterface fun changed() { lifetime.launch { contentRevision++ } }
         @JavascriptInterface fun failed() { lifetime.launch { failed = true } }
         @JavascriptInterface fun keys(encoded: String) {
             if (encoded.length > 2 * 1024 * 1024) return
@@ -209,6 +230,7 @@ internal class TerminalDisplay(
     }
 
     fun dispose() {
+        checkpoint.clear()
         lifetime.cancel()
         sink?.close()
         sink = null

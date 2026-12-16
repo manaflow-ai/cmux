@@ -29,6 +29,23 @@ private fun sampleInbox(): List<HomeConversation> {
     )
 }
 
+/** MacHomeFeed.seedNewMessageRows, including two Chiefs with the same name. */
+private fun sampleChiefDirectory(): List<HomeConversation> {
+    val now = Instant.now()
+    fun chief(id: String, name: String, preview: String, minutes: Long) = HomeConversation(
+        id, name, preview, if (id == "main") "Main · Mac Studio" else "Mac Studio",
+        chief = true, main = id == "main", activity = now.minusSeconds(minutes * 60),
+    )
+    return listOf(
+        chief("main", "Chief", "The nightly is green. Two flaky tests were retried.", 4),
+        chief("conv-builder", "Builder", "I opened the release branch and bumped the version.", 52),
+        chief("conv-reviewer", "Reviewer", "Three PRs are waiting for your review.", 60L * 26),
+        chief("conv-builder-2", "Builder", "Nightly packaging is done.", 60L * 50),
+        HomeConversation("conv-infra", "Infra", "Lawrence: the mini fleet is back up."),
+        HomeConversation("conv-design", "Design", "New tab bar mocks are in the folder."),
+    )
+}
+
 /** Keep an in-memory first window only for this account, team and Mac. */
 internal class HomeWindow {
     var rows: List<HomeConversation> = emptyList()
@@ -104,6 +121,7 @@ internal class ChiefHomeStore(
         if (demo) {
             rows = when (scene) {
                 "chief-home-empty", "chief-home-loading", "chief-home-error" -> emptyList()
+                "chief", "chief-menu", "chief-compose", "chief-compose-picked" -> sampleChiefDirectory()
                 "chief-compose-many" -> sampleInbox() + (1..25).map { index ->
                     HomeConversation("extra-$index", "Chief $index", detail = "MacBook Pro", chief = true)
                 }

@@ -1,28 +1,85 @@
 package dev.cmux.android
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** CloudGate.swift has no active Cloud entry point. Keep dormant screens available
  * to the explicit demo gallery, entirely separate from a signed-in account. */
 @Composable
 internal fun ChiefRoute(start: String, menu: () -> Unit, open: (String) -> Unit) {
     val demo = LocalDemo.current
+    val live = LocalLive.current
+    val identity = LocalIdentity.current
+    val prefs = LocalPrefs.current
+    val source = workspaceSource()
+    val focused by live.macId.collectAsState()
+    val mac = if (demo) null else focused
+    var link by rememberSaveable(start, demo) {
+        mutableStateOf(start.substringAfter(':', "").takeIf {
+            it.isNotBlank() && start.substringBefore(':') in setOf("conversation", "chief")
+        })
+    }
+    key(live, identity, source, source.team, demo, mac) {
+        val directory = rememberChiefDirectory(start, mac)
+        val inbox = if (demo) {
+            val scope = rememberCoroutineScope()
+            val fixture = if (start == "chief-turn-failed" && chiefDarkMode) "chief-turn-failed-dark" else start
+            remember(fixture) { ChiefInbox(ChiefSession(true, fixture, focused, null, live, identity, prefs, scope)) }
+        } else LocalChiefInbox.current
+        CompositionLocalProvider(LocalChiefDirectory provides directory, LocalChiefInbox provides inbox) {
+            ChiefDestinations(start, menu, open, link) { link = null }
+        }
+    }
+}
+
+@Composable
+private fun ChiefDestinations(
+    start: String, menu: () -> Unit, open: (String) -> Unit, link: String?, consumed: () -> Unit,
+) {
+    val demo = LocalDemo.current
+    val inbox = requireNotNull(LocalChiefDirectory.current).inbox
+    val primary = LocalChiefInbox.current?.session
+    val history = rememberSaveableStateHolder()
     var scene by rememberSaveable(start, demo) {
         mutableStateOf(when {
-            start == "home" -> "chief-home"
+            start == "home" || !demo && start.startsWith("chief-home") -> "chief"
             start.startsWith("chief:") || start.startsWith("conversation:") -> "chief"
             else -> start
         })
     }
-    var conversation by rememberSaveable(start, demo) {
-        mutableStateOf(start.substringAfter(':', "").takeIf { it.isNotBlank() && start.substringBefore(':') in setOf("conversation", "chief") })
-    }
+    var conversation by rememberSaveable(start, demo) { mutableStateOf<String?>(null) }
     var title by rememberSaveable(start, demo) { mutableStateOf("Chief") }
+    if (link != null) {
+        val context = LocalContext.current
+        val latest by rememberUpdatedState(inbox)
+        val session by rememberUpdatedState(primary)
+        LaunchedEffect(link) {
+            // A cold launch can receive its link before the focused Mac or
+            // its first inbox window. Match NotificationRouter's ten seconds.
+            val known = withTimeoutOrNull(10_000L) {
+                snapshotFlow {
+                    session?.conversationId == link || latest.rows.any { it.id == link }
+                }.first { it }
+            }
+            if (known == true) {
+                val other = chiefDestination(latest.rows, link, session?.conversationId)
+                conversation = other?.id
+                title = other?.title ?: "Chief"
+            } else {
+                Toast.makeText(context, "Couldn't find that link on your Macs.", Toast.LENGTH_LONG).show()
+            }
+            consumed()
+        }
+    }
     var draft by remember { mutableStateOf("") }
     val immersive = LocalImmersive.current
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -40,17 +97,31 @@ internal fun ChiefRoute(start: String, menu: () -> Unit, open: (String) -> Unit)
         onDispose { immersive(false) }
     }
     val back: () -> Unit = { scene = "chief" }
-    val navigate: (String) -> Unit = { if (it.startsWith("chief")) scene = it else open(it) }
-    BackHandler(scene != "chief" || conversation != null) {
-        if (scene != "chief") back() else {
-            conversation = null
-            title = "Chief"
-            scene = "chief-home"
+    val returnToRoot: () -> Unit = {
+        conversation = null
+        title = "Chief"
+        scene = "chief"
+        consumed()
+    }
+    val navigate: (String) -> Unit = { destination ->
+        when {
+            destination.startsWith("conversation:") -> {
+                val target = chiefDestination(inbox.rows, destination.substringAfter(':'), primary?.conversationId)
+                conversation = target?.id
+                title = target?.title ?: "Chief"
+                scene = "chief"
+                consumed()
+            }
+            destination.startsWith("chief") -> { consumed(); scene = destination }
+            else -> open(destination)
         }
+    }
+    BackHandler(scene != "chief" || conversation != null) {
+        if (scene != "chief") back() else returnToRoot()
     }
     when {
         isCloudGallery(BuildConfig.DEBUG, demo, scene) -> ChiefCloudRoute(scene, back, navigate)
-        scene.startsWith("chief-home") || scene.startsWith("chief-compose") -> {
+        demo && scene.startsWith("chief-home") || scene.startsWith("chief-compose") -> {
             ChiefHomeRoute(scene, menu, { id, name, text ->
                 if (id.startsWith("agent:")) open(id)
                 else {
@@ -67,12 +138,13 @@ internal fun ChiefRoute(start: String, menu: () -> Unit, open: (String) -> Unit)
         BuildConfig.DEBUG && (scene.startsWith("chief-call") || demo && scene.startsWith("chief-computer")) ->
             ChiefCallRoute(scene, back, navigate, conversation, title)
         else -> key(conversation, demo) {
-            val leading = if (conversation == null) menu else ({
-                conversation = null
-                title = "Chief"
-                scene = "chief-home"
-            })
-            ChiefConversation(scene, conversation, title, draft, leading, navigate)
+            if (conversation == null) {
+                history.SaveableStateProvider("primary") {
+                    ChiefConversation(scene, null, title, draft, menu, navigate)
+                }
+            } else {
+                ChiefConversation(scene, conversation, title, draft, returnToRoot, navigate)
+            }
             SideEffect { draft = "" }
         }
     }

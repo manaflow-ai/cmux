@@ -32,7 +32,7 @@ internal fun chiefHistoryKey(mac: String): String =
 internal fun chiefHistoryEncode(row: ChiefBubble): JSONObject? {
     // Sequence numbers identify rows committed by the Mac. Drafts and pending
     // optimistic bubbles remain solely in the outbox.
-    if (row.id.isBlank() || row.seq == null || row.pendingQuestions.isNotEmpty() || row.questions.isNotEmpty()) return null
+    if (row.id.isBlank() || row.seq == null) return null
     // Keep a bounded body. This is still useful for transcript search and
     // prevents one malformed model reply from consuming the entire vault.
     val body = if (row.retracted) "Message unsent" else safeChiefBody(row.body).take(CHIEF_HISTORY_MAX_ROW_BYTES)
