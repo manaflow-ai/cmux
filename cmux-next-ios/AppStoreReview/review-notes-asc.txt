@@ -2,7 +2,7 @@
 ## writes this file to App Store Connect: lines starting "##" are dropped, each {{NAME}} is
 ## filled from App Store Connect's App Review Information, and an empty value stops the run.
 ## Every double-quoted label must be a string the release app shows (tests/test_asc_review_package.py).
-The demo account is already paired with a demo Mac named MacBook Pro. You can review cmux without a Mac or VPN. The demo terminal and Chief use scripted replies. The demo browser loads pages on the device. On iPad, use the same steps in iPhone compatibility mode.
+The demo account is already paired with a demo Mac named MacBook Pro. You can review cmux without a Mac or VPN. The demo terminal and Chief use scripted replies. The demo browser loads pages on the device. On a wide iPad, the workspace list stays beside the selected workspace.
 
 Version 1.0.1 improves workspace loading and reconnection. Chief now has its own tab. There are no purchases or subscriptions.
 

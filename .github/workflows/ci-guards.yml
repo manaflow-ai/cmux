@@ -1925,6 +1925,7 @@ jobs:
         run: |
           python3 tests/test_ci_runs_on_values.py
           python3 tests/test_ci_runs_on_live_set.py
+          python3 tests/test_ci_glaeda_label_ratchet.py
           python3 scripts/cmux-next/check-single-host-fallbacks.py --advisory
 
       - name: Validate the INTERNAL iOS builder What to Test notes
@@ -2381,6 +2382,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_staging_journey_builds_bounded.py
 
+      - name: Check pinned Stable recovery
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_stable_resume.py
+
       - name: Validate registered ci stable next ui journey viewers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_stable_next_ui_journey_viewers.py
@@ -2560,6 +2565,8 @@ jobs:
           python3 tests/test_rc_no_same_sha_owner.py
           python3 tests/test_rc_tui_reuse.py
           python3 tests/test_react_apps_shard_fail_fast.py
+          python3 tests/test_release_ghostty_stage.py
+          python3 tests/test_release_publish_preflight.py
           python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_screen_share_budget_gate.py
           python3 tests/test_screen_stream_eval_host_class.py
@@ -2606,11 +2613,13 @@ jobs:
           python3 tests/test_nightly_prebuild_sticky_builder.py || status=1
           python3 tests/test_nightly_rc_dry_publishes_nothing.py || status=1
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py || status=1
+          python3 tests/test_nightly_rc_resume_selector.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
           python3 tests/test_rc_intel_dry_run_touches_no_channel.py || status=1
           python3 tests/test_rc_no_same_sha_owner.py || status=1
           python3 tests/test_release_rc_helpers.py || status=1
+          bash tests/test_ci_release_rust_preflight.sh || status=1
           python3 tests/test_secret_jobs_owned_only_overflow.py || status=1
           exit "$status"
 
@@ -3071,7 +3080,9 @@ jobs:
 
       - name: Validate the stable appcast composer
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
-        run: python3 tests/test_compose_stable_appcast.py
+        run: |
+          python3 tests/test_compose_stable_appcast.py
+          python3 -IB tests/test_ci_public_release_preparation.py
 
       - name: Validate Homebrew cask macOS dependency syntax
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
