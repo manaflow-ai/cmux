@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_nightly_github_script_retries.py"
+lane = "linux-guard"

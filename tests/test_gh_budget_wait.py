@@ -1023,7 +1023,10 @@ class WorkflowTests(unittest.TestCase):
     def test_prepare_builds_when_its_reuse_probe_is_refused(self) -> None:
         for name in ("prepare-nightly-variant-primary", "prepare-nightly-variant"):
             probe = next(s for s in self.jobs[name]["steps"] if s.get("id") == "reuse")["run"]
-            self.assertIn('if ! count="$(gh api', probe, name)
+            # The probe retries a transient refusal a bounded number of times, then builds here.
+            self.assertIn('count="$(gh api', probe, name)
+            self.assertIn("for attempt in 1 2 3; do", probe, name)
+            self.assertIn('if [ -z "$count" ]; then', probe, name)
             self.assertIn("count=0", probe, name)
 
 
