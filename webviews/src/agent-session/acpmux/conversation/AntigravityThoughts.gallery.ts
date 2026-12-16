@@ -23,10 +23,9 @@ const antigravity = (items: Parameters<typeof activity>[0]) =>
 /// Opens the "Working for" fold, so the turn's thoughts and calls draw (a folded turn hides both, and the
 /// picture could not tell a kept thought from a dropped one).
 const openWorking: Play = async (ctx) => {
-  const closed = ctx.document.querySelector<HTMLElement>(".cv-worked[aria-expanded='false']");
-  if (!closed) return;
-  closed.click();
-  await ctx.waitFor(() => closed.getAttribute("aria-expanded") === "true", { capMs: 10_000 });
+  await ctx.click({ text: /^Working for/ });
+  // The first call draws in either case; a kept thought draws above it.
+  await ctx.waitFor(() => ctx.document.body.textContent?.includes("file0.ts"), { capMs: 10_000 });
 };
 
 export default agentPaneEntry({
