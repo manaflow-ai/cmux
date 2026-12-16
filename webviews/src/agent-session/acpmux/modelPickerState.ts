@@ -452,7 +452,9 @@ export function resolvePostHealthSetupStep({
   setupLogin?: string;
   fallbackLogin?: string;
 }): PostHealthSetupStep {
-  if (!checked && isTransportConnectError(healthError)) {
+  // When a signed-out pick already carries an explicit `setupLogin` (and ran no install),
+  // a missing/unconnected `harness.health` probe falls through to sign-in instead of blocking it.
+  if (!checked && isTransportConnectError(healthError) && (hadInstall || !setupLogin)) {
     return { kind: "failed", reasonKey: "error.connectFailed" };
   }
   if (
