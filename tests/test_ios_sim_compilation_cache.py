@@ -87,6 +87,32 @@ class IosSimCompilationCacheTests(unittest.TestCase):
             self.assertNotIn("COMPILER_INDEX_STORE_ENABLE=NO", index_on)
             self.assertIn("COMPILATION_CACHE_ENABLE_CACHING=YES", index_on)
 
+    def test_kit_test_build_keeps_real_source_paths(self) -> None:
+        # Kit tests read the package's sources through #filePath; a project prefix map turns it into /^src/...
+        # (step d78055fe, 2026-12-15). The kit build keeps the cache but no map that rewrites its own paths.
+        self.assertIn('ios_sim_compilation_cache_settings "$dd_root/dd-test"\n  ios_sim_keep_source_paths\n', self.text)
+        fn = extract_function(self.text, "ios_sim_keep_source_paths")
+
+        def run(settings: list[str]) -> list[str]:
+            quoted = " ".join("'" + x + "'" for x in settings)
+            cmd = (f"set -euo pipefail; sim_cache_settings=({quoted})\n{fn}\nios_sim_keep_source_paths\n"
+                   "printf '%s\\n' \"${sim_cache_settings[@]}\"")
+            res = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            return res.stdout.splitlines()
+
+        self.assertEqual(run([
+            "COMPILER_INDEX_STORE_ENABLE=NO", "COMPILATION_CACHE_ENABLE_CACHING=YES",
+            "SWIFT_ENABLE_PREFIX_MAPPING=YES", "SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES",
+            "CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES", "SWIFT_OTHER_PREFIX_MAPPINGS=/r=/^repo /d=/^dd",
+            "CLANG_OTHER_PREFIX_MAPPINGS=/r=/^repo /d=/^dd", "COMPILATION_CACHE_CAS_PATH=/c/cas",
+        ]), [
+            "COMPILER_INDEX_STORE_ENABLE=NO", "COMPILATION_CACHE_ENABLE_CACHING=YES",
+            "SWIFT_ENABLE_PREFIX_MAPPING=YES", "COMPILATION_CACHE_CAS_PATH=/c/cas",
+            "SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=NO", "CLANG_ENABLE_PROJECT_PREFIX_MAPPING=NO",
+        ])
+        self.assertEqual(run([]), ["SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=NO", "CLANG_ENABLE_PROJECT_PREFIX_MAPPING=NO"])
+
     @unittest.skipUnless(platform.system() == "Darwin", "APFS CoW cp -cR is macOS-specific")
     def test_apfs_cow_source_packages_seeding(self) -> None:
         fn = extract_function(self.text, "ios_sim_seed_source_packages")

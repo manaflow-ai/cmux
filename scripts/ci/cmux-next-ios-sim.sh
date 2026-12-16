@@ -1464,6 +1464,25 @@ ios_sim_compilation_cache_settings() {
       sim_cache_settings+=(COMPILATION_CACHE_CAS_PATH="$root/.build/compilation-cache")
   fi
 }
+# ios_sim_keep_source_paths: drop the prefix maps from sim_cache_settings and turn project mapping off, for
+# the CmuxMobileKit test build. With SWIFT_ENABLE_PROJECT_PREFIX_MAPPING the package's own directory compiles as
+# /^src (and the checkout root as /^repo through *_OTHER_PREFIX_MAPPINGS), so #filePath in a test is
+# "/^src/Tests/..." and every test that reads the package's sources from beside its own file failed with "no such
+# file" (step d78055fe, 2026-12-15: 16 of 19 failures, e.g. NSFilePath=/^src/Sources/CmuxMobileWorkspaces/
+# WorkspaceScreen.swift). The cache stays on: the kit build still hits at the same checkout and DerivedData path
+# (a warm slot), only not across paths. Guard: tests/test_ios_sim_compilation_cache.py.
+ios_sim_keep_source_paths() {
+  local kept=() setting
+  for setting in ${sim_cache_settings[@]+"${sim_cache_settings[@]}"}; do
+    case "$setting" in
+      SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=*|CLANG_ENABLE_PROJECT_PREFIX_MAPPING=*) ;;
+      SWIFT_OTHER_PREFIX_MAPPINGS=*|CLANG_OTHER_PREFIX_MAPPINGS=*) ;;
+      *) kept+=("$setting") ;;
+    esac
+  done
+  kept+=(SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=NO CLANG_ENABLE_PROJECT_PREFIX_MAPPING=NO)
+  sim_cache_settings=("${kept[@]}")
+}
 # ios_sim_dd_guard DIR: a kept DerivedData builds cold when a binary target's headers changed since its
 # last build (xcode_binary_module_guard, as check-release-compile.sh does). A fetch that failed on every
 # try is infrastructure: exit 75, no verdict.
@@ -2062,6 +2081,7 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # whatever it says. Any other failure is the verdict. Tested by tests/test_ios_sim_warm_dd.py (ci-guards.yml).
   ios_sim_seed_source_packages "$dd_root/dd-test"
   ios_sim_compilation_cache_settings "$dd_root/dd-test"
+  ios_sim_keep_source_paths
   kit_xcb=(-scheme CmuxMobileKit-Package -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO
     -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet
     ${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
