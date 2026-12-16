@@ -32,16 +32,16 @@ struct EmailSignInSheet: View {
                 // Scrolls at large text sizes; the CTA stays above the keyboard.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("What's your email?")
+                        Text("What's your email?", bundle: .module)
                             .font(theme.type.sheetTitle)
                             .foregroundStyle(theme.colors.label)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text("We'll send you a code to sign in.")
+                        Text("We'll send you a code to sign in.", bundle: .module)
                             .font(theme.type.rowSubtitle)
                             .foregroundStyle(theme.colors.label2)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 6)
-                        TextField("Email", text: $email, prompt: Text(verbatim: "name@example.com").foregroundStyle(theme.colors.label3))
+                        TextField(String(localized: "Email", bundle: .module), text: $email, prompt: Text(verbatim: "name@example.com").foregroundStyle(theme.colors.label3))
                             .textContentType(.emailAddress)
                             .keyboardType(.emailAddress)
                             .textInputAutocapitalization(.never)
@@ -60,7 +60,7 @@ struct EmailSignInSheet: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 // The next screen says a code was sent.
-                PrimaryCapsule("Continue", action: send)
+                PrimaryCapsule(String(localized: "Continue", bundle: .module), action: send)
                     .disabled(!isValidEmail)
                     .padding(.top, 12)
                     .padding(.bottom, 12)
@@ -70,7 +70,7 @@ struct EmailSignInSheet: View {
             .modifier(SignInSheetBackground())
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Close", systemImage: "xmark") { dismiss() }
+                    Button(String(localized: "Close", bundle: .module), systemImage: "xmark") { dismiss() }
                 }
             }
             .navigationDestination(for: String.self) { address in
@@ -163,11 +163,11 @@ struct EmailCodeStep: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Check your email")
+            Text("Check your email", bundle: .module)
                 .font(theme.type.sheetTitle)
                 .foregroundStyle(theme.colors.label)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Enter the code we sent to \(email).")
+            Text("Enter the code we sent to \(email).", bundle: .module)
                 .font(theme.type.rowSubtitle)
                 .foregroundStyle(theme.colors.label2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -192,7 +192,7 @@ struct EmailCodeStep: View {
                 let remaining = max(0, Int(resendAvailableAt.timeIntervalSince(context.date).rounded(.up)))
                 HStack {
                     Spacer()
-                    TextCTA(remaining > 0 ? "Resend in 0:\(String(format: "%02d", remaining))" : "Resend code") { resend() }
+                    TextCTA(remaining > 0 ? String(localized: "Resend in 0:\(String(format: "%02d", remaining))", bundle: .module) : String(localized: "Resend code", bundle: .module)) { resend() }
                         .disabled(remaining > 0)
                         .opacity(remaining > 0 ? 0.4 : 1)
                     Spacer()
@@ -201,7 +201,7 @@ struct EmailCodeStep: View {
             .padding(.top, 20)
             HStack {
                 Spacer()
-                TextCTA("Use a different email", action: useDifferentEmail)
+                TextCTA(String(localized: "Use a different email", bundle: .module), action: useDifferentEmail)
                 Spacer()
             }
         }
@@ -222,7 +222,7 @@ struct EmailCodeStep: View {
                 try await delivery?.value
                 try await auth.verifyCode(value)
             } catch {
-                self.error = CmuxMobileAuthModel.message(for: error) ?? "That code didn't work. Try again."
+                self.error = CmuxMobileAuthModel.message(for: error) ?? String(localized: "That code didn't work. Try again.", bundle: .module)
                 theme.haptics.error()
                 shakes += 1
                 code = ""

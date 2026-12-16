@@ -20,14 +20,25 @@ public struct CmuxMobileCapsuleSize: Sendable, Hashable {
 /// Pressed: 0.85 opacity and 0.98
 /// scale; disabled: the same capsule at 40%; loading: spinner, width kept.
 public struct PrimaryCapsule: View {
-    let title: LocalizedStringKey
+    let title: Text
     let systemImage: String?
     let size: CmuxMobileCapsuleSize
     let isLoading: Bool
     let action: () -> Void
 
     public init(_ title: LocalizedStringKey, systemImage: String? = nil, size: CmuxMobileCapsuleSize = .large, isLoading: Bool = false, action: @escaping () -> Void) {
-        self.title = title
+        self.init(text: Text(title), systemImage: systemImage, size: size, isLoading: isLoading, action: action)
+    }
+
+    /// A title already resolved, as a package's own catalog gives it (`String(localized:bundle: .module)`):
+    /// drawn as it is. A literal through the key initializer looks in the app's main bundle.
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ title: S, systemImage: String? = nil, size: CmuxMobileCapsuleSize = .large, isLoading: Bool = false, action: @escaping () -> Void) {
+        self.init(text: Text(verbatim: String(title)), systemImage: systemImage, size: size, isLoading: isLoading, action: action)
+    }
+
+    private init(text: Text, systemImage: String?, size: CmuxMobileCapsuleSize, isLoading: Bool, action: @escaping () -> Void) {
+        self.title = text
         self.systemImage = systemImage
         self.size = size
         self.isLoading = isLoading
@@ -45,13 +56,23 @@ public struct PrimaryCapsule: View {
 
 /// Glass capsule with `label` text.
 public struct SecondaryCapsule: View {
-    let title: LocalizedStringKey
+    let title: Text
     let systemImage: String?
     let size: CmuxMobileCapsuleSize
     let action: () -> Void
 
     public init(_ title: LocalizedStringKey, systemImage: String? = nil, size: CmuxMobileCapsuleSize = .large, action: @escaping () -> Void) {
-        self.title = title
+        self.init(text: Text(title), systemImage: systemImage, size: size, action: action)
+    }
+
+    /// A title already resolved (see ``PrimaryCapsule``), drawn as it is.
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ title: S, systemImage: String? = nil, size: CmuxMobileCapsuleSize = .large, action: @escaping () -> Void) {
+        self.init(text: Text(verbatim: String(title)), systemImage: systemImage, size: size, action: action)
+    }
+
+    private init(text: Text, systemImage: String?, size: CmuxMobileCapsuleSize, action: @escaping () -> Void) {
+        self.title = text
         self.systemImage = systemImage
         self.size = size
         self.action = action
@@ -74,17 +95,24 @@ public struct SecondaryCapsule: View {
 
 /// A plain text button in `label`, `cta` font.
 public struct TextCTA: View {
-    let title: LocalizedStringKey
+    let title: Text
     let action: () -> Void
 
     public init(_ title: LocalizedStringKey, action: @escaping () -> Void) {
-        self.title = title
+        self.title = Text(title)
+        self.action = action
+    }
+
+    /// A title already resolved (see ``PrimaryCapsule``), drawn as it is.
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ title: S, action: @escaping () -> Void) {
+        self.title = Text(verbatim: String(title))
         self.action = action
     }
 
     public var body: some View {
         Button(action: action) {
-            Text(title)
+            title
                 .font(theme.type.cta)
                 .foregroundStyle(theme.colors.label)
                 .frame(minHeight: 44)
@@ -95,7 +123,7 @@ public struct TextCTA: View {
 }
 
 private struct CapsuleLabel: View {
-    let title: LocalizedStringKey
+    let title: Text
     let systemImage: String?
     let isLoading: Bool
     let spinnerTint: Color
@@ -104,7 +132,7 @@ private struct CapsuleLabel: View {
         ZStack {
             HStack(spacing: 8) {
                 if let systemImage { Image(systemName: systemImage) }
-                Text(title)
+                title
             }
             .opacity(isLoading ? 0 : 1)
             if isLoading {

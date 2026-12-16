@@ -67,7 +67,7 @@ private struct ChecklistPermissions: View {
                 ChangeLaterNote()
             }
         } actions: {
-            PrimaryCapsule("Continue") { end(model.apply()) }
+            PrimaryCapsule(String(localized: "Continue", bundle: .module)) { end(model.apply()) }
                 .accessibilityIdentifier("permissions.continue")
         }
     }
@@ -96,7 +96,7 @@ private struct CardsPermissions: View {
         .animation(theme.motion.smooth.animation.unlessReduceMotion, value: model.cardIndex)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Skip") { end(model.apply()) }
+                Button(String(localized: "Skip", bundle: .module)) { end(model.apply()) }
                     .accessibilityIdentifier("permissions.cards.skip")
             }
         }
@@ -123,11 +123,11 @@ private struct CardsPermissions: View {
             .frame(maxWidth: 360)
         } actions: {
             // Turn On… where iOS shows its alert next (HIG: not "Allow", and say the alert follows).
-            PrimaryCapsule(card.isSystem ? LocalizedStringKey("Turn On…") : LocalizedStringKey("Turn On"), isLoading: busy) {
+            PrimaryCapsule(card.isSystem ? String(localized: "mobile.onboarding.permissions.turnOnSystem", defaultValue: "Turn On…", bundle: .module) : String(localized: "Turn On", bundle: .module), isLoading: busy) {
                 answer(turnOn: true)
             }
             .accessibilityIdentifier("permissions.cards.turn-on")
-            TextCTA("Not Now") { answer(turnOn: false) }
+            TextCTA(String(localized: "mobile.onboarding.permissions.notNow", defaultValue: "Not Now", bundle: .module)) { answer(turnOn: false) }
                 .disabled(busy)
                 .accessibilityIdentifier("permissions.cards.not-now")
         }
@@ -144,7 +144,7 @@ private struct CardsPermissions: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Step \(model.cardIndex + 1) of \(model.cards.count)"))
+        .accessibilityLabel(Text("Step \(model.cardIndex + 1) of \(model.cards.count)", bundle: .module))
         .accessibilityIdentifier("permissions.cards.progress")
     }
 
@@ -177,7 +177,7 @@ private struct RecommendedPermissions: View {
                 } else {
                     PageLine("Use Recommended turns these on. iOS asks about notifications and the local network next.")
                     PermissionGroup(permissions: model.recommendedHere) { row($0) }
-                    Button("Customize…") {
+                    Button(String(localized: "Customize…", bundle: .module)) {
                         withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { model.customizing = true }
                     }
                     .font(theme.type.cta)
@@ -190,15 +190,15 @@ private struct RecommendedPermissions: View {
             }
         } actions: {
             if model.customizing {
-                PrimaryCapsule("Continue") { end(model.apply()) }
+                PrimaryCapsule(String(localized: "Continue", bundle: .module)) { end(model.apply()) }
                     .accessibilityIdentifier("permissions.continue")
             } else {
-                PrimaryCapsule("Use Recommended", isLoading: model.working) {
+                PrimaryCapsule(String(localized: "Use Recommended", bundle: .module), isLoading: model.working) {
                     Task { end(await model.useRecommended()) }
                 }
                 .accessibilityIdentifier("permissions.recommended.use")
             }
-            TextCTA("Not Now") { end(model.skip()) }
+            TextCTA(String(localized: "mobile.onboarding.permissions.notNow", defaultValue: "Not Now", bundle: .module)) { end(model.skip()) }
                 .disabled(model.working)
                 .accessibilityIdentifier("permissions.recommended.not-now")
         }
@@ -224,8 +224,8 @@ private struct RecommendedPermissions: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.cmuxPressFill)
-            .accessibilityValue(Text(open ? "Details shown" : "Details hidden"))
-            .accessibilityHint(Text("Shows what it turns on"))
+            .accessibilityValue(Text(open ? String(localized: "Details shown", bundle: .module) : String(localized: "Details hidden", bundle: .module)))
+            .accessibilityHint(Text("Shows what it turns on", bundle: .module))
             .accessibilityIdentifier("permissions.recommended.details.\(permission.rawValue)")
             if open {
                 Text(permission.details)
@@ -253,16 +253,16 @@ private struct MinimalPermissions: View {
             VStack(spacing: 14) {
                 PageLine("Nothing to go through here: cmux asks for each permission the first time you use what needs it. One thing you can turn on now:")
                 PermissionGroup(permissions: model.offered) { PermissionSwitchRow(permission: $0, model: model) }
-                Text("Optional. You can change it later in Settings.")
+                Text("Optional. You can change it later in Settings.", bundle: .module)
                     .font(theme.type.meta)
                     .foregroundStyle(theme.colors.label2)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
         } actions: {
-            PrimaryCapsule("Continue") { end(model.apply()) }
+            PrimaryCapsule(String(localized: "Continue", bundle: .module)) { end(model.apply()) }
                 .accessibilityIdentifier("permissions.continue")
-            TextCTA("Skip") { end(model.skip()) }
+            TextCTA(String(localized: "Skip", bundle: .module)) { end(model.skip()) }
                 .accessibilityIdentifier("permissions.minimal.skip")
         }
     }
@@ -350,7 +350,7 @@ private struct PageLine: View {
     init(_ text: LocalizedStringKey) { self.text = text }
 
     var body: some View {
-        Text(text)
+        Text(text, bundle: .module)
             .font(theme.type.rowSubtitle)
             .foregroundStyle(theme.colors.label2)
             .multilineTextAlignment(.center)
@@ -362,7 +362,7 @@ private struct PageLine: View {
 /// "You can change these in Settings." under the switches (HIG: changeable later).
 private struct ChangeLaterNote: View {
     var body: some View {
-        Text("You can change these in Settings.")
+        Text("You can change these in Settings.", bundle: .module)
             .font(theme.type.meta)
             .foregroundStyle(theme.colors.label2)
             .multilineTextAlignment(.center)

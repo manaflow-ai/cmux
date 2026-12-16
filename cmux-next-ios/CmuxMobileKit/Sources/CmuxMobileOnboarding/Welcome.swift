@@ -214,17 +214,17 @@ public struct WelcomeView: View {
         return GlassEffectContainer(spacing: 0) {
             VStack(spacing: theme.metrics.ctaWelcomeGap) {
                 if apple {
-                    ProviderButton(title: "Continue with Apple", isPrimary: true, isBusy: auth.busyProvider == .apple, signInBusy: auth.isBusy) {
+                    ProviderButton(title: String(localized: "Continue with Apple", bundle: .module), isPrimary: true, isBusy: auth.busyProvider == .apple, signInBusy: auth.isBusy) {
                         Image(systemName: "apple.logo").font(.system(size: icon + 1, weight: .medium))
                     } action: { signIn(.apple) }
                 }
-                ProviderButton(title: "Continue with Google", isPrimary: !apple, isBusy: auth.busyProvider == .google, signInBusy: auth.isBusy) {
+                ProviderButton(title: String(localized: "Continue with Google", bundle: .module), isPrimary: !apple, isBusy: auth.busyProvider == .google, signInBusy: auth.isBusy) {
                     Image("GoogleLogo", bundle: .module).resizable().frame(width: icon, height: icon)
                 } action: { signIn(.google) }
-                ProviderButton(title: "Continue with GitHub", isPrimary: false, isBusy: auth.busyProvider == .github, signInBusy: auth.isBusy) {
+                ProviderButton(title: String(localized: "Continue with GitHub", bundle: .module), isPrimary: false, isBusy: auth.busyProvider == .github, signInBusy: auth.isBusy) {
                     Image("GitHubLogo", bundle: .module).renderingMode(.template).resizable().frame(width: icon, height: icon)
                 } action: { signIn(.github) }
-                ProviderButton(title: "Continue with email", isPrimary: false, isBusy: false, signInBusy: auth.isBusy) {
+                ProviderButton(title: String(localized: "Continue with email", bundle: .module), isPrimary: false, isBusy: false, signInBusy: auth.isBusy) {
                     Image(systemName: "envelope").font(.system(size: icon - 1, weight: .medium))
                 } action: {
                     auth.errorMessage = nil
@@ -272,7 +272,7 @@ public struct WelcomeView: View {
 
     /// The legal line, its links underlined.
     private static let legalText: AttributedString = {
-        var text = (try? AttributedString(markdown: String(localized: "By continuing, you agree to the [Terms](https://cmux.com/terms-of-service) and [Privacy Policy](https://cmux.com/privacy-policy)."))) ?? AttributedString()
+        var text = (try? AttributedString(markdown: String(localized: "By continuing, you agree to the [Terms](https://cmux.com/terms-of-service) and [Privacy Policy](https://cmux.com/privacy-policy).", bundle: .module))) ?? AttributedString()
         for run in text.runs where run.link != nil {
             text[run.range].underlineStyle = .single
         }
@@ -387,7 +387,8 @@ struct CmuxLogoMark: View {
 /// and dragging off cancels. Busy shows a spinner in place of the icon;
 /// while any sign-in runs, the other rows are disabled.
 private struct ProviderButton<Icon: View>: View {
-    let title: LocalizedStringKey
+    /// Already in the phone's language (this package's catalog).
+    let title: String
     let isPrimary: Bool
     let isBusy: Bool
     /// A sign-in is running (this row's or another's).
@@ -405,12 +406,14 @@ private struct ProviderButton<Icon: View>: View {
         return Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 ZStack {
-                    icon().opacity(isBusy ? 0 : 1)
+                    // The logo or glyph is decoration: the title names the way to sign in. An SF
+                    // Symbol brings its own label ("E-Mail Empfangen" for envelope on a German phone).
+                    icon().opacity(isBusy ? 0 : 1).accessibilityHidden(true)
                     if isBusy { CmuxSpinner(tint: isPrimary ? theme.colors.neutralOnAccent.color : theme.colors.label.color, role: .button) }
                 }
                 .frame(width: min(iconSlot, 30), height: min(iconSlot, 30))
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + lift }
-                Text(title)
+                Text(verbatim: title)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
