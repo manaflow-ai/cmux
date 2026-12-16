@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cmux-next.yml's landing compile: every feat-cmux-next landing compiles the DEV Release app at once.
+"""The landing compile (cmux-next-dev-landing.yml, split out of cmux-next.yml for its size): every feat-cmux-next landing compiles the DEV Release app at once.
 
 dev-landing-place (scripts/ci/dev_landing_place.py) picks the owned Mac whose cache is nearest,
 dev-landing-compile compiles there and records the app under the reuse key the DEV run reads,
@@ -8,6 +8,7 @@ landings only, never cancelled, one producer of a landing's DEV app, never Black
 """
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -36,7 +37,10 @@ def runner(job) -> str:
 class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.jobs = yaml.load(inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text()), Loader=yaml.BaseLoader)["jobs"]
+        # The landing jobs live in cmux-next-dev-landing.yml; the DEV run's jobs they pair with stay in cmux-next.yml.
+        def jobs(name):
+            return yaml.load(inline_steps((ROOT / ".github/workflows" / name).read_text()), Loader=yaml.BaseLoader)["jobs"]
+        cls.jobs = {**jobs("cmux-next-dev-landing.yml"), **jobs("cmux-next.yml")}
 
     def test_only_feat_cmux_next_landings_run_it(self):
         condition = self.jobs["dev-landing-place"]["if"]
@@ -108,10 +112,10 @@ class WorkflowTests(unittest.TestCase):
         place_env = {s.get("id"): s for s in job["steps"]}["place"]["env"]
         self.assertEqual(place_env["NIGHTLY_LABEL"],
                          "${{ vars.CI_DEV_COMPILE_NIGHTLY_RUNNER || 'mac-nightly' }}")
-        runs_on = workflow_jobs.single_runs_on(self.jobs["cmux-scheme-compile"])
+        runs_on = self.jobs["cmux-scheme-compile"]["runs-on"]
         self.assertIn("needs.dev-daily-place.outputs.runs_on != '' && fromJSON(needs.dev-daily-place.outputs.runs_on)", runs_on)
         self.assertNotIn("github.run_attempt == 1 && needs.dev-daily-place", runs_on)
-        env_runner = workflow_jobs.effective_env(None, self.jobs["cmux-scheme-compile"])["CMUX_NEXT_RUNNER"]
+        env_runner = self.jobs["cmux-scheme-compile"]["env"]["CMUX_NEXT_RUNNER"]
         self.assertNotIn("github.run_attempt == 1 && needs.dev-daily-place", env_runner)
         # Only when the compile runs: its own tree condition, word for word.
         compile_if = self.jobs["cmux-scheme-compile"]["if"]
@@ -175,6 +179,77 @@ class WorkflowTests(unittest.TestCase):
         landing = self.jobs["dev-landing-place"]["if"]
         self.assertIn("github.repository == 'manaflow-ai/cmux'", landing)
         self.assertIn("format('{0}', vars.CMUX_NEXT_DEV_LANDING_COMPILE) != '0'", landing)
+
+
+# The split (cmux-next-dev-landing.yml out of cmux-next.yml). cmux-next-dev-landing.yml is a part of cmux-next.yml, split out so cmux-next.yml stays under GitHub's workflow size
+# limit (tests/test_ci_workflow_file_size.py). It is a second top-level workflow, not a reusable one: a called
+# workflow's check runs are named "caller / callee", and the gates match the bare job names.
+#
+# These keep the split a split: the landing file starts on the same feat-cmux-next pushes with the same env, its jobs
+# keep their check names, and no job in either file needs or reads a job of the other, so each file's run graph is
+# whole on its own. A job moves to the landing file only with its whole needs component.
+WORKFLOWS = ROOT / ".github" / "workflows"
+NEXT = WORKFLOWS / "cmux-next.yml"
+LANDING = WORKFLOWS / "cmux-next-dev-landing.yml"
+# The check-run names the gates and scripts read (scripts/ci/base_red_excuse.py, dev_landing_place.py).
+LANDING_NAMES = {
+    "dev-landing-place": "cmux NEXT DEV landing placement",
+    "dev-landing-compile": "cmux NEXT DEV Release compile (landing)",
+}
+NEEDS_READ = re.compile(r"\bneeds\.([A-Za-z0-9_-]+)\.")
+
+
+def load_workflow(path: Path) -> dict:
+    # BaseLoader: `on` stays the key "on", and every scalar stays the text written.
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+
+def needs_of(job: dict) -> set[str]:
+    value = job.get("needs") or []
+    named = {value} if isinstance(value, str) else set(value)
+    return named | set(NEEDS_READ.findall(yaml.safe_dump(job)))
+
+
+class DevLandingSplit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.next = load_workflow(NEXT)
+        cls.landing = load_workflow(LANDING)
+
+    def test_the_landing_jobs_keep_their_check_names(self) -> None:
+        jobs = self.landing["jobs"]
+        self.assertEqual(set(jobs), set(LANDING_NAMES))
+        for job_id, name in LANDING_NAMES.items():
+            self.assertEqual(jobs[job_id]["name"], name)
+
+    def test_no_job_is_in_both_files(self) -> None:
+        both = set(self.next["jobs"]) & set(self.landing["jobs"])
+        self.assertEqual(both, set())
+
+    def test_no_job_needs_or_reads_a_job_of_the_other_file(self) -> None:
+        for mine, other in ((self.landing, self.next), (self.next, self.landing)):
+            foreign = set(other["jobs"]) - set(mine["jobs"])
+            for job_id, job in mine["jobs"].items():
+                with self.subTest(job=job_id):
+                    self.assertEqual(needs_of(job) & foreign, set())
+
+    def test_it_starts_on_the_same_feat_cmux_next_pushes(self) -> None:
+        mine, theirs = self.landing["on"], self.next["on"]
+        self.assertEqual(set(mine), {"push"}, "the landing jobs only ever run on a push")
+        self.assertEqual(mine["push"]["branches"], ["feat-cmux-next"])
+        self.assertIn("feat-cmux-next", theirs["push"]["branches"])
+        self.assertEqual(mine["push"].get("paths"), theirs["push"].get("paths"))
+        self.assertEqual(mine["push"].get("paths-ignore"), theirs["push"].get("paths-ignore"))
+
+    def test_it_runs_with_the_same_env_and_permissions(self) -> None:
+        self.assertEqual(self.landing["env"], self.next["env"])
+        self.assertEqual(self.landing["permissions"], self.next["permissions"])
+
+    def test_its_placement_runs_only_on_a_push(self) -> None:
+        # Each landing job lays ci-stable scripts/ci itself with .github/actions/ci-infra-lay (RFD 0284).
+        jobs = self.landing["jobs"]
+        self.assertIn("github.event_name == 'push'", jobs["dev-landing-place"]["if"])
+
 
 
 if __name__ == "__main__":

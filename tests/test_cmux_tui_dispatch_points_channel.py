@@ -13,10 +13,7 @@ import unittest
 
 import yaml
 
-import sys  # noqa: E402
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this file's siblings, under `python3 -I` too
-from test_cmux_tui_tree_critical_path import evaluate  # noqa: E402
+from test_cmux_tui_tree_critical_path import evaluate
 from test_ci_reused_sparse_checkout import Fixture, git, git_fixture_env
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,6 +35,37 @@ class DispatchPointsChannel(unittest.TestCase):
         self.assertIn("needs.publish-tree-tested.result != 'failure'", self.job["if"])
         run = "\n".join(s.get("run", "") for s in self.job["steps"])
         self.assertIn("scripts/ci/cmux-tui-point-channel.sh feat-cmux-next", run)
+
+
+class RcDryRunPointsNoChannel(unittest.TestCase):
+    """The RC Intel dry run publishes nothing: its feat-cmux-next dispatch queued a point that a newer push's
+    point replaced in the one-slot point group, and GitHub cancelled the dry run (run 49067183519, 2026-12-13)."""
+
+    def setUp(self):
+        with open(WORKFLOW, encoding="utf-8") as f:
+            self.jobs = yaml.safe_load(f)["jobs"]
+        self.step = next(s for s in self.jobs["publish-tree-tested"]["steps"] if s.get("id") == "point")
+
+    def values(self, rc_dry):
+        return {
+            "github.repository": "manaflow-ai/cmux",
+            "github.event_name": "workflow_dispatch",
+            "github.ref": "refs/heads/feat-cmux-next",
+            "inputs.rc_dry": rc_dry,
+            "needs.tree-preflight.result": "success",
+            "needs.publish-tree-tested.result": "success",
+            "needs.publish-tree-tested.outputs.pointed": "",
+        }
+
+    def test_an_rc_dry_dispatch_points_nothing(self):
+        for name, cond in (("job", self.jobs["point-feat-channel"]["if"]), ("step", self.step["if"])):
+            with self.subTest(name):
+                self.assertFalse(evaluate(cond, self.values("intel")))
+
+    def test_an_ordinary_dispatch_still_points(self):
+        for name, cond in (("job", self.jobs["point-feat-channel"]["if"]), ("step", self.step["if"])):
+            with self.subTest(name):
+                self.assertTrue(evaluate(cond, self.values("")))
 
 
 class MarkerJobPoints(unittest.TestCase):
@@ -87,7 +115,8 @@ class KeeperWhilePublisherRuns(unittest.TestCase):
                               "needs.tree-preflight.result": "skipped",
                               "needs.coalesce.outputs.run": "false"}
                     self.assertTrue(evaluate(self.keeper["if"], values))
-        self.assertIsNone(self.keeper.get("needs"), "keeper must start before the publisher completes")
+        # Only RFD 0284's ci-infra-overlay, a fetch that ends long before any publisher.
+        self.assertIn(self.keeper.get("needs"), (None, "ci-infra-overlay"), "keeper must start before the publisher completes")
 
     def test_untrusted_events_and_other_branches_cannot_point(self):
         values = {"github.repository": "manaflow-ai/cmux", "github.event_name": "push",

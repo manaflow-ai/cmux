@@ -14,9 +14,6 @@ from pathlib import Path
 
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import workflow_jobs  # noqa: E402
-
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = re.compile(r"cmux-need-(?:secret-nightly|xl)|glaeda-")
 # Not converted yet: name each with its reason. An entry here is a known github.com fetch on an owned label.
@@ -37,7 +34,7 @@ PENDING = {
     "ios-review-gate.yml": "iOS workflow, held by the iOS merge pause",
     "nightly.yml:attest-nightly-remote-daemon": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:build-live-code-variant": "not converted yet: a github.com fetch on an owned label",
-    "nightly-build-app.yml:build-nightly-app": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:build-nightly-app": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:build-nightly-deltas": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:build-nightly-ghostty-cli-helper": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:build-nightly-inputs": "not converted yet: a github.com fetch on an owned label",
@@ -47,6 +44,7 @@ PENDING = {
     "nightly.yml:find-nightly-next-recovery": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:generate-nightly-deltas": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-deltas": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:nightly-next-deltas-prebuild": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-hedge": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-pkg": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-prebuild": "not converted yet: a github.com fetch on an owned label",
@@ -67,6 +65,7 @@ PENDING = {
     "nightly.yml:retry-nightly-next": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:route-visual-gate-nightly": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:runner-preflight": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:prepare-live-code-variant": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:sign-live-code-variant": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:visual-gate-nightly-verdict": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:wake-nightly-next-tick": "not converted yet: a github.com fetch on an owned label",
@@ -85,7 +84,7 @@ def main() -> int:
             continue
         doc = yaml.load(wf.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         for name, job in (doc.get("jobs") or {}).items():
-            if not isinstance(job, dict) or not LABEL.search(workflow_jobs.runs_on(job)):
+            if not isinstance(job, dict) or not LABEL.search(str(job.get("runs-on", ""))):
                 continue
             steps = job.get("steps") or []
             # A checkout gated on a GitHub-hosted runner (a top-level `runner.environment != 'self-hosted'`) never runs on an owned label.

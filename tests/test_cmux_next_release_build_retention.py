@@ -44,7 +44,7 @@ touch "$1/compiled.o"
         for name in ("check-release-compile.sh", "check-cmux-scheme-compile.sh"):
             self.write_executable(scripts / name, build)
         self.write_executable(scripts / "check-app-personalities.sh", "#!/bin/bash\n")
-        # The DEV app's NIGHTLY parts (cmux#80238) fetch and build engines; these tests pin the compile's
+        # The DEV app's NIGHTLY parts (#80238) fetch and build engines; these tests pin the compile's
         # placement, so a stub stands in for them.
         self.write_executable(scripts / "dev-product-components.sh", "#!/bin/bash\n")
         # The DEV step builds through compile-dev-release.sh; without the compilation cache (unset
@@ -96,12 +96,9 @@ touch "$1/compiled.o"
             "DEV_DAILY_SHA": "a" * 40,
             "FLEET_CAS_ROOT": str(self.root / "no-fleet-cas"),
         }
-        if lane == "dev":
-            # The fixture provides a stub compiler and no packaging tools.
-            env["CMUX_NEXT_DEV_PRODUCT"] = "0"
         env.update(overrides)
         result = subprocess.run(["/bin/bash", "-eu", "-c", "\n".join(lines)], cwd=self.workspace,
-                                env=env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
+                                env=env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return Path((self.root / "path").read_text().strip()), (self.root / "mode").read_text().strip()
 

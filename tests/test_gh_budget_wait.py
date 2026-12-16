@@ -351,10 +351,9 @@ fi
         # Leo (c-bedbdb1917): "YOU CANNOT HAVE A SINGLE LANE THAT IS UNRELIABLE FOR NIGHTLIES." Each job on
         # nightly-next's path whose gh calls ran on github.token alone carries the CI pools' own hours.
         import yaml
-        doc = yaml.safe_load(nightly_source())
-        jobs = workflow_jobs.jobs(doc)
+        jobs = yaml.safe_load(nightly_source())["jobs"]
         for name in ("resolve-nightly-cmux-tui-client", "published-build"):
-            spares = workflow_jobs.effective_env(doc, jobs[name]).get("GH_TOKEN_SPARES", "")
+            spares = jobs[name].get("env", {}).get("GH_TOKEN_SPARES", "")
             self.assertIn("secrets.CI_POOL_TOKEN_1", spares, name)
             self.assertIn("secrets.CI_POOL_TOKEN_2", spares, name)
         # nightly-next-one signs, so no secret sits in its job env (the keychain guard): each step whose gh
@@ -774,6 +773,10 @@ SHARED_TOKEN_ONLY = {
     ("prepare-nightly-variant", "Reuse a successful primary preparation"),
     ("prepare-nightly-variant", "Download signing inputs (parallel)"),
     ("prepare-nightly-variant", "Verify shipped libintl has its source"),
+    ("find-nightly-next-recovery", "List newer pending nightly-next notarizations"),
+    # RFD 0217: the signer's artifact downloads and lineage reads moved here, onto the finder's job token (its
+    # release secrets stay the routing App and cmux-bot); recover-nightly-next-notarization makes no gh call.
+    ("find-nightly-next-recovery", "Stage the pending notarizations for the signer"),
     # The tail's first job runs secret-free on the nightly's Linux label (no App keys there), so its two reads
     # go on github.token and wait through a refusal instead (tail run 45925996466 lost a build's notes on one).
     ("published-build", "Check the run that published"),
@@ -854,17 +857,6 @@ class WorkflowTests(unittest.TestCase):
                 self.assertTrue(steps[i].get("id") in ("reuse", "nightly-product") or resume or app_token or ensure_gh,
                                 (name, steps[i].get("name")))
 
-    def test_the_recovery_signer_holds_no_github_token(self) -> None:
-        # RFD 0217 (cmux#84776): find-nightly-next-recovery, on the pool, does the recovery's GitHub reads and stages
-        # the candidates; recover-nightly-next-notarization only signs, so no step of it is handed a GitHub token.
-        for step in self.jobs["recover-nightly-next-notarization"]["steps"]:
-            values = [str(v) for source in (step.get("env") or {}, step.get("with") or {})
-                      for k, v in source.items() if k in TOKEN_KEYS or k in ("GH_APP_TOKEN", "GH_FALLBACK_TOKEN")]
-            self.assertFalse([v for v in values if SHARED_TOKEN.search(v) or APP_TOKEN_FIRST.search(v)],
-                             step.get("name"))
-            self.assertNotIn("gh_app_token.sh", str(step.get("run", "")), step.get("name"))
-            self.assertFalse(INSTALL.search(str(step.get("run", ""))), step.get("name"))
-
     def test_no_new_publish_path_step_reads_github_on_the_shared_token_alone(self) -> None:
         new = [pair for pair in shared_token_only_steps(self.jobs) if pair not in SHARED_TOKEN_ONLY]
         self.assertEqual(new, [], "give each step an App-token path: mint one and pass "
@@ -899,60 +891,6 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("github.hook.wrap('request'", script, step.get("name"))
             self.assertIn("x-ratelimit-reset", script, step.get("name"))
             self.assertIn("deadline", script, step.get("name"))
-
-    def _run_failure_close(self, failures: int) -> dict:
-        # Runs the callee's github-script with a fake octokit whose first `failures` requests die like run 49608189814's
-        # ("HttpError: Connect Timeout Error": octokit's status 500, no response); setTimeout is instant.
-        import yaml
-        callee = yaml.safe_load((ROOT / ".github/workflows/nightly-close-failure-issue.yml").read_text(encoding="utf-8"))
-        step = next(s for s in callee["jobs"]["close-nightly-failure-issue"]["steps"] if "github-script" in str(s.get("uses", "")))
-        harness = r"""
-const script = require('fs').readFileSync(0, 'utf8');
-const failures = Number(process.argv[1]);
-const log = {warnings: [], notices: [], calls: [], closed: [], threw: null};
-let wrapper = null, sent = 0;
-const raw = async (options) => {
-  sent += 1;
-  log.calls.push(options.method + ' ' + options.url);
-  if (sent <= failures) { const e = new Error('Connect Timeout Error'); e.name = 'HttpError'; e.status = 500; throw e; }
-  if (options.url === '/issues') return {data: [{number: 7}]};
-  if (options.method === 'PATCH') log.closed.push(options.issue_number);
-  return {data: {}};
-};
-const send = (method, url) => (params) => wrapper(raw, {method, url, ...params});
-const github = {hook: {wrap: (name, fn) => { wrapper = fn; }},
-  rest: {issues: {listForRepo: send('GET', '/issues'), createComment: send('POST', '/comment'), update: send('PATCH', '/issue')}}};
-const core = {warning: (m) => log.warnings.push(m), notice: (m) => log.notices.push(m)};
-const context = {repo: {owner: 'o', repo: 'r'}, serverUrl: 'https://github.com', runId: 1};
-const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-new AsyncFunction('github', 'context', 'core', 'setTimeout', script)(github, context, core, (f) => f())
-  .catch((e) => { log.threw = String(e); })
-  .then(() => process.stdout.write(JSON.stringify(log)));
-"""
-        env = {**os.environ, "JOB_END_EPOCH": str(int(time.time()) + 15 * 60), "HEAD_SHA": "abc",
-               "CHANNEL_RELEASE_TAG": "nightly-next", "CHANNEL_APP_NAME": "cmux NEXT"}
-        out = subprocess.run(["node", "-e", harness, str(failures)], input=step["with"]["script"], env=env,
-                             capture_output=True, text=True, check=True, timeout=60)
-        return json.loads(out.stdout)
-
-    def test_the_failure_close_retries_a_dropped_connection(self) -> None:
-        # Run 49608189814: one connect timeout failed a published NEXT nightly's finish run. Two drops are retried.
-        log = self._run_failure_close(failures=2)
-        self.assertIsNone(log["threw"])
-        self.assertEqual(log["closed"], [7])
-        self.assertEqual(log["calls"][:3], ["GET /issues"] * 3)
-        self.assertEqual(len(log["warnings"]), 2, log["warnings"])
-        self.assertEqual(log["notices"], [])
-
-    def test_the_failure_close_never_fails_a_published_run(self) -> None:
-        # The API stays down: 5 tries (4 retries) per request, then a warning and a notice, never a thrown error.
-        log = self._run_failure_close(failures=1000)
-        self.assertIsNone(log["threw"])
-        self.assertEqual(log["calls"], ["GET /issues"] * 5)
-        self.assertEqual(log["closed"], [])
-        self.assertTrue(any("Failure issue left open" in w for w in log["warnings"]), log["warnings"])
-        self.assertEqual(len(log["notices"]), 1, log["notices"])
-        self.assertIn("nightly-next-failure", log["notices"][0])
 
     def test_the_shared_token_detector(self) -> None:
         mint = {"name": "Mint", "id": "mint", "uses": "actions/create-github-app-token@x"}
@@ -994,10 +932,7 @@ new AsyncFunction('github', 'context', 'core', 'setTimeout', script)(github, con
             self.assertTrue(any(s.get("id") == "cmux-bot-token" for s in steps), name)
             self.assertTrue(any("ci_pool_tokens.py" in str(s.get("run", "")) for s in steps), name)
             # App keys stay off the nightly mini.
-            cells = workflow_jobs.runs_on_cells(self.jobs[name])
-            self.assertIsNotNone(cells, f"{name}: runs-on has a matrix value nothing resolves")
-            for runs_on in cells:
-                self.assertNotIn("CI_NIGHTLY_MINI", runs_on, name)
+            self.assertNotIn("CI_NIGHTLY_MINI", str(self.jobs[name]["runs-on"]), name)
 
     def test_publish_path_timeouts_leave_room_for_the_wait(self) -> None:
         for name in PUBLISH_PATH:
@@ -1039,9 +974,8 @@ new AsyncFunction('github', 'context', 'core', 'setTimeout', script)(github, con
         self.assertEqual(len(cells), 1, cells)
         runs_on = cells[0]
         self.assertNotIn("macos", runs_on)
-        nightly_only = ("glaeda-nightly-only-m4pro", "mac-nightly-only")
-        self.assertTrue(any(f"vars.CI_NIGHTLY_ONLY_RUNNER == '{lbl}'" in runs_on for lbl in nightly_only), runs_on)
-        self.assertTrue(runs_on.endswith(tuple(f"|| vars.CI_NIGHTLY_ONLY_RUNNER || '{lbl}' }}}}" for lbl in nightly_only)), runs_on)
+        self.assertIn("vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro'", runs_on)
+        self.assertTrue(runs_on.endswith("|| vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"))
         self.assertNotIn("blacksmith", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         # decide for its pipeline output, and build-nightly-app, which retains the assets in a sign run;

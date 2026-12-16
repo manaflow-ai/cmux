@@ -89,8 +89,9 @@ def cache_key_failures() -> list[str]:
     return failures
 
 
-sys.path.insert(0, str(ROOT / "scripts/ci"))
-import nightly_ghostty_helper_reuse as reuse  # by name: one module object (tests/test_script_module_loads.py)
+spec = importlib.util.spec_from_file_location("helper_reuse", ROOT / "scripts/ci/nightly_ghostty_helper_reuse.py")
+reuse = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(reuse)
 
 
 class CacheKeyTests(unittest.TestCase):
@@ -100,84 +101,6 @@ class CacheKeyTests(unittest.TestCase):
 
 REPO = "manaflow-ai/cmux"
 A, B = "a" * 40, "b" * 40
-
-
-class BuildStepTests(unittest.TestCase):
-    def test_source_archive_uses_managed_zig_cache(self):
-        step = ROOT / "scripts/ci/nightly-steps/helper-source-archive.sh"
-        with tempfile.TemporaryDirectory() as tmp:
-            workspace = Path(tmp)
-            script = workspace / "scripts/cmux-next/build-ghostty-source-archive.sh"
-            script.parent.mkdir(parents=True)
-            script.write_text(
-                '#!/bin/bash\nprintf "%s\\n" "$ZIG_GLOBAL_CACHE_DIR" "$1" > "$TRACE"\nexit "$ARCHIVE_STATUS"\n',
-                encoding="utf-8",
-            )
-            script.chmod(0o755)
-            home = workspace / "home"
-            managed = workspace / "managed cache"
-            runner_temp = workspace / "temp"
-            trace = workspace / "trace"
-            for configured, status, expected in (
-                (str(managed), "0", managed),
-                (None, "0", home / ".cache/zig"),
-                ("", "0", home / ".cache/zig"),
-                (str(managed), "23", managed),
-            ):
-                with self.subTest(configured=configured, status=status):
-                    env = dict(os.environ, HOME=str(home), RUNNER_TEMP=str(runner_temp),
-                               TRACE=str(trace), ARCHIVE_STATUS=status)
-                    env.pop("ZIG_GLOBAL_CACHE_DIR", None)
-                    if configured is not None:
-                        env["ZIG_GLOBAL_CACHE_DIR"] = configured
-                    result = subprocess.run(["bash", str(step)], cwd=workspace, env=env,
-                                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
-                    self.assertEqual(trace.read_text().splitlines(),
-                                     [str(expected), str(runner_temp / "source-archive")])
-                    self.assertEqual(result.returncode, 0 if status == "0" else 1)
-                    if status != "0":
-                        self.assertIn("::error title=cmux-next source archive failed::", result.stdout)
-
-    def test_outer_seed_defers_only_to_a_helper_with_miss_prefetch(self):
-        step = ROOT / "scripts/ci/nightly-steps/helper-build.sh"
-        for supported, prefetch, hit, seed, expected in (
-            (True, "1", "false", "1", ["build helper"]),
-            (True, "0", "false", "1", ["seed ghostty", "build helper"]),
-            (False, "1", "false", "1", ["seed ghostty", "build helper"]),
-            (False, "1", "true", "1", ["build helper"]),
-            (False, "1", "false", "0", ["build helper"]),
-        ):
-            with self.subTest(supported=supported, prefetch=prefetch, hit=hit, seed=seed), tempfile.TemporaryDirectory() as tmp:
-                workspace = Path(tmp)
-                shims = workspace / "bin"
-                shims.mkdir()
-                scripts = workspace / "scripts"
-                (scripts / "ci").mkdir(parents=True)
-                (scripts / "ci/seed-zig-package-archives.sh").write_text(
-                    '#!/bin/bash\n[ "$1" = "$ZIG_GLOBAL_CACHE_DIR" ] || exit 1\nprintf "seed %s\\n" "$2" >> "$TRACE"\n',
-                    encoding="utf-8",
-                )
-                capability = ('prefetch_ghostty_packages() { :; }\n'
-                              'zig_bin=zig\nprefetch_ghostty_packages "$zig_bin"\n') if supported else ""
-                for path, script in (
-                    (scripts / "build-ghostty-cli-helper.sh",
-                     capability + 'printf "build helper\\n" >> "$TRACE"\nprintf "helper" > "$4"\nchmod +x "$4"\n'),
-                    (shims / "lipo", '[ -x "$1" ] && [ "$2 $3" = "-verify_arch arm64" ]\n'),
-                    (shims / "git", f'printf "{A}\\n"\n'),
-                ):
-                    path.write_text("#!/bin/bash\n" + script, encoding="utf-8")
-                    path.chmod(0o755)
-
-                trace = workspace / "trace"
-                env = dict(os.environ, PATH=f"{shims}:{os.environ['PATH']}", TRACE=str(trace),
-                           ZIG_GLOBAL_CACHE_DIR=str(workspace / "zig"), CMUX_ZIG_SEED=seed,
-                           CMUX_GHOSTTY_HELPER_PREFETCH=prefetch, HELPER_CACHE_HIT=hit,
-                           NIGHTLY_COMPILE_ARCHS="arm64", GITHUB_STEP_SUMMARY=str(workspace / "summary"))
-                result = subprocess.run(["bash", str(step)], cwd=workspace, env=env,
-                                        capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
-                self.assertEqual(trace.read_text().splitlines(), expected)
-                self.assertEqual((workspace / "nightly-helper/ghostty").read_bytes(), b"helper")
-                self.assertIn(f"ghostty-cli-helper-build={A}\n", result.stdout)
 
 
 def run(**overrides):

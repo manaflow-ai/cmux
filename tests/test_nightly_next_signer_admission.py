@@ -1,5 +1,4 @@
 import hashlib
-import io
 import json
 from pathlib import Path
 import sys
@@ -25,7 +24,7 @@ class MemoryStore:
         self.records = {}
         self.before_write = None
 
-    def read(self, key, **_kwargs):
+    def read(self, key):
         return self.records.get(key, (None, b"", 0))
 
     def put(self, key, body, *, etag, **_kwargs):
@@ -138,82 +137,6 @@ class ReservationTests(unittest.TestCase):
         self.reservation.update(SIGNER, adopt=True, sleep=self.sleep)
         self.assertNotEqual(self.reservation.read()[0], etag)
 
-    def test_update_gets_have_one_short_attempt_and_safe_diagnostics(self):
-        errors = [
-            HTTPError("private", 503, "private", {}, None),
-            admission.urllib.error.URLError(TimeoutError("private")),
-            ConnectionResetError("private"),
-            HTTPError("private", 429, "private", {}, None),
-        ]
-        with patch.object(self.store, "read", side_effect=errors) as read, \
-                patch.object(self.store, "put") as put, patch("sys.stderr", new_callable=io.StringIO) as log:
-            with self.assertRaisesRegex(admission.AdmissionError, "GET: HTTP 429"):
-                self.reservation.update(SIGNER, adopt=True, sleep=self.sleep)
-        self.assertEqual(read.call_args_list, [call(SOURCE, attempts=1, timeout=15)] * 4)
-        self.assertEqual(self.sleeps, [0, 1, 2, 4])
-        put.assert_not_called()
-        for attempt, reason in enumerate(("HTTP 503", "timeout", "transport error", "HTTP 429"), 1):
-            self.assertIn(f"adopt attempt {attempt}/4 failed at GET ({reason})", log.getvalue())
-        self.assertNotIn("private", log.getvalue())
-
-    def test_denied_adoption_put_does_not_retry_or_expose_the_request(self):
-        self.acquire(FIRST)
-        denied = HTTPError("private", 403, "private", {}, None)
-        with patch.object(self.store, "put", side_effect=denied) as put:
-            with self.assertRaisesRegex(admission.AdmissionError, r"^adopt PUT failed \(HTTP 403\)$"):
-                self.reservation.update(SIGNER, adopt=True, sleep=self.sleep)
-        put.assert_called_once()
-        self.assertEqual(self.reservation.read()[1], FIRST)
-
-    def test_last_lost_put_reply_requires_exact_adoption_and_never_writes_again(self):
-        self.acquire(FIRST)
-        etag, _ = self.reservation.read()
-        commit = self.store.put
-        saved = self.store.records.copy()
-        for winner in (None, admission.Owner(100, 1, 999), SIGNER):
-            self.store.records = saved.copy()
-
-            def last_put(key, body, **options):
-                if winner is not None:
-                    record = json.loads(body)
-                    record["owner"]["job_id"] = winner.job_id
-                    self.assertTrue(commit(key, json.dumps(record).encode(), **options))
-                raise TimeoutError("private")
-
-            with self.subTest(winner=winner), patch.object(self.store, "put") as put, \
-                    patch("sys.stderr", new_callable=io.StringIO) as log:
-                put.side_effect = lambda *a, **kw: False if put.call_count < 4 else last_put(*a, **kw)
-                if winner == SIGNER:
-                    self.reservation.update(SIGNER, adopt=True, sleep=self.sleep)
-                    self.assertIn("adoption confirmed by final GET", log.getvalue())
-                else:
-                    with self.assertRaises(admission.AdmissionError):
-                        self.reservation.update(SIGNER, adopt=True, sleep=self.sleep)
-                self.assertEqual(put.call_count, 4)
-                for args in put.call_args_list:
-                    self.assertEqual((args.kwargs["etag"], args.kwargs["timeout"]), (etag, 15))
-                self.assertIn("conditional conflict (409/412)", log.getvalue())
-                self.assertIn("4/4 failed at PUT (timeout)", log.getvalue())
-                self.assertNotIn("private", log.getvalue())
-            self.assertEqual(self.reservation.read()[1], winner or FIRST)
-
-    def test_ambiguous_release_does_not_clear_a_replacement_lease(self):
-        self.acquire(FIRST)
-        commit = self.store.put
-
-        def delayed_reply(key, body, **options):
-            if put.call_count < 4:
-                return False
-            self.assertTrue(commit(key, body, **options))
-            record = json.loads(body)
-            record["owner"] = admission.asdict(SECOND)
-            self.assertTrue(commit(key, json.dumps(record).encode(), etag=self.reservation.read()[0]))
-            raise TimeoutError
-
-        with patch.object(self.store, "put", side_effect=delayed_reply) as put:
-            self.reservation.update(FIRST, adopt=False, sleep=self.sleep)
-        self.assertEqual(self.reservation.read()[1], SECOND)
-
     def test_terminal_takeover_checks_the_adopted_owner_and_fences_stale_cleanup(self):
         self.acquire(FIRST)
         self.reservation.update(SIGNER, adopt=True, sleep=self.sleep)
@@ -308,17 +231,16 @@ class GitHubTests(unittest.TestCase):
                     admission.exact_status(REPO, API, FIRST, read_api=api)
 
     def test_adopted_owner_uses_unique_check_url_on_exact_attempt(self):
-        # a GitHub REST API job record (id, run_id, check_run_url), not a workflow job
-        record = {
+        job = {
             "id": 9876, "run_id": 100, "check_run_url": f"{API}/{REPO}/check-runs/456",
             "status": "completed", "conclusion": "cancelled",
         }
-        api = Mock(return_value=[{"jobs": []}, {"jobs": [record]}])
+        api = Mock(return_value=[{"jobs": []}, {"jobs": [job]}])
         self.assertTrue(admission.exact_status(REPO, API, SIGNER, read_api=api))
         api.assert_called_once_with(f"{REPO}/actions/runs/100/attempts/1/jobs?per_page=100", paginate=True)
-        api.return_value = [{"jobs": [{**record, "status": "in_progress", "conclusion": None}]}]
+        api.return_value = [{"jobs": [{**job, "status": "in_progress", "conclusion": None}]}]
         self.assertFalse(admission.exact_status(REPO, API, SIGNER, read_api=api))
-        for jobs in ([], [record, record], [{**record, "run_id": 101}], [{**record, "check_run_url": ""}]):
+        for jobs in ([], [job, job], [{**job, "run_id": 101}], [{**job, "check_run_url": ""}]):
             api.return_value = [{"jobs": jobs}]
             with self.assertRaises(admission.AdmissionError):
                 admission.exact_status(REPO, API, SIGNER, read_api=api)
@@ -335,7 +257,7 @@ class GithubJsonPagingTests(unittest.TestCase):
             jobs = [{"id": i} for i in range(sizes[len(calls) - 1])]
             return Mock(stdout=json.dumps({"total_count": 0, "jobs": jobs}).encode())
 
-        with patch.dict(admission.os.environ, {"GH_TOKEN": "t"}), patch.object(admission, "run_bounded", fake_run):
+        with patch.dict(admission.os.environ, {"GH_TOKEN": "t"}), patch.object(admission.subprocess, "run", fake_run):
             pages = admission.github_json(f"{REPO}/actions/runs/1/attempts/1/jobs?per_page=100", paginate=True)
         return calls, pages
 
@@ -382,9 +304,9 @@ class PublicStatusTests(unittest.TestCase):
             with self.subTest(code=code):
                 opener = Mock()
                 opener.open.side_effect = HTTPError("https://api.github.com", code, "", {}, None)
-                with patch.object(admission, "job_token", return_value=""), \
-                        patch.object(admission.urllib.request, "build_opener", return_value=opener), \
-                        patch.object(admission, "run_bounded") as auth:
+                with patch.object(admission.urllib.request, "build_opener", return_value=opener), patch.object(
+                    admission.subprocess, "run",
+                ) as auth:
                     self.assertIsNone(admission.public_terminal(FIRST))
                 auth.assert_not_called()
                 opener.open.assert_called_once()

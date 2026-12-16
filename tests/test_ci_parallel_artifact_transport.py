@@ -528,7 +528,7 @@ class IOSProductTransportTests(unittest.TestCase):
                 pass
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -707,18 +707,8 @@ class LiveCodeOverlayTransportTests(IOSProductTransportTests):
 class LiveCodeOverlayWiringTests(unittest.TestCase):
     def test_sign_job_tries_parallel_ranges_then_the_unchanged_download(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
-        build = jobs["build-live-code-variant"]
-        # The graft moved off the signer into prepare-live-code-variant (RFD 0217);
-        # check whichever job downloads and grafts the overlay.
-        sign = next(
-            jobs[name]
-            for name in ("prepare-live-code-variant", "sign-live-code-variant")
-            if name in jobs
-            and any(
-                isinstance(step, dict) and step.get("name") == "Download the live code overlay (parallel ranges)"
-                for step in jobs[name].get("steps", [])
-            )
-        )
+        # The graft runs on the pool in prepare-live-code-variant; the signer only signs.
+        build, sign = jobs["build-live-code-variant"], jobs["prepare-live-code-variant"]
         self.assertIn("upload-live-code-retry", build["outputs"]["overlay_id"])
         self.assertIn("artifact-digest", build["outputs"]["overlay_digest"])
         self.assertEqual(sign["permissions"], {"contents": "read", "actions": "read"})

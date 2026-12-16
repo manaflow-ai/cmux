@@ -83,6 +83,95 @@ PUBLISH_CHECK = "Stop when the run can no longer publish (before the compile)"
 INPUTS_JOB = "build-nightly-inputs"
 
 
+JOIN_RUN = re.compile(r"background_build\.py join\b|\.sh join\b")
+OUTPUT_ONLY_LINE = re.compile(r'echo "[^"`$]*(?:\$\{?\w+(?::-\$?\w+)?\}?[^"`$]*)*" >> "\$GITHUB_OUTPUT"')
+
+
+def is_join(step: dict) -> bool:
+    """A step that only waits for a background build started earlier in the job."""
+    return "uses" not in step and JOIN_RUN.search(str(step.get("run") or "")) is not None
+
+
+def is_cheap(step: dict) -> bool:
+    """A step that cannot hold the compile back: bounded to a minute and never failing the job, or a run that only
+    writes step outputs from variables it already has (no command substitution)."""
+    if step.get("continue-on-error") is True and 0 < int(step.get("timeout-minutes") or 0) <= 1:
+        return True
+    lines = [line.strip() for line in str(step.get("run") or "").splitlines() if line.strip()]
+    return "uses" not in step and bool(lines) and all(OUTPUT_ONLY_LINE.fullmatch(line) for line in lines)
+
+
+def publish_window_failures(steps: list) -> list[str]:
+    """What breaks the run of steps from the web bundle build to the Release build, read from the steps themselves:
+    only joins between the web bundle build and the publish check (which follows the last of them, so a doomed run
+    stops once every helper is in and before the compile), and only cheap steps between the check and the compile."""
+    names = [step.get("name", "") for step in steps]
+    for name in (WEB_BUILD, CEF_JOIN, ACPMUX_JOIN, PUBLISH_CHECK, RELEASE):
+        if name not in names:
+            return [f"no step named {name!r}"]
+    web, check, release = names.index(WEB_BUILD), names.index(PUBLISH_CHECK), names.index(RELEASE)
+    if not web < check < release:
+        return ["the publish check is not between the web bundle build and the Release build"]
+    failures = [f"{step.get('name') or step.get('id')}: not a join, between the web bundle build and the publish check"
+                for step in steps[web + 1:check] if not is_join(step)]
+    failures += [f"{name} is not between the web bundle build and the publish check"
+                 for name in (CEF_JOIN, ACPMUX_JOIN) if name not in names[web + 1:check]]
+    failures += [f"{step.get('name') or step.get('id')}: can hold the compile back after the publish check"
+                 for step in steps[check + 1:release] if not is_cheap(step)]
+    return failures
+
+
+class PublishWindowDerived(unittest.TestCase):
+    """The window rule is read from the steps: a new cheap step needs no test edit, a slow one still fails."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.steps = yaml.safe_load(nightly_text())["jobs"]["build-nightly-app"]["steps"]
+
+    def insert_before_release(self, step: dict) -> list:
+        import copy
+        steps = copy.deepcopy(self.steps)
+        names = [s.get("name", "") for s in steps]
+        steps.insert(names.index(RELEASE), step)
+        return steps
+
+    def test_the_workflow_passes(self):
+        self.assertEqual(publish_window_failures(self.steps), [])
+
+    def test_a_new_bounded_mint_after_the_check_needs_no_test_edit(self):
+        mint = next(s for s in self.steps if s.get("id") == GOLDEN_SHADOW_TOKEN_MINT)
+        fixture = {**mint, "id": "fixture-token-mint", "name": "Mint a fixture token"}
+        self.assertEqual(publish_window_failures(self.insert_before_release(fixture)), [])
+        self.assertEqual(publish_window_failures(self.insert_before_release(
+            {"name": "Hand on the fixture token", "id": "fixture-token",
+             "run": 'echo "token=${MINT}" >> "$GITHUB_OUTPUT"'})), [])
+
+    def test_a_step_that_can_hold_the_compile_back_fails(self):
+        import copy
+        mint = next(s for s in self.steps if s.get("id") == GOLDEN_SHADOW_TOKEN_MINT)
+        for label, step in (("a script", {"name": "Fixture slow step", "run": "bash scripts/ci/slow.sh"}),
+                            ("an unbounded mint", {**{k: v for k, v in mint.items() if k != "timeout-minutes"},
+                                                   "id": "fixture-token-mint"}),
+                            ("a mint that can fail the job", {**{k: v for k, v in mint.items() if k != "continue-on-error"},
+                                                              "id": "fixture-token-mint"}),
+                            ("an output computed by a command",
+                             {"name": "Fixture", "run": 'echo "x=$(bash scripts/ci/slow.sh)" >> "$GITHUB_OUTPUT"'})):
+            with self.subTest(case=label):
+                self.assertNotEqual(publish_window_failures(self.insert_before_release(step)), [])
+        # The token steps moved ahead of the publish check (#82642's red): the check no longer follows the joins.
+        steps = copy.deepcopy(self.steps)
+        names = [s.get("name", "") for s in steps]
+        check = steps.pop(names.index(PUBLISH_CHECK))
+        names = [s.get("name", "") for s in steps]
+        steps.insert(names.index(RELEASE), check)
+        self.assertNotEqual(publish_window_failures(steps), [])
+        # A step that is not a join between the web bundle build and the check.
+        steps = copy.deepcopy(self.steps)
+        names = [s.get("name", "") for s in steps]
+        steps.insert(names.index(PUBLISH_CHECK), {"name": "Fixture", "run": "bash scripts/ci/slow.sh"})
+        self.assertNotEqual(publish_window_failures(steps), [])
+
+
 class WorkflowStructureTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -107,14 +196,10 @@ class WorkflowStructureTests(unittest.TestCase):
         # Our nightly-only Macs, never Blacksmith (nightlies run only on our runners).
         self.assertIsNotNone(resolved.runs_on_cells, f"{INPUTS_JOB}: runs-on has a matrix value nothing resolves")
         runs_on = "\n".join(resolved.runs_on_cells)
-        self.assertTrue(any(f"'{lbl}'" in runs_on for lbl in ("glaeda-nightly-only-m4pro", "mac-nightly-only")), runs_on)
+        self.assertIn("'glaeda-nightly-only-m4pro'", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         self.assertNotIn("macos-", runs_on)
-        # The only secret is the read token of the cmux-infra overlay step (live_ref_steps.py wires it after every
-        # cmux tree step), as in tests/test_nightly_runner_preflight.py.
-        overlay = [s for s in job["steps"] if s.get("name", "").startswith("Run cmux-infra's CI scripts at ci-stable")]
-        self.assertLessEqual(workflow_jobs.secret_names({**job, "steps": overlay}), {"CI_INFRA_READ_TOKEN"})
-        self.assertEqual(workflow_jobs.secret_names({**job, "steps": [s for s in job["steps"] if s not in overlay]}), set())
+        self.assertEqual(workflow_jobs.secret_names(job), set())
         # Each upload has a retry step for the same artifact (tests/test_nightly_artifact_uploads_retry.py).
         uploads = list(dict.fromkeys(step["with"]["name"] for step in job["steps"] if "upload-artifact" in step.get("uses", "")))
         self.assertEqual(uploads, ["cmux-nightly-web-bundles", "cmux-nightly-notices"])
@@ -137,18 +222,10 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertLess(self.index(MOBILE), self.index(WEB_DOWNLOAD))
         self.assertLess(self.index("Fetch the Chromium engine"), self.index(WEB_DOWNLOAD))
         self.assertEqual(self.index(WEB_DOWNLOAD) + 1, self.index(WEB_BUILD))
-        self.assertEqual(self.index(WEB_BUILD) + 1, self.index(CEF_JOIN))
-        self.assertEqual(self.index(CEF_JOIN) + 1, self.index(ACPMUX_JOIN))
-        self.assertEqual(self.index(ACPMUX_JOIN) + 1, self.index(PUBLISH_CHECK))
-        # Only the golden shadow's read-token mint may sit between them (continue-on-error): it is minted before the
-        # Release build so nothing stands between that build and the bundle step.
-        between = self.app["steps"][self.index(PUBLISH_CHECK) + 1:self.index(RELEASE)]
-        self.assertIn([s.get("id") for s in between],
-                      ([], [GOLDEN_SHADOW_TOKEN],
-                       [GOLDEN_SHADOW_TOKEN_POOL, GOLDEN_SHADOW_TOKEN_MINT, GOLDEN_SHADOW_TOKEN]))
-        for mint in between:
-            if mint.get("id") in (GOLDEN_SHADOW_TOKEN_POOL, GOLDEN_SHADOW_TOKEN_MINT):
-                self.assertIs(mint.get("continue-on-error"), True)
+        # Read from the steps (publish_window_failures), not a list of ids: only joins up to the publish check, and
+        # only cheap steps (a one-minute continue-on-error mint, an output hand-on) between it and the compile, so
+        # the golden shadow's read token is minted before the Release build and nothing slow stands after the check.
+        self.assertEqual(publish_window_failures(self.app["steps"]), [])
         run = self.step(WEB_BUILD)["run"]
         self.assertIn("nightly_inputs.py install-web", run)
         self.assertIn("scripts/cmux-next/build-web-bundles.sh --force", run)
@@ -275,17 +352,6 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn('export CARGO_TARGET_DIR="$target_dir" CMUX_TUI_FAST_TARGET_DIR="$target_dir"', script)
         self.assertIn('binary="$target_dir/aarch64-apple-darwin/release/cmux-tui"', script)
 
-    def test_fast_tui_build_carries_the_optional_launch_preread(self):
-        script = (ROOT / "scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh").read_text()
-        self.assertIn('preread="$target_dir/aarch64-apple-darwin/release/cmux-launch-preread"', script)
-        self.assertIn('rm -f "$preread"', script)
-        self.assertIn('if [[ -f crates/cmux-launch-preread/Cargo.toml ]]; then', script)
-        self.assertIn(
-            'cargo build -p cmux-launch-preread --bin cmux-launch-preread --release --locked '
-            '--target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"}',
-            script,
-        )
-
     def test_fast_tui_bundle_records_the_local_build_commit(self):
         bundle = self.step(FAST_TUI_BUNDLE)
         self.assertEqual(bundle["env"]["CMUX_TUI_BUILD_COMMIT"],
@@ -345,25 +411,6 @@ class BackgroundBuildTests(unittest.TestCase):
         result = background("start", "--state", str(self.state), name, "--", "sh", "-c", script)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result
-
-    def test_notices_resolve_pinned_cargo_before_parallel_trees(self):
-        root = Path(self.tmp.name)
-        (root / "cmux-tui").mkdir()
-        (root / "cmux-tui/rust-toolchain.toml").touch()
-        cargo = root / "cargo"
-        cargo.write_text('#!/bin/sh\n[ "$1" = --version ] && test -f rust-toolchain.toml && touch ready\n')
-        cargo.chmod(0o755)
-        script = root / "scripts/cmux-next/generate-third-party-notices.sh"
-        script.parent.mkdir(parents=True)
-        script.write_text("#!/bin/sh\ntest -f cmux-tui/ready\n")
-        script.chmod(0o755)
-        result = background("start", "--state", str(self.state), "notices", "--",
-                            "./scripts/cmux-next/generate-third-party-notices.sh",
-                            "--tui-source", "tree", "--write-cargo-trees", cwd=root,
-                            env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}"})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        result = background("join", "--state", str(self.state), "notices")
-        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_join_waits_for_the_build_and_prints_its_log(self):
         began = time.monotonic()

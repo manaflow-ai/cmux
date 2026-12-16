@@ -83,7 +83,7 @@ NIGHTLY_JIT_JOBS = {"cmux-next-daemon-tests", "mark-tree-commits", "queued-leg-w
 # Every x64 pool leads with our own one-job fleet label (#47803); its Blacksmith members follow in size order.
 FLEET = "cmux-fleet-linux-x64"
 LANE_BUILD = "cmux-need-l"
-LINUX_LABEL_JOBS = {"tree-preflight", "tree-owner-wait", "darwin-fallback-plan", "darwin-fallback-plan-intel", "cmux-next-daemon-tests"}
+LINUX_LABEL_JOBS = {"tree-preflight", "tree-owner-wait", "darwin-fallback-plan", "cmux-next-daemon-tests"}
 # The one-label tail scripts/ci/one_linux_label.py writes (Leo, 2026-11-20: "Just send it somewhere"): after its fork
 # branch, every own-branch run takes cmux-linux.
 ONE_LABEL_TAIL = "|| 'cmux-linux' }}"
@@ -100,7 +100,7 @@ FROZEN_LABEL_JOBS = {"publish"}
 # RFD 0021 route by need: the essential nightly controls take the same nightly pin, so no essential nightly job
 # shares a label with PR lanes (no PR job may ask for it: tests/test_ci_nightly_labels_reserved.py).
 NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight", "tree-owner-wait",
-                        "darwin-fallback-plan", "darwin-fallback-plan-intel", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication",
+                        "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication",
                         # #72187: a compile red ends the Linux legs' wait, and a lost leg's retry plan, on the same pin.
                         "stop-linux-legs-on-compile-red", "linux-retry-plan")
 # Trunk runs go ahead of pull request jobs (Leo, 2026-12-05: "fix it then"; nightly-next sat 17 commits behind while
@@ -203,7 +203,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
             with self.subTest(job=job):
                 arm = (NIGHTLY_ARM if job in NIGHTLY_CONTROL_JOBS
                        else NIGHTLY_JIT_ARM if job in NIGHTLY_JIT_JOBS else "")
-                self.assertEqual(workflow_jobs.single_runs_on(jobs[job]).replace(OVERFLOW_READ, ""),
+                self.assertEqual(jobs[job]["runs-on"].replace(OVERFLOW_READ, ""),
                                  "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + arm + "'cmux-linux' }}")
         for job in ("build", "build-linux"):
             with self.subTest(job=job):
@@ -215,8 +215,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
         targets = next(step for step in jobs["plan-build"]["steps"] if step.get("id") == "targets")
         # plan-build and package take the nightly's label on attempt 1 when a nightly-path caller says so (RFD 0021).
         pin = "inputs.nightly_runner && 'cmux-need-xl' || "
-        for expr, arm in ((workflow_jobs.single_runs_on(jobs["plan-build"]), pin),
-                          (workflow_jobs.single_runs_on(jobs["package"]), pin),
+        for expr, arm in ((jobs["plan-build"]["runs-on"], pin), (jobs["package"]["runs-on"], pin),
                           (targets["env"]["LINUX_RUNNER"], "")):
             with self.subTest(expression=expr):
                 self.assertEqual(expr.replace(OVERFLOW_READ, ""), "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + arm +
@@ -311,12 +310,10 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
         self.assertEqual({name for _, name, _ in routes}, pinned - set(HOSTED_GATE_JOBS))
         own = len(routes)
         request = "cmux-tui-tree-request.yml"
-        for name, job in workflow_jobs.jobs(WORKFLOW.parent / request).items():
-            cells = workflow_jobs.runs_on_cells(job)
-            if cells is None:
-                raise AssertionError(f"{request}#{name}: runs-on has a matrix value nothing resolves")
-            routes.extend((request, name, runs_on) for runs_on in cells
-                          if "vars.LINUX_RUNNER" in runs_on or runs_on.rstrip().endswith(ONE_LABEL_TAIL))
+        jobs = yaml.load((WORKFLOW.parent / request).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        routes.extend((request, name, job["runs-on"]) for name, job in jobs.items()
+                      if "vars.LINUX_RUNNER" in str(job.get("runs-on", ""))
+                      or str(job.get("runs-on", "")).rstrip().endswith(ONE_LABEL_TAIL))
         self.assertGreater(len(routes), own, "the tree request's routes are read too")
         nightly = {"event": "'push'", "ref": "'refs/heads/feat-cmux-next'", "attempt": "1"}
         cases = (
@@ -379,6 +376,87 @@ SUDO = re.compile(r"(?<![\w-])sudo(?![\w-])")
 APT_INSTALL = re.compile(r"\bapt(?:-get)?\s+(?:[^|;&\n]*\s)?install\b")
 
 
+def shell_code_only(script: str) -> str:
+    """script with its comments and quoted text blanked, so only what the shell runs is left.
+
+    An unquoted # that starts a word begins a comment to the end of the line; text in single quotes
+    and literal text in double quotes is data (an echo's message), except a $( ... ) inside double
+    quotes, which the shell runs. Blanked characters become spaces and newlines stay, so lines and
+    columns still match the script's.
+    """
+    out = []
+    stack = ["code"]
+    i, n = 0, len(script)
+    while i < n:
+        c = script[i]
+        state = stack[-1]
+        if state == "comment":
+            if c == "\n":
+                stack.pop()
+                out.append(c)
+            else:
+                out.append(" ")
+            i += 1
+            continue
+        if state == "sq":
+            if c == "'":
+                stack.pop()
+            out.append(c if c in "'\n" else " ")
+            i += 1
+            continue
+        if state == "dq":
+            if c == "\\" and i + 1 < n:
+                out.append(" " + ("\n" if script[i + 1] == "\n" else " "))
+                i += 2
+                continue
+            if c == '"':
+                stack.pop()
+                out.append(c)
+            elif script.startswith("$(", i):
+                stack.append("code")
+                out.append("$(")
+                i += 2
+                continue
+            else:
+                out.append(c if c == "\n" else " ")
+            i += 1
+            continue
+        # code
+        if c == "\\" and i + 1 < n:
+            out.append(script[i : i + 2])
+            i += 2
+            continue
+        if c == "#" and (i == 0 or script[i - 1] in " \t\n;|&()"):
+            stack.append("comment")
+            out.append(" ")
+        elif c == "'":
+            stack.append("sq")
+            out.append(c)
+        elif c == '"':
+            stack.append("dq")
+            out.append(c)
+        elif c == "(":
+            stack.append("code")
+            out.append(c)
+        elif c == ")":
+            if len(stack) > 1:
+                stack.pop()
+            out.append(c)
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def sudo_without_n(code_line: str) -> list[str]:
+    """The sudo invocations in a shell_code_only line that do not pass -n first."""
+    return [
+        code_line[match.start():].strip()
+        for match in SUDO.finditer(code_line)
+        if not code_line[match.end():].lstrip().startswith("-n")
+    ]
+
+
 def owned_routable_jobs() -> list[tuple[str, str, dict]]:
     """(workflow, job, body) for every job whose runs-on can resolve to an owned label."""
     found = []
@@ -415,19 +493,37 @@ class OwnedRunnerNeedsNoPasswordTest(unittest.TestCase):
                 run = step.get("run")
                 if not isinstance(run, str) or "github-hosted" in str(step.get("if", "")):
                     continue
-                for line in run.splitlines():
+                for line, code in zip(run.splitlines(), shell_code_only(run).splitlines()):
                     with self.subTest(workflow=workflow, job=name, step=step.get("name"), line=line.strip()):
                         self.assertIsNone(
-                            APT_INSTALL.search(line),
+                            APT_INSTALL.search(code),
                             "install packages with scripts/ci/apt-ensure.sh PACKAGE..., not apt-get install",
                         )
-                        for match in SUDO.finditer(line):
-                            self.assertTrue(line[match.end():].lstrip().startswith("-n"), "use sudo -n")
+                        self.assertEqual(sudo_without_n(code), [], "use sudo -n")
 
     def test_the_detector_flags_the_failing_step(self) -> None:
         self.assertTrue(APT_INSTALL.search("sudo apt-get install -y binutils clang musl-tools"))
         self.assertTrue(APT_INSTALL.search("sudo apt-get -o DPkg::Lock::Timeout=300 install -y zsh"))
         self.assertIsNone(APT_INSTALL.search("bash scripts/ci/apt-ensure.sh musl-tools"))
+
+        def flagged(script: str) -> list[str]:
+            return [hit for line in shell_code_only(script).splitlines() for hit in sudo_without_n(line)]
+
+        # sudo run as a command without -n is flagged, wherever the shell runs it
+        self.assertTrue(flagged("sudo apt-get update"))
+        self.assertTrue(flagged("x && sudo sysctl -w kernel.foo=0"))
+        self.assertTrue(flagged('v="$(sudo cat /etc/shadow)"'))
+        self.assertTrue(flagged("v=$(sudo cat /etc/shadow)"))
+        self.assertTrue(flagged("true; sudo true # sudo -n later"))
+        # sudo -n, and the word sudo in a comment or a message, is not
+        self.assertFalse(flagged("sudo -n true"))
+        self.assertFalse(flagged('if sudo -n true 2>/dev/null; then sudo -n sysctl -w k=0; fi'))
+        self.assertFalse(flagged("# sudo only where the probe fails and sudo needs no password"))
+        self.assertFalse(flagged('  # owned runner user has none ("sudo: a password is required").'))
+        self.assertFalse(flagged('echo "::error::runner has no passwordless sudo: set it up"'))
+        self.assertFalse(flagged("echo 'sudo apt-get install is not allowed'"))
+        self.assertFalse(flagged('echo "multi-line\nsudo text"\nsudo -n true'))
+        self.assertFalse(flagged('[ "$(cat "$f")" != 0 ] && sudo -n true'))
         self.assertTrue(OWNED_ROUTE.search("${{ needs.route.outputs.runner }}"))
         self.assertTrue(OWNED_ROUTE.search("github.run_attempt == 1 && 'cmux-need-l' || vars.LINUX_RUNNER"))
 

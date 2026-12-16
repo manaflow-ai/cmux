@@ -30,16 +30,12 @@ import unittest
 from pathlib import Path
 
 import yaml
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parent))
-from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 # nightly.yml's compilation-cache refreshers run in the workflow it calls; they compile, so they join the walk.
 CACHE_WORKFLOW = ROOT / ".github/workflows/nightly-compilation-cache.yml"
-JOBS = {**yaml.safe_load(nightly_source())["jobs"], **yaml.safe_load(CACHE_WORKFLOW.read_text())["jobs"]}
+JOBS = {**yaml.safe_load(WORKFLOW.read_text())["jobs"], **yaml.safe_load(CACHE_WORKFLOW.read_text())["jobs"]}
 SELECTOR = "scripts/select-ci-xcode.sh"
 SDK_STEP = "Select the SDK of the selected Xcode"
 # Compiles with Zig only and selects no Xcode (tests/test_ci_macos_xcode_selection.py EXEMPT):
@@ -154,10 +150,6 @@ class Host:
         return env
 
 
-LEAVING_THE_SIGNER = {"sign-live-code-variant", "nightly-next-pkg", "generate-nightly-deltas",
-                      "recover-nightly-next-notarization", "build-sign-notarize-nightly"}
-
-
 class NightlyJobSdkroot(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -176,19 +168,13 @@ class NightlyJobSdkroot(unittest.TestCase):
 
     def test_the_compiling_jobs_are_the_known_ones(self) -> None:
         # A new job that selects an Xcode joins the walk by itself; this keeps the set from shrinking unseen.
-        # Signer jobs may leave the set as compilation moves off the signer (RFD 0217).
-        # Keep their names out of the required inventory, but still exercise every
-        # actual compiling job in the SDK and link tests below.
-        required = {
+        self.assertEqual(sorted(compiling_jobs()), sorted([
             "refresh-compilation-cache", "refresh-test-compilation-cache", "build-nightly-ghostty-cli-helper",
-            "build-nightly-app", "verify-signed-nightly", "verify-final-dmg-nightly",
-            "verify-recovered-nightly-next", "visual-gate-nightly", "build-nightly-deltas",
-            "nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild",
-            "nightly-next-deltas-prebuild", "nightly-next-deltas", "build-live-code-variant",
-            "prepare-live-code-variant", "nightly-next-build",
-        }
-        self.assertFalse(required & LEAVING_THE_SIGNER, "required and optional job inventories overlap")
-        self.assertEqual(sorted(set(compiling_jobs()) - LEAVING_THE_SIGNER), sorted(required))
+            "build-nightly-app", "build-sign-notarize-nightly", "verify-signed-nightly",
+            "verify-final-dmg-nightly", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
+            "visual-gate-nightly", "build-nightly-deltas", "generate-nightly-deltas", "nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild", "nightly-next-deltas-prebuild", "nightly-next-pkg",
+            "build-live-code-variant", "prepare-live-code-variant", "sign-live-code-variant", "nightly-next-build",
+        ]))
 
     def test_a_link_in_each_compiling_job_takes_the_selected_xcodes_sdk(self) -> None:
         for job in compiling_jobs():

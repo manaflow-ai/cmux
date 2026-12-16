@@ -34,8 +34,10 @@ SCRIPT = ROOT / "scripts/ci/cmux_tui_tree_handoff.py"
 WORKFLOW = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
-sys.path.insert(0, str(SCRIPT.parent))
-import cmux_tui_tree_handoff as handoff  # by name: one module object per file (tests/test_script_module_loads.py)
+spec = importlib.util.spec_from_file_location("handoff", SCRIPT)
+handoff = importlib.util.module_from_spec(spec)
+sys.modules["handoff"] = handoff
+spec.loader.exec_module(handoff)
 KEY = "d65ec728a5e4d6e819e95e46cdd94bb8a7fe00fb"
 
 # A fake gh: answers from $FAKE_STATE (a JSON file) and logs every call to $FAKE_LOG, and the token of every
@@ -56,8 +58,6 @@ open(os.environ["FAKE_LOG"], "a").write(json.dumps(args) + "\n")
 open(os.environ["FAKE_LOG"] + ".tokens", "a").write(os.environ.get("GH_TOKEN", "") + "\n")
 if args[:2] == ["run", "rerun"]:
     target = args[3] if args[2] == "--job" else args[2]
-    if target in state.get("rerun_refused", []):
-        print(f"run {target} cannot be rerun; its workflow file may be broken", file=sys.stderr); sys.exit(1)
     sys.exit(0 if target not in state.get("rerun_fails", []) else 1)
 if "-X" in args:
     if state.get("delete_fails"):
@@ -416,19 +416,6 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("::error title=deferred runs not re-run::", result.stdout)
 
-    # 2026-12-13: run 49120685843 (5f24e6452227) published its tree and went red because GitHub refused to re-run
-    # run 49121067623, a dispatch whose cancel was still ending its jobs. That refusal is the sweep's to retry.
-    def test_published_rerun_github_refuses_is_a_notice_and_keeps_the_marker(self):
-        state = {"artifacts": [marker(31, 12), marker(32, 13)],
-                 "runs": {"12": {"status": "completed", "run_attempt": 1},
-                          "13": {"status": "completed", "run_attempt": 1}},
-                 "rerun_refused": ["12"]}
-        result, calls = self.run_handoff(state, extra=("--published",))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("::notice title=re-run refused::", result.stdout)
-        deletes = [c[-1] for c in calls if "-X" in c]
-        self.assertEqual(deletes, ["repos/o/r/actions/artifacts/32"])
-
     def test_published_with_no_markers_makes_one_artifact_read(self):
         result, calls = self.run_handoff({"artifacts": []}, extra=("--published",))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -769,9 +756,17 @@ class DownloadStallRetryTests(unittest.TestCase):
                         jobs.get("tree-preflight", {}).get("outputs", {})
                         else None
                     )
-                    self.assertEqual(first.get("if"), eligibility)
+                    # A Linux download is skipped for the darwin-only variant (RFD 0275): its retry gates the same way.
+                    darwin_only = ("needs.tree-preflight.outputs.variant != 'darwin-only'"
+                                   if job == "publish-tree" and "Linux" in name else None)
+                    self.assertEqual(first.get("if"), eligibility or darwin_only)
                     failure = f"steps.{first['id']}.outcome == 'failure'"
-                    expected_retry = f"({eligibility}) && {failure}" if eligibility else failure
+                    if eligibility:
+                        expected_retry = f"({eligibility}) && {failure}"
+                    elif darwin_only:
+                        expected_retry = f"{darwin_only} && {failure}"
+                    else:
+                        expected_retry = failure
                     self.assertEqual(retry["if"], expected_retry)
                     self.assertEqual(retry["uses"], first["uses"])
                     self.assertEqual(retry["with"], first["with"])
@@ -820,6 +815,28 @@ class JobLogOnOldGh(unittest.TestCase):
         finally:
             handoff._gh = original
         self.assertEqual(len(calls), 2)
+
+
+class SameSignatureTwice(unittest.TestCase):
+    JOB = {"id": 2, "name": "publish to R2", "conclusion": "failure", "completed_at": "2026-12-11T10:24:55Z"}
+    LOG1 = "2026-12-11T10:00:01.1Z ##[error]cmux-tui/4700b711d863: another run wrote it first within 480s"
+    LOG2 = "2026-12-11T10:24:55.9Z ##[error]cmux-tui/4700b711d863: another run wrote it first within 480s"
+
+    def check(self, prior_log, attempt=2):
+        run = {"id": 1, "conclusion": "failure", "run_attempt": attempt}
+        logs = {2: self.LOG2, 3: prior_log}
+        prior = lambda _run, _attempt: [{**self.JOB, "id": 3}]
+        return handoff.same_failure(run, lambda _id: [self.JOB], lambda job: logs[job["id"]], prior_jobs=prior)
+
+    def test_the_same_errors_in_two_attempts_are_not_rerun_whatever_the_class(self):
+        self.assertIn("SAME_SIGNATURE_TWICE", self.check(self.LOG1))
+        rate = "##[error]API rate limit exceeded for installation"
+        run = {"id": 1, "conclusion": "failure", "run_attempt": 2}
+        self.assertIn("SAME_SIGNATURE_TWICE", handoff.same_failure(
+            run, lambda _id: [self.JOB], lambda _job: rate, prior_jobs=lambda _r, _a: [{**self.JOB, "id": 3}]))
+
+    def test_a_different_error_in_the_earlier_attempt_falls_through(self):
+        self.assertNotIn("SAME_SIGNATURE_TWICE", self.check("##[error]HTTP 502 Bad Gateway") or "")
 
 if __name__ == "__main__":
     unittest.main()

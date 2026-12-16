@@ -48,14 +48,26 @@ if grep -Eq '^ +SPARKLE_PRIVATE_KEY: \$\{\{ secrets\.' "$WORKFLOW"; then
   exit 1
 fi
 # Run blocks moved into scripts/ci/nightly-steps (#25879, #26196) still count:
-# only the scripts nightly.yml actually runs, and each one that signs must use it.
+# only the scripts nightly.yml actually runs (from the checkout or "$PUBLISH_TOOLING/ci/..."), and each one that signs must use it.
 step_scripts=()
 while IFS= read -r name; do
+  # Step scripts that exist only in cmux-infra (overlaid at CI time) are absent from a raw cmux checkout.
+  [ -f "$ROOT_DIR/scripts/ci/nightly-steps/$name" ] || continue
   step_scripts+=("$ROOT_DIR/scripts/ci/nightly-steps/$name")
-done < <(grep -oE 'scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh' "$WORKFLOW" | sed 's#.*/##' | sort -u)
+done < <(grep -oE 'ci/nightly-steps/[A-Za-z0-9_.-]+\.sh' "$WORKFLOW" | sed 's#.*/##' | sort -u)
+# A step script may hand signing to another step script (deltas-sign-handoff.sh runs
+# appcast-with-nearest-deltas.sh after-feed, RFD 0217): the scripts it runs count too.
+if [ "${#step_scripts[@]}" -gt 0 ]; then
+  while IFS= read -r name; do
+    script="$ROOT_DIR/scripts/ci/nightly-steps/$name"
+    [ -f "$script" ] || continue
+    case " ${step_scripts[*]} " in *" $script "*) ;; *) step_scripts+=("$script") ;; esac
+  done < <(cat "${step_scripts[@]}" | grep -oE 'ci/nightly-steps/[A-Za-z0-9_.-]+\.sh' | sed 's#.*/##' | sort -u)
+fi
 for script in "${step_scripts[@]}"; do
-  # A step script that signs (it reads SPARKLE_PRIVATE_KEY) must take it from the helper.
-  case "$(grep -c 'SPARKLE_PRIVATE_KEY' "$script")" in
+  # A step script that signs (it reads SPARKLE_PRIVATE_KEY) must take it from the helper. Comments and a
+  # refusal of any key (one-job.sh's `[ -z "${SPARKLE_PRIVATE_KEY:-}..." ]` before keyless work) do not sign.
+  case "$(grep -v '^[[:space:]]*#' "$script" | grep -vE '\[ -z "\$\{SPARKLE_PRIVATE_KEY:-\}' | grep -c 'SPARKLE_PRIVATE_KEY')" in
     0) ;;
     *)
       grep -Eq 'SPARKLE_PRIVATE_KEY="\$\((bash "\$TOOLS/|\./)scripts/ci/nightly-sparkle-key\.sh"?\)"' "$script" || {
@@ -72,7 +84,7 @@ if [ "$helper_calls" -lt 3 ]; then
 fi
 
 DELTAS="$ROOT_DIR/scripts/ci/generate-nightly-deltas.sh"
-# The delta step's run block moved to scripts/ci/nightly-steps (cmux#79079): the workflow or a step script it runs counts.
+# The delta step's run block moved to scripts/ci/nightly-steps (#79079): the workflow or a step script it runs counts.
 if ! grep -Fqs 'scripts/ci/generate-nightly-deltas.sh' "$WORKFLOW" "${step_scripts[@]}" || ! grep -Fq 'drop-previous-nightlies-with-other-sparkle-key.sh" "$previous" "$SPARKLE_PUBLIC_KEY"' "$DELTAS"; then
   echo "FAIL: the post-publication delta step must drop previous nightlies signed for another key before building deltas"
   exit 1

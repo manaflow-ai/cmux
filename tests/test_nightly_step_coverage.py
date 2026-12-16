@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Every step only the nightly runs has a pull-request-time counterpart, or a reviewed reason.
 
-`.github/nightly-step-coverage.json` keys every step of nightly.yml and the local
-reusable workflows it calls by job id and step name ("uses: <action>" if unnamed):
+The registry keys every step of nightly.yml and the local reusable workflows it calls by job id and
+step name ("uses: <action>" if unnamed), one file per step (RFD 0212, conflict-free by construction):
+`.github/nightly-step-coverage.d/<slug>.json` holds {"workflow", "job", "step"} and the entry,
+`.github/nightly-step-coverage.json` only "roots" and "gates" (tests/nightly_step_coverage.py).
+The entry is
 {"pr": "<workflow>:<job>:<step>"} (that step runs the same check for a
 feat-cmux-next pull request), {"table": "<ci/steps.toml step>"} (a step-table step
 whose `nightly` names this step back; pr_router.py runs it on a landing head of
@@ -27,10 +30,10 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sys
 import tempfile
 import unittest
-from unittest import mock
 from pathlib import Path
 
 import yaml
@@ -40,13 +43,14 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ci_steps  # noqa: E402
 import detect_linux_guard_changes  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
+import nightly_step_coverage  # noqa: E402
 import workflow_jobs  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
-REGISTRY = ROOT / ".github" / "nightly-step-coverage.json"
 LOCAL_WORKFLOW = "./.github/workflows/"
 KINDS = ("pr", "table", "plumbing", "nightly_only")
 MIN_REASON = 20
+LIVE_REF_OVERLAY_STEP = "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)"
 # Checkout, artifact transfer, caches and toolchain setup: no check of their own.
 PLUMBING_ACTIONS = {
     "actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache",
@@ -54,26 +58,12 @@ PLUMBING_ACTIONS = {
     "Swatinem/rust-cache",
 }
 EVENT, BASE = "pull_request", "feat-cmux-next"
-# The step each nightly job runs after each checkout to put cmux-infra's scripts/ci at ci-stable over the tree
-# (cmux#78289, RFD 0284): derived plumbing like the checkout before it, so it needs no entry and a job with two
-# checkouts holds two of it.
-CI_STABLE_STEP_PREFIXES = ("Run cmux-infra's CI scripts at ci-stable", "Lay ci-stable ")
-
-
-def plumbing_step(step: dict) -> bool:
-    return (str(step.get("uses") or "").split("@", 1)[0] in PLUMBING_ACTIONS
-            or str(step.get("name") or "").startswith(CI_STABLE_STEP_PREFIXES))
-
-
 # This job runs ci-guards.yml's groups through guards-local.sh --feat-routes, not `uses:`.
 GUARDS_SCRIPT_ROUTE = ("cmux-next-guards.yml", "ci-guard-group", "ci-guards.yml")
 
 
 def load_workflows(directory: Path = WORKFLOWS) -> dict:
-    # The guard reads the entire workflow inventory twice. Use LibYAML's safe
-    # loader when installed, with the identical pure-Python safe-loader fallback.
-    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-    return {path.name: yaml.load(path.read_text(encoding="utf-8"), Loader=loader)
+    return {path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
             for path in sorted(directory.glob("*.y*ml"))}
 
 
@@ -115,9 +105,12 @@ def nightly_steps(workflows: dict, roots: list, problems: list) -> dict:
             elif "uses" in job:
                 problems.append(f"{name} job {job_id!r}: {job['uses']!r} is not a local reusable workflow in "
                                 ".github/workflows; the nightly may call only those, so their steps are covered")
-            for step in [step for step in job.get("steps") or [] if not plumbing_step(step)]:
+            for step in [step for step in job.get("steps") or []
+                         if str(step.get("uses") or "").split("@", 1)[0] not in PLUMBING_ACTIONS]:
                 key = (name, job_id, step_key(step))
-                if key in steps:
+                # The live-ref overlay is one anchored step laid after every checkout stage (cmux-infra
+                # cmux/scripts/ci/live_ref_steps.py), so a job can hold several identical copies.
+                if key in steps and key[2] != LIVE_REF_OVERLAY_STEP:
                     problems.append(f"{label(key)}: two steps share this name; name each")
                 steps[key] = step
     return steps
@@ -394,7 +387,7 @@ def gating_steps(workflows: dict, gates: dict) -> list:
         return []
     steps = (job.get("steps") or [])[:names.index(gates["until"])]
     return [step_key(step) for step in steps if step.get("continue-on-error") is not True
-            and not plumbing_step(step)]
+            and str(step.get("uses") or "").split("@", 1)[0] not in PLUMBING_ACTIONS]
 
 
 def gate_problems(workflows: dict, registry: dict, entries: dict) -> list:
@@ -466,7 +459,7 @@ def table_problems(steps: dict, entries: dict, table) -> list:
                 problems.append(f"ci/steps.toml step {name!r}: `nightly` names {pointer!r}, which is no nightly step")
             elif name not in table_names(entries.get(key) or {}):
                 problems.append(f"ci/steps.toml step {name!r}: {label(key)} is not {{\"table\": \"{name}\"}} in "
-                                ".github/nightly-step-coverage.json")
+                                f"{nightly_step_coverage.entry_path(*key)}")
     return problems
 
 
@@ -483,11 +476,13 @@ def coverage_problems(workflows: dict, registry: dict, table=None) -> list:
     for key in steps:
         if key not in entries:
             problems.append(
-                f"{label(key)}: no entry. Add {{\"pr\": \"<workflow>:<job>:<step>\"}} naming the pull-request "
-                "step that runs the same check, plumbing, or {\"nightly_only\": \"<why a pull request cannot>\"}")
+                f"{label(key)}: no entry. Add {nightly_step_coverage.entry_path(*key)} with {{\"workflow\", \"job\", "
+                "\"step\"} and {\"pr\": \"<workflow>:<job>:<step>\"} naming the pull-request step that runs the same "
+                "check, plumbing, or {\"nightly_only\": \"<why a pull request cannot>\"}")
     for key, entry in entries.items():
         if key not in steps:
-            problems.append(f"{label(key)}: stale entry; the step is gone, renamed or derived plumbing")
+            problems.append(f"{label(key)}: stale entry; the step is gone, renamed or derived plumbing "
+                            f"(delete {nightly_step_coverage.entry_path(*key)})")
             continue
         why = entry_problem(entry)
         if why is None and "pr" in entry:
@@ -497,54 +492,18 @@ def coverage_problems(workflows: dict, registry: dict, table=None) -> list:
     return problems + table_problems(steps, entries, table) + gate_problems(workflows, registry, entries)
 
 
-class WorkflowLoadingTests(unittest.TestCase):
-    def test_workflow_reads_use_compiled_safe_loader_when_available(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            directory = Path(raw)
-            (directory / "test.yml").write_text("jobs: {check: {runs-on: ubuntu}}\n", encoding="utf-8")
-            with mock.patch.object(yaml, "load", wraps=yaml.load) as load:
-                documents = load_workflows(directory)
-            self.assertEqual(documents, {"test.yml": {"jobs": {"check": {"runs-on": "ubuntu"}}}})
-            load.assert_called_once()
-            loader = load.call_args.kwargs.get("Loader") or load.call_args.args[1]
-            self.assertIs(loader, getattr(yaml, "CSafeLoader", yaml.SafeLoader))
-
-    def test_workflow_reads_fall_back_without_libyaml(self) -> None:
-        from types import SimpleNamespace
-
-        pure = SimpleNamespace(SafeLoader=yaml.SafeLoader, load=yaml.load, safe_load=yaml.safe_load)
-        with tempfile.TemporaryDirectory() as raw:
-            directory = Path(raw)
-            text = "jobs: {check: {runs-on: ubuntu}}\n"
-            (directory / "test.yml").write_text(text, encoding="utf-8")
-            with mock.patch(f"{__name__}.yaml", pure):
-                self.assertEqual(load_workflows(directory)["test.yml"], yaml.safe_load(text))
-
-    def test_workflow_reads_preserve_safe_yaml_values_and_refuse_unsafe_tags(self) -> None:
-        text = ("on: [push, pull_request]\n"
-                "defaults: &defaults {runs-on: ubuntu, timeout-minutes: 5}\n"
-                "jobs:\n  one: {<<: *defaults, if: false, env: {X: 'yes'}}\n"
-                "  two: {<<: *defaults, steps: [{run: 'echo hello'}]}\n")
-        with tempfile.TemporaryDirectory() as raw:
-            directory = Path(raw)
-            path = directory / "test.yml"
-            path.write_text(text, encoding="utf-8")
-            self.assertEqual(load_workflows(directory)["test.yml"], yaml.safe_load(text))
-            # Do not allow arbitrary Python tags or silently accept malformed YAML.
-            for invalid in ("jobs: [", "jobs: !!python/object:builtins.object {}"):
-                path.write_text(invalid, encoding="utf-8")
-                with self.assertRaises(yaml.YAMLError):
-                    load_workflows(directory)
-
-
 class NightlyStepCoverageTests(unittest.TestCase):
     def test_the_nightly_is_covered(self) -> None:
-        registry = json.loads(REGISTRY.read_text(encoding="utf-8"))
-        problems = coverage_problems(load_workflows(), registry, ci_steps.load().steps)
-        self.assertEqual(problems, [], f"fix {REGISTRY.relative_to(ROOT)}:\n" + "\n".join(problems))
+        problems = coverage_problems(load_workflows(), nightly_step_coverage.load(), ci_steps.load().steps)
+        self.assertEqual(problems, [], f"fix {nightly_step_coverage.ENTRIES}/:\n" + "\n".join(problems))
+
+    def test_one_file_per_step(self) -> None:
+        """RFD 0212: no entry in the header, no misnamed, foreign or duplicate file in the entry directory."""
+        problems = nightly_step_coverage.layout_problems()
+        self.assertEqual(problems, [], "\n".join(problems))
 
     def test_the_publishing_job_is_named(self) -> None:
-        gates = json.loads(REGISTRY.read_text(encoding="utf-8")).get("gates") or {}
+        gates = nightly_step_coverage.load().get("gates") or {}
         self.assertTrue(gating_steps(load_workflows(), gates), "the registry's gates name nightly.yml's publishing "
                         "job and its last step (the Final publication gate)")
 
@@ -749,6 +708,58 @@ class CoverageFixtureTests(unittest.TestCase):
         problems = self.problems({"pr.yml": counterpart()}, nightly_steps_=[
             {"name": "Gate", "run": "./gate.sh"}, {"uses": "./.github/actions/cache-restore"}])
         self.assert_rejected("'uses: ./.github/actions/cache-restore': no entry", problems)
+
+class LayoutFixtureTests(unittest.TestCase):
+    """The one-file-per-step gate on fixtures (RFD 0212): each refusal the live registry cannot show."""
+
+    KEY = ("nightly.yml", "build", "Gate")
+
+    def tree(self, header: dict, files: dict) -> Path:
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / nightly_step_coverage.HEADER).parent.mkdir(parents=True)
+        (root / nightly_step_coverage.HEADER).write_text(json.dumps(header))
+        (root / nightly_step_coverage.ENTRIES).mkdir()
+        for name, data in files.items():
+            text = data if isinstance(data, str) else json.dumps(data)
+            (root / nightly_step_coverage.ENTRIES / name).write_text(text)
+        return root
+
+    def entry(self, **extra) -> dict:
+        return dict(zip(nightly_step_coverage.KEY_FIELDS, self.KEY), plumbing=True, **extra)
+
+    def assert_refused(self, needle: str, root: Path) -> None:
+        problems = nightly_step_coverage.layout_problems(root)
+        self.assertTrue([p for p in problems if needle in p], f"expected {needle!r} in {problems}")
+
+    def test_a_well_formed_entry_loads(self) -> None:
+        root = self.tree({"roots": ["nightly.yml"], "gates": {}},
+                         {nightly_step_coverage.entry_name(*self.KEY): self.entry(note="n")})
+        self.assertEqual(nightly_step_coverage.layout_problems(root), [])
+        self.assertEqual(nightly_step_coverage.load(root)["workflows"],
+                         {"nightly.yml": {"build": {"Gate": {"plumbing": True, "note": "n"}}}})
+
+    def test_new_entries_in_the_old_single_file_are_refused(self) -> None:
+        root = self.tree({"roots": ["nightly.yml"], "gates": {},
+                          "workflows": {"nightly.yml": {"build": {"Gate": {"plumbing": True}}}}}, {})
+        self.assert_refused("it keeps only roots, gates and note", root)
+
+    def test_misnamed_foreign_and_duplicate_files_are_refused(self) -> None:
+        name = nightly_step_coverage.entry_name(*self.KEY)
+        self.assert_refused("so its file is", self.tree({"roots": []}, {"gate.json": self.entry()}))
+        self.assert_refused("not an entry", self.tree({"roots": []}, {"README.md": "x"}))
+        self.assert_refused("not JSON", self.tree({"roots": []}, {name: "{"}))
+        self.assert_refused("needs string fields", self.tree({"roots": []}, {name: {"plumbing": True}}))
+        self.assert_refused("already has", self.tree({"roots": []}, {name: self.entry(), "gate.json": self.entry()}))
+
+    def test_split_moves_an_old_layout_entry_into_its_file(self) -> None:
+        root = self.tree({"roots": ["nightly.yml"], "gates": {"job": "j"},
+                          "workflows": {"nightly.yml": {"build": {"Gate": {"plumbing": True}}}}}, {})
+        before = json.loads((root / nightly_step_coverage.HEADER).read_text())
+        self.assertEqual(nightly_step_coverage.split(root), 1)
+        self.assertEqual(nightly_step_coverage.layout_problems(root), [])
+        self.assertEqual(nightly_step_coverage.load(root), before)
+
 
 if __name__ == "__main__":
     unittest.main()

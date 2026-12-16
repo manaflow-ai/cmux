@@ -263,7 +263,7 @@ def is_overlay(item: dict) -> bool:
 def release_secret_names(job: dict) -> set[str]:
     """The secrets JOB's steps and job-level fields read, its cmux-infra overlay step's read token left out (only
     there: a job that reads it anywhere else keeps it)."""
-    rest = workflow_jobs.copy_job(job, {"steps": workflow_jobs.DROP})  # keeps the workflow env it inherits
+    rest = {key: value for key, value in job.items() if key != "steps"}
     names = workflow_jobs.secret_names(rest)
     for item in job.get("steps") or []:
         if not is_overlay(item):
@@ -351,7 +351,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(credential_indices, "publication must have a credentialed step to guard")
         tooling_index = job["steps"].index(step(job, "Checkout publication tooling at the workflow commit"))
         jit_route = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
-        if workflow_jobs.runs_on(job) == jit_route:
+        if job["runs-on"] == jit_route:
             # cmux#80769: the one-job secret VM publishes without using the signer.
             for claim in ("Hold the whole Mac before any credential", "Hold the signing slot before any credential",
                           "claim-gate", "signing-runner-claim.sh"):
@@ -890,6 +890,76 @@ def run_continue_step(notary: str) -> subprocess.CompletedProcess[str]:
         return result
 
 
+def run_stage_step(refuse: str = "") -> tuple[subprocess.CompletedProcess[str], Path, str]:
+    """Run find-nightly-next-recovery's staging step for candidates 498 and 499
+    with gh and the lineage check stubbed; the lineage check refuses the build
+    SHA in `refuse`. Returns the result, a copy of the staged dir and the
+    step's output."""
+    script = step(workflow()["jobs"]["find-nightly-next-recovery"], "Stage the pending notarizations for the signer")["run"]
+    temp = Path(tempfile.mkdtemp())
+    work = temp / "work"
+    bin_dir = temp / "bin"
+    ci = work / "scripts/ci"
+    bin_dir.mkdir(parents=True)
+    ci.mkdir(parents=True)
+    stubs = {
+        bin_dir / "gh": 'dir="${@: -1}"; mkdir -p "$dir"; echo app > "$dir/cmux-nightly-notarization-recovery-app.tar.gz"\n',
+        ci / "find-nightly-next-recovery.py": 'run="${4:?}"; printf "%s\\n" "BUILD=4980${run: -1}" "BUILD_SHA=sha$run"\n',
+        ci / "nightly-next-recovery-lineage.sh": f'[ "$3" = {refuse!r} ] && {{ echo "refuse fixture"; exit 1; }}; echo ok\n',
+    }
+    for path, body in stubs.items():
+        path.write_text("#!/usr/bin/env bash\n" + body)
+        path.chmod(0o755)
+    (bin_dir / "python3").write_text(f'#!/usr/bin/env bash\ncase "$1" in\n  scripts/ci/*) exec bash "$@" ;;\nesac\nexec {sys.executable} "$@"\n')
+    (bin_dir / "python3").chmod(0o755)
+    candidates = [{"run_id": 499, "artifact": RECOVERY + "bbbbbbb"}, {"run_id": 498, "artifact": RECOVERY + "aaaaaaa"}]
+    env = dict(
+        os.environ,
+        PATH=f"{bin_dir}:{os.environ['PATH']}",
+        CANDIDATES=json.dumps(candidates),
+        STAGE_DIR=str(temp / "stage"),
+        GITHUB_REPOSITORY=REPO,
+        GITHUB_OUTPUT=str(temp / "output"),
+        CHANNEL="nightly",
+        CHANNEL_RELEASE_TAG="nightly-next",
+    )
+    result = subprocess.run(["bash", "-c", script], cwd=work, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    output = (temp / "output").read_text() if (temp / "output").exists() else ""
+    return result, temp / "stage", output
+
+
+class StageStepTests(unittest.TestCase):
+    """RFD 0217: the signer job holds no GitHub token, so the pool job
+    find-nightly-next-recovery downloads each candidate and checks its lineage
+    first; the signer gets only the survivors, in the finder's order."""
+
+    def test_every_candidate_whose_lineage_holds_is_staged_in_order(self):
+        result, stage, output = run_stage_step()
+        self.addCleanup(shutil.rmtree, stage.parent)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        staged = json.loads((stage / "staged.json").read_text())
+        self.assertEqual([c["run_id"] for c in staged], [499, 498])
+        self.assertIn("staged=" + json.dumps(staged), output)
+        self.assertTrue((stage / "499/cmux-nightly-notarization-recovery-app.tar.gz").is_file())
+        self.assertTrue((stage / "498/manifest.env").is_file())
+
+    def test_a_refused_lineage_is_not_handed_to_the_signer(self):
+        result, stage, output = run_stage_step(refuse="sha499")
+        self.addCleanup(shutil.rmtree, stage.parent)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("::notice title=Recovery refused::run 499: build 49809: refuse fixture; skipping", result.stdout)
+        self.assertFalse((stage / "499").exists())
+        self.assertEqual([c["run_id"] for c in json.loads((stage / "staged.json").read_text())], [498])
+
+    def test_the_signer_job_mints_no_github_token(self):
+        recover = workflow()["jobs"]["recover-nightly-next-notarization"]
+        text = json.dumps(recover)
+        for token in ("GH_TOKEN", "GH_APP_TOKEN", "CMUX_RELEASE_APP_KEY", "gh_app_token.sh", "gh_budget_wait.sh"):
+            self.assertNotIn(token, text)
+        cont = step(recover, "Continue the newest accepted pending notarization")
+        self.assertEqual(cont["env"]["CANDIDATES"], "${{ needs.find-nightly-next-recovery.outputs.staged }}")
+
+
 class ContinueStepTests(unittest.TestCase):
     """Run 38677509707 skipped five builds Apple had accepted, saying Apple did
     not accept them: the bundle notice check after acceptance had failed. The
@@ -1073,7 +1143,7 @@ class ShellSnippetTests(unittest.TestCase):
 
     def test_every_inline_python_runs_under_bash(self):
         snippets = self.snippets()
-        self.assertEqual(len(snippets), 4, snippets)
+        self.assertEqual(len(snippets), 6, snippets)
         outputs = []
         for snippet in snippets:
             result = subprocess.run(["bash", "-c", snippet], input=self.CANDIDATES, capture_output=True, text=True,

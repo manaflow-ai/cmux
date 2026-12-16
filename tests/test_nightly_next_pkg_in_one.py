@@ -32,6 +32,31 @@ def load_record_module():
 
 
 class PkgInOne(unittest.TestCase):
+    def test_bundle_size_budget_runs_in_the_foreground_after_publication_and_package_signing(self) -> None:
+        one = job_block("nightly-next-one")
+        hand = one.index("Hand the Mac to a newer nightly-next push after the feed")
+        budget = one.index("      - name: Bundle size budget\n")
+        pkg = one.index("id: one-pkg\n")
+        release = one.index("      - name: Release the Nightly build source reservation\n")
+        wipe = one.index("      - name: Wipe this job's credentials and temp files\n")
+        self.assertLess(hand, budget)
+        self.assertLess(pkg, budget)
+        self.assertLess(release, budget)
+        self.assertLess(budget, wipe)
+        self.assertNotIn("Start the bundle size budget", one)
+        script = "verify-final-dmg-bundle-size-budget.sh"
+        self.assertEqual(one.count(script), 1)
+        report = one[budget:wipe]
+        self.assertIn(f'run: bash "$PUBLISH_TOOLING/ci/nightly-steps/{script}"\n', report)
+        self.assertIn("steps.upload_next_appcasts.outputs.feed_written == 'true'", report)
+        self.assertIn("BUNDLE_SIZE_PUBLISHED_FEED: nightly-out/appcast-arm64.xml", report)
+        self.assertNotIn("GH_DOWNLOAD_TOKEN", report)
+        # A busy train sets NEWER_PUSH_WAITING on nearly every published build; skipping on it left
+        # NOW's next_app_installed_mb unread for days (bundle-size-falls, 2026-12-13).
+        self.assertNotIn("NEWER_PUSH_WAITING", report)
+        self.assertIn("continue-on-error: true", report)
+        self.assertIn("timeout-minutes: 5", report)
+
     def test_one_job_builds_pkg_after_feed_before_keychain_cleanup(self) -> None:
         one = job_block("nightly-next-one")
         step = one.index("id: one-pkg\n")
@@ -65,16 +90,11 @@ class PkgInOne(unittest.TestCase):
         self.assertIn('echo "uploaded=true" >>"$GITHUB_OUTPUT"', text)
 
     def test_note_linked(self) -> None:
-        # cmux#83375 moved step-level notes to a job index. Check the actual
-        # two-hop reference, including the package step and its link target.
+        # The job keeps one `# Why: jobs/<job>.md` line; its step and key notes are linked from that file (#83375).
         self.assertTrue(NOTE.exists())
-        self.assertRegex(WORKFLOW.read_text(), r"(?m)^  # Why: jobs/nightly-next-one\.md\n  nightly-next-one:$")
-        index = NOTE.parent / "jobs/nightly-next-one.md"
-        step = "- step `Build, sign, notarize and upload the pre-warming .pkg`:"
-        lines = [line for line in index.read_text().splitlines() if line.startswith(step)]
-        self.assertTrue(lines, "package step is missing from the job notes index")
-        link = f"[{NOTE.name}](../{NOTE.name})"
-        self.assertTrue(any(link in line for line in lines), lines)
+        job_notes = NOTE.parent / "jobs/nightly-next-one.md"
+        linked = job_block("nightly-next-one") + (job_notes.read_text() if job_notes.exists() else "")
+        self.assertIn(NOTE.name, linked)
 
 
 if __name__ == "__main__":

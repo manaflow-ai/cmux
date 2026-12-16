@@ -165,17 +165,6 @@ class Lookup(unittest.TestCase):
                 self.assertIn("not the DEV lane", result["reason"])
                 self.assertEqual(api.calls, [])
 
-    def test_the_split_out_landing_workflow_is_the_same_lane(self):
-        # dev-landing-compile runs in cmux-next-dev-landing.yml (split out of cmux-next.yml for its size): it may
-        # take a product, and its records are trusted like cmux-next.yml's, on feat-cmux-next only.
-        landing = ".github/workflows/cmux-next-dev-landing.yml"
-        env = {**ENV, "GITHUB_WORKFLOW_REF": f"{REPO}/{landing}@refs/heads/feat-cmux-next"}
-        self.assertEqual(self.lookup(fake(setup(7, path=landing)), env)["hit"], "true")
-        api = fake(setup(7))
-        result = self.lookup(api, {**ENV, "GITHUB_WORKFLOW_REF": f"{REPO}/{landing}@refs/heads/main"})
-        self.assertIn("not the DEV lane", result["reason"])
-        self.assertEqual(api.calls, [])
-
     def test_an_unreachable_store_is_a_miss(self):
         self.assertIn("HTTP 502", self.lookup(fake(setup(7), fail="actions/artifacts?"))["reason"])
         api = fake(setup(7))
@@ -254,14 +243,15 @@ class Workflows(unittest.TestCase):
             text = workflow.read_text()
             uses = "dev_release_product_reuse.py" in text or "cmux-next-dev-release-product-" in text
             with self.subTest(workflow=workflow.name):
-                self.assertEqual(uses, workflow.name == "cmux-next.yml")
+                self.assertEqual(uses, workflow.name in ("cmux-next.yml", "cmux-next-dev-landing.yml"))
         text = inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text())
         job = text[text.index("\n  cmux-scheme-compile:\n"):text.index("\n  crash-ends-app:\n")]
-        # The landing compile (push only, through dev-landing-place) looks up the same key.
-        landing = text[text.index("\n  dev-landing-place:\n"):text.index("\n  request-cmux-next-dev-publish:\n")]
+        # The landing compile (push only, through dev-landing-place; cmux-next-dev-landing.yml) looks up the same key.
+        landing_text = inline_steps((ROOT / ".github/workflows/cmux-next-dev-landing.yml").read_text())
+        landing = landing_text[landing_text.index("\n  dev-landing-place:\n"):]
         self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
                       landing.split("\n    if: ", 1)[1].splitlines()[0])
-        self.assertEqual(text.count("dev_release_product_reuse.py lookup"),
+        self.assertEqual(text.count("dev_release_product_reuse.py lookup") + landing_text.count("dev_release_product_reuse.py lookup"),
                          job.count("dev_release_product_reuse.py lookup") + landing.count("dev_release_product_reuse.py lookup"))
         lookup = job[job.index("id: dev-product\n"):]
         condition = lookup.splitlines()[1]
@@ -286,7 +276,8 @@ class Workflows(unittest.TestCase):
         self.assertEqual(re.findall(r"(?<!')vars\.[A-Z0-9_]+\s*==\s*'[0-9]", lookup), [])
 
     def test_both_record_steps_pass_the_resolved_swift_mode(self):
-        text = inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text())
+        text = "".join(inline_steps((ROOT / ".github/workflows" / name).read_text())
+                       for name in ("cmux-next.yml", "cmux-next-dev-landing.yml"))
         self.assertEqual(text.count("dev_release_product_reuse.py record"), 2)
         for compile_id in ("compile-cmux-next-dev-release", "compile"):
             with self.subTest(compile=compile_id):

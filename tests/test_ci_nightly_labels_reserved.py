@@ -236,10 +236,10 @@ def _strings(value: Any, path: str) -> Iterator[tuple[str, str]]:
 
 
 def _named_values(document: Mapping, job_name: str, job: Mapping) -> Iterator[tuple[str, str]]:
-    """Every `with:` and `env:` value in a job (the env it sees: the workflow's, then its own) that names a reserved
-    label. A value that names none can only produce one through a variable (LIVE_VARS holds none), an
+    """Every `with:` and `env:` value in a job (and the workflow's env) that names a reserved label.
+    A value that names none can only produce one through a variable (LIVE_VARS holds none), an
     input (each caller's `with:` is checked here too) or an output (the producer check)."""
-    sources = [(f"jobs.{job_name}.env", workflow_jobs.effective_env(document, job)),
+    sources = [(f"env", document.get("env")), (f"jobs.{job_name}.env", job.get("env")),
                (f"jobs.{job_name}.with", job.get("with"))]
     for index, step in enumerate(job.get("steps") or []):
         if isinstance(step, Mapping):
@@ -277,7 +277,7 @@ def _producer_files(document: Mapping, producer: str, seen: set[str]) -> Iterato
         # Its runs-on and the `env:`/`with:` values that name a reserved label are evaluated under every PR
         # context by leaks_in, so an output built from them is already judged; the rest of its text (steps'
         # scripts, outputs, the files it runs) is what could print a label nothing evaluates.
-        _DUMPS[key] = (yaml.safe_dump(job, sort_keys=False),
+        _DUMPS[key] = (yaml.safe_dump(dict(job), sort_keys=False),
                        yaml.safe_dump(_blank_evaluated(job), sort_keys=False))
     text, judged = _DUMPS[key]
     yield f"jobs.{producer}", judged
@@ -301,16 +301,12 @@ def _blank_evaluated(job: Mapping) -> dict:
         return {key: "<evaluated>" if isinstance(value, str) and names_reserved(value) else value
                 for key, value in section.items()}
 
-    changes: dict[str, Any] = {"with": blank(job["with"])} if "with" in job else {}
-    env = workflow_jobs.effective_env(None, job)
-    if env:
-        changes["env"] = blank(env)
-    runs_on = workflow_jobs.runs_on(job)
-    if workflow_jobs.runs_on_items(job) == [runs_on] and names_reserved(runs_on):
-        changes["runs-on"] = "<evaluated>"  # the job's own runner is a runs-on leaks_in evaluates
-    changes["steps"] = [{key: blank(value) if key in ("env", "with") else value for key, value in step.items()}
-                        if isinstance(step, Mapping) else step for step in job.get("steps") or []]
-    return workflow_jobs.copy_job(job, changes)
+    out = {key: blank(value) if key in ("env", "with") else value for key, value in job.items()}
+    if isinstance(out.get("runs-on"), str) and names_reserved(out["runs-on"]):
+        out["runs-on"] = "<evaluated>"  # the job's own runner is a runs-on leaks_in evaluates
+    out["steps"] = [{key: blank(value) if key in ("env", "with") else value for key, value in step.items()}
+                    if isinstance(step, Mapping) else step for step in job.get("steps") or []]
+    return out
 
 
 def _producer_findings(workflow: str, document: Mapping, job_name: str, text: str) -> list[str]:
@@ -417,6 +413,15 @@ def _reusable_callers() -> dict[str, list[str]]:
     return {name: sorted(callers) for name, callers in roots.items()}
 
 
+def stand_in_events() -> set[str]:
+    """The events a stand-in caller can run under: pull requests always, and merge_group only while a workflow
+    still takes it. RFD 0217 cut row R27 deleted the dead merge queue trigger; one that comes back brings it back."""
+    events = {"pull_request", "pull_request_target"}
+    if any("merge_group" in triggers(_document(name)) for name in _workflow_names()):
+        events.add("merge_group")
+    return events
+
+
 def all_leaks() -> list[str]:
     findings: list[str] = []
     reached = _reusable_callers()
@@ -429,7 +434,7 @@ def all_leaks() -> list[str]:
         elif reusable(document) and not reached.get(name):
             # No PR-triggered workflow calls it today; a caller added tomorrow would run it on PR events.
             for caller in STAND_IN_CALLERS:
-                for context in contexts(caller, set(PR_EVENTS)):
+                for context in contexts(caller, stand_in_events()):
                     findings += leaks_in(name, context, {})
         if in_rule(document):
             for job_name, job in workflow_jobs.jobs(document).items():
@@ -453,7 +458,9 @@ def test_the_rule_covers_the_workflows_it_should() -> None:
     for ruled in ("cmux-next.yml", "ci.yml", "cmux-tui-build-package.yml"):
         assert in_rule(_document(ruled)), ruled
     assert reusable(_document("cmux-tui-build-package.yml"))
-    assert "merge_group" in pr_triggers(_document("ci.yml"))
+    # RFD 0217 cut row R27: there is no merge queue, so ci.yml has no merge_group trigger; pull_request keeps it ruled.
+    assert "pull_request" in pr_triggers(_document("ci.yml"))
+    assert "merge_group" not in pr_triggers(_document("ci.yml"))
     # The labels really are in use off the rule, so the rule is not vacuous about them.
     assert any(names_reserved((WORKFLOWS / free).read_text(encoding="utf-8")) for free in
                ("app-ffi-release.yml", "cmux-tui-artifacts.yml", "cmux-tui-tree-request.yml", "app-ffi-repin.yml"))
@@ -463,7 +470,7 @@ def test_the_rule_covers_the_workflows_it_should() -> None:
 
 def test_reusable_build_package_stays_off_the_nightly_labels() -> None:
     for caller in STAND_IN_CALLERS:
-        for context in contexts(caller, set(PR_EVENTS)):
+        for context in contexts(caller, stand_in_events()):
             assert not leaks_in("cmux-tui-build-package.yml", context, {}), (caller, context["github.ref"])
     context = next(contexts("cmux-tui-artifacts.yml", {"pull_request"}))
     context.update({"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/nightly-next",
