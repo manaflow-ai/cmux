@@ -62,6 +62,8 @@ final class StreamingVideoLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
                 queue.sync {
                     if !request.value.isCancelled { request.value.finishLoading(with: error) }
                 }
+                // The item may only stall on a failed read; a viewer that says so listens for this.
+                NotificationCenter.default.post(name: StreamingVideo.didFail, object: cache)
             }
             self?.forget(key)
         }

@@ -122,6 +122,25 @@ private func tempDirectory() -> URL {
         await cache.discard()
     }
 
+    /// The player asks again after each failed read: once a window passed with no answer, the
+    /// next read fails at once instead of waiting out another (the viewer stalled on "buffering"
+    /// for ever, and never said it can't play), and bytes already held still play.
+    @Test func aLostStreamFailsTheNextReadAtOnce() async throws {
+        let source = MemorySource(count: 200_000)
+        let cache = StreamingVideoCache(source: source, chunkBytes: 64 * 1024, directory: tempDirectory(),
+                                        retryWindow: .milliseconds(300), sleep: { try await Task.sleep(for: $0) })
+        _ = try await cache.data(offset: 0, length: 10)
+        source.failuresLeft = .max
+        await #expect(throws: URLError.self) { try await cache.data(offset: 100_000, length: 10) }
+        let failuresAfterWindow = await cache.failures
+        let started = ContinuousClock.now
+        await #expect(throws: StreamingVideoError.self) { try await cache.data(offset: 150_000, length: 10) }
+        #expect(ContinuousClock.now - started < .milliseconds(200))
+        #expect(await cache.failures == failuresAfterWindow)
+        #expect(try await cache.data(offset: 0, length: 10) == source.bytes.prefix(10))
+        await cache.discard()
+    }
+
     @Test func aChangedFileFailsAtOnce() async throws {
         let source = MemorySource(count: 100_000)
         source.alwaysFail = .changed

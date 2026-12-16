@@ -29,6 +29,20 @@ public struct StreamingVideo {
 
     public static func isStream(_ url: URL) -> Bool { url.scheme == scheme }
 
+    /// Posted when a stream's read failed for good (the link stayed down for the retry window,
+    /// or the file changed). ``failedStream(_:)`` names the stream; ``stream(_:isBehind:)`` matches it to a URL.
+    public static let didFail = Notification.Name("cmux.streaming-video.did-fail")
+
+    /// The stream a ``didFail`` notification is about.
+    public static func failedStream(_ note: Notification) -> ObjectIdentifier? {
+        (note.object as? StreamingVideoCache).map(ObjectIdentifier.init)
+    }
+
+    /// Whether the failed stream `id` (``failedStream(_:)``) is the one `url` plays.
+    public static func stream(_ id: ObjectIdentifier, isBehind url: URL) -> Bool {
+        registry.stream(for: url).map { ObjectIdentifier($0.cache) == id } ?? false
+    }
+
     /// The asset for any video URL: a stream's reads through its loader, any other URL as AVFoundation reads it.
     public static func asset(for url: URL) -> AVURLAsset {
         let asset = AVURLAsset(url: url)

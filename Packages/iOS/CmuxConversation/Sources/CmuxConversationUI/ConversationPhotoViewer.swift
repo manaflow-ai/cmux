@@ -45,6 +45,8 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
     /// The scrubber's track: the part that has arrived drawn lighter (a streamed video's bytes as they come).
     private let bufferedTrack = ConversationBufferedTrack()
     private var statusObservation: NSKeyValueObservation?
+    /// The "Can't Play Video" alert shows once, from whichever says so first.
+    private var reportedFailure = false
     #if DEBUG
     private var hud: StreamingVideoHUD?
     #endif
@@ -290,6 +292,8 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         scrubberBar.addSubview(scrubber)
         view.addSubview(scrubberBar)
         NotificationCenter.default.addObserver(self, selector: #selector(playedToEnd), name: .AVPlayerItemDidPlayToEndTime, object: player.currentItem)
+        // A stream's failed read may only stall the item, never fail it: the stream says so itself.
+        NotificationCenter.default.addObserver(self, selector: #selector(streamFailed(_:)), name: StreamingVideo.didFail, object: nil)
         #if DEBUG
         if StreamingVideoHUD.isEnabled {
             let hud = StreamingVideoHUD()
@@ -412,7 +416,18 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         #endif
     }
 
+    /// Posted from the stream's read task, off the main thread.
+    @objc nonisolated private func streamFailed(_ note: Notification) {
+        guard let failed = StreamingVideo.failedStream(note) else { return }
+        Task { @MainActor [weak self] in
+            guard let self, let videoURL = self.videoURL, StreamingVideo.stream(failed, isBehind: videoURL) else { return }
+            self.videoFailed()
+        }
+    }
+
     private func videoFailed() {
+        guard !reportedFailure else { return }
+        reportedFailure = true
         player?.pause()
         refreshTransport()
         presentVideoAlert(title: ConversationVideoStrings.unplayableTitle, message: ConversationVideoStrings.unplayableMessage)

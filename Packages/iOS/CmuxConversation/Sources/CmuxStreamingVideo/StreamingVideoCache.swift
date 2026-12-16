@@ -64,6 +64,12 @@ public actor StreamingVideoCache {
     public private(set) var fetchedBytes: Int64 = 0
     public private(set) var fetches = 0
     public private(set) var failures = 0
+    /// Set when a part went unanswered for the whole retry window: until then, a read of bytes
+    /// not held fails at once, so the player's next request does not wait out another window
+    /// (AVFoundation asks again after each failure, and the stream would buffer for ever).
+    private var lostUntil: ContinuousClock.Instant?
+    /// How long a lost stream fails at once before it tries the link again.
+    static let lostFor: Duration = .seconds(60)
 
     public init(source: any StreamingVideoSource, chunkBytes: Int = 512 * 1024, directory: URL? = nil,
                 retryWindow: Duration = StreamingVideoPolicy.retryWindow,
@@ -137,6 +143,7 @@ public actor StreamingVideoCache {
     /// One part from the source, read again after a failure (a link that dropped and comes
     /// back) until ``retryWindow`` has passed with no answer. A changed file fails at once.
     private func readRetrying(_ gap: Range<Int64>) async throws -> Data {
+        if let lostUntil, clock.now < lostUntil { throw StreamingVideoError.unavailable("the Mac stopped answering") }
         let started = clock.now
         var delay: Duration = .milliseconds(250)
         while true {
@@ -148,6 +155,7 @@ public actor StreamingVideoCache {
                     throw StreamingVideoError.malformed
                 }
                 fetchedBytes += Int64(bytes.count)
+                lostUntil = nil
                 return bytes
             } catch let error as StreamingVideoError where error == .changed || error == .malformed {
                 failures += 1
@@ -156,7 +164,10 @@ public actor StreamingVideoCache {
                 throw CancellationError()
             } catch {
                 failures += 1
-                if clock.now - started + delay > retryWindow { throw error }
+                if clock.now - started + delay > retryWindow {
+                    lostUntil = clock.now + Self.lostFor
+                    throw error
+                }
                 try await sleep(delay)
                 delay = min(delay * 2, .seconds(4))
             }
