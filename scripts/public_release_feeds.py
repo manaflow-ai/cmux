@@ -107,6 +107,13 @@ def preflight(feeds, expected, tag, build):
     _plan(feeds, expected or {}, build)
 
 
+def verify_downloads(feeds, tag, build):
+    """Check tag-specific DMG URLs before switching GitHub Latest."""
+    downloads = _downloads(feeds, tag, build)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(_public, downloads, downloads.values()))
+
+
 def publish(feeds, expected, tag, build):
     """After finalizing the draft, verify external URLs and publish only changed feeds."""
     start = time.monotonic()

@@ -216,6 +216,20 @@ class Handoff(unittest.TestCase):
             self.promote()
         self.public.assert_called_once_with(p.feeds.RELEASES + "download/v2.0.1/cmux-macos.dmg", "6")
         self.assertEqual(self.latest["id"], 18)
+        self.writes.clear()
+        with self.assertRaisesRegex(ValueError, "no longer latest"):
+            self.promote()
+        self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+
+    def test_tag_moves_during_download_check(self):
+        def move(*args):
+            self.tag["sha"] = "b"*40
+
+        self.public.side_effect = move
+        with self.assertRaisesRegex(ValueError, "different tag target"):
+            self.promote()
+        self.assertEqual(self.latest["id"], 18)
         self.publish.assert_not_called()
 
     def test_latest_changed_during_readback(self):

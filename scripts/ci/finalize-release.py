@@ -98,6 +98,7 @@ def verify_published_tag(client, release_id: int, tag: str, prerelease: str | No
         raise RuntimeError(
             f"Tag {tag} resolves to release {published.get('id')} (draft={published.get('draft')}), "
             f"not the published staged release {release_id}")
+    check_release(published, release_id, tag)
     if prerelease is not None and bool(published.get("prerelease")) != (prerelease == "true"):
         raise RuntimeError(f"Release {release_id} prerelease flag is {published.get('prerelease')}")
 
