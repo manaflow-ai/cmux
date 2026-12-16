@@ -319,14 +319,16 @@ final class RemoteLayerPaneFences {
         }
     }
 
-    /// For a commit of cmux's that went at `committed` (uptime nanoseconds): the first vsync it can make, less `margin`
-    /// seconds for the window server to composite it, on the grid of vsyncs `period` apart from `vsync` (nanoseconds).
+    /// For a commit of cmux's that went at `committed` (uptime nanoseconds): the next vsync, less `margin` seconds for
+    /// the window server to composite the frame, on the grid of vsyncs `period` apart from `vsync` (nanoseconds); a
+    /// commit within the margin of that vsync gets `committed` itself, let go at once: holding it to the vsync after
+    /// would cost the frame it might still make without a fence.
     nonisolated static func vsyncAfterCommit(_ committed: UInt64, vsync: UInt64, period: UInt64, margin: Double) -> UInt64 {
         let margin = UInt64(max(margin, 0) * 1e9)
         guard period > 0 else { return committed }
         var next = vsync
-        if committed &+ margin >= next { next += ((committed &+ margin - next) / period + 1) * period }
-        return next - margin
+        if committed >= next { next += ((committed - next) / period + 1) * period }
+        return max(committed, next - min(margin, next))
     }
 
     /// The deadline for a fence sent at `now` (uptime nanoseconds): the first vsync of the pane's screen that cmux's

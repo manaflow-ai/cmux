@@ -206,8 +206,8 @@ struct RemoteLayerFenceComparisonTests {
         let ms: UInt64 = 1_000_000, period: UInt64 = 16_666_667, vsync: UInt64 = 1_000 * 1_000 * ms
         // A commit early in the frame makes the next vsync.
         #expect(RemoteLayerPaneFences.vsyncAfterCommit(vsync + 5 * ms, vsync: vsync, period: period, margin: 0.003) == vsync + period - 3 * ms)
-        // One within the margin of it cannot: the one after, not a deadline already past.
-        #expect(RemoteLayerPaneFences.vsyncAfterCommit(vsync + 14 * ms, vsync: vsync, period: period, margin: 0.003) == vsync + 2 * period - 3 * ms)
+        // One within the margin of it is let go at once, never held to the vsync after.
+        #expect(RemoteLayerPaneFences.vsyncAfterCommit(vsync + 14 * ms, vsync: vsync, period: period, margin: 0.003) == vsync + 14 * ms)
         // The vsync it was given can be frames old.
         #expect(RemoteLayerPaneFences.vsyncAfterCommit(vsync + 40 * ms, vsync: vsync, period: period, margin: 0.003) == vsync + 3 * period - 3 * ms)
         #expect(RemoteLayerPaneFences.vsyncAfterCommit(vsync + 5 * ms, vsync: vsync, period: 0, margin: 0.003) == vsync + 5 * ms)

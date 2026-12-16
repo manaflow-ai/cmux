@@ -34,8 +34,9 @@ final class RemoteLayerPaneResizing {
     /// In a live resize, a fence still out at the vsync cmux's commit makes, less this margin (seconds) for the window
     /// server to composite the frame, no longer holds it: cmux lets the commit go itself (off the main thread), so a fence
     /// never shows cmux's frame at a later vsync than it would have without one, whatever deadline the helper had (a
-    /// resize step's commit can go frames after its size was sent: steps chain per commit). A helper that drew the size
-    /// by then shows in step. Nil: only the helper's deadline (`debug.remote_layer resize {host_margin_ms: 0}`).
+    /// resize step's commit can go frames after its size was sent: steps chain per commit); a commit within the margin
+    /// of its vsync is let go at once. A helper that drew the size by then shows in step. Nil: only the helper's
+    /// deadline (`debug.remote_layer resize {host_margin_ms: 0}`).
     var hostMargin: Double? = RemoteLayerPaneResizing.liveResizeHostMargin
     static let liveResizeHostMargin = 0.003
     /// Frames added to the helper's deadline (`extra_frames`): with `hostMargin` cmux lets its commit go itself, so a
