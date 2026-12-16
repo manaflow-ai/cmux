@@ -115,6 +115,29 @@ describe("PUT /v1/devices/:id/screen-share", () => {
     expect([other.status, other.json.error.code]).toEqual([403, "not_host"]);
   });
 
+  it("keeps only a joined Mac's canonical carrier key on its own status", async () => {
+    const person = await signIn();
+    const mini = await machineDevice(person, await joinedMachine(person.sub));
+    await registerAs(mini, true);
+    const laptop = await Device.create(person, "Laptop", "macos");
+    await laptop.register();
+    const daemonId = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+    const path = `/v1/devices/${mini.id}/screen-share`;
+    const saved = await mini.call("PUT", path, { ...report, daemonId });
+    expect(saved.status).toBe(200);
+    expect((await listed(laptop, mini.id)).screenShare.daemonId).toBe(daemonId);
+
+    for (const invalid of ["not-a-key", daemonId.slice(0, -2) + "B=", daemonId.slice(0, -1), 42]) {
+      const rejected = await mini.call("PUT", path, { ...report, daemonId: invalid });
+      expect(rejected.status).toBe(400);
+    }
+    expect((await listed(laptop, mini.id)).screenShare.daemonId).toBe(daemonId);
+
+    const full = await laptop.call("PUT", `/v1/devices/${laptop.id}/screen-share`, { ...report, daemonId });
+    expect(full.status).toBe(200);
+    expect(full.json.device.screenShare.daemonId).toBeUndefined();
+  });
+
   it("refuses a status outside the schema", async () => {
     const person = await signIn();
     const mac = await Device.create(person, "Studio", "macos");
