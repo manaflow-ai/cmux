@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Workspaces volatility bench on a connected iPhone (verify/volatility/README.md, "Gate").
 #
-# Usage: device.sh --tag TAG [--device UDID] [--out DIR] [--live-structure 0|1] CASE...
+# Usage: device.sh --tag TAG [--device UDID] [--out DIR] [--live-structure 0|1] [--env NAME=VALUE]... CASE...
 #   CASE: PROFILE-ROWS, PROFILE one of steady, heavy, burst (e.g. burst-545, heavy-5000).
 #
 # The phone must have the tag's Demo build (bundle dev.cmux.mobile.TAG), installed by
@@ -17,6 +17,7 @@ tag=""
 device=""
 out="artifacts/volatility-device"
 live=""
+extra=()
 cases=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -24,6 +25,7 @@ while [ $# -gt 0 ]; do
     --device) device="$2"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
     --live-structure) live="$2"; shift 2 ;;
+    --env) extra+=("DEVICECTL_CHILD_$2"); shift 2 ;;
     -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) cases+=("$1"); shift ;;
   esac
@@ -57,6 +59,7 @@ for name in "${cases[@]}"; do
     DEVICECTL_CHILD_CMUX_MOBILE_LIST_EXIT_WHEN_DONE=1
   )
   [ -n "$live" ] && env_args+=(DEVICECTL_CHILD_CMUX_MOBILE_LIST_LIVE_STRUCTURE="$live")
+  [ "${#extra[@]}" -gt 0 ] && env_args+=("${extra[@]}")
   echo "device.sh: $name"
   # --console waits for the app to exit (the rig exits once it wrote its result). The `--` keeps
   # devicectl from reading the app's own arguments (`-cmux-mobile-tab`) as its options.

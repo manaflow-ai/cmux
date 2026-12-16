@@ -669,7 +669,7 @@ final class WorkspacesVolatilityRig: NSObject {
         // left on 2026-12-16 at ff085615). The flush commits what the pass would commit anyway;
         // its time is the commit's cost (layout, the SwiftUI rows' updates, display).
         let flushStart = CACurrentMediaTime()
-        CATransaction.flush()
+        if !BenchKnobs.has("noflush") { CATransaction.flush() }
         let commitMs = (CACurrentMediaTime() - flushStart) * 1000
         record { ledger in
             ledger.stepMs["ca.commit", default: 0] += commitMs

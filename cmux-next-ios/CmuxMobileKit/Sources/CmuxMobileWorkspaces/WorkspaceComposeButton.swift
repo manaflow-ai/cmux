@@ -926,7 +926,13 @@ public enum WorkspaceComposeDemo: Sendable {
 struct WorkspaceComposeHost: View {
     let host: WorkspacesList
 
-    var body: some View { host.composeButton() }
+    var body: some View {
+        #if DEBUG
+        if BenchKnobs.has("nocompose") { EmptyView() } else { host.composeButton() }
+        #else
+        host.composeButton()
+        #endif
+    }
 }
 
 /// The agent rows' brand marks (Aziz, 2026-12-15: "for claude and codex here we should use the Claude
