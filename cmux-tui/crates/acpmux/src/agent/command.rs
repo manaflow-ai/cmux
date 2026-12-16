@@ -302,7 +302,7 @@ fn build_harness_command(
     // Decided on the profile's own program: a `CODEX_PATH` binary may be named anything (a fork,
     // a wrapper), and its launch still needs codex's overrides (`harness_limits::launch_args`).
     let codex_launch = crate::codex_app_server::is_launch(&owned.0, &owned.1);
-    let owned = match env.get("CODEX_PATH").filter(|p| !p.is_empty()) {
+    let mut owned = match env.get("CODEX_PATH").filter(|p| !p.is_empty()) {
         Some(path) if codex_launch && launcher.is_none() => (path.clone(), owned.1),
         _ => owned,
     };
@@ -334,32 +334,12 @@ fn build_harness_command(
         .remove(crate::agent_env::EXCLUDE_MARKER)
         .map(|marker| crate::agent_env::patterns(&marker))
         .unwrap_or_default();
-    // The caller token and its socket are acpmux's own (`hub/person.rs` (a)):
-    // this env is layered after `caller_env`, so a profile, preset or
-    // request value would replace them.
+    // The caller token, socket, and CLI binary are acpmux's own (`hub/person.rs`, `cli_caller.rs`).
     for key in crate::person_tokens::CALLER_ENV_KEYS {
         env.remove(key);
     }
-    // So is the CLI an agent runs (`cli_caller.rs`): never a profile's.
     env.remove(crate::cli_caller::BIN_ENV);
-    // `agy acp` reads its OAuth token from `--gemini-dir` rather than `GEMINI_HOME`, so when a
-    // route or session pins `GEMINI_HOME` to an isolated account home, forward it as `--gemini-dir`.
-    let owned = if family_name == "antigravity"
-        && owned.1.first().map(String::as_str) == Some("acp")
-        && let Some(gemini_dir) = env.get("GEMINI_HOME").filter(|v| !v.is_empty())
-        && !owned.1.iter().any(|arg| {
-            arg == "--gemini-dir"
-                || arg.starts_with("--gemini-dir=")
-                || arg == "--gemini_dir"
-                || arg.starts_with("--gemini_dir=")
-        }) {
-        let mut args = owned.1;
-        args.push("--gemini-dir".to_owned());
-        args.push(gemini_dir.clone());
-        (owned.0, args)
-    } else {
-        owned
-    };
+    crate::route_account::apply_antigravity_gemini_dir(&family_name, &env, &mut owned.1);
     let (program, args) = (&owned.0, &owned.1);
     // A chat's local Codex: a relay to the shared app-server of its login and launch, in place of
     // an app-server of its own (`codex_pool.rs`). The relay runs the chat's own when it cannot.

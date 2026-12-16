@@ -979,11 +979,9 @@ impl SessionMeta {
             Some("claude") => ("CLAUDE_CONFIG_DIR", ".claude", dir.as_path()),
             Some("codex") => ("CODEX_HOME", ".codex", dir.as_path()),
             Some("antigravity") => ("GEMINI_HOME", ".gemini", dir.as_path()),
-            Some("opencode") => match dir.parent() {
-                Some(data) if dir.file_name().is_some_and(|name| name == "opencode") => {
-                    ("XDG_DATA_HOME", ".local/share", data)
-                }
-                _ => return,
+            Some("opencode") if dir.file_name().is_some_and(|n| n == "opencode") => match dir.parent() {
+                Some(data) => ("XDG_DATA_HOME", ".local/share", data),
+                None => return,
             },
             _ => return,
         };

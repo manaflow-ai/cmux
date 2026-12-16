@@ -977,22 +977,11 @@ fn fallback_default_in_config(
 ) {
     let (dir, state) = routes::places(config);
     let bindings = routes::bindings(&state);
-    let builtin_excluded = excluded_id == super::accounts::CLAUDE_LOGIN_ID
-        || excluded_id == super::accounts::ANTIGRAVITY_LOGIN_ID
-        || excluded_id == routes::CODEX_LOGIN_ROUTE_ID;
+    let builtin_excluded = crate::route_account::is_builtin_login_route_id(excluded_id);
     let was_global_default = bindings.global.as_deref() == Some(excluded_id);
     if !force_was_default {
-        let builtin_active = if excluded_id == super::accounts::CLAUDE_LOGIN_ID {
-            super::accounts::claude_login_enabled(&bindings)
-        } else if excluded_id == super::accounts::ANTIGRAVITY_LOGIN_ID {
-            super::accounts::antigravity_login_enabled(&bindings)
-        } else if excluded_id == routes::CODEX_LOGIN_ROUTE_ID {
-            routes::find(dir.as_deref(), excluded_id).is_ok_and(|r| !r.file.disabled)
-        } else {
-            false
-        };
-        let was_default =
-            super::accounts::is_default(&bindings, family, excluded_id, builtin_active);
+        let builtin_active = super::accounts::builtin_enabled(dir.as_deref(), &bindings, excluded_id);
+        let was_default = super::accounts::is_default(&bindings, family, excluded_id, builtin_active);
         if !was_default {
             if was_global_default {
                 let _ = routes::set_default_binding(config, "global", None);
@@ -1011,9 +1000,7 @@ fn fallback_default_in_config(
     let mut candidates: Vec<(usize, u8, String, Option<String>)> = Vec::new();
     for route in routes::load(dir.as_deref()).0 {
         if route.id == excluded_id
-            || route.id == routes::CODEX_LOGIN_ROUTE_ID
-            || route.id == super::accounts::CLAUDE_LOGIN_ID
-            || route.id == super::accounts::ANTIGRAVITY_LOGIN_ID
+            || crate::route_account::is_builtin_login_route_id(&route.id)
             || route.file.disabled
             || !route.serves(family)
         {
@@ -1021,21 +1008,10 @@ fn fallback_default_in_config(
         }
         let usable = match route.file.kind {
             routes::RouteKind::DirectSubscription => {
-                let folder = route.file.account_home.as_deref().map(PathBuf::from);
-                match family {
-                    "codex" => folder.as_deref().is_some_and(|p| {
-                        login::signed_in_at(Agent::Codex, p)
-                            || super::accounts::codex_login(p).signed_in
-                    }),
-                    "claude" => {
-                        folder.as_deref().is_some_and(|p| login::signed_in_at(Agent::Claude, p))
-                            || super::accounts::claude_login(folder.as_deref()).signed_in
-                    }
-                    "antigravity" => folder
-                        .as_deref()
-                        .is_some_and(|p| super::accounts::antigravity_login(Some(p)).signed_in),
-                    _ => false,
-                }
+                route.file.account_home.as_deref().is_some_and(|p| {
+                    matches!(family, "codex" | "claude" | "antigravity")
+                        && crate::route_account::home_signed_in(family, Path::new(p))
+                })
             }
             routes::RouteKind::ClaudeToken => {
                 route.file.secret.is_some()
@@ -1062,49 +1038,10 @@ fn fallback_default_in_config(
         let tier = if route.file.kind == routes::RouteKind::DirectApiKey { 1 } else { 0 };
         candidates.push((order(&route.id), tier, route.id.clone(), Some(route.id.clone())));
     }
-    if family == "codex"
-        && excluded_id != routes::CODEX_LOGIN_ROUTE_ID
-        && let Ok(builtin) = routes::find(dir.as_deref(), routes::CODEX_LOGIN_ROUTE_ID)
-        && !builtin.file.disabled
+    if let Some(id) =
+        super::accounts::builtin_fallback_id(dir.as_deref(), &bindings, family, excluded_id)
     {
-        let folder = builtin
-            .file
-            .account_home
-            .as_deref()
-            .map(PathBuf::from)
-            .or_else(crate::route_shadow::codex_base);
-        if folder.as_deref().is_some_and(|p| super::accounts::codex_login(p).signed_in) {
-            candidates.push((
-                order(routes::CODEX_LOGIN_ROUTE_ID),
-                0,
-                routes::CODEX_LOGIN_ROUTE_ID.to_owned(),
-                None,
-            ));
-        }
-    }
-    if family == "claude"
-        && excluded_id != super::accounts::CLAUDE_LOGIN_ID
-        && super::accounts::claude_login_enabled(&bindings)
-        && super::accounts::claude_login(None).signed_in
-    {
-        candidates.push((
-            order(super::accounts::CLAUDE_LOGIN_ID),
-            0,
-            super::accounts::CLAUDE_LOGIN_ID.to_owned(),
-            None,
-        ));
-    }
-    if family == "antigravity"
-        && excluded_id != super::accounts::ANTIGRAVITY_LOGIN_ID
-        && super::accounts::antigravity_login_enabled(&bindings)
-        && super::accounts::antigravity_login(None).signed_in
-    {
-        candidates.push((
-            order(super::accounts::ANTIGRAVITY_LOGIN_ID),
-            0,
-            super::accounts::ANTIGRAVITY_LOGIN_ID.to_owned(),
-            None,
-        ));
+        candidates.push((order(id), 0, id.to_owned(), None));
     }
     candidates
         .sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));

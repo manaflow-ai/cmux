@@ -26,6 +26,57 @@ pub fn home_var(family: &str) -> Option<&'static str> {
     }
 }
 
+/// Built-in CLI login route IDs that cannot be removed or cleaned up on disk.
+pub(crate) fn is_builtin_login_route_id(id: &str) -> bool {
+    matches!(
+        id,
+        crate::routes::CODEX_LOGIN_ROUTE_ID
+            | crate::routes::CLAUDE_LOGIN_ROUTE_ID
+            | crate::routes::ANTIGRAVITY_LOGIN_ROUTE_ID
+    )
+}
+
+/// Whether `family`'s login files inside `home` currently indicate a signed-in account.
+pub(crate) fn home_signed_in(family: &str, home: &Path) -> bool {
+    match family {
+        "codex" => {
+            crate::agent_login::signed_in_at(crate::agent_login::Agent::Codex, home)
+                || crate::server::accounts::codex_login(home).signed_in
+        }
+        "claude" => {
+            crate::agent_login::signed_in_at(crate::agent_login::Agent::Claude, home)
+                || crate::server::accounts::claude_login(Some(home)).signed_in
+        }
+        "antigravity" => {
+            crate::agent_login::signed_in_at(crate::agent_login::Agent::Antigravity, home)
+                || crate::server::accounts::antigravity_login(Some(home)).signed_in
+        }
+        _ => true,
+    }
+}
+
+/// `agy acp` reads its OAuth token from `--gemini-dir` rather than `GEMINI_HOME`, so when a
+/// route or session pins `GEMINI_HOME` to an isolated account home, append `--gemini-dir`.
+pub(crate) fn apply_antigravity_gemini_dir(
+    family: &str,
+    env: &BTreeMap<String, String>,
+    args: &mut Vec<String>,
+) {
+    if family == "antigravity"
+        && args.first().map(String::as_str) == Some("acp")
+        && let Some(gemini_dir) = env.get("GEMINI_HOME").filter(|v| !v.is_empty())
+        && !args.iter().any(|arg| {
+            arg == "--gemini-dir"
+                || arg.starts_with("--gemini-dir=")
+                || arg == "--gemini_dir"
+                || arg.starts_with("--gemini_dir=")
+        })
+    {
+        args.push("--gemini-dir".to_owned());
+        args.push(gemini_dir.clone());
+    }
+}
+
 /// `VAR=<home> <command>` when the CLI runs in an account home of its own.
 pub(crate) fn login_command(
     command: Option<String>,

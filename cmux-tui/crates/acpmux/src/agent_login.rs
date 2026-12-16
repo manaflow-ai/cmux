@@ -285,9 +285,7 @@ impl Agent {
         !matches!(self, Agent::Grok | Agent::Cursor | Agent::Github)
     }
 
-    /// The variable that moves its store to another folder, for [`start_in`]'s account home:
-    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`. Gemini CLI,
-    /// Cursor and OpenCode have none that names the store itself.
+    /// Account-home env var for [`start_in`]; None for agents without one.
     pub fn home_var(self) -> Option<&'static str> {
         match self {
             Agent::Claude => Some("CLAUDE_CONFIG_DIR"),
@@ -295,7 +293,6 @@ impl Agent {
             Agent::Antigravity => Some("GEMINI_HOME"),
             Agent::Grok => Some("GROK_HOME"),
             Agent::Github => Some("GH_CONFIG_DIR"),
-            // OpenCode's store follows XDG_DATA_HOME, which names its parent, not the store.
             Agent::Gemini | Agent::Cursor | Agent::OpenCode => None,
         }
     }
@@ -1316,21 +1313,15 @@ pub async fn start_in_flow(
     }
     let folder = Folder::new(agent)
         .map_err(|e| LoginError::new(reason::FAILED, format!("make a temp folder: {e}")))?;
-    // `agy acp` ignores `GEMINI_HOME` and requires `--gemini-dir <dir>` to isolate OAuth tokens
-    // and app data inside a separate account home.
     let store_arg = store.display().to_string();
     let args: Vec<&str> = match agent {
         Agent::Claude => vec!["auth", "login", "--claudeai"],
         Agent::Codex if browser => vec!["login"],
         Agent::Codex | Agent::Grok => vec!["login", "--device-auth"],
-        Agent::Antigravity if home.is_some() || cli.var("GEMINI_HOME").is_some() => {
-            vec!["acp", "--login", "--gemini-dir", &store_arg]
-        }
-        Agent::Antigravity => vec!["acp", "--login"],
+        Agent::Antigravity => antigravity::login_args(cli, home, &store_arg),
         Agent::Gemini => vec!["-p", "ok"],
         Agent::Cursor => vec!["login"],
         Agent::Github => GITHUB_LOGIN_ARGS.to_vec(),
-        // Refused above (`signs_in_by_link`).
         Agent::OpenCode => vec![],
     };
     let mut cmd = cli.command(&args, &folder.0);
@@ -1691,31 +1682,10 @@ pub const LOGOUT_WAIT: Duration = Duration::from_secs(30);
 /// CLI keeps its login. A sign-in of `agent` running in that store stops first.
 pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result<(), LoginError> {
     if agent == Agent::Antigravity {
-        let store = home.map(Path::to_path_buf).unwrap_or_else(|| cli.store(agent));
-        let slot: Slot = (agent, store.clone());
-        let running = lock_table().get(&slot).map(|e| e.id.clone());
-        if let Some(id) = running {
-            end(&id);
-        }
-        if let Some(home) = home {
-            // Isolated account home: remove only this folder's tokens, never `~/.gemini`.
-            machine_sign_out::remove_login(agent, home)?;
-            let left = machine_sign_out::remaining(agent, home);
-            if !left.is_empty() {
-                return Err(LoginError::new(
-                    machine_sign_out::STILL_SIGNED_IN,
-                    format!("{} is still signed in here: {}", agent.name(), left.join(", ")),
-                ));
-            }
-            return Ok(());
-        }
-        return machine_sign_out::sign_out(cli, agent).await.map(|_| ());
+        return antigravity::sign_out_in(cli, home).await;
     }
     let Some(args) = logout_args(agent) else {
-        return Err(LoginError::new(
-            reason::UNSUPPORTED,
-            format!("{} has no sign-out here", agent.name()),
-        ));
+        return Err(LoginError::new(reason::UNSUPPORTED, format!("{} has no sign-out here", agent.name())));
     };
     let mut cli = cli.clone();
     if let Some(home) = home {

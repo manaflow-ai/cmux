@@ -389,6 +389,61 @@ pub(super) fn antigravity_login_enabled(bindings: &routes::Bindings) -> bool {
     !bindings.disabled_connections.contains(ANTIGRAVITY_LOGIN_ID)
 }
 
+/// Whether `family`'s built-in CLI login is currently enabled (for fallback promotion).
+pub(super) fn builtin_enabled(dir: Option<&Path>, bindings: &routes::Bindings, id: &str) -> bool {
+    match id {
+        CLAUDE_LOGIN_ID => claude_login_enabled(bindings),
+        ANTIGRAVITY_LOGIN_ID => antigravity_login_enabled(bindings),
+        routes::CODEX_LOGIN_ROUTE_ID => routes::find(dir, id).is_ok_and(|r| !r.file.disabled),
+        _ => false,
+    }
+}
+
+/// Built-in CLI login fallback candidate `(id)` for `family` when enabled and signed in.
+pub(super) fn builtin_fallback_id(
+    dir: Option<&Path>,
+    bindings: &routes::Bindings,
+    family: &str,
+    excluded_id: &str,
+) -> Option<&'static str> {
+    match family {
+        "codex" if excluded_id != routes::CODEX_LOGIN_ROUTE_ID => {
+            let builtin = routes::find(dir, routes::CODEX_LOGIN_ROUTE_ID).ok()?;
+            if builtin.file.disabled {
+                return None;
+            }
+            let folder = builtin
+                .file
+                .account_home
+                .as_deref()
+                .map(PathBuf::from)
+                .or_else(crate::route_shadow::codex_base);
+            folder.as_deref().is_some_and(|p| codex_login(p).signed_in).then_some(routes::CODEX_LOGIN_ROUTE_ID)
+        }
+        "claude"
+            if excluded_id != CLAUDE_LOGIN_ID
+                && claude_login_enabled(bindings)
+                && claude_login(None).signed_in =>
+        {
+            Some(CLAUDE_LOGIN_ID)
+        }
+        "antigravity"
+            if excluded_id != ANTIGRAVITY_LOGIN_ID
+                && antigravity_login_enabled(bindings)
+                && antigravity_login(None).signed_in =>
+        {
+            Some(ANTIGRAVITY_LOGIN_ID)
+        }
+        _ => None,
+    }
+}
+
+/// `(enabled, is_default)` for a native Antigravity login row in `connections`.
+pub(super) fn antigravity_native_status(bindings: &routes::Bindings) -> (bool, bool) {
+    let enabled = antigravity_login_enabled(bindings);
+    (enabled, is_default(bindings, "antigravity", ANTIGRAVITY_LOGIN_ID, enabled))
+}
+
 /// Clears every default that names `id` (workspace, family, global): new chats stop moving onto
 /// a connection turned off. A chat bound to it keeps it.
 fn clear_defaults(b: &mut routes::Bindings, id: &str) {

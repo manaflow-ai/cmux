@@ -1230,21 +1230,29 @@ fn superseded_gemini(mut rows: Vec<Connection>) -> Vec<Connection> {
     rows
 }
 
-/// The CLIs' own sign-ins Models lists (Antigravity, Gemini CLI, Grok Build, Cursor), for the route
-/// list's `builtins`, so the model picker names each as Settings does: its family, then its email.
-pub(super) fn native_builtins(config: &config::Config) -> Vec<(String, Option<String>)> {
+fn native_rows(config: &config::Config, bindings: Option<&routes::Bindings>) -> Vec<Connection> {
     superseded_gemini(
         NATIVE_SIGN_INS
             .into_iter()
             .filter_map(|(agent, id, label)| {
-                let cli = super::agent_login::cli_for(config, agent, None)?;
-                native_sign_in(agent, id, label, &cli)
+                let mut row = native_sign_in(agent, id, label, &super::agent_login::cli_for(config, agent, None)?)?;
+                if let Some(b) = bindings.filter(|_| id == ANTIGRAVITY_LOGIN_ID) {
+                    let (enabled, is_def) = accounts::antigravity_native_status(b);
+                    (row.enabled, row.default_for) = (enabled, is_def.then(|| vec!["antigravity".into()]).unwrap_or_default());
+                }
+                Some(row)
             })
             .collect(),
     )
-    .into_iter()
-    .filter_map(|row| Some((row.families.into_iter().next()?, row.email)))
-    .collect()
+}
+
+/// The CLIs' own sign-ins Models lists (Antigravity, Gemini CLI, Grok Build, Cursor), for the route
+/// list's `builtins`, so the model picker names each as Settings does: its family, then its email.
+pub(super) fn native_builtins(config: &config::Config) -> Vec<(String, Option<String>)> {
+    native_rows(config, None)
+        .into_iter()
+        .filter_map(|row| Some((row.families.into_iter().next()?, row.email)))
+        .collect()
 }
 
 async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
@@ -1252,36 +1260,15 @@ async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
         return state;
     };
     let config = hub.config.read().await.clone();
-    let (_, home) = routes::places(&config);
     if let Ok((rows, claude_available)) = blocking(move || {
-        let bindings = routes::bindings(&home);
+        let bindings = routes::bindings(&routes::places(&config).1);
         let claude_available = cfg!(target_os = "macos") && installed_claude_cli(&config).is_some();
-        let rows = superseded_gemini(
-            NATIVE_SIGN_INS
-                .into_iter()
-                .filter_map(|(agent, id, label)| {
-                    let cli = super::agent_login::cli_for(&config, agent, None)?;
-                    let mut row = native_sign_in(agent, id, label, &cli)?;
-                    if id == ANTIGRAVITY_LOGIN_ID {
-                        let enabled = accounts::antigravity_login_enabled(&bindings);
-                        row.enabled = enabled;
-                        if accounts::is_default(&bindings, "antigravity", id, enabled) {
-                            row.default_for = vec!["antigravity".into()];
-                        }
-                    }
-                    Some(row)
-                })
-                .collect::<Vec<_>>(),
-        );
-        (rows, claude_available)
+        (native_rows(&config, Some(&bindings)), claude_available)
     })
     .await
     {
         for row in rows {
-            if !connections
-                .iter()
-                .any(|connection| connection["id"].as_str() == Some(row.id.as_str()))
-            {
+            if !connections.iter().any(|c| c["id"].as_str() == Some(row.id.as_str())) {
                 connections.push(json!(row));
             }
         }
@@ -1492,10 +1479,7 @@ pub(crate) async fn handle(
         method::MUX_CONNECTIONS_REMOVE => {
             let id = need("id")?;
             let instance = text("instance").map(str::to_owned);
-            if id == routes::CODEX_LOGIN_ROUTE_ID
-                || id == CLAUDE_LOGIN_ID
-                || id == ANTIGRAVITY_LOGIN_ID
-            {
+            if crate::route_account::is_builtin_login_route_id(id) {
                 return Err(RpcError::invalid_params(format!(
                     "{id} is the CLI's own login: sign out in the CLI, or turn it off"
                 )));
