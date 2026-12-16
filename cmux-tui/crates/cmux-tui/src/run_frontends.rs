@@ -336,10 +336,10 @@ pub(crate) fn run_machine_client_with_hub(
 }
 
 pub(crate) struct StaticMachineController {
-    runtime: MachineRuntime,
-    active: machine::MachineKey,
-    connections: MachineConnectionHub,
-    pending: Option<machine::MachineKey>,
+    pub(crate) runtime: MachineRuntime,
+    pub(crate) active: machine::MachineKey,
+    pub(crate) connections: MachineConnectionHub,
+    pub(crate) pending: Option<machine::MachineKey>,
 }
 
 impl MachineController for StaticMachineController {
@@ -524,8 +524,8 @@ pub(crate) fn owner_startup_defaults(
 }
 
 pub(crate) struct FrontendSessionPreparation {
-    session: Session,
-    colors: cmux_tui_core::DefaultColors,
+    pub(crate) session: Session,
+    pub(crate) colors: cmux_tui_core::DefaultColors,
 }
 
 /// Resolve host-dependent colors for one frontend without publishing them to
