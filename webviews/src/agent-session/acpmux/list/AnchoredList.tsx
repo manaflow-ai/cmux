@@ -21,6 +21,8 @@ import { useChatDisplay } from "../chatDisplay";
 import { chatColumnOf, useChatSizing } from "../chatWidth";
 import { useComposerSettings } from "../composerSettings";
 import { turnOpener } from "../conversation/bareReferences";
+import { viewChat } from "../conversation/transcriptDisclosureModel";
+import { useTranscriptView } from "../conversation/transcriptView";
 import { RowFrameCache } from "../conversation/rowFrameCache";
 import { LIVE_THINKING } from "../conversation/turns";
 import { useBesideStack } from "../conversation/useBesideStack";
@@ -173,6 +175,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   const { scale: chatScale } = useChatSizing();
   const chatLook = useChatDisplay();
   const { attachmentView } = useComposerSettings();
+  const transcriptView = useTranscriptView(viewChat(sessionId));
   const endReserve = Math.max(cardReserve, minimapBeside ? minimapReserve(box.width) : 0);
   const rowWidth = transcriptRowWidth(box.width, chatColumnOf(chatLook, chatScale), endReserve);
   // What a row is drawn in besides its width, as one value: another one measures every row anew.
@@ -190,8 +193,15 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   // The rows' estimate, then the engine's frame for it: the placed rows and the mounted window.
   const [estimator] = useState(() => new ListEstimator());
   const estimate = useMemo(
-    () => estimator.estimate(rows, rowWidth, { registry, sessionId, look: chatLook, attachments: attachmentView }),
-    [estimator, rows, rowWidth, registry, sessionId, chatLook, attachmentView],
+    () =>
+      estimator.estimate(rows, rowWidth, {
+        registry,
+        sessionId,
+        look: chatLook,
+        attachments: attachmentView,
+        view: transcriptView,
+      }),
+    [estimator, rows, rowWidth, registry, sessionId, chatLook, attachmentView, transcriptView],
   );
   useListKeptLayouts(estimator, {
     rows,
@@ -201,6 +211,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     sessionId,
     look: chatLook,
     attachments: attachmentView,
+    view: transcriptView,
   });
   const revision = useSyncExternalStore(engine.subscribe, engine.getRevision, engine.getRevision);
   // A chat shorter than the view rests at the view's foot only while turns are left to load above it,

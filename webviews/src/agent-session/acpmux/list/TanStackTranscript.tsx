@@ -770,6 +770,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     sessionId,
     look: chatLook,
     attachments: attachmentView,
+    view,
   });
 
   // Short-chat open hold and foot-seating parity with AnchoredList.

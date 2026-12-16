@@ -21,7 +21,8 @@ import { inboxThreadKey } from "./inboxNotice";
 import { messageOpened } from "./incomingOpened";
 import { sentPageStateSignature } from "./sentMessageLineModel";
 import { thoughtChoicesNaming } from "./thoughtChoices";
-import { choicesNaming } from "./transcriptDisclosureModel";
+import { choicesNaming, viewChat } from "./transcriptDisclosureModel";
+import { transcriptViewOf } from "./transcriptView";
 import { sendGroupDisclosureKey } from "./turnRowsModel";
 import { toolGroups } from "./toolGroups";
 
@@ -36,9 +37,9 @@ function members(row: AcpmuxRow): readonly AcpmuxRow[] {
   return row.laneNoticeBatch?.rows ?? row.pendingMessages?.displayRows ?? row.pendingMessages?.rows ?? [];
 }
 
-/// What of `row` in chat `sessionId` is open (see above). "" for a row with nothing it can open set.
+/// What of `row` in chat `sessionId` is open (see above), including the transcript view that supplies defaults.
 export function rowOpenState(sessionId: string | undefined, row: AcpmuxRow): string {
-  let flags = "";
+  let flags = `v:${transcriptViewOf(viewChat(sessionId))}`;
   if (row.foldOpen) flags += "w";
   if (row.runOpen) flags += "r";
   if (messageOpened(sessionId, row.id)) flags += "m";

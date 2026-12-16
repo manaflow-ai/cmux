@@ -114,7 +114,8 @@ import { acpmuxPerf, type MountedSpan } from "./perf";
 import { layoutWatchWanted, startLayoutWatch } from "./conversation/layoutWatch";
 import { transition, type MotionList, registerListScroll, runningTransition } from "./conversation/motionOwner";
 import { captureRowFlip, endRowFlip, playRowFlip, type RowFlip } from "./conversation/rowFlip";
-import { type RunDisclosure } from "./conversation/transcriptDisclosureModel";
+import { type RunDisclosure, viewChat } from "./conversation/transcriptDisclosureModel";
+import { useTranscriptView } from "./conversation/transcriptView";
 import { useCountedRender } from "./perfRender";
 import { rowsDrawnNow } from "./liveThought";
 import { followTrace } from "./followTrace";
@@ -2289,12 +2290,14 @@ function TranscriptView({
   const { scale: chatScale } = useChatSizing();
   // The user's chat look (chatDisplay.ts): a new one re-measures every row.
   const chatLook = useChatDisplay();
+  const transcriptView = useTranscriptView(viewChat(sessionId));
   // A sent prompt scrolls to the view's top (Settings, off by default; roomUnder.ts `sendTop`).
   const sendScrollsToTop = useSendScrollsToTop();
   const measuredLook = useRef(chatLook);
   // The attachment view moves attachments between a prompt's bubble and the band above it (UserBubble.tsx), so a new one re-estimates every prompt (model.ts).
   const { attachmentView } = useComposerSettings();
   const measuredView = useRef(attachmentView);
+  const measuredTranscriptView = useRef(transcriptView);
   // Rows place by drawn height once drawn, by estimate until then; a layered map (conversation/layeredMap.ts) so a measured row changes its layer, not a copy of every entry.
   const [drawn, setDrawn] = useState(LayeredMap.empty<DrawnHeight>);
   /// The last update asked of `drawn`: whether React ran it, and what it gave. If ran and its result is what is drawn, nothing waits: an equal report changes nothing, so `flushDrawn` asks nothing (`askDrawn`).
@@ -2763,6 +2766,8 @@ function TranscriptView({
         look: ReturnType<typeof useChatDisplay>;
         /// So does a new attachment view (inline or strip, UserBubble.tsx).
         view: typeof attachmentView;
+        /// A new transcript view changes which disclosures open by default.
+        transcriptView: ReturnType<typeof useTranscriptView>;
         /// Placed over a live resize's partial estimate (rows out of view at the last width's heights).
         partial: boolean;
         first: number;
@@ -3901,9 +3906,13 @@ function TranscriptView({
     // Session is a memo input: its cache is cleared synchronously above even when a host reuses the same rows array for a newly selected chat.
     const sameSession = measurementSession.current === sessionId;
     const cache = sameSession ? measurementCache.current : new Map();
-    const lookChanged = measuredLook.current !== chatLook || measuredView.current !== attachmentView;
+    const lookChanged =
+      measuredLook.current !== chatLook ||
+      measuredView.current !== attachmentView ||
+      measuredTranscriptView.current !== transcriptView;
     measuredLook.current = chatLook;
     measuredView.current = attachmentView;
+    measuredTranscriptView.current = transcriptView;
     const fresh = rowHeights.current.registry !== registry || !sameSession || lookChanged;
     if (rowHeights.current.registry !== registry || lookChanged) {
       rowHeights.current = { registry, heights: new WeakMap() };
@@ -3938,7 +3947,7 @@ function TranscriptView({
       sameSession
         ? keptLayouts.seed(sessionId, rows, rowHeights.current.heights, gridScale(), {
             width: rowWidth,
-            lookKey: heightLook({ look: chatLook, attachments: attachmentView }),
+            lookKey: heightLook({ look: chatLook, attachments: attachmentView, view: transcriptView }),
           })
         : undefined,
       kept,
@@ -3961,7 +3970,17 @@ function TranscriptView({
       partial,
       ms: acpmuxPerf.enabled ? performance.now() - layoutStart : 0,
     };
-  }, [rows, registry, sessionId, chatLook, attachmentView, scaledRowWidth, resizeSettled, layoutBuffers]);
+  }, [
+    rows,
+    registry,
+    sessionId,
+    chatLook,
+    attachmentView,
+    transcriptView,
+    scaledRowWidth,
+    resizeSettled,
+    layoutBuffers,
+  ]);
   estimatedLayoutRef.current = estimated.layout;
   // A cold open's rough estimate is laid out whole after its first frame paints (a frame, then a task), so the full layout never lands before that paint.
   useEffect(() => {
@@ -3992,9 +4011,9 @@ function TranscriptView({
       rowHeights.current.heights,
       last.width,
       gridScale(),
-      heightLook({ look: chatLook, attachments: attachmentView }),
+      heightLook({ look: chatLook, attachments: attachmentView, view: transcriptView }),
     );
-  }, [sessionId, drawn, estimated, chatLook, attachmentView]);
+  }, [sessionId, drawn, estimated, chatLook, attachmentView, transcriptView]);
   // Batch-hydrate finished turns' parsed markdown and measured heights from IndexedDB on chat open / older page.
   useEffect(() => {
     if (scaledRowWidth <= 0 || rows.length === 0) return;
@@ -4002,13 +4021,13 @@ function TranscriptView({
       rows,
       scaledRowWidth,
       gridScale(),
-      heightLook({ look: chatLook, attachments: attachmentView }),
+      heightLook({ look: chatLook, attachments: attachmentView, view: transcriptView }),
     );
-  }, [sessionId, rows, scaledRowWidth, chatLook, attachmentView]);
+  }, [sessionId, rows, scaledRowWidth, chatLook, attachmentView, transcriptView]);
   // Chats offered ahead (`layoutAhead`) are measured here, one per idle slot, with the current look, so a
   // first show measures none of the unchanged rows (settled-page bench, chat_switch: the estimate measured every row's text).
-  const aheadWith = useRef({ sessionId, chatLook, attachmentView, registry, width: scaledRowWidth });
-  aheadWith.current = { sessionId, chatLook, attachmentView, registry, width: scaledRowWidth };
+  const aheadWith = useRef({ sessionId, chatLook, attachmentView, transcriptView, registry, width: scaledRowWidth });
+  aheadWith.current = { sessionId, chatLook, attachmentView, transcriptView, registry, width: scaledRowWidth };
   useEffect(() => {
     let idle: number | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -4070,6 +4089,7 @@ function TranscriptView({
       last.registry === registry &&
       last.look === chatLook &&
       last.view === attachmentView &&
+      last.transcriptView === transcriptView &&
       // A placement over a live resize's partial estimate keeps nothing once every row is measured.
       !last.partial &&
       drawn.size > 0
@@ -4232,6 +4252,7 @@ function TranscriptView({
       registry,
       look: chatLook,
       view: attachmentView,
+      transcriptView,
       // A placement over a cold open's rough estimate keeps nothing either, once every row is measured.
       partial: estimated.partial || estimated.layout.rough === true,
       first: last?.first ?? 0,
@@ -4254,6 +4275,7 @@ function TranscriptView({
     sessionId,
     chatLook,
     attachmentView,
+    transcriptView,
     scaledRowWidth,
     canLoadOlder,
     anchorsAtFoot,
