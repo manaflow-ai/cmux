@@ -25,7 +25,7 @@
 # Prints KEYLAT <phase> n <N> p50 <ms> p95 <ms> min <ms> hz <refresh>, KEYLAT-DEL for the deletes, and
 # KEYLAT-LAYOUT <phase> still|moved ...; report.json has every sample.
 # The helper captures windows and posts keys, and a fleet step's own processes hold neither Screen Recording nor
-# Accessibility (step 67240c48 on aws-m4pro-8: "declined TCCs", every phase "blocked: no-echo"). So the driver runs
+# Accessibility (step 67240c48 on an M4 Pro fleet Mac: "declined TCCs", every phase "blocked: no-echo"). So the driver runs
 # through screen-stream-eval.sh granted-step=, inside CmuxScreenEvalLauncher.app's grants; --label
 # screen-eval-granted picks a Mac whose launcher holds them.
 # Exit 0: both phases measured; 1: fewer; 3: could not run (no GUI session, no download, no grants).
