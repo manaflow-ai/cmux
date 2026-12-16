@@ -229,4 +229,21 @@ mod tests {
         );
         assert!(!hold.is_holding());
     }
+
+    #[test]
+    fn a_claim_reconciles_the_alternate_screen_state() {
+        let mut hold = ReclaimHold::default();
+        hold.take(Event::HostGrid(WIDE), false, Some(PHONE), false);
+        hold.take(Event::AlternateScreen(true), false, Some(PHONE), true);
+
+        assert_eq!(
+            hold.take(Event::HostGrid(PHONE), true, Some(PHONE), true),
+            vec![
+                Event::AlternateScreen(true),
+                Event::HostGrid(PHONE),
+                Event::Output(b"\x1bc".to_vec()),
+            ]
+        );
+        assert!(hold.shown_alternate());
+    }
 }
