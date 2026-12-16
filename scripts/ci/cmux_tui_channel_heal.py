@@ -149,14 +149,10 @@ def cloud_recovery_action(candidate_action: str, failed_jobs: list[str]) -> str:
     return "rerun" if failed_jobs else "dispatch"
 
 
-DAEMON_RED_READS = 3  # cancelled runs read for a red daemon-tests job per tick (one jobs page each)
-
-
 def decide(lag_min: float | None, runs: list[Run], now: float, *, lag_bound: float = 45,
            rerun_max_age_h: float = 6, max_attempt: int = 3, starve_min: float = 120,
            dispatch_bound_min: float = 90,
            compile_red: Callable[[int], bool] = lambda run_id: False,
-           daemon_red: Callable[[int], bool] = lambda run_id: False,
            doomed: Callable[[int], str | None] = lambda run_id: None) -> tuple[str, int | None, str]:
     """Return (action, run_id, why). action is fresh, waiting, hold, rerun or dispatch.
 
@@ -167,23 +163,6 @@ def decide(lag_min: float | None, runs: list[Run], now: float, *, lag_bound: flo
     if lag_min is not None and lag_min < lag_bound:
         return "fresh", None, f"oldest missing commit {lag_min:.0f} min old (bound {lag_bound:.0f})"
     lag_txt = "unknown" if lag_min is None else f"{lag_min:.0f} min"
-    # STRANDED DAEMON TESTS: a run whose `cmux_next_ daemon tests` job failed or timed out ends "cancelled" (its
-    # sibling jobs are cancelled with it), not "failure", and every later run of the other trees already deferred to
-    # it while it ran. 2026-12-16 10:31Z-11:43Z run 49775095675 (tree 82d245cbff2b, #85577) timed out at 65 min, the
-    # channel stayed on 841ebf74 for 2 h while queued push runs held every tick at "waiting", and only a hand
-    # `gh run rerun --failed` at 12:04Z moved it (it passed, the channel moved at 12:2xZ). The heal only reran a
-    # newest-completed "failure", so a cancelled run with a red daemon-tests job was never a candidate. Such a run
-    # is rerun whatever is in flight: its tree is already published, a rerun reuses it, and the point is forward-only.
-    reads = 0
-    for r in runs:
-        if r.status != "completed" or r.conclusion != "cancelled":
-            continue
-        if r.attempt >= max_attempt or now - r.created >= rerun_max_age_h * 3600 or reads >= DAEMON_RED_READS:
-            continue
-        reads += 1
-        if daemon_red(r.id):
-            return "rerun", r.id, (f"lag {lag_txt}; cancelled run {r.id} (attempt {r.attempt}) has a failed or timed-out "
-                                   "daemon-tests job, so its published tree has no marker")
     # STARVED: feat-cmux-next pushes land about once a minute and each starts a run, so some push run is always
     # queued or running and "waiting" alone never let this job act. 2026-11-29 10Z-21Z almost no tree published
     # (windowed builds replaced in the one feat-push group, musl red from the #65619 chunks/c/ asset) while every
@@ -316,17 +295,6 @@ def failed_on_compile_error(repo: str, run_id: int) -> bool:
     return compile_error_failure(jobs, log_of)
 
 
-def daemon_tests_red(repo: str, run_id: int) -> bool:
-    """Whether the run's latest attempt has a `cmux_next_ daemon tests` job that failed or timed out (one jobs page).
-    A read error answers False, so the heal acts as before."""
-    try:
-        jobs = gh("GET", f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100").get("jobs") or []
-    except GhError:
-        return False
-    return any(str(j.get("name", "")).startswith("cmux_next_ daemon tests")
-               and j.get("conclusion") in ("failure", "timed_out") for j in jobs)
-
-
 REQUIRED_JOB_PREFIXES = ("cmux_next_ daemon tests", "build / build ", "build-linux / build ")
 
 
@@ -453,7 +421,6 @@ def main() -> int:
                                  starve_min=float(os.environ.get("HEAL_STARVE_MIN", "120")),
                                  dispatch_bound_min=float(os.environ.get("HEAL_DISPATCH_BOUND_MIN", "90")),
                                  compile_red=lambda run_id: failed_on_compile_error(repo, run_id),
-                                 daemon_red=lambda run_id: daemon_tests_red(repo, run_id),
                                  doomed=lambda run_id: required_job_failed(
                                      gh("GET", f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")))
     mac_txt = "unknown" if mac_lag is None else f"{mac_lag:.0f} min"
