@@ -199,47 +199,38 @@ fn code_mode_instructions_name_every_folded_servers_prefix() {
     assert!(text.contains("has no key and may have run"), "{text}");
 }
 
-/// Both modes' instructions end with the rule on asking the person (Leo 2026-10-21: an agent in
-/// Full access asked a question that read "Waiting for you: allow this?"; decide, say why,
-/// continue), and the bundled agents skill says the same.
+/// Both modes' server instructions carry pure tool mechanics (what the tools control, public ID
+/// formats, `current` vs `focused`, idempotency, focus behavior) and zero behavioral directives.
 #[test]
-fn instructions_in_both_modes_tell_the_agent_never_to_ask_for_permission() {
-    let rule = acpmux::agent_tools::ASKING_RULE;
-    for phrase in [
-        "Full access",
-        "never ask them to allow",
-        "Decide, say why",
-        "never widens",
-        "product taste",
-    ] {
-        assert!(rule.contains(phrase), "{phrase}: {rule}");
-    }
+fn instructions_in_both_modes_are_pure_tool_mechanics_without_behavioral_directives() {
+    assert!(acpmux::agent_tools::ASKING_RULE.is_empty());
     for code_mode in [false, true] {
         let init = initialize(&json!({}), false, code_mode);
         let text = init["instructions"].as_str().unwrap();
-        assert!(text.contains(rule), "code mode {code_mode}: {text}");
-        if code_mode {
-            // cmux_exec's description, always loaded, says each of these once.
-            for repeated in ["This chat runs in cmux", "acpmux_wrap_up", "sessions_offer_session"] {
-                assert!(!text.contains(repeated), "{repeated}: {text}");
-            }
+        for mechanic in
+            ["ws_…", "pane_…", "tab_…", "term_…", "`current`", "`focused`", "idempotency_key"]
+        {
+            assert!(text.contains(mechanic), "code mode {code_mode} missing {mechanic}: {text}");
         }
-        // Claude Code may cut server instructions past 2048 characters, which would drop the rule.
+        for directive in [
+            "Decide, say why",
+            "product taste",
+            "never ask them to allow",
+            "prefer it over",
+            "never by id",
+            "never by an id",
+            "show UI rather than describe it",
+        ] {
+            assert!(
+                !text.contains(directive),
+                "code mode {code_mode} leaked directive {directive}: {text}"
+            );
+        }
         assert!(
             text.chars().count() <= 2048,
             "code mode {code_mode}: {} chars",
             text.chars().count()
         );
-    }
-    let skill = include_str!("../../../../acpmux/skills/agents/SKILL.md").replace('\n', " ");
-    for phrase in [
-        "Full access",
-        "Never ask the user to allow",
-        "decide, say",
-        "never widens",
-        "product taste",
-    ] {
-        assert!(skill.contains(phrase), "agents skill lacks {phrase}");
     }
 }
 

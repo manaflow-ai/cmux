@@ -52,6 +52,10 @@ pub(super) const STUCK_CHECK_MAX: std::time::Duration = std::time::Duration::fro
 const ARCHIVE_RISE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// A losing or failed archive can already have scanned the whole log for its preview.
 const ARCHIVE_RETRY_GAP: Duration = Duration::from_secs(15 * 60);
+/// The least a pass must shrink the store to count as freeing something ([`pass_freed`]). Compacting
+/// closed chats again moves the store by a few MB either way; that churn must not reset the stuck
+/// backoff ([`PressureClock`]).
+const FREED_MIN_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The store pressure check's last walk of the sessions folder.
 #[derive(Debug, Default)]
@@ -277,12 +281,19 @@ impl PressureClock {
 }
 
 /// Whether a pass's report (`store_pressure_pass`) freed anything: a chat archived, or the store
-/// smaller after than before.
+/// at least [`FREED_MIN_BYTES`] smaller after than before.
+///
+/// Austin's Mac, 2026-12-15: the disk 146 GB under its 15% floor from other programs' files, the
+/// store 17.6 GB of a 499 GB cap. Each pass recompacted closed chats and the store came out a few
+/// MB smaller (17.520 GB to 17.459 GB), which counted as freed: the stuck count went back to 0
+/// every pass, so the backoff never grew and a 10-170 s walk ran every 5-10 minutes (692 passes,
+/// 4.4 h of directory walking) on a Mac already at 100% CPU.
 pub(super) fn pass_freed(report: &Value) -> bool {
     let archived = report["coldArchived"].as_u64().unwrap_or(0) > 0;
     let before = report["before"]["storeBytes"].as_u64();
     let after = report["after"]["storeBytes"].as_u64();
-    let shrank = matches!((before, after), (Some(b), Some(a)) if a < b);
+    let shrank =
+        matches!((before, after), (Some(b), Some(a)) if b.saturating_sub(a) >= FREED_MIN_BYTES);
     archived || shrank
 }
 
@@ -402,6 +413,29 @@ impl Hub {
         archive.observe(before, false);
         if !before.over() {
             return None;
+        }
+        // Under its cap, and the disk short of its floor by more than the whole store: even
+        // taking every byte acpmux holds cannot reach the floor, so a pass only walks and
+        // recompacts for nothing. Report it stuck (nothing freed) so the clock backs off to
+        // [`STUCK_CHECK_MAX`] instead of passing every [`CHECK_EVERY`].
+        if before.store_excess() == 0
+            && before.store_bytes.is_some_and(|bytes| before.disk_deficit() > bytes)
+        {
+            tracing::info!(
+                free = before.free,
+                store = ?before.store_bytes,
+                deficit = before.disk_deficit(),
+                "store pressure: disk under its floor from files acpmux does not hold; no pass"
+            );
+            return Some(json!({
+                "before": before.json(),
+                "after": before.json(),
+                "skipped": "disk deficit exceeds the whole store",
+                "coldArchiveRan": false,
+                "coldArchived": 0,
+                "coldArchivedFreedBytes": 0,
+                "stillOver": true,
+            }));
         }
         Some(self.store_pressure_pass(store, before, archive))
     }

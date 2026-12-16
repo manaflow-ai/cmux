@@ -7375,6 +7375,29 @@ class BatchTests(unittest.TestCase):
         self.assertIn(f'{BENCH} read "offline"', why)
         self.assertEqual(cur["parts"]["motion"]["state"], "no_host")
 
+    def test_missing_hosts_feed_releases_a_stale_refused_pin_to_an_unassigned_request(self):
+        state = cron.empty_state(T0)
+        state["current"] = cur = cron.new_measurement(self.SHA, "tip", ["build", "motion"], T0)
+        cur.update({"host": BENCH, "host_asked_since": cron.iso(at(1.5)),
+                    "host_refused_since": cron.iso(at(0)), "host_refused_why": "labels",
+                    "batch": {"parts": ["build", "motion"], "asked_at": cron.iso(at(1.5))}})
+        d = cron.decide(state, at(2.1), None, None, lambda sha: ["build", "motion"], "nightly waits for a Mac",
+                        controller_route=True, host_whys=None)
+        self.assertEqual((d["action"], d["part"], d["worker"]), ("part", "build", ""))
+        self.assertNotIn("host", cur, "a refused pin is released when the feed is unavailable")
+        self.assertEqual(cur["gave_up"][0]["host"], BENCH)
+
+    def test_missing_hosts_feed_keeps_a_recent_refused_pin(self):
+        state = cron.empty_state(T0)
+        state["current"] = cur = cron.new_measurement(self.SHA, "tip", ["build", "motion"], T0)
+        cur.update({"host": BENCH, "host_asked_since": cron.iso(T0),
+                    "host_refused_since": cron.iso(at(0.5)), "host_refused_why": "labels",
+                    "batch": {"parts": ["build", "motion"], "asked_at": cron.iso(T0)}})
+        d = cron.decide(state, at(1.5), None, None, lambda sha: ["build", "motion"], "nightly waits for a Mac",
+                        controller_route=True, host_whys=None)
+        self.assertEqual((d["action"], d["part"], d["worker"]), ("part", "build", BENCH))
+        self.assertEqual(cur.get("host"), BENCH, "a recent refusal remains pinned while its bound is active")
+
     def test_a_batchs_results_are_stored_from_one_result_run(self):
         state = cron.empty_state(T0)
         state["persisted"] = True

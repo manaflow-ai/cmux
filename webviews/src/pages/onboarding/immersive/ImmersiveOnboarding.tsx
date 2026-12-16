@@ -9,6 +9,7 @@ import { ImmersiveAgentsList, type ImmersiveAgentsState } from "./ImmersiveAgent
 import { DENSITY_BODY_POINTS, checkedStep, samplePoints, textSizeChoices } from "../../../ui/textSize";
 import { Button } from "../../../ui/Button";
 import { CMUX_DARK_ICON_DATA_URI, SplashBezelBounceStage } from "./SplashBezelBounceStage";
+import mobilePhonePreviewImg from "./assets/mobile-iphone-preview.webp";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { BrowserImportView } from "../BrowserImportView";
 import {
@@ -794,29 +795,42 @@ function PermissionsStage({ state, send, strings }: { state: ImmersivePayload; s
 function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
   const qrUrl =
     state.mobileQRURL || state.featureFlags?.mobileQRURL || "https://apps.apple.com/us/app/cmux/id6783338052";
+
   return (
     <div className="imm-card-stage">
-      <div className="imm-glass-card">
-        <div className="imm-card-header">
-          <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
-          <h1 className="imm-card-title">{tr(strings, "onboarding.imm.mobile.title", "cmux on iPhone")}</h1>
-          <p className="imm-card-sub">
-            {tr(
-              strings,
-              "onboarding.imm.mobile.sub",
-              "Scan with your iPhone camera to get cmux on the App Store and follow agents away from your desk.",
-            )}
-          </p>
-        </div>
+      <div className="imm-glass-card imm-mobile-card">
+        <div className="imm-mobile-left">
+          <div className="imm-mobile-header">
+            <img
+              className="imm-card-icon imm-mobile-icon"
+              src={CMUX_DARK_ICON_DATA_URI}
+              alt="cmux"
+              width={36}
+              height={36}
+            />
+            <h1 className="imm-card-title imm-mobile-title">
+              {tr(strings, "onboarding.imm.mobile.title", "Get cmux on your phone")}
+            </h1>
+            <p className="imm-card-sub imm-mobile-sub">
+              {tr(strings, "onboarding.imm.mobile.sub", "Follow running agents and reply from anywhere.")}
+            </p>
+          </div>
 
-        <div className="imm-row imm-qr-box">
-          {state.mobileQRDataURI && (
-            <img className="imm-qr-img" src={state.mobileQRDataURI} alt={`QR code for ${qrUrl}`} />
-          )}
-          <span className="imm-row-detail">cmux.com/ios</span>
-        </div>
+          <div className="imm-mobile-qr-hero">
+            <div className="imm-mobile-qr-plate">
+              {state.mobileQRDataURI && (
+                <img
+                  className="imm-qr-img"
+                  src={state.mobileQRDataURI}
+                  alt={`QR code for ${qrUrl}`}
+                  width={204}
+                  height={204}
+                />
+              )}
+            </div>
+            <span className="imm-mobile-url">cmux.com/ios</span>
+          </div>
 
-        <div className="imm-perms-actions">
           <Button
             bare
             type="button"
@@ -829,9 +843,19 @@ function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send
               ↵
             </span>
           </Button>
-          <Button bare type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
-            {tr(strings, "onboarding.computerUse.notNow", "Not Now")}
-          </Button>
+        </div>
+
+        <div className="imm-mobile-right" aria-hidden="true">
+          <div className="imm-mobile-phone-mask">
+            <img
+              className="imm-mobile-phone-img"
+              src={mobilePhonePreviewImg}
+              alt=""
+              width={214}
+              height={441}
+              draggable={false}
+            />
+          </div>
         </div>
       </div>
 

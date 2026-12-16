@@ -4641,6 +4641,20 @@ button.menu-disclosure {
   font-weight: var(--weight-emphasis);
 }
 
+/* A coding agent with no symbol: its name's initial, drawn as the model picker's rail draws it. */
+.models-provider-initial {
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border: var(--cmux-hairline, 0.5px) solid currentColor;
+  border-radius: 4px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
+}
+
 .models-provider-mark[data-large] {
   inline-size: var(--ds-space-6);
   background: transparent;

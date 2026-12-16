@@ -22,7 +22,8 @@ import type { ListCommand } from "../../ui/keyStyle";
 import { isMousePress } from "../../ui/pressRelease";
 import { useOpenSide } from "../../ui/openSide";
 import { AddAccountPanel } from "./lazyScreens";
-import { loginFor as terminalLoginFor, signsInInPlace } from "./localAccountSignIn";
+import { signsInInPlace } from "./localAccountSignIn";
+import { mergeScopedTargetAuth, resolveQuickTabAuth } from "./modelPickerState";
 import {
   builtinConnectionIdForFamily,
   defaultAccountLabel,
@@ -39,15 +40,7 @@ import { ChatViewParked, registerAccountsOpener, registerAddAccountOpener } from
 import { isModelRouterKind } from "./routerKinds";
 import { agentKey } from "../shared/agentKey";
 import { agentDisplayName } from "./agents";
-import {
-  authLoginText,
-  authText,
-  canSessionLogin,
-  authBlocksSend,
-  readSessionAuth,
-  UNKNOWN_AUTH,
-  type SessionAuth,
-} from "./sessionAuth";
+import { authLoginText, authText, canSessionLogin, UNKNOWN_AUTH, type SessionAuth } from "./sessionAuth";
 import {
   signInName,
   useChatAccounts,
@@ -496,28 +489,26 @@ function Columns({
       .filter((id) => health[id] === "unknown" && !checkedAuthRef.current.ids.has(id));
     if (unknownIds.length === 0) return;
     let live = true;
-    void Promise.all(
-      unknownIds.map((id) =>
-        read({ target: { harness: id } }, false).then(
-          (reply) => [id, readSessionAuth(reply)] as const,
-          () => [id, UNKNOWN_AUTH] as const,
-        ),
-      ),
-    ).then((entries) => {
-      if (!live) return;
-      for (const [id] of entries) checkedAuthRef.current.ids.add(id);
-      setTargetAuthMap((prev) => {
-        let changed = false;
-        const next = { ...prev };
-        for (const [id, verdict] of entries) {
-          if (next[id]?.state !== verdict.state || next[id]?.login?.command !== verdict.login?.command) {
-            next[id] = verdict;
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
-    });
+    for (const id of unknownIds) {
+      void read({ target: { harness: id } }, false).then(
+        (reply) => {
+          if (!live) return;
+          checkedAuthRef.current.ids.add(id);
+          setTargetAuthMap((prev) => {
+            const merged = mergeScopedTargetAuth(prev, id, reply);
+            return merged.changed ? merged.next : prev;
+          });
+        },
+        () => {
+          if (!live) return;
+          checkedAuthRef.current.ids.add(id);
+          setTargetAuthMap((prev) => {
+            const merged = mergeScopedTargetAuth(prev, id, UNKNOWN_AUTH);
+            return merged.changed ? merged.next : prev;
+          });
+        },
+      );
+    }
     return () => {
       live = false;
     };
@@ -1576,44 +1567,47 @@ function Columns({
     (owner?.accountFamily && signInCtx?.activeFamilyRoutes?.has(owner.accountFamily)) ||
     (owner?.id && signInCtx?.activeFamilyRoutes?.has(owner.id)),
   );
-  const signedOut =
-    (!ownerHasActiveRoute && !rawActiveAccount && !!owner?.note && !!owner.logIn && !owner.logInKeepsOpen) ||
-    (authAppliesToOwner && !!auth && canSessionLogin(auth.verdict));
   // No harness (empty Starred tab) or one this Mac lacks: no account to open.
   const avatarShown = !!owner && !owner.setUp;
   const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
   // An entry whose models run on no login of the harness's (the plan's included models) names that, never "CLI login".
   const planAccount = owner?.accountName;
-  const healthDisconnected =
-    ownerHealthAuth === "signedOut" ||
-    ownerHealthAuth === "expired" ||
-    ownerTargetAuth === "signedOut" ||
-    ownerTargetAuth === "expired" ||
-    ownerTargetAuth === "routeAuthNeeded";
-  const authBlockedOwner = authAppliesToOwner && !!auth && authBlocksSend(auth.verdict);
-  const ownerEmptyUnproven =
-    !!owner &&
-    !owner.starred &&
-    !owner.notInstalled &&
-    !owner.setUp &&
-    !owner.note &&
-    owner.models.length === 0 &&
-    !owner.more?.length &&
-    ownerHealthAuth !== "signedIn" &&
-    !planAccount &&
-    !rawActiveAccount &&
-    !ownerHasActiveRoute &&
-    !signIn &&
-    !hasOtherRoutes &&
-    terminalLoginFor([], [], owner.id) !== undefined;
-  const notConnected =
-    signedOut ||
-    authBlockedOwner ||
-    !!owner?.notInstalled ||
-    !!owner?.setUp ||
-    !!owner?.locked ||
-    ownerEmptyUnproven ||
-    (healthDisconnected && !planAccount && !rawActiveAccount && !ownerHasActiveRoute && !signIn && !hasOtherRoutes);
+  const shownTargetAuth = shown ? targetAuthMap[shown.id] : undefined;
+  const shownHealthAuth = shown
+    ? (signInCtx?.harnessAuth?.[shown.id] ??
+      (shown.accountFamily ? signInCtx?.harnessAuth?.[shown.accountFamily] : undefined))
+    : undefined;
+  const shownHasActiveRoute = Boolean(
+    (shown?.accountFamily && signInCtx?.activeFamilyRoutes?.has(shown.accountFamily)) ||
+    (shown?.id && signInCtx?.activeFamilyRoutes?.has(shown.id)),
+  );
+  const tabAuth = resolveQuickTabAuth({
+    owner,
+    shown,
+    ownerHealthAuth,
+    shownHealthAuth,
+    ownerTargetAuth,
+    shownTargetAuth,
+    ownerHasActiveRoute,
+    shownHasActiveRoute,
+    planAccount,
+    rawActiveAccount,
+    signIn,
+    hasOtherRoutes,
+    authAppliesToOwner,
+    sessionAuth: auth?.verdict,
+    canRunLogIn: Boolean(signInCtx?.logIn),
+    canRunSessionLogin: Boolean(auth?.onLogin),
+  });
+  const {
+    signedOut,
+    healthDisconnected,
+    authBlockedOwner,
+    notConnected,
+    shownNeedsLogIn,
+    shownLogInCommand,
+    shownAwaitsSignIn,
+  } = tabAuth;
   useLayoutEffect(() => {
     if (!open) return;
     syncVerticalAnchor();
@@ -1719,8 +1713,9 @@ function Columns({
     const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
+    const signInDiffers = !!signIn && name.trim().toLowerCase() !== signIn.trim().toLowerCase();
     // No "Default" line: the picker uses the last account picked, so no account is the default.
-    const detail = custom && emailDiffers ? email : custom || email ? signIn : undefined;
+    const detail = custom && emailDiffers ? email : (custom || email) && signInDiffers ? signIn : undefined;
     const groupFace: Face =
       custom || email
         ? { id: builtinId ?? name, name }
@@ -2419,35 +2414,7 @@ function Columns({
   };
 
   const tabEmpty = !query && !!shown && !shown.cloudSoon && rows.length === 0;
-  const shownTargetAuth = shown ? targetAuthMap[shown.id] : undefined;
-  const shownHealthAuth = shown
-    ? (signInCtx?.harnessAuth?.[shown.id] ??
-      (shown.accountFamily ? signInCtx?.harnessAuth?.[shown.accountFamily] : undefined))
-    : undefined;
-  const shownHasActiveRoute = Boolean(
-    (shown?.accountFamily && signInCtx?.activeFamilyRoutes?.has(shown.accountFamily)) ||
-    (shown?.id && signInCtx?.activeFamilyRoutes?.has(shown.id)),
-  );
-  const shownAuthBlocked =
-    !!shown &&
-    !shown.notInstalled &&
-    !shown.setUp &&
-    !shown.locked &&
-    !shown.cloudSoon &&
-    !shown.starred &&
-    !shown.accountName &&
-    !shownHasActiveRoute &&
-    !(shown.id === owner?.id && (rawActiveAccount || signIn)) &&
-    (authBlocksSend(shownTargetAuth) ||
-      shownHealthAuth === "signedOut" ||
-      shownHealthAuth === "expired" ||
-      (shown.id === owner?.id && authBlockedOwner));
-  const shownNeedsLogIn = shownAuthBlocked && (!shown?.logIn || !!shown.logInKeepsOpen);
   const shownNote = shownNeedsLogIn ? t("harnesses.signedOut") : shown?.note;
-  const shownLogInCommand =
-    shownTargetAuth?.login?.command ??
-    (shown?.id === owner?.id && authAppliesToOwner ? auth?.verdict.login?.command : undefined) ??
-    (shown ? terminalLoginFor([], [], shown.id) : undefined);
   const shownLogIn = shownNeedsLogIn
     ? shown?.id === owner?.id && authAppliesToOwner && auth?.onLogin && canSessionLogin(auth.verdict)
       ? () => auth.onLogin?.()
@@ -2456,18 +2423,6 @@ function Columns({
         : undefined
     : shown?.logIn;
   const shownLogInLabel = shownNeedsLogIn ? undefined : shown?.logInLabel;
-  // A tab whose harness waits on a sign-in (its Log In row below): its empty list says what to do,
-  // never "No models yet" (Muse Code, Factory Droid, any harness with no account yet).
-  const shownAwaitsSignIn =
-    !!shown &&
-    !shown.notInstalled &&
-    !shown.setUp &&
-    !shown.locked &&
-    !shown.cloudSoon &&
-    !shown.starred &&
-    !!shownNote &&
-    !!shownLogIn &&
-    (shownNeedsLogIn || !shown.logInKeepsOpen);
   const shownLogInKeepsOpen = shownNeedsLogIn ? false : !!shown?.logInKeepsOpen;
   return (
     <>

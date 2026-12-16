@@ -20,10 +20,32 @@ key="${3:-}"
 bin="$app/Contents/Resources/bin/cmux-tui"
 [[ -x "$bin" ]] || { echo "error: $bin is missing" >&2; exit 1; }
 version_line="$("$bin" --version 2>/dev/null | head -n 1 || true)"
-[[ "$version_line" == *"$commit"* ]] || {
-  echo "error: $bin reports '$version_line', not commit $commit" >&2
-  exit 1
-}
+# A commit whose cmux-tui tree another commit already published has a manifest that adopts that build
+# (scripts/ci/adopt_cmux_tui_commit.py, adoptedFrom): the bytes the installer verified against this commit's
+# attested manifest are the publisher's build, so the binary reports the publisher. RC run 49676790002
+# (rc/v2.0.0-latest 7aca6513865c, 2026-12-16) installed 7aca6513865c's manifest, which adopts 4432ff7517b1's
+# build of tree 0f56d051, and failed here. Accept the adopted publisher when this commit's manifest names it
+# (and, with a key, for this tree); record it as adopted_from=.
+adopted_from=""
+if [[ "$version_line" != *"$commit"* ]]; then
+  manifest_url="${CMUX_TUI_MANIFEST_BASE:-https://files.cmux.com/cmux-tui}/$commit/manifest.json"
+  adopted_from="$(curl -fsSL --retry 3 --connect-timeout 20 --max-time 60 "$manifest_url" 2>/dev/null | python3 -I -c '
+import json, re, sys
+commit, key = sys.argv[1], sys.argv[2]
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+a = d.get("adoptedFrom") if isinstance(d, dict) and d.get("commit") == commit else None
+if isinstance(a, dict) and re.fullmatch(r"[0-9a-f]{40}", str(a.get("commit"))) and (not key or a.get("treeKey") == key):
+    print(a["commit"])
+' "$commit" "$key" || true)"
+  if [[ -z "$adopted_from" || "$version_line" != *"$adopted_from"* ]]; then
+    echo "error: $bin reports '$version_line', not commit $commit${adopted_from:+ nor $adopted_from, whose build its manifest adopts}" >&2
+    exit 1
+  fi
+  echo "cmux-tui manifest of $commit adopts the build of $adopted_from${key:+ (tree $key)}; the binary reports it"
+fi
 {
   if [[ -n "$key" ]]; then printf 'mode=tree\n'; else printf 'mode=pin\n'; fi
   printf 'key=%s\n' "$key"
@@ -33,6 +55,7 @@ version_line="$("$bin" --version 2>/dev/null | head -n 1 || true)"
   printf 'run=\n'
   printf 'url=https://files.cmux.com/cmux-tui/%s/manifest.json\n' "$commit"
   printf 'version=%s\n' "$version_line"
+  [[ -z "$adopted_from" ]] || printf 'adopted_from=%s\n' "$adopted_from"
   [[ -z "${CMUX_TUI_TREE_FROM:-}" ]] || printf 'tree_from=%s\n' "$CMUX_TUI_TREE_FROM"
 } > "$bin.version"
 echo "cmux-tui.version: $commit${key:+ (tree $key)} ($(lipo -archs "$bin"))"

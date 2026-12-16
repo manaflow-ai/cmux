@@ -24,6 +24,8 @@ public struct BrowserPlacementDemoRoot: View {
         ProcessInfo.processInfo.arguments.contains("-cmux-mobile-browser-placement")
     }
 
+    // Construct the fixture lazily. Rebuilding this view during iPad layout
+    // would otherwise start a new WebKit process for every discarded fixture.
     @State private var fixture: BrowserPlacementDemoFixture
     @State private var showingOverview = false
     /// Settings › Horizontal tabs, as a workspace reads it (on by default).
@@ -119,7 +121,7 @@ public struct BrowserPlacementDemoRoot: View {
 }
 
 @MainActor
-private final class BrowserPlacementDemoFixture {
+private final class BrowserPlacementDemoFixture: ObservableObject {
     let kind: String
     let address: String
     let preference: BrowserOpenDefault

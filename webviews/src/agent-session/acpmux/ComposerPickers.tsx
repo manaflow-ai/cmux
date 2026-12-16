@@ -73,6 +73,7 @@ import {
 import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { callNative } from "./callNative";
+import { loginFor as terminalLoginFor } from "./localAccountSignIn";
 import { postNative } from "./native";
 import { postNativePaneToast } from "./paneToasts";
 import { rememberPick, rememberHarnessPick, useLastModelLookup } from "./lastPick";
@@ -963,11 +964,13 @@ export function ComposerPickers({
     const entry = pickerCatalog?.harnesses.find(
       (candidate) => (candidate.acpmuxHarness ?? candidate.id) === pick.harness,
     );
+    const fallbackLogin = terminalLoginFor([], snapshot.catalog, pick.harness);
     startHarnessSetup(picked, {
       native: callNative,
       ...(setupCwd ? { cwd: setupCwd } : {}),
       ...(install ? { install } : {}),
       ...(login ? { login } : {}),
+      ...(fallbackLogin ? { fallbackLogin } : {}),
       ...(entry?.docsUrl ? { docsUrl: entry.docsUrl } : {}),
       ...(catalogRefresh ? { refreshCatalog: async () => await catalogRefresh.refresh() } : {}),
       // The pane's own Log In (a terminal tab running the login); a page with none opens the same tab.
