@@ -282,7 +282,8 @@
   right: 16px;
   bottom: 0;
 }
-.cv-annotation-editor__field[data-scrollable] {
+/* Scroll only after the four-line cap, so the growth transition does not flash a scrollbar. */
+.cv-annotation-editor__field[data-overflowing] {
   overflow-y: auto;
 }
 .cv-annotation-editor__field::placeholder {

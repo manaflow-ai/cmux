@@ -13,10 +13,12 @@ import { Surface } from "../ui/surface/Surface";
 import { focusRoute } from "../ui/focusRoute";
 import { ViewerIcon as Icon } from "../agent-session/acpmux/icons/ViewerIcon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
+import { SCROLL_ONLY_THUMB_ATTRIBUTE, installScrollers, unmarkScrolling } from "../scrollers";
 import { MAX_ANNOTATION_ATTACHMENTS } from "./attachmentLimits";
 import { unionOf, visibleRects } from "./annotationAnchor";
 import { HALF, previewPlacement, spreadMarkers } from "./markerLayout";
 import { coversText, markerSpot, textNear } from "./markerClearance";
+import "../ui/glass/composerMaterial.css";
 import "./annotations.css";
 import "../theme/annotationEditor.css";
 
@@ -718,7 +720,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const [commandHeld, setCommandHeld] = useState(false);
   const [lines, setLines] = useState(1);
   const visibleLines = Math.min(lines, EDITOR_MAX_LINES);
-  const scrollable = lines > EDITOR_MAX_LINES;
+  const multiline = lines > 1;
+  const overflowing = lines > EDITOR_MAX_LINES;
   const field = useRef<HTMLTextAreaElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   // The words as typed, for handlers bound before the next draw.
@@ -863,7 +866,21 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     field.current?.setSelectionRange(end, end);
   }, [focusTick]);
 
-  // The lines the words take at the field's width: measured wrapped at no height, before the paint.
+  useEffect(() => {
+    installScrollers(doc);
+    const node = field.current;
+    return () => {
+      if (node) unmarkScrolling(node);
+    };
+  }, [doc]);
+
+  useLayoutEffect(() => {
+    const node = field.current;
+    if (node && !overflowing) unmarkScrolling(node);
+  }, [overflowing]);
+
+  // The lines the words take at the field's width: measured without flashing a scrollbar or losing
+  // the thumb position while typing past the four-line cap.
   // Re-measure when theme/UI scale changes as well as when text changes, so a larger text size cannot
   // leave a stale one-line card clipping a multiline value.
   useLayoutEffect(() => {
@@ -872,14 +889,16 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     let disposed = false;
     const measure = () => {
       if (disposed) return;
-      const { height: shown } = node.style;
+      const { height: shown, overflowY } = node.style;
       const scrollTop = node.scrollTop;
       const linePx = Number.parseFloat(doc.defaultView?.getComputedStyle?.(node).lineHeight ?? "") || EDITOR_LINE;
+      node.style.overflowY = "hidden";
       node.style.height = "0px";
       const taken = node.scrollHeight;
+      node.style.overflowY = overflowY;
       node.style.height = shown;
       const next = Math.max(1, Math.round(taken / linePx));
-      node.scrollTop = next > EDITOR_MAX_LINES ? scrollTop : 0;
+      if (scrollTop > 0 && node.scrollTop !== scrollTop) node.scrollTop = scrollTop;
       setLines((current) => (current === next ? current : next));
     };
     measure();
@@ -963,9 +982,10 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       }}
     >
       <Surface
-        role="card"
+        role="popover"
         ref={frame}
-        className="cv-annotation-editor"
+        className="cv-annotation-editor ui-glass-floats"
+        data-composer-material=""
         data-mode={mode}
         data-attaches={attaches ? "" : undefined}
         style={{ "--cv-annotation-rows": visibleLines, "--cv-annotation-footer": `${footer}px` } as CSSProperties}
@@ -997,8 +1017,10 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             <textarea
               ref={field}
               className="cv-annotation-editor__field"
-              data-scrollable={scrollable ? "" : undefined}
+              data-multiline={multiline ? "" : undefined}
+              data-overflowing={overflowing ? "" : undefined}
               data-mode={mode}
+              {...{ [SCROLL_ONLY_THUMB_ATTRIBUTE]: "" }}
               value={value}
               rows={1}
               aria-label={labels.note}
