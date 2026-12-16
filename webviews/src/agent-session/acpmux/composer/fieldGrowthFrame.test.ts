@@ -2,16 +2,23 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { deferFieldGrowth } from "./fieldGrowthFrame";
 
 let frames: FrameRequestCallback[] = [];
+let tasks: (() => void)[] = [];
 const savedRequestAnimationFrame = globalThis.requestAnimationFrame;
 const savedCancelAnimationFrame = globalThis.cancelAnimationFrame;
+const savedSetTimeout = globalThis.setTimeout;
 
 beforeEach(() => {
   frames = [];
+  tasks = [];
   globalThis.requestAnimationFrame = (callback) => {
     frames.push(callback);
     return frames.length;
   };
   globalThis.cancelAnimationFrame = () => {};
+  globalThis.setTimeout = ((callback: TimerHandler) => {
+    tasks.push(callback as () => void);
+    return tasks.length as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
 });
 
 afterEach(() => {
@@ -19,6 +26,7 @@ afterEach(() => {
   else delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
   if (savedCancelAnimationFrame) globalThis.cancelAnimationFrame = savedCancelAnimationFrame;
   else delete (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame;
+  globalThis.setTimeout = savedSetTimeout;
 });
 
 const growth = (from: number) => ({
@@ -29,6 +37,11 @@ const growth = (from: number) => ({
 const nextFrame = () => {
   const callbacks = frames.splice(0);
   for (const callback of callbacks) callback(0);
+};
+
+const nextTask = () => {
+  const callbacks = tasks.splice(0);
+  for (const callback of callbacks) callback();
 };
 
 test("a growth scheduled during run is flushed after the release callback", () => {
@@ -44,8 +57,12 @@ test("a growth scheduled during run is flushed after the release callback", () =
 
   controller.schedule(growth(1));
   nextFrame();
+  expect(seen).toEqual([]);
+  nextTask();
   expect(seen).toEqual([1]);
   nextFrame();
+  expect(seen).toEqual([1]);
+  nextTask();
   expect(seen).toEqual([1, 2]);
 });
 
@@ -65,11 +82,16 @@ test("the latest growth is coalesced and a held resize replays once", () => {
   controller.schedule(growth(2));
   expect(controller.holdResize()).toBe(true);
   nextFrame();
+  expect(seen).toEqual([]);
+  nextTask();
   expect(seen).toEqual([2]);
   expect(resized).toBe(0);
   nextFrame();
+  expect(resized).toBe(0);
+  nextTask();
   expect(resized).toBe(1);
   nextFrame();
+  nextTask();
   expect(resized).toBe(1);
 });
 
@@ -82,8 +104,10 @@ test("stop after growth cancels the held resize replay", () => {
   controller.schedule(growth(1));
   expect(controller.holdResize()).toBe(true);
   nextFrame();
+  nextTask();
   controller.stop();
   nextFrame();
+  nextTask();
   expect(events).toEqual(["growth"]);
 });
 
@@ -103,7 +127,9 @@ test("stop cancels pending growth and held-release callbacks", () => {
   controller.holdResize();
   controller.stop();
   nextFrame();
+  nextTask();
   nextFrame();
+  nextTask();
   expect(seen).toBe(0);
   expect(resized).toBe(0);
 });
@@ -124,7 +150,9 @@ test("a dropped growth leaves the frame to a held resize, and later growths do n
   // Still held: the frame that would have run the growth replays the resize.
   expect(controller.holdResize()).toBe(true);
   nextFrame();
+  nextTask();
   expect(events).toEqual(["resize"]);
   nextFrame();
+  nextTask();
   expect(events).toEqual(["resize"]);
 });

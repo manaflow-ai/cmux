@@ -13,11 +13,10 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
   let stopped = false;
   let scheduleToken = 0;
   let releaseToken = 0;
-  // ResizeObserver callbacks run before paint. Cross the next frame so the transcript work cannot
-  // execute in the growth frame; doing another task hop here would leave the motion two frames late
-  // on WebKit and widen the gaps between its painted frames under load.
+  // ResizeObserver callbacks run before paint. Cross the next frame and then a task so transcript
+  // work cannot execute before that frame paints. The task hop is the boundary WebKit needs here.
   const afterPaint = (done: () => void) => {
-    requestAnimationFrame(done);
+    requestAnimationFrame(() => setTimeout(done, 0));
   };
   const flush = () => {
     scheduled = false;
