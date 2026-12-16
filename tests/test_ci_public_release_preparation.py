@@ -458,7 +458,8 @@ class TagPreparedReuseBridge(unittest.TestCase):
         self.assertEqual(guard_env.get("REUSE_MODE"), "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
         self.assertEqual(guard_env.get("PREPARED_PLAN"), "${{ needs.pick-sign-runner.outputs.prepared_plan }}")
         self.assertIn("plan.missing_variants.includes(variant)", guard_step["with"]["script"])
-        self.assertEqual(jobs["resolve-variants"]["steps"][0]["env"]["REUSE_MODE"], "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
+        resolve_step = next(s for s in jobs["resolve-variants"]["steps"] if s.get("id") == "resolve")
+        self.assertEqual(resolve_step["env"]["REUSE_MODE"], "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
         self.assertIn("--restore-plan", "\n".join(s.get("run", "") for s in jobs["publish-release"]["steps"]))
 
 
