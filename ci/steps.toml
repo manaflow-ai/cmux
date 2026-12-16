@@ -160,8 +160,12 @@ fi
 git ls-files -- '*rust-toolchain.toml' 2>/dev/null | while IFS= read -r f; do
   sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$f"
 done | sort -u | while IFS= read -r ch; do
-  RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" run "$ch" rustc -V >/dev/null 2>&1 \
-    || "$cargo_bin/rustup" toolchain install "$ch" --profile minimal || true
+  ch_comp="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$ch" --installed 2>/dev/null || true)"
+  if ! RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" run "$ch" rustc -V >/dev/null 2>&1 \
+    || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$ch_comp" \
+    || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$ch_comp"; then
+    "$cargo_bin/rustup" toolchain install "$ch" --profile minimal --component clippy,rustfmt || true
+  fi
 done
 mkdir -p "$CI_TOOLS/bin"
 for tool in rustup cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
