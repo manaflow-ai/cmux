@@ -3276,8 +3276,10 @@ def lease_refusal(p, slot: str, lease_id: str | None, verb: str) -> str:
                if held and held.get("id") == lease_id else "unknown on this slot")
         return (f"lease {lease_id} is {why}; slot-{slot} is "
                 + (f"leased to {live.get('holder')}" if live else "not leased") + "; lease it again")
-    until = time.strftime("%H:%M:%SZ", time.gmtime((live or {}).get("expires_at") or 0))
-    return f"slot-{slot} is leased to {(live or {}).get('holder')} until {until}; {verb} with --lease ID"
+    if not live:  # the lease that refused this lapsed or was released since: nothing holds the slot now
+        return f"slot-{slot} was leased when checked and is not now; {verb} again"
+    until = time.strftime("%H:%M:%SZ", time.gmtime(live.get("expires_at") or 0))
+    return f"slot-{slot} is leased to {live.get('holder')} until {until}; {verb} with --lease ID"
 
 
 def is_remote_prebuild(cmd: str, owner: str) -> bool:
