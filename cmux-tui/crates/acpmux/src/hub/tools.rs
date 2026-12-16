@@ -83,7 +83,9 @@ impl Hub {
         let tools = if left_out {
             crate::agent_tools::AgentTools::default()
         } else {
-            let tools = crate::agent_tools::current().scoped(&profile.env);
+            let family = crate::agent_tools::harness_family(&meta, Some(profile));
+            let tools =
+                crate::agent_tools::current().scoped(&profile.env).for_family(family.as_deref());
             // The list a Codex chat gets (`spawn.rs` `acp_params`): no `cmux` beside the
             // person's own HTTP `cmux` entry.
             if codex {

@@ -2021,7 +2021,10 @@ export function NewTabScreen(props: Props) {
       setSelected(undefined);
       return;
     }
-    const entry = composing.current || shell ? undefined : shellEntry(text, next, wholeSelection.current);
+    const entry =
+      composing.current || shell
+        ? undefined
+        : shellEntry(text, next, wholeSelection.current, attachments.length > 0 || reading.length > 0);
     wholeSelection.current = false;
     if (entry) {
       shellEntryDraft.current = entry.command;

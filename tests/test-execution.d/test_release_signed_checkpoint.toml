@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_release_signed_checkpoint.py"
+lane = "linux-guard"

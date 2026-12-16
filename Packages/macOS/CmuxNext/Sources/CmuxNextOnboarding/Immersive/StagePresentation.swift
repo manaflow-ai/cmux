@@ -10,8 +10,9 @@ nonisolated enum StagePresentation {
     /// The options the stage sets while it is in front.
     static let stage: NSApplication.PresentationOptions = [.autoHideDock, .autoHideMenuBar]
 
-    /// Every option onboarding ever sets, including `.hideDock` / `.hideMenuBar` from earlier builds. Never saved as the person's own.
-    static let owned: NSApplication.PresentationOptions = [.hideDock, .hideMenuBar, .autoHideDock, .autoHideMenuBar]
+    /// Every option onboarding ever sets, plus macOS-managed full-screen options so another native
+    /// full-screen window's flags are never saved and written back manually.
+    static let owned: NSApplication.PresentationOptions = [.hideDock, .hideMenuBar, .autoHideDock, .autoHideMenuBar, .fullScreen, .autoHideToolbar]
 
     /// The person's options, read before onboarding changes anything.
     static func personal(from current: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions {
@@ -19,11 +20,15 @@ nonisolated enum StagePresentation {
     }
 
     /// The options to apply now: the stage's while it is in front and nothing is handed off, the person's otherwise.
+    /// Preserves `.fullScreen` whenever another window in the app owns a native macOS Full-Screen Space.
     static func target(
         stageInFront: Bool,
         saved: NSApplication.PresentationOptions?,
         current: NSApplication.PresentationOptions
     ) -> NSApplication.PresentationOptions {
-        stageInFront ? stage : (saved ?? personal(from: current))
+        if current.contains(.fullScreen) {
+            return stageInFront ? current.union(stage) : current
+        }
+        return stageInFront ? stage : (saved ?? personal(from: current))
     }
 }

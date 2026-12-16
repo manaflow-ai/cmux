@@ -332,7 +332,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
             // The store's order is the only order (plans/cmux-next/home-chat-pipeline-DESIGN.md 2.3): a
             // projection that came out of these actions in another order is rebuilt in the store's.
             passStep("dispatch", &mark)
-            if diff.rebuild || !orderMatchesStore() { rebuild() }
+            if diff.rebuild || !orderMatchesStore() { rebuild(pinToBottom: opening) }
             passStep("order+rebuild", &mark)
             for a in core.typing(store.state, wanted: typing) { controller.dispatch(a) }
             passStep("typing", &mark)
@@ -402,10 +402,10 @@ final class HomeProjection: @preconcurrency ChatIntents {
     /// The whole window again, without animation (MessagesLab has no action
     /// for it): `.replaceWindow`, then the pin or the first visible row's
     /// window position is restored.
-    func rebuild() {
+    func rebuild(pinToBottom: Bool = false) {
         guard let demo = controller.demo, let store = controller.store else { return }
         rebuilds += 1
-        let pinned = store.state.ui.scroll.pinnedToBottom
+        let pinned = pinToBottom || store.state.ui.scroll.pinnedToBottom
         let anchor = demo.anchorProbe
         let roots = HomeMapping.roots(in: shown, aliases: aliases, summary: shownSummary, media: core.media, links: core.links)
         let msgs = shown.map { HomeMapping.message($0, aliases: aliases, me: me, summary: shownSummary, media: core.media, links: core.links, roots: roots, videos: core.videos) }
