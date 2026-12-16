@@ -308,7 +308,7 @@ public final class AgentChatStore {
               !error.isEmpty,
               let reason = TurnFailureCopy(message: error, harness: summary.harness, harnessName: summary.agentName).reason
         else { return String(localized: "Paused after an error", bundle: .module) }
-        return String(localized: "Paused after an error: \(reason)", bundle: .module)
+        return String(localized: "mobile.agentChat.pausedAfterErrorReason", defaultValue: "Paused after an error: \(reason)", bundle: .module)
     }
 
     /// The chat's title: the agent's session title, else the session's name, else (a new

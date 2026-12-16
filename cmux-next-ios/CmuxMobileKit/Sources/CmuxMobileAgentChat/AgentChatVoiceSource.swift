@@ -122,7 +122,7 @@ struct AgentChatVoiceTracker {
                 switch turn.status {
                 case .failed:
                     let reason = turn.errorText.flatMap { speech.speakable($0) }
-                    out.append(reason.map { String(localized: "The turn failed: \($0)", bundle: .module) } ?? String(localized: "The turn failed.", bundle: .module))
+                    out.append(reason.map { String(localized: "mobile.agentChat.voice.turnFailedReason", defaultValue: "The turn failed: \($0)", bundle: .module) } ?? String(localized: "The turn failed.", bundle: .module))
                 case .completed where turn.lastAnswerMarkdown == nil && turn.hasEdits:
                     // Edits with no words: say that much, never the diff.
                     let files = Set(turn.edits.map { $0.path }).count

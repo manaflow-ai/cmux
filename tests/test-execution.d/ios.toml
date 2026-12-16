@@ -116,6 +116,11 @@ path = "tests/test_ios_kit_lookups_use_module_catalog.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_kit_lookup_keys_in_catalog.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_kit_lookup_keys_in_catalog.py"
+
+[[test]]
 path = "tests/test_ios_kit_rust_test_sources.py"
 lane = "linux-guard"
 
