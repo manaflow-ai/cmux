@@ -542,7 +542,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               <ModelProviderStack
                 key={stack.id}
                 stack={stack}
-                harness={picker.data?.find((harness) => matchesHarness(stack.id, harness))}
                 adding={addingStackId === stack.id}
                 initialMethod={addingStackId === stack.id ? addingStack?.method : undefined}
                 models={models}

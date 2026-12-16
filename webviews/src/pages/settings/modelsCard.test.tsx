@@ -2150,25 +2150,39 @@ test("Models offers settings for picker harnesses without an account or a model 
   }
   expect(root.querySelector('[data-model-harness="aider"]')).toBeNull();
   expect(connectionIds(rendered)).toEqual([]);
-  await click(root.querySelector('[data-model-route="github-copilot-cli"] [data-harness-action="check"]')!);
-  expect(ops(rendered.provider, "cmux.settings.harnesses.run")).toContainEqual({
-    action: "check",
-    id: "github-copilot-cli",
-  });
+  expect(root.querySelector('[data-model-harness="openclaw"] .models-provider-mark')?.textContent).toBe("O");
+  expect(root.querySelector("[data-model-harness] .row-help")).toBeNull();
+  expect(root.querySelector("[data-model-harness] [data-harness-action=check]")).toBeNull();
   await click(root.querySelector('[data-harness-connect="grok"]')!);
   expect(panel()?.dataset.modelsDialog).toBe("grok");
 });
 
-test("A connected harness keeps one account stack with its picker models", async () => {
+test("A connected harness keeps only its accounts and an add action in the header", async () => {
   const rendered = await render(mockModels.macLogins);
   await settle();
   const root = card(rendered);
   expect(root.querySelector('[data-model-harness="codex"]')).toBeNull();
-  const models = root.querySelector('[data-models-stack="codex"] [data-model-choices="codex"]')!;
-  await click(models.querySelector("button")!);
-  expect(models.textContent).toContain("GPT-6 Astra Mini");
-  await click(models.querySelector("button")!);
-  expect(models.querySelector("li")).toBeNull();
+  expect(root.querySelector('[data-models-stack="codex"] .models-stack-parent [data-stack-add]')).toBeTruthy();
+  expect(root.querySelector("[data-model-choices]")).toBeNull();
+  expect(root.textContent).not.toContain("GPT-6 Astra Mini");
+});
+
+test("A CLI without an account uses one sign-in action and hides raw probe output", async () => {
+  page = await renderPage({
+    path: "/settings/models",
+    setup: (provider) => {
+      provider.models = structuredClone(mockModels.empty);
+      provider.harnesses.harnesses.push({
+        id: "kiro", name: "Kiro", kind: "acp", source: "path", problem: "Raw probe output",
+      });
+    },
+  });
+  await settle();
+  const entry = card(page).querySelector('[data-model-harness="kiro"]')!;
+  expect(entry.querySelectorAll("button, a")).toHaveLength(1);
+  expect(entry.textContent).not.toContain("Raw probe output");
+  await click(entry.querySelector('[data-harness-action="signIn"]')!);
+  expect(ops(page.provider, "cmux.settings.harnesses.run")).toContainEqual({ action: "signIn", id: "kiro" });
 });
 
 test("Cloud connections do not request local picker harnesses", async () => {

@@ -2,18 +2,16 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import { picksOwnModel } from "../../../agent-session/acpmux/agents";
-import { isDefaultChoice } from "../../../agent-session/acpmux/defaultChoice";
-import { mergeModelCatalog, modelLabel } from "../../../agent-session/acpmux/modelCatalog";
+import { AgentMark } from "../../../agent-session/shared/AgentMark";
+import { mergeModelCatalog } from "../../../agent-session/acpmux/modelCatalog";
 import { buildPickerCatalog, type PickerHarness } from "../../../agent-session/acpmux/modelCatalogData";
-import { familyTabs } from "../../../agent-session/acpmux/quickModelMenuModel";
+import { familyTabs, initialOf } from "../../../agent-session/acpmux/quickModelMenuModel";
 import { isPickerHarness } from "../../../agent-session/acpmux/routerKinds";
 import { Button } from "../../../ui/Button";
 import { useStore } from "../context";
 import type { HarnessesState } from "../ops";
 import { settingsKeys } from "../queries";
-import { categoryById } from "../categories";
-import { t, text } from "../strings";
-import { ModelRow } from "./ModelConnectionRow";
+import { t } from "../strings";
 import { stackById } from "./modelStacks";
 
 export type HarnessSettings = {
@@ -93,42 +91,6 @@ export function useModelHarnesses(enabled: boolean) {
   );
 }
 
-export function HarnessChoices({ harness }: { harness: HarnessSettings }) {
-  const [expanded, setExpanded] = useState(false);
-  const id = useId();
-  const groups = harness.routes.map((route) => ({
-    route,
-    models: route.models.filter((model) => !isDefaultChoice(model)),
-  }));
-  const count = groups.reduce((total, group) => total + group.models.length, 0);
-  if (!count) return null;
-  return (
-    <div data-model-choices={harness.id}>
-      <Button variant="ghost" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
-        {text(categoryById("models").title)} ({count})
-      </Button>
-      <div id={id} hidden={!expanded}>
-        {expanded &&
-          groups.map(
-            ({ route, models }) =>
-              models.length > 0 && (
-                <div key={route.id}>
-                  {groups.length > 1 && <strong>{route.name}</strong>}
-                  <ul className="select-text">
-                    {models.map((model) => (
-                      <li key={model.id} className="row-help break-words">
-                        {modelLabel(model)}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ),
-          )}
-      </div>
-    </div>
-  );
-}
-
 export function ModelHarnessRow({
   harness,
   state,
@@ -145,16 +107,14 @@ export function ModelHarnessRow({
   const [running, setRunning] = useState(false);
   const title = useId();
   const provider = stackById(harness.id)?.catalogId ?? (harness.id === "endpoint:vercel" ? "vercel" : undefined);
-  const installed = harness.routes.flatMap((route) => {
-    const id = route.acpmuxHarness ?? route.id;
-    const row = state?.harnesses.find((item) => item.id === id && isPickerHarness(item));
-    return row ? [row] : [];
-  });
+  const installed = harness.routes
+    .map((route) => route.acpmuxHarness ?? route.id)
+    .find((id) => state?.harnesses.some((row) => row.id === id && isPickerHarness(row)));
   const docs = harness.routes.find((route) => route.docsUrl?.startsWith("https://"))?.docsUrl;
-  const run = async (action: "check" | "signIn", id: string) => {
+  const signIn = async (id: string) => {
     setRunning(true);
     try {
-      const reply = await store.runHarnesses({ action, id });
+      const reply = await store.runHarnesses({ action: "signIn", id });
       setFailed(!reply.ok);
     } catch {
       setFailed(true);
@@ -163,67 +123,61 @@ export function ModelHarnessRow({
     }
   };
   return (
-    <div className="row" data-model-harness={harness.id}>
-      <ModelRow nameId={title} mark={{ agent: harness.mark }} label={harness.name}>
-        {provider && (
-          <Button
-            disabled={busy}
-            data-harness-connect={provider}
-            aria-describedby={title}
-            onClick={(event) => connect(provider, event.currentTarget)}
-          >
-            {t("settingsWindow.models.connect")}
-          </Button>
-        )}
-        {!provider &&
-          !installed.length &&
-          (docs ? (
-            <a className="button" href={docs} target="_blank" rel="noreferrer" aria-describedby={title}>
-              {t("settingsWindow.cloud.setUp")}
-            </a>
-          ) : (
-            <Link
-              className="button"
-              to="/settings/$section"
-              params={{ section: "agents" }}
-              search={{ focus: "agents.registry" }}
-              aria-describedby={title}
-            >
-              {t("settingsWindow.harnesses.registry")}
-            </Link>
-          ))}
-      </ModelRow>
-      {installed.map((row) => (
-        <div key={row.id} className="row-main" data-model-route={row.id}>
-          <span className="row-label row-help">{row.problem ?? row.name ?? row.id}</span>
-          <div className="row-control">
-            <Button
-              disabled={running || busy}
-              data-harness-action="check"
-              aria-describedby={title}
-              onClick={() => void run("check", row.id)}
-            >
-              {t("settingsWindow.harnesses.check")}
-            </Button>
-            {!provider && (
-              <Button
-                disabled={running || busy}
-                data-harness-action="signIn"
-                aria-describedby={title}
-                onClick={() => void run("signIn", row.id)}
-              >
-                {t("settingsWindow.harnesses.signIn")}
-              </Button>
-            )}
+    <div className="row models-connection" data-model-harness={harness.id}>
+      <div className="row-main">
+        <span className="models-provider-mark" aria-hidden="true">
+          <AgentMark agent={harness.mark} size={16} fallback={<strong>{initialOf(harness.name)}</strong>} />
+        </span>
+        <div className="row-label">
+          <div className="row-title" id={title}>
+            {harness.name}
           </div>
         </div>
-      ))}
+        <div className="row-control">
+          {provider ? (
+            <Button
+              size="sm"
+              disabled={busy}
+              data-harness-connect={provider}
+              aria-describedby={title}
+              onClick={(event) => connect(provider, event.currentTarget)}
+            >
+              {t("settingsWindow.models.connect")}
+            </Button>
+          ) : installed ? (
+            <Button
+              size="sm"
+              disabled={running || busy}
+              data-model-route={installed}
+              data-harness-action="signIn"
+              aria-describedby={title}
+              onClick={() => void signIn(installed)}
+            >
+              {t("settingsWindow.harnesses.signIn")}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              nativeButton={false}
+              aria-describedby={title}
+              render={
+                docs ? (
+                  <a href={docs} target="_blank" rel="noreferrer" />
+                ) : (
+                  <Link to="/settings/$section" params={{ section: "agents" }} search={{ focus: "agents.registry" }} />
+                )
+              }
+            >
+              {t("settingsWindow.cloud.setUp")}
+            </Button>
+          )}
+        </div>
+      </div>
       {failed && (
         <div className="row-error" role="alert">
           {t("settingsWindow.harnesses.problem.unreachable")}
         </div>
       )}
-      <HarnessChoices harness={harness} />
     </div>
   );
 }

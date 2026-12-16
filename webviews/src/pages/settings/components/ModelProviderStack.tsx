@@ -32,7 +32,6 @@ import type { AcpmuxUsageLimits } from "../../../agent-session/acpmux/model";
 import { AccountUsageCells } from "./AccountUsageLine";
 import { usageOut } from "../../shared/accountUsage";
 import { ModelKeyForm } from "./ModelKeyForm";
-import { HarnessChoices, type HarnessSettings } from "./ModelHarnessSettings";
 import { ModelProviderMark } from "./ModelProviderMark";
 import { modelEndpointBackend, type Run, type SetupSelection } from "./modelConnections";
 import type { ProviderStack, StackItem, StackLoginMethod } from "./modelStacks";
@@ -40,7 +39,6 @@ import { terminalSignIn, useSettingsSignIn } from "./useSettingsSignIn";
 import { collectMemberIds, refreshModelsAndHarnesses } from "./modelStackActions";
 
 export function ModelProviderStack({
-  harness,
   stack,
   adding,
   initialMethod,
@@ -63,7 +61,6 @@ export function ModelProviderStack({
   onSetup,
   onAction,
 }: {
-  harness?: HarnessSettings;
   stack: ProviderStack;
   adding: boolean;
   initialMethod?: StackLoginMethod["id"];
@@ -300,11 +297,34 @@ export function ModelProviderStack({
               <span className="row-title">{stack.name}</span>
             </div>
           </div>
+          {!adding && stack.methods.length > 0 && (
+            <button
+              ref={addTrigger}
+              type="button"
+              className="models-stack-add-link"
+              aria-label={`Add another ${stack.name} account`}
+              data-stack-add={stack.id}
+              disabled={rowBusy}
+              onClick={() => {
+                if (
+                  stack.methods.length === 1 &&
+                  stack.methods[0]?.id === "endpoint" &&
+                  stack.catalogId &&
+                  addTrigger.current
+                ) {
+                  onSetup({ id: stack.catalogId }, addTrigger.current);
+                  return;
+                }
+                onStartAdd();
+              }}
+            >
+              <Icon name="plus" />
+            </button>
+          )}
         </div>
       </div>
 
       <div className="models-stack-children">
-        {harness && <HarnessChoices harness={harness} />}
         {stack.items.map((item, idx) => {
           if (item.kind === "connection") {
             const connection = item.connection;
@@ -381,32 +401,7 @@ export function ModelProviderStack({
             runHarness={runHarness}
             onClose={handleCloseAdd}
           />
-        ) : (
-          stack.methods.length > 0 && (
-            <button
-              ref={addTrigger}
-              type="button"
-              className="models-stack-add-link"
-              data-stack-add={stack.id}
-              disabled={rowBusy}
-              onClick={() => {
-                if (
-                  stack.methods.length === 1 &&
-                  stack.methods[0]?.id === "endpoint" &&
-                  stack.catalogId &&
-                  addTrigger.current
-                ) {
-                  onSetup({ id: stack.catalogId }, addTrigger.current);
-                  return;
-                }
-                onStartAdd();
-              }}
-            >
-              <Icon name="plus" />
-              <span>Add another {stack.name} account</span>
-            </button>
-          )
-        )}
+        ) : null}
       </div>
     </div>
   );
