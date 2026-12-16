@@ -2678,7 +2678,7 @@ class JobsReuseAPassOnTheSameInputs(unittest.TestCase):
         # The Mac pool: owned minis, Blacksmith and hosted Macs differ in Reduce Motion/Transparency.
         pool = next(line for line in self.steps("fast-tier")[index_of(
             self.steps("fast-tier"), lambda s: s.get("id") == "reuse-key")]["run"].splitlines() if '"pool=' in line)
-        for needle in ("'-glaeda'", "'blacksmith-'", "'github-hosted'"):
+        for needle in ("'self-hosted'", "'blacksmith-'", "'github-hosted'"):
             self.assertIn(needle, pool)
 
 
@@ -2713,7 +2713,7 @@ class GuiJobsStartFromTheSeed(unittest.TestCase):
                 self.assertLess(restore, replay, names)
                 self.assertLess(replay, build, names)
                 key_id, restore_id = steps[key]["id"], steps[restore]["id"]
-                self.assertIn("!contains(runner.name, '-glaeda')", steps[key]["if"], "owned Macs keep their own build")
+                self.assertIn("!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))", steps[key]["if"], "owned Macs keep their own build")
                 if REUSE_GUARD in steps[link].get("if", ""):
                     self.assertIn(REUSE_GUARD, steps[key]["if"])
                 cache = steps[restore]
@@ -2760,7 +2760,7 @@ class FastTierStartsWarm(unittest.TestCase):
                 self.assertEqual(restore["with"]["backend"], "r2")
                 self.assertEqual(restore.get("env", {}).get("CI_CACHE_R2_PUBLIC_URL"), NEXT_PUBLIC_URL)
                 self.assertIs(restore.get("continue-on-error"), True)
-        self.assertIn("!contains(runner.name, '-glaeda')", key_step.get("if", ""))
+        self.assertIn("!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))", key_step.get("if", ""))
         # Only the pass record (JobsReuseAPassOnTheSameInputs) is saved, never a build.
         self.assertEqual([s.get("name") for s in steps if is_cache_save(s)], [])
         self.assertEqual(workflow_jobs.secret_names(job), set())
@@ -5057,6 +5057,7 @@ esac
         text = text.replace("env.CMUX_FAST_TIER_FLEET", "'report'")
         text = re.sub(r"\bsteps\.[\w-]+\.outputs\.[\w-]+", "''", text)
         text = re.sub(r"\bsteps\.[\w-]+\.outcome", "'skipped'", text)
+        text = text.replace("runner.environment", "'self-hosted'")
         text = text.replace("runner.name", repr(runner))
         text = text.replace("success()", "true").replace("failure()", "False")
         self.assertNotRegex(text, r"\b(env|steps|runner|job|matrix)\.", "a context this check does not model")
