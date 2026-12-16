@@ -17,8 +17,9 @@ pub(crate) mod ask_gate;
 
 pub(super) const NAME: &str = "wrap_up";
 /// What every chat with the tool is told: when to call it and how.
-pub(super) const STEER: &str = "When a turn did work, end your answer with a 2-3 sentence \
-recap of what is not done or verified. Call wrap_up as your last step only when a \
+pub(super) const STEER: &str = "Skip the recap for short answers or plain conversation. \
+After changes or multi-step work, end your answer with a brief recap of results and gaps. \
+Call wrap_up as your last step only when a \
 decision waits on the person (ask and actions) or after a correction or a failed then working \
 command (learned); its recap is one line and is not shown. Then end the turn.";
 /// The most answers the box draws.

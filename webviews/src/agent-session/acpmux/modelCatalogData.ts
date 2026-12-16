@@ -189,6 +189,16 @@ type ConfigOptions = NonNullable<NonNullable<AcpmuxSnapshot["summary"]>["configO
 
 const providerHarnesses: CatalogHarness[] = [
   {
+    id: "antigravity",
+    // l10n-allow: a product's name
+    name: "Antigravity",
+    brand: "antigravity",
+    families: ["antigravity"],
+    modelSource: "probe",
+    docsUrl: "https://antigravity.google",
+    models: [],
+  },
+  {
     id: "muse",
     // l10n-allow: a product's name
     name: "Muse Code",

@@ -20,7 +20,14 @@
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-published_first=0
+# Prefer the published artifact by default: it avoids a caller's flat 300 s subprocess bound.
+published_first=1
+stage="argument parsing"
+on_timeout() {
+  echo "error: resolve-acpmux timed out during $stage" >&2
+  exit 124
+}
+trap on_timeout TERM INT
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --published-first) published_first=1; shift ;;
@@ -29,27 +36,32 @@ while [[ $# -gt 0 ]]; do
     *) echo "error: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+stage="validating checkout"
 # Each run names its script's path literally: the cmux-next route follows what the app build runs
 # (reload.sh, this, build-acpmux.sh, tailnet-go.sh) to keep those scripts on the Mac compile tiers.
 [[ -x "$repo/scripts/cmux-next/build-acpmux.sh" ]] || { echo "error: $repo/scripts/cmux-next/build-acpmux.sh is missing" >&2; exit 1; }
 
-cached() { (cd "$repo" && "$repo/scripts/cmux-next/build-acpmux.sh" --cached-only --print-path 2>/dev/null); }
+cached() { stage="checking cached acpmux"; (cd "$repo" && "$repo/scripts/cmux-next/build-acpmux.sh" --cached-only --print-path 2>/dev/null); }
 
 if path="$(cached)"; then
   echo "acpmux: cached $path" >&2
   printf '%s\n' "$path"
   exit 0
 fi
+stage="checking whether Cargo is allowed"
 can_build=0
 (cd "$repo" && "$repo/scripts/cmux-next/build-acpmux.sh" --check-build-allowed) && can_build=1
 if [[ "$published_first" == 1 && "$can_build" == 1 && -x "$repo/scripts/cmux-next/pin-cmux-tui.sh" ]] \
-  && (cd "$repo" && CMUX_TUI_TREE_WAIT_SECONDS="${CMUX_TUI_TREE_WAIT_SECONDS:-0}" "$repo/scripts/cmux-next/pin-cmux-tui.sh" fetch-acpmux) >&2 \
+  ; then stage="fetching published acpmux"; \
+  if (cd "$repo" && CMUX_TUI_TREE_WAIT_SECONDS="${CMUX_TUI_TREE_WAIT_SECONDS:-0}" "$repo/scripts/cmux-next/pin-cmux-tui.sh" fetch-acpmux) >&2 \
   && path="$(cached)"; then
   echo "acpmux: the published acpmux of this checkout's cmux-tui tree, before a build $path" >&2
   printf '%s\n' "$path"
   exit 0
 fi
+fi
 if [[ "$can_build" == 1 ]]; then
+  stage="building acpmux with Cargo"
   (cd "$repo" && "$repo/scripts/cmux-next/build-acpmux.sh") >&2
   path="$(cached)" || { echo "error: build-acpmux.sh finished without a cached acpmux" >&2; exit 1; }
   echo "acpmux: built on this host $path" >&2
@@ -57,6 +69,7 @@ if [[ "$can_build" == 1 ]]; then
   exit 0
 fi
 if [[ -x "$repo/scripts/cmux-next/pin-cmux-tui.sh" ]]; then
+  stage="fetching published acpmux"
   if (cd "$repo" && CMUX_TUI_TREE_WAIT_SECONDS="${CMUX_TUI_TREE_WAIT_SECONDS:-0}" "$repo/scripts/cmux-next/pin-cmux-tui.sh" fetch-acpmux) >&2; then
     # The fetch worked, so a miss now is build-acpmux.sh declining what it brought (an architecture the
     # tree did not publish): show its reason instead of blaming the fetch (a RAM bench on a developer Mac at 7802ece0,
