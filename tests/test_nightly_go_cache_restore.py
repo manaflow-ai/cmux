@@ -50,7 +50,7 @@ class NightlyGoCacheRestore(unittest.TestCase):
             ci = root / "scripts/ci"
             ci.mkdir(parents=True)
             (root / ".github/scripts/nightly").mkdir(parents=True)
-            (ci / "nightly-steps/restore-daemon-go.sh").write_text(SCRIPT.read_text())
+            (root / ".github/scripts/nightly/restore-daemon-go.sh").write_text(SCRIPT.read_text())
             (ci / "toolchain-r2.sh").write_text(
                 ("restore_go() { :; }\n" if supported else "") +
                 'printf "%s\\n" "$@" > calls\n' + ("exit 1\n" if fail else "")
