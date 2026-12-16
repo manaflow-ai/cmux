@@ -12,8 +12,11 @@ public final class RemoteLayerPanes {
     }
 
     public private(set) var sessions: [String: RemoteLayerPaneSession] = [:]
-    /// Tabs about to be made, with their helper: restored ones wait for the person.
-    private var pending: [String: (source: RemoteLayerHelperSource?, restored: Bool)] = [:]
+    /// Tabs about to be made, with their helper: restored ones wait for the person. `once`: the person's word, on the
+    /// card `remoteLayer.open` showed, for the first start of an added helper whose code is not sealed.
+    private var pending: [String: (source: RemoteLayerHelperSource?, restored: Bool, once: RemoteLayerHelperSigner?)] = [:]
+    /// The person's word for one start of the helper of the tab `remoteLayer.open` opens now (``opening(once:_:)``).
+    private var openingOnce: RemoteLayerHelperSigner?
     /// A tab's title or icon changed (by its key).
     public var onTabChange: ((String) -> Void)?
     /// The helpers its panes started that are running now: the control socket's `cmuxOnly` mode refuses them and
@@ -58,9 +61,21 @@ public final class RemoteLayerPanes {
 
     /// Tab `key`, about to open, shows `source` (nil: the empty pane).
     public func prepare(_ key: String, source: RemoteLayerHelperSource?) {
-        pending[key] = (source, false)
+        pending[key] = (source, false, openingOnce)
+        openingOnce = nil
         readIcon(key, source: source)
     }
+
+    /// Runs `open`, which opens one tab (``prepare(_:source:)``); that tab's first start carries `once`, the person's word
+    /// on the card for one start of its helper. No other tab gets it.
+    func opening<T>(once: RemoteLayerHelperSigner?, _ open: () -> T) -> T {
+        openingOnce = once
+        defer { openingOnce = nil }
+        return open()
+    }
+
+    /// The person's word tab `key`'s first start will carry, before its session is made (tests).
+    func firstStartOnce(of key: String) -> RemoteLayerHelperSigner? { pending[key]?.once }
 
     /// The icon of tab `key`'s helper: the app's own; nil for a bare executable or before it is read.
     public func icon(for key: String) -> TabImage? { icons[key]?.image }
@@ -86,7 +101,7 @@ public final class RemoteLayerPanes {
 
     /// A store tab came back with `route`: its helper waits for the person (a route never starts a program by itself).
     public func restore(_ route: String, for key: String) {
-        pending[key] = (RemoteLayerHelperSource(route: route), true)
+        pending[key] = (RemoteLayerHelperSource(route: route), true, nil)
         readIcon(key, source: pending[key]?.source)
     }
 
@@ -95,7 +110,8 @@ public final class RemoteLayerPanes {
         if let session = sessions[key] { return session }
         let start = pending.removeValue(forKey: key)
         let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false,
-                                             launcher: RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode))
+                                             launcher: RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode),
+                                             once: start?.once)
         session.onTitle = { [weak self] _ in self?.onTabChange?(key) }
         session.onApp = { [weak self] app in self?.readIcon(key, app: app) }
         session.onBlocked = { [weak self, weak session] block in

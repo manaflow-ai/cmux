@@ -137,6 +137,98 @@ struct RemoteLayerControlMethodsTests {
         #expect(RemoteLayerHelperCheck.quoted("/tmp/it's") == "'/tmp/it'\\''s'")
     }
 
+    /// An added helper whose code is not sealed (signed without the hardened runtime) opens only on the person's word,
+    /// asked for each start, which adds nothing; a sealed one opens with no card. Their Add of a helper not yet added
+    /// is their word for its first start.
+    @Test func anAddedHelperThatIsNotSealedIsAskedAboutForEachStart() async throws {
+        let plain = try RemoteLayerSealedHelperTests.helper("plain", options: [])
+        let signer = try RemoteLayerCode.file(plain).get().signer
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        let entry = await approvals.add(signer, name: "plain")
+        let panes = RemoteLayerPanes(approvals: approvals)
+        let check = await panes.check(path: plain)
+        #expect(check.isAdded)
+        #expect(check.sealed == false)
+        #expect(check.asksEachStart)
+        #expect(check.json["sealed"] as? Bool == false)
+        #expect((check.json["next"] as? String)?.contains("codesign --options runtime") == true)
+
+        let card = Card(panes, answer: .added)
+        let source = RemoteLayerHelperSource.launch(path: plain, arguments: [])
+        let first = await RemoteLayerControlMethods.admission(source, panes: panes, asker: nil)
+        let second = await RemoteLayerControlMethods.admission(source, panes: panes, asker: nil)
+        #expect(first.refusal == nil && second.refusal == nil)
+        #expect(first.once == signer && second.once == signer)
+        #expect(card.shown.count == 2)
+        #expect(card.shown.allSatisfy { $0.once && !$0.changed })
+        #expect(await approvals.all() == [entry])
+
+        let declining = Card(panes, answer: .declined)
+        let declined = await RemoteLayerControlMethods.admission(source, panes: panes, asker: nil)
+        #expect(declining.shown.count == 1)
+        #expect(declined.refusal?["code"] as? String == "declined")
+        #expect((declined.refusal?["error"] as? String)?.contains("this time") == true)
+        #expect(declined.once == nil)
+        #expect(await approvals.all() == [entry])
+
+        let sealed = try RemoteLayerSealedHelperTests.helper("sealed", options: ["--options", "runtime"])
+        await approvals.add(try RemoteLayerCode.file(sealed).get().signer, name: "sealed")
+        let quiet = Card(panes, answer: nil)
+        let opened = await RemoteLayerControlMethods.admission(.launch(path: sealed, arguments: []), panes: panes, asker: nil)
+        #expect(opened.refusal == nil && opened.once == nil)
+        #expect(quiet.shown.isEmpty)
+        #expect(await panes.check(path: sealed).asksEachStart == false)
+
+        let fresh = try RemoteLayerSealedHelperTests.helper("fresh", options: [])
+        let freshSigner = try RemoteLayerCode.file(fresh).get().signer
+        let adding = Card(panes, answer: .added)
+        let added = await RemoteLayerControlMethods.admission(.launch(path: fresh, arguments: []), panes: panes, asker: nil)
+        #expect(adding.shown.map(\.once) == [false])
+        #expect(added.once == freshSigner)
+    }
+
+    /// The person's word for one start goes with the one tab `remoteLayer.open` opens, to that tab's first start alone.
+    @Test func thePersonsWordGoesToTheOpenedTabsFirstStartAlone() async throws {
+        let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+        let signer = RemoteLayerHelperSigner(identifier: "stand-in", teamID: nil, cdhash: String(repeating: "a", count: 40), path: "/x")
+        let opened = panes.opening(once: signer) { () -> String in
+            panes.prepare("first", source: RemoteLayerPaneSessionTests.source)
+            return "first"
+        }
+        panes.prepare("second", source: RemoteLayerPaneSessionTests.source)
+        #expect(opened == "first")
+        #expect(panes.firstStartOnce(of: "first") == signer)
+        #expect(panes.firstStartOnce(of: "second") == nil)
+
+        let launcher = RemoteLayerPaneSessionTests.StandInLauncher()
+        let session = RemoteLayerPaneSession(source: RemoteLayerPaneSessionTests.source, launcher: launcher, once: signer)
+        try await RemoteLayerPaneSessionTests.until { launcher.onces.count == 1 }
+        session.start()
+        try await RemoteLayerPaneSessionTests.until { launcher.onces.count == 2 }
+        #expect(launcher.onces == [signer, nil])
+        session.close()
+    }
+
+    /// A pane blocked on an added helper whose code is not sealed asks on the card when the person presses Show Once,
+    /// and on their click starts it with their word for that start; the list is unchanged.
+    @Test func showOnceOnABlockedPaneStartsItWithThePersonsWord() async throws {
+        let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+        let card = Card(panes, answer: .added)
+        let signer = RemoteLayerHelperSigner(identifier: "stand-in", teamID: nil, cdhash: String(repeating: "a", count: 40), path: "/x")
+        let launcher = RemoteLayerPaneSessionTests.StandInLauncher()
+        launcher.refuse(with: RemoteLayerHelperLauncher.Failure.notSealed(signer))
+        let session = RemoteLayerPaneSession(source: RemoteLayerPaneSessionTests.source, launcher: launcher)
+        try await RemoteLayerPaneSessionTests.until { session.phase == .blocked(.notSealed(signer)) }
+        #expect(session.report["phase"] as? String == "blocked: not_sealed")
+        launcher.accept()
+        panes.blocked(.notSealed(signer), session: session)
+        try await RemoteLayerPaneSessionTests.until { launcher.onces.count == 2 }
+        #expect(launcher.onces == [nil, signer])
+        #expect(card.shown.map(\.once) == [true])
+        #expect(await panes.approvals.all().isEmpty)
+        session.close()
+    }
+
     /// The card gives up before the request's deadline, so the caller always hears the answer.
     @Test func theCardEndsBeforeTheCallersDeadline() {
         #expect(RemoteLayerApprovalPrompt().lifetime < RemoteLayerControlMethods.personWait)

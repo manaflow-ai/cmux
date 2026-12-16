@@ -10,6 +10,15 @@ public nonisolated struct RemoteLayerHelperCheck: Sendable {
     public var verdict: RemoteLayerHelperVerdict?
     /// cmux's own code (this app, a DEV build's sample), by its signature (``RemoteLayerOwnCode``).
     public var own = false
+    /// Whether macOS keeps the code to what its signer vouches for (``RemoteLayerCode/sealed``): an added helper without
+    /// it is shown only on the person's word for each start. Nil when no signature could be read.
+    public var sealed: Bool?
+
+    /// A helper the person added whose code is not sealed: the card asks about each start.
+    public var asksEachStart: Bool {
+        guard !own, sealed == false, case .added? = verdict else { return false }
+        return true
+    }
 
     public var isAdded: Bool {
         if own { return true }
@@ -26,7 +35,7 @@ public nonisolated struct RemoteLayerHelperCheck: Sendable {
     public var json: [String: Any] {
         // `own`: shown as cmux's own code, not by the person's list; its signer still says who signed it (an ad hoc
         // signature reads as signed and built here, not as no signature).
-        var reply: [String: Any] = ["added": isAdded, "changed": changed, "signed": signer != nil, "own": own]
+        var reply: [String: Any] = ["added": isAdded, "changed": changed, "signed": signer != nil, "own": own, "sealed": sealed ?? NSNull()]
         if let signer {
             reply["identifier"] = signer.identifier
             reply["team_id"] = signer.teamID ?? NSNull()
@@ -37,6 +46,10 @@ public nonisolated struct RemoteLayerHelperCheck: Sendable {
         if let problem { reply["problem"] = problem }
         if let signer, !isAdded {
             reply["next"] = changed ? "cmux asks the person to show the new build" : "cmux helper add \(Self.quoted(signer.path)) asks the person to add it"
+        } else if asksEachStart {
+            reply["next"] = "cmux asks the person to show it each time it starts, since macOS does not check the code it loads; "
+                + "signing it with the hardened runtime (codesign --options runtime), without the entitlements that turn off "
+                + "library validation or allow a debugger, ends that"
         }
         return reply
     }
@@ -67,14 +80,30 @@ extension RemoteLayerPanes {
     }
 
     /// A pane's start was refused, or the person pressed Add on its card: the person started it, so cmux asks them,
-    /// and starts it again on Add.
+    /// and starts it again on Add. An added helper whose code is not sealed is asked about for this start alone: on
+    /// Show Once the pane starts it again with the person's word, and the list is unchanged.
     func blocked(_ block: RemoteLayerHelperBlock, session: RemoteLayerPaneSession) {
         guard let signer = block.signer else { return }
+        let onlyThisStart = if case .notSealed = block { true } else { false }
         // task-owner: the person's one question about this pane's helper; the pane starts it again on Add.
         Task { [weak self, weak session] in
-            guard let self, await ask(signer, changed: false, requester: .person) == .added, let session else { return }
-            session.start()
+            guard let self else { return }
+            // Show Once holds for this start alone. An Add is the person's word for this start too, so a helper whose
+            // code is not sealed asks nothing more now.
+            let answer = if onlyThisStart { await askOnce(signer, requester: .person) } else {
+                await ask(signer, changed: false, requester: .person)
+            }
+            guard answer == .added, let session else { return }
+            session.start(once: signer)
         }
+    }
+
+    /// Asks the person on the approval card to show `signer`, a helper they added whose code is not sealed, this one
+    /// time. Adds nothing.
+    func askOnce(_ signer: RemoteLayerHelperSigner, requester: RemoteLayerApprovalRequester) async -> RemoteLayerApprovalAnswer {
+        let look = await RemoteLayerHelperLook.read(path: signer.path)
+        return await prompt.ask(RemoteLayerApprovalRequest(signer: signer, name: look.name, changed: false, once: true, requester: requester,
+                                                           icon: look.iconPNG))
     }
 
     /// What cmux would do with the helper at `path` (an app or an executable). Off the main thread.
@@ -84,7 +113,7 @@ extension RemoteLayerPanes {
             return RemoteLayerHelperCheck(problem: RemoteLayerHelperLauncher.Failure.notExecutable(path).description)
         }
         let read = RemoteLayerCode.file(path)
-        if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(signer: code.signer, own: true) }
+        if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(signer: code.signer, own: true, sealed: code.sealed) }
         return Self.check(read, approvals: approvals)
     }
 
@@ -98,14 +127,14 @@ extension RemoteLayerPanes {
         let read = RemoteLayerHelperLauncher.listenerCode(fd)
         // cmux's own code listening, by its signature (another cmux, ``RemoteLayerEmbeddedApp``), is shown as the
         // launcher's attach shows it: without adding, so `remoteLayer.open` asks nothing.
-        if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(signer: code.signer, own: true) }
+        if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(signer: code.signer, own: true, sealed: code.sealed) }
         return Self.check(read, approvals: approvals)
     }
 
     private nonisolated static func check(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>,
                                           approvals: RemoteLayerHelperApprovals) -> RemoteLayerHelperCheck {
         switch read {
-        case .success(let code): RemoteLayerHelperCheck(signer: code.signer, verdict: approvals.verdict(for: code))
+        case .success(let code): RemoteLayerHelperCheck(signer: code.signer, verdict: approvals.verdict(for: code), sealed: code.sealed)
         case .failure(let problem): RemoteLayerHelperCheck(problem: problem.description)
         }
     }

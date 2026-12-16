@@ -63,12 +63,38 @@ nonisolated struct RemoteLayerCode {
     /// It runs with the hardened runtime, so dyld ignores `DYLD_INSERT_LIBRARIES`: a running process by the kernel's
     /// status word for it, a file by its signature's flags (true when neither could be read).
     var hardenedRuntime: Bool
+    /// Only code its signer vouches for runs in it: macOS checks each library as it loads (library validation, with the
+    /// hardened runtime: one signed by the same team, or Apple's; for code signed on this Mac, Apple's alone), and no
+    /// debugger may attach to it. The check of a running process covers its executable alone; this is what makes
+    /// that the whole of what runs. A running process by the kernel's status word for it, a file by what its signature
+    /// asks for (false when neither could be read). A helper without it is asked about each time it starts
+    /// (``RemoteLayerHelperLauncher/Failure/notSealed(_:)``).
+    var sealed: Bool
     private let check: (SecRequirement) -> Bool
     private let checkFiles: () -> Bool
 
     /// `CS_RUNTIME` in the kernel's status word for a process (XNU's `cs_blobs.h`), and `kSecCodeSignatureRuntime` in a
     /// signature's flags: the same bit.
     static let runtimeFlag: UInt32 = 0x0001_0000
+    /// `CS_REQUIRE_LV` (the signature asks for library validation) and `CS_FORCED_LV` (the hardened runtime imposes it)
+    /// in a process's status word: either, and the kernel checks every library the process maps.
+    static let libraryValidationFlags: UInt32 = 0x0000_2000 | 0x0000_0010
+    /// `CS_GET_TASK_ALLOW` (a debugger may attach) and `CS_DEBUGGED` (one has, and the process may run unsigned code).
+    static let debuggableFlags: UInt32 = 0x0000_0004 | 0x1000_0000
+
+    /// Whether a process's status word `flags` keeps it to code its signer vouches for (``sealed``).
+    static func seals(status flags: UInt32) -> Bool {
+        flags & runtimeFlag != 0 && flags & libraryValidationFlags != 0 && flags & debuggableFlags == 0
+    }
+
+    /// Whether a file's signature asks for what ``seals(status:)`` reads from its process: the hardened runtime
+    /// (library validation, which it brings), without the entitlements that turn library validation off or let a
+    /// debugger attach. Apple's own platform code (`platform`) the kernel runs that way whatever its flags say.
+    static func seals(signatureFlags flags: UInt32, entitlements: [String: Any], platform: Bool = false) -> Bool {
+        if platform { return true }
+        let off = ["com.apple.security.cs.disable-library-validation", "com.apple.security.get-task-allow"]
+        return flags & runtimeFlag != 0 && !off.contains { entitlements[$0] as? Bool == true }
+    }
 
     /// Whether the code satisfies `requirement` (code requirement language); false for one that does not parse.
     func satisfies(_ requirement: String) -> Bool {
@@ -142,7 +168,7 @@ nonisolated struct RemoteLayerCode {
     private static func read(_ code: SecStaticCode, path: String, onDisk: SecStaticCode?, running: Bool = false,
                              check: @escaping (SecRequirement) -> Bool) -> Result<RemoteLayerCode, RemoteLayerSignatureProblem> {
         var info: CFDictionary?
-        let wanted = kSecCSSigningInformation | (running ? kSecCSDynamicInformation : 0)
+        let wanted = kSecCSSigningInformation | (running ? kSecCSDynamicInformation : kSecCSRequirementInformation)
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: wanted), &info) == errSecSuccess,
               let fields = info as NSDictionary?,
               let identifier = fields.object(forKey: kSecCodeInfoIdentifier) as? String, isPlain(identifier),
@@ -159,8 +185,11 @@ nonisolated struct RemoteLayerCode {
         let signer = RemoteLayerHelperSigner(identifier: identifier, teamID: team, cdhash: cdhash, path: path,
                                              developer: team == nil ? nil : developerName(fields))
         // A process's: the kernel's status word for it. A file's: its signature's flags. None read: as hardened, so
-        // own code's files are checked.
+        // own code's files are checked, and not sealed, so an added helper is asked about.
         let flags = (fields.object(forKey: running ? kSecCodeInfoStatus : kSecCodeInfoFlags) as? NSNumber)?.uint32Value
+        let entitlements = fields.object(forKey: kSecCodeInfoEntitlementsDict) as? [String: Any] ?? [:]
+        let platform = ((fields.object(forKey: kSecCodeInfoPlatformIdentifier) as? NSNumber)?.intValue ?? 0) != 0
+        let sealed = flags.map { running ? seals(status: $0) : seals(signatureFlags: $0, entitlements: entitlements, platform: platform) } ?? false
         let checkFiles = {
             guard let onDisk, let sameBuild = requirement(build) else { return false }
             let strict = SecCSFlags(rawValue: kSecCSCheckNestedCode | kSecCSStrictValidate)
@@ -168,8 +197,8 @@ nonisolated struct RemoteLayerCode {
             // the checks' @concurrent paths and an embedded cmux's check of who connects, off the main thread.
             return SecStaticCodeCheckValidity(onDisk, strict, sameBuild) == errSecSuccess
         }
-        return .success(RemoteLayerCode(signer: signer, hardenedRuntime: flags.map { $0 & runtimeFlag != 0 } ?? true, check: check,
-                                        checkFiles: checkFiles))
+        return .success(RemoteLayerCode(signer: signer, hardenedRuntime: flags.map { $0 & runtimeFlag != 0 } ?? true, sealed: sealed,
+                                        check: check, checkFiles: checkFiles))
     }
 
     /// The name on the leaf certificate: "Developer ID Application: Jane Doe (TEAM)" reads "Jane Doe".

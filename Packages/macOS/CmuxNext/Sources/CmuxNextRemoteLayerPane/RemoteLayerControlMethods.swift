@@ -24,8 +24,13 @@ public enum RemoteLayerControlMethods {
                 let params = call.params.mapValues(\.foundationObject)
                 let source: RemoteLayerHelperSource?
                 do { source = try RemoteLayerPanes.source(params, appBundle: appBundle) } catch { return try answer(["error": "\(error)"]) }
-                if let source, let refusal = await admit(source, panes: panes, asker: await caller(call)) { return try answer(refusal) }
-                return try await opened(open, call, source)
+                var admitted = Admission()
+                if let source { admitted = await admission(source, panes: panes, asker: await caller(call)) }
+                if let refusal = admitted.refusal { return try answer(refusal) }
+                // The person's word on the card, for one start of an added helper whose code is not sealed: the tab
+                // this call opens carries it, no other.
+                let once = admitted.once
+                return try await opened({ params, source in panes.opening(once: once) { open(params, source) } }, call, source)
             }.withDeadline(.fixed(personWait)),
             .async("remoteLayer.helpers.add") { call in
                 guard let path = call.params["path"]?.stringValue else { return try answer(["error": "pass path", "code": "invalid_params"]) }
@@ -69,27 +74,47 @@ public enum RemoteLayerControlMethods {
         return methods
     }
 
-    /// Nil when cmux shows `source`'s helper (cmux's own, one the person added, asked about now if need be, or a new
-    /// build of one built on this Mac, which opens in Preview); else the refusal to reply. An unsigned helper or one
-    /// the person declines never opens a tab.
+    /// What `remoteLayer.open` does with a helper: open its tab, or refuse (``refusal``, the reply).
+    nonisolated struct Admission {
+        /// Nil when the tab opens.
+        var refusal: [String: Any]?
+        /// The person's word on the card, which the tab's first start carries: the helper's code is not sealed
+        /// (``RemoteLayerCode/sealed``), so an added one is shown only on their word for each start, and their Add of
+        /// it counts for its first.
+        var once: RemoteLayerHelperSigner?
+    }
+
+    /// The refusal to reply, nil when cmux shows `source`'s helper (``admission(_:panes:asker:)``).
     nonisolated static func admit(_ source: RemoteLayerHelperSource, panes: RemoteLayerPanes, asker: ControlCallerProcess?) async -> [String: Any]? {
+        await admission(source, panes: panes, asker: asker).refusal
+    }
+
+    /// Whether cmux shows `source`'s helper: cmux's own, one the person added, asked about now if need be, or a new
+    /// build of one built on this Mac, which opens in Preview. An unsigned helper or one the person declines never
+    /// opens a tab. An added helper whose code is not sealed is asked about for this start.
+    nonisolated static func admission(_ source: RemoteLayerHelperSource, panes: RemoteLayerPanes, asker: ControlCallerProcess?) async
+        -> Admission {
         let check = switch source {
         case .launch(let path, _): await panes.check(path: path)
         case .attach(let socket): await panes.check(socket: socket)
         }
-        if check.isAdded || check.changed { return nil }
-        guard let signer = check.signer else { return ["error": check.problem ?? "not signed", "code": "not_signed"] }
+        if let signer = check.signer, check.asksEachStart {
+            let answer = await panes.askOnce(signer, requester: requester(asker))
+            return answer == .added ? Admission(once: signer) : Admission(refusal: refusal(answer, path: signer.path, once: true))
+        }
+        if check.isAdded || check.changed { return Admission() }
+        guard let signer = check.signer else { return Admission(refusal: ["error": check.problem ?? "not signed", "code": "not_signed"]) }
         let answer = await panes.ask(signer, changed: check.changed, requester: requester(asker))
-        return answer == .added ? nil : refusal(answer, path: signer.path)
+        return answer == .added ? Admission(once: signer) : Admission(refusal: refusal(answer, path: signer.path))
     }
 
     /// The reply for a question the person did not answer with Add: what happened, and its code (`declined`, a repeat
-    /// of a decline too, or `timed_out`).
-    nonisolated static func refusal(_ answer: RemoteLayerApprovalAnswer, path: String) -> [String: Any] {
+    /// of a decline too, or `timed_out`). `once`: the question was whether to show an added helper this one time.
+    nonisolated static func refusal(_ answer: RemoteLayerApprovalAnswer, path: String, once: Bool = false) -> [String: Any] {
         let message = switch answer {
-        case .added, .declined: "the person declined to add \(path)"
+        case .added, .declined: once ? "the person declined to show \(path) this time" : "the person declined to add \(path)"
         case .declinedRecently: "the person declined \(path) less than 2 minutes ago; cmux did not ask again"
-        case .timedOut: "the person did not answer; \(path) is not added"
+        case .timedOut: once ? "the person did not answer; \(path) is not shown" : "the person did not answer; \(path) is not added"
         }
         return ["error": message, "code": answer.code]
     }

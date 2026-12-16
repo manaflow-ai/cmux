@@ -4,6 +4,9 @@ import Foundation
 public nonisolated enum RemoteLayerHelperBlock: Equatable, Sendable {
     /// Code the person has not added. The pane offers Add, which asks them on cmux's approval card.
     case notAdded(RemoteLayerHelperSigner)
+    /// A helper the person added whose code is not sealed (``RemoteLayerCode/sealed``): the card asks them about each
+    /// start, and the pane offers Show Once, which asks again.
+    case notSealed(RemoteLayerHelperSigner)
     /// No valid code signature: nothing to add.
     case notSigned(String)
 
@@ -12,15 +15,16 @@ public nonisolated enum RemoteLayerHelperBlock: Equatable, Sendable {
         guard let failure = error as? RemoteLayerHelperLauncher.Failure else { return nil }
         switch failure {
         case .notAdded(let signer): self = .notAdded(signer)
+        case .notSealed(let signer): self = .notSealed(signer)
         case .notSigned(let problem): self = .notSigned(problem.description)
         default: return nil
         }
     }
 
-    /// The code the person would add, when there is any.
+    /// The code the person would add, or show once, when there is any.
     public var signer: RemoteLayerHelperSigner? {
         switch self {
-        case .notAdded(let signer): signer
+        case .notAdded(let signer), .notSealed(let signer): signer
         case .notSigned: nil
         }
     }
@@ -29,6 +33,7 @@ public nonisolated enum RemoteLayerHelperBlock: Equatable, Sendable {
     var code: String {
         switch self {
         case .notAdded: "not_added"
+        case .notSealed: "not_sealed"
         case .notSigned: "not_signed"
         }
     }

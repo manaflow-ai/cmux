@@ -3016,6 +3016,402 @@
         }
       }
     },
+    "remoteLayer.blocked.notSealed": {
+      "comment": "Title of a pane's status card: a helper app the person added whose loaded code macOS does not check; cmux asks before each start. %@ is the helper's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show %@ this time?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هل تريد عرض %@ هذه المرة؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Prikazati %@ ovaj put?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vis %@ denne gang?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ dieses Mal anzeigen?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Mostrar %@ esta vez?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Afficher %@ cette fois-ci ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mostrare %@ questa volta?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "今回は%@を表示しますか？"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បង្ហាញ %@ លើកនេះឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이번에 %@을(를) 표시할까요?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vise %@ denne gangen?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pokazać %@ tym razem?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mostrar %@ desta vez?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Показать %@ в этот раз?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แสดง %@ ครั้งนี้หรือไม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ bu sefer gösterilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Показати %@ цього разу?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Hiển thị %@ lần này?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "这次显示 %@？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "這次顯示 %@？"
+          }
+        }
+      }
+    },
+    "remoteLayer.blocked.notSealedDetail": {
+      "comment": "Detail on that card. Keep the command codesign --options runtime exactly as written.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS doesn’t check the code it loads, so cmux asks each time it starts. Signing it with codesign --options runtime ends that."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يتحقق macOS من الشيفرة التي يحمّلها، لذا يسأل cmux في كل مرة يبدأ فيها. توقيعه باستخدام codesign --options runtime ينهي ذلك."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS ne provjerava kod koji učitava, pa cmux pita svaki put kad se pokrene. Potpisivanje pomoću codesign --options runtime to rješava."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS kontrollerer ikke den kode, den indlæser, så cmux spørger, hver gang den starter. Signering med codesign --options runtime stopper det."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS prüft den Code nicht, den sie lädt, daher fragt cmux bei jedem Start. Eine Signatur mit codesign --options runtime beendet das."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS no comprueba el código que carga, así que cmux pregunta cada vez que se inicia. Firmarla con codesign --options runtime lo evita."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS ne vérifie pas le code qu’elle charge, donc cmux demande à chaque démarrage. La signer avec codesign --options runtime règle cela."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS non controlla il codice che carica, quindi cmux chiede a ogni avvio. Firmarla con codesign --options runtime risolve il problema."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOSはこのアプリが読み込むコードを確認しないため、起動するたびにcmuxが確認します。codesign --options runtime で署名すると確認されなくなります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS មិនពិនិត្យកូដដែលវាផ្ទុកទេ ដូច្នេះ cmux សួររាល់ពេលវាចាប់ផ្ដើម។ ការចុះហត្ថលេខាដោយ codesign --options runtime បញ្ចប់រឿងនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS가 이 앱이 불러오는 코드를 확인하지 않으므로 cmux는 시작할 때마다 묻습니다. codesign --options runtime으로 서명하면 더 이상 묻지 않습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS kontrollerer ikke koden den laster inn, så cmux spør hver gang den starter. Signering med codesign --options runtime stopper det."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS nie sprawdza kodu, który wczytuje, więc cmux pyta przy każdym uruchomieniu. Podpisanie jej poleceniem codesign --options runtime to kończy."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O macOS não verifica o código que ele carrega, então o cmux pergunta sempre que ele inicia. Assiná-lo com codesign --options runtime resolve isso."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS не проверяет код, который она загружает, поэтому cmux спрашивает при каждом запуске. Подпись через codesign --options runtime это исправит."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS ไม่ตรวจสอบโค้ดที่แอปนี้โหลด cmux จึงถามทุกครั้งที่เริ่ม การลงชื่อด้วย codesign --options runtime จะหยุดการถามนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS yüklediği kodu denetlemiyor, bu yüzden cmux her başlatıldığında soruyor. codesign --options runtime ile imzalamak bunu sona erdirir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS не перевіряє код, який вона завантажує, тому cmux питає під час кожного запуску. Підпис через codesign --options runtime це виправить."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS không kiểm tra mã mà ứng dụng tải, nên cmux hỏi mỗi lần ứng dụng khởi động. Ký bằng codesign --options runtime sẽ chấm dứt việc này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 不会检查它加载的代码，因此每次启动时 cmux 都会询问。使用 codesign --options runtime 签名后就不再询问。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 不會檢查它載入的程式碼，因此每次啟動時 cmux 都會詢問。使用 codesign --options runtime 簽署後就不再詢問。"
+          }
+        }
+      }
+    },
+    "remoteLayer.blocked.showOnce": {
+      "comment": "Button on that card: asks, on cmux's approval card, to show the helper for this one start.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Once…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "العرض مرة واحدة…"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Prikaži jednom…"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vis én gang…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Einmal anzeigen…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mostrar una vez…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Afficher une fois…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mostra una volta…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "今回だけ表示…"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បង្ហាញម្ដង…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "한 번 표시…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vis én gang…"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pokaż raz…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mostrar uma vez…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Показать один раз…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แสดงครั้งเดียว…"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bir Kez Göster…"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Показати один раз…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Hiển thị một lần…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "仅显示一次…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "僅顯示一次…"
+          }
+        }
+      }
+    },
     "remoteLayer.approval.title": {
       "extractionState": "manual",
       "localizations": {
@@ -4854,6 +5250,402 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "稍後再說"
+          }
+        }
+      }
+    },
+    "remoteLayer.approval.onceTitle": {
+      "comment": "Title of the approval card for a helper app the person added whose loaded code macOS does not check: show it for this one start? %@ is its name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show “%@” this time?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هل تريد عرض «%@» هذه المرة؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Prikazati „%@“ ovaj put?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vis »%@« denne gang?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "„%@“ dieses Mal anzeigen?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Mostrar “%@” esta vez?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Afficher « %@ » cette fois-ci ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mostrare “%@” questa volta?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "今回は「%@」を表示しますか？"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បង្ហាញ «%@» លើកនេះឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이번에 ‘%@’을(를) 표시할까요?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vise «%@» denne gangen?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pokazać „%@” tym razem?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mostrar “%@” desta vez?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Показать «%@» в этот раз?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แสดง “%@” ครั้งนี้หรือไม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@” bu sefer gösterilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Показати «%@» цього разу?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Hiển thị “%@” lần này?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "这次显示“%@”？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "這次顯示「%@」？"
+          }
+        }
+      }
+    },
+    "remoteLayer.approval.onceGives": {
+      "comment": "What that card's Show Once gives the helper app.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You added it, but macOS doesn’t check the code it loads, so this may not be the code you added. It will see what you type in its pane until it quits."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لقد أضفته، لكن macOS لا يتحقق من الشيفرة التي يحمّلها، لذا قد لا تكون هذه هي الشيفرة التي أضفتها. سيرى ما تكتبه في جزئه حتى يُغلق."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dodali ste je, ali macOS ne provjerava kod koji učitava, pa ovo možda nije kod koji ste dodali. Vidjet će šta kucate u njenom panelu dok se ne zatvori."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Du har tilføjet den, men macOS kontrollerer ikke den kode, den indlæser, så det er måske ikke den kode, du tilføjede. Den kan se, hvad du skriver i dens panel, indtil den lukker."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Du hast sie hinzugefügt, aber macOS prüft den Code nicht, den sie lädt, daher ist das vielleicht nicht der Code, den du hinzugefügt hast. Sie sieht, was du in ihrem Bereich eingibst, bis sie beendet wird."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La añadiste, pero macOS no comprueba el código que carga, así que puede que no sea el código que añadiste. Verá lo que escribas en su panel hasta que se cierre."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vous l’avez ajoutée, mais macOS ne vérifie pas le code qu’elle charge : ce n’est peut-être pas le code que vous avez ajouté. Elle verra ce que vous tapez dans son panneau jusqu’à ce qu’elle quitte."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "L’hai aggiunta, ma macOS non controlla il codice che carica, quindi potrebbe non essere il codice che hai aggiunto. Vedrà ciò che digiti nel suo pannello finché non si chiude."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "追加済みですが、macOSはこのアプリが読み込むコードを確認しないため、追加したコードではない可能性があります。終了するまで、このペインで入力した内容を見ることができます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អ្នកបានបន្ថែមវាហើយ ប៉ុន្តែ macOS មិនពិនិត្យកូដដែលវាផ្ទុកទេ ដូច្នេះនេះប្រហែលមិនមែនជាកូដដែលអ្នកបានបន្ថែមទេ។ វានឹងមើលឃើញអ្វីដែលអ្នកវាយក្នុងផ្ទាំងរបស់វា រហូតដល់វាបិទ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "추가한 앱이지만 macOS가 이 앱이 불러오는 코드를 확인하지 않으므로 추가한 코드가 아닐 수 있습니다. 앱이 종료될 때까지 패널에서 입력하는 내용을 볼 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Du har lagt den til, men macOS kontrollerer ikke koden den laster inn, så dette er kanskje ikke koden du la til. Den ser det du skriver i panelet, til den avsluttes."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ta aplikacja została dodana, ale macOS nie sprawdza kodu, który wczytuje, więc może to nie być dodany przez Ciebie kod. Będzie widzieć, co wpisujesz w jej panelu, dopóki się nie zamknie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Você o adicionou, mas o macOS não verifica o código que ele carrega, então talvez este não seja o código que você adicionou. Ele verá o que você digitar no painel dele até ser encerrado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Вы её добавили, но macOS не проверяет код, который она загружает, поэтому это может быть не тот код, который вы добавили. Она будет видеть, что вы вводите в её панели, пока не завершится."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "คุณเพิ่มแอปนี้แล้ว แต่ macOS ไม่ตรวจสอบโค้ดที่แอปโหลด จึงอาจไม่ใช่โค้ดที่คุณเพิ่ม แอปจะเห็นสิ่งที่คุณพิมพ์ในบานหน้าต่างของแอปจนกว่าจะปิด"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bunu eklediniz, ancak macOS yüklediği kodu denetlemiyor; bu yüzden bu, eklediğiniz kod olmayabilir. Kapanana kadar bölmesinde yazdıklarınızı görecek."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ви її додали, але macOS не перевіряє код, який вона завантажує, тож це може бути не той код, який ви додали. Вона бачитиме, що ви вводите в її панелі, доки не завершиться."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bạn đã thêm ứng dụng này, nhưng macOS không kiểm tra mã mà nó tải, nên đây có thể không phải mã bạn đã thêm. Ứng dụng sẽ thấy những gì bạn nhập trong khung của nó cho đến khi thoát."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "你已添加它，但 macOS 不会检查它加载的代码，因此这可能不是你添加的代码。在它退出前，它能看到你在其面板中输入的内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "你已加入它，但 macOS 不會檢查它載入的程式碼，因此這可能不是你加入的程式碼。在它結束前，它能看到你在其面板中輸入的內容。"
+          }
+        }
+      }
+    },
+    "remoteLayer.approval.showOnce": {
+      "comment": "Button on that card: shows the helper for this one start; it adds nothing.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Once"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "العرض مرة واحدة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Prikaži jednom"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vis én gang"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Einmal anzeigen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mostrar una vez"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Afficher une fois"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mostra una volta"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "今回だけ表示"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បង្ហាញម្ដង"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "한 번 표시"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vis én gang"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pokaż raz"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mostrar uma vez"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Показать один раз"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แสดงครั้งเดียว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bir Kez Göster"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Показати один раз"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Hiển thị một lần"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "仅显示一次"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "僅顯示一次"
           }
         }
       }

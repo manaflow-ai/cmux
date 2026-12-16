@@ -1,0 +1,149 @@
+@testable import CmuxNextRemoteLayerPane
+import Darwin
+import Foundation
+import Testing
+
+/// An added helper shows without asking only when it is sealed (``RemoteLayerCode/sealed``): the kernel's status word
+/// for its process says macOS keeps it to code its signer vouches for. The list keys on the signer, whose check covers
+/// the executable alone; a helper whose process takes other libraries was shown as the helper the person added. Such a
+/// helper is now shown only on the person's word for each start (``RemoteLayerHelperLauncher/Failure/notSealed(_:)``).
+@Suite(.serialized)
+nonisolated struct RemoteLayerSealedHelperTests {
+    /// The status words read on a fleet Mac (macOS 27.2.1, 2026-12-15) from each kind of process.
+    @Test func theKernelsStatusWordSaysWhetherAProcessIsSealed() {
+        #expect(RemoteLayerCode.seals(status: 0x2201_1311))   // signed ad hoc with --options runtime: CS_FORCED_LV
+        #expect(RemoteLayerCode.seals(status: 0x2601_1B11))   // Apple's /bin/sleep
+        #expect(RemoteLayerCode.seals(status: 0x2201_2301))   // the hardened runtime and CS_REQUIRE_LV
+        #expect(!RemoteLayerCode.seals(status: 0x2200_0201))  // signed ad hoc alone
+        #expect(!RemoteLayerCode.seals(status: 0x2201_1301))  // the hardened runtime, library validation turned off
+        #expect(!RemoteLayerCode.seals(status: 0x2201_0301))  // a team's, the same
+        #expect(!RemoteLayerCode.seals(status: 0x2200_2301))  // CS_REQUIRE_LV without the hardened runtime
+        #expect(!RemoteLayerCode.seals(status: 0x2201_1315))  // a debugger may attach (CS_GET_TASK_ALLOW)
+        #expect(!RemoteLayerCode.seals(status: 0x3201_1311))  // one has (CS_DEBUGGED)
+    }
+
+    /// A file's signature says what its process will be, so a helper that would be refused is not started at all.
+    @Test func aFilesSignatureSaysWhatItsProcessWillBe() {
+        let runtime: UInt32 = 0x0001_0002
+        #expect(RemoteLayerCode.seals(signatureFlags: runtime, entitlements: [:]))
+        #expect(!RemoteLayerCode.seals(signatureFlags: 0x2, entitlements: [:]))
+        #expect(!RemoteLayerCode.seals(signatureFlags: runtime, entitlements: ["com.apple.security.cs.disable-library-validation": true]))
+        #expect(!RemoteLayerCode.seals(signatureFlags: runtime, entitlements: ["com.apple.security.get-task-allow": true]))
+        #expect(RemoteLayerCode.seals(signatureFlags: runtime, entitlements: ["com.apple.security.cs.disable-library-validation": false]))
+        #expect(RemoteLayerCode.seals(signatureFlags: 0, entitlements: [:], platform: true))
+    }
+
+    /// Built on this Mac and signed ad hoc: with the hardened runtime it is sealed, as a file and as the process that
+    /// runs; without it, or with library validation turned off, it is not.
+    @Test func aHelperSignedWithTheHardenedRuntimeIsSealed() async throws {
+        let sealed = try Self.helper("sealed", options: ["--options", "runtime"])
+        let plain = try Self.helper("plain", options: [])
+        let lax = try Self.helper("lax", options: ["--options", "runtime"], disablesLibraryValidation: true)
+        #expect(try RemoteLayerCode.file(sealed).get().sealed)
+        #expect(!(try RemoteLayerCode.file(plain).get().sealed))
+        #expect(!(try RemoteLayerCode.file(lax).get().sealed))
+        #expect(try RemoteLayerCode.file("/bin/sleep").get().sealed)
+        for (path, expected) in [(sealed, true), (plain, false), (lax, false)] {
+            let running = try await Self.listen(path)
+            defer { running.stop() }
+            #expect(try RemoteLayerOwnCodeFilesTests.listener(running.socket).sealed == expected)
+        }
+    }
+
+    /// An added helper that is not sealed is neither started nor reached without the person's word for that start; with
+    /// it, it is, and the word covers that helper's code alone. A sealed one needs none.
+    @Test func anAddedHelperThatIsNotSealedNeedsThePersonsWordForEachStart() async throws {
+        let plain = try Self.helper("plain", options: [])
+        let signer = try RemoteLayerCode.file(plain).get().signer
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        await approvals.add(signer, name: "plain")
+        let running = RemoteLayerHelperPIDs()
+        let launcher = RemoteLayerHelperLauncher(running: running, approvals: approvals)
+        let socket = "/tmp/rlp-sealed-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
+        defer { unlink(socket) }
+
+        // Refused before it runs.
+        try await Self.expectNotSealed { _ = try await launcher.start(.launch(path: plain, arguments: [socket])) }
+        #expect(running.current.isEmpty)
+        // Another helper's word is not this one's.
+        let other = try RemoteLayerCode.file("/bin/sleep").get().signer
+        try await Self.expectNotSealed { _ = try await launcher.start(.launch(path: plain, arguments: [socket]), once: other) }
+
+        // On the person's word it starts, as the helper they added.
+        let handle = try await launcher.start(.launch(path: plain, arguments: [socket]), once: signer)
+        defer { Self.end(handle) }
+        #expect(handle.preview == nil)
+        #expect(running.current == [handle.pid])
+
+        // Reached by its socket, it is asked about the same way.
+        try await RemoteLayerPaneSessionTests.until { access(socket, F_OK) == 0 }
+        try await Self.expectNotSealed { _ = try await launcher.start(.attach(socket: socket)) }
+        let attached = try await launcher.start(.attach(socket: socket), once: signer)
+        Darwin.close(attached.fd)
+
+        // Sealed: no word needed.
+        let sealed = try Self.helper("sealed", options: ["--options", "runtime"])
+        await approvals.add(try RemoteLayerCode.file(sealed).get().signer, name: "sealed")
+        let sealedHandle = try await launcher.start(.launch(path: sealed, arguments: [socket + ".sealed"]))
+        defer {
+            Self.end(sealedHandle)
+            unlink(socket + ".sealed")
+        }
+        #expect(sealedHandle.preview == nil)
+    }
+
+    @Test func aRefusalForCodeThatIsNotSealedIsABlockThePaneShows() throws {
+        let signer = try RemoteLayerCode.file("/bin/sleep").get().signer
+        let block = RemoteLayerHelperBlock(RemoteLayerHelperLauncher.Failure.notSealed(signer))
+        #expect(block == .notSealed(signer))
+        #expect(block?.code == "not_sealed")
+        #expect(block?.signer == signer)
+    }
+
+    static func expectNotSealed(_ body: () async throws -> Void, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        do {
+            try await body()
+            Issue.record("it started", sourceLocation: sourceLocation)
+        } catch let failure as RemoteLayerHelperLauncher.Failure {
+            #expect(RemoteLayerHelperBlock(failure)?.code == "not_sealed", sourceLocation: sourceLocation)
+        }
+    }
+
+    /// A started helper's socket closed, its process killed and reaped.
+    static func end(_ handle: RemoteLayerHelperHandle) {
+        Darwin.close(handle.fd)
+        Darwin.kill(handle.pid, SIGKILL)
+        var status: Int32 = 0
+        while waitpid(handle.pid, &status, 0) < 0, errno == EINTR {}
+    }
+
+    /// A helper built on this Mac: one executable with no library of its own, which listens at the socket its first
+    /// argument names, signed ad hoc with `options`.
+    static func helper(_ name: String, options: [String], disablesLibraryValidation: Bool = false) throws -> String {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "rlp-sealed-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let path = { (file: String) in folder.appending(path: file).path }
+        try Data(ReproApp.host.utf8).write(to: folder.appending(path: "host.c"))
+        try Data("int lib_value(void) { return 1; }\n".utf8).write(to: folder.appending(path: "lib.c"))
+        try ReproApp.run("/usr/bin/xcrun", ["clang", path("host.c"), path("lib.c"), "-o", path(name)])
+        var entitlements: [String] = []
+        if disablesLibraryValidation {
+            try PropertyListSerialization.data(fromPropertyList: ["com.apple.security.cs.disable-library-validation": true], format: .xml,
+                                               options: 0).write(to: folder.appending(path: "lax.entitlements"))
+            entitlements = ["--entitlements", path("lax.entitlements")]
+        }
+        try ReproApp.run("/usr/bin/codesign", ["--force", "--sign", "-"] + options + entitlements + [path(name)])
+        return path(name)
+    }
+
+    /// The helper at `executable` started on its own, once it listens.
+    static func listen(_ executable: String) async throws -> ReproApp.Running {
+        let socket = "/tmp/rlp-sealed-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = [socket]
+        try process.run()
+        try await RemoteLayerPaneSessionTests.until { access(socket, F_OK) == 0 }
+        return ReproApp.Running(socket: socket, process: process)
+    }
+}

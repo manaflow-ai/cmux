@@ -183,13 +183,16 @@ final class RemoteLayerStatusView: NSView {
         needsDisplay = true
     }
 
-    /// A helper cmux does not show: Add for one the person has not added; for unsigned code nothing to add, so Choose
-    /// Helper.
+    /// A helper cmux does not show: Add for one the person has not added; Show Once for one they added whose code is
+    /// not sealed; for unsigned code nothing to add, so Choose Helper.
     private func showBlocked(_ block: RemoteLayerHelperBlock, name: String) {
         switch block {
         case .notAdded:
             present(symbol: "lock.shield", title: RemoteLayerStrings.notAdded(name), detail: RemoteLayerStrings.notAddedDetail,
                     primary: RemoteLayerStrings.add) { [weak self] in self?.onAdd?() }
+        case .notSealed:
+            present(symbol: "lock.shield", title: RemoteLayerStrings.notSealed(name), detail: RemoteLayerStrings.notSealedDetail,
+                    primary: RemoteLayerStrings.showOnce) { [weak self] in self?.onAdd?() }
         case .notSigned:
             present(symbol: "xmark.shield", title: RemoteLayerStrings.notSigned(name), detail: RemoteLayerStrings.notSignedDetail,
                     primary: RemoteLayerStrings.chooseHelper) { [weak self] in self?.choose() }
@@ -223,7 +226,7 @@ final class RemoteLayerStatusView: NSView {
     @objc private func primaryPressed() { primaryAction?() }
 
     /// The commands a status names, which every language keeps as written (the strings' comments say so).
-    static let commands = ["codesign --sign -"]
+    static let commands = ["codesign --sign -", "codesign --options runtime"]
 
     /// `text` with each command it names drawn as one unbreakable word: a line breaks before or after the command,
     /// never at its spaces or hyphens ("codesign --" / "sign -" read as two other commands). What is read aloud
