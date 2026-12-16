@@ -18,6 +18,13 @@ const rows = [
   assistant("It reads every saved chat before drawing. I made it draw first and read the chats after.", 10),
 ];
 
+/// A chat with turns whose rows are not read yet. Its summary counts the turns: a chat that counts none is a new
+/// chat, which draws the empty state (emptyStateModel.ts `isNewChat`), never the transcript's mark.
+function stillReading() {
+  const snapshot = chat([]);
+  return { ...snapshot, summary: { ...snapshot.summary!, turnCount: 2 } };
+}
+
 export default agentPaneEntry({
   id: "agent-pane.chat-loading",
   title: "Chat loading",
@@ -41,7 +48,7 @@ export default agentPaneEntry({
     reading: {
       note: "The chat is open but still reading its rows: the transcript's loading mark, held while the read is out.",
       // No `chatRead`: acpmux has not said the read is over (transcriptLoading.ts).
-      snapshot: chat([]),
+      snapshot: stillReading(),
       play: ringShows,
     },
     loaded: {
