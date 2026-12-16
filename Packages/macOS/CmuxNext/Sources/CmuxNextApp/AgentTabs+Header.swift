@@ -79,7 +79,7 @@ extension AgentTabStore {
             else { toggles.open(id, cwd: cwd, extra: extra, chat: chat, store: store, actions: actions) }
         }
         model.header?.shown = { watch.current }; model.header?.revealInSession = { [weak self] session, reveal in guard let self, let shown = tab(showing: session, host: record(for: resolvedKey(scoped))?.record.host, where: { key, _ in self.subagentTabIsBeside(self.resolve(provisional, machine: scoped.machine), key, machine: scoped.machine) }) ?? tab(showing: session, host: record(for: resolvedKey(scoped))?.record.host) else { return false }; revealTurn(reveal, in: shown, machine: scoped.machine); return true }; model.header?.openRightRevealing = { [weak self] session, reveal in guard let self else { return false }; return openRightScoped?(resolvedKey(scoped), session, nil, reveal) ?? false } // the palette's switches: the page's last state, no watch armed; Needs you's another chat's ask (AgentPaneAskOpen): the tab Show Session (else Jump to workspace) shows, else the one opened on the right, scrolls to the asking turn and asks about it
-        model.chatMenuItems = actions.menuItems
+        model.chatMenuItems = actions.menuItems; model.chatMoveItems = actions.moveItems
         model.sessionMenuItems = actions.sessionMenuItems
         model.onSearchWeb = actions.searchWeb
     }

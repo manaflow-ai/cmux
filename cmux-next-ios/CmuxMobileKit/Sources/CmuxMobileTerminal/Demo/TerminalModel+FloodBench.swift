@@ -22,5 +22,21 @@ extension TerminalModel {
     public func benchFocusTerminal() {
         controller?.focusTerminal()
     }
+
+    /// The page as it is about to be committed (`TerminalScrollProbe`); nil before it has a grid.
+    public func benchScrollSample(readRows: Bool = true) -> TerminalScrollProbe.Sample? {
+        controller?.scrollProbeSample(readRows: readRows)
+    }
+
+    /// A fling at `velocity` points a second (negative: toward older rows), decelerating like
+    /// UIScrollView through the scroll view's own delegate path.
+    public func benchFling(velocity: CGFloat) {
+        controller?.fling(velocity: velocity)
+    }
+
+    /// A tap on Jump to bottom.
+    public func benchJumpToBottom() {
+        controller?.scrollToBottom(animated: true)
+    }
 }
 #endif

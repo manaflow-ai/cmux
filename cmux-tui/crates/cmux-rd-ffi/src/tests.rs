@@ -456,6 +456,10 @@ fn header_declares_exactly_the_exported_functions_and_codes() {
         "static const uint32_t CMUX_RD_LINE_FALLBACK_WEBRTC = {}u;",
         CMUX_RD_LINE_FALLBACK_WEBRTC
     )));
+    assert!(header.contains(&format!(
+        "static const uint32_t CMUX_RD_LINE_WINDOWS = {}u;",
+        CMUX_RD_LINE_WINDOWS
+    )));
     assert!(header.contains(&format!("#define CMUX_RD_FLAG_KEYFRAME 0x0{}u", flags::KEYFRAME)));
     assert!(header.contains(&format!("#define CMUX_RD_FLAG_RECOVERY 0x0{}u", flags::RECOVERY)));
     assert!(header.contains(&format!("#define CMUX_RD_FLAG_TILE 0x0{}u", flags::TILE)));
@@ -466,13 +470,15 @@ fn header_declares_exactly_the_exported_functions_and_codes() {
     assert_eq!(size_of::<CmuxRdStats>(), 32);
     assert_eq!(size_of::<CmuxRdInputEvent>(), 48);
     assert_eq!(size_of::<CmuxRdUpstreamStats>(), 32);
-    assert_eq!(size_of::<CmuxRdLine>(), 120);
+    // 120 plus the window list (a pointer and its length).
+    assert_eq!(size_of::<CmuxRdLine>(), 136);
     for (name, value) in [
         ("CMUX_RD_INPUT_KEY", CMUX_RD_INPUT_KEY as usize),
         ("CMUX_RD_INPUT_POINTER", CMUX_RD_INPUT_POINTER as usize),
         ("CMUX_RD_INPUT_BUTTON", CMUX_RD_INPUT_BUTTON as usize),
         ("CMUX_RD_INPUT_SCROLL", CMUX_RD_INPUT_SCROLL as usize),
         ("CMUX_RD_INPUT_TEXT", CMUX_RD_INPUT_TEXT as usize),
+        ("CMUX_RD_INPUT_SCROLL_PHASED", CMUX_RD_INPUT_SCROLL_PHASED as usize),
         ("CMUX_RD_INPUT_SERVICE", CMUX_RD_INPUT_SERVICE as usize),
         ("CMUX_RD_INPUT_MUST_DELIVER", CMUX_RD_INPUT_MUST_DELIVER as usize),
         ("CMUX_RD_INPUT_MAX_SERVICE", CMUX_RD_INPUT_MAX_SERVICE),
@@ -508,6 +514,17 @@ fn header_declares_exactly_the_exported_functions_and_codes() {
         events: vec![cmux_rd_proto::InputEvent::Key { usage: 4, down: true }],
     };
     assert_eq!(key.encode()[5], CMUX_RD_INPUT_KEY as u8);
+    let phased = cmux_rd_proto::InputPacket {
+        first_seq: 1,
+        events: vec![cmux_rd_proto::InputEvent::ScrollPhased {
+            dx: 0,
+            dy: 1,
+            precise: true,
+            phase: 1,
+            momentum: 0,
+        }],
+    };
+    assert_eq!(phased.encode()[5], CMUX_RD_INPUT_SCROLL_PHASED as u8);
 }
 
 #[test]

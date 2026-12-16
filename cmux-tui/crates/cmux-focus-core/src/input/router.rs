@@ -69,6 +69,9 @@ impl WindowInput {
     fn reindex(&mut self) {
         self.tabs.clear();
         self.surfaces.clear();
+        let total_tabs: usize =
+            self.window.state().topology.panes.iter().map(|pane| pane.tabs.len()).sum();
+        self.tabs.reserve(total_tabs);
         for pane in &self.window.state().topology.panes {
             for tab in &pane.tabs {
                 let id: Arc<str> = Arc::from(tab.id.as_str());

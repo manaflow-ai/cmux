@@ -60,7 +60,7 @@ class FixtureReapTests(unittest.TestCase):
         proc = Mock()
         proc.poll.return_value = None
         proc.wait.side_effect = subprocess.TimeoutExpired("fixture", 5)
-        with self.assertRaises(subprocess.TimeoutExpired):
+        with self.assertRaisesRegex(RuntimeError, "fixture 0 reap: TimeoutExpired"):
             self.env(proc).teardown()
         proc.kill.assert_called_once_with()
         self.assertEqual(proc.wait.call_count, 2)

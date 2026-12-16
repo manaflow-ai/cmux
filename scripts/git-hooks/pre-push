@@ -28,6 +28,8 @@
 #    CMUX_NEXT_CHECKS_SKIP_REASON="<check> fails in files this push does not touch".
 # 2a. Profanity (unless the pass cache answers): scripts/check-profanity.py (from the checks copy) refuses a push that adds a profane word in
 #    a line or a commit message (CLAUDE.md); a false positive goes in scripts/profanity/allowlist.txt.
+# 2c. cmux-doctor ratchet (always): the installed copy's scripts/cmux-doctor runs --ratchet --changed; it refuses a
+#    push that adds a finding of a blocking rule on a line it adds, or fixes one baseline.tsv still lists (below).
 # 3. Base-merge warning (always, never refuses): scripts/ci/base_merge_warning.py says when the push
 #    merges the base into a branch whose old head still has CI running, which the push cancels.
 # 4. Namespace autofix (opt-in): only when installed with --namespace-fix.
@@ -587,6 +589,21 @@ if [[ -f "$GATE" ]]; then
 else
     echo "pre-push: cmux-next checks gate is missing; rerun scripts/install-git-hooks.sh." >&2
     exit 1
+fi
+# 2c. cmux-doctor ratchet (always, under a second on a --changed scan): the installed copy's cmux-doctor (never the
+#    pushed tree's code) scans the files this checkout changes from origin/feat-cmux-next and refuses a push that adds,
+#    on a line it adds, a finding of a rule scripts/cmux-doctor/ratchet-policy.json marks "block" (each rule's measured
+#    false-positive rate is there), or that fixes a finding scripts/cmux-doctor/baseline.tsv still lists (shrink it with
+#    `python3 scripts/cmux-doctor/cmux-doctor.py --write-baseline`). Warn-only rules print and never refuse; the backlog
+#    never refuses. The same check runs on the PR ("static checks (changed inputs)"). Skip once with
+#    CMUX_DOCTOR_SKIP_REASON="<why>". Limit CMUX_PREPUSH_DOCTOR_TIMEOUT_SECONDS [30].
+phase cmux-doctor
+DOCTOR="$CHECKS/cmux-doctor/cmux-doctor.py"
+if [[ -n "${CMUX_DOCTOR_SKIP_REASON:-}" ]]; then
+    echo "pre-push: cmux-doctor ratchet skipped: $CMUX_DOCTOR_SKIP_REASON" >&2
+elif (( HAS_WORK_TREE )) && [[ -f "$DOCTOR" ]]; then
+    bounded "cmux-doctor ratchet" CMUX_PREPUSH_DOCTOR_TIMEOUT_SECONDS 30 "CI's \`static checks (changed inputs)\` job checks it" refuse -- \
+        "$PYTHON3_BIN" -I "$DOCTOR" --root "$REPO_ROOT" --ratchet --changed --base origin/feat-cmux-next
 fi
 # 2b. Typecheck (always; refuses only on a finding or a compile error): the Swift files this push changes are read by
 #    swift_build_break_lint.py, the copy install-git-hooks.sh puts beside this hook, never the pushed tree's (public

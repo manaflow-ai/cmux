@@ -77,7 +77,11 @@ fn native_size_preview_passes_original_pixels_to_encoder() {
         let (hash, _) = super::encode_with(&frame, max_edge, None, |w, h, rgba| {
             assert_eq!((u32::from(w), u32::from(h)), (width, height));
             assert_eq!(rgba, frame.rgba.as_slice());
-            assert_eq!(rgba.as_ptr(), frame.rgba.as_ptr(), "preview must borrow native-size pixels");
+            assert_eq!(
+                rgba.as_ptr(),
+                frame.rgba.as_ptr(),
+                "preview must borrow native-size pixels"
+            );
             Some(vec![1])
         })
         .unwrap();
@@ -158,7 +162,6 @@ fn nothing_is_captured_without_a_running_card() {
     frames.windows.lock().unwrap().remove("7");
     wait_for("the done card to go", || !hub.streaming().contains(&"7".to_string()));
 }
-
 
 #[test]
 fn replacing_a_preview_pass_discards_inflight_work_and_skips_remaining_windows() {
@@ -262,10 +265,12 @@ fn unchanged_preview_never_invokes_jpeg_encoder() {
         origin: Point { x: 0.0, y: 0.0 },
     };
     let (hash, _) = super::encode(&frame, 960).unwrap();
-    assert!(super::encode_with(&frame, 960, Some(hash), |_, _, _| {
-        panic!("an unchanged preview must not invoke the JPEG encoder")
-    })
-    .is_none());
+    assert!(
+        super::encode_with(&frame, 960, Some(hash), |_, _, _| {
+            panic!("an unchanged preview must not invoke the JPEG encoder")
+        })
+        .is_none()
+    );
 
     // Identical bytes with a different width/height still need a new JPEG.
     frame.width = 20;
@@ -308,4 +313,66 @@ fn preview_poller_exits_when_its_owner_is_dropped() {
         done.recv_timeout(Duration::from_secs(5)).expect("preview poller did not exit");
         thread.join().expect("preview poller panicked");
     }
+}
+
+#[test]
+fn delayed_stream_requests_cannot_replace_newer_windows_or_restart_stopped_preview() {
+    use crate::preview::PreviewSource;
+    use std::sync::atomic::Ordering;
+
+    for count in [1usize, 2, 4, 8, 16, 32] {
+        let poll = PollingPreview::new();
+        // Exercise the real request admission path without starting a thread.
+        poll.shared.started.store(true, Ordering::SeqCst);
+        let previous: Vec<String> = (0..count).map(|i| format!("previous-{i}")).collect();
+        let current: Vec<String> = (0..count).map(|i| format!("current-{i}")).collect();
+
+        poll.stream(&current, 1600, 4, 3);
+        poll.stream(&previous, 960, 2, 2);
+        poll.stream(&[], 640, 1, 1);
+        {
+            let wanted = poll.shared.wanted.lock().unwrap();
+            assert_eq!(wanted.generation, 3);
+            assert_eq!(wanted.windows, current);
+            assert_eq!((wanted.long_side, wanted.fps), (1600, 4));
+        }
+
+        poll.stream(&[], 1600, 4, 4);
+        poll.stream(&current, 960, 2, 3);
+        {
+            let wanted = poll.shared.wanted.lock().unwrap();
+            assert_eq!(wanted.generation, 4);
+            assert!(wanted.windows.is_empty());
+        }
+
+        // A genuinely newer request can still resume preview.
+        poll.stream(&previous, 960, 2, 5);
+        let wanted = poll.shared.wanted.lock().unwrap();
+        assert_eq!(wanted.generation, 5);
+        assert_eq!(wanted.windows, previous);
+        assert_eq!((wanted.long_side, wanted.fps), (960, 2));
+    }
+}
+
+#[test]
+fn preview_stream_request_order_survives_generation_wrap() {
+    use crate::preview::PreviewSource;
+    use std::sync::atomic::Ordering;
+
+    let poll = PollingPreview::new();
+    poll.shared.started.store(true, Ordering::SeqCst);
+    poll.shared.wanted.lock().unwrap().generation = u64::MAX - 1;
+    let windows = vec!["fixture".to_string()];
+    poll.stream(&windows, 1600, 4, u64::MAX);
+    poll.stream(&[], 1600, 4, 0);
+    poll.stream(&windows, 960, 2, u64::MAX);
+    {
+        let wanted = poll.shared.wanted.lock().unwrap();
+        assert_eq!(wanted.generation, 0);
+        assert!(wanted.windows.is_empty());
+    }
+    poll.stream(&windows, 960, 2, 1);
+    let wanted = poll.shared.wanted.lock().unwrap();
+    assert_eq!(wanted.generation, 1);
+    assert_eq!(wanted.windows, windows);
 }

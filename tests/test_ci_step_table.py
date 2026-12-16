@@ -16,6 +16,7 @@ This test holds two things:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -39,7 +40,7 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 
 ROOT = Path(__file__).resolve().parents[1]
 # pr-pipeline.yml linux job timeout: a ceiling, since ci/run bounds each step (PipelineTest).
-LINUX_JOB_CEILING_MINUTES = 2880
+LINUX_JOB_CEILING_MINUTES = 4320
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import gh_expressions  # noqa: E402
@@ -999,12 +1000,15 @@ PIPELINE_LABEL_GUARD = '!(github.event_name == \'pull_request\' && github.event.
 # ios-macos lead with this, so a push or a dispatch alone reaches the rest of their condition.
 PIPELINE_NO_PULL_REQUEST = "github.event_name != 'pull_request'"
 # #76204: the overflow switch (vars.CI_OVERFLOW_LINUX) reaches web-browser, whose environment holds no secret, on every
-# event. linux never reads it (#79871: a secret-holding job never reads overflow or a vendor label;
-# tests/test_ci_overflow_holds_no_secret.py). A fork pull request and a fork's own run stay on GitHub's runners.
+# event. linux reads it on a pull request only: its pull request run holds no secret (the base-red decide reads with
+# github.token; #79871: a secret-holding job never reads overflow), and its push run keeps the owned label and its
+# ci-routing-agent environment. A fork pull request and a fork's own run stay on GitHub's runners.
 PIPELINE_RUNS_ON_FORKS = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
                           "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
                           "'ubuntu-24.04' || ")
-PIPELINE_LINUX_RUNS_ON = PIPELINE_RUNS_ON_FORKS + "'cmux-linux' }}"
+PIPELINE_LINUX_RUNS_ON = (PIPELINE_RUNS_ON_FORKS + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX && "
+                          "vars.CI_OVERFLOW_LINUX_L || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || "
+                          "'cmux-linux' }}")
 # Both measure over the 4x8 overflow shape under pr-router.yml (11.3 and 15.0 GiB): the L label first (overflow_memory_floor.py).
 PIPELINE_WEB_BROWSER_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
                                 + "vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
@@ -2200,10 +2204,17 @@ class SetupTest(unittest.TestCase):
 
     def test_a_remote_step_runs_beside_the_others_not_after_them(self) -> None:
         # swift-test-compile waited 632 to 788 s on a fleet verdict after every other linux step (it was `alone`).
+        # Each step waits on the log line the right order writes before it, not on a sleep: a loaded runner that
+        # took 0.4 s to start `big` once read as `big` waiting for `wait` (run 49700138696). A runner that does
+        # hold `big` (or `a`) behind `wait` still fails: the wait gives up after 20 s and writes its end first.
+        until = "for i in $(seq 400); do grep -qx {line} {log} 2>/dev/null && break; sleep 0.05; done"
         with tempfile.TemporaryDirectory() as tmp:
+            log = f"{tmp}/log"
             body = (f'[step.wait]\njob = "linux"\nremote = true\n'
-                    f'run = "echo start-wait >> {tmp}/log; sleep 0.6; echo end-wait >> {tmp}/log"\n'
-                    f'[step.a]\njob = "linux"\nrun = "sleep 0.2; echo end-a >> {tmp}/log"\n'
+                    f'run = "echo start-wait >> {log}; {until.format(line="start-big", log=log)}; '
+                    f'echo end-wait >> {log}"\n'
+                    f'[step.a]\njob = "linux"\n'
+                    f'run = "{until.format(line="start-wait", log=log)}; echo end-a >> {log}"\n'
                     f'[step.big]\njob = "linux"\nalone = true\nrun = "echo start-big >> {tmp}/log"\n')
             code, out = self.run_job(table(body), "linux", workers=1)
             self.assertEqual(code, 0, out)
@@ -2817,7 +2828,10 @@ class PipelineTest(unittest.TestCase):
                                 ("cmux-vm-cloud.yml", "check", "cmux-vm-cloud")):
             with self.subTest(workflow=name, job=job):
                 wf = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
-                self.assertIn("pull_request", wf.get("on", wf.get(True)))
+                on = wf.get("on", wf.get(True))
+                self.assertIn("pull_request", on)
+                self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"],
+                                 f"{name}: moved to ci/steps.toml; exclude feat-cmux-next at the pull_request trigger so GitHub starts no no-op run")
                 # An agent gate (#67787) may wrap it: `${{ (<agent author>) && (<the condition>) }}`.
                 whole = gh_expressions.STRIPPED.fullmatch(wf["jobs"][job]["if"])
                 cond = wf["jobs"][job]["if"] if whole is None else "${{ " + re.sub(
@@ -2920,10 +2934,9 @@ class PipelineTest(unittest.TestCase):
         self.assertIn('scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests"',
                       decide["run"])
         self.assertIs(decide["continue-on-error"], True)
-        # #67012: the base-red read goes out as its own App's pushed actions-read token, github.token when it is unset
-        # and as the fallback when it is refused.
-        self.assertEqual(decide["env"], {"GH_TOKEN": "${{ secrets.BASE_RED_READ_TOKEN || github.token }}",
-                                         "GH_TOKEN_FALLBACK": "${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}"})
+        # The linux job may overflow on a pull request, so it holds no secret: the read goes out as github.token
+        # (#67012's own App token stays on the owned decides).
+        self.assertEqual(decide["env"], {"GH_TOKEN": "${{ github.token }}"})
         for part in ("github.event_name == 'pull_request'", "format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0'",
                      "!(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))"):
             self.assertIn(part, decide["if"])
@@ -3658,7 +3671,11 @@ class WebBrowserStepsTest(unittest.TestCase):
             self.assertTrue(steps[name].run.lstrip().startswith(f"python3 -I scripts/ci/web_subareas.py has {subarea} || exit 0"))
 
     def test_has_answers_from_the_listed_paths(self) -> None:
-        script = ROOT / "scripts" / "ci" / "web_subareas.py"
+        # In process, through main(), as the step's `python3 -I scripts/ci/web_subareas.py has ...` line calls it.
+        # A subprocess per call derived web-bundle-key.py's inputs again each time (git ls-files, a promisor blob
+        # fetch in a blobless checkout) and one ran past its 60 s on a loaded runner (job 153132454480); here the
+        # lru_cache'd derivation is made once and shared with the other tests in this class.
+        import web_subareas
 
         def has(subarea, paths):
             env = {k: v for k, v in os.environ.items() if k != "CI_PATHS_FILE"}
@@ -3666,10 +3683,18 @@ class WebBrowserStepsTest(unittest.TestCase):
                 f.write("".join(p + "\n" for p in paths or []))
             if paths is not None:
                 env["CI_PATHS_FILE"] = f.name
+            cwd = os.getcwd()
             try:
-                return subprocess.run([sys.executable, "-I", str(script), "has", subarea], cwd=ROOT, env=env,
-                                      capture_output=True, text=True, timeout=60).returncode
+                os.chdir(ROOT)
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.object(sys, "argv", ["web_subareas.py", "has", subarea]), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    try:
+                        return web_subareas.main()
+                    except SystemExit as stop:
+                        return stop.code if isinstance(stop.code, int) else 1
             finally:
+                os.chdir(cwd)
                 os.unlink(f.name)
 
         self.assertEqual(has("instant", ["web/app/page.tsx"]), 0)
@@ -4442,6 +4467,106 @@ class BaseLinuxShards(unittest.TestCase):
         record = wf["jobs"]["record"]
         self.assertEqual(record["needs"], ["coalesce", "linux"])
         self.assertIn("needs.coalesce.outputs.run != 'false'", record["if"])
+
+class TerminalFindRelocationGateTest(unittest.TestCase):
+    def test_only_complete_wait_pattern_layouts_reach_cargo(self) -> None:
+        run = ci_steps.load().steps["cmux-next-terminal-find"].run
+        names = ("wait_pattern.rs", "wait_pattern_tests.rs")
+        paths = [Path("cmux-tui/crates") / crate / "src" / name
+                 for crate in ("cmux-tui-core", "cmux-terminal-find") for name in names]
+        for mask in range(16):
+            with self.subTest(mask=mask), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "cmux-tui").mkdir()
+                for index, path in enumerate(paths):
+                    if mask & (1 << index):
+                        (root / path).parent.mkdir(parents=True, exist_ok=True)
+                        (root / path).touch()
+                marker = root / "invoked"
+                cargo = root / "cargo"
+                cargo.write_text(
+                    '#!/bin/sh\n'
+                    'touch "$MARKER"\n'
+                    'printf "%s\\n" '
+                    '"test wait_pattern::tests::an_invalid_pattern_says_why_on_one_line ... ok" '
+                    '"test wait_pattern::tests::w4j_anchors_match_at_each_line_unless_the_pattern_turns_multi_line_off ... ok"\n'
+                )
+                cargo.chmod(0o755)
+                result = subprocess.run(
+                    ["bash", "-c", run], cwd=root,
+                    env={**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
+                         "MARKER": str(marker)},
+                    capture_output=True, text=True, timeout=10,
+                )
+                valid = mask in (3, 12)
+                self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
+                self.assertEqual(marker.exists(), valid, "invalid layout must fail before Cargo")
+
+
+
+class HelmAndShotdiffStepMigrationTest(unittest.TestCase):
+    """helm-chart and shotdiff run on feat-cmux-next pull requests through ci/steps.d
+    (land_gate = true) instead of standalone GitHub Actions PR workflow runs."""
+
+    def test_helm_chart_and_shotdiff_route_at_land_and_ignore_feat_cmux_next_pr_triggers(self) -> None:
+        table = ci_steps.load()
+        cases = (
+            ("helm-chart", "helm-chart.yml", "deploy/helm/cmux-agent-host/Chart.yaml", "cmux-tui/crates/cmux-shotdiff/src/lib.rs"),
+            ("shotdiff", "shotdiff.yml", "cmux-tui/crates/cmux-shotdiff/src/lib.rs", "deploy/helm/cmux-agent-host/Chart.yaml"),
+        )
+        for step_name, wf_name, hit, miss in cases:
+            with self.subTest(step=step_name):
+                self.assertIn(step_name, table.steps)
+                step = table.steps[step_name]
+                self.assertEqual(step.job, "linux")
+                self.assertEqual(step.tier, "push")
+                self.assertTrue(step.land_gate)
+                self.assertFalse(step.pr_scope)
+                self.assertIn(step_name, ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+                self.assertNotIn(step_name, ci_steps.nightly_gate_steps(table, [miss], ["linux"]))
+                wf = yaml.safe_load((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"))
+                on = wf.get("on", wf.get(True))
+                self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
+
+
+class NoOpFeatCmuxNextTriggerTest(unittest.TestCase):
+    """Detector: a workflow whose pull_request jobs all unconditionally skip
+    feat-cmux-next must also exclude feat-cmux-next in on.pull_request (branches or branches-ignore)
+    so GitHub never starts a no-op workflow run on feat-cmux-next PRs."""
+
+    def test_no_workflow_triggers_pull_request_on_feat_cmux_next_only_to_skip_every_job(self) -> None:
+        offenders: list[str] = []
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if not isinstance(doc, dict):
+                continue
+            on = doc.get("on", doc.get(True))
+            if not isinstance(on, dict) or "pull_request" not in on:
+                continue
+            pr = on["pull_request"] or {}
+            if not isinstance(pr, dict):
+                pr = {}
+            if "feat-cmux-next" in (pr.get("branches-ignore") or []):
+                continue
+            branches = pr.get("branches")
+            if branches and "feat-cmux-next" not in branches and not any("*" in str(b) for b in branches):
+                continue
+            jobs = doc.get("jobs") or {}
+            if not jobs:
+                continue
+            ifs = [str((j or {}).get("if") or "") for j in jobs.values() if isinstance(j, dict)]
+            if ifs and all(
+                "(github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next')" in cond
+                for cond in ifs
+            ):
+                offenders.append(path.name)
+        self.assertEqual(
+            offenders,
+            [],
+            "these workflows unconditionally skip every job on feat-cmux-next PRs; add "
+            "branches-ignore: [feat-cmux-next] to on.pull_request so GitHub starts no no-op run",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
