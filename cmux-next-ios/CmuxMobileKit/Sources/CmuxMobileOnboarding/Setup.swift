@@ -38,6 +38,7 @@ public struct SetupFlow: View {
 
     let steps: [Step]
     let auth: CmuxMobileAuthModel
+    @Environment(\.dynamicTypeSize) private var footerTypeSize
     let store: AppStore
     /// The user picked a team: live data moves to it.
     let teamPicked: (String) -> Void
@@ -176,13 +177,20 @@ public struct SetupFlow: View {
     }
     #endif
 
+    /// At accessibility sizes the line and Sign out stack: side by side, one middle-truncated line
+    /// left "Angem…low.dev · Abmelden" edge to edge, with neither the words nor the account readable.
+    static func footerStacks(_ size: DynamicTypeSize) -> Bool { size.isAccessibilitySize }
+
     private func accountFooter(on page: String) -> some View {
-        HStack(spacing: 6) {
+        let stacked = Self.footerStacks(footerTypeSize)
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
+        return layout {
             if let email = auth.user?.email, !email.isEmpty {
                 Text("Signed in as \(email)", bundle: .module)
-                    .lineLimit(1)
+                    .lineLimit(stacked ? 3 : 1)
                     .truncationMode(.middle)
-                Text(verbatim: "·")
+                    .multilineTextAlignment(.center)
+                if !stacked { Text(verbatim: "·").accessibilityHidden(true) }
             }
             Button(String(localized: "Sign out", bundle: .module)) { signOutFrom = page }
                 .fontWeight(.semibold)
@@ -212,6 +220,7 @@ public struct SetupFlow: View {
         .font(theme.type.meta)
         .foregroundStyle(theme.colors.label2)
         .frame(maxWidth: .infinity)
+        .padding(.horizontal, theme.metrics.sideMargin)
         .padding(.vertical, 10)
         .background(theme.colors.bg.color.ignoresSafeArea())
     }
