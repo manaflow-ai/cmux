@@ -84,10 +84,9 @@ pub(super) fn mark_awaiting(
     phone: Option<&str>,
     now_ms: u64,
 ) {
-    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
     for comment in file.comments.iter_mut() {
         let Some(id) = comment.get("id").and_then(Value::as_str) else { continue };
-        if !wanted.contains(id) {
+        if !ids.iter().any(|named| named == id) {
             continue;
         }
         let answered = agent_replies(comment);
@@ -107,9 +106,8 @@ pub(super) fn mark_awaiting(
 /// Ends the chase of `ids`: a removed phone's threads, which no link may carry again. The send's
 /// own marks (`sentIn`) stay; a new send of a thread chases it again.
 pub(super) fn drop_chase(file: &mut File, ids: &[String]) {
-    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
     for comment in file.comments.iter_mut() {
-        if comment.get("id").and_then(Value::as_str).is_some_and(|id| wanted.contains(id)) {
+        if comment.get("id").and_then(Value::as_str).is_some_and(|id| ids.iter().any(|n| n == id)) {
             for field in FIELDS {
                 comment.remove(field);
             }
@@ -223,16 +221,14 @@ fn render(root: &str, threads: &[&Map<String, Value>], now_ms: u64) -> String {
 /// Counts a chase of `ids` at `now_ms`; a thread at [`MAX_CHASES`] is
 /// `stalled`. Returns the ids now stalled.
 pub(super) fn mark_chased(file: &mut File, ids: &[String], now_ms: u64) -> Vec<String> {
-    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut stalled = Vec::new();
     for comment in file.comments.iter_mut() {
-        let Some(id) = comment.get("id").and_then(Value::as_str) else {
+        let Some(id) = comment.get("id").and_then(Value::as_str).map(str::to_owned) else {
             continue;
         };
-        if !wanted.contains(id) || !awaiting(comment) {
+        if !ids.contains(&id) || !awaiting(comment) {
             continue;
         }
-        let id = id.to_owned();
         let chases = number(comment, "chases").unwrap_or(0) + 1;
         comment.insert("chases".into(), json!(chases));
         comment.insert("chasedAtMs".into(), json!(now_ms));
