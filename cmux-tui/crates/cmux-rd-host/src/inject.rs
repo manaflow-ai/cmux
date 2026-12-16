@@ -99,7 +99,9 @@ enum Person {
 fn presses(event: &InputEvent) -> bool {
     match event {
         InputEvent::Button { down, .. } => *down,
-        InputEvent::Scroll { dx, dy, .. } => dx.unsigned_abs() >= 100 || dy.unsigned_abs() >= 100,
+        InputEvent::Scroll { dx, dy, .. } | InputEvent::ScrollPhased { dx, dy, .. } => {
+            dx.unsigned_abs() >= 100 || dy.unsigned_abs() >= 100
+        }
         _ => false,
     }
 }
@@ -671,7 +673,8 @@ impl Injector {
                 }
                 always = true;
             }
-            InputEvent::Scroll { dx, dy, .. } => {
+            // X has no scroll phases (this host never lists `input.scroll_phase`).
+            InputEvent::Scroll { dx, dy, .. } | InputEvent::ScrollPhased { dx, dy, .. } => {
                 // X scrolls in wheel clicks: buttons 4/5 vertical, 6/7 horizontal, one per 100 units.
                 for (amount, neg, pos) in [(*dy, 4u8, 5u8), (*dx, 6u8, 7u8)] {
                     let clicks = (amount.unsigned_abs() / 100).min(20);
