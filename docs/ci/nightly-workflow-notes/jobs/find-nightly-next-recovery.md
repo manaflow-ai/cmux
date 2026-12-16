@@ -7,3 +7,4 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 - `sign_owned`: [2026-11-26-find-nightly-next-recovery-1.md](../2026-11-26-find-nightly-next-recovery-1.md)
 - step `Pick a drained owned Mac for the recovery jobs`: [2026-11-26-find-nightly-next-recovery-pick-a-drained-owned-mac-for-the-.md](../2026-11-26-find-nightly-next-recovery-pick-a-drained-owned-mac-for-the-.md)
 - step *set-up-node: [2026-12-14-recover-nightly-next-off-signer.md](../2026-12-14-recover-nightly-next-off-signer.md)
+- step `Stage the pending notarizations for the signer`: [2026-12-15-recover-gh-calls-off-signer.md](../2026-12-15-recover-gh-calls-off-signer.md)

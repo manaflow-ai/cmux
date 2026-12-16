@@ -27,7 +27,8 @@
 //!   history: reopen never runs a command again, so it has no use there.
 //! - `env`: values of the named keys in [`ENV_KEYS`] only, minus any key that
 //!   names a secret ([`names_secret`]).
-//! - `title`, `agent` (`{harness, session_id, args?, env?}`: the session
+//! - `title`: the title the terminal showed last (`shown_title.rs`).
+//! - `agent` (`{harness, session_id, args?, env?}`: the session
 //!   the terminal's agent CLI runs, from its hooks, and how that CLI was
 //!   started, see [`agent_launch`]), `updated_at_ms`.
 //!
@@ -51,6 +52,7 @@ pub(crate) use agent_launch::{
 };
 
 mod hookless_agents;
+mod shown_title;
 pub(crate) use hookless_agents::HooklessAgent;
 
 /// The environment keys a relaunch record keeps, by exact name.

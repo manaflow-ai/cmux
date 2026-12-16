@@ -637,6 +637,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_workspaces_disk.py
 
+      - name: Validate cmux-tui clippy disk headroom
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tui_clippy_disk.py
+
       - name: Validate rust-workspaces memory-capped cargo jobs
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_workspaces_jobs.py
@@ -819,6 +823,10 @@ jobs:
           python3 tests/test_nightly_helpers_joined_before_stray_fence.py
           python3 tests/test_nightly_overlay_step_finds_its_script.py
           python3 tests/test_nightly_split_builder_lease.py
+
+      - name: The built-in uBlock fetch retries a dropped download
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: bash scripts/cmux-next/tests/fetch-ublock-retry.test.sh
 
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1525,6 +1533,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_affected_jobs.py
 
+      - name: Validate Swift isolation target discovery
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_swift_isolation_typecheck.py
+
       - name: Validate the portable SwiftPM rolling cache keys
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_swift_packages_linux_cache.py
@@ -1698,6 +1710,10 @@ jobs:
       - name: Validate the cmux-next macOS cascade onto free Blacksmith slots
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_next_macos_cascade.py
+
+      - name: Validate owned job waits have a same-tree rescue route
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_job_wait_rescue.py
 
       - name: Validate that no job runs on a GitHub-hosted Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1909,6 +1925,7 @@ jobs:
         run: |
           python3 tests/test_ci_runs_on_values.py
           python3 tests/test_ci_runs_on_live_set.py
+          python3 tests/test_ci_glaeda_label_ratchet.py
           python3 scripts/cmux-next/check-single-host-fallbacks.py --advisory
 
       - name: Validate the INTERNAL iOS builder What to Test notes
@@ -2365,6 +2382,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_staging_journey_builds_bounded.py
 
+      - name: Check pinned Stable recovery
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_stable_resume.py
+
       - name: Validate registered ci stable next ui journey viewers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_stable_next_ui_journey_viewers.py
@@ -2447,6 +2468,7 @@ jobs:
           python3 tests/test_ci_live_code_seed_bounds_its_disk.py
           python3 tests/test_ci_changes_runner.py
           python3 tests/test_ci_compile_ts_runner_fits.py
+          python3 tests/test_ci_pool_build_path_scope.py
           python3 tests/test_ci_contents_api_reads_have_contents_scope.py
           python3 tests/test_ci_copy_guard_runs_on_every_pr.py
           python3 tests/test_ci_decide_skip_unchanged_app.py
@@ -2468,6 +2490,7 @@ jobs:
           python3 tests/test_ci_no_bare_shallow_fetch.py
           python3 tests/test_ci_no_retired_gcp_labels.py
           python3 tests/test_ci_overflow_holds_no_secret.py
+          python3 tests/test_ci_overflow_jobs_bring_their_tools.py
           python3 tests/test_ci_overflow_mac_xcode_pin.py
           python3 tests/test_ci_overlay_not_committed.py
           python3 tests/test_ci_overmac_shell.py
@@ -2541,11 +2564,20 @@ jobs:
           python3 tests/test_rc_intel_mac_support.py
           python3 tests/test_rc_no_same_sha_owner.py
           python3 tests/test_rc_tui_reuse.py
+          python3 tests/test_react_apps_shard_fail_fast.py
+          python3 tests/test_release_ghostty_stage.py
+          python3 tests/test_release_one_command_helper.py
+          python3 tests/test_release_publish_preflight.py
           python3 tests/test_release_resolve_cmux_tui_client.py
+          python3 tests/test_release_fast_linux_preflight_gate.py
+          python3 tests/test_release_toolchain_preflight.py
+          python3 tests/test_release_pipeline_chaos.py
+          python3 tests/test_release_real_binary_canary.py
           python3 tests/test_screen_share_budget_gate.py
           python3 tests/test_screen_stream_eval_host_class.py
           python3 tests/test_session_move_test_threads.py
           python3 tests/test_swift_linux_packages_checkout.py
+          python3 tests/test_sync_reviewed_release_producers.py
           python3 tests/test_test_reds_counts_in_units.py
           python3 tests/test_tui_clippy_seed_cargo_home.py
           python3 tests/test_ui_proof_checked_outputs.py
@@ -2564,6 +2596,7 @@ jobs:
           python3 tests/test_cmux_next_daemon_test_products.py || status=1
           python3 tests/test_ci_compile_ts_runner_fits.py || status=1
           python3 tests/test_ci_decide_skip_unchanged_app.py || status=1
+          python3 tests/test_ci_fork_runner_routing.py || status=1
           python3 tests/test_ci_netem_route_owned.py || status=1
           python3 tests/test_ci_nightly_local_overlay.py || status=1
           python3 tests/test_ci_no_retired_gcp_labels.py || status=1
@@ -2587,11 +2620,17 @@ jobs:
           python3 tests/test_nightly_prebuild_sticky_builder.py || status=1
           python3 tests/test_nightly_rc_dry_publishes_nothing.py || status=1
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py || status=1
+          python3 tests/test_nightly_rc_resume_selector.py || status=1
+          python3 tests/test_release_stage_resume.py || status=1
+          python3 tests/test_nightly_sealed_checkpoint_rerun.py || status=1
+          python3 tests/test_nightly_signed_checkpoint.py || status=1
+          python3 tests/test_release_signed_checkpoint.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
           python3 tests/test_rc_intel_dry_run_touches_no_channel.py || status=1
           python3 tests/test_rc_no_same_sha_owner.py || status=1
           python3 tests/test_release_rc_helpers.py || status=1
+          bash tests/test_ci_release_rust_preflight.sh || status=1
           python3 tests/test_secret_jobs_owned_only_overflow.py || status=1
           exit "$status"
 
@@ -2723,6 +2762,10 @@ jobs:
       - name: Validate the CI quota hold gate stays on optional workflows only
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_quota_hold_gate.py
+
+      - name: Validate the gallery mark-stale step treats a spent API quota as neutral
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_gallery_mark_stale_quota.py
 
       - name: Validate the PR size check and its exclusion allowlist
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3046,9 +3089,15 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: ./tests/test_ci_release_dmg_lzma.sh
 
+      - name: Validate release DMG app is readable by every user
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: ./tests/test_ci_release_dmg_readable_app.sh
+
       - name: Validate the stable appcast composer
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
-        run: python3 tests/test_compose_stable_appcast.py
+        run: |
+          python3 tests/test_compose_stable_appcast.py
+          python3 -IB tests/test_ci_public_release_preparation.py
 
       - name: Validate Homebrew cask macOS dependency syntax
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
@@ -3762,6 +3811,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_ghostty_helper_cache.py
 
+      - name: Validate the inline Nightly helper lookup budget
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_nightly_inline_helper_lookup_budget.py
+
       - name: Validate the nightly OptChat Chief cache repair
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_chief_cache_repair.py
@@ -4314,8 +4367,8 @@ jobs:
     # Preserve the guard verdict after a failure, but do not start a rollup
     # after GitHub has cancelled the run.
     if: ${{ always() && !cancelled() }}
-    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm agent-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-agent-host-linux' }}
+    # Python-only guard rollup: collapsed off cmux-agent-host-linux into the shared cmux-linux / gate-overflow switch.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     steps:
       - name: Check routed guard jobs

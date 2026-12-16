@@ -5,8 +5,8 @@
 //! `subagent_state_update`, and the child's updates under its own session
 //! id), Codex's legacy `spawnAgent` collaboration calls, Codex's legacy
 //! subagent activity items, OpenCode's `task` tool calls
-//! (`subagents_opencode.rs`), and Antigravity's `invoke_subagent` tool calls
-//! (`subagents_antigravity.rs`). The hub forwards every update under its own
+//! (`subagents_opencode.rs`), and Antigravity's `invoke_subagent` / `run_workflow` tool calls
+//! (`subagents_antigravity.rs`, `subagents_antigravity_workflow.rs`). The hub forwards every update under its own
 //! session id, so the child's id would be lost; this module writes one model
 //! into each update's `_meta.acpmux` instead:
 //!
@@ -141,6 +141,8 @@ pub struct SubagentTree {
     /// whether or not its spawn was seen yet (`is_child_session`).
     #[serde(skip)]
     chat: Option<String>,
+    #[serde(default)]
+    antigravity: antigravity::State,
 }
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -256,22 +258,6 @@ impl SubagentTree {
                 self.previews.get(child).and_then(|p| p.task.as_deref()).map(truncate_label)
             })
             .filter(|name| !name.trim().is_empty() && name != to)
-    }
-
-    /// The recipient a Claude Code `SendMessage` call of the chat's own agent names, for its
-    /// `_meta.acpmux.recipient` (``recipient``). The row that draws it ("Sent to <name>") reads
-    /// this, and so names the subagent even when the chat's page holds no row of its Agent call:
-    /// a reload's window starts after it (Leo, 2026-11-22, on "Sent to a6c31b7e": "some nonsense
-    /// line about like... cmux... did something", paraphrased).
-    fn send_recipient(&self, update: &Value) -> Option<String> {
-        if !matches!(
-            update.get("sessionUpdate").and_then(Value::as_str),
-            Some("tool_call" | "tool_call_update")
-        ) || update.pointer("/_meta/claude/tool").and_then(Value::as_str) != Some("SendMessage")
-        {
-            return None;
-        }
-        self.recipient(update.pointer("/rawInput/to").and_then(Value::as_str)?)
     }
 
     /// Whether `session_id` is one this session knows: one of its subagents, or a root thread.
@@ -484,6 +470,7 @@ impl SubagentTree {
             }
         }
         self.root_threads.extend(log.root_threads);
+        self.antigravity.adopt(log.antigravity);
         self.adopt_expiry(log.expiry, &known);
         self.adopt_recent(log.recent);
         self.adopt_listed(log.listed, &known);
@@ -716,6 +703,12 @@ impl SubagentTree {
                         );
                     }
                 }
+                if state == "completed"
+                    && let Some(r) = s(update, "result")
+                        .filter(|r| !r.is_empty() && r.chars().count() <= RESULT_CHARS)
+                {
+                    event.insert("result".into(), json!(r));
+                }
                 if let Some(tokens) = update.get("tokens").and_then(Value::as_u64) {
                     event.insert("tokens".into(), json!(tokens));
                 }
@@ -789,6 +782,7 @@ impl SubagentTree {
             }
             Some("tool_call" | "tool_call_update") => match self
                 .antigravity_subagent(update, owner)
+                .or_else(|| self.antigravity_workflow(update, owner))
                 .or_else(|| self.opencode_task(update, owner))
             {
                 Some(events) => events,
@@ -1190,19 +1184,17 @@ fn truncate_last_message(text: &str) -> String {
     }
 }
 
-#[path = "subagent_expiry.rs"]
-pub mod expiry;
-
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "subagents_codex_tests.rs"]
-mod codex_tests;
-
+#[path = "subagents_antigravity.rs"]
+mod antigravity;
+#[path = "subagents_antigravity_workflow.rs"]
+mod antigravity_workflow;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "subagents_background_tests.rs"]
 mod background_tests;
-
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "subagents_codex_tests.rs"]
+mod codex_tests;
+#[path = "subagent_expiry.rs"]
+pub mod expiry;
 #[path = "subagents_opencode.rs"]
 mod opencode;
-
-#[path = "subagents_antigravity.rs"]
-mod antigravity;

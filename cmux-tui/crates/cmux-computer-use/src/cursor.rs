@@ -27,6 +27,37 @@ pub const CMUX_BLUE: [u8; 3] = [0x0A, 0x84, 0xFF];
 /// The outline, for contrast on blue and dark content.
 pub const OUTLINE: [u8; 3] = [0xFF, 0xFF, 0xFF];
 
+/// The colors agent cursors take when more than one agent works at once:
+/// cmux blue first, then hues far enough apart to tell two cursors side by
+/// side, each dark enough for the white outline and label.
+pub const AGENT_COLORS: [[u8; 3]; 8] = [
+    CMUX_BLUE,
+    [0xBF, 0x5A, 0xF2], // purple
+    [0xFF, 0x9F, 0x0A], // orange
+    [0x30, 0xB0, 0x50], // green
+    [0xFF, 0x37, 0x5F], // pink
+    [0x40, 0xC8, 0xE0], // teal
+    [0xA2, 0x84, 0x5E], // brown
+    [0x5E, 0x5C, 0xE6], // indigo
+];
+
+/// A session's own cursor color: the same session always gets the same one
+/// (FNV-1a of its key), so a person learns which cursor is which agent, and
+/// `status` and the sidebar show the same color as the cursor.
+pub fn session_color(session: &str) -> [u8; 3] {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in session.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    AGENT_COLORS[(h % AGENT_COLORS.len() as u64) as usize]
+}
+
+/// `#RRGGBB`.
+pub fn hex(rgb: [u8; 3]) -> String {
+    format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CursorEvent {

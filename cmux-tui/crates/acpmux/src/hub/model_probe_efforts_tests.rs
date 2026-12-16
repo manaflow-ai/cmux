@@ -200,14 +200,16 @@ async fn a_cursor_probe_reads_parameterized_efforts_and_fast_without_mutating_se
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("fake_cursor.py");
     std::fs::write(&script, FAKE_CURSOR).unwrap();
-    let cfg: crate::config::Config = serde_json::from_value(json!({
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {
             "cursor": {"argv": ["/usr/bin/env", "python3", script]}
         }
     }))
     .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
     let profile = cfg.harnesses.get("cursor").unwrap().clone();
-    let hub = crate::hub::Hub::new(cfg, None);
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = crate::hub::Hub::new(cfg, store);
     hub.probe_one("cursor", &profile).await.expect("cursor probe succeeds");
     let list = hub.model_lists.acp_list("cursor").expect("cursor models recorded");
     assert_eq!(
@@ -261,9 +263,20 @@ fn deepseek_is_walked_and_lists_grouped_models() {
     })];
     assert_eq!(
         listed_models(&options),
-        [
-            "[\"deepseek-account\",\"deepseek-flash\"]",
-            "[\"deepseek-account\",\"deepseek-v4-pro\"]",
-        ]
+        ["[\"deepseek-account\",\"deepseek-flash\"]", "[\"deepseek-account\",\"deepseek-v4-pro\"]",]
     );
+}
+
+#[test]
+fn signed_in_antigravity_empty_answer_is_retryable_but_signed_out_is_not() {
+    let empty = json!({"sessionId": "s1", "configOptions": [], "models": {"availableModels": []}});
+    let with_model = json!({
+        "sessionId": "s1",
+        "models": {"availableModels": [{"modelId": "gemini-4-neon", "name": "Gemini 4 Neon"}]}
+    });
+    assert!(antigravity_empty_retryable("antigravity", &empty, Some(true)).is_some());
+    assert!(antigravity_empty_retryable("antigravity", &with_model, Some(true)).is_none());
+    assert!(antigravity_empty_retryable("antigravity", &empty, Some(false)).is_none());
+    assert!(antigravity_empty_retryable("antigravity", &empty, None).is_none());
+    assert!(antigravity_empty_retryable("claude", &empty, Some(true)).is_none());
 }

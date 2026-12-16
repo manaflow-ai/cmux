@@ -1046,8 +1046,19 @@ check_no_github_hosted_runners() {
     # #80333 (Leo): the pull request router and its ci-infra overlay read run hosted, so the five-minute gate the land
     # queue waits on never queues behind the shared cmux-linux backlog; non-PR callers keep the reserved gate labels.
     "pr-router.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # github-hosted-required: the land queue's five-minute gate never waits behind the shared pool (cmux#80333)"
+    # 2026-12-15 (Leo: faster and faster checks for everything): the 17 s superseded cancel runs hosted on every pull_request attempt; the one-job cmux-need-secret VMs queued it p95 1,545 s while hosted started jobs in 3 s. The router is hosted the same way (#84176).
+    "ci-pr-superseded-cancel.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-need-secret' }} # github-hosted-required: a 17 s PR housekeeping job must not wait behind the one-job VM queue; only a non-pull_request caller keeps cmux-need-secret"
+    # Deliberately hosted, PR-event-only housekeeping that holds no secret and must not queue behind the shared pool
+    # (same reason as pr-router.yml above, #84176): the agent-preflight verdict and the opt-in formatter answer in seconds.
+    "agent-preflight.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: fast preflight verdict runs hosted on PRs for sub-15s feedback"
+    "pr-format-autofix.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: opt-in formatter runs hosted on PR label for fast response"
+    # The perf cron request jobs only print one controller request line (permissions: {}, no secrets, 5 min cap) and must
+    # not wait behind build work on the owned pool (#84302, #84750). The line is identical in all three jobs.
+    "cmux-next-perf-budgets.yml:    runs-on: ubuntu-24.04"
     # Paths-filtered smoke test for .github/actions/ci-infra-lay (public repo, no secrets; runs only when the action changes).
     "ci-infra-lay-smoke.yml:    runs-on: ubuntu-24.04"
+    # Root PR router runs hosted on pull_request so PRs never queue behind the shared pool.
+    "ci.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: root PR router runs hosted so PRs never wait behind the shared pool"
     # npm trusted publishing and --provenance accept only GitHub-hosted runners.
     "tui-publish-npm.yml:    runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner"
     "relay-publish-npm.yml:    runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner"
@@ -1081,9 +1092,13 @@ check_no_github_hosted_runners() {
     # spill or owned label may pick its runner (tests/test_ci_fork_runner_routing.py, outsider-triggered rows): a
     # fork's code never reaches the fleet. It holds a read-only token, no secret, and runs base tooling only (#79808).
     "backend-migrations.yml:    runs-on: ubuntu-24.04 # github-hosted-required: pull_request_target runs a fork's pull request"
+    # Short PR private-names gate runs hosted on pull_request so PRs never queue behind the shared pool.
+    "private-names.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: short PR private-names check runs hosted so PRs never wait behind the shared pool"
     # Dispatch-only Intel compatibility leg; Blacksmith has no Intel macOS image.
     # GitHub retired macos-14, so it is no longer an exception (#17068).
     "ci-macos-compat.yml:          - os: macos-15-intel"
+    # Short PR path router runs hosted on pull_request so PRs never queue behind the shared pool.
+    "cmux-next.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: short PR path router runs hosted so PRs never wait behind the shared pool"
     # The nightly publishers' operator switch: `vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04'` only compares the
     # variable with that word (cmux#40221); equal, the publishers take the one-job cmux-need-secret-nightly VM. No
     # branch picks a GitHub-hosted label (scripts/ci/check_no_hosted_runs_on.py reads the expression).
@@ -1674,6 +1689,9 @@ PYTHON
       content="${content/"$next_repository_guard"/}"
       content="${content/"$nightly_main_trusted_selector"/}"
       content="${content/"$nightly_next_side_selector"/}"
+    elif [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly-classic-handoff.yml" ]]; then
+      # Ignore only the repository comparison; scan both runner choices.
+      content="${content/"$next_repository_guard"/}"
     fi
     # A pull request workflow keeps the exemption only while its fork pull
     # request branch comes first on the line; base autofix runs on push only.
@@ -2098,7 +2116,9 @@ CASES
       /^    runs-on:.*(macos|MACOS_RUNNER)/ { mac[job]=1 }
       END {
         for (j in mac) {
-          if (gate[j] !~ /^    if: \$\{\{ github\.event_name == .workflow_dispatch. && / || gate[j] ~ /\|\|/) exit 1
+          # Dispatch-only gate: the original `${{ dispatch && ...` with no `||`, or (the generated owned-only form) a
+          # top-level `&& (dispatch && inputs.mode == regen|build && ...)` last conjunct with no `||` inside it.
+          if (!((gate[j] ~ /^    if: \$\{\{ github\.event_name == .workflow_dispatch. && / && gate[j] !~ /\|\|/) || (gate[j] ~ /\) && \(github\.event_name == .workflow_dispatch. && inputs\.mode == .(regen|build). [^|]*\) \}\}"?$/))) exit 1
           n++
         }
         exit n == 0
