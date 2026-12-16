@@ -33,6 +33,24 @@ struct StripFrameTests {
         #expect(ToolbarLayout.topBarY(metrics: m, safeTop: inset) + m.control / 2 == 32)
     }
 
+    /// A pushed workspace's first layout already has the iPhone's status bar inset for the host bar's
+    /// row: the page's top inset never starts under the navigation bar and moves up 54 pt mid push
+    /// (the new-chat prompt slid down 27 pt and snapped back, Aziz 2026-12-15). iPad still measures
+    /// the bar's frame first.
+    @Test func hostBarRowStartsAtTheStatusBarInsetOnIPhone() {
+        #expect(WindowTopInsetProbe.seed(idiom: .phone, windowSafeTop: 62) == 62)
+        #expect(WindowTopInsetProbe.seed(idiom: .pad, windowSafeTop: 24) == nil)
+        #expect(WindowTopInsetProbe.seed(idiom: .phone, windowSafeTop: nil) == nil)
+        #expect(WindowTopInsetProbe.seed(idiom: .phone, windowSafeTop: 0) == nil)
+        // The page's top from that seed is the settled one, not the safe area's top under the bar.
+        var m = metrics
+        m.hostBar = true
+        let navBarBottom: CGFloat = 116
+        let seeded = WindowTopInsetProbe.seed(idiom: .phone, windowSafeTop: 62).map { min($0, navBarBottom) } ?? navBarBottom
+        #expect(ToolbarLayout.barInset(metrics: m, size: CGSize(width: 402, height: 874), safeTop: seeded, safeBottom: 34)
+                == ToolbarLayout.barInset(metrics: m, size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34))
+    }
+
     @Test func stripCenterUsesItsActualFrameMidpoint() {
         let layout = ToolbarLayout.make(metrics: metrics, size: size, safeTop: safeTop, safeBottom: safeBottom,
                                         keyboard: 0, bar: .expanded, editing: false, splitBack: false,

@@ -18,8 +18,13 @@ public struct TabsView<Source: TabsDataSource>: View {
     @Environment(\.tabsKitTheme) private var theme
     /// UIKit's room for the window's top-leading corner (`onLeadingCornerRoomChange`); nil until read.
     @State private var cornerRoom: CGFloat?
-    /// The top inset for the host bar's row (`TabsKitTheme.Metrics.hostBar`); nil until read.
-    @State private var windowTop: CGFloat?
+    /// The top inset for the host bar's row (`TabsKitTheme.Metrics.hostBar`). On iPhone it starts at
+    /// the window's status bar inset, read as the view is made (`WindowTopInsetProbe.seed`): left nil
+    /// until the probe's first report, a pushed page's first layout passes took the safe area's top,
+    /// which includes the navigation bar, as the page's top, and its content moved up 54 pt a few
+    /// frames into the push. Inside the push's animation that drew the new-chat prompt sliding 27 pt
+    /// down and snapping back up as the push ended (Aziz, 2026-12-15). On iPad it stays nil until read.
+    @State private var windowTop: CGFloat? = WindowTopInsetProbe.seed()
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
