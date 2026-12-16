@@ -7,6 +7,9 @@ nonisolated enum RemoteLayerStrings {
     }
 
     static var forcedToQuit: String { t("remoteLayer.forcedToQuit", "forced to quit") }
+    static var didNotConnect: String {
+        t("remoteLayer.didNotConnect", "it never connected to cmux; it may not support cmux panes")
+    }
     static var tabTitle: String { t("remoteLayer.tab.title", "Helper") }
     static var emptyTitle: String { t("remoteLayer.empty.title", "No helper") }
     static var emptyDetail: String { t("remoteLayer.empty.detail", "Choose a helper app to show its window in this pane.") }

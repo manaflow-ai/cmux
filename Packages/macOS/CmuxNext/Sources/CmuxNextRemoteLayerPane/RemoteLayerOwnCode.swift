@@ -7,6 +7,14 @@ public import Foundation
 /// from Apple's certificate, or for code signed on this Mac, the same identifier and one of its builds, each confirmed
 /// against the code itself. A file swapped in at the sample's path is any other code: shown only once the person adds it.
 ///
+/// Code with the hardened runtime is cmux's own only while its files are all as its signature seals them
+/// (``RemoteLayerCode/filesAreIntact()``): the check of a running process covers its executable alone, and cmux's
+/// Release and Nightly builds turn library validation off, so a copy of one with a framework swapped for other code ran
+/// that code under cmux's signature and was shown without the card. The files are checked as they are when cmux checks:
+/// a framework put back once the copy runs is not seen, which only library validation (the kernel's check as each
+/// library loads) would close. Without the hardened runtime (a DEV build) dyld takes `DYLD_INSERT_LIBRARIES` with every
+/// file intact, so checking them stops nothing and costs seconds: they are not checked.
+///
 /// The signers are read once, on first use, off the main thread (the launcher's and the checks' `@concurrent` paths):
 /// reading a signature hashes the code, so making one at launch reads nothing.
 public nonisolated final class RemoteLayerOwnCode: Sendable {
@@ -43,16 +51,28 @@ public nonisolated final class RemoteLayerOwnCode: Sendable {
         }
     }
 
-    /// Whether `code` is cmux's own: this app or a helper it carries.
+    /// Whether `code` is cmux's own: this app or a helper it carries, whole.
     func owns(_ code: RemoteLayerCode) -> Bool {
         let signers = loaded()
-        return Self.matches(code, signers.app + signers.helpers)
+        return Self.matches(code, signers.app + signers.helpers) && Self.isWhole(code)
     }
 
     /// Whether `code` is this app, wherever its file is: launched, it would start as a whole second cmux, never as
     /// this one's helper.
     func isThisApp(_ code: RemoteLayerCode) -> Bool {
         Self.matches(code, loaded().app)
+    }
+
+    /// Whether `code`, a process that connected to this cmux where it listens as another cmux's helper
+    /// (``RemoteLayerEmbeddedApp``), may show it: this app, as ``owns(_:)`` takes it. Only a cmux shows panes, so a helper
+    /// it carries never may.
+    func admitsHost(_ code: RemoteLayerCode) -> Bool {
+        Self.matches(code, loaded().app) && Self.isWhole(code)
+    }
+
+    /// Own code with the hardened runtime, its files all as its signature seals them; any without it.
+    private static func isWhole(_ code: RemoteLayerCode) -> Bool {
+        !code.hardenedRuntime || code.filesAreIntact()
     }
 
     /// The signer `code` claims, then the code checked against the requirement that signer makes.

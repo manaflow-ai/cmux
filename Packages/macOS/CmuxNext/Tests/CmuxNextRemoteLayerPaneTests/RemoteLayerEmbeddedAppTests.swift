@@ -4,8 +4,8 @@ import Foundation
 import Testing
 
 /// Another cmux as this one's helper (``RemoteLayerEmbeddedApp``): it starts listening on a socket, and cmux reaches it
-/// there as its own code, by its signature (``RemoteLayerOwnCode``), without the approval card; cmux never launches
-/// itself as a helper.
+/// there as its own code, by its signature (``RemoteLayerOwnCode``), without the approval card; the socket takes only
+/// this app's code; cmux never launches itself as a helper.
 @Suite(.serialized)
 nonisolated struct RemoteLayerEmbeddedAppTests {
     @Test func theListenArgumentTakesAnAbsolutePath() {
@@ -92,6 +92,46 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
         #expect(other.json["own"] as? Bool == false)
     }
 
+    /// The embedded cmux's socket takes only a process whose running code is this app's
+    /// (``RemoteLayerEmbeddedApp/admits(_:ownCode:)``), by the kernel's audit token of the process that connected: this
+    /// test process stands in for the cmux that shows it. It once took any process of the person's (`getpeereid` alone),
+    /// which then saw and drove all of this cmux.
+    @Test func theEmbeddedSocketTakesOnlyThisAppsCode() throws {
+        let path = "/tmp/rlp-host-\(getpid()).sock"
+        let listener = try Self.listen(at: path)
+        defer {
+            Darwin.close(listener)
+            unlink(path)
+        }
+        let me = try RemoteLayerCode.process(getpid()).get().signer
+        let own = RemoteLayerOwnCode(app: [me])
+
+        let client = try RemoteLayerHelperLauncher.connect(socket: path)
+        defer { Darwin.close(client) }
+        let fromMe = try Self.accept(listener)
+        defer { Darwin.close(fromMe) }
+        let myToken = try #require(RemoteLayerHelperLauncher.peerToken(fromMe))
+        #expect(RemoteLayerEmbeddedApp.admits(myToken, ownCode: own))
+        #expect(!RemoteLayerEmbeddedApp.admits(myToken, ownCode: .none))
+        // A helper cmux carries never shows a cmux: only this app does.
+        #expect(!RemoteLayerEmbeddedApp.admits(myToken, ownCode: RemoteLayerOwnCode(helpers: [me])))
+
+        // Any other program of the person's: `nc`.
+        let nc = Process()
+        nc.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
+        nc.arguments = ["-U", path]
+        nc.standardInput = Pipe()
+        try nc.run()
+        defer {
+            nc.terminate()
+            nc.waitUntilExit()
+        }
+        let fromOther = try Self.accept(listener)
+        defer { Darwin.close(fromOther) }
+        let otherToken = try #require(RemoteLayerHelperLauncher.peerToken(fromOther))
+        #expect(!RemoteLayerEmbeddedApp.admits(otherToken, ownCode: own))
+    }
+
     /// Launched, a cmux starts as a whole second cmux beside this one (its launch drops the helper's socket variable),
     /// never as its helper: it is refused before anything starts.
     @Test func cmuxNeverLaunchesItselfAsAHelper() async throws {
@@ -110,6 +150,15 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
         let copy = folder.appending(path: (path as NSString).lastPathComponent).path
         try FileManager.default.copyItem(atPath: path, toPath: copy)
         return copy
+    }
+
+    /// The next connection to `listener`, waiting up to 10 seconds for one.
+    static func accept(_ listener: Int32) throws -> Int32 {
+        var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+        guard poll(&ready, 1, 10_000) == 1 else { throw POSIXError(.ETIMEDOUT) }
+        let fd = Darwin.accept(listener, nil, nil)
+        guard fd >= 0 else { throw POSIXError(.ECONNABORTED) }
+        return fd
     }
 
     static func listen(at path: String) throws -> Int32 {

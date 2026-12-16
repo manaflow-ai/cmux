@@ -25,8 +25,9 @@ public final class RemoteLayerPanes {
     public let prompt = RemoteLayerApprovalPrompt()
     /// cmux's own code (this app, a DEV build's sample), by its signature: part of cmux and never added.
     nonisolated let ownCode: RemoteLayerOwnCode
-    /// This cmux as another cmux's helper, when started so (``RemoteLayerEmbeddedApp``).
-    public let embedded = RemoteLayerEmbeddedApp()
+    /// This cmux as another cmux's helper, when started so (``RemoteLayerEmbeddedApp``): only this app's code may show
+    /// it (``ownCode``).
+    public let embedded: RemoteLayerEmbeddedApp
     /// Each tab's helper icon and the app it is of, read off the main thread once its app is known (one image per tab:
     /// the strip compares icons by identity).
     private(set) var icons: [String: (app: String, image: TabImage)] = [:]
@@ -34,6 +35,7 @@ public final class RemoteLayerPanes {
     public init(approvals: RemoteLayerHelperApprovals = RemoteLayerHelperApprovals(storage: .memory()), ownCode: RemoteLayerOwnCode = .none) {
         self.approvals = approvals
         self.ownCode = ownCode
+        embedded = RemoteLayerEmbeddedApp(ownCode: ownCode)
     }
 
     public var defaultTitle: String { RemoteLayerStrings.tabTitle }
